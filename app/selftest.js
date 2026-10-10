@@ -3184,9 +3184,9 @@
       const d = activeInds[activeInds.length - 1];
       const named = d.key === "sma" && d.on === ID.SPY && d.sres === "1h" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
-      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0";
+      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0", qh = "&start=" + dates[dates.length - 10] + "&eth=0";
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
-                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
+                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + qh).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
       const H = hr.candles, D = qd.candles, got = r.cols[sp], today = D[D.length - 1].date;
       let bad = 0, n = 0, j = -1;
@@ -3266,9 +3266,9 @@
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const text = ruleText(d), legend = () => $("priceChart").textContent;
       const drawn = await until(() => { paint(); return !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 60000);
-      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0";
+      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0", qh = "&start=" + dates[dates.length - 10] + "&eth=0";   // SPY's hours from two sessions before the chart: the rule's line reads as much as it needs
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
-                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
+                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + qh).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
       const H = hr.candles, D = qd.candles, today = D[D.length - 1].date, want = [];
       let pos = 0, a0 = null, j = -1;
@@ -3280,7 +3280,7 @@
       }
       const got = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today).map(x => x.a + ">" + x.b);
       const same = want.length >= 5 && got.join() === want.join();
-      const decides = r.meta[sp].decides === "60m" && legend().includes("decides each line at the close of the candles it reads (1 hour)");   // it reads SPY's hours alone: it decides at each hour's close, and says so
+      const decides = r.meta[sp].decides === "1h" && legend().includes("decides each line at the close of the candles it reads (1 hour)");   // it reads SPY's hours alone: it decides at each hour's close, and says so
       ok = words && drawn && same && sp.startsWith("rule:") && noSize && decides;
       note = text + " | no candle size of its own: " + noSize + " | decides at each hour's close, said in the legend: " + decides + " (" + r.meta[sp].decides + ") | drawn, no refusal=" + drawn + " | AAPL: " + got.length + " trades; by hand from SPY's hours " + want.length + ", the same candles: " + same + (same ? "" : " | got " + got.slice(0, 5) + " want " + want.slice(0, 5));
     } catch (e) { note = "THREW: " + (e && e.message || e); }

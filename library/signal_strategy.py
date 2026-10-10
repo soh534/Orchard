@@ -100,9 +100,9 @@ class Hold(CS.CandleStrategy):
             bar = self._partial(door)
             v = self._step(bar)
             self._val, self._hist = saved
-            ends = self.nmin is None or bar["t_close"] == self._cal.close(bar["date"])
+            ends = bar["t_close"] == self._cal.close(bar["date"])     # its close is the session's: an order for after it goes at the next open
         else:
-            ends = self.nmin is None or bar["t_end"] == self._cal.close(bar["date"])
+            ends = XT.price_end(self._cal, bar["t_end"]) == self._cal.close(bar["date"])
         want, pos = target(v, self.side), round(book.pos)
         place = []
         if want != pos:
@@ -142,7 +142,8 @@ def _selftest():
     days = cal.dates[cal.index("2025-03-03"):cal.index("2025-03-03") + 12]
     closes = [100, 102, 104, 103, 101, 99, 98, 100, 103, 104, 102, 100]
     tape = [{"date": d, "o": c - 0.5, "h": c + 1, "l": c - 1, "c": c} for d, c in zip(days, closes)]
-    src = TL.TapeSource(daily={"T": tape})
+    DAY, FINE = XT.size_named(1, "day"), XT.size_named(1, "minute")
+    src = TL.TapeSource({"T": [(DAY, tape)]})
     NO = E.Execution("next_open", "next_open")
     # the derivative of the close: the change since the last close; long while it rises, out when it falls - at the next open
     r = run_hold("T", "close~d", "close~d", "long", src, cal, execution=NO)
@@ -154,9 +155,9 @@ def _selftest():
     got2 = [(f["session"], f["side"], f["why"]) for f in r2.fills]
     chk("both sides: at the fall the long leaves and the short opens at the same open, two orders, the exit first; at the rise the reverse",
         got2[:4] == [(days[2], "BUY", "entry"), (days[4], "SELL", "signal"), (days[4], "SELL", "entry"), (days[8], "BUY", "signal")] and abs(r2.book.pos) <= 1, str(got2))
-    mins = {("T", b["date"]): [{"t": cal.open(b["date"]), "o": b["o"], "h": b["o"], "l": b["o"], "c": b["o"]},
-                               {"t": cal.open(b["date"]) + 378, "o": b["c"], "h": b["c"], "l": b["c"], "c": b["c"]}] for b in tape}   # the open's minute and the 15:48 minute, at the close's price
-    r3 = run_hold("T", "close~d", "close~d", "long", TL.TapeSource(daily={"T": tape}, minutes=mins), cal, execution=E.Execution("at_close", "at_close"))
+    mins = [r_ for b in tape for r_ in ({"t": cal.open(b["date"]), "o": b["o"], "h": b["o"], "l": b["o"], "c": b["o"]},
+                                         {"t": XT.et(b["date"], "15:48"), "o": b["c"], "h": b["c"], "l": b["c"], "c": b["c"]})]   # the open's minute and the 15:48 minute, at the close's price
+    r3 = run_hold("T", "close~d", "close~d", "long", TL.TapeSource({"T": [(DAY, tape), (FINE, mins)]}), cal, execution=E.Execution("at_close", "at_close"))
     got3 = [(f["session"], f["side"], f["price"]) for f in r3.fills]
     chk("at the close: decided a minute before it on the candle so far (day 1's 102 against day 0's 100: rising), bought at that same close; out at day 3's close 103",
         got3 == [(days[1], "BUY", 102), (days[3], "SELL", 103), (days[7], "BUY", 100), (days[10], "SELL", 102)], str(got3))

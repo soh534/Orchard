@@ -45,7 +45,7 @@ import paths
 
 MAGIC = b"OCA1"
 WHOLE_MARKET = ("1day",)   # the sizes Polygon serves for the whole market in one reply (grouped daily): the archive keeps them so, every security's taken from there
-FEED_DELAY = 30            # minutes: Polygon's feed trails the market (~15 min); a candle exists in the feed this long after its stretch ended
+FEED_DELAY = 1800 * XT.NS  # thirty minutes: Polygon's feed trails the market (~15 min); a candle exists in the feed this long after its stretch ended
 _HEAD = struct.Struct("<4sII")
 _LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
 _SCAN = {}                                       # str(path) -> (size_bytes, [(header, offset, end)]) - a pack is scanned once, then only what was added
@@ -151,9 +151,9 @@ def _results(pgs):
 def _settled(head, cal):
     """The sessions a frame holds settled: those of its stretch whose data had ended (plus the feed's delay) when it was asked."""
     import bisect
-    asked_min = int(head["asked_at"] // 60)
+    asked = int(head["asked_at"]) * XT.NS                 # the header keeps the epoch second it was asked at
     a, b = head["asked"]["from"], head["asked"]["to"]
-    return [d for d in cal.dates[bisect.bisect_left(cal.dates, a):bisect.bisect_right(cal.dates, b)] if settled_at(d, cal) <= asked_min]
+    return [d for d in cal.dates[bisect.bisect_left(cal.dates, a):bisect.bisect_right(cal.dates, b)] if settled_at(d, cal) <= asked]
 
 
 def _by_session(results, head, days):
@@ -232,7 +232,7 @@ def _same_as_held(size, scope, root, cal, reply, new_results, days):
 
 
 def settled_at(session, cal=None):
-    """The instant (exchange minutes, XT.inst) from which a reply holds a session: its regular trading's end plus the feed's delay (what
+    """The moment (nanoseconds, XT.inst) from which a reply holds a session: its regular trading's end plus the feed's delay (what
     comes later arrives through the re-check of the newest sessions)."""
     cal = cal or XT.Calendar.xnys()
     return cal.close(session) + FEED_DELAY
@@ -312,7 +312,7 @@ def _selftest():
     d1, d2, d3 = "2025-03-03", "2025-03-04", "2025-03-05"
 
     def ms(day, hhmm):                                        # a wall time of a session's day -> Polygon's epoch ms (the session opens 09:30)
-        return (cal.open(day) + int(hhmm[:2]) * 60 + int(hhmm[3:]) - 570) * 60000
+        return XT.et(day, hhmm) // 1_000_000
 
     def page(cands, nxt=None):
         d = {"ticker": "RIG", "status": "OK", "request_id": "r%d" % len(cands), "resultsCount": len(cands), "results": cands}
@@ -326,7 +326,7 @@ def _selftest():
     def reply(scope, frm, to, pgs, asked_at):
         return {"size": "1minute", "scope": scope, "url": "u/%s/%s" % (frm, to), "asked": {"from": frm, "to": to}, "asked_at": asked_at,
                 "got_at": asked_at + 1, "pages": pgs}
-    after = (settled_at(d3, cal) + 5) * 60                    # asked when all three sessions had settled
+    after = settled_at(d3, cal) // XT.NS + 300                # asked (epoch seconds) five minutes after all three sessions had settled
     p1 = page([bar(d1, "09:30", 10.0), bar(d1, "15:59", 10.5)], nxt="next")
     p2 = page([bar(d2, "09:30", 11.0), bar(d3, "09:31", 12.0, v=36371.557158)])
     r1 = reply("RIG", d1, d3, [p1, p2], after)
@@ -351,11 +351,11 @@ def _selftest():
     chk("...and the newest frame holding a session is the one read", [c["c"] for c in read("1minute", "RIG", d1, d3, root)] == [10.0, 10.5, 11.25, 12.0]
         and pages("1minute", "RIG", frames("1minute", "RIG", root)[0], root) == [p1, p2])
     # WHEN A FACT IS KNOWN: a frame asked in the middle of d3's session does not hold d3; asked after d3 settled it does
-    mid = (cal.open(d3) + 120) * 60
+    mid = cal.open(d3) // XT.NS + 7200                        # two hours into the session (epoch seconds)
     add({"size": "1minute", "scope": "MID", "url": "u", "asked": {"from": d2, "to": d3}, "asked_at": mid, "got_at": mid, "pages": [page([bar(d2, "10:00", 5.0), bar(d3, "09:45", 6.0)])]}, root)
     chk("a frame asked mid-session holds the sessions settled before it, never the one under way", held("1minute", "MID", root) == {d2: 0}
         and [c["c"] for c in read("1minute", "MID", d2, d3, root)] == [5.0])
-    late = (settled_at(d3, cal)) * 60
+    late = settled_at(d3, cal) // XT.NS
     add({"size": "1minute", "scope": "MID", "url": "u", "asked": {"from": d3, "to": d3}, "asked_at": late, "got_at": late, "pages": [page([bar(d3, "09:45", 6.0), bar(d3, "15:59", 6.5)])]}, root)
     chk("...asked once its data ended plus the feed's delay, it holds it", held("1minute", "MID", root) == {d2: 0, d3: 1}
         and [c["c"] for c in read("1minute", "MID", d2, d3, root)] == [5.0, 6.0, 6.5])

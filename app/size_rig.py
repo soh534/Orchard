@@ -51,7 +51,7 @@ SESSION = (False, True, False)                            # the parts of the day
 
 def first_n(cal, size, n):
     """The first n candles of `size` from START's 04:00, in the session: [(start, end)] nanoseconds - the one cut lays them out."""
-    t0 = XT.ns_et(START, "04:00")
+    t0 = XT.et(START, "04:00")
     reach = 10 * 24 * 3600 * NS
     while True:
         got = XT.spans(cal, t0, t0 + reach, size, parts=SESSION)
@@ -120,7 +120,7 @@ def build_world(cal, seq):
             d = XT.at_ms(r["t"]).date().isoformat()
             by_month.setdefault((ticker, d[:7]), []).append(r)
             by_session.setdefault(d, {}).setdefault(ticker, []).append(r)
-        d0, d1 = XT.wall_ns(lay[0][0])[:10], XT.wall_ns(lay[-1][1] - 1)[:10]
+        d0, d1 = XT.wall(lay[0][0])[:10], XT.wall(lay[-1][1] - 1)[:10]
         made[size] = (ticker + "@" + d0, ticker, d0, d1)
     for (ticker, month), rows in sorted(by_month.items()):
         y, m = map(int, month.split("-"))
@@ -264,7 +264,7 @@ def same_trades(got, want):
 
 def day_of(t):
     """The exchange date of a moment (nanoseconds)."""
-    return XT.wall_ns(t)[:10]
+    return XT.wall(t)[:10]
 
 
 world_lay = {}

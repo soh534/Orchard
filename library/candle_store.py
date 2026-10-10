@@ -28,6 +28,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
   read_ints(size, scope)          the whole file's int64 rows (the dataset build copies cells)
   sessions(size, scope)           (first, last) session the file holds, or None
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
+  asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
   scopes(size) / sizes()          the securities with a file of `size` / the sizes the archive holds
 
 Run: python candle_store.py (rigs on a temporary archive and store)."""
@@ -36,6 +37,7 @@ import os
 import struct
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -84,9 +86,19 @@ def sizes(arch=None):
     return sorted(out)
 
 
+_MARKET = {}                                      # (size, archive) -> (whether a whole-market pack is there, when looked): a pack, once there, stays (append-only)
+_MARKET_LOOK = 60.0                               # s between looks for a pack not there yet (a machine's first sync writes it)
+
+
 def market(size, arch=None):
     """Whether the archive keeps this size's candles as whole-market replies (the pack a security's file is taken from)."""
-    return arc.path_of(archive_size(size), pf.MARKET, arch).exists()
+    key = (size, str(arch if arch is not None else paths.ARCHIVE))
+    hit = _MARKET.get(key)
+    if hit is not None and (hit[0] or time.time() - hit[1] < _MARKET_LOOK):
+        return hit[0]
+    there = arc.path_of(archive_size(size), pf.MARKET, arch).exists()
+    _MARKET[key] = (there, time.time())
+    return there
 
 
 def encode(cands, size, where="", cal=None):
@@ -100,7 +112,7 @@ def encode(cands, size, where="", cal=None):
     s, e = XT.span_many(cal, t, size)
     if n and (s < 0).any():
         k = int(np.flatnonzero(s < 0)[0])
-        raise ValueError("%s: a candle stamped %s lies in no trading day" % (where, XT.wall_ns(int(t[k]))))
+        raise ValueError("%s: a candle stamped %s lies in no trading day" % (where, XT.wall(int(t[k]), True)))
     out[:, 0], out[:, 1] = s, e
     for j, f in enumerate(FIELDS[2:], 2):
         v = np.fromiter(((np.nan if c.get(f) is None else c[f]) for c in cands), dtype=np.float64, count=n)
@@ -116,7 +128,16 @@ def encode(cands, size, where="", cal=None):
     return out
 
 
+_HEADS = OrderedDict()                            # str(path) -> ((mtime, size), header): a file's header kept while the file is unchanged
+
+
 def _head(path):
+    st = fileio.stat(path)
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _HEADS.get(str(path))
+    if hit is not None and hit[0] == key:
+        _HEADS.move_to_end(str(path))
+        return hit[1]
     with fileio.open_read(path) as fh:
         magic, hl = struct.unpack("<4sI", fh.read(8))
         if magic != MAGIC:
@@ -124,6 +145,9 @@ def _head(path):
         h = json.loads(fh.read(hl).decode("utf-8"))
     if h.get("fields") != FIELDS or h.get("scales") != SCALES or h.get("null") != NULL:
         return None                                  # another format: rebuilt, never read with this one's arithmetic
+    _HEADS[str(path)] = (key, h)
+    while len(_HEADS) > 4096:
+        _HEADS.popitem(last=False)
     return h
 
 
@@ -332,7 +356,8 @@ def refresh_market(size, arch=None, root=None, progress=None):
             tickers |= seen
             if progress is not None:
                 progress(min(c0 + MARKET_CHUNK, len(changed)), len(changed))
-        st = {"pack_bytes": pb, "frames": len(fr), "held": held, "changed_at": time.time() if changed else st.get("changed_at"), "tickers": sorted(tickers)}
+        st = {"pack_bytes": pb, "frames": len(fr), "held": held, "asked": arc.asked(asz, mk, arch), "changed_at": time.time() if changed else st.get("changed_at"),
+              "tickers": sorted(tickers)}
         sp.parent.mkdir(parents=True, exist_ok=True)
         fileio.write_json(sp, st)
         _MSTATE[str(sp)] = (os.path.getmtime(sp), st)
@@ -357,18 +382,56 @@ def _read_state(sp):
     try:
         mt = os.path.getmtime(sp)
     except OSError:
-        return {"pack_bytes": 0, "frames": 0, "held": {}, "changed_at": None, "tickers": []}
+        return {"pack_bytes": 0, "frames": 0, "held": {}, "asked": {}, "changed_at": None, "tickers": []}
     hit = _MSTATE.get(str(sp))
     if hit and hit[0] == mt:
         return hit[1]
     st = fileio.read_json(sp)
+    if "asked" not in st:                            # a state of the earlier format (no moments): taken in again - its sessions unchanged, the moments added
+        st = dict(st, pack_bytes=0, asked={})
     _MSTATE[str(sp)] = (mt, st)
     return st
 
 
 def market_state(size, root=None):
-    """The whole-market pack's state as last taken in (no refresh): {pack_bytes, frames, held, changed_at, tickers}."""
+    """The whole-market pack's state as last taken in (no refresh): {pack_bytes, frames, held, asked, changed_at, tickers}."""
     return _read_state(_mstate_path(size, root))
+
+
+NEVER = -1                                        # a session never asked
+_ASKED = OrderedDict()                            # (size, the file the moments come from) -> (its bytes, the moments by trading day)
+_ASKED_MAX = 512
+
+
+def asked(size, scope, arch=None, root=None):
+    """WHEN EACH SESSION'S DATA WAS SEEN (2026-10-11): the moment (nanoseconds) the archive last asked each session of `scope` and held it
+    settled - by a frame or a confirmation (candles_archive.asked) - as an array by the calendar's trading days, NEVER for one never asked.
+    The data of a session reaches no further than that moment less the feed's delay (candles.StoreRecord.reach). A size kept as
+    whole-market replies: the pack's moments, as refresh_market took them in."""
+    cal = XT.Calendar.xnys()
+    if market(size, arch):
+        st = refresh_market(size, arch, root) or _read_state(_mstate_path(size, root))
+        key, ck, got = st["pack_bytes"], (size, str(_mstate_path(size, root))), (lambda: st["asked"])
+    else:
+        asz = archive_size(size)
+        pack = arc.path_of(asz, scope, arch)
+        try:
+            key = os.path.getsize(pack)
+        except OSError:
+            key = None
+        ck, got = (size, str(pack)), (lambda: arc.asked(asz, scope, arch))
+    hit = _ASKED.get(ck)
+    if hit is not None and hit[0] == key:
+        _ASKED.move_to_end(ck)
+        return hit[1]
+    out = np.full(len(cal.dates), NEVER, dtype=np.int64)
+    for d, sec in got().items():
+        if cal.has(d):
+            out[cal.index(d)] = int(sec) * XT.NS
+    _ASKED[ck] = (key, out)
+    while len(_ASKED) > _ASKED_MAX:
+        _ASKED.popitem(last=False)
+    return out
 
 
 def scopes(size, root=None):
@@ -447,7 +510,7 @@ def _selftest():
         return ns(day, k) // _MS
 
     def rep(scope, frm, to, cands, asked=None):
-        t = (arc.settled_at(to, cal) + 1) * 60 if asked is None else asked
+        t = arc.settled_at(to, cal) // XT.NS + 60 if asked is None else asked
         return {"size": "1minute", "scope": scope, "url": "u", "asked": {"from": frm, "to": to}, "asked_at": t, "got_at": t,
                 "pages": [json.dumps({"results": cands}).encode()]}
 
@@ -480,7 +543,7 @@ def _selftest():
     chk("a missing value is none (NaN), never zero", np.isnan(g["o"][0]) and np.isnan(g["vw"][0]) and g["c"][0] == 5.0 and g["v"][0] == 0)
     refused = 0
     for bad in ([{"t": ms(d[0], 0), "o": 1e13, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1, "n": 1}],
-                [{"t": XT.ns_et("2025-03-01", "12:00") // _MS, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1, "n": 1}]):
+                [{"t": XT.et("2025-03-01", "12:00") // _MS, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1, "n": 1}]):
         try:
             encode(bad, "1m", "rig", cal)
         except ValueError:
@@ -501,7 +564,7 @@ def _selftest():
     MS = td / "mstore"
 
     def mrep(day, bars, asked=None):
-        t = (arc.settled_at(day, cal) + 1) * 60 if asked is None else asked
+        t = arc.settled_at(day, cal) // XT.NS + 60 if asked is None else asked
         return {"size": "1day", "scope": "@market", "url": "g", "asked": {"from": day, "to": day}, "asked_at": t, "got_at": t,
                 "pages": [json.dumps({"results": bars}).encode()]}
 

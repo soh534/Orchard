@@ -1,27 +1,28 @@
-"""THE TIMELINE (2026-09-30). The engine's time and its ONE DOOR to prices.
+"""THE TIMELINE (2026-09-30). The engine's time and its ONE DOOR to prices - one rule at every candle size (2026-10-11: a candle is one concept;
+its size is only a parameter value).
 
-  Calendar  the exchange's sessions from ONE source, the exchange_calendars package (XNYS): each session's open and close, early closes
-            included. An instant is a whole minute counted from the epoch in UTC; `wall` shows it in exchange time.
+  Time      a moment is a whole nanosecond since the epoch (UTC) - the exchange calendar's own unit (exchange_time).
   Clock     "now"; it only moves forward.
-  Door      the only way a strategy or an indicator reads prices. It hands out candles of any size that have CLOSED by now: a daily candle
-            exists from its session's close, a minute candle from the end of its minute, an N-minute candle from the end of its block
-            (blocks aligned to the session open), a week or a month from the close of the last session of that week or month. A read
-            past now raises LookAhead, inside the function, whatever the caller meant. A session that has not begun has no minutes yet:
-            asking for them is asking for the future.
-  Source    the full data, the engine's own and never handed to a strategy: the day store's settled daily candles and the minute store's
-            regular-session minutes (StoreSource), hand-built tapes for the rigs (TapeSource), and the data cut at an instant for the
-            causality check (Truncated).
+  Door      the only way a strategy or an indicator reads prices: door.candles(name, size) - the candles of that size that have ENDED by
+            now and that the data reaches, at every size alike (a 1-day candle ends at the midnight after its trading day, a week at the
+            midnight after its last one, a 15-minute candle at its end; the data reaches a candle when every trading day it spans was
+            seen up to its end - candles.Record.seen); door.so_far(name, size) - the candle holding now, from the stored candles that
+            ended by now. A read past what is known raises LookAhead, inside the function, whatever the caller meant.
+  Source    the full data, the engine's own and never handed to a strategy: each series' RECORDS - its stored candles of each stored size
+            (candles.Record: the store's StoreRecord, a broker's ticker's NamedRecord, a rig's or a line's Rows) - from which every size is
+            built by the candle layer's one rule (candles.cover: the largest stored candles that lie inside and hold the day, and how far
+            each day is seen; candles.reduce: the one reducer). StoreSource the candle store by permanent id; TickerSource by the tickers
+            the broker and the ledger say; TapeSource hand-built candles; Truncated the data as it stood at a moment.
   causal_series  runs a series function on the data cut at k and on the full data: the first k values must agree - a leak is caught.
 
 Run: python timeline.py"""
 import bisect
-import datetime as dt
-import functools
 import sys
 
 import numpy as np
 
 import exchange_time as XT
+
 
 class LookAhead(Exception):
     """A read of information that is not known at the clock's now."""
@@ -35,112 +36,82 @@ class NoData(Exception):
     """Data the engine or a strategy needs does not exist in the source."""
 
 
-_BAR_FIELDS = ("o", "h", "l", "c", "v", "vw")
+def _c():
+    import candles
+    return candles
 
 
-class Bars:
-    """A STRETCH OF CANDLES AS COLUMNS (2026-10-08, step 4 - the engine on the one read): t (whole minutes since the epoch, each candle's
-    first instant), o h l c v vw (float64; NaN = no value) - the one accessor's columns (candles.rows), sliced, never a Python object per
-    candle. A source hands a session's 1-minute candles this way; the matcher reads a block's extremes from slices and makes a row only for
-    a candle it resolves alone (row); the door assembles larger candles from them by the one assembler (candles.assemble)."""
-    __slots__ = ("t",) + _BAR_FIELDS
-
-    def __init__(self, t, o, h, l, c, v=None, vw=None):
-        n = len(t)
-        self.t = np.asarray(t, dtype=np.int64)
-        col = lambda x: np.full(n, np.nan) if x is None else np.asarray(x, dtype=np.float64)
-        self.o, self.h, self.l, self.c, self.v, self.vw = (col(x) for x in (o, h, l, c, v, vw))
-
-    @classmethod
-    def of(cls, cols):
-        """The one accessor's columns (candles.rows: start and end in nanoseconds) as the engine's bars. STEP 4 OWES THIS: the engine still
-        counts time in whole minutes (t) - the door through the accessor counts it in the accessor's own moments."""
-        return cls(cols["start"] // (60 * XT.NS), cols["o"], cols["h"], cols["l"], cols["c"], cols["v"], cols["vw"])
-
-    @classmethod
-    def from_rows(cls, rows):
-        """Rows of {t, o, h, l, c[, v, vw]} (a tape, a basket's line, a rig) as columns; None is NaN."""
-        f = lambda k: np.array([np.nan if r.get(k) is None else float(r[k]) for r in rows], dtype=np.float64)
-        return cls([int(r["t"]) for r in rows], f("o"), f("h"), f("l"), f("c"), f("v"), f("vw"))
-
-    def __len__(self):
-        return len(self.t)
-
-    def take(self, i, j):
-        """The candles i..j-1 (views of the same columns)."""
-        b = Bars.__new__(Bars)
-        b.t = self.t[i:j]
-        for k in _BAR_FIELDS:
-            setattr(b, k, getattr(self, k)[i:j])
-        return b
-
-    def between(self, lo, hi):
-        """The 1-minute candles that begin at or after lo and end by hi (whole minutes: a candle at t ends at t + 1)."""
-        i = int(np.searchsorted(self.t, lo, side="left"))
-        j = int(np.searchsorted(self.t, hi - 1, side="right"))
-        return self.take(i, max(i, j))
-
-    def row(self, i):
-        """One candle as a dict (None = no value) - made only where one candle is resolved alone."""
-        nn = lambda x: None if x != x else float(x)
-        return {"t": int(self.t[i]), "o": nn(self.o[i]), "h": nn(self.h[i]), "l": nn(self.l[i]), "c": nn(self.c[i]), "v": nn(self.v[i]), "vw": nn(self.vw[i])}
-
-    def cols_ms(self):
-        """The candle layer's column form (t in epoch-ms): candles.assemble's input."""
-        return {"t": self.t * 60000, **{k: getattr(self, k) for k in _BAR_FIELDS}}
+SESSION = (False, True, False)                       # the engine trades the regular session: the part of the trading day it reads
 
 
 class Source:
     """The full data - the engine's own, never handed to a strategy."""
 
-    def daily(self, name):
+    def records(self, name):
+        """The series' records (candles.Record), the largest size first - what every size is built from."""
         raise NotImplementedError
 
-    def minutes(self, name, date):
-        """The session's regular 1-minute candles as Bars (in time order); None when the name has none that session - absent data,
-        never an empty session."""
-        raise NotImplementedError
+    def reach(self, name, k):
+        """THE MOMENT THE SERIES' DATA REACHES ON TRADING DAY k (calendar index; one rule 2026-10-11): the furthest any of its records has
+        seen the day (candles.Record.seen) - candles.WHOLE for a day it did not live in, candles.NEVER for one whose data has not come."""
+        C = _c()
+        out = C.NEVER
+        for r in self.records(name):
+            out = max(out, int(r.seen(k, k, r.held(k, k))[0]))
+        return out
 
-    def sessions(self, name):
-        """The settled sessions the name traded in: every session with a daily candle. The session under way is the run loop's to add
-        (simulate._live: under_way, asked when the strategy decides inside a session)."""
-        return [r["date"] for r in self.daily(name)]
-
-    def under_way(self, name):
-        """THE SESSION UNDER WAY (2026-10-09): (its date, the instant the name's data of it reaches - the end of the last minute held) for
-        a session the name has minutes in and no settled day yet; None when everything it holds is settled. Polygon's feed sends a
-        session's minutes in time order, so every minute before the last one held has arrived: a candle of that session is known once
-        it has ended AND the data reaches its end (the door), never a candle the feed has not finished."""
+    def latest(self):
+        """The latest moment any data could exist (None: none beyond what the records hold) - the wall clock for a source with a feed;
+        the trading day it falls in is the session under way."""
         return None
 
     def horizon(self):
-        """The last instant the data reaches (None: all of it)."""
+        """The last moment the data reaches as a whole (None: all of it) - the moment a Truncated source was cut at."""
         return None
 
     def born(self, name):
-        """THE MOMENT THE SERIES EXISTS (2026-10-08: model the world, then make wrong impossible): the instant from which
+        """THE MOMENT THE SERIES EXISTS (2026-10-08: model the world, then make wrong impossible): the moment from which
         `name` is information at all - a basket chosen at a close exists from that close (library/selection.py: its members are a
-        fact born there); None: always. The door refuses it before then, as it refuses a candle not closed; the run loop decides only
+        fact born there); None: always. The door refuses it before then, as it refuses a candle not ended; the run loop decides only
         from then (simulate). Its past, read from then on, is ordinary history."""
         return None
 
     def closes_only(self, name):
-        """True for a series that has its closes alone (a cluster's line - library/basket_strategy.py): its weeks and months are
-        assembled from the closes (candles.period_candles closes_only)."""
+        """True for a series that has its closes alone (a cluster's line - library/basket_strategy.py)."""
         return False
+
+    def finest(self, name):
+        """The size of the finest prices there are (candles.FINEST - a fact of the world, not of the records this source holds: a source
+        without them cannot settle what only they can tell)."""
+        return _c().FINEST
+
+    def first(self, name, size):
+        """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
+        whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
+        cal = XT.Calendar.xnys()
+        got = [r.first() for r in self.records(name) if XT.nests(cal, r.size, size)]
+        got = [k for k in got if k is not None]
+        return min(got) if got else None
 
 
 class TapeSource(Source):
-    """Hand-built data: daily = {name: [candle, ...]}, minutes = {(name, date): [minute, ...]} (a minute's t = its first instant);
-    closes_only = the names that have their closes alone."""
+    """Hand-built candles: records = {name: [(size, [candle, ...]), ...]} - each candle {t: its start (a moment) or date: its trading day,
+    o h l c v vw n} laid out by the one cut (candles.Rows.of); closes_only = the names that have their closes alone; born = {name: the
+    moment it exists from}."""
 
-    def __init__(self, daily=None, minutes=None, closes_only=(), born=None):
-        self._d = daily or {}
-        self._m = minutes or {}
-        self._mb = {}                                      # (name, date) -> the session's rows as Bars, made once
-        self._uw = {}                                      # name -> its session under way (under_way), worked out once
+    def __init__(self, records=None, closes_only=(), born=None):
+        cal = XT.Calendar.xnys()
+        C = _c()
+        self._r = {}
+        for name, by in (records or {}).items():
+            got = [C.Rows.of(size, rows, cal) for size, rows in by if rows]
+            order = C.largest_first(cal, [g.size for g in got])
+            self._r[name] = sorted(got, key=lambda g: order.index(g.size))
         self._co = set(closes_only)
-        self._born = dict(born or {})                      # name -> the instant it exists from
+        self._born = dict(born or {})
+
+    def records(self, name):
+        return self._r.get(name, [])
 
     def closes_only(self, name):
         return name in self._co
@@ -148,98 +119,79 @@ class TapeSource(Source):
     def born(self, name):
         return self._born.get(name)
 
-    def daily(self, name):
-        return self._d.get(name, [])
-
-    def minutes(self, name, date):
-        k = (name, date)
-        if k not in self._mb:
-            rows = self._m.get(k)
-            self._mb[k] = Bars.from_rows(rows) if rows else None
-        return self._mb[k]
-
-    def under_way(self, name):
-        """A session the tape gives minutes and no daily candle, after its last daily candle: the session under way, as far as its minutes
-        go."""
-        if name not in self._uw:
-            ds = [r["date"] for r in self.daily(name)]
-            later = sorted(d for (n, d) in self._m if n == name and self._m[(n, d)] and (not ds or d > ds[-1]))
-            self._uw[name] = (later[-1], int(self.minutes(name, later[-1]).t[-1]) + 1) if later else None
-        return self._uw[name]
-
 
 class StoreSource(Source):
-    """The app's stores: the day store's settled daily candles and the security's regular-session 1-minute candles (the one
-    accessor, candles.rows - a month read on its first ask), under the ticker the security carried on each day (an ended security under a reused
-    ticker, T~YEAR, and a renamed one are read by the label they traded under). A session with no minutes is None - absent data, never
-    an empty day."""
+    """The app's candle store by permanent id (candles.store_records): each security's records under the names it carried, its splits
+    applied, the feed's candles of the session under way."""
 
     def __init__(self):
-        self._d = {}
-        self._m = {}
-        self._uw = {}
+        self._recs = {}
 
-    def daily(self, name):
-        if name not in self._d:
-            import candles as _c
-            self._d[name] = [{"date": b["date"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"], "v": b.get("v"), "vw": b.get("vw")}
-                             for b in _c.candles(name, "1D", forming=False) if b.get("c") is not None and b.get("o") is not None]   # THE SETTLED READ: the feed is never asked for today
-        return self._d[name]
+    def records(self, name):
+        if name not in self._recs:
+            self._recs[name] = _c().store_records(name, live=True)
+        return self._recs[name]
 
-    def minutes(self, name, date):
-        key = (name, date[:4])
-        if key not in self._m:
-            import candles as _c
-            y = date[:4]
-            cal = XT.Calendar.xnys()
-            cols = _c.rows(name, "1m", *XT.stretch(cal, y + "-01-01", y + "-12-31"))   # THE SECURITY's 1-minute candles of the session - the one accessor, a year at a time (identity, splits)
-            by = {}
-            if len(cols["start"]):
-                ks = XT.days_of(cal, cols["start"])
-                whole = Bars.of(cols)
-                starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
-                for a, b in zip(starts.tolist(), np.r_[starts[1:], len(ks)].tolist()):
-                    by[cal.dates[ks[a]]] = whole.take(a, b)   # a session: a slice of the year's columns
-            self._m[key] = by
-        return self._m[key].get(date)
+    def latest(self):
+        return XT.inst(XT.now())
 
-    def under_way(self, name):
-        """Today's session when the name has minutes in it (the feed's, candles.today_minutes) and its day has not settled in the store."""
-        if name not in self._uw:                       # as read by this source (one run): the feed's minutes at that moment - the feed alone, never the archive (no month is asked for it)
-            import candles as _c
-            today, cal = XT.today(), XT.Calendar.xnys()
-            ds = self.daily(name)
-            last = None
-            if cal.has(today) and not (ds and ds[-1]["date"] >= today):
-                op, cl = cal.open(today), cal.close(today)
-                ts = [int(r["t"]) // 60000 for r in _c.today_minutes(name) if r.get("t") is not None]
-                ts = [t for t in ts if op <= t < cl]                   # the regular session's minutes, as the source's minutes are
-                last = max(ts) if ts else None
-            self._uw[name] = (today, last + 1) if last is not None else None
-        return self._uw[name]
+
+class TickerSource(StoreSource):
+    """THE BROKER'S AND THE LEDGER'S TICKERS (2026-10-11): a name is a ticker as IBKR says it, read each trading day as the security it named
+    that day (candles.named_records - the ledger is kept in the broker's words; every price read for it asks which security it named)."""
+
+    def records(self, name):
+        if name not in self._recs:
+            self._recs[name] = _c().named_records(name, live=True)
+        return self._recs[name]
+
+
+class _Cut:
+    """A record as it stood at the moment `cut`: its candles that had ended by then; a trading day it holds, once that day has ended -
+    or, on the day the cut falls in, when its candles lie inside the day (they can end before it does); no day seen past the cut."""
+
+    def __init__(self, r, cut, cal):
+        self.r, self.cut, self.cal, self.size = r, cut, cal, r.size
+        pre = XT.day_parts(cal)[0]
+        self._k = int(np.searchsorted(pre, cut, side="right")) - 1    # the trading day the cut falls in (or the last one before it)
+        sp = XT.span(cal, cut, r.size)
+        self._partial = sp is not None and self._k >= 0 and sp[0] > int(pre[self._k])
+
+    def held(self, k0, k1):
+        post = XT.day_parts(self.cal)[3]
+        out = set()
+        for k in self.r.held(k0, min(k1, self._k)):
+            if int(post[k]) <= self.cut or (k == self._k and self._partial):
+                out.add(k)
+        return out
+
+    def read(self, k0, k1):
+        got = self.r.read(k0, k1)
+        return {f: v[got["end"] <= self.cut] for f, v in got.items()}
+
+    def seen(self, k0, k1, held):
+        return np.minimum(self.r.seen(k0, k1, held), self.cut)
+
+    def first(self):
+        k = self.r.first()
+        return k if k is not None and k <= self._k else None
 
 
 class Truncated(Source):
-    """The data as it stood at an instant: daily candles closed by then, minutes ended by then."""
+    """The data as it stood at the moment `cut`: every record's candles that had ended by then, no day seen past it."""
 
     def __init__(self, src, cal, cut):
         self._s, self._cal, self._cut = src, cal, cut
+        self._recs = {}
 
-    def daily(self, name):
-        return [r for r in self._s.daily(name) if self._cal.close(r["date"]) <= self._cut]
+    def records(self, name):
+        if name not in self._recs:
+            self._recs[name] = [_Cut(r, self._cut, self._cal) for r in self._s.records(name)]
+        return self._recs[name]
 
-    def sessions(self, name):
-        """The sessions the name has traded in by the cut: the one under way at the cut included - its minutes so far are known, its
-        daily candle is not."""
-        return [r["date"] for r in self._s.daily(name) if self._cal.open(r["date"]) < self._cut]
-
-    def under_way(self, name):
-        """The session under way at the cut: a settled day the cut falls inside (its minutes ended by the cut), or the source's own session
-        under way - its data reaching the earlier of its last minute and the cut."""
-        u = self._s.under_way(name)
-        if u is not None and self._cal.open(u[0]) < self._cut:
-            return u[0], min(u[1], self._cut)
-        return None
+    def latest(self):
+        lt = self._s.latest()
+        return None if lt is None else min(lt, self._cut)
 
     def horizon(self):
         return self._cut
@@ -250,14 +202,11 @@ class Truncated(Source):
     def born(self, name):
         return self._s.born(name)
 
-    def minutes(self, name, date):
-        if self._cal.open(date) >= self._cut:
-            return None
-        bars = self._s.minutes(name, date)
-        if bars is None:
-            return None
-        bars = bars.take(0, int(np.searchsorted(bars.t, self._cut - 1, side="right")))   # the minutes ended by the cut
-        return bars if len(bars) else None
+    def first(self, name, size):
+        return self._s.first(name, size)
+
+    def finest(self, name):
+        return self._s.finest(name)
 
 
 class Clock:
@@ -268,19 +217,26 @@ class Clock:
 
     def advance(self, t):
         if t < self.now:
-            raise ValueError("the clock does not go back: %s -> %s" % (XT.wall(self.now), XT.wall(t)))
+            raise ValueError("the clock does not go back: %s -> %s" % (XT.wall(self.now, True), XT.wall(t, True)))
         self.now = t
 
 
+def _dict(cols, i, cal, days_s, days_e):
+    """Candle i of the columns as the engine's dict: t, t_end (its start and end - moments), date / dateStart (the trading days it ends
+    / starts in), o h l c, v (millions of shares - the candle service's one unit), vw, n; a value it does not have is None."""
+    nn = lambda x: None if x != x else float(x)
+    return {"t": int(cols["start"][i]), "t_end": int(cols["end"][i]), "date": cal.dates[int(days_e[i])], "dateStart": cal.dates[int(days_s[i])],
+            "o": nn(cols["o"][i]), "h": nn(cols["h"][i]), "l": nn(cols["l"][i]), "c": nn(cols["c"][i]),
+            "v": None if cols["v"][i] != cols["v"][i] else float(cols["v"][i]) / 1e6, "vw": nn(cols["vw"][i]), "n": 0 if cols["n"][i] != cols["n"][i] else int(cols["n"][i])}
+
+
 class CandleView:
-    """The candles of one series that have closed by now. Index, slice, iterate - within the known; any reach past it is LookAhead."""
+    """The candles of one series that are known: index, slice, iterate - within the known; any reach past it is LookAhead."""
 
-    __slots__ = ("_rows", "_n", "_what", "_by_date", "_known_of")
+    __slots__ = ("_s", "_n", "_what")
 
-    def __init__(self, rows, n, what, known_of=None):
-        self._rows, self._n, self._what = rows, n, what
-        self._by_date = None
-        self._known_of = known_of                               # date -> the instant that candle exists (for at())
+    def __init__(self, series, n, what):
+        self._s, self._n, self._what = series, n, what
 
     def __len__(self):
         return self._n
@@ -291,57 +247,149 @@ class CandleView:
     def __getitem__(self, i):
         n = self._n
         if isinstance(i, slice):
-            a, b, s = i.start, i.stop, i.step
+            a, b, _s = i.start, i.stop, i.step
             if b is not None and ((b >= 0 and b > n) or (b < 0 and b + n > n)):
                 raise self._past(b)
             if a is not None and a >= 0 and a > n:
                 raise self._past(a)
-            return self._rows[:n][i]
+            return [self._s.row(k) for k in range(n)[i]]
         if i < 0:
             i += n
             if i < 0:
                 raise IndexError("%s: index before the first candle" % self._what)
         if i >= n:
             raise self._past(i)
-        return self._rows[i]
+        return self._s.row(i)
 
     def __iter__(self):
         for k in range(self._n):
-            yield self._rows[k]
+            yield self._s.row(k)
 
     def last(self):
         if self._n == 0:
             raise IndexError("%s: no candle known yet" % self._what)
-        return self._rows[self._n - 1]
+        return self._s.row(self._n - 1)
 
     def at(self, date):
-        """The candle of a session date. Not yet closed: LookAhead. Closed but absent: KeyError (the name did not trade)."""
-        if self._by_date is None:
-            self._by_date = {r.get("date"): k for k, r in enumerate(self._rows)}
-        k = self._by_date.get(date)
+        """The first candle ending in the trading day `date`. Not yet known: LookAhead. Known and absent: KeyError (the name did not trade)."""
+        k = self._s.by_date(date)
         if k is not None and k >= self._n:
-            raise LookAhead("%s: the candle of %s is not closed yet" % (self._what, date))
+            raise LookAhead("%s: the candle of %s is not known yet" % (self._what, date))
         if k is None:
-            if self._known_of is not None and self._known_of(date) is not None and self._known_of(date) > self._known_of(None):
-                raise LookAhead("%s: the candle of %s is not closed yet" % (self._what, date))
+            if self._s.unknown_day(date, self._n):
+                raise LookAhead("%s: the candle of %s is not known yet" % (self._what, date))
             raise KeyError("%s: no candle for %s" % (self._what, date))
-        return self._rows[k]
+        return self._s.row(k)
+
+    def between(self, t0, t1):
+        """The known candles that begin at or after t0 and end by t1."""
+        a = int(np.searchsorted(self._s.cols["start"][:self._n], t0, side="left"))
+        b = int(np.searchsorted(self._s.cols["end"][:self._n], t1, side="right"))
+        return [self._s.row(k) for k in range(a, max(a, b))]
 
 
-def _res_minutes(res):
-    if res.endswith("m") and res[:-1].isdigit() and int(res[:-1]) >= 1:
-        return int(res[:-1])
-    raise ValueError("a candle size is 1D, 1W, 1M or Nm: %r" % res)
+class _Series:
+    """THE CANDLES OF ONE SERIES AT ONE SIZE, built from its records chunk by chunk as far as the clock needs (each chunk ends at the start
+    of a candle of that size, so no candle is cut in two): columns {start, end, o h l c v vw n}, in time order, from `since` (a moment;
+    None: the series' first trading day)."""
+
+    CHUNK = 260                                          # trading days a chunk reads at least
+
+    def __init__(self, src, name, size, cal, since=None):
+        self.src, self.name, self.size, self.cal = src, name, size, cal
+        C = _c()
+        self.cols = C._empty_rows(ok=True)
+        pre = XT.day_parts(cal)[0]
+        if since is None:
+            k = src.first(name, size)
+            sp = None if k is None else XT.span(cal, int(pre[k]), size)
+            self.to = None if sp is None else sp[0]             # from the candle holding the series' first trading day
+        else:
+            sp = XT.span(cal, since, size)
+            self.to = int(since) if sp is None else (sp[0] if sp[0] >= since else sp[1])
+        self._ds = self._de = np.empty(0, dtype=np.int64)
+        lt = src.latest()                                     # the session under way: its day is read only when the moment asked reaches into it (its feed costs a call)
+        self._last = int(np.searchsorted(pre, lt, side="right")) - 1 if lt is not None else bisect.bisect_right(cal.dates, XT.today()) - 1
+        self.missing = set()                                  # traded days whose candles of this size cannot be built (candles.uncovered)
+        self._seen = np.full(len(cal.dates), C.NEVER, dtype=np.int64)   # how far each trading day built is seen (candles.Cover.seen)
+        self._reach = None                                    # (candles built, the first the data does not reach)
+
+    def extend(self, t):
+        """Build until the candles ending by t are all there."""
+        C = _c()
+        pre, _op, _cl, post = XT.day_parts(self.cal)
+        while self.to is not None and self.to < t:
+            k_from = int(np.searchsorted(post, self.to, side="right"))
+            if k_from > self._last:
+                self.to = None
+                break
+            cap = self._last + 1 if t > int(pre[self._last]) else self._last   # today's day is read only when the moment asked reaches into it
+            k_to = min(max(k_from + self.CHUNK, int(np.searchsorted(pre, t, side="right"))), cap)
+            if k_to <= k_from:
+                break
+            last_chunk = k_to - 1 >= self._last
+            end = int(post[self._last]) if last_chunk else int(pre[k_to])
+            if not last_chunk:
+                sp = XT.span(self.cal, end, self.size)
+                if sp is not None:
+                    if sp[0] > self.to:
+                        end = sp[0]                                  # the chunk ends where a candle begins
+                    elif sp[1] <= t or cap > self._last:
+                        end = sp[1]
+                    else:
+                        break                                        # the next candle has not ended by t: nothing more to build yet
+            k0, k1 = C.days_for(self.cal, self.size, self.to, end)
+            if k1 >= k0:
+                self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
+                cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1)
+                self._seen[k0:k1 + 1] = cov.seen
+                got = C.reduce(cov, self.size, self.cal, self.to, end, SESSION)
+                got = {f: v[(got["start"] >= self.to) & (got["start"] < end)] for f, v in got.items()}
+                if len(got["start"]):
+                    self.cols = {f: np.concatenate([self.cols[f], got[f]]) for f in self.cols}
+                    self._ds = XT.days_of(self.cal, self.cols["start"])
+                    self._de = XT.days_of(self.cal, self.cols["end"] - 1)
+            self.to = None if last_chunk else end
+
+    def seen(self, k):
+        """How far trading day k is seen, as the candles built over it found (NEVER before it is built)."""
+        return int(self._seen[k])
+
+    def known(self, now):
+        """How many candles are known at `now`: those that have ended by now and that the data reaches, up to the first that it does not."""
+        n = int(np.searchsorted(self.cols["end"], now, side="right"))
+        if self._reach is None or self._reach[0] != len(self.cols["ok"]):          # the first candle the data does not reach, once per build
+            short = np.flatnonzero(~self.cols["ok"])
+            self._reach = (len(self.cols["ok"]), int(short[0]) if len(short) else len(self.cols["ok"]))
+        return min(n, self._reach[1])
+
+    def days_end(self):
+        """The calendar index of the trading day each candle ends in."""
+        return self._de
+
+    def row(self, i):
+        return _dict(self.cols, i, self.cal, self._ds, self._de)
+
+    def by_date(self, date):
+        if not self.cal.has(date):
+            return None
+        k = self.cal.index(date)
+        i = int(np.searchsorted(self._de, k, side="left"))
+        return i if i < len(self._de) and int(self._de[i]) == k else None
+
+    def unknown_day(self, date, n):
+        """Is `date` a trading day after the known candles (no candle of it can be known yet)?"""
+        if not self.cal.has(date):
+            return False
+        return n == 0 or self.cal.index(date) > int(self._de[n - 1])
 
 
 class Door:
-    """The only way to read prices: candles closed by the clock's now."""
+    """The only way to read prices: candles that have ended by the clock's now and that the data reaches - one rule at every size."""
 
     def __init__(self, clock, source, cal):
         self._clock, self._src, self._cal = clock, source, cal
-        self._daily = {}
-        self._periods = {}
-        self._blocks = {}
+        self._series = {}
 
     def now(self):
         return self._clock.now
@@ -350,56 +398,61 @@ class Door:
         """The exchange calendar (session times are known in advance; no price comes through it)."""
         return self._cal
 
-    def _daily_of(self, name):
-        if name not in self._daily:
-            rows = self._src.daily(name)
-            self._daily[name] = (rows, [self._cal.close(r["date"]) for r in rows])
-        return self._daily[name]
-
-    def _known_date(self, date):
-        """The instant a session's candle exists; None for the clock (at's comparison)."""
-        if date is None:
-            return self._clock.now
-        return self._cal.close(date) if self._cal.has(date) else None
-
-    def candles(self, name, res="1D", day=None):
+    def _born(self, name):
         now = self._clock.now
         b = self._src.born(name)
         if b is not None and now < b:
             raise LookAhead("%s does not exist yet at %s: it exists from %s (the close its members were chosen at)" % (name, XT.wall(now), XT.wall(b)))
-        if res == "1D":
-            rows, known = self._daily_of(name)
-            return CandleView(rows, bisect.bisect_right(known, now), "%s 1D" % name, self._known_date)
-        if res in ("1W", "1M"):
-            if (name, res) not in self._periods:
-                import candles as _c
-                rows, _ = self._daily_of(name)
-                out = _c.period_candles(rows, res, closes_only=self._src.closes_only(name))   # THE ONE PERIOD ASSEMBLER - the chart's weeks and months (dateStart .. date)
-                known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]   # a week exists at the close of the calendar's last session of it, not of the name's last bar
-                self._periods[(name, res)] = (out, known)
-            out, known = self._periods[(name, res)]
-            return CandleView(out, bisect.bisect_right(known, now), "%s %s" % (name, res))
-        n_min = _res_minutes(res)
-        if day is None:
-            raise ValueError("an intraday candle needs its session: candles(name, %r, day=...)" % res)
-        op = self._cal.open(day)
-        if op >= now:
-            raise LookAhead("%s %s: the session of %s has not begun at %s" % (name, res, day, XT.wall(now)))
-        key = (name, res, day)
-        if key not in self._blocks:
-            bars = self._src.minutes(name, day)
-            if bars is None:
-                raise NoData("%s: no minutes for %s" % (name, day))
-            if n_min == 1:
-                blocks = [dict(bars.row(i), t_end=int(bars.t[i]) + 1) for i in range(len(bars))]
-            else:
-                import candles as _c
-                blocks = _c.assemble(bars.cols_ms(), n_min, closes_only=self._src.closes_only(name))   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
-            self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
-        blocks, known = self._blocks[key]
-        u = self._src.under_way(name)
-        lim = min(now, u[1]) if u is not None and u[0] == day else now     # the session under way: a candle is known once the data reaches its end
-        return CandleView(blocks, bisect.bisect_right(known, lim), "%s %s %s" % (name, res, day))
+
+    def series(self, name, size, since=None):
+        """The engine's own build of a series at a size (the run loop's schedule reads it; a strategy reads it only through candles)."""
+        key = (name, size, since)
+        if key not in self._series:
+            self._series[key] = _Series(self._src, name, size, self._cal, since)
+        return self._series[key]
+
+    def candles(self, name, size, since=None):
+        """The candles of `size` that have ended by now and that the data reaches (from `since`, a moment, when given)."""
+        self._born(name)
+        now = self._clock.now
+        s = self.series(name, size, since)
+        s.extend(now)
+        pre = XT.day_parts(self._cal)[0]
+        miss = [k for k in s.missing if int(pre[k]) < now]
+        if miss:
+            raise NoData("%s %s: no candles of %s can be built - the stored candles they need do not exist" % (name, self._cal.dates[min(miss)], size))
+        return CandleView(s, s.known(now), "%s %s" % (name, size))
+
+    def so_far(self, name, size):
+        """THE CANDLE HOLDING NOW, SO FAR: built by the one reducer from the series' stored candles that had ended by now (the data as it
+        stood - a 1-day candle's own record is not there before its end, its 1-minute candles are); None when nothing of it is known yet.
+        Its t_end is now, t_close the moment its price ends (the close of its last session, or its own end when that comes first)."""
+        self._born(name)
+        C = _c()
+        now = self._clock.now
+        sp = XT.span(self._cal, now, size)
+        if sp is None:
+            return None
+        pre = XT.day_parts(self._cal)[0]
+        k = int(np.searchsorted(pre, now, side="right")) - 1          # the trading day holding now
+        lim = min(now, max(int(pre[k]), self._src.reach(name, k)))    # as far as the data reaches into it
+        recs = [_Cut(r, lim, self._cal) for r in self._src.records(name)]
+        k0, k1 = C.days_for(self._cal, size, sp[0], now)
+        if k1 < k0:
+            return None
+        got = C.reduce(C.cover(recs, size, self._cal, k0, k1), size, self._cal, sp[0], now, SESSION)
+        i = np.flatnonzero(got["start"] == sp[0])
+        if not len(i):
+            return None
+        c = _dict(got, int(i[0]), self._cal, XT.days_of(self._cal, got["start"]), XT.days_of(self._cal, got["end"] - 1))
+        c["date"] = self._cal.dates[int(XT.days_of(self._cal, [now - 1])[0])]
+        c["t_end"] = now
+        c["t_close"] = XT.price_end(self._cal, sp[1])
+        return c
+
+    def finest(self, name):
+        """The size of the finest prices there are (Source.finest: below them unknown)."""
+        return self._src.finest(name)
 
 
 def _same(a, b):
@@ -424,40 +477,33 @@ def causal_series(fn, rows, cuts):
     return bad
 
 
-def _synth_day(cal, date, start, rng, step=0.0015, gaps=False):
-    """A session of hand-made minutes (a random walk; gapless: each minute opens at the last close) and its daily candle."""
-    op, cl = cal.open(date), cal.close(date)
-    px = start; mins = []
-    for t in range(op, cl):
+def synth_day(cal, date, start, rng, step=0.0015, gaps=False, size="1m"):
+    """A session of hand-made candles of `size` (a random walk; gapless: each opens at the last close) and the candle of its whole trading
+    day - laid out by the one cut over the regular session (an early close's included)."""
+    pts = XT.spans(cal, cal.open(date), cal.close(date), size, SESSION)
+    px = start
+    out = []
+    for s, _e in pts:
         o = px * (1 + rng.gauss(0, step * 3)) if (gaps and rng.random() < 0.02) else px
         c = o * (1 + rng.gauss(0, step))
-        h = max(o, c) * (1 + abs(rng.gauss(0, step / 2))); l = min(o, c) * (1 - abs(rng.gauss(0, step / 2)))
-        mins.append({"t": t, "o": o, "h": h, "l": l, "c": c, "v": 100, "vw": (h + l + c) / 3})   # a hand-made minute's VWAP: inside its range
+        h = max(o, c) * (1 + abs(rng.gauss(0, step / 2)))
+        l = min(o, c) * (1 - abs(rng.gauss(0, step / 2)))
+        out.append({"t": s, "o": o, "h": h, "l": l, "c": c, "v": 100, "vw": (h + l + c) / 3})   # a hand-made candle's VWAP: inside its range
         px = c
-    day = {"date": date, "o": mins[0]["o"], "h": max(m["h"] for m in mins), "l": min(m["l"] for m in mins), "c": mins[-1]["c"], "v": 100 * len(mins),
-           "vw": sum(m["vw"] * m["v"] for m in mins) / sum(m["v"] for m in mins)}
-    return day, mins
+    whole = {"date": date, "o": out[0]["o"], "h": max(m["h"] for m in out), "l": min(m["l"] for m in out), "c": out[-1]["c"], "v": 100 * len(out),
+             "vw": sum(m["vw"] * m["v"] for m in out) / sum(m["v"] for m in out)}
+    return whole, out
 
 
 def _selftest():
     import random
+    import candles as _cndl
     fails = []
 
     def chk(name, cond, note=""):
         if not cond:
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
-
-    cal = XT.Calendar.xnys()
-    rng = random.Random(3)
-    dates = cal.dates[cal.index("2024-01-02"):cal.index("2024-01-02") + 8]       # Tue 2 .. Thu 11 January 2024
-    daily = []; mins = {}; px = 100.0
-    for d in dates:
-        dy, mm = _synth_day(cal, d, px, rng)
-        daily.append(dy); mins[("T", d)] = mm; px = dy["c"]
-    src = TapeSource({"T": daily}, mins)
-    clock = Clock(XT.et("2024-01-04", "11:00")); door = Door(clock, src, cal)
-    v = door.candles("T", "1D")
 
     def raises(fn, exc=LookAhead):
         try:
@@ -466,96 +512,175 @@ def _selftest():
             return True
         return False
 
-    chk("at 11:00 on 2024-01-04 the daily candles known are those of the 2nd and the 3rd; the last is the 3rd",
-        len(v) == 2 and v[-1]["date"] == "2024-01-03" and [r["date"] for r in v] == ["2024-01-02", "2024-01-03"])
-    chk("ILLEGAL: reading today's daily candle at 11:00 raises LookAhead - by date, by index and by a slice reaching it",
+    cal = XT.Calendar.xnys()
+    rng = random.Random(3)
+    DAY, FINE = XT.size_named(1, "day"), XT.size_named(1, "minute")            # the rigs' stored sizes: a trading day's record and Polygon's finest
+    dates = cal.dates[cal.index("2024-01-02"):cal.index("2024-01-02") + 8]       # Tue 2 .. Thu 11 January 2024
+    days, fine, px = [], [], 100.0
+    for d in dates:
+        dy, mm = synth_day(cal, d, px, rng)
+        days.append(dy)
+        fine += mm
+        px = dy["c"]
+    per = {d: len([m for m in fine if XT.wall(m["t"])[:10] == d]) for d in dates}
+    src = TapeSource({"T": [(DAY, days), (FINE, fine)]})
+    midnight = lambda d: XT.stretch(cal, d, d)[1]                                 # the end of trading day d: the next midnight
+    clock = Clock(XT.et("2024-01-04", "11:00"))
+    door = Door(clock, src, cal)
+    v = door.candles("T", DAY)
+    chk("at 11:00 on 2024-01-04 the trading-day candles known are those of the 2nd and the 3rd (each ended at the midnight after its day)",
+        [r["date"] for r in v] == ["2024-01-02", "2024-01-03"])
+    chk("ILLEGAL: reading today's candle at 11:00 raises LookAhead - by date, by index and by a slice reaching it",
         raises(lambda: v.at("2024-01-04")) and raises(lambda: v[2]) and raises(lambda: v[0:3]) and raises(lambda: v[-1:5]))
-    vm = door.candles("T", "1m", day="2024-01-04")
-    chk("at 11:00 today's minutes known are 09:30 .. 10:59 (90 of them)", len(vm) == 90 and XT.wall(vm[-1]["t"]) == "2024-01-04 10:59")
-    chk("ILLEGAL: reading the 11:00 minute or the 11:01 minute at 11:00 raises LookAhead", raises(lambda: vm[90]) and raises(lambda: vm[91]))
-    v5 = door.candles("T", "5m", day="2024-01-04")
-    chk("five-minute candles aligned to the open: 18 have ended by 11:00, the last spans 10:55-11:00", len(v5) == 18 and XT.wall(v5[-1]["t"]) == "2024-01-04 10:55" and XT.wall(v5[-1]["t_end"]) == "2024-01-04 11:00")
+    vm = door.candles("T", FINE)
+    today_m = [r for r in vm if r["date"] == "2024-01-04"]
+    chk("at 11:00 the finest candles known run through the 2nd and the 3rd whole and today 09:30 .. 10:59",
+        len(vm) == per["2024-01-02"] + per["2024-01-03"] + len(today_m) and XT.wall(today_m[0]["t"]) == "2024-01-04 09:30" and XT.wall(vm[-1]["t"]) == "2024-01-04 10:59", str(len(vm)))
+    chk("ILLEGAL: reading past the known finest candles at 11:00 raises LookAhead", raises(lambda: vm[len(vm)]) and raises(lambda: vm[len(vm) + 1]))
+    v5 = [r for r in door.candles("T", "5m") if r["date"] == "2024-01-04"]
+    chk("5-minute candles counted from the open: 18 of today's have ended by 11:00, the last 10:55-11:00",
+        len(v5) == 18 and XT.wall(v5[-1]["t"]) == "2024-01-04 10:55" and XT.wall(v5[-1]["t_end"]) == "2024-01-04 11:00")
+    sf = door.so_far("T", DAY)
+    tm = [m for m in fine if XT.wall(m["t"])[:10] == "2024-01-04" and m["t"] < XT.et("2024-01-04", "11:00")]
+    chk("the trading day's candle so far at 11:00: built from today's finest candles ended by now (its own record is not there before its end) - the first open, the highest high, the last close",
+        sf is not None and abs(sf["o"] - tm[0]["o"]) < 1e-12 and abs(sf["h"] - max(m["h"] for m in tm)) < 1e-12 and abs(sf["c"] - tm[-1]["c"]) < 1e-12
+        and sf["t_end"] == clock.now and sf["t_close"] == cal.close("2024-01-04"), str(sf and (sf["o"], sf["c"])))
     clock.advance(cal.close("2024-01-04"))
-    v = door.candles("T", "1D")
-    chk("at the close (16:00) today's daily candle exists, equal to its minutes gathered", v.at("2024-01-04")["h"] == max(m["h"] for m in mins[("T", "2024-01-04")]) and len(v) == 3)
-    chk("ILLEGAL: reading tomorrow's candle at today's close raises LookAhead; so does asking for tomorrow's minutes (its session has not begun)",
-        raises(lambda: v.at("2024-01-05")) and raises(lambda: door.candles("T", "1m", day="2024-01-05")))
+    chk("at the session's close (16:00) today's trading-day candle is still not known - it ends at midnight",
+        raises(lambda: door.candles("T", DAY).at("2024-01-04")))
+    clock.advance(midnight("2024-01-04"))
+    v = door.candles("T", DAY)
+    chk("at midnight it is known, its record's own numbers", v.at("2024-01-04")["h"] == days[2]["h"] and len(v) == 3)
+    chk("ILLEGAL: reading tomorrow's candle at midnight raises LookAhead", raises(lambda: v.at("2024-01-05")))
     chk("the clock does not go back", raises(lambda: clock.advance(clock.now - 1), ValueError))
-    w = door.candles("T", "1W")
     clock.advance(cal.close("2024-01-05"))
+    w = door.candles("T", "1W")
+    clock.advance(midnight("2024-01-05"))
     w2 = door.candles("T", "1W")
-    chk("the week of 2 .. 5 January is one candle, not known at Thursday's close, known at Friday's (its last session)",
-        len(w) == 0 and len(w2) == 1 and w2[0]["o"] == daily[0]["o"] and w2[0]["c"] == daily[3]["c"] and w2[0]["h"] == max(r["h"] for r in daily[:4]))
-    early = [{"date": "2025-11-28", "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0}]
-    ce = Clock(XT.et("2025-11-28", "12:59")); de = Door(ce, TapeSource({"E": early}), cal)
-    n_before = len(de.candles("E", "1D")); ce.advance(XT.et("2025-11-28", "13:00"))
-    chk("an early close: the day after Thanksgiving's candle exists at 13:00, not at 12:59", n_before == 0 and len(de.candles("E", "1D")) == 1)
+    chk("the week of 2 .. 5 January is one candle, not known at Friday's close, known at the midnight after it",
+        len(w) == 0 and len(w2) == 1 and w2[0]["o"] == days[0]["o"] and w2[0]["c"] == days[3]["c"] and w2[0]["h"] == max(r["h"] for r in days[:4]))
+    _e0, em = synth_day(cal, "2025-11-28", 1.0, random.Random(1))
+    ce = Clock(XT.et("2025-11-28", "12:59"))
+    de = Door(ce, TapeSource({"E": [(FINE, em)]}), cal)
+    n_before = len(de.candles("E", "15m"))
+    ce.advance(XT.et("2025-11-28", "13:00"))
+    chk("an early close: the session's last 15-minute candle (12:45 - 13:00, cut by the close) is known at 13:00, not at 12:59",
+        n_before == 13 and len(de.candles("E", "15m")) == 14 and XT.wall(de.candles("E", "15m").last()["t_end"]) == "2025-11-28 13:00", str(n_before))
     tr = Truncated(src, cal, cal.close("2024-01-04"))
-    chk("the data as it stood at the 4th's close: three daily candles; the 4th's minutes whole; the 5th's none",
-        len(tr.daily("T")) == 3 and len(tr.minutes("T", "2024-01-04")) == 390 and tr.minutes("T", "2024-01-05") is None)
-    closes = [r["c"] for r in daily]
+    dtr = Door(Clock(cal.close("2024-01-04")), tr, cal)
+    chk("the data as it stood at the 4th's close: the trading-day candles of the 2nd and 3rd; every finest candle of the 4th; nothing of the 5th",
+        [r["date"] for r in dtr.candles("T", DAY)] == ["2024-01-02", "2024-01-03"] and len([r for r in dtr.candles("T", FINE) if r["date"] == "2024-01-04"]) == per["2024-01-04"]
+        and not [r for r in dtr.candles("T", FINE) if r["date"] == "2024-01-05"] and tr.reach("T", cal.index("2024-01-04")) == cal.close("2024-01-04")
+        and tr.reach("T", cal.index("2024-01-05")) < cal.open("2024-01-05"))
     trailing = lambda rows: [None if i < 2 else sum(r["c"] for r in rows[i - 2:i + 1]) / 3 for i in range(len(rows))]
     centered = lambda rows: [None if (i < 1 or i + 1 >= len(rows)) else sum(r["c"] for r in rows[i - 1:i + 2]) / 3 for i in range(len(rows))]
-    chk("the causality check passes a trailing 3-day average", causal_series(trailing, daily, range(1, len(daily) + 1)) == [])
-    bad = causal_series(centered, daily, range(1, len(daily) + 1))
+    chk("the causality check passes a trailing 3-day average", causal_series(trailing, days, range(1, len(days) + 1)) == [])
+    bad = causal_series(centered, days, range(1, len(days) + 1))
     chk("ILLEGAL: the causality check catches a centered 3-day average (it reads tomorrow's close)", len(bad) > 0, str(bad[:1]))
     d1 = "2024-03-04"
-    op1, cl1 = cal.open(d1), cal.close(d1)
-    hm = lambda ab: (XT.wall(ab[0])[11:], XT.wall(ab[1])[11:])
-    mh = [{"t": t, "o": 100 + j * 0.01, "h": 100.5 + j * 0.01, "l": 99.5 + j * 0.01, "c": 100.2 + j * 0.01, "v": 100 + (j % 3) * 50, "vw": 100.1 + j * 0.01}
-          for j, t in enumerate(range(op1, cl1))]
-    dayH = {"date": d1, "o": mh[0]["o"], "h": max(r["h"] for r in mh), "l": min(r["l"] for r in mh), "c": mh[-1]["c"], "v": sum(r["v"] for r in mh)}
-    vH = Door(Clock(cl1 + 1), TapeSource({"T": [dayH]}, {("T", d1): mh}), cal).candles("T", "60m", day=d1)
+    mh = [{"t": s, "o": 100 + j * 0.01, "h": 100.5 + j * 0.01, "l": 99.5 + j * 0.01, "c": 100.2 + j * 0.01, "v": 100 + (j % 3) * 50, "vw": 100.1 + j * 0.01}
+          for j, (s, _e) in enumerate(XT.spans(cal, cal.open(d1), cal.close(d1), FINE, SESSION))]
+    vH = Door(Clock(midnight(d1)), TapeSource({"T": [(FINE, mh)]}), cal).candles("T", "1h")
     b0, bl = vH[0], vH[len(vH) - 1]
-    w0 = sum(r["vw"] * r["v"] for r in mh[:60]) / sum(r["v"] for r in mh[:60])
-    chk("THE ENGINE'S HOUR CANDLES ARE THE CUT AND THE ONE REDUCER: 7 candles, the first 09:30-10:30 (open of its first minute, high and low of its 60, close of its last, volume summed, VWAP = the volume-weighted VWAP of its minutes), the last 15:30-16:00",
-        len(vH) == 7 and hm((b0["t"], b0["t_end"])) == ("09:30", "10:30") and abs(b0["o"] - 100) < 1e-12 and abs(b0["h"] - (100.5 + 0.59)) < 1e-9
-        and abs(b0["c"] - (100.2 + 0.59)) < 1e-9 and b0["v"] == sum(r["v"] for r in mh[:60]) and abs(b0["vw"] - w0) < 1e-12 and hm((bl["t"], bl["t_end"])) == ("15:30", "16:00"),
-        str((len(vH), hm((b0["t"], b0["t_end"])), b0["vw"], w0)))
-
-    # THE SEAM (2026-10-02, rigs at the seams): the chart's candles and the engine's are ONE assembly - weeks, months and hour candles on
-    # the same bars, field for field (candles.period_candles / minute_candles both sides; a fork on either side fails here)
-    import candles as _cndl
+    first_hour = [r for r in mh if r["t"] < b0["t_end"]]
+    w0 = sum(r["vw"] * r["v"] for r in first_hour) / sum(r["v"] for r in first_hour)
+    hm = lambda a, b: (XT.wall(a)[11:], XT.wall(b)[11:])
+    chk("THE ENGINE'S HOUR CANDLES ARE THE ONE CUT AND THE ONE REDUCER: 7 candles, the first 09:30-10:30 (the open of its first stored candle, the high and low of all of them, the close of its last, volume summed, VWAP = the volume-weighted VWAP of its candles), the last 15:30-16:00",
+        len(vH) == 7 and hm(b0["t"], b0["t_end"]) == ("09:30", "10:30") and abs(b0["o"] - 100) < 1e-12 and abs(b0["h"] - max(r["h"] for r in first_hour)) < 1e-9
+        and abs(b0["c"] - first_hour[-1]["c"]) < 1e-9 and abs(b0["v"] * 1e6 - sum(r["v"] for r in first_hour)) < 1e-6 and abs(b0["vw"] - w0) < 1e-12 and hm(bl["t"], bl["t_end"]) == ("15:30", "16:00"),
+        str((len(vH), b0["vw"], w0)))
+    # THE SEAM (rigs at the seams): the door's candles and the candle layer's are one build - weeks, months and hours on the same records,
+    # field for field (candles.cover + candles.reduce, the chart's own)
     rng2 = random.Random(9)
     dd = cal.dates[cal.index("2024-02-26"):cal.index("2024-02-26") + 12]          # across a week and a month boundary
-    daily2, mins2, px2 = [], {}, 100.0
+    days2, fine2, px2 = [], [], 100.0
     for d in dd:
-        dy, mm = _synth_day(cal, d, px2, rng2)
-        daily2.append(dy); mins2[("T", d)] = mm; px2 = dy["c"]
-    door2 = Door(Clock(cal.close(dd[-1]) + 1), TapeSource({"T": daily2}, mins2), cal)
-    pick = lambda c, ks: tuple(round(c[k], 9) if isinstance(c.get(k), float) else c.get(k) for k in ks)
-    K = ("dateStart", "date", "o", "h", "l", "c", "v", "vw")
-    def seam_period(res):                                                       # the engine hands out only the candles CLOSED by now (the week of the 11th and March are not): those are the chart's, field for field
-        eng = [pick(a, K) for a in door2.candles("T", res)]
-        cht = [pick(b, K) for b in _cndl.period_candles(daily2, res)]
-        return len(eng) >= 1 and eng == cht[:len(eng)] and len(cht) == len(eng) + 1
-    seam_p = seam_period("1W") and seam_period("1M")
-    chart_h = _cndl.minute_candles([dict(r, t=r["t"] * 60000) for r in mins2[("T", dd[3])]], 60)            # the chart reads Polygon's epoch-ms
-    eng_h = list(door2.candles("T", "60m", day=dd[3]))
-    KH = ("t", "t_end", "o", "h", "l", "c", "v", "vw")
-    seam_m = [pick(a, KH) for a in eng_h] == [pick(b, KH) for b in chart_h] and len(eng_h) == 7
-    chk("THE SEAM: on the same bars every week, month and hour candle the engine hands out is the chart's, field for field (one assembly: candles.period_candles / minute_candles); the one still open is the chart's alone",
-        seam_p and seam_m, str((seam_p, seam_m, len(eng_h), len(chart_h))))
-    # THE SESSION UNDER WAY (2026-10-09, after an intraday strategy decided nothing in the session whose candles the chart drew): a session
-    # with minutes and no settled day is in the schedule, as far as its data reaches - and the door never reads a candle the data has not finished
+        dy, mm = synth_day(cal, d, px2, rng2)
+        days2.append(dy)
+        fine2 += mm
+        px2 = dy["c"]
+    src2 = TapeSource({"T": [(DAY, days2), (FINE, fine2)]})
+    door2 = Door(Clock(midnight(dd[-1])), src2, cal)
+    K = ("t", "t_end", "o", "h", "l", "c", "v", "vw")
+    pick = lambda c: tuple(round(c[k], 9) if isinstance(c.get(k), float) else c.get(k) for k in K)
+    seam = True
+    for size in ("1W", "1M", "1h", "15m"):
+        k0, k1 = cal.index(dd[0]), cal.index(dd[-1])
+        lay = _cndl.reduce(_cndl.cover(src2.records("T"), size, cal, k0, k1), size, cal, None, None, SESSION)
+        want = [pick(_dict(lay, i, cal, XT.days_of(cal, lay["start"]), XT.days_of(cal, lay["end"] - 1))) for i in range(len(lay["start"])) if int(lay["end"][i]) <= midnight(dd[-1])]
+        seam &= [pick(c) for c in door2.candles("T", size)] == want and len(want) > 0
+    chk("THE SEAM: on the same records every week, month, hour and 15-minute candle the door hands out is the candle layer's, field for field; the ones not ended are the layer's alone", seam)
+    # THE SESSION UNDER WAY (2026-10-09; one rule 2026-10-11): the data reaches the end of its newest candle - the door never reads a candle
+    # the data has not finished
     d7 = dates[7]
-    reach = XT.et(d7, "11:03")                                                    # the feed holds the minutes through 11:02
-    mins_uw = dict(mins)
-    mins_uw[("T", d7)] = [m for m in mins[("T", d7)] if m["t"] < reach]
-    uw = TapeSource({"T": daily[:7]}, mins_uw)
-    tr = Truncated(uw, cal, XT.et(d7, "12:30"))
-    chk("a session with minutes and no settled day is the session under way, its data reaching the end of its last minute (11:03) - beside the settled days, which are the sessions; cut at 12:30 the same, cut at 10:00 the cut; a tape whose every session settled has none",
-        uw.sessions("T") == dates[:7] and uw.under_way("T") == (d7, reach) and tr.under_way("T") == (d7, reach)
-        and Truncated(uw, cal, XT.et(d7, "10:00")).under_way("T") == (d7, XT.et(d7, "10:00")) and TapeSource({"T": daily}, mins).under_way("T") is None
-        and TapeSource({"T": daily}, mins).sessions("T") == dates, (uw.sessions("T")[-2:], uw.under_way("T")))
+    reach = XT.et(d7, "11:03")                                                    # the feed holds the finest candles through 11:02
+    uw = TapeSource({"T": [(DAY, days[:7]), (FINE, [m for m in fine if m["t"] < reach])]})
+    k7 = cal.index(d7)
+    chk("the data reaches the end of its newest candle: 11:03 for a session whose finest candles run through 11:02; cut at 10:00, the cut; the days before it whole",
+        uw.reach("T", k7) == reach and Truncated(uw, cal, XT.et(d7, "10:00")).reach("T", k7) == XT.et(d7, "10:00") and uw.reach("T", k7 - 1) == _cndl.WHOLE
+        and uw.reach("T", k7 + 1) == _cndl.NEVER)
+    v5 = [r for r in Door(Clock(XT.et(d7, "12:30")), uw, cal).candles("T", "5m") if r["date"] == d7]
 
-    class Unaware(Truncated):                                                     # the door as it was: no session under way
-        def under_way(self, name):
-            return None
-    v5 = Door(Clock(XT.et(d7, "12:30")), tr, cal).candles("T", "5m", day=d7)
-    v5u = Door(Clock(XT.et(d7, "12:30")), Unaware(uw, cal, XT.et(d7, "12:30")), cal).candles("T", "5m", day=d7)
-    chk("THE DOOR AT THE DATA'S EDGE: at 12:30 the session under way's 5-minute candles are known through 10:55 - 11:00; the 11:00 candle holds three of its five minutes and is not read (a door blind to the session under way reads it as closed, its close 11:02's)",
-        len(v5) == 18 and v5[-1]["t_end"] == XT.et(d7, "11:00") and len(v5u) == 19 and v5u[-1]["t_end"] == XT.et(d7, "11:05"), (len(v5), len(v5u)))
+    class _Blind:                                                                 # a record blind to the data's edge: every day seen whole
+        def __init__(self, r):
+            self.r, self.size = r, r.size
+
+        def held(self, k0, k1):
+            return self.r.held(k0, k1)
+
+        def read(self, k0, k1):
+            return self.r.read(k0, k1)
+
+        def seen(self, k0, k1, held):
+            return np.full(k1 - k0 + 1, _cndl.WHOLE, dtype=np.int64)
+
+        def first(self):
+            return self.r.first()
+
+    class Blind(TapeSource):
+        def records(self, name):
+            return [_Blind(r) for r in TapeSource.records(self, name)]
+    blind = Blind({"T": [(DAY, days[:7]), (FINE, [m for m in fine if m["t"] < reach])]})
+    v5b = [r for r in Door(Clock(XT.et(d7, "12:30")), blind, cal).candles("T", "5m") if r["date"] == d7]
+    chk("THE DOOR AT THE DATA'S EDGE: at 12:30 the session under way's 5-minute candles are known through 10:55 - 11:00; the 11:00 candle holds three of its five finest candles and is not read (a door blind to the edge reads it as ended, its close 11:02's)",
+        len(v5) == 18 and v5[-1]["t_end"] == XT.et(d7, "11:00") and len(v5b) == 19 and v5b[-1]["t_end"] == XT.et(d7, "11:05"), (len(v5), len(v5b)))
+    # A DAY NOT SEEN WHOLE (2026-10-11): a trading day's record asked before its end holds the day, seen only up to the moment it was asked
+    # - its candle has ended at midnight but is not known until the data reaches its end; a week over a day never seen is not known either
+    class _Asked:
+        def __init__(self, r, k, at):
+            self.r, self.size, self.k, self.at = r, r.size, k, at
+
+        def held(self, k0, k1):
+            return self.r.held(k0, k1)
+
+        def read(self, k0, k1):
+            return self.r.read(k0, k1)
+
+        def seen(self, k0, k1, held):
+            out = self.r.seen(k0, k1, held)
+            if k0 <= self.k <= k1:
+                out[self.k - k0] = min(int(out[self.k - k0]), self.at)
+            return out
+
+        def first(self):
+            return self.r.first()
+
+    class Asked(TapeSource):
+        def __init__(self, recs, k, at):
+            TapeSource.__init__(self, recs)
+            self.k, self.at = k, at
+
+        def records(self, name):
+            return [_Asked(r, self.k, self.at) for r in TapeSource.records(self, name)]
+    k3 = cal.index(dates[3])
+    early = Asked({"T": [(DAY, days[:4])]}, k3, cal.close(dates[3]) + 30 * 60 * XT.NS)           # day 4's record seen up to 16:30
+    late = Asked({"T": [(DAY, days[:4])]}, k3, midnight(dates[3]) + 30 * 60 * XT.NS)            # seen again after its midnight
+    at_noon = Clock(XT.et(dates[4], "12:00"))
+    chk("A DAY NOT SEEN WHOLE: its trading-day candle, ended at midnight, is not known while its record was seen only up to 16:30; known once seen past its end",
+        [r["date"] for r in Door(at_noon, early, cal).candles("T", DAY)][-1] == dates[2] and [r["date"] for r in Door(Clock(at_noon.now), late, cal).candles("T", DAY)][-1] == dates[3])
+    gap = TapeSource({"T": [(DAY, days[:2] + days[3:5])]})                         # 2 January .. 5 January with the 4th never come
+    wk = Door(Clock(midnight(dates[3]) + 7 * 24 * 3600 * XT.NS), Asked({"T": [(DAY, days[:2])]}, k3, 0), cal).candles("T", "1W")
+    chk("a week whose last days the data never reached is not known, its end long past", len(wk) == 0 and len(Door(Clock(midnight(dates[4])), gap, cal).candles("T", "1W")) == 1)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

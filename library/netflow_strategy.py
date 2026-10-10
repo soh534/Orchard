@@ -14,6 +14,7 @@ Run: python netflow_strategy.py"""
 import sys
 from collections import deque
 
+import exchange_time as XT
 import matcher as M
 import simulate as S
 
@@ -41,6 +42,8 @@ def flow(c):
 class NetFlow(S.Strategy):
     """See the module head. members: {date: [ticker, ...]}; dates: the history's sessions in order (the window and the warm-up count them)."""
 
+    size = XT.size_named(1, "day")                              # a session's flow: it decides on the trading day's candles
+
     def __init__(self, W, members, dates):
         if int(W) < 1:
             raise ValueError("the window is at least one session: %r" % W)
@@ -60,7 +63,7 @@ class NetFlow(S.Strategy):
             return S.Decision(state=state)
         eligible = []
         for tk in self.members.get(d, ()):
-            v = door.candles(tk, "1D")
+            v = door.candles(tk, self.size)
             if not len(v):
                 continue
             c = v.last()
@@ -119,7 +122,7 @@ def _selftest():
     tape = {"A": [C(11, 100, 9.5), C(11, 100, 9.6), C(9, 100, 9.7), C(10, 100, 9.8), C(11, 1000, 9.9), C(10, 100, 10.1)],
             "B": [C(11, 50, 10.5), C(11, 200, 10.6), C(11, 200, 10.7), C(11, 200, 10.8), C(9, 500, 10.9), C(10, 100, 10.2)],
             "C": [C(9, 400, 9.1), C(10, 100, 9.2), C(10, 100, 9.3), C(10, 100, 9.4), C(9, 10000, 9.5), C(10, 100, 9.6)]}
-    src = TL.TapeSource(daily={tk: [dict(b, date=d) for b, d in zip(bars, dd)] for tk, bars in tape.items()})
+    src = TL.TapeSource({tk: [(NetFlow.size, [dict(b, date=d) for b, d in zip(bars, dd)])] for tk, bars in tape.items()})
     mem = {d: ["A", "B", "C"] for d in dd}
     mem[dd[4]] = ["A", "B"]                                     # C is not a member on day 4: its outflow that day does not count
     chk("a session's flow: all inflow at the high, all outflow at the low, none in the middle or without a range",

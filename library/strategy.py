@@ -329,12 +329,6 @@ def _engine_strategy(spec):
     return _rd.is_name(spec.split(":")[0])
 
 
-def _res_of(res):
-    """The pane's candle size as the engine names it: 1D, 1W, 1M or <n>m (the chart's 1h is 60m)."""
-    import candle_strategy as _cs
-    return _cs.engine_res(res or "1D")
-
-
 def _signal_runs(cfg, src, cal, end):
     """The Signal test's books: [(ticker, fills)], one per matcher book the engine ran, and the run's halt (or None)."""
     import indicators as I
@@ -343,10 +337,8 @@ def _signal_runs(cfg, src, cal, end):
     tk, spec, col = cfg["ticker"], cfg["spec"], cfg.get("col") or cfg["spec"]
     if cfg.get("own"):
         raise ValueError("the engine trades a security's own prices - a signal read through an own-moves lens is not written for it yet")
-    res = _res_of(cfg.get("res"))
-    since = cfg.get("since") if res not in ("1D", "1W", "1M") else None      # an intraday run starts where the chart's series starts
-    if res not in ("1D", "1W", "1M") and not since:
-        raise ValueError("an intraday Signal test starts where the chart's series starts - none was named")
+    res = cfg["res"]                                                    # the chart's candle size
+    since = cfg.get("since")                                            # where the chart's series starts, when the page names it (None: the series' first candle)
     if spec.startswith("rule:"):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
@@ -441,7 +433,7 @@ def _engine_run(cfg, dates):
             return hit
     cal = XT.Calendar.xnys()
     end = dates[-1]
-    src = TL.Truncated(TL.StoreSource(), cal, cal.close(end))
+    src = TL.Truncated(TL.StoreSource(), cal, XT.stretch(cal, end, end)[1])   # the data as it stood at the end of the window's last trading day
     if cfg["strategy"] == "signal":
         out = _signal_runs(cfg, src, cal, end)
     elif cfg["strategy"] == "netflow":
@@ -462,7 +454,7 @@ def engine_trades(cfg, U):
     dates = U["dates"]
     end = dates[int(cfg["b"])]
     books, halted = _engine_run(cfg, dates)
-    cut = cal.close(end)
+    cut = XT.stretch(cal, end, end)[1]
     books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
     held, day = book_record(books, dates, cal)
     notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []

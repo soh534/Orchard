@@ -4,8 +4,8 @@
   place(t, orders, at) the book's resting orders from the moment `at` (the ledger's stamp) - the whole set; whatever rested before
                        for these tickers is replaced (the trader re-derives every order every close, so a broker holds exactly the
                        set placed last). A real broker places them now (`at` is the record of it); the sim from that moment
-  settle(t, final=True) exchange date t: what filled. The sim carries its books through the day by the matcher (final: to the
-                       close; else as far as the minutes reach); a real broker asks the broker what filled
+  settle(t)            exchange date t: what filled. The sim carries its books by the matcher as far as the data reaches on that day;
+                       a real broker asks the broker what filled
   fills(t)             what the broker reports filled on exchange date t - the RECORD; never what was sent
   positions()          what the broker says is held: ticker -> (qty, avg price)
   resting()            the orders still on the book
@@ -27,7 +27,7 @@ class Broker:
     def place(self, t, orders, at):
         raise NotImplementedError
 
-    def settle(self, t, final=True):
+    def settle(self, t):
         raise NotImplementedError
 
     def fills(self, t):

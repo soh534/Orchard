@@ -3,8 +3,8 @@
 small functions, each pure, each rigged on its own:
 
   universe   (the book, a date, a names-provider)     -> the names the rule runs on today (a constant list, or a rule as of the date)
-  alpha      (the book, one name's daily bars)         -> its resting orders for the next session and whether it holds   (the
-                                                          engine: the book's strategy run over the bars at its candle size)
+  alpha      (the book, one name's data, a day)        -> its resting orders for the next session and whether it holds   (the
+                                                          engine: the book's strategy run over the data at its candle size)
   allocation (the book, its state, a buy at a level)   -> whole shares for the slot
   risk       (the book, its state, the orders)         -> the orders, or a halt
   execution                                            -> library/brokers: sim | ibkr-paper | ibkr-live (the mode)
@@ -185,21 +185,20 @@ def _calendar():
     return _CAL[0]
 
 
-def alpha(book, ticker, bars, cal=None):
-    """THE MODEL OF ONE NAME AT A CLOSE (2026-10-02, the book on the engine): the book's strategy run by the engine (simulate.run) over the
-    name's settled daily bars through the last one, at the book's candle size, its book carried to that close by the matcher (a weekly
-    strategy's Wednesday: its Monday open filled, nothing decided since). Returns (rows, held): the orders resting at that close - what
-    rests at the broker during the next session - in the trader's shape (side, type, level, pct, floor, why, children), quantities left
-    to the book; and whether the model holds at that close. A run that stops (no data for what it must read) is an error, never a guess."""
+def alpha(book, ticker, source, t, cal=None):
+    """THE MODEL OF ONE NAME AT THE END OF TRADING DAY t (2026-10-02, the book on the engine; one rule at every size 2026-10-11): the book's
+    strategy run by the engine (simulate.run) over the name's data as it stood at that moment (`source`, a timeline.Source, cut there), at
+    the book's candle size, its book carried to that moment by the matcher (a weekly strategy's Wednesday: its Monday open filled, nothing
+    decided since). Returns (rows, held): the orders resting then - what rests at the broker during the next session - in the trader's
+    shape (side, type, level, pct, floor, why, children), quantities left to the book; and whether the model holds then. A run that stops
+    (no data for what it must read) is an error, never a guess."""
     import simulate as S
     import timeline as TL
     import exchange_time as XT
-    if not bars:
-        return [], False
     cal = cal or _calendar()
-    t = bars[-1]["date"]
+    end = XT.stretch(cal, t, t)[1]                                # the end of trading day t: its midnight
     stg = model(book, ticker)
-    res = S.run(stg, ticker, TL.TapeSource(daily={ticker: bars}), cal, unclear=stg.ex.matcher_unclear, until=cal.close(t))
+    res = S.run(stg, ticker, TL.Truncated(source, cal, end), cal, unclear=stg.ex.matcher_unclear, until=end)
     if res.halted is not None:
         raise RuntimeError("book %s: %s: the model stopped at %s: %s" % (book.name, ticker, XT.wall(res.halted["at"]), res.halted["why"]))
     nxt = cal.dates[cal.index(t) + 1]
@@ -558,6 +557,7 @@ def _selftest():
     # a 700-session tape - what alpha says rests and whether it holds = what the full run held at that close and filled at the next open
     import math, random
     import simulate as _S, timeline as _TL
+    import exchange_time as _XT
     cal_ = _calendar()
     rg_ = random.Random(5); px_ = 80.0; daily_ = []; k0_ = cal_.index("2023-01-03")
     for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
@@ -566,18 +566,19 @@ def _selftest():
     for wk_rule, wk_res, every in (("swturnclwig20:2~xnext_open/next_open", "1W", 1), ("swturnwig:2~xnext_open/next_open", "1D", 3)):
         bw = validate({"name": "w", "rule": wk_rule, "res": wk_res, "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
         stg_ = model(bw, "T")
-        full_ = _S.run(stg_, "T", _TL.TapeSource(daily={"T": daily_}), cal_, unclear=stg_.ex.matcher_unclear)
+        src_ = _TL.TapeSource({"T": [(_XT.size_named(1, "day"), daily_)]})
+        full_ = _S.run(stg_, "T", src_, cal_, unclear=stg_.ex.matcher_unclear)
         bad_, n_rows, n_held = [], 0, 0
         for k in range(60, len(daily_) - 1, every):
             t_ = daily_[k]["date"]; nx = daily_[k + 1]["date"]
-            rows_, held_ = alpha(bw, "T", daily_[:k + 1], cal_)
-            pos_ = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full_.fills if f["t_end"] <= cal_.close(t_))
+            rows_, held_ = alpha(bw, "T", src_, t_, cal_)
+            pos_ = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full_.fills if f["t_end"] <= _XT.stretch(cal_, t_, t_)[1])
             want_ = [(f["side"], f["why"]) for f in full_.fills if f["session"] == nx and f["t"] == cal_.open(nx)]
             got_ = [(r["side"], r["why"]) for r in rows_]
             n_rows += len(rows_); n_held += held_
             if got_ != want_ or held_ != (pos_ > 1e-12):
                 bad_.append((t_, got_, want_, held_, pos_))
-        chk("THE MODEL AT A CLOSE IS THE ENGINE'S RUN AT THAT CLOSE (%s, %s): at %d closes alpha's resting orders are the full run's fills at the next open and its holding the run's position then (%d orders, held at %d closes, %d trades in the run)"
+        chk("THE MODEL AT A DAY'S END IS THE ENGINE'S RUN AT THAT MOMENT (%s, %s): at %d trading days' ends alpha's resting orders are the full run's fills at the next open and its holding the run's position then (%d orders, held at %d of them, %d trades in the run)"
             % (wk_res, wk_rule.split("~")[0], len(range(60, len(daily_) - 1, every)), n_rows, n_held, sum(1 for f in full_.fills if f["side"] == "SELL")),
             not bad_ and n_rows >= 5 and n_held >= 5, str(bad_[:2]))
     beta = validate({"name": "beta20", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
@@ -731,7 +732,8 @@ def _selftest():
         mo = matcher_order(od)
         bk = _M.Book(); _M.place(bk, mo, _XT.et("2026-09-25", "16:00"), cal_m)
         day = {"o": 101.5, "h": 102.0, "l": 101.0, "c": 101.8}          # opens through the 100 stop (filled at 101.5) / the market-on-open's print
-        bk2, _a = _M.advance(bk, "T", _XT.et("2026-09-25", "16:00"), cal_m.close(dm), None, cal_m, {dm: day})
+        src_m = _TL.TapeSource({"T": [(_XT.size_named(1, "day"), [dict(day, date=dm)])]})
+        bk2, _a = _M.advance(bk, "T", _XT.et("2026-09-25", "16:00"), cal_m.close(dm), src_m, cal_m)
         fill = bk2.fills[0]["price"]
         born = sorted(round(o.level, 2) for o in bk2.orders if o.parent is not None)
         sent = sorted(r["level"] for r in ibkr_rows(od, fill=fill) if r["parent"] is not None)

@@ -474,17 +474,36 @@ def named_on(ticker, date, ds=None):
     them as said and every price read for them asks here. After the dataset's last session: the holder. None when no security carried
     the ticker then."""
     ds = ds or _load()
-    idx = _cache(ds, "label_index")
-    if not idx:
-        for m in ds["recs"]:
-            for lab, a, b in m.get("labels") or []:
-                idx.setdefault(lab, []).append((a, b, m["t"]))
-    for a, b, t in idx.get(ticker, ()):
+    for a, b, t in _label_index(ds).get(ticker, ()):
         if a <= date <= b:
             return t
     if date > ds["dates"][-1]:
         return holder_of(ticker, ds)
     return None
+
+
+def _label_index(ds):
+    """{ticker: [(from, to, id)]} - every stretch a security carried each ticker."""
+    idx = _cache(ds, "label_index")
+    if not idx:
+        for m in ds["recs"]:
+            for lab, a, b in m.get("labels") or []:
+                idx.setdefault(lab, []).append((a, b, m["t"]))
+    return idx
+
+
+def named_stretches(ticker, ds=None):
+    """THE SECURITIES A TICKER NAMED, IN TIME ORDER (named_on for every date at once, 2026-10-11): [(from, to, id)] - each stretch a
+    security carried `ticker`; the holder's last runs on past the dataset's last session (to None), as named_on reads it."""
+    ds = ds or _load()
+    out = sorted(_label_index(ds).get(ticker, ()))
+    h = holder_of(ticker, ds)
+    if h is not None:
+        j = max((i for i, x in enumerate(out) if x[2] == h), default=None)
+        if j is None:
+            raise ValueError("%s holds %s but carried it on no day" % (h, ticker))
+        out[j] = (out[j][0], None, h)
+    return out
 
 
 def carrier_of(ticker, ds=None):
