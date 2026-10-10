@@ -198,6 +198,166 @@ def period(date, res):
         return "%04d-W%02d" % (y, w)
     return date[:7]
 
+NS = 1_000_000_000                                         # nanoseconds in a second: every moment below is a whole nanosecond since the epoch (UTC)
+_SIZE_RX = None
+
+
+class Unit:
+    """ONE UNIT OF THE EXCHANGE'S TIME (2026-10-11: a candle's size is only a parameter value - the units are defined here and
+    nowhere else). A unit is either a fixed length counted inside a part of the trading day (`length` nanoseconds) or a stretch of the
+    calendar made of whole trading days (`days`: which trading days belong to one unit). `within`: the stretch an n-unit candle's count
+    starts from - n units are counted from its start and its end cuts the last one short."""
+
+    def __init__(self, name, length=None, days=None, within=None):
+        self.name, self.length, self.days, self.within = name, length, days, within
+
+
+def _iso_week(date):
+    y, w, _ = dt.date.fromisoformat(date).isocalendar()
+    return y * 100 + w
+
+
+def _iso_year(date):
+    return dt.date.fromisoformat(date).isocalendar()[0]
+
+
+UNITS = {   # the letter a size value ends with -> the unit (a size value is a count and a letter: 10s, 15m, 1h, 1D, 1W, 1M)
+    "s": Unit("second", length=NS, within="part"),
+    "m": Unit("minute", length=60 * NS, within="part"),
+    "h": Unit("hour", length=3600 * NS, within="part"),
+    "D": Unit("trading day", days=lambda d: d, within=_iso_week),
+    "W": Unit("week", days=_iso_week, within=_iso_year),
+    "M": Unit("month", days=lambda d: d[:7], within=lambda d: d[:4]),
+}
+
+
+def size_of(size):
+    """A size value as (count, unit): '15m' -> (15, the minute). Anything else is refused, naming it."""
+    global _SIZE_RX
+    if _SIZE_RX is None:
+        import re
+        _SIZE_RX = re.compile(r"([1-9][0-9]*)([A-Za-z])")
+    m = _SIZE_RX.fullmatch(size or "")
+    if not m or m.group(2) not in UNITS:
+        raise ValueError("a candle size is a count and a unit (%s): %r" % (", ".join(sorted(UNITS)), size))
+    return int(m.group(1)), UNITS[m.group(2)]
+
+
+def ns_et(date, hhmm, ss=0):
+    """The moment (nanoseconds) of an exchange-time wall clock on a date: ns_et('2025-11-28', '12:50')."""
+    return et(date, hhmm) * 60 * NS + ss * NS
+
+
+def wall_ns(t):
+    """A moment (nanoseconds) in exchange time, 'YYYY-MM-DD HH:MM:SS'."""
+    return (EPOCH + dt.timedelta(microseconds=t // 1000)).astimezone(ET).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _day_arrays(cal):
+    """Every trading day's parts in nanoseconds (the pre-market's start, the open, the close, the after-hours' end), kept on the calendar."""
+    if getattr(cal, "_ns", None) is None:
+        import numpy as np
+        pre, op, cl, post = cal.part_arrays()
+        cal._ns = tuple(np.asarray(a, dtype=np.int64) * (60 * NS) for a in (pre, op, cl, post))
+        cal._ns_groups = {}
+    return cal._ns
+
+
+def parts_ns(cal, date):
+    """A trading day's parts as moments (nanoseconds): (the pre-market's start, the open, the close, the after-hours' end)."""
+    k = cal.index(date)
+    return tuple(int(a[k]) for a in _day_arrays(cal))
+
+
+def _groups(cal, unit, n):
+    """For a unit made of trading days: each trading day's candle number for n units counted from the start of the stretch holding them
+    (kept), and each candle's first and last trading day."""
+    key = (unit.name, n)
+    if key not in cal._ns_groups:
+        import numpy as np
+        own = [unit.days(d) for d in cal.dates]
+        within = [unit.within(d) for d in cal.dates]
+        number, first, last = np.empty(len(cal.dates), dtype=np.int64), [], []
+        count, prev_own, prev_within = -1, None, None
+        for k in range(len(cal.dates)):
+            if within[k] != prev_within:
+                count = -1                                   # a new stretch: the count starts again from its first unit
+                prev_own = None
+            if own[k] != prev_own:
+                count += 1
+                if count % n == 0:
+                    first.append(k)
+                    last.append(k)
+                prev_own = own[k]
+            prev_within = within[k]
+            last[-1] = k
+            number[k] = len(first) - 1
+        cal._ns_groups[key] = (number, np.asarray(first, dtype=np.int64), np.asarray(last, dtype=np.int64))
+    return cal._ns_groups[key]
+
+
+def span_many(cal, t, size):
+    """THE ONE CUT (2026-10-11 - one rule for every candle size, time in nanoseconds): for each moment of `t` (nanoseconds since the
+    epoch), the candle of `size` holding it as numpy arrays (start, end); start = end = -1 for a moment in no trading day (04:00-20:00 of
+    a session). A unit of fixed length is counted from the start of its part of the day (the pre-market from 04:00, the session from its
+    open, the after-hours from the close) and the part's end cuts the last candle short; a unit of trading days is the whole trading day,
+    04:00 to 20:00 - a week or a month from its first trading day's 04:00 to its last one's 20:00; n units are counted from the start of
+    the stretch holding them."""
+    import numpy as np
+    n, unit = size_of(size)
+    pre, op, cl, post = _day_arrays(cal)
+    t = np.asarray(t, dtype=np.int64)
+    k = np.searchsorted(pre, t, side="right") - 1
+    kk = np.clip(k, 0, None)
+    inside = (k >= 0) & (t < post[kk])
+    if unit.length is not None:
+        early, late = t < op[kk], t >= cl[kk]
+        a = np.where(early, pre[kk], np.where(late, cl[kk], op[kk]))
+        b = np.where(early, op[kk], np.where(late, post[kk], cl[kk]))
+        w = n * unit.length
+        s = a + ((t - a) // w) * w
+        e = np.minimum(s + w, b)
+    else:
+        number, first, last = _groups(cal, unit, n)
+        g = number[kk]
+        s, e = pre[first[g]], post[last[g]]
+    return np.where(inside, s, -1), np.where(inside, e, -1)
+
+
+def span(cal, t, size):
+    """The candle of `size` holding the moment t (nanoseconds): (start, end), or None in no trading day - span_many for one moment."""
+    s, e = span_many(cal, [t], size)
+    return None if int(s[0]) < 0 else (int(s[0]), int(e[0]))
+
+
+def spans(cal, t0, t1, size, parts=(True, True, True)):
+    """Every candle of `size` from the one holding t0 to the one holding the moment before t1, in order: [(start, end)]. `parts`: which
+    parts of the day (pre-market, session, after-hours) a candle of fixed length may lie in - a candle made of trading days spans them all."""
+    import numpy as np
+    n, unit = size_of(size)
+    pre, op, cl, post = _day_arrays(cal)
+    k0 = max(0, int(np.searchsorted(post, t0, side="right")))
+    k1 = int(np.searchsorted(pre, t1, side="left"))
+    out = []
+    if unit.length is not None:
+        w = n * unit.length
+        for k in range(k0, k1):
+            for on, a, b in zip(parts, (pre[k], op[k], cl[k]), (op[k], cl[k], post[k])):
+                s = int(a)
+                while on and s < b:
+                    e = min(s + w, int(b))
+                    if e > t0 and s < t1:
+                        out.append((s, e))
+                    s = e
+        return out
+    number, first, last = _groups(cal, unit, n)
+    for g in range(int(number[k0]) if k0 < len(number) else 0, (int(number[k1 - 1]) + 1) if k1 > 0 else 0):
+        s, e = int(pre[first[g]]), int(post[last[g]])
+        if e > t0 and s < t1:
+            out.append((s, e))
+    return out
+
+
 def session_on_or_before(date, cal=None):
     """The last session at or before a date (ISO), else None."""
     cal = cal or Calendar.xnys()
@@ -275,12 +435,12 @@ def _selftest():
     # THE ONE CUT FOR MANY MINUTES: cut_many equals cut() for every minute of three days (an early close and a daylight-saving change among
     # them) from 04:00 to 20:00, at five sizes; a weekend minute is outside every part
     import numpy as np
-    span = [m for d in ("2024-03-08", "2024-03-11", "2025-11-28") for m in range(et(d, "04:00"), et(d, "20:00"))]
+    mins_ = [m for d in ("2024-03-08", "2024-03-11", "2025-11-28") for m in range(et(d, "04:00"), et(d, "20:00"))]
     ok_many = True
     for n_ in (1, 5, 15, 60, 240):
-        s_, e_, k_ = cut_many(cal, span, n_)
-        want = [cut(cal, m, n_) for m in span]
-        ok_many &= all(int(k_[j]) >= 0 and (int(s_[j]), int(e_[j])) == want[j] for j in range(len(span)))
+        s_, e_, k_ = cut_many(cal, mins_, n_)
+        want = [cut(cal, m, n_) for m in mins_]
+        ok_many &= all(int(k_[j]) >= 0 and (int(s_[j]), int(e_[j])) == want[j] for j in range(len(mins_)))
     s_, e_, k_ = cut_many(cal, [et("2024-03-09", "12:00")], 15)
     ok_many &= int(k_[0]) == -1
     chk("THE ONE CUT FOR MANY MINUTES: equal to cut() for every minute of three days 04:00-20:00 at 1, 5, 15, 60 and 240 minutes; a weekend minute outside every part", ok_many)
@@ -315,6 +475,60 @@ def _selftest():
     chk("the page's schedule: 2025-11-26, then 2025-11-28 closing early at 13:00 (Thanksgiving skipped), then 2025-12-01; instants in milliseconds",
         [x["date"] for x in sch] == ["2025-11-26", "2025-11-28", "2025-12-01"] and wall(sch[1]["close"] // 60000) == "2025-11-28 13:00" and wall(sch[0]["pre"] // 60000) == "2025-11-26 04:00",
         str([(x["date"], wall(x["close"] // 60000)) for x in sch]))
+    # THE ONE CUT IN NANOSECONDS (2026-10-11): one rule for every size
+    M = 60 * NS
+    hms = lambda ab: None if ab is None else (wall_ns(ab[0]), wall_ns(ab[1]))
+    seam = True
+    for n_ in (1, 5, 15, 60, 240):
+        s_, e_, k_ = cut_many(cal, mins_, n_)
+        s2, e2 = span_many(cal, np.asarray(mins_, dtype=np.int64) * M, "%dm" % n_)
+        seam &= bool(np.array_equal(np.where(k_ >= 0, s_ * M, -1), s2) and np.array_equal(np.where(k_ >= 0, e_ * M, -1), e2))
+    t_ = np.asarray(mins_, dtype=np.int64) * M
+    hours = all(np.array_equal(span_many(cal, t_, a)[0], span_many(cal, t_, b)[0]) and np.array_equal(span_many(cal, t_, a)[1], span_many(cal, t_, b)[1])
+                for a, b in (("1h", "60m"), ("4h", "240m"), ("60s", "1m")))
+    chk("THE ONE CUT IN NANOSECONDS, SEAM: equal to the minute cut for every minute of three days 04:00-20:00 at 1, 5, 15, 60 and 240 minutes; an hour is 60 minutes, 4 hours 240, 60 seconds a minute",
+        seam and hours)
+    op_ = ns_et("2024-03-04", "09:30")
+    cl_ = ns_et("2024-03-04", "16:00")
+    chk("seconds by hand: a 10-second candle at 09:30:05 is 09:30:00-09:30:10; 7-second candles from the open, the close cutting the last: 23,400 seconds are 3,342 whole candles and 6 seconds, so 15:59:54-16:00:00 holds 15:59:59; the pre-market's first from 04:00:00",
+        hms(span(cal, op_ + 5 * NS, "10s")) == ("2024-03-04 09:30:00", "2024-03-04 09:30:10")
+        and hms(span(cal, cl_ - NS, "7s")) == ("2024-03-04 15:59:54", "2024-03-04 16:00:00")
+        and hms(span(cal, ns_et("2024-03-04", "04:00", 3), "7s")) == ("2024-03-04 04:00:00", "2024-03-04 04:00:07"),
+        str((hms(span(cal, op_ + 5 * NS, "10s")), hms(span(cal, cl_ - NS, "7s")))))
+    day = ("2024-03-04 04:00:00", "2024-03-04 20:00:00")
+    chk("a trading day by hand: 05:00 and 19:59:59 lie in 04:00-20:00 of that day; 20:00:00 and 03:59:59 lie in none; a Saturday in none; the early close of 2025-11-28 still 04:00-20:00",
+        hms(span(cal, ns_et("2024-03-04", "05:00"), "1D")) == day and hms(span(cal, ns_et("2024-03-04", "19:59", 59), "1D")) == day
+        and span(cal, ns_et("2024-03-04", "20:00"), "1D") is None and span(cal, ns_et("2024-03-04", "03:59", 59), "1D") is None
+        and span(cal, ns_et("2024-03-02", "12:00"), "1D") is None
+        and hms(span(cal, ns_et("2025-11-28", "12:00"), "1D")) == ("2025-11-28 04:00:00", "2025-11-28 20:00:00"))
+    chk("weeks and months by hand: Thanksgiving week 2025-11-24 04:00 - 11-28 20:00; a week across a month end 2024-01-29 - 02-02; an ISO week across a year end 2024-12-30 - 2025-01-03; February 2024 from 02-01 04:00 to 02-29 20:00",
+        hms(span(cal, ns_et("2025-11-26", "12:00"), "1W")) == ("2025-11-24 04:00:00", "2025-11-28 20:00:00")
+        and hms(span(cal, ns_et("2024-01-31", "12:00"), "1W")) == ("2024-01-29 04:00:00", "2024-02-02 20:00:00")
+        and hms(span(cal, ns_et("2024-12-31", "12:00"), "1W")) == ("2024-12-30 04:00:00", "2025-01-03 20:00:00")
+        and hms(span(cal, ns_et("2024-02-15", "12:00"), "1M")) == ("2024-02-01 04:00:00", "2024-02-29 20:00:00"))
+    two = lambda d: hms(span(cal, ns_et(d, "12:00"), "2D"))
+    chk("two trading days counted from the week's start: Mon-Tue, Wed-Thu, then Fri alone; in Thanksgiving week (no Thursday) Mon-Tue, then Wed with Fri",
+        two("2024-03-04") == two("2024-03-05") == ("2024-03-04 04:00:00", "2024-03-05 20:00:00") and two("2024-03-07") == ("2024-03-06 04:00:00", "2024-03-07 20:00:00")
+        and two("2024-03-08") == ("2024-03-08 04:00:00", "2024-03-08 20:00:00") and two("2025-11-28") == ("2025-11-26 04:00:00", "2025-11-28 20:00:00"),
+        str((two("2024-03-04"), two("2024-03-07"), two("2024-03-08"), two("2025-11-28"))))
+    a0, a1 = ns_et("2024-02-26", "04:00"), ns_et("2024-03-16", "00:00")
+    every = np.arange(a0, a1, M, dtype=np.int64)
+    lay = True
+    for sz in ("15m", "1h", "1D", "1W", "1M"):
+        s_, e_ = span_many(cal, every, sz)
+        want = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0})
+        lay &= spans(cal, a0, a1, sz) == want
+    s_, e_ = span_many(cal, every, "15m")
+    reg = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0 and a >= cal.open(wall_ns(int(a))[:10]) * M and b <= cal.close(wall_ns(int(a))[:10]) * M})
+    lay &= spans(cal, a0, a1, "15m", parts=(False, True, False)) == reg
+    chk("the candles laid out over three weeks (spans) are exactly the ones holding each minute in them, at 15 minutes, an hour, a trading day, a week and a month; the session alone keeps the candles inside it", lay)
+    refused = 0
+    for bad in ("15x", "0m", "m", "1d", "", "1.5h"):
+        try:
+            size_of(bad)
+        except ValueError:
+            refused += 1
+    chk("a size value that is not a count and a unit is refused, naming it", refused == 6)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

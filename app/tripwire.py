@@ -45,6 +45,7 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"[*/]\s*60_?000\b|\b60_?000\s*[*/]|\b390\b|\b1440\b", False),
 )
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
+_LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
 
 
 def _blank(chars, a, b):
@@ -176,6 +177,8 @@ def marks(name, text):
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
                     continue
+                if rule == "size-compare" and _LOOP.search(line[:m.start()]):
+                    continue                                 # `for size in ("15m", "1D")`: the same thing done at every size - the opposite of a split
                 taken.append((m.start(), m.end()))
                 found.append((rule, ln, src[ln - 1].strip() if ln <= len(src) else ""))
     return found
@@ -273,6 +276,15 @@ if (isIntraday()) { }
 '''
     got = marks("x.html", html)
     check("a page: its HTML is words on the screen - only the script inside it is read", [(r, ln) for r, ln, _ in got] == [("size-helper", 3)], got)
+    loops = '''for sz in ("15m", "1D"):
+    run(sz)
+if res in ("1W", "1M"):
+    pass
+kept = [c for c in cands if c["res"] in ("1D",)]
+'''
+    got = marks("x.py", loops)
+    check("a loop over sizes runs the same thing at every size - not a mark; a membership test picking sizes is one, also inside a comprehension",
+          sorted((r, ln) for r, ln, _ in got) == [("size-compare", 3), ("size-compare", 5)], got)
     k = {("a.py", "size-list"): 2, ("a.py", "size-word"): 1}
     rose, fell = compare({("a.py", "size-list"): 2, ("a.py", "size-word"): 1}, k)
     check("the list equal to the code: nothing rose, nothing fell", rose == [] and fell == [])
