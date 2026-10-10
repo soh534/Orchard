@@ -1,0 +1,324 @@
+"""THE TRIPWIRE (2026-10-10: a candle is one concept at every size): every piece of code that tells candle sizes apart, names a size specially, or carries a minute or a day as a built-in
+unit of time is a MARK. The marks found today are listed in app/tripwire_known.txt, file by file and rule by rule; the gate
+(app/supervisor.py GATE_RIGS) runs this file and goes red when any count differs from the list - a new mark refuses the change, a
+removed one asks for the list to be lowered (`--shrink`) - so the list only ever shrinks, and "done" is a number: 0 marks left.
+
+What is read: the code. Comments and docstrings are never marks (Python's own tokenizer separates them; the page's comments are cut by a
+scanner that knows its strings and template literals). The words and names are looked for in the code's names, never inside text a
+string carries (a rig's description, an error message); a size compared with or looked up by a named size is looked for with the
+strings kept ("1D" in `res == "1D"` is the mark). Exempt, whole files, each with its reason: the RAW LAYER - Polygon's replies kept
+exactly as sent (their two shapes, a session's whole market and a security's month, are Polygon's facts, never ours to reshape).
+
+  python app/tripwire.py            its rigs, then the scan against the list (the gate's command)
+  python app/tripwire.py --report   every mark, file by file, line by line
+  python app/tripwire.py --shrink   lower the list to today's counts - refused when any count rose or a new mark appeared
+"""
+import io
+import re
+import subprocess
+import sys
+import tokenize
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+KNOWN = ROOT / "app" / "tripwire_known.txt"
+
+EXEMPT = {
+    "library/polygon_fetch.py": "the raw layer: the one ask of Polygon",
+    "library/candles_archive.py": "the raw layer: Polygon's replies kept exactly as sent",
+    "app/tripwire.py": "the tripwire itself names what it looks for",
+}
+
+_SIZE = r"(?:1D|1W|1M|1d|1w|1day|1minute|1second|\d+m|\d+h|\d+s)"
+RULES = (   # (name, what it is, the pattern, read with the strings kept)
+    ("size-list", "a list, set or table of candle sizes",
+     r"\b(?:DAILY_RES|INTRA_RES|INTRA_IM|INTRA_BARS|INTRA_BASE|PERIODS|SIZE_MINUTES|WHOLE_MARKET|IV_ORDER)\b", False),
+    ("size-compare", "a candle size compared with, or looked up by, a named size",
+     r"(?:===?|!==?|\bin\b|\bnot in\b)\s*\(?\s*([\"'])" + _SIZE + r"\1|([\"'])" + _SIZE + r"\2\s*(?:===?|!==?|:)"
+     r"|\.endswith\(\s*[\"'][mhsDWM][\"']\s*\)", True),
+    ("size-helper", "a helper that turns a size into minutes or days, or serves one size family",
+     r"\b(?:res_minutes|_res_minutes|engine_res|nmin|n_min|day_rows|intraday_candles|period_candles|minute_candles|is_intraday"
+     r"|isIntraday|_intra\w*|intradayBars|_daily_of)\b", False),
+    ("size-word", "a name that says daily, intraday or minute (one record or one size family special-cased by name)",
+     r"\b(?!get(?:UTC)?Minutes\b)\w*(?:[Dd]aily|[Ii]ntraday|DAILY|INTRADAY|[Mm]inute|MINUTE)\w*\b", False),
+    ("built-in-unit", "market time converted through a built-in minute, or a session's minutes as a number",
+     r"[*/]\s*60_?000\b|\b60_?000\s*[*/]|\b390\b|\b1440\b", False),
+)
+_RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
+
+
+def _blank(chars, a, b):
+    for k in range(a, min(b, len(chars))):
+        if chars[k] != "\n":
+            chars[k] = " "
+
+
+def _py_views(text):
+    """(the code with its strings, the code without them) - comments and docstrings blanked in both, the same lines and columns."""
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return text, text
+    starts = [0]
+    for line in text.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    at = lambda rc: starts[rc[0] - 1] + rc[1]
+    code, bare = list(text), list(text)
+    prev = tokenize.NEWLINE
+    fstr = getattr(tokenize, "FSTRING_MIDDLE", None)
+    for i, tok in enumerate(toks):
+        a, b = at(tok.start), at(tok.end)
+        if tok.type == tokenize.COMMENT:
+            _blank(code, a, b)
+            _blank(bare, a, b)
+        elif tok.type == tokenize.STRING:
+            nxt = next((t.type for t in toks[i + 1:] if t.type != tokenize.COMMENT), tokenize.NEWLINE)
+            if prev in (tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING) and nxt in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                _blank(code, a, b)                               # a statement that is only a string: a docstring
+                _blank(bare, a, b)
+            else:
+                q = re.match(r"[rbuRBUfF]*('''|\"\"\"|'|\")", tok.string)
+                n = len(q.group(0)) if q else 1
+                _blank(bare, a + n, b - len(q.group(1)) if q else b - 1)   # the text it carries, its quotes kept
+        elif fstr is not None and tok.type == fstr:
+            _blank(bare, a, b)                                   # an f-string's text (its {expressions} stay code)
+        if tok.type not in (tokenize.COMMENT, tokenize.NL):
+            prev = tok.type
+    return "".join(code), "".join(bare)
+
+
+def _js_views(text):
+    """(the code with its strings, the code without them) for the page and the suite: // and /* */ comments and <!-- --> blanked in
+    both; a string's text blanked in the second; a template literal's ${expressions} kept as code."""
+    code, bare = list(text), list(text)
+    i, n = 0, len(text)
+    stack = []                                    # open quotes; "{" marks a ${...} expression inside a template literal
+    while i < n:
+        ch = text[i]
+        top = stack[-1] if stack else None
+        if top in ("'", '"', "`"):
+            if ch == "\\":
+                _blank(bare, i, i + 2)
+                i += 2
+                continue
+            if top == "`" and text.startswith("${", i):
+                stack.append("{")
+                i += 2
+                continue
+            if ch == top or (ch == "\n" and top != "`"):
+                stack.pop()
+            elif ch != "\n":
+                bare[i] = " "
+            i += 1
+            continue
+        if ch in "'\"`":
+            stack.append(ch)
+            i += 1
+            continue
+        if top == "{" and ch == "}":
+            stack.pop()
+            i += 1
+            continue
+        if ch == "{" and top == "{":
+            stack.append("{")
+            i += 1
+            continue
+        if text.startswith("//", i) and (i == 0 or text[i - 1] != ":"):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            _blank(code, i, j)
+            _blank(bare, i, j)
+            i = j
+            continue
+        for a, b in (("/*", "*/"), ("<!--", "-->")):
+            if text.startswith(a, i):
+                j = text.find(b, i + len(a))
+                j = n if j < 0 else j + len(b)
+                _blank(code, i, j)
+                _blank(bare, i, j)
+                i = j
+                break
+        else:
+            i += 1
+    return "".join(code), "".join(bare)
+
+
+def _scripts_only(text):
+    """A page with everything outside its <script> blocks blanked (the same lines): its HTML is words on the screen, not code."""
+    out = list(text)
+    pos = 0
+    for m in re.finditer(r"<script\b[^>]*>(.*?)</script>", text, re.S):
+        _blank(out, pos, m.start(1))
+        pos = m.end(1)
+    _blank(out, pos, len(text))
+    return "".join(out)
+
+
+def files():
+    """The code git holds (committed or staged) - the gate's worktree holds exactly these, so a local run counts what the gate counts:
+    every Python file under library/ and app/, the page and the suite; never a scratch file lying beside them."""
+    git = subprocess.run(["git", "ls-files", "--cached", "library", "app"], cwd=str(ROOT), capture_output=True, text=True, check=True)
+    names = [n for n in git.stdout.splitlines() if n.endswith(".py") or n in ("app/index.html", "app/selftest.js")]
+    return [ROOT / n for n in sorted(names) if n not in EXEMPT and (ROOT / n).exists()]
+
+
+def marks(name, text):
+    """Every mark in one file's text: [(rule, line number, the line as written)] - a piece of code counted once, under the first rule
+    (in RULES' order) that finds it."""
+    code, bare = _py_views(text) if name.endswith(".py") else _js_views(_scripts_only(text) if name.endswith(".html") else text)
+    src = text.splitlines()
+    views = {True: code.splitlines(), False: bare.splitlines()}
+    found = []
+    for ln in range(1, len(views[True]) + 1):
+        taken = []
+        for rule, rx, keep in _RX:
+            line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
+            for m in rx.finditer(line):
+                if any(m.start() < b and a < m.end() for a, b in taken):
+                    continue
+                taken.append((m.start(), m.end()))
+                found.append((rule, ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    return found
+
+
+def scan():
+    """{(file, rule): count} over every scanned file."""
+    counts = {}
+    for p in files():
+        rel = p.relative_to(ROOT).as_posix()
+        for rule, _ln, _line in marks(rel, p.read_text(encoding="utf-8")):
+            counts[(rel, rule)] = counts.get((rel, rule), 0) + 1
+    return counts
+
+
+def read_known(path=KNOWN):
+    out = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                f, r, c = line.split()
+                out[(f, r)] = int(c)
+    return out
+
+
+def compare(now, known):
+    """(rose, fell): every (file, rule) whose count is above the list (a new mark included) and every one below it."""
+    keys = set(now) | set(known)
+    rose = sorted((k, known.get(k, 0), now.get(k, 0)) for k in keys if now.get(k, 0) > known.get(k, 0))
+    fell = sorted((k, known.get(k, 0), now.get(k, 0)) for k in keys if now.get(k, 0) < known.get(k, 0))
+    return rose, fell
+
+
+HEAD = """# THE TRIPWIRE'S LIST (app/tripwire.py) - every mark of code that tells candle sizes apart, file by file and rule by rule, as it
+# stands today. The gate goes red when the code's count for any line differs: a new mark refuses the change; a removed one asks for this
+# list to be lowered with `python app/tripwire.py --shrink`, which never raises a count. A line leaves when its count reaches 0; the
+# rebuild is done when this list is empty.
+# Rules: %s
+""" % "; ".join("%s = %s" % (n, w) for n, w, _r, _k in RULES)
+
+
+def write_known(counts, path=KNOWN):
+    body = "".join("%-40s %-14s %5d\n" % (f, r, c) for (f, r), c in sorted(counts.items()) if c > 0)
+    path.write_text(HEAD + body, encoding="utf-8")
+
+
+def _selftest():
+    ok = True
+
+    def check(name, cond, note=""):
+        nonlocal ok
+        print(("PASS " if cond else "FAIL ") + name + ("" if cond else "  -- %s" % (note,)))
+        ok = ok and bool(cond)
+
+    py = '''"""A docstring that says daily and intraday and res == "1D" - never a mark."""
+# a comment: isIntraday, DAILY_RES, x // 60000 - never a mark
+DAILY_RES = ("1D", "1W", "1M")
+def daily(name):
+    """its docstring: intraday"""
+    return name
+if res == "1D" or res in ("1W", "1M") or size.endswith("m"):
+    n = res_minutes(res)
+t = int(c["t"] // 60000)
+page.goto(url, timeout=60000)
+raise ValueError("a candle size is 1D, 1W, 1M or Nm - daily or intraday")
+print(f"daily {res_minutes}")
+'''
+    got = marks("x.py", py)
+    by = {}
+    for r, ln, _ in got:
+        by.setdefault(r, []).append(ln)
+    check("Python: the size list, the size word in a name, two comparisons and an endswith, the helper (twice), the minute conversion",
+          by.get("size-list") == [3] and by.get("size-word") == [4] and by.get("size-compare") == [7, 7, 7] and by.get("size-helper") == [8, 12]
+          and by.get("built-in-unit") == [9], by)
+    check("Python: comments, docstrings, a timeout of 60000 ms and the text of an error message are never marks",
+          not any(ln in (1, 2, 5, 10, 11) for _r, ln, _ in got), got)
+    js = '''// isIntraday in a comment
+/* DAILY_RES
+   intraday */
+if (isIntraday() && res === "1D") { x = t / 60000; }
+const s = "isIntraday intraday daily";
+const h = `<b>${isIntraday() ? "1h" : "daily"}</b>`;
+<!-- intraday -->
+'''
+    got = marks("x.js", js)
+    lines = sorted((r, ln) for r, ln, _ in got)
+    check("the page: the branch, the size comparison and the minute conversion on one line; inside a template literal the branch and the size it picks",
+          lines == [("built-in-unit", 4), ("size-compare", 4), ("size-compare", 6), ("size-helper", 4), ("size-helper", 6)], lines)
+    html = '''<div title="rebalanced daily, intraday too">1D</div>
+<script>
+if (isIntraday()) { }
+</script>
+<p>isIntraday</p>
+'''
+    got = marks("x.html", html)
+    check("a page: its HTML is words on the screen - only the script inside it is read", [(r, ln) for r, ln, _ in got] == [("size-helper", 3)], got)
+    k = {("a.py", "size-list"): 2, ("a.py", "size-word"): 1}
+    rose, fell = compare({("a.py", "size-list"): 2, ("a.py", "size-word"): 1}, k)
+    check("the list equal to the code: nothing rose, nothing fell", rose == [] and fell == [])
+    rose, fell = compare({("a.py", "size-list"): 3, ("a.py", "size-word"): 1, ("b.py", "size-compare"): 1}, k)
+    check("a new mark and a new file's mark: both rose (the gate goes red)", [x[0] for x in rose] == [("a.py", "size-list"), ("b.py", "size-compare")] and fell == [], rose)
+    rose, fell = compare({("a.py", "size-list"): 1}, k)
+    check("marks removed: they fell (the gate asks for the list to be lowered)", rose == [] and [x[0] for x in fell] == [("a.py", "size-list"), ("a.py", "size-word")], fell)
+    return ok
+
+
+def main():
+    args = sys.argv[1:]
+    if "--report" in args:
+        for p in files():
+            rel = p.relative_to(ROOT).as_posix()
+            for rule, ln, line in marks(rel, p.read_text(encoding="utf-8")):
+                print("%s:%d  %-13s %s" % (rel, ln, rule, line[:160]))
+        return 0
+    now, known = scan(), read_known()
+    rose, fell = compare(now, known)
+    if "--first" in args:                                  # the first list, written once from today's code
+        if KNOWN.exists():
+            print("refused: the list exists - it only shrinks (--shrink)")
+            return 1
+        write_known(now)
+        print("the first list: %d marks in %d files" % (sum(now.values()), len({f for f, _r in now})))
+        return 0
+    if "--shrink" in args:
+        if rose:
+            for (f, r), a, b in rose:
+                print("ROSE %s %s: %d -> %d" % (f, r, a, b))
+            print("refused: the list never rises - remove the new marks")
+            return 1
+        write_known(now)
+        print("the list lowered: %d marks left (was %d)" % (sum(now.values()), sum(known.values())))
+        return 0
+    if not _selftest():
+        return 1
+    for (f, r), a, b in rose:
+        print("NEW MARK %s %s: %d on the list, %d in the code - %s" % (f, r, a, b, dict((n, w) for n, w, _x, _k in RULES)[r]))
+    for (f, r), a, b in fell:
+        print("REMOVED %s %s: %d on the list, %d in the code - lower the list: python app/tripwire.py --shrink" % (f, r, a, b))
+    total = sum(now.values())
+    print("TRIPWIRE: %d marks left in %d files%s" % (total, len({f for f, _r in now}), "" if not (rose or fell) else " - the list differs (above)"))
+    return 1 if (rose or fell) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
