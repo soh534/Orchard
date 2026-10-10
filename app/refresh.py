@@ -106,7 +106,7 @@ def dataset_stale():
     fixes = paths.CORRECTIONS            # a confirmed split / exchange ratio re-bases a record: the dataset follows the file (identity.py)
     if fixes.exists() and fixes.stat().st_mtime > bm:
         return True
-    days = candle_store.market_state("1day", ingest.places()[1]).get("changed_at") or 0.0
+    days = candle_store.market_state("1D", ingest.places()[1]).get("changed_at") or 0.0
     return max(days, _newest_mtime(INGEST, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
 
 

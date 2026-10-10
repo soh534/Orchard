@@ -1037,6 +1037,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             res = (q.get("res") or ["1D"])[0]
             a = (q.get("start") or [None])[0]
             b = (q.get("end") or [None])[0]
+            t0, t1 = XT.stretch(_candles._cal(), a, b)     # the page's dates become moments here, at the edge (the page asks in moments at step 7)
             eth = (q.get("eth") or ["0"])[0]
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
@@ -1047,7 +1048,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     import comove as _cmv
                     if not tk:
                         raise RuntimeError("no ticker")
-                    rows = _candles.candles(tk, res, a, b, eth, own=own, progress=prog)
+                    rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
                     self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "own": _cmv.own_meta(tk, own)}).encode(), code=200)
                     return
                 if group is not None:
@@ -1058,7 +1059,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                rows = _candles.candles(tk, res, a, b, eth, progress=prog)
+                rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
                 self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)

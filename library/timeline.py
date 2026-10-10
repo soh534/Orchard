@@ -40,7 +40,7 @@ _BAR_FIELDS = ("o", "h", "l", "c", "v", "vw")
 
 class Bars:
     """A STRETCH OF CANDLES AS COLUMNS (2026-10-08, step 4 - the engine on the one read): t (whole minutes since the epoch, each candle's
-    first instant), o h l c v vw (float64; NaN = no value) - the candle layer's own columns (candles.bars), sliced, never a Python object per
+    first instant), o h l c v vw (float64; NaN = no value) - the one accessor's columns (candles.rows), sliced, never a Python object per
     candle. A source hands a session's 1-minute candles this way; the matcher reads a block's extremes from slices and makes a row only for
     a candle it resolves alone (row); the door assembles larger candles from them by the one assembler (candles.assemble)."""
     __slots__ = ("t",) + _BAR_FIELDS
@@ -50,6 +50,12 @@ class Bars:
         self.t = np.asarray(t, dtype=np.int64)
         col = lambda x: np.full(n, np.nan) if x is None else np.asarray(x, dtype=np.float64)
         self.o, self.h, self.l, self.c, self.v, self.vw = (col(x) for x in (o, h, l, c, v, vw))
+
+    @classmethod
+    def of(cls, cols):
+        """The one accessor's columns (candles.rows: start and end in nanoseconds) as the engine's bars. STEP 4 OWES THIS: the engine still
+        counts time in whole minutes (t) - the door through the accessor counts it in the accessor's own moments."""
+        return cls(cols["start"] // (60 * XT.NS), cols["o"], cols["h"], cols["l"], cols["c"], cols["v"], cols["vw"])
 
     @classmethod
     def from_rows(cls, rows):
@@ -163,8 +169,8 @@ class TapeSource(Source):
 
 
 class StoreSource(Source):
-    """The app's stores: the day store's settled daily candles and the security's regular-session 1-minute candles (the one read,
-    candles.bars - a month read on its first ask), under the ticker the security carried on each day (an ended security under a reused
+    """The app's stores: the day store's settled daily candles and the security's regular-session 1-minute candles (the one
+    accessor, candles.rows - a month read on its first ask), under the ticker the security carried on each day (an ended security under a reused
     ticker, T~YEAR, and a renamed one are read by the label they traded under). A session with no minutes is None - absent data, never
     an empty day."""
 
@@ -185,22 +191,20 @@ class StoreSource(Source):
         if key not in self._m:
             import candles as _c
             y = date[:4]
-            cols = _c.bars(name, "1minute", y + "-01-01", y + "-12-31", rth=True)   # THE SECURITY's minutes - the candle layer's one read, a year at a time (identity, splits)
             cal = XT.Calendar.xnys()
-            t = cols["t"] // 60000
+            cols = _c.rows(name, "1m", *XT.stretch(cal, y + "-01-01", y + "-12-31"))   # THE SECURITY's 1-minute candles of the session - the one accessor, a year at a time (identity, splits)
             by = {}
-            if len(t):
-                ks = XT.cut_many(cal, t, 1)[2]
-                whole = Bars(t, cols["o"], cols["h"], cols["l"], cols["c"], cols["v"], cols["vw"])
+            if len(cols["start"]):
+                ks = XT.days_of(cal, cols["start"])
+                whole = Bars.of(cols)
                 starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
-                for a, b in zip(starts.tolist(), np.r_[starts[1:], len(t)].tolist()):
-                    if ks[a] >= 0:
-                        by[cal.dates[ks[a]]] = whole.take(a, b)   # a session: a slice of the year's columns
+                for a, b in zip(starts.tolist(), np.r_[starts[1:], len(ks)].tolist()):
+                    by[cal.dates[ks[a]]] = whole.take(a, b)   # a session: a slice of the year's columns
             self._m[key] = by
         return self._m[key].get(date)
 
     def under_way(self, name):
-        """Today's session when the name has minutes in it (the feed's, candles.bars) and its day has not settled in the store."""
+        """Today's session when the name has minutes in it (the feed's, candles.today_minutes) and its day has not settled in the store."""
         if name not in self._uw:                       # as read by this source (one run): the feed's minutes at that moment - the feed alone, never the archive (no month is asked for it)
             import candles as _c
             today, cal = XT.today(), XT.Calendar.xnys()

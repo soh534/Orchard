@@ -680,10 +680,10 @@ def _events(name, ps, cands, ticker, group, res, eth):
     viz/events.py lands the calendar on this candle series (fractional t in gaps)."""
     import events as _ev
     if name == "macro":
-        return {"macro": _ev.macro_lines(cands, res, eth)}
+        return {"macro": _ev.macro_lines(cands)}
     if group is not None or not ticker:
         return {"earn": [], "bars": []}
-    return _ev.earn_events(ticker, cands, res, eth)
+    return _ev.earn_events(ticker, cands)
 
 
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
@@ -1213,7 +1213,7 @@ def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, re
     -> {} (no intraday composite exists). bars: SPY's whole candle instead of its close (a composite is a level - it has no open)."""
     ds = dq._load()
     if kind == "spy":
-        cs = _c.candles(dq.holder_of("SPY", ds), res if sessions_dates is None else "1D", start if sessions_dates is None else None, end if sessions_dates is None else None, eth)
+        cs = _c.candles(dq.holder_of("SPY", ds), res if sessions_dates is None else "1D", *(XT.stretch(_c._cal(), start, end) if sessions_dates is None else (None, None)), eth)
         return {_key_of(c): (c if bars else c["c"]) for c in cs}
     if bars:
         raise ValueError("a composite (%s) is a level: it has no candle" % kind)
@@ -1317,7 +1317,7 @@ def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth=
     """The candles an indicator is computed on: a group's line (candles.group_candles), or a security's (its own-moves lens)."""
     if group is not None:
         return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"], base=group.get("from"))
-    return _c.candles(ticker, res, start, end, eth, own=own)
+    return _c.candles(ticker, res, *XT.stretch(_c._cal(), start, end), eth, own=own)   # the page's dates become moments here, at the edge
 
 
 _SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/(%s))?(?=~|$)" % "|".join(_c.DAILY_RES + _c.INTRA_RES))   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
@@ -1634,13 +1634,13 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
             lo = max(0, (int(i0) if i0 is not None else 0) - warm)
             seg = cands[lo:hi + 1]
-            if res in _c.DAILY_RES and seg and group is None:     # daily family: fetch the flow-attached candles for exactly this day span (the minute months it needs)
-                fl = _c.candles(ticker, res, seg[0].get("dateStart") or seg[0]["date"], seg[-1]["date"], eth, offex=True, progress=progress, own=own)   # cold minute months report progress (the client bar)
-                by = {c["date"]: c for c in fl}
-                seg = [dict(c, mfv=(by.get(c["date"]) or {}).get("mfv"), lit=(by.get(c["date"]) or {}).get("lit"), offExchFrac=(by.get(c["date"]) or {}).get("offExchFrac")) for c in seg]
+            if seg and group is None:                              # the money flow of exactly these candles, at any size: each its own minutes (cold minute months report progress)
+                fl = _c.candles(ticker, res, seg[0]["t"] * 1_000_000, seg[-1]["tEnd"] * 1_000_000, eth, flow=True, progress=progress, own=own)
+                by = {c["t"]: c for c in fl}
+                seg = [dict(c, mfv=(by.get(c["t"]) or {}).get("mfv"), lit=(by.get(c["t"]) or {}).get("lit"), offExchFrac=(by.get(c["t"]) or {}).get("offExchFrac")) for c in seg]
             if name == "offex":                                   # a macro-event day is never "elevated": the mechanical closing auction, not accumulation
                 import events as _ev
-                md = {int(math.ceil(e["t"])) for e in _ev.macro_lines(cands, res, eth)}
+                md = {int(math.ceil(e["t"])) for e in _ev.macro_lines(cands)}
                 seg = [dict(c, macroDay=(i in md)) for i, c in zip(range(lo, hi + 1), seg)]
             vals = [None] * len(cands)
             for i, v in zip(range(lo, hi + 1), _run(spec, seg)):

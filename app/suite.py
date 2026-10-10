@@ -80,11 +80,13 @@ def warm(log=print):
     """The minute months the suite's intraday steps will need, asked into the shared candle archive now rather than inside a timed step."""
     import datetime as dt
     import candles as _cndl
+    import exchange_time as XT
+    import dataset_query as dq
     end = dt.date.today(); start = end - dt.timedelta(days=210)
     t0 = time.time()
     for tk in WARM:
         try:
-            n = len(_cndl.bars(tk, "1minute", start.isoformat(), end.isoformat())["t"])
+            n = len(_cndl.rows(dq.holder_of(tk), "1m", *XT.stretch(_cndl._cal(), start.isoformat(), end.isoformat()))["start"])   # the security each ticker names today
             log("warm %s: %d minute bars" % (tk, n))
         except Exception as ex:
             log("warm %s: %s" % (tk, str(ex)[:100]))
@@ -103,7 +105,7 @@ def polygon_key_from_live(log=print):
     log("polygon key: none in the environment, no .env here or beside the live data - minute fetches will fail")
 
 
-def run(port=8795, keep=False, timeout=1500, log=print):
+def run(port=8795, keep=False, timeout=1500, log=print, only=None):
     busy = busy_ports(port)
     if busy:
         log("FAIL port %s already answers - the suite tests only the server it starts: stop what holds it or give another --port" % ", ".join(map(str, busy)))
@@ -128,7 +130,8 @@ def run(port=8795, keep=False, timeout=1500, log=print):
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
             pg = b.new_context(viewport={"width": 1600, "height": 1000}).new_page()
-            pg.goto("http://127.0.0.1:%d/index.html?selftest=1&v=%d" % (port, int(time.time())), wait_until="domcontentloaded", timeout=120000)
+            from urllib.parse import quote
+            pg.goto("http://127.0.0.1:%d/index.html?selftest=1&v=%d%s" % (port, int(time.time()), "&only=" + quote(only) if only else ""), wait_until="domcontentloaded", timeout=120000)   # --only <text>: the steps whose name holds it
             t0 = time.time()
             seen = 0
             result = None
@@ -198,4 +201,5 @@ if __name__ == "__main__":
         sys.exit(0 if _selftest() else 1)
     port = int(a[a.index("--port") + 1]) if "--port" in a else 8795
     tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 1500
-    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo) else 1)
+    only = a[a.index("--only") + 1] if "--only" in a else None
+    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only) else 1)

@@ -23,7 +23,9 @@ from zoneinfo import ZoneInfo
 ET = ZoneInfo("America/New_York")
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 MOC_CUTOFF = 10          # minutes before the close: NYSE's market-on-close cutoff (15:50, 12:50 on an early close); Nasdaq's is 15:55, so 15:50 is legal on both
-PRE_START, POST_END = "04:00", "20:00"                      # the extended-hours parts of a day (only an extended-hours chart shows them)
+PRE_START = "00:00"
+                        # the pre-market from midnight to the open, the after-hours from the close to the next midnight - every trade Polygon
+                        # reports on a date belongs to it (prints at 03:59 and 20:00-20:12 exist: 39 of 9.9 million minutes)
 
 
 def inst(t):
@@ -105,7 +107,8 @@ class Calendar:
     def parts(self, date):
         """A session day's parts as instants: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
         if date not in self._parts:
-            self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(date, POST_END))
+            nxt = (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
+            self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(nxt, PRE_START))
         return self._parts[date]
 
     def part_arrays(self):
@@ -151,7 +154,7 @@ class Calendar:
 
 def cut(cal, t, n):
     """THE ONE CUT: the n-minute candle a minute belongs to, (start, end) in whole minutes since the epoch. A candle
-    is n minutes counted from the start of its part of the day - the session from its OPEN, the pre-market from 04:00, the after-hours
+    is n minutes counted from the start of its part of the day - the session from its OPEN, the pre-market from midnight, the after-hours
     from the close (an early close included) - and the part's end cuts its last candle short; no candle spans two parts or two days. The
     chart's intraday candles (library/candles.py) and the engine's (Door.candles) are this one cut. None for a minute on a day with no
     session."""
@@ -208,8 +211,8 @@ class Unit:
     calendar made of whole trading days (`days`: which trading days belong to one unit). `within`: the stretch an n-unit candle's count
     starts from - n units are counted from its start and its end cuts the last one short."""
 
-    def __init__(self, name, length=None, days=None, within=None):
-        self.name, self.length, self.days, self.within = name, length, days, within
+    def __init__(self, name, word, length=None, days=None, within=None):
+        self.name, self.word, self.length, self.days, self.within = name, word, length, days, within
 
 
 def _iso_week(date):
@@ -222,13 +225,37 @@ def _iso_year(date):
 
 
 UNITS = {   # the letter a size value ends with -> the unit (a size value is a count and a letter: 10s, 15m, 1h, 1D, 1W, 1M)
-    "s": Unit("second", length=NS, within="part"),
-    "m": Unit("minute", length=60 * NS, within="part"),
-    "h": Unit("hour", length=3600 * NS, within="part"),
-    "D": Unit("trading day", days=lambda d: d, within=_iso_week),
-    "W": Unit("week", days=_iso_week, within=_iso_year),
-    "M": Unit("month", days=lambda d: d[:7], within=lambda d: d[:4]),
-}
+    "s": Unit("second", "second", length=NS, within="part"),
+    "m": Unit("minute", "minute", length=60 * NS, within="part"),
+    "h": Unit("hour", "hour", length=3600 * NS, within="part"),
+    "D": Unit("trading day", "day", days=lambda d: d, within=_iso_week),
+    "W": Unit("week", "week", days=_iso_week, within=_iso_year),
+    "M": Unit("month", "month", days=lambda d: d[:7], within=lambda d: d[:4]),
+}   # `word`: the unit as Polygon names a candle's timespan (its aggregates' `timespan`)
+
+
+def size_named(count, word):
+    """The size value of `count` units named by their word (Polygon's timespan: 'minute', 'day'): (1, 'minute') -> '1m'."""
+    letter = next((k for k, u in UNITS.items() if u.word == word), None)
+    if letter is None:
+        raise ValueError("no unit is named %r" % (word,))
+    return "%d%s" % (int(count), letter)
+
+
+def named(size):
+    """A size value as (count, its unit's word): '1m' -> (1, 'minute')."""
+    n, unit = size_of(size)
+    return n, unit.word
+
+
+def days_of(cal, t):
+    """The calendar index of the trading day (a session's whole date in New York time) holding each moment of `t` (nanoseconds), -1 for none - numpy."""
+    import numpy as np
+    pre, _op, _cl, post = _day_arrays(cal)
+    t = np.asarray(t, dtype=np.int64)
+    k = np.searchsorted(pre, t, side="right") - 1
+    kk = np.clip(k, 0, None)
+    return np.where((k >= 0) & (t < post[kk]), k, -1)
 
 
 def size_of(size):
@@ -269,6 +296,28 @@ def parts_ns(cal, date):
     return tuple(int(a[k]) for a in _day_arrays(cal))
 
 
+def day_parts(cal):
+    """Every trading day's parts as numpy arrays of moments (nanoseconds), in calendar order: (the pre-market's start, the open, the
+    close, the after-hours' end)."""
+    return _day_arrays(cal)
+
+
+def stretch(cal, first=None, last=None):
+    """THE EDGE WHERE A DATE BECOMES TIME: the moments (t0, t1) from the start of the trading day `first` (an ISO date - the next trading
+    day when it is none) to the end of the trading day `last` (the one before when it is none); an absent end is open (None). The only
+    door from a person's dates (the page's, a ledger's) into moments."""
+    import bisect as _b
+    pre, _op, _cl, post = _day_arrays(cal)
+    t0 = t1 = None
+    if first is not None:
+        k = _b.bisect_left(cal.dates, first)
+        t0 = int(pre[k]) if k < len(cal.dates) else int(post[-1])
+    if last is not None:
+        k = _b.bisect_right(cal.dates, last) - 1
+        t1 = int(post[k]) if k >= 0 else int(pre[0])
+    return t0, t1
+
+
 def _groups(cal, unit, n):
     """For a unit made of trading days: each trading day's candle number for n units counted from the start of the stretch holding them
     (kept), and each candle's first and last trading day."""
@@ -296,12 +345,31 @@ def _groups(cal, unit, n):
     return cal._ns_groups[key]
 
 
+def nests(cal, inner, outer):
+    """Whether every candle of size `inner` lies inside one candle of size `outer` - the candles a larger one can be built from. Two
+    fixed lengths counted from the start of a part: when the outer is a whole number of inner ones; a fixed length inside a size made of
+    trading days: always (a part of the day lies inside its trading day); trading days inside a fixed length: never; two sizes made of
+    trading days: when no inner candle's trading days fall in two outer candles over the whole calendar (a week inside a month: no)."""
+    ni, ui = size_of(inner)
+    no, uo = size_of(outer)
+    if ui.length is not None and uo.length is not None:
+        return (no * uo.length) % (ni * ui.length) == 0
+    if ui.length is not None:
+        return True
+    if uo.length is not None:
+        return False
+    _day_arrays(cal)
+    num_o = _groups(cal, uo, no)[0]
+    _num_i, first_i, last_i = _groups(cal, ui, ni)
+    return bool((num_o[first_i] == num_o[last_i]).all())
+
+
 def span_many(cal, t, size):
     """THE ONE CUT (2026-10-11 - one rule for every candle size, time in nanoseconds): for each moment of `t` (nanoseconds since the
-    epoch), the candle of `size` holding it as numpy arrays (start, end); start = end = -1 for a moment in no trading day (04:00-20:00 of
-    a session). A unit of fixed length is counted from the start of its part of the day (the pre-market from 04:00, the session from its
+    epoch), the candle of `size` holding it as numpy arrays (start, end); start = end = -1 for a moment in no trading day (a session's
+    whole date). A unit of fixed length is counted from the start of its part of the day (the pre-market from midnight, the session from its
     open, the after-hours from the close) and the part's end cuts the last candle short; a unit of trading days is the whole trading day,
-    04:00 to 20:00 - a week or a month from its first trading day's 04:00 to its last one's 20:00; n units are counted from the start of
+    its whole date, midnight to midnight - a week or a month from its first trading day's midnight to the midnight after its last; n units are counted from the start of
     the stretch holding them."""
     import numpy as np
     n, unit = size_of(size)
@@ -473,7 +541,7 @@ def _selftest():
         session_on_or_before("2025-11-29", cal) == "2025-11-28" and session_on_or_before("2025-11-27", cal) == "2025-11-26" and session_on_or_before("2025-11-26", cal) == "2025-11-26")
     sch = cal.schedule(cal.index("2025-11-26"), cal.index("2025-11-26") + 3)
     chk("the page's schedule: 2025-11-26, then 2025-11-28 closing early at 13:00 (Thanksgiving skipped), then 2025-12-01; instants in milliseconds",
-        [x["date"] for x in sch] == ["2025-11-26", "2025-11-28", "2025-12-01"] and wall(sch[1]["close"] // 60000) == "2025-11-28 13:00" and wall(sch[0]["pre"] // 60000) == "2025-11-26 04:00",
+        [x["date"] for x in sch] == ["2025-11-26", "2025-11-28", "2025-12-01"] and wall(sch[1]["close"] // 60000) == "2025-11-28 13:00" and wall(sch[0]["pre"] // 60000) == "2025-11-26 00:00",
         str([(x["date"], wall(x["close"] // 60000)) for x in sch]))
     # THE ONE CUT IN NANOSECONDS (2026-10-11): one rule for every size
     M = 60 * NS
@@ -490,26 +558,26 @@ def _selftest():
         seam and hours)
     op_ = ns_et("2024-03-04", "09:30")
     cl_ = ns_et("2024-03-04", "16:00")
-    chk("seconds by hand: a 10-second candle at 09:30:05 is 09:30:00-09:30:10; 7-second candles from the open, the close cutting the last: 23,400 seconds are 3,342 whole candles and 6 seconds, so 15:59:54-16:00:00 holds 15:59:59; the pre-market's first from 04:00:00",
+    chk("seconds by hand: a 10-second candle at 09:30:05 is 09:30:00-09:30:10; 7-second candles from the open, the close cutting the last: 23,400 seconds are 3,342 whole candles and 6 seconds, so 15:59:54-16:00:00 holds 15:59:59; the pre-market's first from 00:00:00",
         hms(span(cal, op_ + 5 * NS, "10s")) == ("2024-03-04 09:30:00", "2024-03-04 09:30:10")
         and hms(span(cal, cl_ - NS, "7s")) == ("2024-03-04 15:59:54", "2024-03-04 16:00:00")
-        and hms(span(cal, ns_et("2024-03-04", "04:00", 3), "7s")) == ("2024-03-04 04:00:00", "2024-03-04 04:00:07"),
+        and hms(span(cal, ns_et("2024-03-04", "00:00", 3), "7s")) == ("2024-03-04 00:00:00", "2024-03-04 00:00:07"),
         str((hms(span(cal, op_ + 5 * NS, "10s")), hms(span(cal, cl_ - NS, "7s")))))
-    day = ("2024-03-04 04:00:00", "2024-03-04 20:00:00")
-    chk("a trading day by hand: 05:00 and 19:59:59 lie in 04:00-20:00 of that day; 20:00:00 and 03:59:59 lie in none; a Saturday in none; the early close of 2025-11-28 still 04:00-20:00",
-        hms(span(cal, ns_et("2024-03-04", "05:00"), "1D")) == day and hms(span(cal, ns_et("2024-03-04", "19:59", 59), "1D")) == day
-        and span(cal, ns_et("2024-03-04", "20:00"), "1D") is None and span(cal, ns_et("2024-03-04", "03:59", 59), "1D") is None
+    day = ("2024-03-04 00:00:00", "2024-03-05 00:00:00")
+    chk("a trading day by hand - its whole date in New York time: 00:00, 03:59:59, 20:00 and 23:59:59 lie in 2024-03-04 00:00 - 03-05 00:00; the next midnight in the next day; a Saturday in none; the early close of 2025-11-28 still its whole date",
+        all(hms(span(cal, ns_et("2024-03-04", hh, ss), "1D")) == day for hh, ss in (("00:00", 0), ("03:59", 59), ("20:00", 0), ("23:59", 59)))
+        and hms(span(cal, ns_et("2024-03-05", "00:00"), "1D")) == ("2024-03-05 00:00:00", "2024-03-06 00:00:00")
         and span(cal, ns_et("2024-03-02", "12:00"), "1D") is None
-        and hms(span(cal, ns_et("2025-11-28", "12:00"), "1D")) == ("2025-11-28 04:00:00", "2025-11-28 20:00:00"))
-    chk("weeks and months by hand: Thanksgiving week 2025-11-24 04:00 - 11-28 20:00; a week across a month end 2024-01-29 - 02-02; an ISO week across a year end 2024-12-30 - 2025-01-03; February 2024 from 02-01 04:00 to 02-29 20:00",
-        hms(span(cal, ns_et("2025-11-26", "12:00"), "1W")) == ("2025-11-24 04:00:00", "2025-11-28 20:00:00")
-        and hms(span(cal, ns_et("2024-01-31", "12:00"), "1W")) == ("2024-01-29 04:00:00", "2024-02-02 20:00:00")
-        and hms(span(cal, ns_et("2024-12-31", "12:00"), "1W")) == ("2024-12-30 04:00:00", "2025-01-03 20:00:00")
-        and hms(span(cal, ns_et("2024-02-15", "12:00"), "1M")) == ("2024-02-01 04:00:00", "2024-02-29 20:00:00"))
+        and hms(span(cal, ns_et("2025-11-28", "12:00"), "1D")) == ("2025-11-28 00:00:00", "2025-11-29 00:00:00"))
+    chk("weeks and months by hand: Thanksgiving week 2025-11-24 00:00 - 11-29 00:00; a week across a month end 2024-01-29 - 02-03 00:00; an ISO week across a year end 2024-12-30 - 2025-01-04 00:00; February 2024 from 02-01 00:00 to 03-01 00:00",
+        hms(span(cal, ns_et("2025-11-26", "12:00"), "1W")) == ("2025-11-24 00:00:00", "2025-11-29 00:00:00")
+        and hms(span(cal, ns_et("2024-01-31", "12:00"), "1W")) == ("2024-01-29 00:00:00", "2024-02-03 00:00:00")
+        and hms(span(cal, ns_et("2024-12-31", "12:00"), "1W")) == ("2024-12-30 00:00:00", "2025-01-04 00:00:00")
+        and hms(span(cal, ns_et("2024-02-15", "12:00"), "1M")) == ("2024-02-01 00:00:00", "2024-03-01 00:00:00"))
     two = lambda d: hms(span(cal, ns_et(d, "12:00"), "2D"))
     chk("two trading days counted from the week's start: Mon-Tue, Wed-Thu, then Fri alone; in Thanksgiving week (no Thursday) Mon-Tue, then Wed with Fri",
-        two("2024-03-04") == two("2024-03-05") == ("2024-03-04 04:00:00", "2024-03-05 20:00:00") and two("2024-03-07") == ("2024-03-06 04:00:00", "2024-03-07 20:00:00")
-        and two("2024-03-08") == ("2024-03-08 04:00:00", "2024-03-08 20:00:00") and two("2025-11-28") == ("2025-11-26 04:00:00", "2025-11-28 20:00:00"),
+        two("2024-03-04") == two("2024-03-05") == ("2024-03-04 00:00:00", "2024-03-06 00:00:00") and two("2024-03-07") == ("2024-03-06 00:00:00", "2024-03-08 00:00:00")
+        and two("2024-03-08") == ("2024-03-08 00:00:00", "2024-03-09 00:00:00") and two("2025-11-28") == ("2025-11-26 00:00:00", "2025-11-29 00:00:00"),
         str((two("2024-03-04"), two("2024-03-07"), two("2024-03-08"), two("2025-11-28"))))
     a0, a1 = ns_et("2024-02-26", "04:00"), ns_et("2024-03-16", "00:00")
     every = np.arange(a0, a1, M, dtype=np.int64)

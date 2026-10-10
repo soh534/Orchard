@@ -164,8 +164,8 @@ def places(root=None):
     machine's (paths) for the ingest's own folder, beside a rig's temporary root otherwise."""
     root = Path(root or INGEST)
     if root == Path(INGEST):
-        return Path(ARCHIVE), Path(DERIVED) / "candles", Path(REF), Path(MEMBERS)
-    return root.parent / "candles_archive", root.parent / "derived" / "candles", root.parent / "cache" / "ref", root.parent / "cache" / "members"
+        return Path(ARCHIVE), Path(DERIVED) / "store", Path(REF), Path(MEMBERS)
+    return root.parent / "candles_archive", root.parent / "derived" / "store", root.parent / "cache" / "ref", root.parent / "cache" / "members"
 
 
 def store_status(root=None, target=None):
@@ -210,7 +210,7 @@ class StoreIncomplete(Exception):
 def _tickers_index(root, fresh=()):
     """The store's ticker union (DASH form, e.g. BRK-B — the app's/ref's spelling): every security the candle store holds 1-day candles
     for, from the whole market's days (candle_store.refresh_market's state)."""
-    st = cstore.market_state("1day", places(root)[1])
+    st = cstore.market_state("1D", places(root)[1])
     return sorted(t.replace(".", "-") for t in st["tickers"])
 
 
@@ -285,7 +285,7 @@ def facts_status(root=None, ref=None):
     where reading every stamp once is cheap; here only the cheap set arithmetic."""
     root = Path(root or INGEST)
     ref = Path(ref or places(root)[2])
-    st = cstore.market_state("1day", places(root)[1])
+    st = cstore.market_state("1D", places(root)[1])
     return dict(fs.status(Path(ref), sorted(t.replace(".", "-") for t in st["tickers"])), index_sessions=len(st["held"]))
 
 
@@ -468,9 +468,9 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
 
     # 3c. THE STORE: every security's 1-day file brought up to the archive (candle_store.refresh_market) - a session newly held or
     #     corrected changes rows, and the dataset rebuilds.
-    before = cstore.market_state("1day", store).get("changed_at")
+    before = cstore.market_state("1D", store).get("changed_at")
     try:
-        st_m = cstore.refresh_market("1day", arch, store, progress=(lambda k, n: progress(k, n, "sessions into the candle store")) if progress is not None else None)
+        st_m = cstore.refresh_market("1D", arch, store, progress=(lambda k, n: progress(k, n, "sessions into the candle store")) if progress is not None else None)
         if st_m is not None and st_m.get("changed_at") != before:
             rep["changed"] = True
     except Exception as e:
@@ -760,7 +760,7 @@ def _selftest():
 
     def days_of(t, root_, field="c"):                                 # the candle store's 1-day column of a security, in the store's units
         arch_, store_ = places(root_)[:2]
-        return list(cstore.read("1day", t, 0, 2 ** 62, arch_, store_)[field])
+        return list(cstore.read("1D", t, 0, 2 ** 62, arch_, store_)[field])
     root = fresh("a")
     arch = places(root)[0]
     try:
@@ -822,7 +822,7 @@ def _selftest():
         if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)] or not rep["changed"]:
             fails.append(f"the feed's second read: {rep['splits']} asked={asked} feed={split_feed(root)}")
         # (h) a security's file of another format in the candle store: the store is rebuilt from the archive, nothing asked of Polygon
-        pth = cstore.path_of("1day", "BBB", places(root)[1]); buf = bytearray(pth.read_bytes()); buf[:4] = b"OCS0"; pth.write_bytes(bytes(buf))
+        pth = cstore.path_of("1D", "BBB", places(root)[1]); buf = bytearray(pth.read_bytes()); buf[:4] = b"OCS0"; pth.write_bytes(bytes(buf))
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN), target=tgt)
         if days_of("BBB", root) != [fk.bar("BBB", d)["c"] for d in S] or [c for c in fk.calls if c[0] == "grouped" and c[1] not in S[-RESETTLE_WINDOW:]]:

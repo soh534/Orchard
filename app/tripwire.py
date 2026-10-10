@@ -42,7 +42,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("size-word", "a name that says daily, intraday or minute (one record or one size family special-cased by name)",
      r"\b(?!get(?:UTC)?Minutes\b)\w*(?:[Dd]aily|[Ii]ntraday|DAILY|INTRADAY|[Mm]inute|MINUTE)\w*\b", False),
     ("built-in-unit", "market time converted through a built-in minute, or a session's minutes as a number",
-     r"[*/]\s*60_?000\b|\b60_?000\s*[*/]|\b390\b|\b1440\b", False),
+     r"[*/]\s*60_?000\b|\b60_?000\s*[*/]|\b390\b|\b1440\b"
+     r"|\b60\s*\*\s*(?:XT\.)?NS\b|\b(?:XT\.)?NS\s*\*\s*60\b|\b60\s*\*\s*1_?000\b|\b60_?000_?000_?000\b", False),   # the minute in other spellings: never a disguise
 )
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison

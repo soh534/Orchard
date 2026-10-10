@@ -26,7 +26,8 @@ def _members_asof(universe, t):
 
 def _bars_upto(ticker, t):
     import candles as _c
-    return [b for b in _c.candles(ticker, "1D", end=t, forming=False) if b.get("date") <= t]
+    import exchange_time as XT
+    return [b for b in _c.candles(ticker, "1D", None, XT.stretch(_c._cal(), None, t)[1], forming=False) if b.get("date") <= t]
 
 
 def names_of(spec, t, members_of=None, bars_of=None, bench=None):
