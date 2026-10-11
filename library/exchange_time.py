@@ -4,6 +4,8 @@ stores, the trader, the server). ONE source for every exchange-time fact:
   Calendar      the New York Stock Exchange's sessions from the exchange_calendars package (XNYS): each session's open and close,
                 early closes, holidays; the market-on-close cutoff; the parts of a day (pre-market, session, after-hours); the session
                 under way at an instant; the last session closed by an instant.
+  slots / count / back / forward / window / pick   THE SLOTS OF A SIZE - the cut's candles counted and walked: a window of n slots
+                ending at, starting at or around a moment; the automatic size by the real count over a window.
   inst / wall / et   a moment (a whole nanosecond since the epoch, UTC - the exchanges' own unit, 2026-10-11) from a datetime, shown in
                 exchange time, from an exchange-time wall clock.
   at_ms / now / today   a Polygon timestamp (epoch milliseconds) in exchange time; now in exchange time; today's exchange-time date.
@@ -282,17 +284,176 @@ def _groups(cal, unit, n):
     return cal._ns_groups[key]
 
 
-def per_session(cal, size):
-    """HOW MANY CANDLES OF A SIZE A SESSION HOLDS, as the calendar has them on average (2026-10-11 - the chart picks its automatic size by
-    it): a fixed length counted from the session's open, the last one cut short counting; a size made of trading days, one over the trading
-    days its candles hold."""
+# ---------------------------------------------------------------- the slots of a size: the cut's candles counted and walked -------------------
+# cut; a drag keeps the candles on screen). A SLOT is a candle the cut lays, whether or not anything traded in it: a fixed length inside a
+# part of the trading day (a pooled part one slot a day), or a stretch of whole trading days. Nothing here averages or guesses - a window
+# of n slots is walked out slot by slot, and how many slots a stretch holds is counted exactly.
+EVERY_PART = (True, True, True)
+
+
+def _day_slots(cal, k, size, parts, pool):
+    """The slots of a fixed-length size inside trading day k over the parts shown, in order (a pooled pre-market or after-hours one slot)."""
+    n, unit = size_of(size)
+    pre, op, cl, post = _day_arrays(cal)
+    w = n * unit.length
+    out = []
+    for j, (on, a, b) in enumerate(zip(parts, (pre[k], op[k], cl[k]), (op[k], cl[k], post[k]))):
+        if not on:
+            continue
+        a, b = int(a), int(b)
+        if pool and j != 1:
+            out.append((a, b))
+            continue
+        s = a
+        while s < b:
+            e = min(s + w, b)
+            out.append((s, e))
+            s = e
+    return out
+
+
+def slots(cal, t0, t1, size, parts=EVERY_PART, pool=False):
+    """THE SLOTS OF A SIZE OVERLAPPING [t0, t1): [(start, end)] in order - the cut's candles over the parts shown (a size made of trading
+    days spans every part)."""
     import numpy as np
     n, unit = size_of(size)
+    pre, _op, _cl, post = _day_arrays(cal)
+    t0, t1 = int(t0), int(t1)
+    if unit.length is None:
+        return spans(cal, t0, t1, size)
+    k0 = max(0, int(np.searchsorted(post, t0, side="right")))
+    k1 = min(len(pre), int(np.searchsorted(pre, t1, side="left")))
+    out = []
+    for k in range(k0, k1):
+        out.extend((s, e) for s, e in _day_slots(cal, k, size, parts, pool) if e > t0 and s < t1)
+    return out
+
+
+def count(cal, t0, t1, size, parts=EVERY_PART, pool=False):
+    """HOW MANY SLOTS OF A SIZE OVERLAP [t0, t1) - slots() counted without listing them (the chart's automatic size reads it for every
+    size of its menu over the window)."""
+    import numpy as np
+    n, unit = size_of(size)
+    pre, op, cl, post = _day_arrays(cal)
+    t0, t1 = int(t0), int(t1)
+    if t1 <= t0:
+        return 0
     if unit.length is not None:
-        _pre, op, cl, _post = _day_arrays(cal)
-        return float(np.mean(-(-(cl - op) // (n * unit.length))))
-    _number, first, _last = _groups(cal, unit, n)
-    return len(first) / float(len(cal.dates))
+        w = n * unit.length
+        k0 = max(0, int(np.searchsorted(post, t0, side="right")))
+        k1 = min(len(pre), int(np.searchsorted(pre, t1, side="left")))
+        if k1 <= k0:
+            return 0
+        total = 0
+        for j, (on, A, B) in enumerate(zip(parts, (pre, op, cl), (op, cl, post))):
+            if not on:
+                continue
+            a, b = A[k0:k1], B[k0:k1]
+            lo, hi = np.maximum(a, t0), np.minimum(b, t1)
+            has = hi > lo
+            if pool and j != 1:
+                total += int(has.sum())
+            else:
+                total += int(np.where(has, (hi - 1 - a) // w - (lo - a) // w + 1, 0).sum())
+        return total
+    number, _first, _last = _groups(cal, unit, n)
+    k0 = int(np.searchsorted(post, t0, side="right"))
+    k1 = int(np.searchsorted(pre, t1, side="left")) - 1
+    if k0 >= len(pre) or k1 < 0 or k1 < k0:
+        return 0
+    return int(number[k1] - number[k0] + 1)
+
+
+def slot_at(cal, t, size, parts=EVERY_PART, pool=False):
+    """THE SLOT HOLDING A MOMENT, or the first one after it (a moment outside the parts shown, or after the calendar: None)."""
+    import numpy as np
+    n, unit = size_of(size)
+    pre, _op, _cl, post = _day_arrays(cal)
+    t = int(t)
+    if unit.length is None:
+        got = spans(cal, t, t + 1, size)
+        if got:
+            return got[0]
+        k = int(np.searchsorted(post, t, side="right"))
+        return spans(cal, int(pre[k]), int(pre[k]) + 1, size)[0] if k < len(pre) else None
+    k = int(np.searchsorted(post, t, side="right"))
+    while k < len(pre):
+        for s, e in _day_slots(cal, k, size, parts, pool):
+            if e > t:
+                return (s, e)
+        k += 1
+    return None
+
+
+def back(cal, end, n, size, parts=EVERY_PART, pool=False):
+    """THE START OF THE n-TH SLOT COUNTED BACK from the moment before `end` (the slot holding that moment is the first): the start of a
+    window of n slots ending at `end`. Before the calendar's first slot: that slot's start."""
+    import numpy as np
+    end = int(end)
+    nn, unit = size_of(size)
+    pre, _op, _cl, _post = _day_arrays(cal)
+    if unit.length is None:
+        number, first, _last = _groups(cal, unit, nn)
+        k = min(len(pre) - 1, int(np.searchsorted(pre, end, side="left")) - 1)   # the last trading day begun before `end`
+        if k < 0:
+            return int(pre[0])
+        return int(pre[first[max(0, int(number[k]) - n + 1)]])
+    k, need = min(len(pre) - 1, int(np.searchsorted(pre, end, side="left")) - 1), n
+    while k >= 0:
+        day = [s for s, _e in _day_slots(cal, k, size, parts, pool) if s < end]
+        if len(day) >= need:
+            return day[len(day) - need]
+        need -= len(day)
+        k -= 1
+    first_day = _day_slots(cal, 0, size, parts, pool)
+    return first_day[0][0] if first_day else int(pre[0])
+
+
+def forward(cal, start, n, size, parts=EVERY_PART, pool=False):
+    """THE END OF THE n-TH SLOT COUNTED FORWARD from `start` (the slot holding it, or the first one after it, is the first): the end of a
+    window of n slots starting at `start`. Past the calendar's last slot: that slot's end."""
+    import numpy as np
+    start = int(start)
+    nn, unit = size_of(size)
+    pre, _op, _cl, post = _day_arrays(cal)
+    if unit.length is None:
+        number, first, last = _groups(cal, unit, nn)
+        k = int(np.searchsorted(post, start, side="right"))
+        if k >= len(pre):
+            return int(post[-1])
+        return int(post[last[min(len(first) - 1, int(number[k]) + n - 1)]])
+    k, need = int(np.searchsorted(post, start, side="right")), n
+    while k < len(pre):
+        day = [e for _s, e in _day_slots(cal, k, size, parts, pool) if e > start]
+        if len(day) >= need:
+            return day[need - 1]
+        need -= len(day)
+        k += 1
+    last_day = _day_slots(cal, len(pre) - 1, size, parts, pool)
+    return last_day[-1][1] if last_day else int(post[-1])
+
+
+def window(cal, size, n, parts=EVERY_PART, pool=False, end=None, start=None, around=None):
+    """A WINDOW OF n SLOTS OF A SIZE: ending at `end`, starting at `start`, or around a moment (the slot holding it the middle one) -
+    [a, b) moments, the one cut's slots walked out. Exactly one anchor."""
+    n = max(1, int(n))
+    if end is not None:
+        return back(cal, end, n, size, parts, pool), int(end)
+    if start is not None:
+        return int(start), forward(cal, start, n, size, parts, pool)
+    s0 = slot_at(cal, around, size, parts, pool)
+    if s0 is None:
+        return back(cal, around, n, size, parts, pool), int(around)
+    before = (n - 1) // 2
+    return back(cal, s0[1], before + 1, size, parts, pool), forward(cal, s0[0], n - before, size, parts, pool)
+
+
+def pick(cal, t0, t1, sizes, most, parts=EVERY_PART, pool=False):
+    """THE AUTOMATIC SIZE: of `sizes`, the one with the most slots over [t0, t1) that puts at most `most` there - else the one with the
+    fewest. Returns (the size, {size: its count})."""
+    counts = {sz: count(cal, t0, t1, sz, parts, pool) for sz in sizes}
+    order = sorted(sizes, key=lambda sz: -counts[sz])
+    return next((sz for sz in order if counts[sz] <= most), order[-1]), counts
 
 
 def nests(cal, inner, outer):
@@ -475,6 +636,39 @@ def _selftest():
     chk("the last session closed by an instant: at 13:00 on the day after Thanksgiving it is that day (an early close); a minute earlier, the day before Thanksgiving",
         cal.dates[k] == "2025-11-28" and cal.dates[k2] == "2025-11-26", str((cal.dates[k], cal.dates[k2])))
     chk("today and now are exchange time", now().tzinfo is ET and today() == now().date().isoformat())
+    # THE SLOTS OF A SIZE (2026-10-12): counted and walked by the cut, by hand
+    SES = (False, True, False)
+    sun = et("2026-10-11", "12:00")                                                            # a Sunday noon
+    chk("two hours back from a Sunday noon, the session shown: Friday 14:30 - the last two hour slots the market traded; one week back: Monday 10-05 00:00; "
+        "one trading day back: Friday 10-09 00:00; twelve months back: 2025-11-03 (the month's first trading day; October under way is the first)",
+        wall(back(cal, sun, 2, "1h", SES)) == "2026-10-09 14:30" and wall(back(cal, sun, 1, "1W")) == "2026-10-05 00:00"
+        and wall(back(cal, sun, 1, "1D")) == "2026-10-09 00:00" and wall(back(cal, sun, 12, "1M")) == "2025-11-03 00:00",
+        [wall(back(cal, sun, 2, "1h", SES)), wall(back(cal, sun, 1, "1W")), wall(back(cal, sun, 1, "1D")), wall(back(cal, sun, 12, "1M"))])
+    chk("forward from Friday's close, the session shown: one hour slot ends Monday 10:30 (counted from the open); from Thursday 10-08 noon two days end Saturday 00:00",
+        wall(forward(cal, et("2026-10-09", "16:00"), 1, "1h", SES)) == "2026-10-12 10:30" and wall(forward(cal, et("2026-10-08", "12:00"), 2, "1D")) == "2026-10-10 00:00",
+        [wall(forward(cal, et("2026-10-09", "16:00"), 1, "1h", SES)), wall(forward(cal, et("2026-10-08", "12:00"), 2, "1D"))])
+    w5 = window(cal, "15m", 5, SES, around=et("2026-10-07", "12:05"))
+    chk("five quarter-hours around 12:05: the slot 12:00 - 12:15 the middle - 11:30 to 12:45", (wall(w5[0]), wall(w5[1])) == ("2026-10-07 11:30", "2026-10-07 12:45"), w5)
+    wk = window(cal, "1D", 3, end=et("2026-10-13", "00:00"))
+    chk("three trading days ending at Tuesday 00:00: Thursday 10-08 00:00 on (the weekend no slot)", (wall(wk[0]), wall(wk[1])) == ("2026-10-08 00:00", "2026-10-13 00:00"), wk)
+    import random as _rnd
+    rg = _rnd.Random(3)
+    bad = []
+    for _ in range(60):
+        d0 = cal.dates[rg.randrange(cal.index("2024-01-02"), cal.index("2026-09-01"))]
+        t0 = et(d0, "%02d:%02d" % (rg.randrange(0, 24), rg.choice((0, 7, 30, 59))))
+        t1 = t0 + rg.choice((3600 * NS, 86400 * NS, 5 * 86400 * NS, 40 * 86400 * NS, 400 * 86400 * NS))
+        for sz in ("1m", "15m", "1h", "4h", "1D", "1W", "1M"):
+            for parts, pool in ((SES, False), (EVERY_PART, False), (EVERY_PART, True)):
+                c, got = count(cal, t0, t1, sz, parts, pool), slots(cal, t0, t1, sz, parts, pool)
+                if c != len(got):
+                    bad.append((d0, sz, parts, pool, c, len(got)))
+                if got and (back(cal, t1, len(got), sz, parts, pool) != got[0][0] or forward(cal, t0, len(got), sz, parts, pool) != got[-1][1]):
+                    bad.append(("walk", d0, sz, parts, pool))
+    chk("counted = listed, and walking back / forward over the listed slots lands on their ends: 60 random stretches x 7 sizes x 3 part settings", not bad, bad[:4])
+    menu = ["1D", "1W", "1h", "15m"]
+    chosen, counts_ = pick(cal, et("2026-09-11", "00:00"), et("2026-10-10", "00:00"), menu, 300, SES)
+    chk("the automatic size over a month of sessions: the hour (147 slots - the most under 300); the quarter-hour has 546", chosen == menu[2] and [counts_[m] for m in menu] == [21, 5, 147, 546], counts_)
     chk("a moment as the ledger stamps it: the close of 2026-03-06 is 20260306-16:00:00 (EST), of 2026-03-09 20260309-16:00:00 (EDT); a Polygon minute the same form",
         stamp(moment(cal.close("2026-03-06"))) == "20260306-16:00:00" and stamp(moment(cal.close("2026-03-09"))) == "20260309-16:00:00" and stamp(a2) == "20260309-10:00:00"
         and moment(et("2025-11-28", "12:50")).strftime("%H:%M") == "12:50")

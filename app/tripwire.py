@@ -75,8 +75,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("day-key", "a trading day's list, index or label looked up by its key",
      r"\[\s*([\"'])(?:dates|date|di|dateStart|diStart)\1\s*\]", True),
     ("day-word", "a name that makes the day the unit of time",
-     r"\b(?!(?:get|set)(?:UTC)?(?:Date|Day)\b|to(?:Locale)?DateString\b)(?:\w+_(?:day|days|date|dates)|(?:day|days|date|dates)_\w+"
-     r"|[a-z]\w*(?:Day|Days|Date|Dates)\w*)\b|\btoday\b|\b(?:dates|days)\b", False),
+     r"\b(?!(?:get|set)(?:UTC)?(?:Date|Day)\b|to(?:Locale)?DateString\b|dateStyle\b)(?:\w+_(?:day|days|date|dates)|(?:day|days|date|dates)_\w+"
+     r"|[a-z]\w*(?:Day|Days|Date|Dates)\w*|(?:day|days|date|dates)[A-Z]\w*)\b|\btoday\b|\b(?:dates|days)\b", False),   # dateIndexOf, dayStartOf too (2026-10-12); Intl's dateStyle is the platform's word
 )
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
@@ -372,10 +372,13 @@ const today = _etParts(Date.now()).date;
 const d = new Date(t); const n = d.getDate() + d.getDay();
 const s = "c.date dates[0]";
 for (const c of candles) { if (c.di === k) { x = dates[c.di]; } }
+const g = bv.dateIndexOf(k), s0 = bv.dayStartOf(k);
+const lbl = d.toLocaleString(undefined, { dateStyle: "short" });
 '''
     got = sorted((r, ln) for r, ln, _ in marks("x.js", js))
-    check("the page: today's date taken from now, a candle's day index and the days list are marks; the Date object's own calls and a string's text are not",
-          got == [("day-list", 2), ("day-list", 5), ("day-list", 5), ("day-list", 5), ("day-word", 2)], got)
+    check("the page: today's date taken from now, a candle's day index and the days list are marks, and so is a name beginning with the day "
+          "(dateIndexOf, dayStartOf); the Date object's own calls, Intl's dateStyle and a string's text are not",
+          got == [("day-list", 2), ("day-list", 5), ("day-list", 5), ("day-list", 5), ("day-word", 2), ("day-word", 6), ("day-word", 6)], got)
     k = {("a.py", "size-list"): 2, ("a.py", "size-word"): 1}
     rose, fell = compare({("a.py", "size-list"): 2, ("a.py", "size-word"): 1}, k)
     check("the list equal to the code: nothing rose, nothing fell", rose == [] and fell == [])

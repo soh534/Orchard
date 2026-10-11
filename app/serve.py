@@ -937,10 +937,65 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             ks = [k for k, d in enumerate(cal.dates) if frm <= d <= today]
             pre, op, cl, post = (a // 1_000_000 for a in _XT.day_parts(cal))
             szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
-            per = {sz: _XT.per_session(cal, sz) for sz in szs}   # the chart's sizes: how many candles of each a session holds (its automatic size)
-            self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "open": [int(op[k]) for k in ks], "close": [int(cl[k]) for k in ks],
-                                    "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks], "per": per,
+            self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks],
                                     "words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)   # each size as a person says it (exchange_time.words)
+            return
+        # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
+        # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
+        # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
+        # /window?res&eth&n&end=<ms|live>|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
+        if self.path.startswith("/window"):
+            from urllib.parse import urlparse, parse_qs
+            import exchange_time as _XT
+            import candles as _candles
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                cal = _XT.Calendar.xnys()
+                res = g1("res", "1D")
+                parts, pool = _candles.parts_of_eth(g1("eth", "0"))
+                now = _XT.inst(_XT.now())
+                ms = lambda v: int(v) * 1_000_000
+                live = False
+                if g1("a") not in (None, "") and g1("b") not in (None, ""):
+                    a, b = ms(g1("a")), (now if g1("b") == "live" else ms(g1("b")))
+                    live = g1("b") == "live"
+                else:
+                    n = int(g1("n", "1"))
+                    anchor = {}
+                    if g1("end") not in (None, ""):
+                        anchor["end"] = now if g1("end") == "live" else ms(g1("end"))
+                    elif g1("first") not in (None, ""):                     # the window ending with the security's first slot (the page knows its first moment)
+                        s0 = _XT.slot_at(cal, ms(g1("first")), res, parts, pool)
+                        if s0 is None:
+                            raise ValueError("no slot holds the first moment asked")
+                        anchor["end"] = s0[1]
+                    elif g1("start") not in (None, ""):
+                        anchor["start"] = ms(g1("start"))
+                    else:
+                        anchor["around"] = ms(g1("around"))
+                    sh = int(g1("shift", "0"))
+                    if sh and "end" in anchor:                              # the end moved first by |shift| slots of shift_size, that way
+                        anchor["end"] = (_XT.back if sh < 0 else _XT.forward)(cal, anchor["end"], abs(sh), g1("shift_size", res), parts, pool)
+                    a, b = _XT.window(cal, res, n, parts, pool, **anchor)
+                    newest = min(now, _XT.forward(cal, _XT.back(cal, now, 1, res, parts, pool), 1, res, parts, pool))   # the end of the newest slot begun, or now inside one
+                    if g1("end") == "live" or b >= newest:                 # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag there makes it): through the newest candle, refreshed as it forms
+                        live = True
+                        if b > now:
+                            b = now
+                            a = _XT.back(cal, now, n, res, parts, pool) if "start" not in anchor else a
+                counts = None
+                szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
+                if szs:
+                    res, counts = _XT.pick(cal, a, b, szs, int(g1("max", "300")), parts, pool)
+                least = int(g1("min", "0"))
+                if least and _XT.count(cal, a, b, res, parts, pool) < least:
+                    a = _XT.back(cal, b, least, res, parts, pool)
+                self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b // 1_000_000, "res": res, "counts": counts}).encode(), code=200)
+            except (ValueError, KeyError) as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
         if self.path.startswith("/datastatus"):
             try:
@@ -1053,24 +1108,33 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
             own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
+            def newest(rows):                              # THE REPLY HOLDS THE NEWEST CANDLE (2026-10-12): its last candle ends at or after the newest slot of the size begun by now - a drag reaching it makes the window live, whichever stretch was asked
+                if not rows:
+                    return False
+                import exchange_time as _XT
+                cal = _XT.Calendar.xnys()
+                parts, pool = _candles.parts_of_eth(eth)
+                now = _XT.inst(_XT.now())
+                edge = min(now, _XT.forward(cal, _XT.back(cal, now, 1, res, parts, pool), 1, res, parts, pool))
+                return rows[-1]["tEnd"] * 1_000_000 >= edge
             try:
                 if own is not None:
                     import comove as _cmv
                     if not tk:
                         raise RuntimeError("no ticker")
                     rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "own": _cmv.own_meta(tk, own)}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "own": _cmv.own_meta(tk, own)}).encode(), code=200)
                     return
                 if group is not None:
                     import dataset_query
                     g = _group_of(q)
                     rows = _candles.group_candles(dataset_query._load(), g["tickers"], g["set"], g["floor"], res, t0, t1, hold=g["hold"], base=g["from"])   # its past, 100 on its first day's close (bought there when held)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "members": g["tickers"], "born": g["born"] // 1_000_000, "from": g["from"], "chosen": g["chosen"], "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "members": g["tickers"], "born": g["born"] // 1_000_000, "from": g["from"], "chosen": g["chosen"], "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
                 rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth)}).encode(), code=200)   # the time before its first candle as the cut lays it: the chart's empty slots
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
