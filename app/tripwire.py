@@ -9,10 +9,21 @@ string carries (a rig's description, an error message); a size compared with or 
 strings kept ("1D" in `res == "1D"` is the mark). Exempt, whole files, each with its reason: the RAW LAYER - Polygon's replies kept
 exactly as sent (their two shapes, a session's whole market and a security's month, are Polygon's facts, never ours to reshape).
 
+A DAY STANDING IN FOR A MOMENT (2026-10-11, after a basket's birth was found stamped
+as the 16:00 close of a date - hours before the 1-day candle it was chosen from could be known - and no rule here saw it): inside the
+app, time is a moment; a trading day is the calendar's own fact (library/exchange_time.py: its sessions, their opens and closes, the
+one door where a person's date becomes a moment) and a label shown to a person. Everywhere else a day used as time is a mark: the
+calendar's day handles asked outside it (a date turned into a moment by picking its open, close or end; a day's index; today's date),
+a list of trading days or a day's index or label read as time, a name that makes the day the unit (first_day, day_end, nDays,
+today). Rigs are not read for these (a test world is written by its dates: the functions named _selftest / selftest / _rig* / test*,
+the command-line block, the rig files), nor is the calendar itself.
+
   python app/tripwire.py            its rigs, then the scan against the list (the gate's command)
   python app/tripwire.py --report   every mark, file by file, line by line
   python app/tripwire.py --shrink   lower the list to today's counts - refused when any count rose or a new mark appeared
+  python app/tripwire.py --first    a rule new to the list: its first counts written, once (the rules already listed only shrink)
 """
+import ast
 import io
 import re
 import subprocess
@@ -28,6 +39,16 @@ EXEMPT = {
     "library/candles_archive.py": "the raw layer: Polygon's replies kept exactly as sent",
     "app/tripwire.py": "the tripwire itself names what it looks for",
 }
+DAY_EXEMPT = {   # not read for a day standing in for a moment (the size rules still read them)
+    "library/exchange_time.py": "the calendar: a trading day is its own fact, and the one door where a date becomes a moment",
+    "app/selftest.js": "the UI suite: a rig, its worlds written by their dates",
+    "app/suite.py": "the UI suite's runner: a rig",
+    "app/size_rig.py": "the same-at-every-size rig",
+    "app/cold_rig.py": "the cold machine's rig",
+}
+DAY = ("day-api", "day-list", "day-key", "day-word")
+_CAL = r"\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?\."              # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal
+_RIG = re.compile(r"^_?(?:selftest|rig|test)")
 
 _SIZE = r"(?:1D|1W|1M|1d|1w|1day|1minute|1second|\d+m|\d+h|\d+s)"
 RULES = (   # (name, what it is, the pattern, read with the strings kept)
@@ -44,6 +65,17 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("built-in-unit", "market time converted through a built-in minute, or a session's minutes as a number",
      r"[*/]\s*60_?000\b|\b60_?000\s*[*/]|\b390\b|\b1440\b"
      r"|\b60\s*\*\s*(?:XT\.)?NS\b|\b(?:XT\.)?NS\s*\*\s*60\b|\b60\s*\*\s*1_?000\b|\b60_?000_?000_?000\b", False),   # the minute in other spellings: never a disguise
+    ("day-api", "the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date",
+     _CAL + r"(?:index|has|open|close|moc_cutoff|parts|part_arrays|opens|closes|dates|period_last|schedule|first_open_after"
+     r"|first_cutoff_at_or_after|last_opened|last_closed|session_at|overlapping)\b"
+     r"|\b(?:XT\.)?(?:parts_ns|day_parts|_day_arrays|days_of|stretch|session_on_or_before|period_last)\(|\bXT\.(?:today|period)\(|\btoday\(\)", False),
+    ("day-list", "a list of trading days, or a day's index or label, read as time",
+     r"\bdates\s*\[|\bdates\.index\(|\bas_of\(|\.di\b|\bdiStart\b|\.date\b(?!\s*\()|\.dateStart\b", False),
+    ("day-key", "a trading day's list, index or label looked up by its key",
+     r"\[\s*([\"'])(?:dates|date|di|dateStart|diStart)\1\s*\]", True),
+    ("day-word", "a name that makes the day the unit of time",
+     r"\b(?!(?:get|set)(?:UTC)?(?:Date|Day)\b|to(?:Locale)?DateString\b)(?:\w+_(?:day|days|date|dates)|(?:day|days|date|dates)_\w+"
+     r"|[a-z]\w*(?:Day|Days|Date|Dates)\w*)\b|\btoday\b|\b(?:dates|days)\b", False),
 )
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
@@ -164,16 +196,35 @@ def files():
     return [ROOT / n for n in sorted(names) if n not in EXEMPT and (ROOT / n).exists()]
 
 
+def _rig_lines(text):
+    """The lines of a Python file's rigs: its functions named _selftest / selftest / _rig* / test* (and all inside them) and its
+    command-line block (`if __name__ == ...`)."""
+    out = set()
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return out
+    for node in ast.walk(tree):
+        rig = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _RIG.match(node.name)
+        main = isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and getattr(node.test.left, "id", None) == "__name__"
+        if rig or main:
+            out.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return out
+
+
 def marks(name, text):
     """Every mark in one file's text: [(rule, line number, the line as written)] - a piece of code counted once, under the first rule
     (in RULES' order) that finds it."""
     code, bare = _py_views(text) if name.endswith(".py") else _js_views(_scripts_only(text) if name.endswith(".html") else text)
     src = text.splitlines()
     views = {True: code.splitlines(), False: bare.splitlines()}
+    rigs = _rig_lines(text) if name.endswith(".py") else set()
     found = []
     for ln in range(1, len(views[True]) + 1):
         taken = []
         for rule, rx, keep in _RX:
+            if rule in DAY and (name in DAY_EXEMPT or ln in rigs):
+                continue                                     # the calendar, the rig files and a file's own rigs write days by their dates
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -214,8 +265,8 @@ def compare(now, known):
     return rose, fell
 
 
-HEAD = """# THE TRIPWIRE'S LIST (app/tripwire.py) - every mark of code that tells candle sizes apart, file by file and rule by rule, as it
-# stands today. The gate goes red when the code's count for any line differs: a new mark refuses the change; a removed one asks for this
+HEAD = """# THE TRIPWIRE'S LIST (app/tripwire.py) - every mark of code that tells candle sizes apart or uses a day where a moment belongs, file
+# by file and rule by rule, as it stands today. The gate goes red when the code's count for any line differs: a new mark refuses the change; a removed one asks for this
 # list to be lowered with `python app/tripwire.py --shrink`, which never raises a count. A line leaves when its count reaches 0; the
 # rebuild is done when this list is empty.
 # Rules: %s
@@ -286,6 +337,35 @@ kept = [c for c in cands if c["res"] in ("1D",)]
     got = marks("x.py", loops)
     check("a loop over sizes runs the same thing at every size - not a mark; a membership test picking sizes is one, also inside a comprehension",
           sorted((r, ln) for r, ln, _ in got) == [("size-compare", 3), ("size-compare", 5)], got)
+    day = '''"""A docstring: cal.close(d), dates[k], first_day - never a mark."""
+born = cal.close(group["born"])
+t1 = XT.stretch(cal, d, d)[1]
+k = ds["dates"][-1]
+def first_day(recipe):
+    return recipe
+e = XT.span(cal, t, "1D")
+w = dt.date.fromisoformat(x)
+raise ValueError("no session on dates[0] for c.date")
+def _selftest():
+    assert cal.close(d) == XT.stretch(cal, d, d)[1]
+if __name__ == "__main__":
+    print(XT.today())
+'''
+    got = sorted((r, ln) for r, ln, _ in marks("x.py", day))
+    check("a day where a moment belongs: a date's close picked as a birth, a date stretched into time, the dataset's days indexed, a name built on a day, a date parsed - each a mark; the one cut at a size, a docstring and an error's text are not",
+          got == [("day-api", 2), ("day-api", 3), ("day-key", 4), ("day-list", 8), ("day-word", 5)], got)
+    check("...a file's rigs and its command-line block write their worlds by date: never read for days", not any(ln >= 10 for _r, ln in got), got)
+    got = [r for r, _ln, _t in marks("library/exchange_time.py", 'x = cal.close(d)\nif res == "1D":\n    pass\n')]
+    check("the calendar is not read for days - a trading day is its own fact there - but still for sizes", got == ["size-compare"], got)
+    js = '''// c.date in a comment
+const today = _etParts(Date.now()).date;
+const d = new Date(t); const n = d.getDate() + d.getDay();
+const s = "c.date dates[0]";
+for (const c of candles) { if (c.di === k) { x = dates[c.di]; } }
+'''
+    got = sorted((r, ln) for r, ln, _ in marks("x.js", js))
+    check("the page: today's date taken from now, a candle's day index and the days list are marks; the Date object's own calls and a string's text are not",
+          got == [("day-list", 2), ("day-list", 5), ("day-list", 5), ("day-list", 5), ("day-word", 2)], got)
     k = {("a.py", "size-list"): 2, ("a.py", "size-word"): 1}
     rose, fell = compare({("a.py", "size-list"): 2, ("a.py", "size-word"): 1}, k)
     check("the list equal to the code: nothing rose, nothing fell", rose == [] and fell == [])
@@ -306,12 +386,18 @@ def main():
         return 0
     now, known = scan(), read_known()
     rose, fell = compare(now, known)
-    if "--first" in args:                                  # the first list, written once from today's code
-        if KNOWN.exists():
-            print("refused: the list exists - it only shrinks (--shrink)")
+    if "--first" in args:                                  # a rule's first list, written once from today's code
+        listed = {r for _f, r in known}
+        new = {n for n, _w, _x, _k in RULES if n not in listed}
+        if not new:
+            print("refused: every rule is on the list - it only shrinks (--shrink)")
             return 1
-        write_known(now)
-        print("the first list: %d marks in %d files" % (sum(now.values()), len({f for f, _r in now})))
+        out = dict(known)
+        for (f, r), c in now.items():
+            if r in new:
+                out[(f, r)] = c
+        write_known(out)
+        print("the first list of %s: %d marks in %d files" % (", ".join(sorted(new)), sum(c for (f, r), c in now.items() if r in new), len({f for f, r in now if r in new})))
         return 0
     if "--shrink" in args:
         if rose:
