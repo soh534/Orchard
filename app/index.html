@@ -500,8 +500,8 @@
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <label style="display:none"><input type="checkbox" id="volOffex"> off-exchange</label>   <!-- the off-exchange split: OFF by default, toggled from the volume pane's legend; input kept here for state + persistence -->
     <span class="hgrp"><span class="glbl">profile</span>
-      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y. FOLLOWS the volume pane's ☑ $vol toggle: in dollar mode each level holds turnover (shares × that level's price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded."><input type="checkbox" id="showVP"> on</label>
-      <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open; click the gold ⇄ label to flip to DEPTH = 1/λ, where long bars = WALLS), $ @ VWAP (turnover-at-VWAP: each candle's WHOLE dollar volume lands AT ITS OWN VWAP price — candle-anchored, no smearing across the range; where the money's average prints sit. Winner-colored per level; gold POC + 70% value area of dollars), $ ledger (all time) (the JUST-ADDS ledger: every daily candle since the FIRST BAR OF DATA deposits its dollar volume at its VWAP, green if it closed up, red if down — no absorption, no netting: cumulative buy/sell effort at each price. The chart window's RIGHT EDGE is the viewing date — pan/step the chart back to animate the ledger through history; zoom only changes what part of it you see), or $ ledger (net) (same ledger, but each candle FIRST spends its dollars consuming the OPPOSITE color along its path from the open — red candles eat green top-down, the stop-loss order: highest, freshest buyers flushed first; green candles eat red bottom-up — and only the RESIDUAL deposits at its VWAP. Green that SURVIVES sweeps = holders who didn't stop out; watch a trapped shelf get eaten across retests), or $ ledger (net·far) (same netting, MAX-PAIN order instead of path order: a candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit, no path restriction — deepest-underwater positions capitulate first; a short from $40 can cover at $70 without price revisiting $40), or $ ledger (2-sided) (every trade has BOTH a buyer and a seller: HALF of each candle's dollar volume deposits long and half short at its VWAP — no netting, no aggressor guess. Displays ONLY THE LOSING SIDE: at each level the underwater cohort's mass — trapped longs above the viewing price in green, trapped shorts below in red; the P&L column shows only the losses; headline = total dollar volume underwater). Dim bar = total effort at the level, colored overlay = net imbalance). Minute bars on intraday, daily bars on daily/weekly/monthly (any range, no fetch for impact / $ @ VWAP / $ ledger)."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option><option value="vwapd">$ @ VWAP</option><option value="flow">$ ledger (all time)</option><option value="flownet">$ ledger (net)</option><option value="flownetfar">$ ledger (net·far)</option><option value="flowboth">$ ledger (2-sided)</option></select>
+      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range, out of the finest candles stored under the visible ones; gold = POC, shaded = 70% value area. FOLLOWS the volume pane's ☑ $vol toggle: in dollar mode each level holds turnover (shares × that level's price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded."><input type="checkbox" id="showVP"> on</label>
+      <select id="vpSrc" style="font-size:11px" title="profile source — volume (shares traded at each price, out of the finest candles stored under the visible ones: 1-minute candles where they exist, else each day's own candle), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open; click the gold ⇄ label to flip to DEPTH = 1/λ, where long bars = WALLS), $ @ VWAP (turnover-at-VWAP: each candle's WHOLE dollar volume lands AT ITS OWN VWAP price — candle-anchored, no smearing across the range; where the money's average prints sit. Winner-colored per level; gold POC + 70% value area of dollars), $ ledger (all time) (the JUST-ADDS ledger: every daily candle since the FIRST BAR OF DATA deposits its dollar volume at its VWAP, green if it closed up, red if down — no absorption, no netting: cumulative buy/sell effort at each price. The chart window's RIGHT EDGE is the viewing date — pan/step the chart back to animate the ledger through history; zoom only changes what part of it you see), or $ ledger (net) (same ledger, but each candle FIRST spends its dollars consuming the OPPOSITE color along its path from the open — red candles eat green top-down, the stop-loss order: highest, freshest buyers flushed first; green candles eat red bottom-up — and only the RESIDUAL deposits at its VWAP. Green that SURVIVES sweeps = holders who didn't stop out; watch a trapped shelf get eaten across retests), or $ ledger (net·far) (same netting, MAX-PAIN order instead of path order: a candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit, no path restriction — deepest-underwater positions capitulate first; a short from $40 can cover at $70 without price revisiting $40), or $ ledger (2-sided) (every trade has BOTH a buyer and a seller: HALF of each candle's dollar volume deposits long and half short at its VWAP — no netting, no aggressor guess. Displays ONLY THE LOSING SIDE: at each level the underwater cohort's mass — trapped longs above the viewing price in green, trapped shorts below in red; the P&L column shows only the losses; headline = total dollar volume underwater). Dim bar = total effort at the level, colored overlay = net imbalance)."><option value="vol">volume</option><option value="delta">delta</option><option value="walls">impact</option><option value="vwapd">$ @ VWAP</option><option value="flow">$ ledger (all time)</option><option value="flownet">$ ledger (net)</option><option value="flownetfar">$ ledger (net·far)</option><option value="flowboth">$ ledger (2-sided)</option></select>
       <input id="vpBars" type="number" min="0" placeholder="all" style="width:44px;font-size:11px" title="profile lookback — restrict the profile to the last N candles (of the current bar size), anchored at the right edge of the visible window. Blank or 0 = the whole visible window. Lets you profile just recent activity without re-zooming.">
     </span>
     <span class="hgrp"><span class="glbl">events</span>
@@ -557,7 +557,7 @@
       <span id="indSwSrcLbl" style="font-size:11px;color:#6b7480;display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings chip it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indSwGndLbl" style="font-size:11px;color:#6b7480;display:none">ground from</span><select id="indSwGnd" style="font-size:11px;display:none" title="THE GROUND FROM A FINER ZIGZAG (2026-09-20): the span still starts at the chosen chip's pivot N back, but the ground covered is walked along THIS swings chip's zigzag across that span. A range at the big scale reads near 0 and stays there, because the small swings cover ground while the price goes nowhere. 'the same chip' = the plain measure."></select><span id="indEffBackLbl" style="font-size:11px;color:#6b7480;display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <select id="indRatA" style="font-size:11px;display:none" title="THE RATIO OF TWO CHIPS: the chip on top. Any single-valued chip already on the chart, or the price. Add the two chips first, then divide them here; hiding them afterwards does not hide the ratio."></select><span id="indRatLbl" style="font-size:12px;color:#9aa3ad;display:none">&divide;</span><select id="indRatB" style="font-size:11px;display:none" title="the chip underneath"></select>
       </span>
-      <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option></select><span id="indSresLbl" class="glbl" style="display:none">candles</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - a weekly value shows from its week's last close and holds through the next week, never a week not over; an intraday size (2026-10-07) reads the regular session, each hour or minute from its end"><option value="">as the chart</option><option value="1D">daily</option><option value="1W">weekly</option><option value="1M">monthly</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
+      <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option></select><span id="indSresLbl" class="glbl" style="display:none">candles</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - a weekly value shows from its week's last close and holds through the next week, never a week not over; an intraday size (2026-10-07) reads the regular session, each hour or minute from its end"><option value="">as the chart</option><option value="1D">1 day</option><option value="1W">1 week</option><option value="1M">1 month</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
       <button id="indAdd">+ add</button>
     </span>
     <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: the chosen indicator against zero - which way it trades is the side box beside it (a swing reader brings its own side) — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
@@ -644,10 +644,9 @@ function renderDataStatus() {
   const el = document.getElementById("dataStatus");
   if (!el) { return; }
   const loc = _localFreshness(), d = (_dsSeen && typeof _dsSeen === "object") ? _dsSeen : null;
-  const age = (d && d.checked) ? (Date.now() - new Date(d.checked).getTime()) / 6e4 : null;
-  const ageTxt = age == null ? "" : age > 1440 ? Math.round(age / 1440) + "d ago"
-               : age > 60 ? Math.round(age / 60) + "h ago" : Math.round(age) + "m ago";
-  const srv = _dsSeen === false ? " · no server" : age != null ? " · checked " + ageTxt : "";
+  const checkedAt = (d && d.checked) ? new Date(d.checked) : null;
+  const checkedTxt = checkedAt ? checkedAt.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "";   // the moment it was checked, with its date
+  const srv = _dsSeen === false ? " · no server" : checkedAt ? " · checked " + checkedTxt : "";
   if (loc && loc.behind > 0) {                       // RED and loud — beats any "current" a stale status file claims
     const spr = d && d.progress;                     // ...but an honestly WORKING server shows its progress: the red fact + the live activity (a frozen status still renders bare BEHIND)
     const fixing = !d ? "" : d.state === "building" ? " · building the dataset now"
@@ -698,7 +697,7 @@ function renderDataStatus() {
     else if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
     else if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
     if (d.state === "behind") { msg += " · store through " + (st.through || "?") + " — rebuild pending"; }
-    msg += " · checked " + ageTxt;                   // an AGE, never a bare HH:MM — "22:43" read identically six days later
+    msg += " · checked " + checkedTxt;                   // the moment with its date, never a bare HH:MM — "22:43" read identically six days later
   } else if (d.state === "behind") {
     msg = "no dataset yet — store " + (st.present || 0) + " of " + (st.expected || "?") + " sessions";
   }
@@ -706,7 +705,7 @@ function renderDataStatus() {
   el.title = "market data through " + (d.through || "none") + (d.target ? " (latest expected " + d.target + ")" : "")
     + (st.expected ? " — day store " + st.present + "/" + st.expected + " sessions" + (st.missing ? " (" + st.missing + " missing)" : "") : "")
     + (fx.expected ? " — reference facts " + fx.present + "/" + fx.expected + (fx.missing ? " (" + fx.missing + " missing)" : "") : "")
-    + " — status derived " + (d.checked || "?").replace("T", " ") + " (" + ageTxt + ")"
+    + " — status derived " + (d.checked || "?").replace("T", " ") + " (" + checkedTxt + ")"
     + (d.note ? " — " + d.note : "") + (d.error ? " — last error (" + d.error.where + " @ " + d.error.when + "): " + d.error.msg : "")
     + (d.audit ? " — data audit: " + d.audit.fails + " FAIL / " + d.audit.warns + " WARN" : "") + ". Refresh the page to re-check.";
 }
@@ -786,9 +785,9 @@ function applyUniverseMetricOptions() {          // the conjuring law on the met
     if (world && FUND_METRICS.has(el.value)) { el.value = fallback; }
   }
 }
-// ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
+// ±5% color saturation over one session of the horizon; scales by sqrt(sessions). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
-const DAILY_BAND = 0.05;
+const RETURN_BAND = 0.05;
 // Slate diverging palette: vivid red/green, calm recedes into a dark mid
 // (replaces RdYlGn's muddy yellow). t=0 -> red, .5 -> slate, 1 -> green.
 const PALETTE = d3.interpolateRgbBasis(["#f0455a", "#262b33", "#13c08a"]);
@@ -1412,6 +1411,7 @@ const AUTO_CANDLES = 300;                          // the automatic size: the sm
 let view = { mid: "live", len: DEFAULT_SPAN, res: "auto" };
 let _viewSig = "";                                 // last applied mid|len|res|name
 let _calT = null;                                  // THE EXCHANGE'S SESSIONS (/calendar): { o, c, pre, post } in ms - each session's open and close and its trading day's start and end; session k is dates[k], then the sessions after the dataset's through today
+let _sizeWords = {};                               // each of the chart's sizes as a person says it (/calendar words)
 let _perSession = {};                              // how many candles of each size a session holds (/calendar per=): the automatic size reads it
 function tOfMs(ms) {                               // a moment in trading time
   const o = _calT.o, c = _calT.c;
@@ -1442,6 +1442,15 @@ function momentPos(bv, T) {                        // a moment as a fractional c
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (_candleT(bv, m)[0] <= T) { lo = m; } else { hi = m - 1; } }
   const [a, b] = _candleT(bv, lo);
   return lo - 0.5 + (b > a ? Math.min(1, Math.max(0, (T - a) / (b - a))) : 0);
+}
+function eventAt(bv, ms) {
+  if (!bv || !bv.n) { return null; }
+  const t = momentPos(bv, tOfMs(ms));
+  if (t == null) { return null; }
+  let lo = 0, hi = bv.n - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
+  const on = k >= 0 && ms < bv.candles[k].tEnd ? k : Math.min(bv.n - 1, k + 1);
+  return { t, on };
 }
 function _barAt(bv, T) {                           // the first candle whose middle is at or after T (bv.n when none)
   let lo = 0, hi = bv.n;
@@ -1681,27 +1690,21 @@ const TAPE_BOXES = [["showConsol", () => "consol"], ["showCoil", () => "coil"], 
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
 const _profS = lazyStore(                             // THE profile source (L2): the volume-at-price / impact / $@VWAP profile of the visible candles (out of the minutes or sessions beneath them) and the positioning-ledger family — server-computed (viz/profiles.py) for the SAME series a candle entry holds; the browser draws the bins, computes nothing. Keyed by the visible range and the rendering parameters (nbins, $ toggle, ⇄, the ledger's dollar step)
-  (tk, res, a, b, eth, own, src, gran, i0, i1, nbins, dollar, inv, dstep, daily2) => "/profile?" + seriesQuery(tk, res, a, b, eth, own) + "&src=" + src + "&gran=" + gran + "&i0=" + i0 + "&i1=" + i1 + "&nbins=" + nbins + "&dollar=" + (dollar ? 1 : 0) + "&inv=" + (inv ? 1 : 0) + (dstep ? "&dstep=" + dstep : "") + (daily2 ? "&daily2=1" : ""),
-  d => ({ profile: d.profile || null, profile2: d.profile2 || null }),
+  (tk, res, a, b, eth, own, src, i0, i1, nbins, dollar, inv, dstep) => "/profile?" + seriesQuery(tk, res, a, b, eth, own) + "&src=" + src + "&i0=" + i0 + "&i1=" + i1 + "&nbins=" + nbins + "&dollar=" + (dollar ? 1 : 0) + "&inv=" + (inv ? 1 : 0) + (dstep ? "&dstep=" + dstep : ""),
+  d => ({ profile: d.profile || null }),
   () => { _stockKey = ""; redrawStock(); },
-  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // minute granularity over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one profile load per name
-const VP_MINUTE_MAX_SESSIONS = 130;                   // fetch economy, not a mode: a minute profile over more than ~6 months of sessions is not requested (zoom in, or use the session granularity) — the same bound the old client had
-function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the server request for the profile column: {args} for _profS, or {note} when it is not requested. `src` = what to compute, `gran` = out of what: minute / both / delta ask the minutes beneath the visible candles (the fine tick-rule split IS the minute one); walls / $@VWAP use the bars the chart is made of (minutes intraday, sessions on the daily family); daily = sessions; the ledgers = full daily history through the last visible candle's day, at the client's dollar step (the pixel law: row height == candle body width — a rendering PARAMETER, the server bins)
+  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // trading days the store lacks are asked cold - the store shows the server's real months-done bar; one profile load per name
+function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the server request for the profile column: {args} for _profS, or {note} when it is not requested. `src` = what to compute, always out of the finest candles stored under the visible ones (the server's one rule, 2026-10-12); the ledgers = the whole history through the last visible candle, at the client's dollar step (the pixel law: row height == candle body width — a rendering PARAMETER, the server bins)
   const sel = $("vpSrc").value;
   const lb = vpLookback(), i1 = b, i0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a);   // profile lookback: the last N candles anchored at the right edge
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];
   if (A[5] && !(INSTR[A[0]] && INSTR[A[0]].synth)) { return { note: "no profile on an own-moves chart: volume-at-price and the ledgers are RAW-price facts — they cannot sit on a residual axis (switch the ÷ lens to price)" }; }   // the server refuses the same request; the column says why instead of asking
   if (_isLedger(sel)) {
     const dstep = _ledgerBinStep(inst, Math.max(0, a), b, b - a + 1);
-    return { args: [A[0], A[1], A[2], A[3], A[4], A[5], sel, "session", i0, i1, 64, false, false, dstep, false] };
+    return { args: [A[0], A[1], A[2], A[3], A[4], A[5], sel, i0, i1, 64, false, false, dstep] };
   }
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
-  // The profile is volume-at-PRICE over the visible range — independent of how the candles are drawn
-  // chart (the server's session path maps intraday views to their days). Only the per-bar attributions
-  // (delta, the ledgers) genuinely need minute data; they force it via `sel`, never via the view.
-  const gran = (sel === "minute" || sel === "both" || sel === "delta") ? "minute" : "session";
-  if (gran === "minute" && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
-  return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
+  return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
 const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
@@ -2030,8 +2033,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     route(); prev = r; at0 = [lines.length, markers.length, vlines.length, trades.length, bands.length];
     if (r.kind === "events") {                        // earnings / macro: the server's positions on this series (fractional t = the gap before a candle)
       const ev = ((src(r).events || {})[r.spec]) || {};
-      if (ev.earn) { earn.push(...ev.earn); earnBars.push(...(ev.bars || [])); }
-      if (ev.macro) { macro.push(...ev.macro); }
+      if (ev.earn) { for (const m of ev.earn) { const p = eventAt(bv, m); if (p) { earn.push(p); } } for (const e of (ev.bars || [])) { const p = eventAt(bv, e.at); if (p) { earnBars.push({ ...e, ...p }); } } }
+      if (ev.macro) { for (const e of ev.macro) { const p = eventAt(bv, e.at); if (p) { macro.push({ ...e, ...p }); } } }
       continue;
     }
     if (r.kind === "tape") {                          // the tape overlays: shades / arrows / rays / ribbon over the visible bars, server-computed (viz/tape.py), bar space
@@ -2312,7 +2315,6 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
   if (opts.curves) { const cv = opts.curves; for (let t = a; t <= b; t++) { if (cv.h[t] != null) { vals.push(cv.h[t]); } if (cv.l[t] != null) { vals.push(cv.l[t]); } } }   // so must the curvy strokes
   if (opts.profile && !opts.profile.peaks) { vals.push(opts.profile.lo, opts.profile.hi); }   // window-scoped profiles must fit the price axis; the all-history LEDGERS must NOT stretch it (their lo/hi span years — the axis would look y-locked to the all-time range), they clip to the visible window instead
-  if (opts.profile2) { vals.push(opts.profile2.lo, opts.profile2.hi); }
   let lo = d3.min(vals), hi = d3.max(vals);
   if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
   if (opts.yLock) { lo = opts.yLock.lo; hi = opts.yLock.hi; }   // y-axis lock: keep the frozen price range while scrubbing (out-of-range content clips at the pane edge)
@@ -2435,7 +2437,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", vl.dash ? 1 : 1.2).attr("stroke-dasharray", vl.dash || null).attr("opacity", vl.dash ? 0.65 : 0.7); if (vl.label) { svg.append("text").attr("x", vx + 3).attr("y", pt + 9).attr("fill", vl.color).attr("font-size", 10).attr("opacity", 0.9).text(vl.label); } } }   // buy/sell day-lines (dash = earnings-style dotted)
-  if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.4); } }   // earnings day-line: subtle, UNDER the candles (orientation only) — the "E" + EPS bar are drawn on a TOP layer (after the candles) so candles can't hide them
+  if (opts.earn) { for (const { t } of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.4); } }   // earnings day-line: subtle, UNDER the candles (orientation only) — the "E" + EPS bar are drawn on a TOP layer (after the candles) so candles can't hide them
   if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { const mt = svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); if (ev.label) { mt.style("cursor", "help").append("title").text(ev.label); } } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx, W=quad witching+rebalance, R=Russell recon — letters at the top (hover for the name), earnings "E" stays at the bottom
   const _eff = bars ? (bars.effort || null) : null;   // unusual-volume tint: >=2x the prior-20-bar median brightens, >=3x gets a gold rim — the server's EFFORT column in the pane's own unit (bar space, any granularity)
   const _offexHot = bars ? (bars.offexHot || null) : null;   // off-exchange share ELEVATED vs the name's own baseline (server OFFEX machine: self-normalized, macro days excluded)
@@ -2512,12 +2514,12 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const eb = opts.earnBars || [], mxE = eb.length ? (Math.max(...eb.map(e => Math.abs(e.eps))) || 1) : 1;   // Math.abs(null) is 0 — gap rows (eps null) don't perturb the scale
     const hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12;
     const reactAt = tt => { const cc = opts.candles; if (!cc || cc.c[tt] == null) { return null; } let pc = null; for (let k = tt - 1; k >= 0; k--) { if (cc.c[k] != null) { pc = cc.c[k]; break; } } return pc ? cc.c[tt] / pc - 1 : null; };
-    const ebFor = tt => eb.find(e => Math.ceil(e.t) === Math.ceil(tt)) || null;   // earnBars.t is fractional (i-0.5) on daily, integer on agg — match on the reaction day either way
+    const ebFor = ev => eb.find(e => e.at === ev.at || e.t === ev.t) || null;   // a release and its bar share its moment
     const halo = el => el.attr("stroke", "#0b0d10").attr("stroke-width", 3).attr("paint-order", "stroke");
     const note = (day, rec) => { _earnInfo[day] = earnLine(rec, reactAt(day)); };
-    for (const t of opts.earn) { if (t < a || t > b) { continue; } const et = svg.append("text").attr("x", x(t)).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#b9a6ff").attr("font-size", 9).text("E"); halo(et); note(Math.ceil(t), ebFor(t)); }
+    for (const ev of opts.earn) { const t = ev.t; if (t < a || t > b) { continue; } const et = svg.append("text").attr("x", x(t)).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#b9a6ff").attr("font-size", 9).text("E"); halo(et); note(ev.on, ebFor(ev)); }
     for (const e of eb) { if (e.t < a || e.t > b) { continue; }
-      note(Math.ceil(e.t), e);
+      note(e.on, e);
       if (e.eps == null) { continue; }               // gap row: quarter claimed (NI/explanation in the hover) but no EPS -> no bar, no label
       const bx = x(e.t), bw = Math.max(3, Math.min(9, _slot * 0.6)), bh = Math.max(1.5, Math.abs(e.eps) / mxE * hMax), col = e.eps >= 0 ? "#13c08a" : "#f0455a";
       svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.95).attr("stroke", "#0b0d10").attr("stroke-width", 0.75);
@@ -2701,14 +2703,6 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       }
     }
   }
-  if (opts.profile2) {                             // overlay a SECOND profile's levels (POC/VAH/VAL) for comparison — lines only, contrasting colour
-    const p = opts.profile2, col = "#c08cff";
-    for (const pl_ of [[p.pocPrice, null], [p.vahPrice, "2,3"], [p.valPrice, "2,3"]]) {
-      if (pl_[0] < lo || pl_[0] > hi) { continue; }
-      svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(pl_[0])).attr("y2", y(pl_[0])).attr("stroke", col).attr("stroke-dasharray", pl_[1]).attr("stroke-width", 1).attr("opacity", 0.85);
-    }
-    svg.append("text").attr("x", W0 - pr - 2).attr("y", Math.max(pt + 18, y(p.pocPrice) + 11)).attr("text-anchor", "end").attr("fill", col).attr("font-size", 9).text("daily POC " + fmtNum(p.pocPrice));
-  }
   if (opts.vpLoading) { svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(opts.vpLoading); }
   if (opts.offexNote) {                             // volume pane: don't leave a scrub-back silently plain — say the off-exchange (amber) cap is still fetching per-minute volume, or that it failed
     const load = opts.offexNote === "loading";
@@ -2801,7 +2795,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const t = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0]))));
       html = `<b>${opts.xlabels ? opts.xlabels[t] : dates[t]}</b>`;
       if (opts.vlines) { const cv = opts.vlines.find(q => q.t === t && q.tip); if (cv) { html += ` <span style="color:${cv.color}">\u00b7 ${cv.tip}</span>`; } }
-      if (opts.macro) { const mev = opts.macro.find(ev => Math.ceil(ev.t) === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
+      if (opts.macro) { const mev = opts.macro.find(ev => ev.on === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
       if (_earnInfo[t]) { html += ` <span style="color:#b9a6ff">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (!L.quiet && L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
@@ -2860,10 +2854,10 @@ function swRngLbl(d) { return d.rng ? " \u00b7 skip ranges " + d.rng.m + "\u00d7
 function swBBLbl(d) { return d.bb ? " \u00b7 outside Bollinger " + d.bb.n + "\u00b7" + d.bb.k + "\u03c3" : ""; }
 function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + " candles" : ""; }
 function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
-const SRES_WORDS = { "1D": "daily", "1W": "weekly", "1M": "monthly", "4h": "4 hours", "2h": "2 hours", "1h": "1 hour", "15m": "15 minutes", "5m": "5 minutes", "1m": "1 minute" };
+function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a person says it - the server's words (/calendar words: exchange_time.words)
 function indLabel(d) {                            // chip + pane label: its own, and where it lives when that is another source
   const s = indLabelOwn(d) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
-  return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + SRES_WORDS[d.sres] : "") : s;
+  return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s;
 }
 function indLabelOwn(d) {
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
@@ -2998,8 +2992,10 @@ function ethOn() { return $("ethMode").value !== "off"; }   // extended-hours ca
 const FEED_LAG = 15 * 60e3, FEED_TAIL = 35 * 60e3;   // the minute feed trails the market ~15 min; its last bars of a part of the day arrive up to ~35 min after it ends
 function _liveHours() {                            // can new bars exist right now? today's session (or its extended hours when eth is on) by the exchange's calendar, plus the feed's lag
   if (!_sched) { return false; }
-  const now = Date.now(), s = _sched.find(x => x.date === _etParts(now).date);
-  if (!s) { return false; }                        // no session today (a weekend, a holiday): nothing new can trade
+  const now = Date.now();
+  let s = null;
+  for (const x of _sched) { if (x.pre <= now) { s = x; } }   // the last trading day begun by now - on a weekend or a holiday long over, so nothing new can trade
+  if (!s) { return false; }
   return ethOn() ? (now >= s.pre + FEED_LAG && now <= s.post + FEED_TAIL) : (now >= s.open + FEED_LAG && now <= s.close + FEED_TAIL);
 }
 function candleTick() {                            // re-ask the candles drawn while new ones can exist: a window that reaches the newest candle, tab visible, market hours - the same series addresses the panes drew (a stretch reaching the newest session has no end, so the server answers through the newest candle); the window follows it (barsInWindow). A lensed series has no live meaning
@@ -3032,22 +3028,7 @@ function _ledgerBinStep(inst, a2, b2, nBars) {     // bin DOLLAR-step sized so o
   const lr = Math.log(1.06);
   return Math.exp(Math.round(Math.log(raw) / lr) * lr);
 }
-const _etFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-const _etOff = new Map();                          // UTC hour-bucket -> ET offset in minutes; DST flips on an hour boundary, so one Intl call covers the whole bucket
-function _etParts(t) {                             // ET date + minute-of-day + compact label for a UTC-ms timestamp (DST-correct; per-call Intl construction was 0.125ms -> froze the UI for seconds on every re-aggregation)
-  const hb = Math.floor(t / 3600000);
-  let off = _etOff.get(hb);
-  if (off === undefined) {
-    const g = {}; for (const x of _etFmt.formatToParts(new Date(t))) { g[x.type] = x.value; }
-    const hh = g.hour === "24" ? 0 : +g.hour;
-    off = Math.round((Date.UTC(+g.year, +g.month - 1, +g.day, hh, +g.minute) - Math.floor(t / 60000) * 60000) / 60000);
-    _etOff.set(hb, off);
-  }
-  const d = new Date(t + off * 60000);             // ET wall clock carried as pseudo-UTC -> read with getUTC*
-  const p2 = n => (n < 10 ? "0" : "") + n;
-  const mo = p2(d.getUTCMonth() + 1), dd = p2(d.getUTCDate()), hh = p2(d.getUTCHours()), mm = p2(d.getUTCMinutes());
-  return { date: d.getUTCFullYear() + "-" + mo + "-" + dd, mins: d.getUTCHours() * 60 + d.getUTCMinutes(), label: mo + "-" + dd + " " + hh + ":" + mm };
-}
+const _nyLabel = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });   // a moment's date in New York, YYYY-MM-DD (the platform's zone rules)
 let _pin = null;                                   // the pinned candle (click a candle in ANY pane): the stretch of time it covers { t0, t1 } (epoch-ms) - survives ticker AND candle-size switches (the candles overlapping it are highlighted); clicking the same one clears
 // _dayIdx (date -> index map) is built in boot() (declared at the top of this script)
 function togglePin(cand) {
@@ -3195,7 +3176,7 @@ function drawSectorPanes() {
                : useCurves ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
                            : { lines: [{ name: r.tk, arr: vm === "vwap" ? src.vw : src.c, color: "#cfd6de", w: 1.2 }] };
     let macroB = null;
-    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro"); macroB = (me.events && me.events["macro"]) ? me.events["macro"].macro : null; }
+    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro"); macroB = (me.events && me.events["macro"]) ? me.events["macro"].macro.map(e => { const p = eventAt(bv, e.at); return p ? { ...e, ...p } : null; }).filter(Boolean) : null; }
     opts.xlabels = src.xlabels; opts.macro = macroB; opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
     plotPane(psvg, src.a, src.b, opts);
     if (src.v) {
@@ -3301,7 +3282,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
       if (pe.loading) { priceOpts.vpLoading = "loading profile…" + (pe.prog ? " (" + pe.prog.done + "/" + pe.prog.total + " months)" : ""); }
       else if (pe.err) { priceOpts.vpLoading = "profile: " + pe.err; }
       else if (pe.profile) {
-        priceOpts.profile = pe.profile; priceOpts.profile2 = pe.profile2;
+        priceOpts.profile = pe.profile;
         priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each bar into buy-initiated (green) / sell-initiated (red); the ledgers use the same dim-total + net-overlay reading
         if (_isLedger($("vpSrc").value)) { window.__lastLedger = { step: pe.profile.step, nbins: pe.profile.nbins, at: window.__lbsHW, win: a + "-" + b }; }   // observability for the geometry contract check
       }
@@ -3783,7 +3764,7 @@ $("showWallSig").addEventListener("change", () => { _stockKey = ""; render(); })
 $("showWallSig2").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide v2 reversal arrows
 $("showShelves").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide heavy-volume VWAP shelves
 $("showVP").addEventListener("change", () => { _stockKey = ""; render(); });   // toggle the volume profile
-$("vpSrc").addEventListener("change", () => { _stockKey = ""; render(); });   // profile source: minute / daily / both
+$("vpSrc").addEventListener("change", () => { _stockKey = ""; render(); });   // profile source: volume / delta / impact / $ @ VWAP / the ledgers
 $("vpBars").addEventListener("change", e => { e.target.blur(); _stockKey = ""; render(); });   // profile lookback (last N candles); blur so ←/→ keep stepping the chart
 $("stockInterval").addEventListener("change", () => {
   navPush();
@@ -4466,7 +4447,7 @@ function renderEventsPanel() {
       .then(d => { _evBusy = false; _evData = d.error ? { ipos: [], divs: [], err: d.error } : d; renderEventsPanel(); })
       .catch(() => { _evBusy = false; _evData = { ipos: [], divs: [], err: "events feed unreachable (needs the server)" }; renderEventsPanel(); });
   }
-  const today = _etParts(Date.now()).date;                                             // the exchange-time calendar day (the platform's zone rules)
+  const today = _nyLabel.format(Date.now());                                             // the exchange-time calendar day (the platform's zone rules)
   const past10 = new Date(Date.now() - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
   const end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
   const past7 = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
@@ -4654,7 +4635,7 @@ function renderPortfolioPanel() {
   const tr = (d.trades || []).slice().sort((a, b) => (b.when || 0) - (a.when || 0));
   if (!tr.length) { html += `<div style="padding:2px 8px 6px;color:#6b7480">no executions in the last 7 days</div>`; }
   for (const t of tr) {
-    const when = t.when ? new Date(+t.when || t.when).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+    const when = t.when ? new Date(+t.when || t.when).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "—";
     html += `<div class="erow" data-tk="${t.t}" title="click to chart ${t.t}${t.fills > 1 ? " · " + t.fills + " partial fills" : ""}">` +
       `<b style="display:inline-block;width:52px;color:#e6e6e6">${t.t}</b>` +
       cell(t.side || "?", 46, sideCol(t.side)) + cell(t.qty || "—", 52) +
@@ -5383,7 +5364,7 @@ function _predChannel(wa, wb, co, set, mode) {     // the net's answers as a col
   const raw = e.values || {}, vals = {};
   for (const id of Object.keys(raw)) { const r = raw[id]; vals[id] = mode === "surprise" ? ((r.y != null && r.p != null) ? r.y - r.p : null) : r.p; }
   const hAns = (e.h != null && isFinite(e.h)) ? e.h : co;   // the horizon the ledger ACTUALLY answered (r4 answers one day; an older run the path at +co): the label and the colour band say that horizon, never the window's
-  const band = DAILY_BAND * Math.sqrt(hAns);
+  const band = RETURN_BAND * Math.sqrt(hAns);
   const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
   const kind = e.target === "relative" ? " \u00f7 world" : "";
   const label = (mode === "surprise" ? "surprise = realised" + kind + " \u2212 the net's answer" : "the net's answer: return" + kind) + " @ +" + hAns + "d" + (hAns !== co ? " (the window is +" + co + "d)" : "") + " \u00b7 run " + run
@@ -5786,7 +5767,7 @@ function _cmwColor(ids) {                          // the world colour channel f
   if (e2.loading) { return { loading: true, sig: wb2 + "|" + co + "|" + lens, label: "computing returns for " + ids.length + " objects" + lensLbl + "…" }; }
   if (e2.err) { return { sig: wb2 + "|" + co + "|" + lens, label: "object returns: " + e2.err, vals: {}, fill: () => "#3a3f47" }; }
   const vals = e2.values || {};
-  const band = DAILY_BAND * Math.sqrt(w2);
+  const band = RETURN_BAND * Math.sqrt(w2);
   const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
   return { vals, sig: wb2 + "|" + co + "|" + lens,
            fill: id => { const v = vals[id]; return (typeof v === "number" && isFinite(v)) ? scale(v) : "#3a3f47"; },
@@ -6232,7 +6213,7 @@ function render() {
     // FIXED band -> no per-frame rebase, immune to single-name outliers
     // (DELL -21.6% just clamps to full red instead of washing everyone out).
     // Band grows ~sqrt(window) since return magnitude scales with time.
-    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt((_coShown && _coShown.used) ? Math.abs(_coShown.used) : colorW)
+    const band = colorKey === "return" ? RETURN_BAND * Math.sqrt((_coShown && _coShown.used) ? Math.abs(_coShown.used) : colorW)
                : colorKey === "pe" ? Math.log2(3)                        // FIXED: full red = 3× the sector norm, full green = ⅓× — same meaning every frame
                                        : (d3.max(cv, Math.abs) || 1e-9);
     color = d3.scaleDiverging(PALETTE).domain(colorM.inv ? [band, 0, -band] : [-band, 0, band]).clamp(true);   // inv signed metrics (P/E): green end = LOW
@@ -7029,7 +7010,11 @@ $("watchAdd").addEventListener("click", e => {
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut. The DIE and
 // the SCORE are the server's (/quiz over the engine's universe matrix: a member with a year of history and a
 // live horizon; the round scored on the name's raw record) — the browser only jumps and shows. ---
-const QUIZ_HZN = { "1W": 5, "1M": 21, "3M": 63 };
+const QUIZ_HZN = [5, 21, 63];                     // the prediction horizons, in sessions past the cut
+function periodName(n) {                           // a length in sessions as the period buttons name it (their data-d), else the count
+  const b = [...$("stockPeriod").querySelectorAll("button[data-d]")].find(x => +x.dataset.d === n);
+  return b ? b.textContent.trim() : n + " sessions";
+}
 let _quizBusy = false;                              // one in-flight /quiz round-trip at a time (the deal / the score)
 function startQuiz() {
   const hzn = _quiz ? _quiz.hzn : 21;
@@ -7073,7 +7058,7 @@ function quizBar() {
   const sc = `<span style="color:#6b7480">score ${_quizScore.w}/${_quizScore.n}</span>`;
   if (!q.revealed) {
     el.innerHTML = `<span style="color:#ffd24a">where does it go?</span>
-      <select id="quizHzn" title="prediction horizon (trading days past the cut)">${Object.entries(QUIZ_HZN).map(([k, v]) => `<option value="${v}"${v === q.hzn ? " selected" : ""}>${k}</option>`).join("")}</select>
+      <select id="quizHzn" title="prediction horizon (trading days past the cut)">${QUIZ_HZN.map(v => `<option value="${v}"${v === q.hzn ? " selected" : ""}>${periodName(v)}</option>`).join("")}</select>
       <button id="quizUp" style="color:#13c08a">▲ higher</button><button id="quizDn" style="color:#f0455a">▼ lower</button>
       <button id="quizShow" title="reveal what happened without guessing (no score)">show answer</button>
       <button id="quizSkip" title="new draw, no score">skip</button>${sc}`;
@@ -7083,7 +7068,7 @@ function quizBar() {
     $("quizShow").addEventListener("click", () => quizGuess(null));
     $("quizSkip").addEventListener("click", startQuiz);
   } else {
-    const lbl = Object.keys(QUIZ_HZN).find(k => QUIZ_HZN[k] === q.hzn) || q.hzn + "d";
+    const lbl = periodName(q.hzn);
     const verdict = q.shown ? `<span style="color:#ffd24a;font-weight:600">answer</span>`
       : `<span style="color:${q.correct ? "#13c08a" : "#f0455a"};font-weight:600">${q.correct ? "✓" : "✗"}</span>`;
     el.innerHTML = `${verdict}
@@ -7310,7 +7295,8 @@ async function boot() {
     const take = k => { o.push(calj.open[k]); c.push(calj.close[k]); pre.push(calj.pre[k]); post.push(calj.post[k]); };
     for (const d of dates) { const k = by.get(d); if (k == null) { throw new Error("boot: the exchange calendar has no session " + d); } take(k); }
     for (let k = by.get(dates[dates.length - 1]) + 1; k < calj.dates.length; k++) { take(k); }
-    _calT = { o, c, pre, post }; _perSession = calj.per || {}; }
+    _calT = { o, c, pre, post }; _perSession = calj.per || {}; _sizeWords = calj.words || {};
+    for (const o2 of $("indSres").options) { if (o2.value) { o2.textContent = sizeWords(o2.value); } } }   // the source size menu says each size as the labels do
   $("slider").max = dates.length - 1; $("slider").value = dates.length - 1;
   $("bktStart").max = dates.length - 1; $("bktStart").value = 0;
   $("bktEnd").max = dates.length - 1; $("bktEnd").value = dates.length - 1;

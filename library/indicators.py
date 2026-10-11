@@ -1707,8 +1707,8 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
                 seg = [dict(c, mfv=(by.get(c["t"]) or {}).get("mfv"), lit=(by.get(c["t"]) or {}).get("lit"), offExchFrac=(by.get(c["t"]) or {}).get("offExchFrac")) for c in seg]
             if name == "offex":                                   # a macro-event day is never "elevated": the mechanical closing auction, not accumulation
                 import events as _ev
-                md = {int(math.ceil(e["t"])) - off for e in _ev.macro_lines(full)}   # the macro days of the stretch read, warm-up included
-                seg = [dict(c, macroDay=(i in md)) for i, c in zip(range(lo, hi + 1), seg)]
+                ms = [e["at"] for e in _ev.macro_lines(full)]           # the macro events' moments over the stretch read, warm-up included
+                seg = [dict(c, macroDay=any(c["t"] <= m < c["tEnd"] for m in ms)) for c in seg]   # a candle holding one
             vals = [None] * len(cands)
             for i, v in zip(range(lo, hi + 1), _run(spec, seg)):
                 if i >= 0:

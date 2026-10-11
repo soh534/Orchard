@@ -3,14 +3,14 @@ stores, the trader, the server). ONE source for every exchange-time fact:
 
   Calendar      the New York Stock Exchange's sessions from the exchange_calendars package (XNYS): each session's open and close,
                 early closes, holidays; the market-on-close cutoff; the parts of a day (pre-market, session, after-hours); the session
-                under way at an instant; the last session closed by an instant; the last session of a week or a month.
+                under way at an instant; the last session closed by an instant.
   inst / wall / et   a moment (a whole nanosecond since the epoch, UTC - the exchanges' own unit, 2026-10-11) from a datetime, shown in
                 exchange time, from an exchange-time wall clock.
   at_ms / now / today   a Polygon timestamp (epoch milliseconds) in exchange time; now in exchange time; today's exchange-time date.
-  span / spans  THE ONE CUT: the candle of any size holding a moment.
-  period        THE ONE KEY of a week or a month.
+  span / spans  THE ONE CUT: the candle of any size holding a moment (a week's or a month's stretch is the candle holding it).
+  words         a size as a person says it ('15m' -> '15 minutes').
 
-Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month key (the 2026-10-02 rule:
+Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month (the 2026-10-02 rule:
 the layer that owns a fact is extended, never copied beside).
 
 Run: python exchange_time.py"""
@@ -58,7 +58,6 @@ class Calendar:
         self.opens = [r[1] for r in rows]
         self.closes = [r[2] for r in rows]
         self._ix = {d: k for k, d in enumerate(self.dates)}
-        self._period_last = {}
         self._parts = {}
         self._part_arrays = None
 
@@ -145,22 +144,6 @@ class Calendar:
         k = bisect.bisect_right(self.opens, t) - 1
         return k if k >= 0 and t < self.closes[k] else None
 
-    def period_last(self, date, res):
-        """The last session of the week ('1W', ISO week) or the month ('1M') holding date: its close is when that candle exists."""
-        key = (res, period(date, res))
-        if key not in self._period_last:
-            for d in self.dates:
-                self._period_last[(res, period(d, res))] = d
-        return self._period_last[key]
-
-
-def period(date, res):
-    """THE ONE KEY of a week ('1W': its ISO year and week, '2024-W01' - Monday to Friday) or a month ('1M': '2024-01') holding a date: a
-    scalar, so the browser can match two series' candles by it."""
-    if res == "1W":
-        y, w, _ = dt.date.fromisoformat(date).isocalendar()
-        return "%04d-W%02d" % (y, w)
-    return date[:7]
 
 _SIZE_RX = None
 
@@ -206,6 +189,12 @@ def named(size):
     """A size value as (count, its unit's word): '1m' -> (1, 'minute')."""
     n, unit = size_of(size)
     return n, unit.word
+
+
+def words(size):
+    """A size value as a person says it - its count and its unit's word: '15m' -> '15 minutes', '1D' -> '1 day', '1W' -> '1 week'."""
+    n, word = named(size)
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
 def days_of(cal, t):
@@ -485,8 +474,6 @@ def _selftest():
     k2 = cal.last_closed(et("2025-11-28", "12:59"))
     chk("the last session closed by an instant: at 13:00 on the day after Thanksgiving it is that day (an early close); a minute earlier, the day before Thanksgiving",
         cal.dates[k] == "2025-11-28" and cal.dates[k2] == "2025-11-26", str((cal.dates[k], cal.dates[k2])))
-    chk("a week's and a month's key: 2024-01-05 is ISO 2024 week 1, 2024-12-30 is ISO 2025 week 1; the month key is YYYY-MM",
-        period("2024-01-05", "1W") == "2024-W01" and period("2024-12-30", "1W") == "2025-W01" and period("2024-12-30", "1M") == "2024-12")
     chk("today and now are exchange time", now().tzinfo is ET and today() == now().date().isoformat())
     chk("a moment as the ledger stamps it: the close of 2026-03-06 is 20260306-16:00:00 (EST), of 2026-03-09 20260309-16:00:00 (EDT); a Polygon minute the same form",
         stamp(moment(cal.close("2026-03-06"))) == "20260306-16:00:00" and stamp(moment(cal.close("2026-03-09"))) == "20260309-16:00:00" and stamp(a2) == "20260309-10:00:00"

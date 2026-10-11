@@ -286,7 +286,7 @@ def _selftest():
     opens = {"A": [10, 10, 10, 10, 10, 10, 11, 11, 12, 12, 12, 12.6], "B": [20, 20, 20, 20, 20, 20, 19, 19, 19, 19, 19, 19], "C": [50, 50, 50, 50, 50, 52, 55, 58, 60, 64, 0, 0]}
     closes = {"A": [10, 10, 10, 10, 10, 10.5, 11, 11.5, 12, 12.2, 12.4, 12.6], "B": [20, 20, 20, 20, 20, 19.5, 19, 19, 19, 19, 19, 19], "C": [50, 50, 50, 50, 51, 54, 57, 59, 62, 66, 0, 0]}
     gone = {"B": {days[7]}, "C": {days[10], days[11]}}   # B does not trade on day 7 (the second buy's decision); C stops after day 9
-    daily = {}
+    tapes = {}
     for n in ("A", "B", "C"):
         rows = []
         for k, d in enumerate(days):
@@ -294,13 +294,13 @@ def _selftest():
                 continue
             o, c = opens[n][k], closes[n][k]
             rows.append({"date": d, "o": o, "h": max(o, c) + 0.5, "l": min(o, c) - 0.5, "c": c, "v": 1000, "vw": c})
-        daily[n] = rows
+        tapes[n] = rows
     L = "⌀test"
     FINE = XT.size_named(1, "minute")
     M_ = XT.size_of(FINE)[1].length                                           # the rig lays out its finest candles one after another
     tape = lambda by, **kw: TL.TapeSource({n: [(DAY, rs_)] for n, rs_ in by.items()}, **kw)
-    daily[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
-    src = tape(daily, closes_only=(L,))
+    tapes[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
+    src = tape(tapes, closes_only=(L,))
     rule = {"buy": [{"when": {"src": "sma:2", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2", "what": "price_cross_down"}}]}
     NN = E.Execution("next_open", "next_open")
     out = run_basket(rule_basket(L, ["A", "B", "C"], rule, NN), src, cal, end=days[-1])
@@ -315,7 +315,7 @@ def _selftest():
     chk("the members' own fills: A bought a third of the unit at 10 (1/30 share) and sold it at 11, then half the unit at 12 (1/24) sold at 12.6",
         fa == [(days[4], "BUY", 10, round(1 / 30, 12)), (days[6], "SELL", 11, round(1 / 30, 12)), (days[8], "BUY", 12, round(1 / 24, 12)), (days[11], "SELL", 12.6, round(1 / 24, 12))], fa)
     sessions = days[8:12]
-    path = trade_path(tr[1], {n: {r["date"]: r["c"] for r in daily[n]} for n in ("A", "C")}, sessions)
+    path = trade_path(tr[1], {n: {r["date"]: r["c"] for r in tapes[n]} for n in ("A", "C")}, sessions)
     chk("a trade's path: its value at each close - A's and C's shares at their closes, C held at 66 once it stops",
         [round(v, 10) for v in path] == [round(0.5 * a / 12 + 0.5 * c / 60, 10) for a, c in ((12, 62), (12.2, 66), (12.4, 66), (12.6, 66))], path)
     door = TL.Door(TL.Clock(XT.stretch(cal, None, days[-1])[1]), src, cal)
@@ -349,7 +349,7 @@ def _selftest():
     # A CLUSTER'S RULE READING ANOTHER TICKER (2026-10-06): X's own candles, highs and lows included - the market filter on a cluster chart
     xc = [10, 10, 10, 10, 12, 9, 9, 9, 9, 9, 9, 9]
     flat = lambda v: [{"date": d, "o": v, "h": v + 0.5, "l": v - 0.5, "c": v, "v": 1000, "vw": v} for d in days]
-    tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: daily[L],
+    tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: tapes[L],
               "X": [{"date": d, "o": float(v), "h": v + 0.5, "l": v - 0.5, "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(days, xc)]}
     rx = {"buy": [{"while": [{"src": "sma:2~sX", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2~sX", "what": "price_below"}]}]}
     ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), tape(tape_x, closes_only=(L,)), cal, end=days[-1])
@@ -378,20 +378,20 @@ def _selftest():
     # (the average exists from day 3). Born at day 5's close it reads the line's past at its first decision - the average already has its
     # four days - and buys at day 6's open, never before; the door refuses the line at day 3 (the same refusal as a candle not closed)
     up = [100.0 + k for k in range(len(days))]
-    dailyB = dict(daily)
-    dailyB[L] = [{"date": d, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for d, v in zip(days, up)]
+    tapesB = dict(tapes)
+    tapesB[L] = [{"date": d, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for d, v in zip(days, up)]
     inn = {"buy": [{"while": [{"src": "sma:4", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:4", "what": "price_below"}]}]}
     first_buy = lambda o_: min((f["t"] for n in ("A", "B", "C") for f in o_["result"].fills.get(n, []) if f["side"] == "BUY"), default=None)
     b5 = cal.close(days[5])
-    oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(dailyB, closes_only=(L,)), cal, end=days[-1])
-    ob = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(dailyB, closes_only=(L,), born={L: b5}), cal, end=days[-1])
-    door_ = TL.Door(TL.Clock(cal.close(days[3])), tape(dailyB, closes_only=(L,), born={L: b5}), cal)
+    oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(tapesB, closes_only=(L,)), cal, end=days[-1])
+    ob = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(tapesB, closes_only=(L,), born={L: b5}), cal, end=days[-1])
+    door_ = TL.Door(TL.Clock(cal.close(days[3])), tape(tapesB, closes_only=(L,), born={L: b5}), cal)
     try:
         door_.candles(L, DAY)
         refused = False
     except TL.LookAhead:
         refused = True
-    seen = TL.Door(TL.Clock(XT.stretch(cal, None, days[5])[1]), tape(dailyB, closes_only=(L,), born={L: b5}), cal).candles(L, DAY)
+    seen = TL.Door(TL.Clock(XT.stretch(cal, None, days[5])[1]), tape(tapesB, closes_only=(L,), born={L: b5}), cal).candles(L, DAY)
     chk("A BASKET EXISTS FROM THE CLOSE ITS MEMBERS WERE CHOSEN AT: without a birth the rule buys at day 4's open; born at day 5's close it reads the line's past (its 4-day average whole) and buys at day 6's open, never before; the door refuses the line at day 3 and shows all six days once day 5's candle has ended",
         first_buy(oc) == cal.open(days[4]) and first_buy(ob) == cal.open(days[6]) and refused and len(seen) == 6, (first_buy(oc), first_buy(ob), refused))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))

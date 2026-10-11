@@ -699,8 +699,9 @@ def _selftest():
         def records(self, name):
             return [_Asked(r, self.k, self.at) for r in TapeSource.records(self, name)]
     k3 = cal.index(dates[3])
-    early = Asked({"T": [(DAY, days[:4])]}, k3, cal.close(dates[3]) + 30 * 60 * XT.NS)           # day 4's record seen up to 16:30
-    late = Asked({"T": [(DAY, days[:4])]}, k3, midnight(dates[3]) + 30 * 60 * XT.NS)            # seen again after its midnight
+    half_hour = XT.et(dates[3], "16:30") - cal.close(dates[3])
+    early = Asked({"T": [(DAY, days[:4])]}, k3, cal.close(dates[3]) + half_hour)                 # day 4's record seen up to 16:30
+    late = Asked({"T": [(DAY, days[:4])]}, k3, midnight(dates[3]) + half_hour)                   # seen again after its midnight
     at_noon = Clock(XT.et(dates[4], "12:00"))
     chk("A DAY NOT SEEN WHOLE: its trading-day candle, ended at midnight, is not known while its record was seen only up to 16:30; known once seen past its end",
         [r["date"] for r in Door(at_noon, early, cal).candles("T", DAY)][-1] == dates[2] and [r["date"] for r in Door(Clock(at_noon.now), late, cal).candles("T", DAY)][-1] == dates[3])
