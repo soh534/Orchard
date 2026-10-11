@@ -2075,7 +2075,7 @@
   const followsTurns = (rects, marks) => {
     const ups = new Set(marks.filter(x => x.dir === "up").map(x => x.t)), downs = new Set(marks.filter(x => x.dir === "down").map(x => x.t));
     const closed = rects.filter(x => x.why !== "open");
-    return { n: closed.length, ok: closed.length > 2 && closed.every(x => ups.has(x.a - 1) && downs.has(x.b - 1)) };
+    return { n: closed.length, ok: closed.length > 2 && closed.every(x => (x.a <= 0 || ups.has(x.a - 1)) && (x.b <= 0 || downs.has(x.b - 1))) };   // a turn before the chart's first candle has no mark on it: a run starts at the series' first candle (2026-10-11)
   };
   const VW_STEP = "the VWAP input: the add row offers swings read: VWAP; on it the buy and the exits are fixed at the next open (greyed) and no unclear minute can happen; the spec carries vw, the labels say on VWAP; the chart draws the swings on each candle's VWAP and the strategy's engine run, every trade one bar after its swing's turn";
   await step(VW_STEP, async () => {
@@ -3230,8 +3230,9 @@
       const D = qd.candles, H = hr.candles, today = D[D.length - 1].date;
       const A = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today), B = ((rh.rects || {})[base] || []).filter(x => x.why !== "open" && H[x.b].date < today);
       const inHour = (c, h) => c.t >= H[h].t && c.t < H[h].tEnd;
-      const same = A.length >= 3 && A.length === B.length && A.every((x, i) => inHour(D[x.a], B[i].a) && inHour(D[x.b], B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
-      const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
+      const entered = (x, y) => x.a < 0 ? y.a < 0 : (y.a >= 0 && inHour(D[x.a], y.a));   // a trade entered before the chart begins there on both (a run starts at the series' first candle)
+      const same = A.length >= 3 && A.length === B.length && A.every((x, i) => entered(x, B[i]) && inHour(D[x.b], B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
+      const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = Math.max(0, x.a); k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
       ok = placed && drawn && same && held && sp.endsWith("~s" + ID.QQQ + "/1h");
       note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
@@ -3272,6 +3273,10 @@
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
       const H = hr.candles, D = qd.candles, today = D[D.length - 1].date, want = [];
       let pos = 0, a0 = null, j = -1;
+      while (j + 1 < H.length && H[j + 1].tEnd <= D[0].t) { j++; }   // the run starts at the series' first candle: entering the chart it holds what SPY's hours before said,
+      const sma3 = k => (H[k].c + H[k - 1].c + H[k - 2].c) / 3;       // and the decision at the last hour before it fills at the chart's first open
+      if (j - 1 >= 2 && H[j - 1].c > sma3(j - 1)) { pos = 1; a0 = -1; }
+      if (j >= 2) { if (pos && H[j].c < sma3(j)) { pos = 0; want.push("-1>0"); } else if (!pos && H[j].c > sma3(j)) { pos = 1; a0 = 0; } }
       for (let i = 0; i + 1 < D.length && D[i + 1].date < today; i++) {
         while (j + 1 < H.length && H[j + 1].tEnd <= D[i].tEnd) { j++; }   // SPY's last hour over by this candle's end
         if (j < 2) { continue; }
@@ -4181,10 +4186,10 @@
       const up = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] <= G[e - 1] && M[e] > G[e];
       const dn = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] >= G[e - 1] && M[e] < G[e];
       const done = R.filter(x => x.why !== "open" && Lc[x.b].date < today);
-      const entriesOk = R.filter(x => Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.every(x => dn(x.b - 1));
+      const entriesOk = R.filter(x => x.a >= 1 && Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.filter(x => x.b >= 1).every(x => dn(x.b - 1));   // a cross before the chart's first candle has no served value to hold it to (a run starts at the series' first candle)
       const openAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.o])));
       let n = 0, bad = 0;
-      for (const x of done) {
+      for (const x of done.filter(x => x.a >= 0)) {               // entered on the chart: its members' own opens there
         const ta = Lc[x.a].t, tb = Lc[x.b].t, ea = openAt.map(m => m.get(ta)), eb = openAt.map(m => m.get(tb));
         if (ea.some(v => v == null) || eb.some(v => v == null)) { continue; }   // a member with no trade in the candle's block: not this check's case
         const want = 100 * (ea.reduce((acc, v, i) => acc + eb[i] / v, 0) / mem.length - 1);

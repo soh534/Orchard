@@ -1307,7 +1307,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ds = dataset_query._load()
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
                        "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
-                       "res": g1("res", "1D") or "1D", "since": g1("since") or None,     # the chart's candle size, and where an intraday chart's series starts
+                       "res": g1("res", "1D") or "1D",                                    # the chart's candle size
                        "own": g1("own") or None}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])

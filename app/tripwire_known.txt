@@ -5,7 +5,7 @@
 # Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number
 app/index.html                           built-in-unit      9
 app/index.html                           size-compare      58
-app/index.html                           size-helper      112
+app/index.html                           size-helper      107
 app/index.html                           size-list         20
 app/index.html                           size-word         27
 app/selftest.js                          size-compare      23

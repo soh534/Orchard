@@ -29,6 +29,8 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
   sessions(size, scope)           (first, last) session the file holds, or None
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
+  fix_seq() / fixes_since(seq)    THE FIX LOG: every rewrite of a session the store already held before a newer one (a correction, a
+                                  history filled in late) - what a kept run asks to know whether the data it read is still the data
   scopes(size) / sizes()          the securities with a file of `size` / the sizes the archive holds
 
 Run: python candle_store.py (rigs on a temporary archive and store)."""
@@ -195,6 +197,9 @@ def refresh(size, scope, arch=None, root=None):
         held = arc.held(asz, scope, arch)
         if h is not None:
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
+            fixed = [d for d in changed if h["last"] is not None and d <= h["last"]]
+            if fixed:                                        # a session the file held, or one before its last, put again: logged before it is written
+                log_fix(size, scope, fixed[0], root)
             if changed:                                      # new sessions or corrected ones: their rows put in place (_put)
                 got = arc.read(asz, scope, changed[0], changed[-1], arch)
                 cset = set(changed)
@@ -329,6 +334,10 @@ def refresh_market(size, arch=None, root=None, progress=None):
         held = arc.held(asz, mk, arch)
         fr = arc.frames(asz, mk, arch)
         changed = sorted(d for d, i in held.items() if st["held"].get(d) != i)
+        newest = max(st["held"]) if st["held"] else None
+        fixed = [d for d in changed if newest is not None and d <= newest]
+        if fixed:                                            # a session held before, or one before the newest held, put again: logged before it is written
+            log_fix(size, mk, fixed[0], root)
         tickers = set(st["tickers"])
         for c0 in range(0, len(changed), MARKET_CHUNK):
             chunk = changed[c0:c0 + MARKET_CHUNK]
@@ -396,6 +405,50 @@ def _read_state(sp):
 def market_state(size, root=None):
     """The whole-market pack's state as last taken in (no refresh): {pack_bytes, frames, held, asked, changed_at, tickers}."""
     return _read_state(_mstate_path(size, root))
+
+
+def _fix_path(root=None):
+    return _root(root) / "fixes.jsonl"
+
+
+_FIX_SEQ = {}                                     # str(log path) -> (its size in bytes, its entries)
+
+
+def _fixes(root=None):
+    """The fix log's entries, in order: [{seq, size, scope, first, at}] - kept while the file's size is unchanged (it only grows)."""
+    p = _fix_path(root)
+    try:
+        n = os.path.getsize(p)
+    except OSError:
+        return []
+    hit = _FIX_SEQ.get(str(p))
+    if hit is not None and hit[0] == n:
+        return hit[1]
+    out = [json.loads(line) for line in fileio.read_text(p).splitlines() if line.strip()]
+    _FIX_SEQ[str(p)] = (n, out)
+    return out
+
+
+def log_fix(size, scope, first, root=None):
+    """A REWRITE OF DATA ALREADY HELD (2026-10-11): `scope`'s file of `size` is about to take the sessions from `first` again (a correction,
+    or a session before its last one arriving late) - appended to the fix log before the rows are written, so a reader that saw the old
+    rows always finds the entry (a kept run then starts over, or from before `first`)."""
+    p = _fix_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with fileio.FileLock(p.with_suffix(".lock")):
+        seq = len(_fixes(root)) + 1
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"seq": seq, "size": size, "scope": scope, "first": first, "at": time.time()}) + "\n")
+
+
+def fix_seq(root=None):
+    """How many fixes the log holds: a reader notes it before it reads, and later asks what came after."""
+    return len(_fixes(root))
+
+
+def fixes_since(seq, root=None):
+    """The fixes logged after the `seq`-th."""
+    return _fixes(root)[seq:]
 
 
 NEVER = -1                                        # a session never asked
@@ -527,8 +580,11 @@ def _selftest():
     h1 = refresh("1m", "R", A, S)
     chk("later sessions are appended, the earlier rows untouched", h1["rows"] == 5 and h1["last"] == d[3] and h1["first"] == d[0]
         and list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.0, 12.0, 13.0])
+    log_appends = [(f["scope"], f["first"]) for f in fixes_since(0, S)]
     arc.add(rep("R", d[1], d[1], [bar(d[1], 0, 11.5)]), A)        # Polygon corrects an earlier session
     chk("a correction of an earlier session: the newest frame's candles read", list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.5, 12.0, 13.0])
+    chk("THE FIX LOG: later sessions appended log nothing; the correction of an earlier one is logged, its first session named",
+        log_appends == [] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(0, S)] == [("1m", "R", d[1])] and fix_seq(S) == 1)
     mid = (XT.parts_ns(cal, d[5])[1] // XT.NS) + 30 * 60
     arc.add(rep("R", d[4], d[5], [bar(d[4], 1, 14.0), bar(d[5], 2, 15.0)], asked=mid), A)
     chk("a frame asked inside a session adds the sessions it holds settled, never the one under way",
@@ -586,6 +642,8 @@ def _selftest():
     refresh_market("1D", M, MS)
     chk("a corrected session put in place; one that drops a security removes its row", list(read("1D", "A", 0, END, M, MS)["c"]) == [10.0, 11.5, 12.0, 13.0]
         and list(read("1D", "BBw", 0, END, M, MS)["c"]) == [20.0, 23.0])
+    chk("...the whole market's corrections logged once for every security's file, from the earliest session put again",
+        [(f["size"], f["scope"], f["first"]) for f in fixes_since(0, MS)] == [("1D", pf.MARKET, d[1])])
     mt0 = os.path.getmtime(path_of("1D", "A", MS))
     arc.add(mrep(d[3], [dbar("A", d[3], 13.0), dbar("BBw", d[3], 23.0)]), M)   # asked again, the same: a confirmation
     refresh_market("1D", M, MS)

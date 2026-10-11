@@ -92,6 +92,10 @@ class Record:
         ks = self.held(0, bisect.bisect_right(_cal().dates, XT.today()) - 1)
         return min(ks) if ks else None
 
+    def files(self):
+        """The candle store's files it reads, as the fix log names them - {(size, scope)} (none for candles kept in memory)."""
+        return set()
+
 
 def _take(cols, keep):
     return {k: v[keep] for k, v in cols.items()}
@@ -196,6 +200,12 @@ class StoreRecord(Record):
         if self.live and self.size == FEED_SIZE and self.cal.has(today) and self.m is not None and dq.ticker_now(self.m) == lab:
             return self.cal.index(today)
         return None
+
+    def files(self):
+        import candle_store as cs
+        if cs.market(self.size):
+            return {(self.size, pf.MARKET)}                    # every security's file of a whole-market size is the market's
+        return {(self.size, scope) for _lab, scope, _lo, _hi in self._labels(0, len(self.cal.dates) - 1)}
 
     def first(self):
         """The security's first trading day in the data - where its record can begin (asked without reading: a finer record is filled on
@@ -357,6 +367,12 @@ class NamedRecord(Record):
     def first(self):
         got = [max(lo, r.first() if r.first() is not None else lo) for r, lo, _hi in self._parts(0, len(self.cal.dates) - 1)]
         return min(got) if got else None
+
+    def files(self):
+        out = set()
+        for r, _lo, _hi in self._parts(0, len(self.cal.dates) - 1):
+            out |= r.files()
+        return out
 
 
 def largest_first(cal, sizes):
@@ -865,6 +881,15 @@ class _LineFinest(Record):
 
     def first(self):
         return min(self._days) if self._days else (self._after if self._after < len(self.cal.dates) else None)
+
+    def files(self):
+        """Its members' files: the line inside the day is worked out from their candles."""
+        ds, tickers = self.args[0], self.args[1]
+        out = set()
+        for t in tickers:
+            for r in store_records(t, ds, self.cal, live=False):
+                out |= r.files()
+        return out
 
     def seen(self, k0, k1, held):
         """Worked out from its members' candles: a day the dataset holds whole; the session under way (after the dataset's last day) up

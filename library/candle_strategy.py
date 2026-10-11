@@ -21,20 +21,19 @@ def finer_first(cal, sizes):
 
 class Closed:
     """THE ENDED CANDLES OF ONE SERIES, ONCE EACH, IN ORDER (2026-10-07; one rule at every size 2026-10-11): `name` at `size` read through
-    the door - so only what has ended - from the trading day `since` (an ISO date; None: the series' first), each with t (its start) and
-    t_end (its end). The one reading of a series a candle at a time: a strategy's own candles (CandleStrategy) and an indicator on another
+    the door - so only what has ended - from the series' first candle, each with t (its start) and t_end (its end). The one reading of a series a candle at a time: a strategy's own candles (CandleStrategy) and an indicator on another
     source read by a rule (rule_strategy.Sourced). A traded day whose data is missing stops the run (the door's NoData). It holds no
     door: a strategy's state is copied."""
 
-    def __init__(self, name, size, since=None):
+    def __init__(self, name, size):
         XT.size_of(size)                                  # a size value, or refused naming it
-        self.name, self.size, self.since = name, size, since
+        self.name, self.size = name, size
         self.n = 0                                        # the candles handed over so far
 
     def upto(self, door, bound=None):
         """The candles ended by `bound` (a moment; None: now) not handed over before."""
         bound = door.now() if bound is None else bound
-        v = door.candles(self.name, self.size, S.since_moment(door.calendar(), self.since))
+        v = door.candles(self.name, self.size)
         out = []
         while self.n < len(v):
             c = v[self.n]
@@ -46,18 +45,25 @@ class Closed:
 
 
 class CandleStrategy(S.Strategy):
-    """The candle reading of a strategy over `name` at candle size `size`, its swings or values read from `since` (None: the series' first
-    trading day), its execution `ex` (an execution.Execution, checked by the strategy)."""
+    """The candle reading of a strategy over `name` at candle size `size`, its swings or values read from the series' first candle, its
+    execution `ex` (an execution.Execution, checked by the strategy)."""
 
-    def __init__(self, name, size, since, ex):
+    def __init__(self, name, size, ex):
         XT.size_of(size)
-        self.name, self.size, self.since, self.ex = name, size, since, ex
+        self.name, self.size, self.ex = name, size, ex
         self.before_close = bool(ex is not None and ex.before_close)
+
+    def __getstate__(self):
+        """A strategy kept (simulate.Run.dumps) without the data it reads: its door and calendar are the run's, given again."""
+        d = dict(self.__dict__)
+        d.pop("_door", None)
+        d["_cal"] = None
+        return d
 
     # ---- reading through the door
     def _begin(self):
         """At the run's start (initial_state): nothing read yet."""
-        self._reader = Closed(self.name, self.size, self.since)
+        self._reader = Closed(self.name, self.size)
         self._cal = None
 
     def _open(self, door):
@@ -84,7 +90,7 @@ class CandleStrategy(S.Strategy):
 
     def _finest(self, door, t0, t1):
         """The finest candles there are (the door's: candles.FINEST) that begin at or after t0 and end by t1 - through the door."""
-        return door.candles(self.name, door.finest(self.name), S.since_moment(door.calendar(), self.since)).between(t0, t1)
+        return door.candles(self.name, door.finest(self.name), t0).between(t0, t1)   # read from t0: the stretch asked, nothing before it
 
     def _partial(self, door):
         """The candle so far at a decision before its close: its open, high, low and the last price, from the candles ended by now (the
@@ -93,6 +99,12 @@ class CandleStrategy(S.Strategy):
         if c is None:
             raise TL.NoData("%s %s: no prices yet in the candle at its decision" % (self.name, XT.wall(door.now())))
         return c
+
+
+def said(run):
+    """What a candle strategy's run made, in the chart's words: {"side", "result", "fills", "cols", "strategy"} (simulate.Run)."""
+    stg = run.strategy
+    return {"side": getattr(stg, "sgn", 1), "result": run.result(), "fills": list(stg.fl), "cols": {k: list(v) for k, v in stg.cols.items()}, "strategy": stg}
 
 
 def _selftest():
@@ -107,7 +119,7 @@ def _selftest():
     cal = XT.Calendar.xnys()
     DAY, FINE = XT.size_named(1, "day"), XT.size_named(1, "minute")
     try:
-        CandleStrategy("X", "2x", None, None)
+        CandleStrategy("X", "2x", None)
         chk("a candle size that is not a size value is refused", False)
     except ValueError:
         chk("a candle size that is not a size value is refused", True)
@@ -122,12 +134,12 @@ def _selftest():
     src = TL.TapeSource({"X": [(DAY, days)]})
     ex = E.Execution("next_open", "next_open").check(trail=False)
     door = TL.Door(TL.Clock(0), src, cal)
-    mw = S._moments(W("X", "1W", None, ex), ["X"], door, src, cal)
+    mw = S._moments(W("X", "1W", ex), ["X"], door, src, cal)
     chk("a weekly strategy decides once a week, at the midnight after its last trading day", [XT.wall(t) for t in mw] == ["2026-09-26 00:00"], str([XT.wall(t) for t in mw]))
     exc = E.Execution("at_close", "at_close").check(trail=False)
     _w, fine = TL.synth_day(cal, "2026-09-25", 10.0, random.Random(2))
     src1 = TL.TapeSource({"X": [(FINE, fine)]})
-    mh = S._moments(W("X", "1h", None, exc), ["X"], TL.Door(TL.Clock(0), src1, cal), src1, cal)
+    mh = S._moments(W("X", "1h", exc), ["X"], TL.Door(TL.Clock(0), src1, cal), src1, cal)
     chk("an hourly strategy acting at the close decides a minute before each hour's end, the last a minute before the market-on-close cutoff (15:49)",
         len(mh) == 7 and [XT.wall(t)[-5:] for t in mh] == ["10:29", "11:29", "12:29", "13:29", "14:29", "15:29", "15:49"], str([XT.wall(t)[-5:] for t in mh]))
     # THE ONE READING OF A SERIES: each ended candle once, in order, only once it has ended - by now, or by a bound
@@ -152,7 +164,7 @@ def _selftest():
         _x, fm = TL.synth_day(cal, hd[i], 10.0, random.Random(i))
         rows += fm
     door2 = TL.Door(TL.Clock(midnight(hd[3])), TL.TapeSource({"T": [(FINE, rows)]}), cal)
-    rh = Closed("T", "1h", since=hd[0])
+    rh = Closed("T", "1h")
     a = rh.upto(door2, cal.open(hd[1]) + (XT.et(hd[1], "12:00") - XT.et(hd[1], "09:30")))   # 12:00 on day 1
     b = rh.upto(door2)
     ends0 = [XT.span(cal, XT.et(hd[0], hh), "1h")[1] for hh in ("09:30", "10:30", "11:30", "12:30", "13:30", "14:30", "15:30")]

@@ -1308,6 +1308,81 @@ def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth=
     return _c.candles(ticker, res, *XT.stretch(_c._cal(), start, end), eth, own=own)   # the page's dates become moments here, at the edge
 
 
+def _history(cands, ticker, group, res, start, end, eth, own):
+    """AN INDICATOR READS AS MUCH AS IT NEEDS (2026-10-11): the series from its first candle through the candles asked, and where
+    the asked ones begin in it - (full, off), cands == full[off:off + len(cands)]. Its value at a candle is the one its whole history
+    gives, whatever stretch of it a chart has loaded."""
+    if start is None:
+        return cands, 0
+    full = series_candles(ticker, group, res, None, end, eth, own)
+    if not cands:
+        return full, len(full)
+    off = next((j for j, c in enumerate(full) if c["t"] == cands[0]["t"]), None)
+    if off is None or len(full) < off + len(cands) or full[off + len(cands) - 1]["t"] != cands[-1]["t"]:
+        raise ValueError("the candles asked (%s ..) are not a stretch of the series' whole history" % cands[0].get("label"))
+    return full, off
+
+
+def _kept_values(spec, ticker, res, eth, cands):
+    """A STREAMING INDICATOR KEPT (2026-10-11): its machine fed a security's candles from
+    its first one, kept as it stood a few trading days before the data's end (library/kept.py: the moment, the fix log) with its values
+    to there, and fed only the newer candles when it is asked again - its values on the candles asked (by their start). Computed to the
+    data's end whatever stretch is asked: each value is the whole history's as of its own candle, so nothing past a candle reaches it."""
+    import pickle
+    import candle_store as cs
+    import kept as KP
+    name, ps = parse_spec(spec)
+    ctor, kind, _fan = REGISTRY[name]
+    cal = _c._cal()
+    latest = XT.inst(XT.now())
+    key = ("indicator", ticker, res, eth, spec)
+    seq = cs.fix_seq()                                           # noted before anything is read
+    at = KP.keep_moment(cal, latest)
+    entry = KP.load(key)
+    if entry is not None and entry["keep_at"] <= latest and KP.holds(entry, cal):
+        m, ts, vals = pickle.loads(entry["machine"]), list(entry["ts"]), list(entry["vals"])
+        day = cal.dates[int(np.searchsorted(XT.day_parts(cal)[0], entry["keep_at"], side="right")) - 1]
+        last = ts[-1] if ts else None
+        tail = [c for c in series_candles(ticker, None, res, day, None, eth, None) if last is None or c["t"] > last]
+    else:
+        m, ts, vals = ctor(ps), [], []
+        tail = series_candles(ticker, None, res, None, None, eth, None)
+    snap = None
+    for c in tail:
+        if snap is None and c["tEnd"] * 1_000_000 > at:          # the first candle not ended by the kept moment: the machine as it stood before it
+            snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
+        vals.append(_feed(m, kind, c))
+        ts.append(c["t"])
+    if snap is None:
+        snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
+    files = set()
+    for r in _c.store_records(ticker, live=False):
+        files |= r.files()
+    KP.put(key, {"key": key, "code": KP.CODE, "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+    by = dict(zip(ts, vals))
+    return [by.get(c["t"]) for c in cands]
+
+
+def _shift(items, off, n):
+    """Bar-space items computed on the whole history (marks and lines at `t`, boxes from `a` to `b`) moved onto the candles asked, which begin
+    at `off` and are `n` long: what lies wholly before them is gone; a box that began before them begins at -1 (before the first)."""
+    out = []
+    for it in items:
+        it = dict(it)
+        if "t" in it:
+            it["t"] -= off
+            if not (0 <= it["t"] < n):
+                continue
+        if "b" in it:
+            it["b"] -= off
+            if it["b"] < 0:
+                continue
+        if "a" in it:
+            it["a"] = max(-1, it["a"] - off)
+        out.append(it)
+    return out
+
+
 _SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/([1-9][0-9]*[A-Za-z]))?(?=~|$)")   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
 
 
@@ -1428,7 +1503,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
     if s_tk:
         scands = series_candles(s_tk, None, res, None, end, eth, None)
         cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, cands)]   # its own closes on the chart's candles
-        r = run(s_tk, cl=cl, whole=True)                         # another ticker's history is real before the chart begins: read from its start
+        r = run(s_tk, cl=cl)
     elif group is not None:
         if cost_model is not None:
             raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
@@ -1449,6 +1524,14 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs."""
     ds = dq._load()
     cands = series_candles(ticker, group, res, start, end, eth, own)
+    hist = []                                                    # (full, off) once an indicator asks for it: the series from its first candle
+
+    def history():
+        if not hist:
+            hist.append(_history(cands, ticker, group, res, start, end, eth, own))
+        return hist[0]
+    n_ = len(cands)
+    win = lambda arr: list(arr[history()[1]:history()[1] + n_])   # a column of the whole history, on the candles asked
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
     shades, rays, ribbon, events = {}, {}, {}, {}
@@ -1562,9 +1645,11 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             if _sw.is_name(name) and _sw.parse(name)["basis"] == "vw" and (group is not None or own):   # THE VWAP INPUT reads a security's own trades
                 meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": "the VWAP input reads a security's trades: a group average or an own-moves lens has none"}, [], [], []
                 continue
-            r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
+            full, off = history()
+            r = _series_asof(SERIES_FN[name], name, ps, full, None if i1 is None else int(i1) + off)
+            r = dict(r, marks=_shift(r["marks"], off, n_), vlines=_shift(r["vlines"], off, n_), rects=_shift(r["rects"], off, n_), ghosts=_shift(r.get("ghosts") or [], off, n_))
             for k, v in r["cols"].items():
-                cols[spec + ":" + k] = v
+                cols[spec + ":" + k] = win(v)
             rr = r["rects"]
             if cost_model is not None:
                 import costs as _costs
@@ -1597,10 +1682,9 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             fan = fan(ps)
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
             k1, k2 = BENCH_NEEDS[name]
-            b1 = bench_map(k1, ticker, group, res, start, end, eth)
-            b2 = bench_map(k2, ticker, group, res, start, end, eth) if k2 else None
-            vals = _run(spec, _with_bench(cands, _key_of, b1, b2))
-            cols[spec] = vals
+            b1 = bench_map(k1, ticker, group, res, None, end, eth)
+            b2 = bench_map(k2, ticker, group, res, None, end, eth) if k2 else None
+            cols[spec] = win(_run(spec, _with_bench(history()[0], _key_of, b1, b2)))   # from the series' first candle
             continue
         if name in WINDOWED:
             lo = max(0, int(i0)) if i0 is not None else 0
@@ -1611,21 +1695,24 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         elif name in NEEDS_FLOW:
             warm = int(ps[0]) if ps else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
-            lo = max(0, (int(i0) if i0 is not None else 0) - warm)
-            seg = cands[lo:hi + 1]
+            lo = (int(i0) if i0 is not None else 0) - warm           # its warm-up: as many candles before the visible ones as it needs, from the whole history
+            full, off = history()
+            lo = max(-off, lo)
+            seg = full[off + lo:off + hi + 1]
             if seg and group is None:                              # the money flow of exactly these candles, at any size: each its own minutes (cold minute months report progress)
                 fl = _c.candles(ticker, res, seg[0]["t"] * 1_000_000, seg[-1]["tEnd"] * 1_000_000, eth, flow=True, progress=progress, own=own)
                 by = {c["t"]: c for c in fl}
                 seg = [dict(c, mfv=(by.get(c["t"]) or {}).get("mfv"), lit=(by.get(c["t"]) or {}).get("lit"), offExchFrac=(by.get(c["t"]) or {}).get("offExchFrac")) for c in seg]
             if name == "offex":                                   # a macro-event day is never "elevated": the mechanical closing auction, not accumulation
                 import events as _ev
-                md = {int(math.ceil(e["t"])) for e in _ev.macro_lines(cands)}
+                md = {int(math.ceil(e["t"])) - off for e in _ev.macro_lines(full)}   # the macro days of the stretch read, warm-up included
                 seg = [dict(c, macroDay=(i in md)) for i, c in zip(range(lo, hi + 1), seg)]
             vals = [None] * len(cands)
             for i, v in zip(range(lo, hi + 1), _run(spec, seg)):
-                vals[i] = v
+                if i >= 0:
+                    vals[i] = v
         else:
-            vals = _run(spec, cands)
+            vals = _kept_values(spec, ticker, res, eth, cands) if (group is None and own is None) else win(_run(spec, history()[0]))   # from the series' first candle: its value the whole history's - a security's kept
         if fan:
             for k in fan:
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]

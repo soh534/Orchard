@@ -12,7 +12,7 @@ fills it: at the next open, or at the close (decided a minute before it, on the 
   same moment.
 
   target(v, side)                                          the position a value asks for
-  Hold(name, spec, col, side, execution, res, since)       the strategy; run_hold(...) one run
+  Hold(name, spec, col, side, execution, res)              the strategy; run_hold(...) one run
 
 Run: python signal_strategy.py"""
 import copy as _copy
@@ -63,13 +63,13 @@ class Hold(CS.CandleStrategy):
     """The Signal test over one name (see the module head). `col` is the served column the test reads: the spec itself, or the spec
     and the chip's column after a colon."""
 
-    def __init__(self, name, spec, col, side, execution, res="1D", since=None):
+    def __init__(self, name, spec, col, side, execution, res="1D"):
         if execution is None:
             raise ValueError("a signal states its execution (execution.Execution)")
         if side not in SIDES:
             raise ValueError("a signal's side is one of %s: %r" % (", ".join(SIDES), side))
         ex = execution.check(trail=False, rest_entry=False, rest_exit=False)
-        CS.CandleStrategy.__init__(self, name, res, since, ex)
+        CS.CandleStrategy.__init__(self, name, res, ex)
         self.base, self.nd = _machine_spec(spec, res)
         tail = (col or spec)[len(spec):] if (col or spec).startswith(spec) else None
         if tail is None or (tail and not tail.startswith(":")):
@@ -113,10 +113,10 @@ class Hold(CS.CandleStrategy):
         return S.Decision(place=tuple(place), cancel=True, state=state)
 
 
-def run_hold(name, spec, col, side, source, cal=None, execution=None, res="1D", start=None, end=None, mode="auto", since=None):
+def run_hold(name, spec, col, side, source, cal=None, execution=None, res="1D", end=None, mode="auto"):
     """The Signal test over one name: a simulate.Result."""
-    stg = Hold(name, spec, col, side, execution, res, since)
-    return S.run(stg, name, source, cal, start=start, end=end, mode=mode, unclear=stg.ex.matcher_unclear)
+    stg = Hold(name, spec, col, side, execution, res)
+    return S.run(stg, name, source, cal, end=end, mode=mode, unclear=stg.ex.matcher_unclear)
 
 
 def _selftest():

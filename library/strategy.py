@@ -338,11 +338,10 @@ def _signal_runs(cfg, src, cal, end):
     if cfg.get("own"):
         raise ValueError("the engine trades a security's own prices - a signal read through an own-moves lens is not written for it yet")
     res = cfg["res"]                                                    # the chart's candle size
-    since = cfg.get("since")                                            # where the chart's series starts, when the page names it (None: the series' first candle)
     if spec.startswith("rule:"):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
-        runs = RS.run_rule(tk, rule, src, cal, execution=ex, res=res, start=since, end=end, since=since)
+        runs = RS.run_rule(tk, rule, src, cal, execution=ex, res=res, end=end)
     elif _engine_strategy(spec):
         import swing_strategy as SS
         base, _costs = I.split_costs(I.split_deriv(spec)[0])
@@ -350,11 +349,11 @@ def _signal_runs(cfg, src, cal, end):
         if ex is None:
             raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
         name, ps = I.parse_spec(base)
-        runs = SS.run_swing(tk, name, ps, src, cal, execution=ex, res=res, start=since, end=end, since=since)
+        runs = SS.run_swing(tk, name, ps, src, cal, execution=ex, res=res, end=end)
     else:
         import execution as E
         kind = "at_close" if cfg.get("signalExec") == "close" else "next_open"
-        r = SI.run_hold(tk, spec, col, cfg.get("side") or "long", src, cal, execution=E.Execution(kind, kind), res=res, start=since, end=end, since=since)
+        r = SI.run_hold(tk, spec, col, cfg.get("side") or "long", src, cal, execution=E.Execution(kind, kind), res=res, end=end)
         return [(tk, r.fills)], r.halted
     halted = next((r["result"].halted for r in runs if r["result"].halted), None)
     return [(tk, r["result"].fills) for r in runs], halted
@@ -425,7 +424,7 @@ def _engine_run(cfg, dates):
     closes, so the run through the data's end holds, up to any window end, exactly the fills of the run cut there."""
     import exchange_time as XT
     import timeline as TL
-    key = (dq._load()["mtime"],) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "res", "since", "own"))
+    key = (dq._load()["mtime"],) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "res", "own"))
     with _RUNS_LOCK:
         hit = _RUNS.get(key)
         if hit is not None:
