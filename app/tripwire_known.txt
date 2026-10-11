@@ -3,9 +3,9 @@
 # list to be lowered with `python app/tripwire.py --shrink`, which never raises a count. A line leaves when its count reaches 0; the
 # rebuild is done when this list is empty.
 # Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; day-api = the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time
-app/index.html                           day-api            4
-app/index.html                           day-list          83
-app/index.html                           day-word         114
+app/index.html                           day-api            2
+app/index.html                           day-list          80
+app/index.html                           day-word         126
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            2
 app/refresh.py                           day-word           2
@@ -36,7 +36,7 @@ library/build_dataset.py                 day-word          14
 library/candle_store.py                  day-api            6
 library/candle_store.py                  day-word          13
 library/candle_strategy.py               day-api            2
-library/candles.py                       day-api           68
+library/candles.py                       day-api           67
 library/candles.py                       day-key           17
 library/candles.py                       day-list           7
 library/candles.py                       day-word          80

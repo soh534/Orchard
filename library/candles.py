@@ -595,6 +595,27 @@ def under(sid, size, t0=None, t1=None, parts=SESSION, progress=None):
     return _take(got, keep & (got["end"] > lo) & (got["start"] < hi) & ~np.isnan(got["c"]))
 
 
+def empty_before(first_ms, size, t0, eth="0"):
+    """THE TIME BEFORE A SERIES' FIRST CANDLE, LAID OUT AS ITS CANDLES ARE (2026-10-12, after a drag measured empty time in a
+    guessed candle length and stretched the window): the one cut's stretches of `size` from the moment t0 (ns) to the first candle's start
+    (epoch ms), over the parts of the day the chart shows, pooled as the candles are - the chart's empty slots. [(start ms, end ms)], in
+    order; none when t0 is open or not before the first candle."""
+    if t0 is None or first_ms is None:
+        return []
+    first = int(first_ms) * 1_000_000
+    if int(t0) >= first:
+        return []
+    cal = _cal()
+    parts, pool = parts_of_eth(eth)
+    sp = XT.spans(cal, int(t0), first, size, parts)
+    if not sp:
+        return []
+    st = np.array([a for a, _b in sp], dtype=np.int64)
+    en = np.array([b for _a, b in sp], dtype=np.int64)
+    s, e, keep = _keys(cal, st, en, size, parts, pool)
+    return sorted({(int(a) // 1_000_000, int(b) // 1_000_000) for a, b, k in zip(s.tolist(), e.tolist(), keep.tolist()) if k and b <= first})
+
+
 def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=None, own=None, forming=True):
     """A SECURITY'S CANDLES OF ANY SIZE for the chart, the indicators, the engine (2026-10-11: one path for every size): the one
     accessor's candles over the moments [t0, t1) (nanoseconds; None = open) as dicts, the same at every size - t, tEnd (start and end,
@@ -660,17 +681,13 @@ def _day_index(dates=None):
 def dicts(cols, cal=None, flow=False, dates=None):
     """THE ONE CANDLE AS A DICT, at every size (the chart's, the indicators', a line's): t, tEnd (its start and end, epoch-ms - the
     browser's clock), key (its start), date / dateStart (the trading days it ends / starts in), di / diStart (their index in the dataset's
-    calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label (a candle of whole
-    trading days: its last day's date; one inside a trading day: the moment it starts, month-day hour:minute), forming (a candle holding
-    the feed's candles); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). A value the candle does not
+    calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label (the moment it
+    starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (a candle holding the feed's candles); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). A value the candle does not
     have is None - a line of closes alone has no open, high, low, volume or VWAP."""
     cal = cal or _cal()
     di = _day_index(dates)
-    ks_ = XT.days_of(cal, cols["start"])
-    ke_ = XT.days_of(cal, cols["end"] - 1)
-    pre, _op, _cl, post = XT.day_parts(cal)
-    whole = ((cols["start"] == pre[ks_]) & (cols["end"] == post[ke_])).tolist()
-    ks, ke = ks_.tolist(), ke_.tolist()
+    ks = XT.days_of(cal, cols["start"]).tolist()
+    ke = XT.days_of(cal, cols["end"] - 1).tolist()
     st_ns, t_, te_ = cols["start"].tolist(), (cols["start"] // 1_000_000).tolist(), (cols["end"] // 1_000_000).tolist()
     o_, h_, l_, c_, vw_ = (cols[k].tolist() for k in ("o", "h", "l", "c", "vw"))
     v_, n_, fed = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist(), cols["fed"].tolist()
@@ -683,7 +700,7 @@ def dicts(cols, cal=None, flow=False, dates=None):
         d0, d1 = dates[ks[j]], dates[ke[j]]
         c = {"t": t_[j], "tEnd": te_[j], "key": t_[j], "date": d1, "dateStart": d0, "di": di.get(d1), "diStart": di.get(d0),
              "o": nn(o_[j]), "h": nn(h_[j]), "l": nn(l_[j]), "c": nn(c_[j]), "v": nn(v_[j]), "vw": nn(vw_[j]), "n": n_[j],
-             "label": d1 if whole[j] else XT.wall(st_ns[j])[5:16]}
+             "label": XT.wall(st_ns[j])}
         if fed[j]:
             c["forming"] = True
         if flow:
