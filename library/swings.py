@@ -51,29 +51,11 @@ def wiggle_pct(highs, los, closes, min_n=WIG_MIN, window=None):
     once `min_n` bars are in. The first reading measured the smallest turn-to-turn leg instead - about two days of range on every
     name - so k on the wiggle chip meant twice what it means on the ATR chip; retired the same day.
     WINDOWED: `window` = N - the median over the last N candles of the size in use (63 on 15-minute candles =
-    the last 63 fifteen-minute candles), none until N candles are in: before them there is no wiggle, so no swing and no result."""
-    import bisect
-    from collections import deque
-    N = len(closes); out = [None] * N; trs = []; prev = None; last = deque()
-    for i in range(N):
-        h = highs[i] if highs is not None and highs[i] is not None else closes[i]
-        l = los[i] if los is not None and los[i] is not None else closes[i]
-        c = closes[i]
-        if c is None or h is None or l is None or c <= 0:
-            out[i] = out[i - 1] if i else None                 # a missing bar carries the unit forward
-            continue
-        tr = (max(h, prev) - min(l, prev)) if prev is not None else h - l
-        prev = c
-        x = tr / c
-        bisect.insort(trs, x)
-        if window:
-            last.append(x)
-            if len(last) > window:
-                del trs[bisect.bisect_left(trs, last.popleft())]
-        if (len(trs) >= window) if window else (len(trs) >= min_n):
-            m = len(trs) // 2
-            out[i] = trs[m] if len(trs) % 2 else (trs[m - 1] + trs[m]) / 2
-    return out
+    the last 63 fifteen-minute candles), none until N candles are in: before them there is no wiggle, so no swing and no result.
+    ONE MACHINE (2026-10-11): the candle-at-a-time WiggleUnit over the whole series (a missing bar carries the unit forward)."""
+    import stepwise
+    w = stepwise.WiggleUnit(min_n, window)
+    return [w.update(highs[i] if highs is not None else None, los[i] if los is not None else None, closes[i]) for i in range(len(closes))]
 
 
 def tick(i, n):
