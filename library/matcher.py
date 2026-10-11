@@ -35,6 +35,7 @@ Run: python matcher.py"""
 import bisect
 import copy as _copy
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -122,26 +123,80 @@ def _line_moves(side, pct, floor, p1, h, l):
     return bot < line(side, pct, floor, p1) and h >= bot
 
 
+class Fills(Sequence):
+    """A book's fills: its history, which only grows (2026-10-11 - a run of 160,000 fills copied its whole list at every candle the
+    matcher opened and every time its strategy was shown its book: the cost grew with the square of the history). A copy shares the
+    history up to its own length and keeps what it takes after in a tail of its own - a copy costs nothing, a fill costs nothing. The
+    book the matcher returns folds its tail into the shared history (fold), which only ever appends past every copy's length, so no
+    copy ever sees a fill taken after it was made."""
+    __slots__ = ("_base", "_n", "_tail")
+
+    def __init__(self, items=None):
+        self._base = list(items or ())
+        self._n = len(self._base)
+        self._tail = []
+
+    def __len__(self):
+        return self._n + len(self._tail)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[j] for j in range(len(self))[i]]
+        j = range(len(self))[i]
+        return self._base[j] if j < self._n else self._tail[j - self._n]
+
+    def __iter__(self):
+        for j in range(self._n):
+            yield self._base[j]
+        yield from self._tail
+
+    def __repr__(self):
+        return "Fills(%r)" % (list(self),)
+
+    def __getstate__(self):
+        return list(self)
+
+    def __setstate__(self, items):
+        self._base, self._n, self._tail = list(items), len(items), []
+
+    def copy(self):
+        c = Fills.__new__(Fills)
+        c._base, c._n, c._tail = self._base, self._n, list(self._tail)
+        return c
+
+    def append(self, f):
+        self._tail.append(f)
+
+    def fold(self):
+        """The tail joins the shared history: appended in place when nothing was appended past this book's length, else a history of
+        its own (a copy carried on by the matcher alone - a result's `until` - folded first)."""
+        if not self._tail:
+            return
+        if len(self._base) == self._n:
+            self._base.extend(self._tail)
+        else:
+            self._base = self._base[:self._n] + self._tail
+        self._n, self._tail = len(self._base), []
+
+
 @dataclass
 class Book:
     """One world's account for one name: the position, its average price, the live orders in placement order, the fills."""
     pos: float = 0.0
     avg: float = None
     orders: list = field(default_factory=list)
-    fills: list = field(default_factory=list)
+    fills: Fills = field(default_factory=Fills)
     seq: int = 0
-    shared: bool = False            # its fills list is shared with a copy: the first of them to take a fill takes a list of its own
+
+    def __post_init__(self):
+        if not isinstance(self.fills, Fills):
+            self.fills = Fills(self.fills)
 
     def clone(self):
-        """A copy whose orders are its own and whose fills are shared until either takes one (the history only grows: a run of
-        10,000 fills copied the whole list at each of its 100,000 copies)."""
-        self.shared = True
-        return Book(self.pos, self.avg, [_copy.copy(o) for o in self.orders], self.fills, self.seq, True)
+        """A copy whose orders are its own and whose fills share the history up to now (Fills)."""
+        return Book(self.pos, self.avg, [_copy.copy(o) for o in self.orders], self.fills.copy(), self.seq)
 
     def add_fill(self, f):
-        if self.shared:
-            self.fills = list(self.fills)
-            self.shared = False
         self.fills.append(f)
 
     def key(self):
@@ -244,7 +299,6 @@ def _walk(book, pts, ctx):
     """The candle along one price path (its turning prices): the fills in order, the book after, how many fills came at the opening
     print, and every trailing stop's peak right after that print."""
     b = book.clone()
-    b.fills = list(b.fills)
     ev = []
     fresh = set()
     cur = pts[0]
@@ -499,6 +553,7 @@ def advance(book, name, t0, t1, src, cal, mode="auto", unclear="stopped", stats=
             recs, finest = src.records(name), src.finest(name)
         b, a = _session(b, name, k, t0, t1, recs, finest, cal, mode, unclear, stats)
         assumed += a
+    b.fills.fold()
     return b, assumed
 
 

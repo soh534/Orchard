@@ -12,9 +12,66 @@ not closed.
 Each is proven equal to the whole-series version it replaces at every bar of the rigs' tapes and of real names.
 
 Run: python stepwise.py"""
-import bisect
+import heapq
 import sys
 from collections import deque
+
+
+class Median:
+    """The median of the values held, each value leaving once `window` newer ones have come in (None: none leave) - two heaps, the
+    lower half's largest on top of one and the upper half's smallest on top of the other, a leaving value removed when it reaches a top
+    (2026-10-11: the sorted list it replaces moved half its length at every value - a whole history of 1-minute candles spent minutes
+    there). Exactly the sorted list's median: the middle value, or the mean of the two middle ones."""
+
+    def __init__(self, window=None):
+        self.window, self.lo, self.hi, self.nlo, self.nhi, self.gone, self.held = window, [], [], 0, 0, {}, deque()
+
+    def __len__(self):
+        return self.nlo + self.nhi
+
+    def _prune(self, heap, sign):
+        while heap and self.gone.get(sign * heap[0], 0):
+            v = sign * heapq.heappop(heap)
+            self.gone[v] -= 1
+
+    def _balance(self):
+        if self.nlo > self.nhi + 1:
+            heapq.heappush(self.hi, -heapq.heappop(self.lo))
+            self.nlo, self.nhi = self.nlo - 1, self.nhi + 1
+            self._prune(self.lo, -1)
+        elif self.nlo < self.nhi:
+            heapq.heappush(self.lo, -heapq.heappop(self.hi))
+            self.nlo, self.nhi = self.nlo + 1, self.nhi - 1
+            self._prune(self.hi, 1)
+
+    def add(self, x):
+        if not self.lo or x <= -self.lo[0]:
+            heapq.heappush(self.lo, -x)
+            self.nlo += 1
+        else:
+            heapq.heappush(self.hi, x)
+            self.nhi += 1
+        self._balance()
+        self.held.append(x)
+        if self.window is not None and len(self.held) > self.window:
+            self._remove(self.held.popleft())
+
+    def _remove(self, x):
+        self.gone[x] = self.gone.get(x, 0) + 1
+        if x <= -self.lo[0]:
+            self.nlo -= 1
+            if x == -self.lo[0]:
+                self._prune(self.lo, -1)
+        else:
+            self.nhi -= 1
+            if x == self.hi[0]:
+                self._prune(self.hi, 1)
+        self._balance()
+
+    def value(self):
+        if not len(self):
+            return None
+        return -self.lo[0] if len(self) % 2 else (-self.lo[0] + self.hi[0]) / 2
 
 
 def _hlc(c):
@@ -51,8 +108,7 @@ class WiggleUnit:
     candles, none until N are in; a missing bar carries the unit. swings.wiggle_pct, one candle at a time."""
 
     def __init__(self, min_n=20, window=None):
-        from collections import deque
-        self.min_n, self.window, self.trs, self.last, self.prev, self.value = min_n, window, [], deque(), None, None
+        self.min_n, self.window, self.trs, self.prev, self.value = min_n, window, Median(window or None), None, None
 
     def update(self, h, l, c):
         h = c if h is None else h
@@ -61,15 +117,9 @@ class WiggleUnit:
             return self.value
         tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
         self.prev = c
-        x = tr / c
-        bisect.insort(self.trs, x)
-        if self.window:
-            self.last.append(x)
-            if len(self.last) > self.window:
-                del self.trs[bisect.bisect_left(self.trs, self.last.popleft())]
+        self.trs.add(tr / c)
         if (len(self.trs) >= self.window) if self.window else (len(self.trs) >= self.min_n):
-            m = len(self.trs) // 2
-            self.value = self.trs[m] if len(self.trs) % 2 else (self.trs[m - 1] + self.trs[m]) / 2
+            self.value = self.trs.value()
         return self.value
 
 
@@ -166,6 +216,24 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
 
     same = lambda a, b: (a is None and b is None) or (a is not None and b is not None and abs(a - b) <= 1e-12 * max(1.0, abs(a)))
+    import bisect
+    ok_med, n_med = True, 0
+    for seed in range(8):
+        r = random.Random(100 + seed)
+        xs = [r.choice([0.01, 0.02, 0.02, 0.03]) if seed % 2 else r.random() for _ in range(3000)]   # half the tapes full of equal values
+        for win in (None, 1, 2, 5, 63):
+            md, ref, held = Median(win), [], deque()
+            for x in xs:
+                md.add(x)
+                bisect.insort(ref, x)                          # the sorted list it replaces, the answer by construction
+                held.append(x)
+                if win is not None and len(held) > win:
+                    del ref[bisect.bisect_left(ref, held.popleft())]
+                m = len(ref) // 2
+                want = ref[m] if len(ref) % 2 else (ref[m - 1] + ref[m]) / 2
+                ok_med = ok_med and md.value() == want and len(md) == len(ref)
+                n_med += 1
+    chk("THE MEDIAN OF TWO HEAPS is the sorted list's median exactly at every value (%d values: 8 tapes, half of them full of equal values, the whole history and windows of 1, 2, 5, 63)" % n_med, ok_med)
     rng = random.Random(4)
     tapes = []
     for seed in range(6):
