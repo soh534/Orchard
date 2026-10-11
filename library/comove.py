@@ -571,7 +571,7 @@ def lens_universe():
     return E.universe()
 
 
-def own_candles(tk, kind, res, start=None, end=None, progress=None, U=None):
+def own_candles(tk, kind, res, t0=None, t1=None, progress=None, U=None):
     """candles.candles(tk, res, own=kind): the own path as CLOSES-ONLY candles through candles.closes_candles - its value each trading day
     built at any size by the one reducer, carrying the stock's RAW session volume (a fact of the sessions the path rides on; o/h/l/vw
     stay null: a residual has no truth inside a day - a record of one value a trading day builds no candle inside a day, so none comes
@@ -583,7 +583,7 @@ def own_candles(tk, kind, res, start=None, end=None, progress=None, U=None):
     if px is None:
         return []
     base = base_record(r["t"])
-    return _c.closes_candles(U["dates"], [(i, v) for i, v in enumerate(px) if v is not None], res, start, end, vols=base.get("vol"))
+    return _c.closes_candles(U["dates"], [(i, v) for i, v in enumerate(px) if v is not None], res, t0, t1, vols=base.get("vol"))
 
 
 def own_meta(tk, kind, U=None):

@@ -669,7 +669,14 @@ def _group_of(q):
     import dataset_query
     r = _sel.decode((q.get("recipe") or [""])[0])
     return {"recipe": r, "tickers": _sel.members(r), "set": "full", "floor": dataset_query.FLOOR, "hold": _group_hold(q),
-            "born": _sel.born(r), "from": _sel.first_day(r)}
+            "born": _sel.born(r), "from": _sel.first_day(r), "chosen": _sel.chosen_on(r)}   # born: the moment it exists (ns); from: the session it is bought at the open of; chosen: the day its data ends with
+
+
+def _window(q):
+    """A SERIES' WINDOW IS A STRETCH OF MOMENTS (2026-10-11, step 7): t0= / t1= in epoch milliseconds - the browser's clock - as moments
+    in nanoseconds (absent: open). The page asks in moments; no date names a window."""
+    g = lambda k: (q.get(k) or [""])[0]
+    return tuple(int(g(k)) * 1_000_000 if g(k) not in ("", "null") else None for k in ("t0", "t1"))
 
 
 def _group_hold(q):
@@ -921,14 +928,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
-        if self.path.startswith("/calendar"):               # THE EXCHANGE'S SESSIONS FOR THE CHART'S TIME (2026-10-09): each session's regular open and close (ms) from `from` through today - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
+        if self.path.startswith("/calendar"):               # THE EXCHANGE'S SESSIONS FOR THE CHART'S TIME (2026-10-09): each session's regular open and close and its trading day's start and end (ms) from `from` through today, and how many candles of each size in `sizes` a session holds - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
             q = parse_qs(urlparse(self.path).query)
             cal = _XT.Calendar.xnys()
             frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.today()
-            ds = [d for d in cal.dates if frm <= d <= today]
-            self._reply(json.dumps({"dates": ds, "open": [cal.open(d) // 1_000_000 for d in ds], "close": [cal.close(d) // 1_000_000 for d in ds]}).encode(), code=200)
+            ks = [k for k, d in enumerate(cal.dates) if frm <= d <= today]
+            pre, op, cl, post = (a // 1_000_000 for a in _XT.day_parts(cal))
+            per = {sz: _XT.per_session(cal, sz) for sz in (q.get("sizes") or [""])[0].split(",") if sz}   # the chart's sizes: how many candles of each a session holds (its automatic size)
+            self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "open": [int(op[k]) for k in ks], "close": [int(cl[k]) for k in ks],
+                                    "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks], "per": per}).encode(), code=200)
             return
         if self.path.startswith("/datastatus"):
             try:
@@ -1027,7 +1037,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # THE candle service: OHLCV+vw at ANY resolution, from the ONE binary source (dataset.bin daily,
         # unmasked full history; the minute store intraday) via one bucketer. The browser asks for a res and
         # renders what it gets, aggregating nothing — this collapses the four client render forks.
-        # /candles?ticker=AAPL&res=1D|1W|1M|1m|5m|15m|1h|2h|4h&start=YYYY-MM-DD&end=YYYY-MM-DD&eth=0|1|collapse
+        # /candles?ticker=<id>&res=<size>&t0=<epoch ms>&t1=<epoch ms>&eth=0|1|collapse
         # (the per-candle off-exchange split is an INDICATOR now — /indicators&ind=offex:20b — not a candle flag)
         if self.path.startswith("/candles"):
             from urllib.parse import urlparse, parse_qs
@@ -1035,9 +1045,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
-            a = (q.get("start") or [None])[0]
-            b = (q.get("end") or [None])[0]
-            t0, t1 = XT.stretch(_candles._cal(), a, b)     # the page's dates become moments here, at the edge (the page asks in moments at step 7)
+            t0, t1 = _window(q)
             eth = (q.get("eth") or ["0"])[0]
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
@@ -1054,8 +1062,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if group is not None:
                     import dataset_query
                     g = _group_of(q)
-                    rows = _candles.group_candles(dataset_query._load(), g["tickers"], g["set"], g["floor"], res, a, b, hold=g["hold"], base=g["from"])   # its past, 100 on its first day's close (bought there when held)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "members": g["tickers"], "born": g["born"], "from": g["from"], "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
+                    rows = _candles.group_candles(dataset_query._load(), g["tickers"], g["set"], g["floor"], res, t0, t1, hold=g["hold"], base=g["from"])   # its past, 100 on its first day's close (bought there when held)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "members": g["tickers"], "born": g["born"] // 1_000_000, "from": g["from"], "chosen": g["chosen"], "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
@@ -1103,8 +1111,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             specs = [s for s in _re.split(r",(?=[a-z])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
-            a = (q.get("start") or [None])[0]
-            b = (q.get("end") or [None])[0]
+            t0, t1 = _window(q)
             eth = (q.get("eth") or ["0"])[0]
             group = (q.get("group") or [None])[0]
             i0 = (q.get("i0") or [None])[0]               # the client's VISIBLE bar range, for window-relative specs (range VWAP): the server computes over exactly those bars
@@ -1116,12 +1123,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not specs:
                     raise RuntimeError("no indicator specs (ind=)")
                 if group is not None:
-                    out = _ind.indicators(specs, group=_group_of(q), res=res, start=a, end=b, i0=i0, i1=i1, progress=prog)
+                    out = _ind.indicators(specs, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, progress=prog)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
+                out = _ind.indicators(specs, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1143,7 +1150,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             tk = g1("ticker", "")
-            res, a, b, eth, group = g1("res", "1D"), g1("start"), g1("end"), g1("eth", "0"), g1("group")
+            res, eth, group = g1("res", "1D"), g1("eth", "0"), g1("group")
+            t0, t1 = _window(q)
             src, gran = g1("src", "vol"), g1("gran", "session")
             i0, i1 = g1("i0"), g1("i1")
             nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"; daily2 = g1("daily2", "0") == "1"
@@ -1153,12 +1161,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if group is not None:
-                    out = _prof.profile(src, gran, group=_group_of(q), res=res, start=a, end=b, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
+                    out = _prof.profile(src, gran, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                out = _prof.profile(src, gran, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog, own=own)
+                out = _prof.profile(src, gran, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1403,7 +1411,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 cw = g("cw")
-                rk = _sel.ranking(g("set", "sp500"), g("as_of"), g("measure"), int(g("window", "0")), int(cw) if cw else None)
+                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), int(g("window", "0")), int(cw) if cw else None)   # as_of: a moment, epoch ms
                 self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)

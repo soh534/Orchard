@@ -3,20 +3,17 @@
 # list to be lowered with `python app/tripwire.py --shrink`, which never raises a count. A line leaves when its count reaches 0; the
 # rebuild is done when this list is empty.
 # Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; day-api = the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time
-app/index.html                           built-in-unit      9
-app/index.html                           day-api            6
-app/index.html                           day-list         106
-app/index.html                           day-word         139
-app/index.html                           size-compare      58
-app/index.html                           size-helper      107
-app/index.html                           size-list         20
-app/index.html                           size-word         27
+app/index.html                           built-in-unit      6
+app/index.html                           day-api            4
+app/index.html                           day-list          85
+app/index.html                           day-word         114
+app/index.html                           size-compare      11
+app/index.html                           size-word         11
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            2
 app/refresh.py                           day-word           2
-app/selftest.js                          size-compare      23
-app/selftest.js                          size-helper        7
-app/serve.py                             day-api           11
+app/selftest.js                          size-compare      19
+app/serve.py                             day-api           10
 app/serve.py                             day-key            6
 app/serve.py                             day-list           5
 app/serve.py                             day-word          17
@@ -49,8 +46,8 @@ library/build_dataset.py                 day-word          14
 library/candle_store.py                  day-api            6
 library/candle_store.py                  day-word          13
 library/candle_strategy.py               day-api            2
-library/candles.py                       day-api           97
-library/candles.py                       day-key           23
+library/candles.py                       day-api           93
+library/candles.py                       day-key           21
 library/candles.py                       day-list           7
 library/candles.py                       day-word          85
 library/candles.py                       size-word          3
@@ -91,7 +88,7 @@ library/film.py                          day-word          26
 library/identity.py                      day-key            1
 library/identity.py                      day-list           3
 library/identity.py                      day-word          55
-library/indicators.py                    day-api            4
+library/indicators.py                    day-api            1
 library/indicators.py                    day-key            3
 library/indicators.py                    day-word           2
 library/ingest.py                        day-api           13
@@ -106,7 +103,6 @@ library/netflow_strategy.py              day-key            3
 library/netflow_strategy.py              day-word           9
 library/picks.py                         day-api            2
 library/picks.py                         day-key            3
-library/profiles.py                      day-api            1
 library/profiles.py                      day-word           4
 library/profiles.py                      size-word          2
 library/rule_strategy.py                 day-api            3
@@ -114,8 +110,8 @@ library/rule_strategy.py                 day-key            4
 library/rule_strategy.py                 size-compare       4
 library/rule_strategy.py                 size-word          3
 library/selection.py                     day-key            5
-library/selection.py                     day-list           4
-library/selection.py                     day-word           4
+library/selection.py                     day-list           2
+library/selection.py                     day-word           1
 library/signal_strategy.py               day-api            2
 library/signal_strategy.py               day-key            2
 library/simulate.py                      day-api            4

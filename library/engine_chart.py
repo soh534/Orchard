@@ -295,7 +295,7 @@ def _line_source(group, source):
     ls = _LINES.get(key)
     if ls is None:
         ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, _c.group_records(ds, group["tickers"], group["set"], group["floor"], group["hold"], start),
-                           born=XT.Calendar.xnys().close(group["born"]) if group.get("born") else None)   # the line exists from the close its members were chosen at (selection.born): the engine refuses it before
+                           born=group.get("born"))   # the line exists from the moment its members were chosen (selection.born: the end of the day chosen from): the engine refuses it before
         _LINES[key] = ls
         while len(_LINES) > 8:
             _LINES.popitem(last=False)

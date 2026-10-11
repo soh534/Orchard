@@ -258,6 +258,15 @@ def member_closes(ds, tickers, set_kind, floor):
     """{ticker: the close per calendar day (NaN where unpriced or out of the universe)} for a group's members, in record order -
     the universe mask per day (point in time). THE one member read of every group computation (the group index, the composite
     returns, the basket)."""
+    return _member_prices(ds, tickers, set_kind, floor, "px")
+
+
+def member_opens(ds, tickers, set_kind, floor):
+    """member_closes' opens: the price a basket is bought at (the open of the candle after the last one it was chosen from)."""
+    return _member_prices(ds, tickers, set_kind, floor, "o")
+
+
+def _member_prices(ds, tickers, set_kind, floor, field):
     D = len(ds["dates"])
     want = set(tickers)
     out = {}
@@ -265,7 +274,7 @@ def member_closes(ds, tickers, set_kind, floor):
         if m["t"] not in want:
             continue
         px = np.full(D, np.nan)
-        px[m["first"]:m["last"] + 1] = np.where(umask(ds, m, set_kind, floor), series(ds, m, "px"), np.nan)
+        px[m["first"]:m["last"] + 1] = np.where(umask(ds, m, set_kind, floor), series(ds, m, field), np.nan)
         out[m["t"]] = px
     return out
 

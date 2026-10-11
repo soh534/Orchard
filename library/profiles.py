@@ -326,7 +326,7 @@ def _overlapping(got, t0, t1):
     return [c for c in got if c["tEnd"] > t0 and c["t"] < t1]
 
 
-def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None,
+def profile(src, gran, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i0=None, i1=None,
             nbins=64, dollar=False, inv=False, dstep=None, daily2=False, progress=None, own=None):
     """{profile, profile2} for the chart's visible candles i0..i1 (the same series address as /candles, so the
     bins sit on the bars drawn). A ledger ignores gran/nbins: full daily history through the last visible
@@ -339,9 +339,9 @@ def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, 
     if group is not None:
         import dataset_query as dq
         ds = dq._load()
-        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"], base=group.get("from"))
+        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, t0, t1, hold=group["hold"], base=group.get("from"))
     else:
-        cands = _c.candles(ticker, res, *XT.stretch(_c._cal(), start, end), eth)   # the page's dates become moments here, at the edge
+        cands = _c.candles(ticker, res, t0, t1, eth)
     if not cands:
         return {"profile": None, "profile2": None}
     lo_i = max(0, int(i0)) if i0 is not None else 0

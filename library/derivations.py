@@ -52,7 +52,21 @@ def _prog(job, done, total):
         if job in _CANCELLED:
             _CANCELLED.pop(job, None)              # one-shot: the raise consumes the cancellation
             raise JobCancelled(job)
-        _PROGRESS[job] = (int(done), int(total))
+        _PROGRESS[job] = (int(done), int(total), None)
+
+
+def note(job, done, total, at=None):
+    """Progress that stops nothing (2026-10-11): a computation shared by several jobs - a strategy's run - reports to the job that
+    asked, which may have gone; `at` the moment it has reached (nanoseconds)."""
+    if job:
+        _PROGRESS[job] = (int(done), int(total), at)
+
+
+def current():
+    """The job bound to this thread (bind), or None."""
+    return getattr(_TL, "job", None)
+
+
 def _progdone(job):
     if job:
         _PROGRESS.pop(job, None)
@@ -75,7 +89,7 @@ def tick(done, total):
     _prog(getattr(_TL, "job", None), done, total)
 def get_progress(job):
     p = _PROGRESS.get(job)
-    return {"done": p[0], "total": p[1]} if p else None
+    return {"done": p[0], "total": p[1], "at": None if p[2] is None else p[2] // 1_000_000} if p else None   # at: epoch ms, the browser's clock
 
 
 def _real_full(ds, m, mask, field):

@@ -1,8 +1,10 @@
 """THE SELECTION LAYER (2026-10-08: model the world, then make wrong impossible): a group of names a strategy trades -
-a ranked basket, a co-move cluster, a GICS sector - is a FACT born at a date's close: the top names by a measure, a node of the
-clustering, a sector's members, each of the universe as it stood then. It enters as its RECIPE and is computed here inside
-dataset_query.as_of(its date): nothing after that close can reach it - not checked, impossible. The page names the recipe; it never
-hands over a list of names.
+a ranked basket, a co-move cluster, a GICS sector - is a FACT born at a moment: the top names by a measure, a node of the clustering, a
+sector's members, each of the universe as it stood then. It enters as its RECIPE and is computed here inside dataset_query.as_of(the
+day it is chosen from): nothing after that day can reach it - not checked, impossible. The page names the recipe; it never hands over a
+list of names. EVERYTHING IS A POINT IN TIME (2026-10-11): the recipe names a MOMENT (`as_of`, epoch ms); the group is chosen
+from the trading days that have ENDED by then (a 1-day candle is known once its day has ended - chosen_on), it exists from that moment
+(born - never stamped at a close), and it is bought at the open of the candle after the last one it was chosen from (first_day).
 
   rank     {"kind": "rank", "set", "as_of", "measure", "window", "lo", "hi"[, "cw"]}  - the names in the universe ON the
            close that have the measure there, highest first (ties in the dataset's record order), ranks lo..hi (1-based, inclusive); "cw" = the
@@ -12,12 +14,14 @@ hands over a list of names.
   sector   {"kind": "sector", "set", "as_of", "name"}  - the universe's members on the close whose sector is `name`
   The universe is `set` with the dataset's one dollar-volume floor (dataset_query.FLOOR) - nobody chooses it, so no recipe names it.
 
-  members(recipe) -> [tickers]      born(recipe) -> the session whose close gives the group its existence
-  ranking(set, as_of, measure, window, cw) -> [(name, value)] for every name with the measure on the close, highest first (the
+  members(recipe) -> [tickers]      chosen_on(recipe) -> the trading day its data ends with
+  born(recipe) -> the moment it exists (nanoseconds: its recipe's)      first_day(recipe) -> the session it is bought at the open of
+  ranking(set, as_of, measure, window, cw) -> [(name, value)] for every name with the measure on the day chosen from, highest first (the
   treemap's ranked baskets are cut from this one list, its tiles sized by these values)
 
 Run: python selection.py (rigs on a constructed dataset; --real checks against the treemap's own derivations)."""
 import base64
+import bisect
 import json
 import math
 import sys
@@ -49,7 +53,27 @@ def check(r):
         raise ValueError("a %s recipe names %s: %r" % (r["kind"], ", ".join(missing), r))
     if r["kind"] == "rank" and not (1 <= int(r["lo"]) <= int(r["hi"])):
         raise ValueError("ranks run 1 ..: %r" % r)
+    if isinstance(r["as_of"], bool) or not isinstance(r["as_of"], int):
+        raise ValueError("a recipe's as_of is a moment (epoch milliseconds): %r" % (r["as_of"],))
     return r
+
+
+def _ended_by(at):
+    """The last trading day the dataset holds that has ENDED by the moment `at` (epoch ms): a trading day is its whole date in New York
+    time, so the day the moment lies in has not."""
+    import exchange_time as XT
+    t = int(at) * 1_000_000
+    on = XT.wall(t)[:10]
+    held = dq._load_full()["dates"]
+    k = bisect.bisect_left(held, on) - 1
+    if k < 0:
+        raise ValueError("no trading day had ended by %s" % XT.wall(t))
+    return held[k]
+
+
+def chosen_on(recipe):
+    """The trading day a group's data ends with: the last one ended by its recipe's moment."""
+    return _ended_by(check(recipe)["as_of"])
 
 
 def _num(v):
@@ -57,14 +81,14 @@ def _num(v):
 
 
 def ranking(set_kind, as_of, measure, window, cw=None):
-    """[(name, value)] for every name in the universe ON `as_of`'s close with `measure` there, highest first - computed in the world as
-    of that close. In
+    """[(name, value)] for every name in the universe on the last trading day ended by the moment `as_of` (epoch ms) with `measure` there,
+    highest first - computed in the world as of that day. In
     the universe on the day, not merely once in the window (2026-10-08: a name delisted two months before - Genesis Healthcare, last traded
     2021-03-25 - still had a beta over the part of the window it traded, and ranked #3 on 2021-05-26)."""
     import derivations as dv
     if measure == "cmw":
         raise ValueError("co-move weight is the ego frame's share, not a measure of the universe: nothing to rank by")
-    with dq.as_of(as_of) as ds:
+    with dq.as_of(_ended_by(as_of)) as ds:
         H = len(ds["dates"]) - 1
         vals = dv.compute(measure, set_kind, dq.FLOOR, H, int(window), cw=cw)
         vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
@@ -88,7 +112,7 @@ _KEPT_LOCK = threading.Lock()
 
 
 def members(recipe):
-    """The group's names, computed from its recipe in the world as of its date's close (kept per recipe and dataset)."""
+    """The group's names, computed from its recipe in the world as of the day it is chosen from (kept per recipe and dataset)."""
     key = (encode(recipe), dq._load_full()["mtime"])
     with _KEPT_LOCK:
         if key in _KEPT:
@@ -103,20 +127,19 @@ def members(recipe):
 
 
 def first_day(recipe):
-    """The first session after the group's birth - its line is 100 at that close, where the bought-and-held basket is bought; None while
-    no session has followed it."""
-    b = born(recipe)
-    dates = dq._load_full()["dates"]
-    import bisect
-    k = bisect.bisect_right(dates, b)
-    return dates[k] if k < len(dates) else None
+    """The session of the candle after the last one the group was chosen from - its line is 100 at that candle's OPEN, where the
+    bought-and-held basket is bought;
+    None while no session has followed it."""
+    held = dq._load_full()["dates"]
+    k = bisect.bisect_right(held, chosen_on(recipe))
+    return held[k] if k < len(held) else None
 
 
 def _members(recipe):
     r = check(recipe)
     if r["kind"] == "rank":
         return [t for t, _v in ranking(r["set"], r["as_of"], r["measure"], r["window"], r.get("cw"))[int(r["lo"]) - 1:int(r["hi"])]]
-    with dq.as_of(r["as_of"]) as ds:
+    with dq.as_of(chosen_on(r)) as ds:
         H = len(ds["dates"]) - 1
         if r["kind"] == "cluster":
             import comove as cm
@@ -134,9 +157,9 @@ def _members(recipe):
 
 
 def born(recipe):
-    """The session whose close gives the group its existence: the last session on or before its date."""
-    with dq.as_of(check(recipe)["as_of"]) as ds:
-        return ds["dates"][-1]
+    """THE MOMENT THE GROUP EXISTS (nanoseconds): the moment it is chosen - its recipe's own (the page names the end of the trading day
+    it shows: when that day's 1-day candle is known) - its members from what had ended by then (chosen_on). Never a date's close."""
+    return check(recipe)["as_of"] * 1_000_000
 
 
 def _selftest():
@@ -181,16 +204,31 @@ def _selftest():
                 out[m["t"]] = float(a[j] / a[j - 3] - 1) if 3 <= j < len(a) else None
             return out
         dv.compute = fake_compute
-        R = {"kind": "rank", "set": "sp500", "as_of": "2025-01-06", "measure": "return", "window": 3, "lo": 1, "hi": 2}
+        import exchange_time as XT
+        cal_ = XT.Calendar.xnys()
+        E = lambda d: XT.stretch(cal_, d, d)[1] // 1_000_000                 # the end of a trading day, epoch ms: the moment its 1-day candle is known
+        R = {"kind": "rank", "set": "sp500", "as_of": E("2025-01-06"), "measure": "return", "window": 3, "lo": 1, "hi": 2}
         names = lambda *a: [t for t, _v in ranking(*a)]
         chk("a ranked basket as of a close: D (12 -> 18, +50%) then A (11 -> 14, +27%) - the next session's prices (A to 99, D to 1) and E's later listing never reach it",
-            members(R) == ["D", "A"] and names("sp500", "2025-01-06", "return", 3) == ["D", "A", "B", "C"]
-            and abs(ranking("sp500", "2025-01-06", "return", 3)[0][1] - 0.5) < 1e-9, ranking("sp500", "2025-01-06", "return", 3))
-        chk("...the same recipe a session later sees that session: C (8 -> 99) and A (12 -> 99) first, D (14 -> 1) last", members(dict(R, as_of="2025-01-07")) == ["C", "A"]
-            and names("sp500", "2025-01-07", "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of="2025-01-07")))
-        S = {"kind": "sector", "set": "sp500", "as_of": "2025-01-03", "name": "Energy"}
-        chk("a sector as of a close: the universe's members of that sector on it (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of="2025-01-06")) == ["B", "C", "E"], members(S))
-        chk("born: the session whose close gives the group its existence (a weekend date names the Friday before)", born(dict(R, as_of="2025-01-06")) == "2025-01-06" and born(dict(R, as_of="2025-01-09")) == "2025-01-07")
+            members(R) == ["D", "A"] and names("sp500", E("2025-01-06"), "return", 3) == ["D", "A", "B", "C"]
+            and abs(ranking("sp500", E("2025-01-06"), "return", 3)[0][1] - 0.5) < 1e-9, ranking("sp500", E("2025-01-06"), "return", 3))
+        chk("...the same recipe a session later sees that session: C (8 -> 99) and A (12 -> 99) first, D (14 -> 1) last", members(dict(R, as_of=E("2025-01-07"))) == ["C", "A"]
+            and names("sp500", E("2025-01-07"), "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of=E("2025-01-07"))))
+        S = {"kind": "sector", "set": "sp500", "as_of": E("2025-01-03"), "name": "Energy"}
+        chk("a sector as of a day: the universe's members of that sector on it (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E("2025-01-06"))) == ["B", "C", "E"], members(S))
+        at_close = XT.et("2025-01-07", "16:00") // 1_000_000
+        chk("CHOSEN FROM WHAT HAD ENDED: at 2025-01-07's close its 1-day candle is not known yet - the group is chosen from 2025-01-06; from that day's end on, from 2025-01-07 (a moment past the data names its last day)",
+            chosen_on(dict(R, as_of=at_close)) == "2025-01-06" and chosen_on(dict(R, as_of=E("2025-01-07"))) == "2025-01-07" and chosen_on(dict(R, as_of=E("2025-01-10"))) == "2025-01-07",
+            (chosen_on(dict(R, as_of=at_close)), chosen_on(dict(R, as_of=E("2025-01-07")))))
+        chk("born: the group exists from the moment it is chosen - its recipe's, never the close of a date",
+            born(dict(R, as_of=at_close)) == at_close * 1_000_000 and born(dict(R, as_of=E("2025-01-06"))) == E("2025-01-06") * 1_000_000)
+        chk("first_day: the session of the candle after the last one it was chosen from (it is bought at that candle's open)", first_day(dict(R, as_of=E("2025-01-03"))) == dates[dates.index("2025-01-03") + 1] and first_day(dict(R, as_of=E("2025-01-07"))) is None)
+        bad_at = False
+        try:
+            check(dict(R, as_of="2025-01-06"))
+        except ValueError:
+            bad_at = True
+        chk("a recipe naming a date instead of a moment is refused", bad_at)
         bad = []
         for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0)):
             try:

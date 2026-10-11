@@ -164,7 +164,8 @@ def run_many(strategy, names, source, cal=None, end=None, mode="auto", unclear="
     strategy sees the door (the closed candles of any name) and a copy of the books (_Books: every book that holds, rests or filled since
     the last decision); it answers Decision(place=((name, order),
     ...), cancel=True for every book or {name: True | order ids}). Between two instants each book with live orders is carried by the
-    matcher over its own name's candles; a market that cannot be told stops the run, naming the name. progress(k, n) at each instant.
+    matcher over its own name's candles; a market that cannot be told stops the run, naming the name. progress(k, n, T) at each
+    decision: the k-th of n, at the moment T.
     Returns a ManyResult."""
     r = Run(strategy, names, cal, mode, unclear, one=False)
     r.go(source, end, progress=progress)
@@ -215,13 +216,13 @@ class Run:
     def go(self, source, end=None, keep_at=None, progress=None):
         """Decide at every moment after the last decision, as far as the data reaches (to `end`'s trading day when given). `keep_at`: a
         moment - returns the run as it stood at its last decision at or before it, as bytes (Run.loads; None when the run stopped before
-        it)."""
+        it). `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
         instants = [T for T in _moments(self.strategy, self.names, door, source, self.cal, end) if self.prev is None or T > self.prev]
         kept = None
         for k, T in enumerate(instants):
             if progress is not None:
-                progress(k, len(instants))
+                progress(k, len(instants), T)
             if keep_at is not None and kept is None and T > keep_at:
                 kept = self.dumps()                                # as it stood at its last decision at or before keep_at
             if self.prev is not None:

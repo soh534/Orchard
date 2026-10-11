@@ -1203,7 +1203,7 @@ def _key_of(c):
     return c.get("key") if c.get("key") is not None else c.get("date")
 
 
-def bench_map(kind, ticker, group, res, start, end, eth, bars=False):
+def bench_map(kind, ticker, group, res, t0, t1, eth, bars=False):
     """{candle key -> the benchmark's close at that candle} for `kind` in spy|sec|sub at the requested address - SPY's own candles of the
     chart's size; a sector or subsector composite as a LINE (2026-10-11, one rule at every size: its level each trading day it has one -
     none on a day too few members priced - built at the chart's size by the candle layer's one reducer, like a basket's: a line of one value
@@ -1211,7 +1211,7 @@ def bench_map(kind, ticker, group, res, start, end, eth, bars=False):
     level - it has no open)."""
     ds = dq._load()
     if kind == "spy":
-        cs = _c.candles(dq.holder_of("SPY", ds), res, *XT.stretch(_c._cal(), start, end), eth)
+        cs = _c.candles(dq.holder_of("SPY", ds), res, t0, t1, eth)
         return {_key_of(c): (c if bars else c["c"]) for c in cs}
     if bars:
         raise ValueError("a composite (%s) is a level: it has no candle" % kind)
@@ -1228,7 +1228,7 @@ def bench_map(kind, ticker, group, res, start, end, eth, bars=False):
         rr = composite_rets(ds, members, "sp500", dq.FLOOR, 2)
     idx = composite_index(rr)                                     # the composite's level, compounded from its returns
     levels = [(i, v) for i, (v, r) in enumerate(zip(idx, rr)) if v is not None and r is not None]   # a day with no composite has no level: its next return spans the gap, as the return stream skipped it
-    return {_key_of(c): c["c"] for c in _c.line_candles(_c.line_records(levels, ds["dates"]), res, start=start, end=end, dates=ds["dates"]) if c.get("c") is not None}
+    return {_key_of(c): c["c"] for c in _c.line_candles(_c.line_records(levels, ds["dates"]), res, t0=t0, t1=t1, dates=ds["dates"]) if c.get("c") is not None}
 
 
 
@@ -1301,20 +1301,21 @@ NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sum
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
 
 
-def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth="0", own=None):
-    """The candles an indicator is computed on: a group's line (candles.group_candles), or a security's (its own-moves lens)."""
+def series_candles(ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", own=None):
+    """The candles an indicator is computed on over the moments [t0, t1) (nanoseconds; None: open): a group's line
+    (candles.group_candles), or a security's (its own-moves lens)."""
     if group is not None:
-        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"], base=group.get("from"))
-    return _c.candles(ticker, res, *XT.stretch(_c._cal(), start, end), eth, own=own)   # the page's dates become moments here, at the edge
+        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, t0, t1, hold=group["hold"], base=group.get("from"))
+    return _c.candles(ticker, res, t0, t1, eth, own=own)
 
 
-def _history(cands, ticker, group, res, start, end, eth, own):
+def _history(cands, ticker, group, res, t0, t1, eth, own):
     """AN INDICATOR READS AS MUCH AS IT NEEDS (2026-10-11): the series from its first candle through the candles asked, and where
     the asked ones begin in it - (full, off), cands == full[off:off + len(cands)]. Its value at a candle is the one its whole history
     gives, whatever stretch of it a chart has loaded."""
-    if start is None:
+    if t0 is None:
         return cands, 0
-    full = series_candles(ticker, group, res, None, end, eth, own)
+    full = series_candles(ticker, group, res, None, t1, eth, own)
     if not cands:
         return full, len(full)
     off = next((j for j, c in enumerate(full) if c["t"] == cands[0]["t"]), None)
@@ -1341,9 +1342,10 @@ def _kept_values(spec, ticker, res, eth, cands):
     entry = KP.load(key)
     if entry is not None and entry["keep_at"] <= latest and KP.holds(entry, cal):
         m, ts, vals = pickle.loads(entry["machine"]), list(entry["ts"]), list(entry["vals"])
-        day = cal.dates[int(np.searchsorted(XT.day_parts(cal)[0], entry["keep_at"], side="right")) - 1]
+        pre = XT.day_parts(cal)[0]
+        since = int(pre[int(np.searchsorted(pre, entry["keep_at"], side="right")) - 1])   # the start of the trading day it was kept in
         last = ts[-1] if ts else None
-        tail = [c for c in series_candles(ticker, None, res, day, None, eth, None) if last is None or c["t"] > last]
+        tail = [c for c in series_candles(ticker, None, res, since, None, eth, None) if last is None or c["t"] > last]
     else:
         m, ts, vals = ctor(ps), [], []
         tail = series_candles(ticker, None, res, None, None, eth, None)
@@ -1456,7 +1458,7 @@ def _place_on(sub, base, spec_in, K, n, before=-1):
     return out
 
 
-def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start, end, eth, i0, i1, own):
+def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i0, i1, own):
     """`base` computed on its source - another ticker (at the chart's candle size, or a set one), or this series at a set size - and
     placed on the chart's candles (candles.known_index, _place_on). A strategy, a ratio and the tape's window shapes read the chart's
     own series."""
@@ -1466,11 +1468,11 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
     s_res_ = s_res or res
     eth = "0"
     src = {"ticker": s_tk, "group": None, "own": None} if s_tk else {"ticker": ticker, "group": group, "own": own}
-    sa, sb = None, end
+    sa, sb = None, t1
     scands = series_candles(src["ticker"], src["group"], s_res_, sa, sb, eth, src["own"])
     K = _c.known_index(scands, cands)
     pick = lambda i: (K[int(i)] if 0 <= int(i) < len(K) else None) if i is not None else None
-    sub = indicators([base], ticker=src["ticker"], group=src["group"], res=s_res_, start=sa, end=sb, eth=eth, i0=pick(i0), i1=pick(i1), own=src["own"])
+    sub = indicators([base], ticker=src["ticker"], group=src["group"], res=s_res_, t0=sa, t1=sb, eth=eth, i0=pick(i0), i1=pick(i1), own=src["own"])
     sm = (sub.get("meta") or {}).get(base) or {}
     if sm.get("error"):
         raise ValueError(sm["error"])
@@ -1479,7 +1481,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
     return out
 
 
-def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end, eth, i1):
+def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i1):
     """A SWING STRATEGY ON ITS SOURCE (2026-10-06: the weekly swing turn on QQQ / SPY for reading the market): run on another
     ticker's candles, or deciding at a set candle size, and drawn on the chart's candles by its fills' real sessions (engine_chart: its
     position held between its decisions; a trade's path its own prices) - the buy / sell rules too (2026-10-06), at a session or longer
@@ -1501,7 +1503,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
         what = ("swing", name, tuple(ps))
         run = lambda tk, **kw: _ec.chart(tk, name, ps, execution_, cands, res, i1, run_res=s_res, **kw)
     if s_tk:
-        scands = series_candles(s_tk, None, res, None, end, eth, None)
+        scands = series_candles(s_tk, None, res, None, t1, eth, None)
         cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, cands)]   # its own closes on the chart's candles
         r = run(s_tk, cl=cl)
     elif group is not None:
@@ -1517,18 +1519,18 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
     return r
 
 
-def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None, progress=None, own=None):
+def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i0=None, i1=None, progress=None, own=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
     inputs -> aligned by construction; `own` = the series' own-moves lens, forwarded to candles.candles so
     an indicator over an own chart is computed over the own closes). Returns {"n", "cols": {spec[:fan]:
     [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs."""
     ds = dq._load()
-    cands = series_candles(ticker, group, res, start, end, eth, own)
+    cands = series_candles(ticker, group, res, t0, t1, eth, own)
     hist = []                                                    # (full, off) once an indicator asks for it: the series from its first candle
 
     def history():
         if not hist:
-            hist.append(_history(cands, ticker, group, res, start, end, eth, own))
+            hist.append(_history(cands, ticker, group, res, t0, t1, eth, own))
         return hist[0]
     n_ = len(cands)
     win = lambda arr: list(arr[history()[1]:history()[1] + n_])   # a column of the whole history, on the candles asked
@@ -1543,7 +1545,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 import matcher as _mt
                 import timeline as _tl
                 try:
-                    r = _strategy_on_source(base_s, s_tk, s_res, cands, ticker, group, res, start, end, eth, i1)
+                    r = _strategy_on_source(base_s, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i1)
                 except (ValueError, _tl.NoData, _mt.Halt) as ex_:
                     meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex_)}, [], [], []
                     continue
@@ -1552,7 +1554,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
                 continue
             try:
-                got = _read_on_source(spec_in, base_s, s_tk, s_res, cands, ticker, group, res, start, end, eth, i0, i1, own)
+                got = _read_on_source(spec_in, base_s, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i0, i1, own)
             except ValueError as ex_:
                 meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex_)}, [], [], []
                 continue
@@ -1591,7 +1593,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 if not m_ or len(spec_in.split(RATIO_SEP)) != 2:
                     raise ValueError(f"bad ratio spec {spec_in!r} (A{RATIO_SEP}B, each a chip's spec[:column])")
                 key_ = m_.group(1) + ((":" + m_.group(2)) if m_.group(2) else "")
-                got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1, own=own)["cols"]
+                got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, own=own)["cols"]
                 if key_ not in got:
                     raise ValueError(f"a ratio reads one column: {part!r} gives {sorted(got)}")
                 sides.append(got[key_])
@@ -1600,7 +1602,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
         pspec, cost_model = split_costs(spec)                    # a ~c suffix (2026-09-26): the strategy's cost model - the rectangles come out net; the key keeps the suffix
         if nd:
-            base = indicators([spec], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1, own=own)
+            base = indicators([spec], ticker=ticker, group=group, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, own=own)
             for k, arr in base["cols"].items():
                 for _ in range(nd):
                     arr = _diff(arr)
@@ -1668,7 +1670,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             lo = max(0, int(i0)) if i0 is not None else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
             win = cands[lo:hi + 1]
-            spy = bench_map("spy", ticker, group, res, start, end, eth, bars=True)
+            spy = bench_map("spy", ticker, group, res, t0, t1, eth, bars=True)
             meta[spec] = window_gains(win, [spy.get(_key_of(c)) for c in win], from_open=bool(ps and ps[0]))
             continue
         if name in WINDOW_FN:                                    # the tape overlays: shapes over the VISIBLE bars (the client names its range; the window is part of each definition)
@@ -1682,8 +1684,8 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             fan = fan(ps)
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
             k1, k2 = BENCH_NEEDS[name]
-            b1 = bench_map(k1, ticker, group, res, None, end, eth)
-            b2 = bench_map(k2, ticker, group, res, None, end, eth) if k2 else None
+            b1 = bench_map(k1, ticker, group, res, None, t1, eth)
+            b2 = bench_map(k2, ticker, group, res, None, t1, eth) if k2 else None
             cols[spec] = win(_run(spec, _with_bench(history()[0], _key_of, b1, b2)))   # from the series' first candle
             continue
         if name in WINDOWED:

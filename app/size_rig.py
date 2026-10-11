@@ -194,7 +194,7 @@ def checks(world, seq):
         out.append(("the candles at %s: the sequence's values (volume in millions of shares)" % size, ok,
                     note or "%d candles; first wrong #%s got %s want %s" % (len(vals), bad, vals[bad] if bad is not None else None, want[bad] if bad is not None else None)))
         try:
-            res = I.indicators(list(SPECS) + [rule_spec], ticker=sid, res=size, start=d0, end=d1)
+            res = I.indicators(list(SPECS) + [rule_spec], ticker=sid, res=size, t0=XT.stretch(C._cal(), d0, d1)[0], t1=XT.stretch(C._cal(), d0, d1)[1])
         except Exception as ex:
             for s in SPECS:
                 out.append(("%s at %s: its value at every candle" % (s, size), False, "refused: %r" % (ex,)))
@@ -224,18 +224,14 @@ def checks(world, seq):
         bad = next((j for j, (x, y) in enumerate(zip(se, want_se)) if x != y), None)
         out.append(("the candles at %s carry their start and end as the one cut lays them out" % size, ok,
                     "first wrong #%s got %s want %s" % (bad, se[bad] if bad is not None else None, want_se[bad] if bad is not None else None)))
-        # A LOAD FROM PARTWAY: the candles from the first one on candle 30's date (the request takes dates) - each value the one the whole
-        # history gives (an indicator reads as much as it needs), the trades the whole history's that reach into them (a strategy starts at
-        # the series' first candle - one rule, 2026-10-11): one entered before them begins at -1, its entry price its own
-        k0 = next(j for j in range(len(got) + 1) if j == len(got) or (j >= 30 and day_of(lay[j][0]) != day_of(lay[j - 1][0]))) if len(got) == len(seq) else len(seq)
+        # A LOAD FROM PARTWAY: the candles from candle 30's start (the request names moments, 2026-10-11 step 7) - each value the one
+        # the whole history gives (an indicator reads as much as it needs), the trades the whole history's that reach into them (a strategy
+        # starts at the series' first candle - one rule, 2026-10-11): one entered before them begins at -1, its entry price its own
+        k0 = 30
         name_i = "the indicators at %s loaded from partway: each value the whole history's" % size
         name_t = "the trades at %s loaded from partway: the whole history's trades that reach into them" % size
-        if k0 >= len(seq):
-            out.append((name_i, False, "a load from candle 30 cannot be asked: the request takes dates and candles 30 .. 59 share one with the ones before"))
-            out.append((name_t, False, "a load from candle 30 cannot be asked: the request takes dates and candles 30 .. 59 share one with the ones before"))
-            continue
         try:
-            part = I.indicators(list(SPECS) + [rule_spec], ticker=sid, res=size, start=day_of(lay[k0][0]), end=d1)
+            part = I.indicators(list(SPECS) + [rule_spec], ticker=sid, res=size, t0=lay[k0][0], t1=XT.stretch(C._cal(), d0, d1)[1])
         except Exception as ex:
             out.append((name_i, False, "refused: %r" % (ex,)))
             out.append((name_t, False, "refused: %r" % (ex,)))
@@ -260,11 +256,6 @@ def checks(world, seq):
 
 def same_trades(got, want):
     return len(got) == len(want) and all(g[0] == w[0] and g[1] == w[1] and close(g[2], w[2]) and close(g[3], w[3]) and g[4] == w[4] for g, w in zip(got, want))
-
-
-def day_of(t):
-    """The exchange date of a moment (nanoseconds)."""
-    return XT.wall(t)[:10]
 
 
 world_lay = {}
