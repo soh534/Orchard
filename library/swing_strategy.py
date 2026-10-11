@@ -60,7 +60,7 @@ class Swing(CS.CandleStrategy):
     its entry / exits / stop / unclear candle, `res` its candle size (any size value), `since` the first trading day its swings read (None:
     the series' first)."""
 
-    def __init__(self, name, spec, ps, side=1, execution=None, res="1D", since=None):
+    def __init__(self, name, spec, ps, side=1, execution=None, res="1D"):
         q = _rd.parse(spec)
         if execution is None:
             raise ValueError("a swing strategy states its entry and exits, and where they apply its trailing stop's form and its unclear minute (execution.Execution): %r" % spec)
@@ -72,7 +72,7 @@ class Swing(CS.CandleStrategy):
         k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
         if k == 0:
             raise ValueError("auto k is not yet written as step-by-step strategy logic: %r" % spec)
-        CS.CandleStrategy.__init__(self, name, res, since, ex)
+        CS.CandleStrategy.__init__(self, name, res, ex)
         self.q, self.k = q, k
         self.sgn = 1 if side > 0 else -1
         self.stop = st
@@ -473,17 +473,23 @@ class Swing(CS.CandleStrategy):
         return out, keep
 
 
-def run_swing(name, spec, ps, source, cal=None, execution=None, res="1D", start=None, end=None, mode="auto", since=None):
-    """The swing strategy over one name, one run per side, its unclear minutes as the strategy states them. Returns [{"side", "result",
-    "fills", "cols"}]."""
+def swing_runs(name, spec, ps, execution=None, res="1D", cal=None, mode="auto"):
+    """The swing strategy's runs over one name, one per side, its unclear minutes as the strategy states them - not yet run (simulate.Run)."""
     q = _rd.parse(spec)
     sides = (1, -1) if q["side"] == "both" else (-1,) if q["side"] == "short" else (1,)
     out = []
     for sd in sides:
-        stg = Swing(name, spec, ps, sd, execution, res, since)
-        res_ = S.run(stg, name, source, cal, start=start, end=end, mode=mode, unclear=stg.ex.matcher_unclear)
-        out.append({"side": sd, "result": res_, "fills": list(stg.fl), "cols": {k: list(v) for k, v in stg.cols.items()}, "strategy": stg})
+        stg = Swing(name, spec, ps, sd, execution, res)
+        out.append(S.Run(stg, [name], cal, mode, stg.ex.matcher_unclear))
     return out
+
+
+def run_swing(name, spec, ps, source, cal=None, execution=None, res="1D", end=None, mode="auto"):
+    """The swing strategy over one name, one run per side. Returns [{"side", "result", "fills", "cols", "strategy"}]."""
+    runs = swing_runs(name, spec, ps, execution, res, cal, mode)
+    for r in runs:
+        r.go(source, end)
+    return [CS.said(r) for r in runs]
 
 
 def _selftest():
@@ -562,7 +568,7 @@ def _selftest():
     # 6. ANY CANDLE SIZE: the swings on 60-minute candles and on weekly candles are the whole-series zigzag over the same candles
     dly, mns = S._tape(cal, "2024-01-02", 6, 11, gaps=True)
     src6 = tape(dly, mns)
-    stg = Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m", since=dly[0]["date"])
+    stg = Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m")
     r60 = S.run(stg, "T", src6, cal)
     blocks = {}
     for r_ in mns:
@@ -574,7 +580,7 @@ def _selftest():
     ends = [t for t in S._moments(stg, ["T"], TL.Door(TL.Clock(0), src6, cal), src6, cal) if XT.wall(t)[:10] == dly[1]["date"]]
     chk("60-MINUTE CANDLES: the strategy decides at each candle's end (7 a session, the last at the close); its swings over 6 sessions equal the whole-series zigzag on the same candles (%d pivots); %d fills, none halted" % (len(got60), len(r60.fills)),
         len(ends) == 7 and XT.wall(ends[0])[-5:] == "10:30" and XT.wall(ends[-1])[-5:] == "16:00" and got60 == want60 and len(got60) > 5 and r60.halted is None and len(H60) == len(stg.cols["pos"]), str((got60[:4], want60[:4])))
-    n6, c6 = S.causal_run(Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m", since=dly[0]["date"]), "T", src6, XT.et(dly[3]["date"], "12:30"), cal)
+    n6, c6 = S.causal_run(Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m"), "T", src6, XT.et(dly[3]["date"], "12:30"), cal)
     chk("60-MINUTE CANDLES, CAUSAL: the run on the full data and on the data cut at 12:30 of the fourth session agree up to the cut (%d fills)" % n6, c6 is None and n6 > 0, str(c6))
     dlyw, mnsw = S._tape(cal, "2024-01-02", 70, 12, gaps=True)
     srcw = tape(dlyw, mnsw)
@@ -690,7 +696,7 @@ def _selftest():
         gotv == wantv and len(gotv) > 5 and at_openv and len(rv.fills) > 4 and rv.halted is None and gotv != [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines([d_["c"] for d_ in dlyv], [d_["c"] for d_ in dlyv], 0.03)["piv"]],
         str((gotv[:3], wantv[:3])))
     dly6, mns6 = S._tape(cal, "2024-01-02", 10, 32, gaps=True)
-    st6 = Swing("T", "swturnvwfixedpct", [0.5, 0.5], 1, X("swturnvwfixedpct", "next_open", "next_open"), "60m", since=dly6[0]["date"])
+    st6 = Swing("T", "swturnvwfixedpct", [0.5, 0.5], 1, X("swturnvwfixedpct", "next_open", "next_open"), "60m")
     r6 = S.run(st6, "T", tape(dly6, mns6), cal)
     blocks = {}
     for r_ in mns6:

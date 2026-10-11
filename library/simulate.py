@@ -18,9 +18,13 @@
               stands at a Wednesday's close - its Monday open filled, nothing placed since. The paper book's model reads it (books.alpha).
   run_many    the same loop over many names, one matcher book each: a strategy that chooses among stocks or holds several (2026-10-03,
               engine step 5 - the Strategy pane's Net-flow follow first).
+  Run         the loop's state, so a run continues when more data comes (2026-10-11): the engine never looks ahead, so the run to a later
+              moment begins with the run to an earlier one, decision for decision - Run.go(source) decides from its last decision on, and
+              keeps a copy of itself as it stood at a moment (keep_at) to continue from later.
 
 Run: python simulate.py"""
 import copy as _copy
+import pickle
 import sys
 from dataclasses import dataclass, field
 
@@ -41,11 +45,10 @@ class Decision:
 class Strategy:
     """Decides at its moments from what the door shows, its book and its own state; never reads prices any other way. `size`: the candles
     it decides on; `before_close`: it decides a minute before their close is set (its execution acts at the close) instead of at their
-    end; `since`: the trading day (ISO date) its candles are read from (None: the series' first) - the run loop works the moments out
-    (execution.decision_time), one rule at every size."""
+    end - the run loop works the moments out (execution.decision_time), one rule at every size, over the whole history of what it reads
+    (each series from its first candle: whether it holds at a moment depends on every signal before it)."""
     size = None
     before_close = False
-    since = None
 
     def reads(self, names):
         """The series the strategy decides from (default: the names it trades) - the run decides only once every one exists (Source.born)."""
@@ -73,14 +76,9 @@ class Result:
     settled: dict = field(default_factory=dict)     # the matcher's count: session stretches settled by a coarser candle ("coarse"), walked at the finest prices ("finest")
 
 
-def since_moment(cal, since):
-    """A strategy's `since` (an ISO date, None) as the moment its candles are read from: the start of that trading day."""
-    return None if since is None else XT.stretch(cal, since, None)[0]
-
-
-def _moments(strategy, names, door, source, cal, start=None, end=None):
+def _moments(strategy, names, door, source, cal, end=None):
     """THE SCHEDULE (one rule at every size, 2026-10-11): for each series the strategy decides from (Strategy.reads - the names it trades,
-    or a basket's line), every candle of each size it decides at whose trading day lies in [start, end] - decided at its end once the data
+    or a basket's line), every candle of each size it decides at whose trading day is `end` or before - decided at its end once the data
     reaches it (the door's own rule: candles.reduce's ok - up to the first the data does not reach), or a minute before its close is set
     (execution.decision_time) where the data reaches that moment - after the candle began, from the moment every series it reads exists
     (Source.born). The candles are the door's own (one build for the schedule and the strategy's reading). The session under way (the
@@ -99,7 +97,7 @@ def _moments(strategy, names, door, source, cal, start=None, end=None):
     out = set()
     for n in strategy.reads(names):                               # the series it decides from: their candles' ends are its moments
         for sz in sizes:
-            s_ = door.series(n, sz, since_moment(cal, strategy.since))
+            s_ = door.series(n, sz)
             s_.extend(bound)
             for s, e, ok, k in zip(s_.cols["start"].tolist(), s_.cols["end"].tolist(), s_.cols["ok"].tolist(), s_.days_end().tolist()):
                 t = E.decision_time(cal, e, strategy.before_close)
@@ -108,7 +106,7 @@ def _moments(strategy, names, door, source, cal, start=None, end=None):
                 if t >= e and not ok:
                     break                                         # the data does not reach this candle: the door knows none from here
                 d = cal.dates[k]
-                if (start is not None and d < start) or (end is not None and d > end):
+                if end is not None and d > end:
                     continue
                 if t <= s or (b0 is not None and t < b0):
                     continue
@@ -118,50 +116,12 @@ def _moments(strategy, names, door, source, cal, start=None, end=None):
     return sorted(out)
 
 
-def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", until=None):
+def run(strategy, name, source, cal=None, end=None, mode="auto", unclear="stopped", until=None):
     """The strategy over one name, decision moment by decision moment (see the module head); with `until`, the book carried from the
     last decision to that moment by the matcher alone (no decision in between - the data must reach it). Returns a Result."""
-    cal = cal or XT.Calendar.xnys()
-    clock = TL.Clock(0)
-    door = TL.Door(clock, source, cal)
-    instants = _moments(strategy, [name], door, source, cal, start, end)
-    res = Result(name)
-    book = M.Book()
-    state = _copy.deepcopy(strategy.initial_state())
-    prev = None
-    for T in instants:
-        if prev is not None:
-            try:
-                book, assumed = M.advance(book, name, prev, T, source, cal, mode, unclear, stats=res.settled)
-            except M.Halt as ex:
-                res.halted = {"at": prev, "why": str(ex)}
-                break
-            res.assumed += assumed
-        clock.advance(T)
-        try:
-            d = strategy.decide(door, book.clone(), _copy.deepcopy(state))
-        except TL.NoData as ex:
-            res.halted = {"at": T, "why": str(ex)}
-            break
-        if d.cancel is True:
-            book.orders = []
-        elif d.cancel:
-            gone = set(d.cancel)
-            book.orders = [od for od in book.orders if od.id not in gone]
-        for od in d.place:
-            M.place(book, od, T, cal)
-        state = d.state
-        res.decisions += 1
-        prev = T
-    if until is not None and res.halted is None and prev is not None and until > prev:
-        try:
-            book, assumed = M.advance(book, name, prev, until, source, cal, mode, unclear, stats=res.settled)
-            res.assumed += assumed
-        except M.Halt as ex:
-            res.halted = {"at": prev, "why": str(ex)}
-    res.book = book
-    res.fills = book.fills
-    return res
+    r = Run(strategy, [name], cal, mode, unclear, one=True)
+    r.go(source, end)
+    return r.result(source, until)
 
 
 def causal_run(strategy, name, source, cut, cal=None, **kw):
@@ -198,69 +158,151 @@ class _Books(dict):
         return M.Book()
 
 
-def run_many(strategy, names, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", progress=None):
+def run_many(strategy, names, source, cal=None, end=None, mode="auto", unclear="stopped", progress=None):
     """THE RUN OVER MANY NAMES: run's loop with one matcher book per name in `names` (every name the strategy may trade). The schedule
-    is the strategy's instants over the sessions any of the names trades in, in [start, end], never past the data. At an instant the
+    is the strategy's instants over the sessions any of the names trades in, to `end`, never past the data. At an instant the
     strategy sees the door (the closed candles of any name) and a copy of the books (_Books: every book that holds, rests or filled since
     the last decision); it answers Decision(place=((name, order),
     ...), cancel=True for every book or {name: True | order ids}). Between two instants each book with live orders is carried by the
     matcher over its own name's candles; a market that cannot be told stops the run, naming the name. progress(k, n) at each instant.
     Returns a ManyResult."""
-    cal = cal or XT.Calendar.xnys()
-    names = list(names)
-    clock = TL.Clock(0)
-    door = TL.Door(clock, source, cal)
-    instants = _moments(strategy, names, door, source, cal, start, end)
-    res = ManyResult()
-    books = {n: M.Book() for n in names}
-    shown = {}                                                     # name -> the fills the strategy has been shown
-    state = _copy.deepcopy(strategy.initial_state())
-    if instants:
-        prev = None
+    r = Run(strategy, names, cal, mode, unclear, one=False)
+    r.go(source, end, progress=progress)
+    return r.result(source)
+
+
+class Run:
+    """A RUN THAT CAN BE CONTINUED (2026-10-11): the run loop's state - the strategy,
+    one matcher book per name, its memory, the last decision - so that more data continues it instead of starting it again (the engine
+    never looks ahead: the run to a later moment begins with the run to an earlier one, decision for decision). `one`: the strategy speaks
+    one book (run's), else a book per name (run_many's)."""
+
+    def __init__(self, strategy, names, cal=None, mode="auto", unclear="stopped", one=True):
+        self.strategy, self.names, self.one = strategy, list(names), one
+        self.cal = cal or XT.Calendar.xnys()
+        self.mode, self.unclear = mode, unclear
+        self.books = {n: M.Book() for n in self.names}
+        self.shown = {}                                            # name -> the fills the strategy has been shown (run_many's)
+        self.state = _copy.deepcopy(strategy.initial_state())
+        self.prev = None                                           # the last decision's moment
+        self.decisions, self.assumed, self.settled, self.halted = 0, [], {}, None
+        self._door = None
+
+    def __getstate__(self):
+        """What a run is, without the data it read: the calendar comes back as the one calendar, the door never (a run continues on the
+        data it is given next)."""
+        d = dict(self.__dict__)
+        d.pop("cal", None)
+        d["_door"] = None
+        return d
+
+    def __setstate__(self, d):
+        self.__dict__.update(d)
+        self.cal = XT.Calendar.xnys()
+
+    def dumps(self):
+        """The run as it stands, as bytes (pickle: a run of years copied in a fraction of a second; deepcopy took seconds)."""
+        return pickle.dumps(self, protocol=pickle.HIGHEST_PROTOCOL)
+
+    @staticmethod
+    def loads(b):
+        return pickle.loads(b)
+
+    def copy(self):
+        """The run as it stands, its own."""
+        return Run.loads(self.dumps())
+
+    def go(self, source, end=None, keep_at=None, progress=None):
+        """Decide at every moment after the last decision, as far as the data reaches (to `end`'s trading day when given). `keep_at`: a
+        moment - returns the run as it stood at its last decision at or before it, as bytes (Run.loads; None when the run stopped before
+        it)."""
+        door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
+        instants = [T for T in _moments(self.strategy, self.names, door, source, self.cal, end) if self.prev is None or T > self.prev]
+        kept = None
         for k, T in enumerate(instants):
             if progress is not None:
                 progress(k, len(instants))
-            if prev is not None:
-                for n in names:
-                    if not books[n].orders:
+            if keep_at is not None and kept is None and T > keep_at:
+                kept = self.dumps()                                # as it stood at its last decision at or before keep_at
+            if self.prev is not None:
+                for n in self.names:
+                    if not self.books[n].orders:
                         continue
                     try:
-                        books[n], assumed = M.advance(books[n], n, prev, T, source, cal, mode, unclear, stats=res.settled)
+                        self.books[n], assumed = M.advance(self.books[n], n, self.prev, T, source, self.cal, self.mode, self.unclear, stats=self.settled)
                     except M.Halt as ex:
-                        res.halted = {"at": prev, "why": "%s: %s" % (n, ex)}
+                        self.halted = {"at": self.prev, "why": ("%s: %s" % (n, ex)) if not self.one else str(ex)}
                         break
-                    res.assumed += assumed
-                if res.halted is not None:
+                    self.assumed += assumed
+                if self.halted is not None:
                     break
-            clock.advance(T)
-            seen = _Books({n: b.clone() for n, b in books.items() if b.orders or abs(b.pos) > 1e-12 or len(b.fills) != shown.get(n, 0)})
-            for n in seen:
-                shown[n] = len(books[n].fills)
+            door._clock.advance(T)
+            if self.one:
+                view = self.books[self.names[0]].clone()
+            else:
+                view = _Books({n: b.clone() for n, b in self.books.items() if b.orders or abs(b.pos) > 1e-12 or len(b.fills) != self.shown.get(n, 0)})
+                for n in view:
+                    self.shown[n] = len(self.books[n].fills)
             try:
-                d = strategy.decide(door, seen, _copy.deepcopy(state))
+                d = self.strategy.decide(door, view, self.state)    # its own memory, replaced by the one it returns
             except TL.NoData as ex:
-                res.halted = {"at": T, "why": str(ex)}
+                self.halted = {"at": T, "why": str(ex)}
                 break
+            self._apply(d, T)
+            self.state = d.state
+            self.decisions += 1
+            self.prev = T
+        self._door = None
+        if keep_at is not None and kept is None and self.halted is None and self.prev is not None and self.prev <= keep_at:
+            kept = self.dumps()
+        return kept
+
+    def _apply(self, d, T):
+        if self.one:
+            b = self.books[self.names[0]]
             if d.cancel is True:
-                for b in books.values():
-                    b.orders = []
+                b.orders = []
             elif d.cancel:
-                for n, c in d.cancel.items():
-                    if c is True:
-                        books[n].orders = []
-                    else:
-                        gone = set(c)
-                        books[n].orders = [od for od in books[n].orders if od.id not in gone]
-            for n, od in d.place:
-                if n not in books:
-                    raise ValueError("an order for %s, not one of the run's names" % n)
-                M.place(books[n], od, T, cal)
-            state = d.state
-            res.decisions += 1
-            prev = T
-    res.books = {n: b for n, b in books.items() if b.fills or b.orders}
-    res.fills = {n: b.fills for n, b in books.items() if b.fills}
-    return res
+                gone = set(d.cancel)
+                b.orders = [od for od in b.orders if od.id not in gone]
+            for od in d.place:
+                M.place(b, od, T, self.cal)
+            return
+        if d.cancel is True:
+            for b in self.books.values():
+                b.orders = []
+        elif d.cancel:
+            for n, c in d.cancel.items():
+                if c is True:
+                    self.books[n].orders = []
+                else:
+                    gone = set(c)
+                    self.books[n].orders = [od for od in self.books[n].orders if od.id not in gone]
+        for n, od in d.place:
+            if n not in self.books:
+                raise ValueError("an order for %s, not one of the run's names" % n)
+            M.place(self.books[n], od, T, self.cal)
+
+    def result(self, source=None, until=None):
+        """What the run says so far (a Result for one name, a ManyResult for several); `until`: the one book carried past the last decision
+        to that moment by the matcher alone - on a copy, the run itself still continuable from its last decision."""
+        if not self.one:
+            res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled))
+            res.books = {n: b for n, b in self.books.items() if b.fills or b.orders}
+            res.fills = {n: b.fills for n, b in self.books.items() if b.fills}
+            return res
+        name = self.names[0]
+        res = Result(name, assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled))
+        book = self.books[name]
+        if until is not None and self.halted is None and self.prev is not None and until > self.prev:
+            try:
+                book, assumed = M.advance(book.clone(), name, self.prev, until, source, self.cal, self.mode, self.unclear, stats=res.settled)
+                res.assumed += assumed
+            except M.Halt as ex:
+                res.halted = {"at": self.prev, "why": str(ex)}
+        res.book = book
+        res.fills = book.fills
+        return res
 
 
 class _One(Strategy):
@@ -268,7 +310,7 @@ class _One(Strategy):
 
     def __init__(self, inner, name):
         self.inner, self.name = inner, name
-        self.size, self.before_close, self.since = inner.size, inner.before_close, inner.since
+        self.size, self.before_close = inner.size, inner.before_close
 
     def initial_state(self):
         return self.inner.initial_state()

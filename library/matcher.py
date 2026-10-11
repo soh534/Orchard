@@ -130,9 +130,19 @@ class Book:
     orders: list = field(default_factory=list)
     fills: list = field(default_factory=list)
     seq: int = 0
+    shared: bool = False            # its fills list is shared with a copy: the first of them to take a fill takes a list of its own
 
     def clone(self):
-        return Book(self.pos, self.avg, [_copy.copy(o) for o in self.orders], list(self.fills), self.seq)
+        """A copy whose orders are its own and whose fills are shared until either takes one (the history only grows: a run of
+        10,000 fills copied the whole list at each of its 100,000 copies)."""
+        self.shared = True
+        return Book(self.pos, self.avg, [_copy.copy(o) for o in self.orders], self.fills, self.seq, True)
+
+    def add_fill(self, f):
+        if self.shared:
+            self.fills = list(self.fills)
+            self.shared = False
+        self.fills.append(f)
 
     def key(self):
         """What decides the future: the position and the live orders (not their ids, not the history)."""
@@ -181,7 +191,7 @@ def _apply(b, od, px, ctx, at_open):
         born.append(c)
     f = {"t": ctx["t"] if not at_open else ctx["t_open"], "t_end": ctx["t_end"] if not at_open else ctx["t_open"], "session": ctx["session"],
          "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "parent": od.parent, "kind": od.kind, "res": ctx["res"], "coarse": ctx["coarse"], "at_open": at_open}
-    b.fills.append(f)
+    b.add_fill(f)
     return f, born
 
 

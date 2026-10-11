@@ -85,6 +85,19 @@ class Source:
         without them cannot settle what only they can tell)."""
         return _c().FINEST
 
+    def files(self):
+        """THE STORED FILES THE SOURCE HAS GIVEN OUT (2026-10-11): {(size, scope)} as the store's fix log names them - every record of every
+        series asked of it so far (a kept run continues only while none of them was rewritten before where it was kept)."""
+        out = set()
+        for name in self.asked():
+            for r in self.records(name):
+                out |= r.files()
+        return out
+
+    def asked(self):
+        """The series asked of it so far."""
+        return list(getattr(self, "_recs", {}))
+
     def first(self, name, size):
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
         whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
@@ -112,6 +125,9 @@ class TapeSource(Source):
 
     def records(self, name):
         return self._r.get(name, [])
+
+    def asked(self):
+        return list(self._r)
 
     def closes_only(self, name):
         return name in self._co
@@ -158,6 +174,8 @@ class _Cut:
         self._partial = sp is not None and self._k >= 0 and sp[0] > int(pre[self._k])
 
     def held(self, k0, k1):
+        if k1 < self._k:                                      # days wholly before the cut's day: as they are
+            return self.r.held(k0, k1)
         post = XT.day_parts(self.cal)[3]
         out = set()
         for k in self.r.held(k0, min(k1, self._k)):
@@ -167,6 +185,8 @@ class _Cut:
 
     def read(self, k0, k1):
         got = self.r.read(k0, k1)
+        if k1 < self._k:                                      # days wholly before the cut's day ended before it
+            return got
         return {f: v[got["end"] <= self.cut] for f, v in got.items()}
 
     def seen(self, k0, k1, held):
@@ -175,6 +195,9 @@ class _Cut:
     def first(self):
         k = self.r.first()
         return k if k is not None and k <= self._k else None
+
+    def files(self):
+        return self.r.files()
 
 
 class Truncated(Source):
@@ -188,6 +211,9 @@ class Truncated(Source):
         if name not in self._recs:
             self._recs[name] = [_Cut(r, self._cut, self._cal) for r in self._s.records(name)]
         return self._recs[name]
+
+    def files(self):
+        return self._s.files()
 
     def latest(self):
         lt = self._s.latest()

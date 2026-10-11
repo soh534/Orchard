@@ -97,13 +97,13 @@ class NetFlow(S.Strategy):
         return S.Decision(place=tuple(place), cancel=True, state=state)
 
 
-def run_netflow(W, source, cal=None, members=None, dates=None, start=None, end=None, progress=None):
+def run_netflow(W, source, cal=None, members=None, dates=None, end=None, progress=None):
     """Net-flow follow over the index's members: a simulate.ManyResult."""
     import dataset_query as dq
     members = members if members is not None else members_by_date()
     dates = dates if dates is not None else dq._load()["dates"]
     names = sorted({tk for lst in members.values() for tk in lst})
-    return S.run_many(NetFlow(W, members, dates), names, source, cal, start=start, end=end, progress=progress)
+    return S.run_many(NetFlow(W, members, dates), names, source, cal, end=end, progress=progress)
 
 
 def _selftest():

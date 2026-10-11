@@ -150,14 +150,13 @@ def close(a, b):
     return math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-9)
 
 
-def truth_trades(seq, k0=0):
+def truth_trades(seq):
     """The strategy worked out on the sequence alone: buy at the next candle's open after SMA 3 crosses above SMA 5, sell at the next
     candle's open after it crosses below (a cross: at or below at the candle before, above at the candle); an open trade runs to the
-    last candle's close. `k0`: the strategy starts with no position at candle k0 (its cursor), its averages known from all the candles
-    before it (an indicator reads as much as it needs) - it decides from candle k0's close on."""
+    last candle's close. From the first candle: whether it holds at a candle depends on every signal before it (2026-10-11, one rule)."""
     s3, s5 = I._run("sma:3", seq), I._run("sma:5", seq)
     out, held = [], None
-    for i in range(max(1, k0), len(seq) - 1):
+    for i in range(1, len(seq) - 1):
         if None in (s3[i - 1], s5[i - 1], s3[i], s5[i]):
             continue
         if held is None and s3[i - 1] <= s5[i - 1] and s3[i] > s5[i]:
@@ -226,10 +225,11 @@ def checks(world, seq):
         out.append(("the candles at %s carry their start and end as the one cut lays them out" % size, ok,
                     "first wrong #%s got %s want %s" % (bad, se[bad] if bad is not None else None, want_se[bad] if bad is not None else None)))
         # A LOAD FROM PARTWAY: the candles from the first one on candle 30's date (the request takes dates) - each value the one the whole
-        # history gives (an indicator reads as much as it needs), the trades those of the strategy starting there with no position
+        # history gives (an indicator reads as much as it needs), the trades the whole history's that reach into them (a strategy starts at
+        # the series' first candle - one rule, 2026-10-11): one entered before them begins at -1, its entry price its own
         k0 = next(j for j in range(len(got) + 1) if j == len(got) or (j >= 30 and day_of(lay[j][0]) != day_of(lay[j - 1][0]))) if len(got) == len(seq) else len(seq)
         name_i = "the indicators at %s loaded from partway: each value the whole history's" % size
-        name_t = "the trades at %s loaded from partway: the strategy starting there with no position" % size
+        name_t = "the trades at %s loaded from partway: the whole history's trades that reach into them" % size
         if k0 >= len(seq):
             out.append((name_i, False, "a load from candle 30 cannot be asked: the request takes dates and candles 30 .. 59 share one with the ones before"))
             out.append((name_t, False, "a load from candle 30 cannot be asked: the request takes dates and candles 30 .. 59 share one with the ones before"))
@@ -253,7 +253,7 @@ def checks(world, seq):
         out.append((name_i, not wrong, "from candle %d: %s" % (k0, "; ".join(wrong))))
         prects = (part.get("rects") or {}).get(rule_spec) or []
         got_p = [(r.get("a") + k0, r.get("b") + k0, r.get("p0"), r.get("p1"), r.get("why")) for r in prects]
-        want_p = truth_trades(seq, k0)
+        want_p = [(max(w[0], k0 - 1),) + tuple(w[1:]) for w in truth_trades(seq) if w[1] >= k0]   # a trade entered before the load begins at -1 there
         out.append((name_t, same_trades(got_p, want_p), "from candle %d: got %s want %s" % (k0, got_p, want_p)))
     return out
 
