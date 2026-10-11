@@ -10,7 +10,10 @@ kept. Kept in memory and on disk (paths.DERIVED / "runs"), each under the finger
 continues a run the old code made.
 
   go(key, make, source, end=None)   the runs make() builds (simulate.Run each), carried as far as `source`'s data reaches - continued
-                                    from the kept ones when they still hold. Returns the runs.
+                                    from the kept ones when they still hold. Returns the runs. ONE RUN PER KEY AT A TIME: an ask
+                                    for a run being made waits for it, then continues from what it kept; the run reports the moment
+                                    it has decided to on the asking job's progress (derivations.note), and a cancelled job stops only
+                                    its own waiting - never the run, which is kept for the next ask.
   load / holds / put                an entry kept under a key ({key, code, seq, keep_at, files, ...}), whether it still holds, keeping
                                     one - what an indicator kept the same way uses (indicators._kept_values).
 
@@ -35,6 +38,7 @@ _MEM = OrderedDict()                             # key -> the entry, the newest 
 _MEM_MAX = 48
 _DISK_BYTES = 4 * 1024 ** 3                       # what the kept runs may take on disk: beyond it the least recently written go (a run of years at 15 minutes is ~9 MB)
 _LOCK = threading.Lock()
+_FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
 
 
 def _fingerprint():
@@ -120,6 +124,7 @@ def keep_moment(cal, latest):
 def go(key, make, source, end=None, root=None, store=None):
     """The runs make() builds, carried as far as `source`'s data reaches (to `end`'s trading day when given) - continued from the kept
     copies when they still hold, and kept again at the new moment. A source with no latest moment (a tape) is run whole, never kept."""
+    import derivations as D
     cal = XT.Calendar.xnys()
     latest = source.latest()
     if latest is None:
@@ -127,6 +132,32 @@ def go(key, make, source, end=None, root=None, store=None):
         for r in runs:
             r.go(source, end)
         return runs
+    job, mk = D.current(), (str(_root(root)), key)
+    while True:                                                # one run per key at a time: wait for the one being made, then continue from it
+        with _LOCK:
+            fl = _FLIGHT.get(mk)
+            if fl is None:
+                fl = _FLIGHT[mk] = {"done": threading.Event(), "at": None}
+                break
+        while not fl["done"].wait(0.25):
+            D._prog(job, 0, 1)                                 # this ask's job cancelled: it stops waiting (the run goes on)
+            D.note(job, 0, 1, fl["at"])
+    D.bind(None)                                               # the run is no job's: a cancelled ask never stops it half made
+    try:
+        return _go(key, make, source, end, root, store, cal, latest, fl, job)
+    finally:
+        D.bind(job)
+        with _LOCK:
+            _FLIGHT.pop(mk, None)
+        fl["done"].set()
+
+
+def _go(key, make, source, end, root, store, cal, latest, fl, job):
+    import derivations as D
+
+    def told(k, n, T):
+        fl["at"] = T
+        D.note(job, k, n, T)
     seq = cs.fix_seq(store)                                    # noted before anything is read: a fix logged while it runs is after it
     at = keep_moment(cal, latest)
     entry = load(key, root)
@@ -136,7 +167,7 @@ def go(key, make, source, end=None, root=None, store=None):
         runs = [S.Run.loads(b) for b in entry["runs"]]
     if runs is None:
         runs = make()
-    kept = [r.go(source, end, keep_at=at) for r in runs]
+    kept = [r.go(source, end, keep_at=at, progress=told) for r in runs]
     if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs):
         files = set(source.files()) | (set(entry["files"]) if entry is not None and runs is not None else set())
         put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": at, "files": files, "runs": kept, "made": time.time()}, root)
@@ -215,6 +246,45 @@ def _selftest():
         cs.log_fix(DAY, "T", days[10]["date"], store)               # Polygon corrects an old session it read
         r4 = go("rig", mk, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
         chk("a fix of a file it read, before the kept day: it starts again from the first candle", len(made) == 2 and key(r4) == key(full), len(made))
+        # ONE RUN PER KEY AT A TIME: two asks at once make it once; a cancelled ask stops its own waiting, never the run
+        import derivations as D
+        made.clear()
+        slow = threading.Event()
+
+        def mk_slow():
+            made.append(1)
+            slow.wait(5)
+            return make()
+        got, errs, seen = {}, {}, {}
+
+        def ask(name, job):
+            D.bind(job)
+            try:
+                got[name] = go("flight", mk_slow, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
+            except D.JobCancelled as ex:
+                errs[name] = ex
+            finally:
+                seen[name] = D.get_progress(job)
+                D._progdone(job)
+        a = threading.Thread(target=ask, args=("first", "rigA"))
+        a.start()
+        time.sleep(0.3)
+        b = threading.Thread(target=ask, args=("second", "rigB"))
+        c = threading.Thread(target=ask, args=("cancelled", "rigC"))
+        b.start()
+        c.start()
+        time.sleep(0.6)
+        D.cancel_job("rigC")
+        time.sleep(0.6)
+        slow.set()
+        for t_ in (a, b, c):
+            t_.join(30)
+        chk("two asks at once for one run: made once, both answered with the whole run's fills", len(made) == 1 and key(got.get("first")) == key(full) and key(got.get("second")) == key(full), (len(made), sorted(got)))
+        chk("...an ask whose job is cancelled while it waits stops waiting (JobCancelled) - the run it waited for is made and kept all the same",
+            "cancelled" in errs and "cancelled" not in got and load("flight", root) is not None, (sorted(errs), sorted(got)))
+        fa = (seen.get("first") or {}).get("at")
+        chk("...the run reports the moment it has decided to on its asking job's progress: the last one it made (epoch ms)",
+            "first" in got and fa is not None and fa == got["first"].prev // 1_000_000, (fa, got.get("first") and got["first"].prev))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

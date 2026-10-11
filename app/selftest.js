@@ -12,11 +12,16 @@
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
   const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE"].join(",")).then(r => r.json())).held);
+  const drawn = () => { paint(); return _drawnWin; };
+  const settled = ms => until(() => { const W = drawn(); return !!W && !W.pending && W.b >= 0; }, ms || 30000);   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidT = () => {                         // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN (2026-10-09: the window is time, the cursor a moment) - read off the drawn candles, not the view's own number
-    paint();
-    if (isIntraday() && _intra && _intra.bv && _intra.bv.n) { const bv = _intra.bv, a = Math.max(0, _intra.view.a), b = Math.min(bv.n - 1, _intra.view.b); return (tOfMs(bv.candles[a].t) + tOfMs(bv.candles[b].tEnd)) / 2; }
-    return (_ssa + _ssb + 1) / 2;
+    const W = drawn(); if (!W || !W.bv.n || W.b < 0) { return null; }
+    const a = Math.max(0, W.a), b = Math.min(W.bv.n - 1, W.b);
+    return (_candleT(W.bv, a)[0] + _candleT(W.bv, b)[1]) / 2;
   };
+  const winQ = (d0, d1) => "&t0=" + _calT.pre[_dayIdx.get(d0)] + "&t1=" + _calT.post[_dayIdx.get(d1)];   // a series' stretch in moments, from the first trading day's start to the last one's end (the page asks in moments, 2026-10-11)
+  const lenIs = d => view.len === d && /\d+ candles/.test(range());   // the window's length in sessions (the period's), its candles drawn and counted in the readout
+  const lastDrawnT = () => { const W = drawn(); return W && W.bv.n && W.b >= 0 ? _candleT(W.bv, Math.min(W.bv.n - 1, W.b))[1] : null; };   // the end of the last drawn candle, in trading time
   const atClose = (k, slack) => Math.abs(drawnMidT() - (k + 1)) <= (slack || 0.5);   // the drawn middle at session k's close, within half a (daily) candle
   const t0 = Date.now(), fails = [], errs = [];
   window.addEventListener("error", e => errs.push(String(e.message).slice(0, 100)));
@@ -43,7 +48,7 @@
   const groupLanded = async (key, ms) => (await until(() => !!(INSTR[key] && INSTR[key].members), ms || 60000)) ? INSTR[key].members : null;   // a group's members, once the server's reply carried them   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
   // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
   // as of a close; the server computes them and its reply carries them onto the group's record (INSTR[key].members, .born, .from - dates)
-  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: dates[atIdx], measure: "marketcap", window: 21, lo, hi });
+  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: 21, lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
   const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
   const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
@@ -123,7 +128,6 @@
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
   if ($("volOffex").checked) { $("volOffex").checked = false; $("volOffex").dispatchEvent(new Event("change")); }   // the off-exchange split off for the run: its default (2026-09-13), and a cold minute fetch would otherwise ride every chart step
   if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
-  if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
   paint();
 
   // 1 — boot: data arrived, the treemap drew tiles. Tiles are now SERVER-computed (/derive, [[server-computes-client-renders]]):
@@ -196,10 +200,10 @@
 
   // 3 — period button: daily readout with both window gains
   await step("6M period: dates + stock & SPY gains", async () => {
-    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "252")); paint();   // 1Y FIRST so the 6M click must TRANSITION 252d->126d — the old check passed if the chart was already at 126d (an unwired 6M button went undetected)
-    await until(() => /252d/.test(range()), 3000);
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "252")); paint();   // 1Y FIRST so the 6M click must TRANSITION 252 -> 126 sessions — the old check passed if the chart was already at 126d (an unwired 6M button went undetected)
+    await until(() => lenIs(252), 3000);
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();
-    const ok = await until(() => /126d/.test(range()) && /SPY\s+[+-]?\d/.test(range()), 3000);   // a NUMERIC SPY gain, not the bare "SPY" label
+    const ok = await until(() => lenIs(126) && /SPY\s+[+-]?\d/.test(range()), 3000);   // a NUMERIC SPY gain, not the bare "SPY" label
     log(ok, "6M period: dates + stock & SPY gains", range());
   });
 
@@ -208,13 +212,13 @@
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "252")); paint();
     const armed = !$("navBackBtn").disabled;
     click($("navBackBtn")); paint();
-    log(armed && /126d/.test(range()), "nav ⟨ button returns from a jump", armed ? range() : "⟨ stayed disabled after a jump");
+    log(armed && lenIs(126), "nav ⟨ button returns from a jump", armed ? range() : "⟨ stayed disabled after a jump");
   });
 
   // 5 — Alt+ArrowRight re-applies the jump (the rotted-chartOpen bug)
   await step("Alt+→ re-applies the jump", async () => {
     key("ArrowRight", true); paint();
-    log(/252d/.test(range()), "Alt+→ re-applies the jump", range());
+    log(lenIs(252), "Alt+→ re-applies the jump", range());
   });
 
   // 6 — stepper buttons: ‹ shifts the window, now returns to the live edge
@@ -229,10 +233,10 @@
   // 6b — start jumps to the FIRST BAR OF DATA at the window's RIGHT edge (dataset-edge names, floor 0,
   // fall back to the left-anchored [0, span-1] — there is no calendar to their left); End returns to the live edge
   await step("start then End key", async () => {
-    click($("stepStart")); paint();
+    click($("stepStart")); paint(); await settled();
     const first = chartFloor(selectedTicker);   // the stock's FIRST BAR per the app's own law: the candle store's first candle (never INSTR's membership-masked series)
     const atStart = range().includes("→ " + dates[first]);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
-    key("End"); paint();
+    key("End"); paint(); await settled();
     log(atStart && range().includes("→ " + liveEdgeDate()), "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + dates[first] + ")");
   });
 
@@ -246,19 +250,19 @@
       .filter(x => x.f > 0)
       .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
     if (ipoChip) { click(ipoChip.c); paint(); }
-    click($("stepStart")); paint();
+    click($("stepStart")); paint(); await settled();
     const atWall = range();
     const first = chartFloor(selectedTicker);
     const rightAnchored = atWall.includes("→ " + dates[first]);   // the wall view = first candle at the RIGHT edge — no exceptions
-    click($("stepBack")); paint();
+    click($("stepBack")); paint(); await settled();
     const stepHeld = range() === atWall;
     const pc = $("priceChart"), r = pc.getBoundingClientRect();
     pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: r.left + 200, clientY: r.top + 60 }));
     window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + 500, clientY: r.top + 60 }));
     window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
-    paint();
+    paint(); await settled();
     const dragHeld = range() === atWall;
-    key("End"); paint();                             // leave the chart at the live edge for the remaining checks
+    key("End"); paint(); await settled();            // leave the chart at the live edge for the remaining checks
     log(rightAnchored && stepHeld && dragHeld, "start is a wall: ◀ and drag can't pass it",
         !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ")"
         : !stepHeld ? "◀ stepped past the first bar" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
@@ -303,33 +307,31 @@
   });
 
   // 7 — intraday: 1D period pairs to 5m bars; bars must arrive and the header must carry both gains
-  await step("intraday 1D→5m: bars + gains", async () => {
-    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();
-    const okBars = await until(() => /bars/.test(range()), 30000);   // during market hours the cold minute fetch + live merge can take longer
+  await step("the 1D period: its candles + gains", async () => {
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "1")); paint();
+    const okBars = await until(() => /candles/.test(range()) && $("stockInterval").value !== "1D", 30000);   // the automatic size for a session's length: candles inside it (a cold fetch + the live merge can take a while in market hours)
     const okSpy = okBars && await until(() => /SPY\s+[+-]?\d/.test(range()), 10000);   // a NUMERIC SPY gain, not the bare "SPY" label (which the readout only shows WITH a number, but assert the number so a future stray label can't pass)
-    log(okBars && okSpy, "intraday 1D→5m: bars + gains", okBars ? range() : "minute bars never arrived (server down?)");
+    log(okBars && okSpy, "the 1D period: its candles + gains", okBars ? range() + " · " + $("stockInterval").value : "the candles never arrived (server down?)");
   });
 
   // From an intraday view it anchors the SAME window at the stock's first bar — the IPO-day tape;
   // eras older than the minute-data horizon show the honest "no intraday data" note instead of
   // silently switching bars.
-  await step("start from intraday keeps bars + anchors at birth", async () => {
-    await until(() => chartFloor(selectedTicker) != null, 15000);      // the stock's first bar comes from its CANDLES (unmasked, /candles) — the oracle for where "start" must land; wait for them like the app does
-    const first = chartFloor(selectedTicker);
-    _syncView(); const lenWas = view.len, widthWas = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
+  await step("start keeps the candle size and the window's length and puts the first candle at the right edge", async () => {
+    await until(() => chartFloor(selectedTicker) != null, 15000);      // the name's first session: the oracle for where "start" must land
+    const first = chartFloor(selectedTicker), lenWas = view.len, ivWas = $("stockInterval").value, W0 = drawn(), widthWas = W0 ? W0.b - W0.a + 1 : null;
     click($("stepStart")); paint();
-    await until(() => { paint(); return _intra && _intra.view.a < 0; }, 30000);   // the birth view landed: emptiness left of the first candle
-    const okIv = $("stockInterval").value === "5m";                   // candle size SURVIVES
-    const bvS = _intra && _intra.bv, vbS = _intra ? Math.min(bvS.n - 1, _intra.view.b) : -1;
-    const anchorAt = vbS >= 0 ? _dayIdx.get(_etParts(bvS.candles[vbS].t).date) : null, birthView = !!(_intra && _intra.view.a < 0 && _intra.view.b >= 0);   // the window ends with the first session: its last drawn candle there, emptiness to its left
-    const okAnchor = birthView && (anchorAt === first || (bvS && tOfMs(bvS.candles[0].t) >= first + 1));   // (a name whose minutes begin after its first session: its first minute candle)                 // the struct's anchor is the FETCH edge: an anchored landing pre-warms FORWARD (extendIntradayRight), and for a name born within ~60 sessions of the live edge that edge IS today (SPCX: 2122 -> 2165) while the visible window stays at birth — assert what the user sees
-    _syncView(); const okSpan = typeof view.len === "number" && Math.abs(view.len - lenWas) <= Math.max(0.02, lenWas * 0.05);   // the window's length SURVIVES (within a candle's rounding)
-    const width = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
-    const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));
+    await until(() => { const W = drawn(); return !!W && !W.pending && W.a < 0 && W.b >= 0; }, 30000);   // the birth view landed: emptiness left of the first candle
+    const W = drawn(), okIv = $("stockInterval").value === ivWas;     // candle size SURVIVES
+    const endT = lastDrawnT();
+    const okAnchor = !!W && W.a < 0 && W.b >= 0 && endT != null && endT > first && endT <= first + 1 + 1e-9;   // the window ends with the first session: its last drawn candle there, emptiness to its left
+    const okSpan = typeof view.len === "number" && Math.abs(view.len - lenWas) <= Math.max(0.02, lenWas * 0.05);   // the window's length SURVIVES
+    const width = W ? W.b - W.a + 1 : null;
+    const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));   // THE PERIOD LENGTH IN SLOTS NEVER CHANGES
     key("End"); paint();
-    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
-    log(okIv && okAnchor && okSpan && okWidth, "start from intraday keeps bars + anchors at birth",
-        (okIv ? "5m kept" : "bars changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: the last drawn session=" + (anchorAt == null ? "none" : dates[anchorAt]) + " vs first=" + first + " (" + selectedTicker + ")") + " · span " + (okSpan ? "kept" : "changed") + " · width " + (okWidth ? width + "≈" + widthWas + " slots kept" : "CHANGED " + widthWas + "→" + width));
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // the chart back to the 6M window at the live edge for the remaining checks
+    log(okIv && okAnchor && okSpan && okWidth, "start keeps the candle size and the window's length and puts the first candle at the right edge",
+        (okIv ? ivWas + " kept" : "the size changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: the last drawn candle ends at T " + endT + " vs the first session " + first + " (" + selectedTicker + ")") + " · span " + (okSpan ? "kept" : view.len + " vs " + lenWas) + " · width " + width + " vs " + widthWas);
   });
 
   // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
@@ -397,11 +399,10 @@
 
   // the chart or, with sync on, by the shared date): the List's own date places the chart when sync is on. A FORWARD drag on an anchored
   // presumably today"). Drag left = forward.
-  await step("a List row charts its name and keeps the window; with sync on the List's own date places the chart; a forward drag on an anchored intraday window walks toward today", async () => {
-    const iPast = dates.length - 200, syncWas = $("syncWin").checked;
+  await step("a List row charts its name and keeps the window; sync puts the chart at the List's date; a forward drag on a window in the past walks toward today", async () => {
+    const iPast = dates.length - 200;
     let ok = false, note = "";
     try {
-      $("syncWin").checked = false;
       setView({ mid: (dates.length - 40) + 1 - (126) / 2, len: 126, res: "1D" }, true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
@@ -411,28 +412,27 @@
       const tkc = row.dataset.tk;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
       const kept = !INSTR[tkc] || (JSON.stringify(view) === v0 && selectedTicker === tkc);   // a market-universe row fetches its record first
-      $("syncWin").checked = true;
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      const stayed = JSON.stringify(view) === v0;                        // a slider never moves the chart (sync is the button)
+      click($("syncBtn")); paint(); await settled();
       const placed = atClose(iPast);
-      $("syncWin").checked = false;
       setView({ mid: (iPast) + 1 - (1) / 2, len: 1, res: "5m" }, true); paint();
-      await until(() => { paint(); return !!_intra; }, 30000);
+      await until(() => { const W = drawn(); return !!W && W.b >= 0; }, 30000);
       const pc = $("priceChart"), rc = pc.getBoundingClientRect();
       pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 500, clientY: rc.top + 60 }));
       window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
       window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
-      paint(); await new Promise(r => setTimeout(r, 400)); paint();   // let an async right-extension LAND before reading
-      paint(); const bvF = _intra.bv, fwd = _dayIdx.get(_etParts(bvF.candles[Math.min(bvF.n - 1, _intra.view.b)].t).date);   // the last drawn session
-      const fwdOk = _intraEnd != null && fwd != null && fwd >= iPast && fwd <= iPast + 60;   // walked forward, still anchored - not today
-      ok = kept && placed && fwdOk;
-      note = "row " + tkc + " charted, the window the same=" + kept + " | sync on: the List at " + dates[iPast] + " puts the chart's middle at its close (off by " + (drawnMidT() - iPast - 1).toFixed(2) + " sessions) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at " + (fwd == null ? "none" : dates[fwd]) + " =" + fwdOk;
+      paint(); await new Promise(r => setTimeout(r, 400)); paint();
+      const endT = lastDrawnT();
+      const fwdOk = view.mid !== "live" && endT != null && endT > iPast + 1 && endT <= iPast + 61;   // walked forward, still in the past - not today
+      ok = kept && stayed && placed && fwdOk;
+      note = "row " + tkc + " charted, the window the same=" + kept + " | the List's slider leaves the chart=" + stayed + " | sync puts the chart's middle at " + dates[iPast] + "'s close (off by " + (drawnMidT() - iPast - 1).toFixed(2) + " sessions) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at T " + (endT == null ? "none" : endT.toFixed(2)) + " (" + view.mid + ") =" + fwdOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
-      $("syncWin").checked = syncWas;
       $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
-      setView({ mid: "live", len: 126, res: "auto" }); paint();   // the chart back to daily at the live edge for the remaining checks
+      setView({ mid: "live", len: 126, res: "auto" }); paint();   // the chart back to the 6M window at the live edge for the remaining checks
     }
-    log(ok, "a List row charts its name and keeps the window; with sync on the List's own date places the chart; a forward drag on an anchored intraday window walks toward today", note);
+    log(ok, "a List row charts its name and keeps the window; sync puts the chart at the List's date; a forward drag on a window in the past walks toward today", note);
   });
 
   // (a) treemap showing, Chart closed -> the pick only points: the Chart dock stays closed, the status says so; (b) treemap and
@@ -514,12 +514,12 @@
     // 90s (not 60): isolated this fills in ~4s, but mid-suite render() is heavy (every dock open) and the 12 ETF fetches queue behind other in-flight requests (6-connection cap), so each until() paint is slow — the render is fine, the environment is loaded. Each pane needs BOTH a price and a volume svg (24 total).
     const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length >= 12 && $("secStack").querySelectorAll("svg").length >= 20, 90000);
     const nP = $("secStack") ? $("secStack").querySelectorAll(".secpane").length : 0, nS = $("secStack") ? $("secStack").querySelectorAll("svg").length : 0;
-    // THE WINDOW'S GAIN, SERVED (2026-10-03): every pane's gain against its own candles over the window (the suite's own reading of the convention: the daily family first -> last close, intraday the first open -> the last close), each excess = its gain less SPY's, the panes in order of excess
+    // THE WINDOW'S GAIN, SERVED (2026-10-03): every pane's gain against its own candles over the window (the suite's own reading of the convention, one rule at every size: the first candle's open -> the last close), each excess = its gain less SPY's, the panes in order of excess
     const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
     await until(() => hdrs().length >= 12 && hdrs().filter(h => /vs SPY/.test(h.textContent)).length >= 11, 30000); paint();
-    const iv = $("stockInterval").value, intra = INTRA_BARS.has(iv);
+    const iv = $("stockInterval").value;
     const shown = (txt, lbl) => { const m = new RegExp(lbl + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
-    const truth = tk => { const st = intra ? ensureCandles(...secCandleArgs(tk, iv, _ssa, _ssb)) : dailyFamilyCandles(tk, iv, _ssb); if (!st || !st.candles) { return null; } const bv = barsViewFromCandles(st), w = intra ? { a: 0, b: bv.n - 1 } : windowToBars(bv, _ssa, _ssb); let p0 = null, p1 = null; for (let k = Math.max(0, w.a); k <= w.b; k++) { if (bv.c[k] != null) { p0 = intra ? bv.o[k] : bv.c[k]; break; } } for (let k = w.b; k >= Math.max(0, w.a); k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };
+    const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // the pane's own candles over the window, read through the one loader
     const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: shown(h.textContent, "vs SPY"), want: truth(tk) }; });
     const spyRow = rowsG.find(r2 => r2.shown === "SPY"), etfs = rowsG.filter(r2 => r2.shown !== "SPY");
     const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= 0.051);
@@ -537,8 +537,9 @@
   // own candles, and it is not the daily-rebalanced line
   await step("group average: the switch shows beside a group only, and bought and held draws the basket's value", async () => {
     let ok = false, note = "";
-    const tkWas = selectedTicker, avgWas = $("groupAvg").value, dockWas = _dockOpen.chart;
+    const tkWas = selectedTicker, avgWas = $("groupAvg").value, dockWas = _dockOpen.chart, viewWas = { ...view };
     try {
+      setView({ len: "max", res: "1D" }, true);                   // the whole history at 1-day candles: the line's past, its first day and its last
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; paint();
       await until(() => _shownBv && _shownBv.t === ID.AAPL, 20000); paint();
       const hiddenForStock = $("groupAvg").style.display === "none";
@@ -549,14 +550,15 @@
       const shownForGroup = $("groupAvg").style.display !== "none";
       const mem = await groupLanded(key), bv = _shownBv, first = INSTR[key].from, lastDate = bv.candles[bv.n - 1].date, k0 = bv.candles.findIndex(c => c.date === first);   // bought at the first session after the close it was chosen at; its past before it
       const own = {};
-      for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.date, c.c])); }
-      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate) / own[t].get(first), 0) / mem.length, got = bv.c[bv.n - 1];
+      for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.date, c])); }
+      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate).c / own[t].get(first).o, 0) / mem.length, got = bv.c[bv.n - 1];   // bought at the first day's OPENS (2026-10-11: the open of the candle after the last one it was chosen from)
+      const want0 = 100 * mem.reduce((m, t) => m + own[t].get(first).c / own[t].get(first).o, 0) / mem.length;   // its first close: the members' open-to-close move that day
       const daily = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), dLast = daily.candles[daily.candles.length - 1].c;
-      ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - 100) < 1e-9 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
+      ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
       note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 " + (mem || []).join(" ") + " bought " + first + " (" + k0 + " candles of its past before it): the drawn line ends " + lastDate + " at " + got.toFixed(4)
         + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the daily-rebalanced line ends at " + dLast.toFixed(4);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; _stockKey = ""; paint(); }
+    finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; view = viewWas; _applyView(); _stockKey = ""; paint(); }
     log(ok, "group average: the switch shows beside a group only, and bought and held draws the basket's value", note);
   });
 
@@ -567,9 +569,8 @@
     let ok = false, note = "";
     const drawn = () => {                                            // the indicator entry the chart's own layer reads for the open series (indLayer's static request)
       const bv = _shownBv; if (!bv || !bv.src || !bv.src._args) { return null; }
-      const A = bv.src._args, reqs = indRequests(0, bv.n - 1).filter(r => r.kind !== "flow" && !r.windowed);
-      if (!reqs.length) { return null; }
-      const e = _indS.map[_indS.key(A[0], A[1], A[2], A[3], A[4], A[5], reqs.map(r => r.spec).join(","))];
+      const A = bv.src._args;
+      const e = _indS.map[_indS.key(A[0], A[1], A[2], A[3], A[4], A[5], "sma:20")];   // the SMA's own request (one per indicator, 2026-10-11)
       return e && !e.loading && e.cols && e.cols["sma:20"] ? { bv, sma: e.cols["sma:20"] } : null;
     };
     try {
@@ -616,7 +617,7 @@
   });
 
   await step("tile click: the bar size and the period stay", async () => {
-    const keepTk = selectedTicker, keepSlider = $("slider").value; _syncView(); const keepView = { ...view };
+    const keepTk = selectedTicker, keepSlider = $("slider").value; const keepView = { ...view };
     $("slider").value = dates.length - 1;
     setView({ mid: "live", len: 21, res: "1D" }, true);
     const before = JSON.stringify(view);
@@ -816,105 +817,52 @@
         kept ? `${pinned} stayed pinned through a strategy change` : `PIN CLEARED: ${pinned} -> ${selectedTicker}`);
   });
 
-  // bound (the server answers through the latest bar it has — today's 15-min-delayed minutes included), and
-  // a bar past the settled calendar belongs to NO global day: day-indexed overlays stop at the settled
-  // prefix instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday's
-  // markers onto today's bars), and the range line SAYS the window is live. Rigged: the fetch is intercepted
-  // and three fake bars dated past the calendar are appended, so the check is market-state-independent.
-  await step("live edge: unbounded ask, day-blind tail, said out loud", async () => {
-    const wasTk = selectedTicker, realFetch = window.fetch;
-    const fresh = stocks.length ? stocks[Math.floor(stocks.length / 2)].t : ID.SPY;
-    const urls = []; let bv = null, range = "";
+  // with NO end (it answers through the newest candle it has, the session under way included), draws that candle at the window's right
+  // edge and SAYS the window is live; the candle belongs to no settled day (day-indexed overlays never borrow the last settled day's facts);
+  // a window in the past asks with an end and never sees it. Rigged: the live ask's reply gets a candle of the session under way appended,
+  // so the check is market-state-independent.
+  await step("the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it", async () => {
+    const wasTk = selectedTicker, realFetch = window.fetch, urls = [];
+    const fresh = INSTR[ID.ADBE] ? ID.ADBE : ID.SPY;
+    let L = null, rangeL = "", P2 = null;
+    const purge = () => { for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === fresh) { delete _candleS.map[k]; } } for (const k in _heldSeries) { if (k.indexOf(fresh + "|") === 0) { delete _heldSeries[k]; } } };
     try {
+      purge();
       window.fetch = function (u) {
-        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0 && u.indexOf("res=5m") > 0) {
+        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0) {
           urls.push(u);
-          return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
-            if (d && d.candles && d.candles.length) {
-              const last = d.candles[d.candles.length - 1];
-              for (let k = 1; k <= 3; k++) {                                   // three candles of days past the settled calendar, as the server sends them: their own start, end and trading day, no day index (the dataset has none for them)
-                const t = last.t + k * 86400000, d0 = _etParts(t).date;
-                d.candles.push({ ...last, key: t, t, tEnd: last.tEnd + k * 86400000, date: d0, dateStart: d0, di: null, diStart: null, label: "liveRig " + k });
-              }
-            }
-            return { json: async () => d };                                    // duck: lazyStore only calls r.json()
-          });
+          if (u.indexOf("t1=") < 0) {
+            return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
+              if (d && d.candles && d.candles.length) { const last = d.candles[d.candles.length - 1], len = last.tEnd - last.t; d.candles.push({ t: last.tEnd, tEnd: last.tEnd + len, key: last.tEnd, date: "2099-01-02", dateStart: "2099-01-02", di: null, diStart: null, o: last.c, h: last.c * 1.02, l: last.c * 0.99, c: last.c * 1.01, v: 1.5, vw: last.c, n: 1, label: "2099-01-02", forming: true }); }
+              return { json: async () => d };
+            });
+          }
         }
         return realFetch.apply(this, arguments);
       };
-      exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; _stockKey = ""; paint();
-      const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "1D");
-      click(btn); paint();                                                     // the real control: 1D period = live anchor, 5m bars
-      await until(() => _intra && _intra.bv && _intra.bv.dateIndexOf(_intra.bv.n - 1) == null, 20000);
-      paint();
-      bv = _intra && _intra.bv; range = $("stockRange").textContent;
+      exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; _stockKey = "";
+      click([...$("stockPeriod").querySelectorAll("button")].find(b2 => b2.dataset.d === "126")); paint();
+      await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!W.bv.candles[W.bv.n - 1].forming; }, 20000);
+      L = drawn(); rangeL = $("stockRange").textContent;
+      setView({ mid: dates.length - 400, len: 126 }); paint();                // a window in the past, its stretch ending long before today
+      await until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && W.bv.src._args[3] != null; }, 20000);
+      P2 = drawn();
     } finally {
       window.fetch = realFetch;
-      for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && (e._args[0] === fresh || e._args[0] === ID.SPY) && e._args[1] === "5m") { delete _candleS.map[k]; } }   // purge the poisoned entries (read from what each entry was asked)
-      _intra = null; selectedTicker = wasTk; _stockKey = ""; setView({ mid: "live", len: 251, res: "1D" });
+      purge();
+      selectedTicker = wasTk; _stockKey = ""; setView({ mid: "live", len: 126, res: "auto" });
     }
-    const askedLive = urls.length > 0 && urls.every(u => u.indexOf("end=") < 0);
-    const tailBlind = !!bv && bv.dateIndexOf(bv.n - 1) == null && bv.dateIndexOf(0) != null;
-    const settledLast = !!bv && barIndexOf(bv, dates.length - 1, false) < bv.n - 3;   // no day query can land on the 3 rigged live bars
-    const said = /today LIVE \(15-min delayed\)/.test(range);
-    log(askedLive && tailBlind && settledLast && said, "live edge: unbounded ask, day-blind tail, said out loud",
-        (askedLive ? "asked with no end bound" : "URL STILL BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
-        + (tailBlind ? " · rigged tail carries no day index" : " · TAIL HAS A DAY INDEX (would borrow settled facts)")
-        + (settledLast ? " · day queries stop at the settled prefix" : " · A DAY QUERY LANDED ON A LIVE BAR")
-        + (said ? " · range says LIVE" : " · range SILENT about live: \"" + range.slice(-60) + "\""));
-  });
-
-  // rolled up from its minutes to the daily family, marked forming with NO day index. The client: a window
-  // whose right edge is the live edge SHOWS it (and says LIVE with today's date); an anchored window never
-  // sees it; day queries (markers, the map cursor) stop at the settled prefix. Rigged fetch tail again —
-  // market-state-independent.
-  await step("forming daily bar: shown at the live edge, invisible to day queries", async () => {
-    const wasTk = selectedTicker, realFetch = window.fetch;
-    const fresh = INSTR[ID.ADBE] ? ID.ADBE : ID.SPY;   // a CURRENT member: the day-query assert compares against the calendar's last day, which a delisted name's series never reaches (the first draw picked ESRX, dead since 2018)
-    const be = $("bktEnd"), wasBe = be.value;       // AND the check owns its WINDOW: "shown at the live edge" is only
-    be.value = dates.length - 1;                    // meaningful when the window ENDS at the live edge, and an earlier
-    be.dispatchEvent(new Event("change", { bubbles: true }));   // check may have left the panel's end short (it did — this
-    paint();                                        // failed on a Sunday, when no REAL forming bar was masking the gap)
-    let bv = null, range = "", rangeAnch = "";
-    try {
-      window.fetch = function (u) {
-        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0 && u.indexOf("res=1D") > 0 && u.indexOf("start=") < 0) {
-          return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
-            if (d && d.candles && d.candles.length) {
-              const last = d.candles[d.candles.length - 1];
-              d.candles.push({ date: "2099-01-02", o: last.c, h: last.c * 1.02, l: last.c * 0.99, c: last.c * 1.01, v: 1.5, vw: last.c, forming: true });
-            }
-            return { json: async () => d };
-          });
-        }
-        return realFetch.apply(this, arguments);
-      };
-      exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; stockView = null; _stockKey = ""; paint();
-      const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "6M");   // the real control: 6M pairs daily bars, live anchor
-      click(btn); paint();
-      await until(() => _shownBv && _shownBv.t === fresh && _shownBv.n > 10 && _shownBv.dateIndexOf(_shownBv.n - 1) == null, 20000);
-      paint();
-      bv = _shownBv; range = $("stockRange").textContent;
-      stockView = { a: dates.length - 300, b: dates.length - 40 }; _stockKey = ""; paint();   // an ANCHORED window: sb < the live edge — the forming bar must vanish
-      rangeAnch = $("stockRange").textContent;
-      stockView = null;
-    } finally {
-      window.fetch = realFetch;
-      for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === fresh && e._args[1] === "1D") { delete _candleS.map[k]; } }
-      _shownBv = null; selectedTicker = wasTk; stockView = null; _stockKey = "";
-      be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true }));
-      setView({ mid: "live", len: 251, res: "1D" });
-    }
-    const tailShown = !!bv && windowToBars(bv, Math.max(0, dates.length - 126), dates.length - 1).b === bv.n - 1;
-    const bi = bv ? barIndexOf(bv, dates.length - 1, false) : -1, bc = bv ? barContaining(bv, dates.length - 1) : -1;   // mid-session the REAL server appends its own forming bar under the rigged one — assert the PROPERTY (a day query lands on the settled day), not a hard position
-    const dayBlind = !!bv && bi >= 0 && bv.dateIndexOf(bi) === dates.length - 1 && bc >= 0 && bv.dateIndexOf(bc) === dates.length - 1;
-    const said = /today LIVE \(15-min delayed\)/.test(range) && range.indexOf("2099-01-02") >= 0;
-    const anchClean = !/today LIVE/.test(rangeAnch);
-    log(tailShown && dayBlind && said && anchClean, "forming daily bar: shown at the live edge, invisible to day queries",
-        (tailShown ? "live window includes the forming bar" : "FORMING BAR NOT SHOWN at the live edge")
-        + (dayBlind ? " · day queries stop at the settled prefix" : " · A DAY QUERY LANDED ON THE FORMING BAR")
-        + (said ? " · range says LIVE + today's date" : " · range SILENT: \"" + range.slice(-70) + "\"")
-        + (anchClean ? " · an anchored window never sees it" : " · ANCHORED WINDOW SHOWED THE FORMING BAR"));
+    const liveAsk = urls.some(u => u.indexOf("t1=") < 0);
+    const shown = !!L && L.b === L.bv.n - 1 && !!L.bv.candles[L.bv.n - 1].forming;
+    const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) == null && L.bv.dateIndexOf(L.bv.n - 2) != null;
+    const said = /today LIVE \(15-min delayed\)/.test(rangeL);
+    const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c.forming) && !P2.bv.candles.some(c => c.forming);
+    log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
+        (liveAsk ? "asked with no end" : "EVERY ASK BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
+        + (shown ? " · drawn at the right edge" : " · NOT DRAWN at the live edge")
+        + (dayBlind ? " · it belongs to no settled day" : " · IT CARRIES A SETTLED DAY'S INDEX")
+        + (said ? " · the range says LIVE" : " · the range is SILENT: \"" + rangeL.slice(-60) + "\"")
+        + (pastBlind ? " · a window in the past never sees it" : " · A WINDOW IN THE PAST SHOWED IT"));
   });
 
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
@@ -953,6 +901,7 @@
     const errs2 = [];
     const onE = e => errs2.push(String(e.message || e.error).slice(0, 70));
     window.addEventListener("error", onE);
+    const viewL = { ...view }; setView({ res: "1D" }, true); paint();
     const bad = [], opts = [...$("ownMode").options].map(o => o.value).filter(v => v !== "raw"), tkL = selectedTicker, resL = $("stockInterval").value;
     let served = 0;
     for (const v of opts) {
@@ -960,9 +909,9 @@
       let threw = null;
       try { _stockKey = ""; render(); } catch (e) { threw = String(e.message || e).slice(0, 44); }
       if (threw) { bad.push(v + " THREW: " + threw); continue; }
-      const k = _candleS.key(tkL, resL, undefined, undefined, undefined, v);
-      await until(() => { const e = _candleS.map[k]; return e && !e.loading; }, 60000);
-      const e = _candleS.map[k];
+      const kOf = () => Object.keys(_candleS.map).find(k2 => { const e2 = _candleS.map[k2]; return !!(e2 && e2._args && e2._args[0] === tkL && e2._args[1] === resL && e2._args[5] === v); });   // the lens's entry, by what it was asked
+      await until(() => { const e2 = _candleS.map[kOf()]; return e2 && !e2.loading; }, 60000);
+      const e = _candleS.map[kOf()];
       if (!e) { bad.push(v + " never asked the server"); continue; }
       if (e.err) { bad.push(v + " server error: " + e.err); continue; }
       try { _stockKey = ""; render(); } catch (e2) { threw = String(e2.message || e2).slice(0, 44); }
@@ -977,7 +926,7 @@
     window.removeEventListener("error", onE);
     for (const id of boxes) { if ($(id) && $(id).checked !== wasBox[id]) { click($(id)); } }
     $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
-    selectedTicker = wasSel; _dockOpen.chart = wasChart; _stockKey = ""; paint();
+    selectedTicker = wasSel; _dockOpen.chart = wasChart; view = viewL; _applyView(); _stockKey = ""; paint();
     const ok = !bad.length && !errs2.length && served >= 2;   // the two served lenses (SPY, pairwise): the PIT cluster lens retired with the old method (2026-09-04); the tree's ÷circle lens is the next job
     log(ok, "÷ lenses: every overlay draws on every served lens",
         ok ? opts.length + " lenses × " + boxes.length + " overlays clean · " + served + " served series drawn as lines, badges named" + (served < opts.length ? " (" + (opts.length - served) + " undefined for " + tkL + ", said so)" : "")
@@ -1289,12 +1238,11 @@
   // the structure no longer binding. Map: a 1-year tiling window and a +3 months colour offset (sector grouping: no
   // clustering job). Steps past either end stay put; the tooltip names both dates.
   await step("cursor bounds: each cursor's range is its consumer's windows, steps stop at the ends", async () => {
-    const was = { comove: _dockOpen.comove, cmPeriod: $("cmPeriod").value, cmColorWin: $("cmColorWin").value, cmSlider: $("cmSlider").value, slider: $("slider").value, tileWindow: $("tileWindow").value, colorOffset: $("colorOffset").value, mapGroup: $("mapGroup").value, sizeMetric: $("sizeMetric").value, freeze: $("cmFreeze").checked, freezeAt: $("cmFreezeAt").value, sync: $("syncWin").checked };
+    const was = { comove: _dockOpen.comove, cmPeriod: $("cmPeriod").value, cmColorWin: $("cmColorWin").value, cmSlider: $("cmSlider").value, slider: $("slider").value, tileWindow: $("tileWindow").value, colorOffset: $("colorOffset").value, mapGroup: $("mapGroup").value, sizeMetric: $("sizeMetric").value, freeze: $("cmFreeze").checked, freezeAt: $("cmFreezeAt").value };
     let notes = [], okP = false, okF = false, okM = false;
     const t0b = Date.now(), last = dates.length - 1;
     try {
       if (!was.comove) { click($("dockComove")); paint(); }
-      $("syncWin").checked = false;                // each cursor on its own for the measurement
       if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
       $("cmPeriod").value = "252"; $("cmPeriod").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "21"; $("cmColorWin").dispatchEvent(new Event("input"));
@@ -1330,7 +1278,6 @@
       $("cmFreeze").checked = was.freeze; $("cmFreezeAt").value = was.freezeAt; cmFreezeOption(was.freeze, was.freezeAt);
       $("cmPeriod").value = was.cmPeriod; $("cmPeriod").dispatchEvent(new Event("input")); $("cmColorWin").value = was.cmColorWin;
       $("sizeMetric").value = was.sizeMetric; $("tileWindow").value = was.tileWindow; $("colorOffset").value = was.colorOffset; $("mapGroup").value = was.mapGroup; $("mapGroup").dispatchEvent(new Event("input"));
-      $("syncWin").checked = was.sync;
       render();                                    // ranges back to the inherited windows before the cursors are put back
       $("slider").value = was.slider; $("cmSlider").value = was.cmSlider; $("cmSlider").dispatchEvent(new Event("input"));
       if (!was.comove) { click($("dockComove")); paint(); }
@@ -2057,7 +2004,7 @@
       $("indAdd").click();
       const ds = activeInds.slice(n0).filter(x => x.key === "swturn"), d = ds[0], d2 = ds[1];
       const spec = d ? indSpec(d, 0, 10) : "", spec2 = d2 ? indSpec(d2, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D" + winQ("2025-06-02", "2026-09-30") + "&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, rects = (r.rects || {})[spec] || [], m2 = (r.meta || {})[spec2] || {};
       ok = inputShown && closesFixed && freed && waits && refused && noCloseExit && noIbkr && flagshipClear && asks && refused2
         && spec === "swturnwigtrailwig:2,0.5~xresting/resting/trailing/hit" && /resting buy \u00b7 exits resting \u00b7 IBKR trailing stop \u00b7 unclear minute: stop hit/.test(indLabel(d))
@@ -2093,7 +2040,7 @@
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
       const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D" + winQ("2025-06-02", "2026-09-30") + "&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {}, f = followsTurns((r.rects || {})[spec] || [], (r.marks || {})[specW] || []);
       ok = offered && fixed && spec === "swturnvwwig:2~xnext_open/next_open" && specW === "swingsvwwig:2" && /on VWAP/.test(indLabel(d)) && /on VWAP/.test(indLabel(sw))
         && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok;
@@ -2151,7 +2098,7 @@
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
       const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&start=2024-06-03&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D" + winQ("2024-06-03", "2026-09-30") + "&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {};
       ok = hiddenAtr && shownWig && numShown && stopHiddenAtr && stopShown && spec === "swturnwig63trailwig20:2,0.5~xnext_open/resting/replaced" && specW === "swingswig63:2"
         && /2\u00d7wiggle\(63\)/.test(indLabel(d)) && /trailing 0\.5\u00d7wiggle\(20\)/.test(indLabel(d)) && /2\u00d7wiggle\(63\)/.test(indLabel(sw))
@@ -2192,12 +2139,12 @@
     let ok = false, note = "";
     try {
       const wallHM = ms => new Date(ms).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit" });
-      const cd = await fetch("/candles?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h&start=2026-08-03&end=2026-08-04").then(x => x.json());
+      const cd = await fetch("/candles?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h" + winQ("2026-08-03", "2026-08-04") + "").then(x => x.json());
       const cs = cd.candles || cd;
       const cut = cs.length === 14 && wallHM(cs[0].t) === "09:30" && wallHM(cs[0].tEnd) === "10:30" && wallHM(cs[6].t) === "15:30" && wallHM(cs[6].tEnd) === "16:00";
       const res = [];
       for (const [S, W] of [["swturnclwig:2~xnext_open/next_open", "swingsclwig:2"], ["swturnvwwig:2~xnext_open/next_open", "swingsvwwig:2"]]) {
-        const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h&start=2026-08-03&end=2026-09-30&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
+        const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h" + winQ("2026-08-03", "2026-09-30") + "&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
         const m = (r.meta || {})[S] || {}, mw = (r.meta || {})[W] || {}, f = followsTurns((r.rects || {})[S] || [], (r.marks || {})[W] || []);
         res.push({ S, ok: !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok, n: f.n, thr: [m.thrLast, mw.thrLast], err: m.error || mw.error });
       }
@@ -2264,12 +2211,11 @@
   });
 
   await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
-    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap(), syncWas = $("syncWin").checked;
+    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
     let ok = false, note = "";
-    const head = () => { const m = ($("stockHead") || {}).textContent.match(/(\d{4}-\d\d-\d\d) \u2192 ([\d-]+(?: [\d:]+)?) \u00b7 (\d+)/); return m ? m[1] + " \u2192 " + m[2] : null; };
-    const landed = t => until(() => { paint(); return !!_intra && _intra.key.startsWith(t + "|") && !!head(); }, 30000);
+    const head = () => { const m = $("stockRange").textContent.match(/^(.+?) \u2192 (.+?) \u00b7 (\d+) candles/); return m ? m[1] + " \u2192 " + m[2] : null; };   // the window's first and last candle, as the readout says them
+    const landed = t => until(() => { const W = drawn(); return !!W && !!W.bv.src && W.bv.src._args[0] === t && !W.bv.src.loading && !!head(); }, 30000);
     try {
-      $("syncWin").checked = false;
       selectedTicker = ID.AAPL; setView({ mid: (dates.length - 260) + 1 - (126) / 2, len: 126, res: "1D" }, true); paint();
       const v0 = JSON.stringify(view);
       $("slider").value = dates.length - 300;
@@ -2292,31 +2238,32 @@
       ok = daily && still && dragged;
       note = "daily: the header, a stock, another after the date moved - the window the same=" + daily + " | 2-hour at " + dates[dates.length - 400] + ": " + h0 + ", after four clicks " + hs.join(" / ") + " =" + still + " | dragged to " + hd + ", a click: " + hd2 + " =" + dragged;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("syncWin").checked = syncWas; $("slider").value = sliderWas; delete INSTR["\u2300rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    finally { $("slider").value = sliderWas; delete INSTR["\u2300rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, "a click charts the name, nothing else: the window stays through a basket's header, stock clicks and a moved treemap date; on a 2-hour chart in the past four clicks leave it in place and a dragged window stays through a click", note);
   });
 
-  await step("the chart joins the shared date: with sync on the chart's middle sits on the date, its length kept; the treemap's slider moves it; the chart's step moves the treemap's, the List's and the clustering pane's dates to its middle; a period change and a click keep the date; ticked off, the chart stays when the slider moves", async () => {
-    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap(), syncWas = $("syncWin").checked, stepWas = $("stepAmt").value;
+  // nothing else follows; pressing sync puts every pane at the date set last (a slider's close, or the chart's middle), the chart's length kept
+  await step("sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", async () => {
+    const sliderWas = $("slider").value, rankWas = $("rankSlider").value, cmWas = $("cmSlider").value, tkWas = selectedTicker, snap = viewSnap(), stepWas = $("stepAmt").value;
     let ok = false, note = "";
     const slide = c => { $("slider").value = c; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); };
     try {
-      $("syncWin").checked = false;
       selectedTicker = ID.AAPL; setView({ mid: (dates.length - 260) + 1 - (126) / 2, len: 126, res: "1D" }, true); paint();
-      $("syncWin").checked = true;
+      const v0 = JSON.stringify(view), r0 = $("rankSlider").value, m0 = $("cmSlider").value;
       const c1 = dates.length - 500; slide(c1);
-      const placed = atClose(c1) && view.len === 126;
-      $("stepAmt").value = "1M"; stepChart(-1); paint();
-      const c2 = +$("slider").value, follows = c2 === Math.floor(drawnMidT() + 1e-9) - 1 && c2 < c1 && +$("rankSlider").value === c2 && +$("cmSlider").value === c2;   // the panes at the last close at or before the chart's middle
-      $("stockPeriod").querySelector('button[data-d="63"]').click(); paint();
-      const kept = +$("slider").value === c2 && Math.abs(drawnMidT() - _cursorT) <= 0.5 && view.len === 63;
-      chartAtCursor(ID.MSFT); paint(); const clicked = Math.abs(drawnMidT() - _cursorT) <= 0.5 && +$("slider").value === c2;
-      $("syncWin").checked = false; _syncView(); const a0 = JSON.stringify(view); slide(c1); _syncView(); const stays = JSON.stringify(view) === a0;
-      ok = placed && follows && kept && clicked && stays;
-      note = "slider at " + dates[c1] + ": the chart's middle at its close (off by " + (drawnMidT() - c1 - 1).toFixed(2) + ") =" + placed + " | the chart stepped back a month: the shared date " + dates[c2] + ", List " + dates[+$("rankSlider").value] + ", clustering " + dates[+$("cmSlider").value] + " =" + follows + " | 3M: the date kept=" + kept + " | a click kept it=" + clicked + " | sync off, the slider moved: the chart stays=" + stays;
+      const own = JSON.stringify(view) === v0 && $("rankSlider").value === r0 && $("cmSlider").value === m0;   // the treemap's slider moved nothing else
+      click($("syncBtn")); paint(); await settled();
+      const placed = atClose(c1) && view.len === 126 && +$("rankSlider").value === c1 && +$("cmSlider").value === c1;
+      $("stepAmt").value = "21"; click($("stepBack")); paint(); await settled();
+      const T = drawnMidT(), stepOwn = +$("slider").value === c1 && +$("rankSlider").value === c1;   // the chart's step moved no slider
+      click($("syncBtn")); paint();
+      const c2 = Math.floor(T + 1e-9) - 1, follows = c2 < c1 && +$("slider").value === c2 && +$("rankSlider").value === c2 && +$("cmSlider").value === c2;   // the panes at the last close at or before the chart's middle - the date set last
+      ok = own && placed && stepOwn && follows;
+      note = "the slider to " + dates[c1] + ": the chart and the other sliders stay=" + own + " | sync: the chart's middle at its close (off by " + (drawnMidT() - c1 - 1).toFixed(2) + "), the List and clustering there=" + placed
+        + " | the chart stepped back a month: the sliders stay=" + stepOwn + " | sync: every slider at " + dates[c2] + " (the chart's middle)=" + follows;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("syncWin").checked = syncWas; $("stepAmt").value = stepWas; $("slider").value = sliderWas; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
-    log(ok, "the chart joins the shared date: its middle sits on the date with its length kept; the slider moves it; its step moves the three cursors to its middle; a period change and a click keep the date; ticked off it stays", note);
+    finally { $("stepAmt").value = stepWas; $("slider").value = sliderWas; $("rankSlider").value = rankWas; $("cmSlider").value = cmWas; cmAtSync(); rankAtSync(); navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, "sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", note);
   });
 
   // stop out; the spec carries "re"; the server counts re-entries and serves the resting level.
@@ -2569,27 +2516,26 @@
   });
 
   // ranks as of its own cursor, shows the date, joins the sync, and the layout carries it.
-  await step("the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync cursor dates joins all three; the layout keeps a scrubbed-back List cursor", async () => {
-    const dockWas = { ..._dockOpen }, sWas = $("slider").value, cWas = $("cmSlider").value, rWas = $("rankSlider").value, syncWas = $("syncWin").checked, curWas = _curTouch;
+  await step("the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", async () => {
+    const dockWas = { ..._dockOpen }, sWas = $("slider").value, cWas = $("cmSlider").value, rWas = $("rankSlider").value, curWas = _curTouch;
     let ok = false, note = "";
     try {
-      _dockOpen.rank = true; _dockKey = ""; $("syncWin").checked = false; paint();
+      _dockOpen.rank = true; _dockKey = ""; paint();
       const iL = dates.length - 150;
       $("rankSlider").value = iL; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
       await awaitFrame(() => rankStamp("asof") === dates[iL] && $("rankBody").querySelector(".rrow"), 15000);
       const ranked = rankStamp("asof") === dates[iL], readout = $("rankAt").textContent === dates[iL], mapStayed = $("slider").value === sWas;
-      $("syncWin").checked = true; $("syncWin").dispatchEvent(new Event("change", { bubbles: true })); paint();   // checking adopts the LAST-SET cursor - the List's
+      click($("syncBtn")); paint();                                       // SYNC: every pane at the date set last - the List's
       const adopted = +$("slider").value === iL && +$("cmSlider").value === iL;
       $("slider").value = iL - 30; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const mirrored = +$("rankSlider").value === iL - 30 && $("rankAt").textContent.endsWith(dates[iL - 30]);
-      $("syncWin").checked = false;
+      const mirrored = +$("rankSlider").value === iL && $("rankAt").textContent.endsWith(dates[iL]);   // a later treemap scrub leaves the List where it is (nothing mirrors)
       saveView(); const saved = JSON.parse(localStorage.getItem(VIEWKEY));
-      const carried = saved.rankAtEnd === false && +saved.rankSlider === iL - 30;
+      const carried = saved.rankAtEnd === false && +saved.rankSlider === iL;
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
-      note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " \u00b7 sync adopts the List's date=" + adopted + " \u00b7 a map scrub mirrors into the List=" + mirrored + " \u00b7 layout carries the scrubbed cursor=" + carried;
+      note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " \u00b7 sync puts the panes at the List's date=" + adopted + " \u00b7 a later map scrub leaves the List=" + mirrored + " \u00b7 layout carries the scrubbed cursor=" + carried;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("syncWin").checked = syncWas; $("slider").value = sWas; $("cmSlider").value = cWas; cmAtSync(); $("rankSlider").value = rWas; rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
-    log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync cursor dates joins all three; the layout keeps a scrubbed-back List cursor", note);
+    finally { $("slider").value = sWas; $("cmSlider").value = cWas; cmAtSync(); $("rankSlider").value = rWas; rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
+    log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
   });
 
   // server's columns are checked against the candles' own closes.
@@ -2946,7 +2892,7 @@
       const [r, line] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json())]);
       if (r.error || line.error) { throw new Error(r.error || line.error); }
       const R = (r.rects || {})[sp] || [], x = R.find(t => t.why !== "open"), mem = INSTR[key].members || [], born = INSTR[key].born;
-      const afterBorn = R.length > 0 && R.every(t => line.candles[t.a].date > born);   // THE ENGINE REFUSES THE BASKET BEFORE IT EXISTS (2026-10-08): its line's past is drawn, never traded
+      const afterBorn = R.length > 0 && R.every(t => line.candles[t.a].t >= born);   // every entry's candle begins at or after the moment the basket exists   // THE ENGINE REFUSES THE BASKET BEFORE IT EXISTS (2026-10-08): its line's past is drawn, never traded
       const day = {};
       for (const t of mem) { day[t] = {}; for (const c of (await fetch("/candles?ticker=" + t + "&res=1D").then(y => y.json())).candles) { day[t][c.date] = c; } }
       const L = line.candles, dec = x ? L[x.a - 1].date : null, ea = x ? L[x.a].date : null, eb = x ? L[x.b].date : null;
@@ -3184,7 +3130,7 @@
       const d = activeInds[activeInds.length - 1];
       const named = d.key === "sma" && d.on === ID.SPY && d.sres === "1h" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
-      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0", qh = "&start=" + dates[dates.length - 10] + "&eth=0";
+      const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
                                              fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + qh).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -3223,7 +3169,7 @@
       const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === "1h" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
       const placed = !!d && d.on === ID.QQQ && d.sres === "1h" && !!sw && $("showNdq").checked;
       const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 60000);
-      const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1h", ""), q = "&start=" + dates[dates.length - 15] + "&eth=0";
+      const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1h", ""), q = "&t0=" + _calT.pre[dates.length - 15] + "&eth=0";
       const [r, rh, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q + "&ind=" + encodeURIComponent(base)).then(x => x.json()),
                                                  fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error || rh.error) { throw new Error(r.error || rh.error); }
@@ -3267,7 +3213,7 @@
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const text = ruleText(d), legend = () => $("priceChart").textContent;
       const drawn = await until(() => { paint(); return !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 60000);
-      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0", qh = "&start=" + dates[dates.length - 10] + "&eth=0";   // SPY's hours from two sessions before the chart: the rule's line reads as much as it needs
+      const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";   // SPY's hours from two sessions before the chart: the rule's line reads as much as it needs
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
                                              fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + qh).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
@@ -3339,7 +3285,7 @@
       activeInds.push(sw); renderChips();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], pc = $("priceChart"), vb = () => pc.viewBox.baseVal;
-      await until(() => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return vb().height > 0 && e && e.textContent !== "working…"; }, 60000);   // the run landed: nothing else redraws the chart while the check waits
+      await until(() => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return vb().height > 0 && e && e.textContent !== "working…" && ![_indS, _candleS].some(st => Object.values(st.map).some(x => x && x.loading)) && !Object.keys(_deriveBusy).length; }, 60000);   // the run and every other reply landed - the indicators' (one request each), the candles' and the treemap's derivations: a late one draws the pane again inside the control   // the run landed: nothing else redraws the chart while the check waits
       const run = async () => {                    // the editor opened, the chart drawn while it stands, the editor closed
         _ruleEdId = d.id; ruleEdRender(); await new Promise(r => setTimeout(r, 400));
         _stockKey = ""; render(); await new Promise(r => setTimeout(r, 400));
@@ -3648,7 +3594,7 @@
       selectedTicker = ID.MSFT; paint();
       const frameOnAnotherStock = !!pane();
       ok = landed && held.every(Boolean) && frameOnAnotherStock && inFlight.every(Boolean) && heldOver.every(Boolean) && rowsSame.every(Boolean) && rowOrder;
-      const askedF = indRequests(_ssa, _ssb).filter(r => r.kind !== "flow").map(r => r.spec), heldF = _indHeld ? _indHeld.specs.split(",") : [];
+      const askedF = (W => indRequests(W ? W.a : 0, W ? W.b : 0))(_drawnWin).filter(r => r.kind !== "flow").map(r => r.spec), heldF = _indHeld ? _indHeld.specs.split(",") : [];
       const holdF = _indHeld ? ("held layer: trades " + _indHeld.layer.trades.length + ", specs match=" + (_indHeld.specs === askedF.join(",")) + (_indHeld.specs === askedF.join(",") ? "" : " (held-only: " + heldF.filter(x => !askedF.includes(x)).join(";") + " | asked-only: " + askedF.filter(x => !heldF.includes(x)).join(";") + ")")) : "no held layer";   // forensics (2026-09-28): what the hold had to offer at the last move, and where its spec list parted from the ask
       const loadF = Object.keys(_indS.map).filter(k => _indS.map[k] && _indS.map[k].loading).map(k => k.slice(0, 80)).join(" | ");
       note = "a request really in flight after each move=" + inFlight.join(",") + " \u00b7 the readers' bands still drawn=" + heldOver.join(",") + " \u00b7 the strip's rows in the same slots=" + rowsSame.join(",") + " \u00b7 rows read top to bottom as the chips left to right=" + rowOrder + " \u00b7 landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
@@ -3863,15 +3809,15 @@
       _panelList = "trades"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-i]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-i]")], row = rows[rows.length - 1];
-      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = _ssb - _ssa + 1, nav0 = _navBack.length;
+      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = winT()[1] - winT()[0], nav0 = _navBack.length;
       sc.scrollTop = 200; const sc0 = sc.scrollTop;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
-      const mid = Math.round((+row.dataset.i + +row.dataset.o) / 2), span1 = _ssb - _ssa + 1;
-      const centred = _ssa <= mid && mid <= _ssb && Math.abs((_ssa + _ssb) / 2 - mid) <= 1 + span1 * 0.05;
+      const mid = Math.round((+row.dataset.i + +row.dataset.o) / 2), [W0, W1] = winT(), span1 = W1 - W0;
+      const centred = W0 <= mid + 0.5 && mid + 0.5 <= W1 && Math.abs((W0 + W1) / 2 - (mid + 0.5)) <= 1 + span1 * 0.05;   // the trade's middle session at the window's middle (trading time)
       const untouched = $("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0 && $("stockInterval").value === res0 && span1 === span0;
       const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack.length === nav0 + 1;
       ok = centred && untouched && noBtn && scrollKept && navGrew && selectedTicker === row.dataset.tk;
-      note = "trade " + row.dataset.tk + " " + dates[+row.dataset.i] + " -> " + dates[+row.dataset.o] + ": centred=" + centred + " (window " + dates[_ssa] + " .. " + dates[_ssb] + ") \u00b7 span " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " \u00b7 backtest window/scrubber untouched=" + ($("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0) + " \u00b7 no back button=" + noBtn + " \u00b7 list scroll " + sc0 + " -> " + sc.scrollTop + " \u00b7 \u27e8 armed=" + navGrew;
+      note = "trade " + row.dataset.tk + " " + dates[+row.dataset.i] + " -> " + dates[+row.dataset.o] + ": centred=" + centred + " (window T " + W0.toFixed(1) + " .. " + W1.toFixed(1) + ") \u00b7 span " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " \u00b7 backtest window/scrubber untouched=" + ($("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0) + " \u00b7 no back button=" + noBtn + " \u00b7 list scroll " + sc0 + " -> " + sc.scrollTop + " \u00b7 \u27e8 armed=" + navGrew;
       if (navGrew) { navBack(); }
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { _panelList = wasList; _listKey = ""; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; } selectedTicker = tkWas; _dockOpen.chart = chartWas; _dockKey = ""; _stockKey = ""; paint(); }
@@ -4098,7 +4044,7 @@
       const shown = $("rankNGrp").style.display !== "none";
       const B = _mapRanked.baskets, sizes = B.map(b => b.rows.length), vals = B.map(b => b.rows.map(r => r.sz));
       const N = sizes.reduce((x, y) => x + y, 0), cut20 = sizes.slice(0, -1).every(z => z === 20) && sizes[sizes.length - 1] === (N % 20 || 20) && B.length === Math.ceil(N / 20)
-        && _mapRanked.hidden === 0 && N === _mapRanked.names && B.every((b, k) => b.recipe && b.recipe.lo === 20 * k + 1 && b.recipe.hi === 20 * k + b.rows.length && b.recipe.as_of === dates[dates.length - 60]);
+        && _mapRanked.hidden === 0 && N === _mapRanked.names && B.every((b, k) => b.recipe && b.recipe.lo === 20 * k + 1 && b.recipe.hi === 20 * k + b.rows.length && b.recipe.as_of === _calT.post[dates.length - 60]);
       // THE SEAM (2026-10-08): the boxes are the server's ranking AS OF the close; the map's other groupings size the same tiles by /derive over the
       // whole dataset - for a measure not in price units (beta) both must order the day's names the same, value for value
       const iC = dates.length - 60, wC = mapWinDays();
@@ -4115,7 +4061,7 @@
       const lbl = [...$("map").querySelectorAll("text.sector-label")].find(t2 => { const d2 = d3.select(t2).datum(); return d2 && d2.data && d2.data.rank && d2.data.ord === 0; });
       lbl.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       const key = "\u2300" + top.name, landed = await groupLanded(key), inst = INSTR[key];
-      const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && inst.born === dates[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
+      const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && inst.born === _calT.post[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
       ok = shown && cut20 && ranked && named && cap && reshaped && seamOk && charted;
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
       note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && inst.born) + ": " + charted;
@@ -4133,14 +4079,14 @@
       chartGroupAvg("rig intraday", rigRecipe(dates.length - 40, 1, 3), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
       setView({ mid: "live", len: 5, res: "15m" });
-      const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && _intra && _intra.bv && _intra.bv.n > 20; }, 60000);
+      const drawnOk = await until(() => { const W = drawn(); return selectedTicker === key && !!W && W.bv.n > 20; }, 60000);
       const mem = await groupLanded(key), s0 = dates[dates.length - 6], base = INSTR[key].from;
-      const addr = seriesQuery(key, "15m", s0, undefined, undefined, "hold");
+      const addr = seriesQuery(key, "15m", _calT.pre[_dayIdx.get(s0)], undefined, undefined, "hold");
       const [g, gd, ...ms] = await Promise.all([fetch("/candles?" + addr).then(x => x.json()), fetch("/candles?" + seriesQuery(key, "1D", undefined, undefined, undefined, "hold")).then(x => x.json()),
-        ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&start=" + s0 + "&eth=0").then(x => x.json())), ...mem.map(t => fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()))]);
+        ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&t0=" + _calT.pre[_dayIdx.get(s0)] + "&eth=0").then(x => x.json())), ...mem.map(t => fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()))]);
       if (g.error) { throw new Error(g.error); }
       const G = g.candles, today = G[G.length - 1].date, M15 = ms.slice(0, mem.length).map(x => x.candles), MD = ms.slice(mem.length).map(x => x.candles);
-      const bp = MD.map(D => (D.find(c => c.date === base) || {}).c);
+      const bp = MD.map(D => (D.find(c => c.date === base) || {}).o);   // bought at its first day's OPEN (2026-10-11: the open of the candle after the last one it was chosen from)
       const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null);
       let n = 0, bad = 0;
       const lastOf = new Map();
@@ -4157,8 +4103,8 @@
       }
       const daily = new Map(gd.candles.map(c => [c.date, c.c]));
       const seam = [...lastOf.values()].every(c => daily.has(c.date) && Math.abs(c.c - daily.get(c.date)) < 1e-9) && lastOf.size >= 3;
-      ok = drawn && closesOnly && n > 50 && bad === 0 && seam;
-      note = "drawn at 15 minutes=" + drawn + " | closes only=" + closesOnly + " | " + n + " mid-session closes by hand from the members' own 15-minute closes, mismatches " + bad + " | each of " + lastOf.size + " sessions' last close = its daily point=" + seam;
+      ok = drawnOk && closesOnly && n > 50 && bad === 0 && seam;
+      note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " mid-session closes by hand from the members' own 15-minute closes, mismatches " + bad + " | each of " + lastOf.size + " sessions' last close = its daily point=" + seam;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
     log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own, each session's last close its daily point", note);
@@ -4176,10 +4122,10 @@
       const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
       activeInds.push(mc, d); renderChips(); _stockKey = ""; render();
       const legend = () => $("priceChart").textContent;
-      const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 90000);
-      const mem = INSTR[key].members || [], s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", s0, undefined, undefined, groupLens(key));
+      const drawnOk = await until(() => { paint(); return selectedTicker === key && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 90000);
+      const mem = INSTR[key].members || [], s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", _calT.pre[_dayIdx.get(s0)], undefined, undefined, groupLens(key));
       const [r, line, ...mc15] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
-        ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&start=" + s0 + "&eth=0").then(x => x.json()))]);
+        ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&t0=" + _calT.pre[_dayIdx.get(s0)] + "&eth=0").then(x => x.json()))]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
       const Lc = line.candles, today = Lc[Lc.length - 1].date, M = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], R = (r.rects || {})[sp] || [];
       const known = (...v) => v.every(x => x != null);
@@ -4196,8 +4142,8 @@
         n++;
         if (Math.abs(x.pct - want) > 1e-6) { bad++; }
       }
-      ok = drawn && R.length >= 3 && entriesOk && exitsOk && n >= 2 && bad === 0 && sp.startsWith("rule:");
-      note = "drawn at 15 minutes, no refusal=" + drawn + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute opens, mismatches " + bad;
+      ok = drawnOk && R.length >= 3 && entriesOk && exitsOk && n >= 2 && bad === 0 && sp.startsWith("rule:");
+      note = "drawn at 15 minutes, no refusal=" + drawnOk + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute opens, mismatches " + bad;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes, entries after up-crosses, each trade's % by hand from the members' own 15-minute opens", note);
@@ -4209,8 +4155,8 @@
     // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
     // group through the real path must land server candles whose base bar is exactly 100 and whose header
     // says "group avg" — the browser holds only the group's identity, never a series.
-    const ivWas = $("stockInterval").value;         // THE RIG READS DAILY BARS (2026-09-04: a saved view in weekly candles made the first bar a week's close, 101.38, not the base day's 100 - the rig's assumption, not the app's defect): pin the candle size for the measurement, restore after
-    $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("input")); paint();
+    const viewWas = { ...view };                    // THE RIG READS 1-DAY CANDLES over the whole history (its past and its first day): the window set for the measurement, restored after
+    setView({ len: "max", res: "1D" }, true); paint();
     const sliderWas = $("slider").value; $("slider").value = dates.length - 300;   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
     chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
     const gk = Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); });
@@ -4219,7 +4165,11 @@
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
     await groupLanded("⌀rig grp");
     const fromD = dates[dates.length - 300 + 1], g0 = gc.findIndex(c => c.date === fromD);
-    const rigOk = gc.length > 2 && g0 > 0 && gc[g0].c === 100 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].from === fromD
+    const rmem = INSTR["⌀rig grp"].members || [], rown = {};
+    for (const t of rmem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); rown[t] = new Map(d.candles.map(c => [c.date, c])); }
+    const prevD = dates[dates.length - 300], mean = f => rmem.reduce((m, t) => m + f(rown[t].get(fromD), rown[t].get(prevD)), 0) / rmem.length;
+    const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) / mean((b, p) => b.o / p.c) : null;   // REBALANCED, 100 AT ITS FIRST DAY'S OPEN (2026-10-11): its value there is the previous close's level x the mean of open / previous close - so its first close reads 100 x mean(close / previous close) / mean(open / previous close)
+    const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].from === fromD
       && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
     $("slider").value = sliderWas;
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
@@ -4268,9 +4218,9 @@
     delete INSTR["⌀rig grp"];
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = "";   // the user's dock layout back exactly as inherited
-    selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("input")); paint();
+    selectedTicker = selWas; _dockOpen.chart = chartWas; view = viewWas; _applyView(); _stockKey = ""; paint();
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
-        (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
+        (rigOk ? "server group candles: 100 at its first day's open, closes-only, no client series" : "group candles " + (gc.length ? "first day " + (g0 > 0 ? gc[g0].c : "none") + " want " + want1 + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
         " · shown=" + rigShown + " watchHidden=" + watchHid + " · root mass " + d1.note + " · sub-mass " + d2.note);
   });
 
@@ -4297,7 +4247,7 @@
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
       const key = selectedTicker || "", got = await groupLanded(key, 120000), inst = INSTR[key] || {};
-      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && inst.born === dates[wb];
+      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && inst.born === _calT.post[wb];
       note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the mass's own " + (got ? got.length : "-") + ": " + (!!got && got.slice().sort().join() === want) + " | born " + inst.born + " = the pane's tree close " + dates[wb];
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; _stockKey = ""; paint(); }
@@ -4419,30 +4369,22 @@
     log(ok, "RS metrics: served, offered, honest nulls", "menu=" + inMenu + " fmt=" + pct + " · rscrowd " + vals.length + " names, " + nulls + " with no crowd (null) · rsrsp " + rvals.length + " values, finite=" + rfin);
   });
 
-  // the chart and disabled their controls; the new one shares only the cursor DATE - last writer wins,
-  // both directions, nothing disables, windows stay owned per pane). Asserts: checking adopts the
-  // last-touched cursor into the other pane; either slider mirrors to the other while on; the timeline
-  // marker follows the last writer; unchecking decouples; no control disabled at any point.
-  await step("sync cursor dates: last writer wins, both directions", async () => {
-    const swWas = $("syncWin").checked, sldWas = $("slider").value, cmWas = $("cmSlider").value;
-    if (swWas) { click($("syncWin")); } paint();                   // start decoupled
-    const rm = cursorRange("map"), rp = cursorRange("pane"), lo = Math.max(rm.lo, rp.lo), hi = Math.min(rm.hi, rp.hi);   // the hand-off shares a DATE; each cursor clamps to ITS legal range (2026-09-04) - so the dates this check passes across must be legal for both
-    const v1 = Math.min(hi, lo + 10), v2 = Math.min(hi, lo + 110), v3 = Math.min(hi, lo + 210);
-    $("slider").value = v1; $("slider").dispatchEvent(new Event("input")); paint();   // last touch = the map
-    click($("syncWin")); paint();                                  // ON -> adopts the map's cursor
-    const adopted = +$("cmSlider").value === v1;
-    $("cmSlider").value = v2; $("cmSlider").dispatchEvent(new Event("input")); paint();
-    const mirrored = +$("slider").value === v2;
+  // other; the timeline marker follows the last pane touched; pressing sync puts every pane at the date set last; nothing disables.
+  await step("sync is a button: each slider its own, sync puts every pane at the date set last", async () => {
+    const sldWas = $("slider").value, cmWas = $("cmSlider").value;
+    const rm = cursorRange("map"), rp = cursorRange("pane"), lo = Math.max(rm.lo, rp.lo), hi = Math.min(rm.hi, rp.hi);   // each cursor clamps to ITS legal range (2026-09-04) - so the dates this check passes across both are inside both
+    const v1 = Math.min(hi, lo + 10), v2 = Math.min(hi, lo + 110);
+    $("slider").value = v1; $("slider").dispatchEvent(new Event("input")); paint();
+    $("cmSlider").value = v2; $("cmSlider").dispatchEvent(new Event("input")); paint();   // the last touch: the clustering pane
+    const own = +$("slider").value === v1 && +$("cmSlider").value === v2;               // neither slider moved the other
     const mkOk = Math.abs(parseFloat(($("tlmarker") && $("tlmarker").style.left) || "-1") - v2 / (dates.length - 1) * 100) < 0.5;
-    const enabled = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod", "cmSlider"].every(id => !$(id).disabled);
-    click($("syncWin")); paint();                                  // OFF
-    $("slider").value = v3; $("slider").dispatchEvent(new Event("input")); paint();
-    const decoupled = +$("cmSlider").value === v2;
+    click($("syncBtn")); paint();
+    const synced = +$("slider").value === v2 && +$("cmSlider").value === v2 && +$("rankSlider").value === v2;   // every pane at the date set last
+    const enabled = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod", "cmSlider", "syncBtn"].every(id => !$(id).disabled);
     $("slider").value = sldWas; $("slider").dispatchEvent(new Event("input"));
     $("cmSlider").value = cmWas; $("cmSlider").dispatchEvent(new Event("input")); paint();
-    if (swWas) { click($("syncWin")); } paint();                   // leave as found
-    log(adopted && mirrored && mkOk && enabled && decoupled, "sync cursor dates: last writer wins, both directions",
-        "check adopts last-touched=" + adopted + " \u00b7 pane->map mirror=" + mirrored + " \u00b7 timeline marker follows=" + mkOk + " \u00b7 nothing disabled=" + enabled + " \u00b7 uncheck decouples=" + decoupled);
+    log(own && mkOk && synced && enabled, "sync is a button: each slider its own, sync puts every pane at the date set last",
+        "each slider its own=" + own + " \u00b7 timeline marker follows the last touched=" + mkOk + " \u00b7 sync puts all three at the clustering pane's date=" + synced + " \u00b7 nothing disabled=" + enabled);
   });
 
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income

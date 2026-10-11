@@ -293,6 +293,19 @@ def _groups(cal, unit, n):
     return cal._ns_groups[key]
 
 
+def per_session(cal, size):
+    """HOW MANY CANDLES OF A SIZE A SESSION HOLDS, as the calendar has them on average (2026-10-11 - the chart picks its automatic size by
+    it): a fixed length counted from the session's open, the last one cut short counting; a size made of trading days, one over the trading
+    days its candles hold."""
+    import numpy as np
+    n, unit = size_of(size)
+    if unit.length is not None:
+        _pre, op, cl, _post = _day_arrays(cal)
+        return float(np.mean(-(-(cl - op) // (n * unit.length))))
+    _number, first, _last = _groups(cal, unit, n)
+    return len(first) / float(len(cal.dates))
+
+
 def nests(cal, inner, outer):
     """Whether every candle of size `inner` lies inside one candle of size `outer` - the candles a larger one can be built from. Two
     fixed lengths counted from the start of a part: when the outer is a whole number of inner ones; a fixed length inside a size made of
