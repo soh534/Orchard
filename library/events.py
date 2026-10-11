@@ -1,14 +1,12 @@
 """EVENTS on the chart (L2): the earnings markers with their EPS bars, and the market-wide macro lines (FOMC /
 CPI / jobs from viz/macro.json; OpEx, quad witching, month-end and Russell days from calendar math over the
-trading calendar) — LANDED ON THE CANDLES SERVER-SIDE. The browser asks for `earn` / `macro` on the same
-series address as /candles and draws lines/letters/bars at the bar positions it gets; it joins nothing.
+trading calendar). The browser asks for `earn` / `macro` on the same series address as /candles.
 
-Bar positions are FRACTIONAL where the event sits in a gap: a pre-open release (08:30 ET) or an earnings
-reaction (the first session that trades on the news) is `k - 0.5` = the gap before candle k; a mid-session
-event (FOMC 14:00 ET) and the all-day calendar events sit ON their candle. On W/M candles an event inside a
-bucket sits ON the bucket (k) unless it is the bucket's first session (k - 0.5) — the same rule the daily
-markers follow. Intraday: 14:00 ET → the candle containing 14:00; 08:30 ET → the candle containing it when
-extended hours are shown, else the gap before the day's first candle; all-day → the gap before the day.
+AN EVENT IS A MOMENT (2026-10-12): each one goes out with
+its moment (`at`, epoch ms) - a release before the open 08:30 (CPI, jobs), an afternoon one 14:00 (FOMC), an expiration, a rebalance
+or a reconstitution at the session's close (the closing auction they trade in), an earnings release by the open of the first session
+that trades on it (the source names that session, not the minute) - and the page places it where it is, by the cursor line's rule: on
+the candle whose time holds it, at its spot, or in the gap between two candles.
 
 EPS bars (the browser's earnBarsFor, moved here): each marker claims the latest UNCLAIMED fiscal quarter that
 ended before the reaction day (≤ 140 days), and reports eps / ni / rev / fiscal label / TTM P/E at the
@@ -78,45 +76,30 @@ def macro_days(dates):
     return out
 
 
-# ---------------------------------------------------------------- landing on candles -------------------
+# ---------------------------------------------------------------- an event's moment -------------------
 _AT = {"pre": "08:30", "mid": "14:00"}      # a release's moment: before the open (CPI, jobs), mid-afternoon (FOMC)
 
 
-def _land(cands):
-    """Closures that place a (date, kind) on this candle series -> a fractional candle position or None. ONE RULE AT EVERY SIZE
-    (2026-10-11): the event is a moment - a whole-day event its trading day's start, a release before the open 08:30, an afternoon one
-    14:00 - and it lands ON the candle whose stretch holds it, else in the gap before the first candle after it (k + 0.5 after the
-    candle before it); outside the trading days the series covers, nowhere."""
-    cal = XT.Calendar.xnys()
-    pre, _op, _cl, post = XT.day_parts(cal)
-    starts = [c["t"] for c in cands]
-    lo = int(pre[XT.days_of(cal, [cands[0]["t"] * 1_000_000])[0]]) // 1_000_000
-    hi = int(post[XT.days_of(cal, [cands[-1]["tEnd"] * 1_000_000 - 1])[0]]) // 1_000_000
-    def at(d, kind):
-        if not cal.has(d):
-            return None
-        m = (XT.parts_ns(cal, d)[0] if kind == "day" else XT.et(d, _AT[kind])) // 1_000_000
-        if m < lo or m >= hi:
-            return None
-        k = bisect.bisect_right(starts, m) - 1
-        if k >= 0 and m < cands[k]["tEnd"]:
-            return float(k)
-        return k + 0.5
-    return at
+def _moment(d, kind, cal):
+    """The moment (epoch ms) of an event on session d: a release at its hour, a calendar event ("day": an expiration, a rebalance, a
+    reconstitution) at the session's close, an earnings release ("open") by the session's open."""
+    if kind in _AT:
+        return XT.et(d, _AT[kind]) // 1_000_000
+    return (cal.close(d) if kind == "day" else cal.open(d)) // 1_000_000
 
 
 def macro_lines(cands):
-    """[{t, color, letter, label}] on this candle series (bar space, fractional t in gaps), sorted."""
+    """[{at, color, letter, label}] - every macro event whose moment lies in this candle series' time (epoch ms), in order."""
     if not cands:
         return []
-    ds = dq._load()
-    at = _land(cands)
+    cal = XT.Calendar.xnys()
+    lo, hi = cands[0]["t"], cands[-1]["tEnd"]
     out = []
-    for d, kind, color, letter, label in macro_days(ds["dates"]):
-        t = at(d, kind)
-        if t is not None:
-            out.append({"t": t, "color": color, "letter": letter, "label": label})
-    out.sort(key=lambda e: e["t"])
+    for d, kind, color, letter, label in macro_days(dq._load()["dates"]):
+        m = _moment(d, kind, cal)
+        if lo <= m < hi:
+            out.append({"at": m, "color": color, "letter": letter, "label": label})
+    out.sort(key=lambda e: e["at"])
     return out
 
 
@@ -138,7 +121,8 @@ def _guid_for(g, react_date):
 
 
 def earn_events(ticker, cands):
-    """{earn: [t...], bars: [{t, eps, ni, rev, fq, pe, ttm, mix, guid, gap}]} for this candle series."""
+    """{earn: [at...], bars: [{at, eps, ni, rev, fq, pe, ttm, mix, guid, gap}]} for this candle series - each release at its moment
+    (epoch ms: by the open of the first session that trades on it)."""
     if not cands:
         return {"earn": [], "bars": []}
     ds = dq._load()
@@ -146,7 +130,8 @@ def earn_events(ticker, cands):
     if m is None or not m.get("earn"):
         return {"earn": [], "bars": []}
     dates = ds["dates"]
-    at = _land(cands)
+    cal = XT.Calendar.xnys()
+    lo, hi = cands[0]["t"], cands[-1]["tEnd"]
     react_dates = []
     for pos in m["earn"]:                                  # r - 0.5 in the dataset's day space: the reaction session is dates[r]
         r = int(math.ceil(pos))
@@ -154,9 +139,9 @@ def earn_events(ticker, cands):
             react_dates.append(dates[r])
     earn = []; tpos = {}
     for d in sorted(set(react_dates)):
-        t = at(d, "pre")
-        if t is not None:
-            earn.append(t); tpos[d] = t
+        at = _moment(d, "open", cal)
+        if lo <= at < hi:
+            earn.append(at); tpos[d] = at
     bars = []
     if tpos:
         try:
@@ -185,7 +170,7 @@ def earn_events(ticker, cands):
                     if ttm > 0 and px is not None and px > 0:
                         pe = px / ttm
             gd = _guid_for(g, d)
-            bars.append({"t": tpos[d], "eps": best.get("eps"), "ni": best.get("ni"), "rev": best.get("rev"),
+            bars.append({"at": tpos[d], "eps": best.get("eps"), "ni": best.get("ni"), "rev": best.get("rev"),
                          "fq": (best["fp"] + (" FY" + str(best["fy"]) if best.get("fy") else "")) if best.get("fp") else None,
                          "pe": pe, "ttm": ttm, "mix": mix, "guid": gd,
                          "gap": None if best.get("eps") is not None else "no commensurable filed EPS — filings straddle a split"})

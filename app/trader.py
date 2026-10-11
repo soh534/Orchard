@@ -376,7 +376,7 @@ def session_problem(ex):
     return _sp(ex)
 
 
-def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True, *, at):
+def fills_round(books_, brokers, root, t=None, broker_of=None, log=say, gw=True, *, at):
     """FILLS ENTER THE LEDGER AS THEY ARRIVE: between cycles, every running IBKR book asks its broker for the
     executions not yet reported and appends them - the state follows (positions, cash, the snapshot). Decisions, the reconcile and
     the done mark stay at the cycle, which then finds nothing new to settle. A MIRROR (2026-09-29) settles the same way from the
@@ -402,7 +402,7 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True, *,
                     L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
                 out[book.name] = n
             except Exception as ex:
-                log("[%s] intraday: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+                log("[%s] fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
             continue
         if book.mode not in ("ibkr-paper", "ibkr-live") or not gw:
             continue
@@ -432,10 +432,10 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True, *,
             trouble(root, book.name, None)                         # THE ROUND WENT THROUGH (2026-09-29): whatever trouble an earlier round said of this book is over - said where the supervisor reads it
         except Exception as ex:
             if session_problem(ex):                                # the owner's business, seen within a check: said, waited for - no trouble file
-                log("[%s] intraday: the broker session - %s - next round" % (book.name, str(ex)[:160]))
+                log("[%s] fills: the broker session - %s - next round" % (book.name, str(ex)[:160]))
                 continue
-            log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
-            trouble(root, book.name, "intraday: %s: %s" % (type(ex).__name__, str(ex)[:400]))
+            log("[%s] fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+            trouble(root, book.name, "fills: %s: %s" % (type(ex).__name__, str(ex)[:400]))
     return out
 
 
@@ -713,11 +713,11 @@ def one_round(books_, brokers, root, ready=gateway_ready, log=say):
         account_round(books_, brokers, root, log=log)              # the account's commands and its own fills, before any book
     words = {k: w for k, w in (run_once(books_, brokers, root, t=t, log=log, gw=gw) if t else {}).items() if w != "done already"}   # a halted book's "halted already" stays in the marker's words
     act_commands(books_, brokers, root, XT.today(), XT.stamp(XT.now()), log=log)   # the pane's pause / resume / remove / capital, this round (2026-09-29)
-    side = intraday(books_, brokers, root, log=log, gw=gw, at=XT.stamp(XT.now()))   # the IBKR books' executions into the ledger as they arrive, then the reconcile; the mirrors' fills from the minutes
+    side = fills_round(books_, brokers, root, log=log, gw=gw, at=XT.stamp(XT.now()))   # the IBKR books' executions into the ledger as they arrive, then the reconcile; the mirrors' fills from the minutes
     if not gw:
         side["gateway"] = "not ready - the account round and the IBKR books wait"
     cycled = any(w not in ("gateway not ready - skipped", "halted already") for w in words.values())
-    mark_round("cycle" if cycled else ("intraday" if gw else "gateway not ready"), t, {**words, **side})
+    mark_round("cycle" if cycled else ("fills" if gw else "gateway not ready"), t, {**words, **side})
     return t
 
 
@@ -992,15 +992,15 @@ def _selftest():
                 return []
             self.given = True
             return [B.Fill(t=t, ticker="SPHB", side="BUY", price=152.42, qty=100, why="reentry", coid="ip_SPHB_20260925_reentry"), B.Fill(t=t, ticker="SPHB", side="BUY", price=152.54, qty=557, why="reentry", coid="ip_SPHB_20260925_reentry")]
-    root5 = Path(tempfile.mkdtemp(prefix="orchard-intraday-"))
+    root5 = Path(tempfile.mkdtemp(prefix="orchard-fills-"))
     bp = B.validate({"name": "ip", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(root5, "ip", {"t": "2026-09-24", "kind": "orders", "for": "2026-09-25", "orders": [], "from": "2026-09-24"})
     stub = _Stub()
-    r1 = intraday([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None)
+    r1 = fills_round([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None)
     st5 = L.replay("ip", 100000, L.read(root5, "ip"))
     snap = L.read_snapshot(root5, "ip")
-    r2 = intraday([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None)
-    chk("intraday: the executions enter the ledger as they arrive (two pieces -> one position of 657, the snapshot written); a second round adds nothing; no done mark",
+    r2 = fills_round([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None)
+    chk("the fills round: the executions enter the ledger as they arrive (two pieces -> one position of 657, the snapshot written); a second round adds nothing; no done mark",
         r1 == {"ip": 2} and st5.positions["SPHB"].qty == 657 and snap["positions"]["SPHB"]["qty"] == 657 and r2 == {"ip": 0} and st5.last_t is None and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fill") == 2, (r1, r2, st5.positions))
     class _Late(_Stub):                                       # the same broker, now able to list its executions with their commissions
         def executions(self, days=3):
@@ -1010,9 +1010,9 @@ def _selftest():
     recs5 = L.read(root5, "ip")
     lp = Path(root5) / "ip" / "ledger.jsonl"                    # the two fills were written by the stub WITHOUT a fee field (the records before fees were read): strip it to rig the past
     lp.write_text("".join(json.dumps({k: v for k, v in r.items() if k != "fee"}) + "\n" for r in recs5), encoding="utf-8")
-    r3 = intraday([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: late, log=lambda m: None)
+    r3 = fills_round([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: late, log=lambda m: None)
     st6 = L.replay("ip", 100000, L.read(root5, "ip"))
-    r4 = intraday([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: late, log=lambda m: None)
+    r4 = fills_round([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: late, log=lambda m: None)
     chk("a fill recorded without its fee gets one fee record when the broker lists the execution's commission; the cash pays it; a second round appends nothing",
         r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
     # the drop rule and the others' holdings, on a sim book with a constant list that shrinks
@@ -1117,40 +1117,40 @@ def _selftest():
                mk("rc_SPHB_20260925_trail", "SELL", "TRAILING_STOP", 150.26, 657), mk("rc_SPHB_20260925_turnexit", "SELL", "Stop", 147.9, 657),
                mk("rc_SPHB_20260924a6_reentry_c0_trail", "SELL", "Stop", 150.72, 657), mk("rc_SPHB_20260924a6_reentry_c1_swingend", "SELL", "Stop", 147.82, 657)]
     saidR = []
-    rr1 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr1 = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     syncs = [r for r in L.read(rootR, "rc") if r["kind"] == "sync"]
     chk("the reconcile round: the two stale children (Thursday's re-entry beside Friday's exits) are cancelled at the broker on the first round, the deed a sync record, the book running",
         fb.cancelled == ["rc_SPHB_20260924a6_reentry_c0_trail", "rc_SPHB_20260924a6_reentry_c1_swingend"] and rr1.get("rc:sync") == "synced" and len(syncs) == 1 and syncs[0]["cancelled"] == fb.cancelled and L.replay("rc", 100000, L.read(rootR, "rc")).status == "running", str(rr1) + str(fb.cancelled))
-    rr2 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
-    rr2b = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr2 = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr2b = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     syncs2 = [r for r in L.read(rootR, "rc") if r["kind"] == "sync"]
     chk("the next round: in sync, nothing done at the broker - the return to sync recorded once (an empty sync, so the same deed later is a new one); the round after records nothing",
         "rc:sync" not in rr2 and "rc:sync" not in rr2b and len(syncs2) == 2 and set(syncs2[1]) == {"t", "kind"}, str((rr2, rr2b, syncs2)))
     fb.live = [o for o in fb.live if not o.coid.startswith("rc_HOOD")]
-    rr3 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr3 = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     chk("a buy that vanished without a fill: the name's whole set is placed again (the parent with its children), the deed recorded, and the next round finds it resting",
-        fb.placed and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and any(o.coid == "rc_HOOD_20260925_reentry_c1_swingend" for o in fb.live) and rr3.get("rc:sync") == "synced" and "rc:sync" not in intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append), str(fb.placed) + str(rr3))
+        fb.placed and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and any(o.coid == "rc_HOOD_20260925_reentry_c1_swingend" for o in fb.live) and rr3.get("rc:sync") == "synced" and "rc:sync" not in fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append), str(fb.placed) + str(rr3))
     fb.live = [o for o in fb.live if not o.coid.startswith("rc_HOOD")]
     real_place = fb.place
     fb.place = lambda t, orders, at: (_ for _ in ()).throw(NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): Exchange is closed."))
-    rr3w = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr3w = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     st3w = L.replay("rc", 100000, L.read(rootR, "rc"))
-    rr3w2 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)   # a second round, still staged
+    rr3w2 = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)   # a second round, still staged
     waits = [r for r in L.read(rootR, "rc") if r["kind"] == "sync" and r.get("waiting")]
     chk("a staged set waiting round after round is recorded once (the same deed is not appended every minute)", len(waits) == 1, len(waits))
     fb.place = real_place
-    rr3p = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr3p = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     chk("the reconcile's set placed again but NOT ACCEPTED YET: the book keeps running, the deed says waiting; the next round places it",
         st3w.status == "running" and waits and waits[-1]["waiting"] == ["HOOD"] and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and rr3p.get("rc:sync") == "synced"
         and any(o.coid == "rc_HOOD_20260925_reentry" for o in fb.live), str((rr3w, rr3p, waits[-1:] if waits else None)))
     fb.pos = {"SPHB": 657, "KLAC": 5}
-    rr4 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr4 = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     st4 = L.replay("rc", 100000, L.read(rootR, "rc"))
-    rr5 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
+    rr5 = fills_round([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     st5 = L.replay("rc", 100000, L.read(rootR, "rc"))
     chk("positions that disagree: said the first round (the executions feed lags), halted the second with both sides named",
         rr4.get("rc:sync") == "positions differ" and st4.status == "running" and rr5.get("rc:sync") == "halted" and st5.status == "halted" and "KLAC" in st5.reason and "(5" not in st5.reason.replace("(0, 5)", "") , str(rr4) + str(rr5) + st5.reason)
-    # A PAPER BOOK REMOVED WHILE HOLDING (2026-10-02): the intraday round settles it and its reconcile places the removal's sale; once the sale
+    # A PAPER BOOK REMOVED WHILE HOLDING (2026-10-02): the fills round settles it and its reconcile places the removal's sale; once the sale
     # is filled the book is flat and skipped
     rootX = Path(tempfile.mkdtemp(prefix="orchard-removed-"))
     bxr = B.validate({"name": "rm", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
@@ -1159,14 +1159,14 @@ def _selftest():
     L.append(rootX, "rm", {"t": "2026-09-28", "kind": "cmd", "cmd": "remove"})
     L.append(rootX, "rm", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=100, why="removed", coid="rm_SPHB_20260925a2_removed"))]})
     fx = _FakeBroker(); fx.pos = {"SPHB": 100}; saidX = []
-    x1 = intraday([bxr], {}, rootX, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
+    x1 = fills_round([bxr], {}, rootX, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
     placedX = fx.placed[-1][1] if fx.placed else None
     fx.fills = [B.Fill(t="2026-09-29", ticker="SPHB", side="SELL", price=151.0, qty=100, why="removed", coid="rm_SPHB_20260925a2_removed", fee=1.0, at="20260929-13:30:00")]
     fx.pos = {}; fx.live = []
-    x2 = intraday([bxr], {}, rootX, t="2026-09-29", at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
+    x2 = fills_round([bxr], {}, rootX, t="2026-09-29", at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
     stX = L.replay("rm", 100000, L.read(rootX, "rm")); nX = len(fx.placed)
-    x3 = intraday([bxr], {}, rootX, t="2026-09-29", at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
-    chk("A PAPER BOOK REMOVED WHILE HOLDING: the intraday round places the removal's sale at IBKR (the reconcile), records its fill, and once flat the book is skipped (nothing settled, nothing placed)",
+    x3 = fills_round([bxr], {}, rootX, t="2026-09-29", at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
+    chk("A PAPER BOOK REMOVED WHILE HOLDING: the fills round places the removal's sale at IBKR (the reconcile), records its fill, and once flat the book is skipped (nothing settled, nothing placed)",
         placedX == ["rm_SPHB_20260925a2_removed"] and x1.get("rm:sync") == "synced" and x2.get("rm") == 1 and stX.status == "removed" and stX.positions == {} and x3 == {} and len(fx.placed) == nX,
         str((placedX, x1, x2, x3, stX.status, stX.positions, saidX[-4:])))
     # a short: halted at once, its flatten queued for the account layer (once)
@@ -1174,9 +1174,9 @@ def _selftest():
     bs = B.validate({"name": "sh", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootS, "sh", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "sh_SPHB_20260925_trail", "fee": 5.0})
     fs = _FakeBroker(); fs.pos = {"SPHB": -657}
-    rs1 = intraday([bs], {}, rootS, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fs, log=saidR.append)
+    rs1 = fills_round([bs], {}, rootS, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fs, log=saidR.append)
     cmds = [json.loads(x) for x in (A.root_of(rootS) / "commands.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
-    rs2 = intraday([bs], {}, rootS, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fs, log=saidR.append)
+    rs2 = fills_round([bs], {}, rootS, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fs, log=saidR.append)
     cmds2 = [json.loads(x) for x in (A.root_of(rootS) / "commands.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     chk("a short in the ledger: the book halts at once, its flatten is queued for the account layer once, and a halted book is left to the account layer next round",
         rs1.get("sh:sync") == "halted" and cmds == [{"cmd": "flatten", "book": "sh", "ticker": "SPHB"}] and L.replay("sh", 100000, L.read(rootS, "sh")).status == "halted" and cmds2 == cmds and "sh:sync" not in rs2, str(rs1) + str(cmds))
@@ -1186,7 +1186,7 @@ def _selftest():
     bm = B.validate({"name": "wb", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_SPHB_x"})   # a side that is neither: a corrupt ledger
     fw = _FakeBroker(); saidW = []
-    rw = intraday([bw, bm], {}, rootW, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fw, log=saidW.append)
+    rw = fills_round([bw, bm], {}, rootW, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fw, log=saidW.append)
     chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and (rootW / "wb" / "trouble.json").exists(), str(rw) + str(saidW[-2:]))
     # a fee beyond the broker's reach: recorded once as unknown, the round quiet after
     rootF = Path(tempfile.mkdtemp(prefix="orchard-fee-"))
@@ -1196,42 +1196,42 @@ def _selftest():
     n1 = fees_learned(rootF, bf, ff, log=saidF.append); n2 = fees_learned(rootF, bf, ff, log=saidF.append)
     fees = [r for r in L.read(rootF, "fe") if r["kind"] == "fee"]
     chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
-    # TROUBLE ENDS WHEN THE ROUND GOES THROUGH (2026-09-29): a book whose intraday failed (the session dropped) is in trouble until a round succeeds - not until tomorrow's cycle
+    # TROUBLE ENDS WHEN THE ROUND GOES THROUGH (2026-09-29): a book whose fills round failed (the session dropped) is in trouble until a round succeeds - not until tomorrow's cycle
     rootT = Path(tempfile.mkdtemp(prefix="orchard-trouble-"))
     bt = B.validate({"name": "tr", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootT, "tr", {"t": "2026-09-25", "kind": "done"})
     class _Dead:
         def settle(self, t): raise RuntimeError("the Client Portal Gateway on port 5000 has nobody logged in")
-    intraday([bt], {}, rootT, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: _Dead(), log=lambda m: None)
+    fills_round([bt], {}, rootT, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: _Dead(), log=lambda m: None)
     tj = rootT / "tr" / "trouble.json"
     chk("a round whose settle fails leaves the book in trouble, the reason in the file the supervisor reads", tj.exists() and "nobody logged in" in tj.read_text(encoding="utf-8"), tj.read_text(encoding="utf-8") if tj.exists() else "no file")
-    intraday([bt], {}, rootT, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: _FakeBroker(), log=lambda m: None)
+    fills_round([bt], {}, rootT, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: _FakeBroker(), log=lambda m: None)
     chk("the next round goes through: the trouble is over, the file gone", not tj.exists())
-    # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' intraday wait, said by the marker, no 401; the sim books cycle
+    # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' fills round wait, said by the marker, no 401; the sim books cycle
     import paths as _paths
     rootG = Path(tempfile.mkdtemp(prefix="orchard-round-"))
     bg = B.validate({"name": "gs", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
     bi = B.validate({"name": "gi", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootG, "gs", {"t": "2026-09-25", "kind": "done"}); L.append(rootG, "gi", {"t": "2026-09-25", "kind": "done"})
-    calls = {"account": 0, "intraday": 0}
-    _ar, _id, _ld, _st = account_round, intraday, latest_date, _paths.STATE
+    calls = {"account": 0, "fills": 0}
+    _ar, _id, _ld, _st = account_round, fills_round, latest_date, _paths.STATE
     globals()["account_round"] = lambda *a, **k: calls.__setitem__("account", calls["account"] + 1)
     gws = []
-    globals()["intraday"] = lambda *a, **k: (calls.__setitem__("intraday", calls["intraday"] + 1), gws.append(k.get("gw"))) and {}
+    globals()["fills_round"] = lambda *a, **k: (calls.__setitem__("fills", calls["fills"] + 1), gws.append(k.get("gw"))) and {}
     globals()["latest_date"] = lambda b, src=None: "2026-09-25"
     _paths.STATE = rootG
     try:
         one_round([bg, bi], {}, str(rootG), ready=lambda bks: False, log=lambda m: None)
         mk = json.loads((rootG / "state" / "round.json").read_text(encoding="utf-8"))
-        chk("the gateway not ready: the account round is not asked; the intraday round runs for the mirrors only (gw=False - the IBKR books wait, no 401 to say); the marker says the gateway is what the round waits for", calls == {"account": 0, "intraday": 1} and gws == [False] and mk["phase"] == "gateway not ready" and "gateway" in mk["books"], str(calls) + str(gws) + str(mk))
+        chk("the gateway not ready: the account round is not asked; the fills round runs for the mirrors only (gw=False - the IBKR books wait, no 401 to say); the marker says the gateway is what the round waits for", calls == {"account": 0, "fills": 1} and gws == [False] and mk["phase"] == "gateway not ready" and "gateway" in mk["books"], str(calls) + str(gws) + str(mk))
         one_round([bg, bi], {}, str(rootG), ready=lambda bks: True, log=lambda m: None)
         mk = json.loads((rootG / "state" / "round.json").read_text(encoding="utf-8"))
-        chk("the gateway ready: the account round, then the intraday for everyone (no new date), the marker's phase intraday", calls == {"account": 1, "intraday": 2} and gws == [False, True] and mk["phase"] == "intraday", str(calls) + str(gws) + str(mk))
+        chk("the gateway ready: the account round, then the fills round for everyone (no new date), the marker's phase fills", calls == {"account": 1, "fills": 2} and gws == [False, True] and mk["phase"] == "fills", str(calls) + str(gws) + str(mk))
     finally:
-        globals()["account_round"] = _ar; globals()["intraday"] = _id; globals()["latest_date"] = _ld; _paths.STATE = _st
+        globals()["account_round"] = _ar; globals()["fills_round"] = _id; globals()["latest_date"] = _ld; _paths.STATE = _st
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
-    chk("a paused book still settles its fills between cycles (they are facts: its resting exits can fill) - the broker is asked, nothing new here", intraday([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None) == {"ip": 2} and stub.given is True)
+    chk("a paused book still settles its fills between cycles (they are facts: its resting exits can fill) - the broker is asked, nothing new here", fills_round([bp], {}, root5, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None) == {"ip": 2} and stub.given is True)
     # THE SESSION FACT IN THE ROUND (2026-09-29)
     said = []
     ibk = type("Bk", (), {"name": "sess_paper", "mode": "ibkr-paper", "capital": 1000.0, "list": {"names": []}, "slots": 1})()
@@ -1249,7 +1249,7 @@ def _selftest():
         def settle(self, t):
             raise SessionNotReady("the broker session is not ready: lost since t")
     said = []
-    out6 = intraday([ibk], {}, root6, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: _NotReady(), log=said.append)
+    out6 = fills_round([ibk], {}, root6, t="2026-09-25", at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: _NotReady(), log=said.append)
     chk("a session problem inside the round: said as the session's, no trouble file, nothing appended", out6 == {} and not (Path(root6) / ibk.name / "trouble.json").exists() and len(said) == 1 and "broker session" in said[0], said)
     # THE MIRROR IN THE ROUND (2026-09-29)
     rootM = tempfile.mkdtemp(prefix="orchard-trader-")
@@ -1271,17 +1271,17 @@ def _selftest():
             brokersM[bk.name] = Sim.from_ledger(recs, bk.name, bk.capital, costs=bk.costs, data=lambda: TL.TapeSource({"T": [(C_FINE, dayM[:cutM[0]])]}))
         return brokersM[bk.name]
     saidM = []
-    o1 = intraday([bpm, mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append, gw=False)
+    o1 = fills_round([bpm, mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append, gw=False)
     recsM = L.read(rootM, mm.name)
-    chk("the mirror settles in the intraday round without a session (the paper book waits): the market-on-open fills on the first minute, enters its ledger stamped with the minute, the snapshot written; the paper book untouched",
+    chk("the mirror settles in the fills round without a session (the paper book waits): the market-on-open fills on the first minute, enters its ledger stamped with the minute, the snapshot written; the paper book untouched",
         o1 == {mm.name: 1} and [(r["side"], r["price"], r["at"]) for r in recsM if r["kind"] == "fill"] == [("BUY", 99.0, "20260928-09:30:00")] and (Path(rootM) / mm.name / "state.json").exists() and not L.read(rootM, bpm.name), str((o1, saidM[-2:])))
     cutM[0] = 5
-    o2 = intraday([mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append)
+    o2 = fills_round([mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append)
     chk("two minutes later: 09:33's dip to 97.5 sells nothing - IBKR holds no stop for a market-on-open's trail child (books.ibkr_rows needs the parent's level), so neither does its mirror; the ledger holds the buy alone", o2 == {mm.name: 0} and [(r["side"], r["price"], r["why"]) for r in L.read(rootM, mm.name) if r["kind"] == "fill"] == [("BUY", 99.0, "turn")], str(o2))
-    o3 = intraday([mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append)
+    o3 = fills_round([mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append)
     chk("the same minutes again: nothing new", o3 == {mm.name: 0})
     brokersM.clear()                                                   # a restart mid-session: the sim rebuilt from the ledger resumes after the last fill recorded today
-    o4 = intraday([mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append)
+    o4 = fills_round([mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append)
     chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 1)
     chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
     # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): every kind, the capital included
@@ -1555,7 +1555,7 @@ if __name__ == "__main__":
                 if born and procs.head(ROOT) not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                     say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], procs.head(ROOT)[:7]))
                     sys.exit(3)
-                one_round(books_, brokers, root)              # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle, the commands, the intraday, the marker
+                one_round(books_, brokers, root)              # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle, the commands, the fills round, the marker
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
                 mark_round("error", None, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})

@@ -718,10 +718,10 @@ def _selftest():
     mk = lambda seq: [{"t": op + k * M, "o": o, "h": h, "l": l, "c": c} for k, (o, h, l, c) in enumerate(seq)]
     mins_a = mk([(99, 99, 96, 96.5), (96.5, 98.8, 96.5, 98.5), (98.5, 100.5, 98.2, 100.4), (100.4, 103, 100.3, 101)])   # the dip first, then the buy in a minute whose low (98.2) stays above the stop
     mins_b = mk([(99, 100.5, 99, 100.5), (100.5, 103, 100.5, 102), (102, 102, 96, 96.5), (96.5, 101, 96.5, 101)])  # the buy, then the dip
-    def via_minutes(mins):
+    def via_finest(mins):
         bb = Book(); bb.seq = 1; od = bracket(); od.id = 1; bb.orders.append(od)
         return walk(bb, mins, "finest", "stopped")
-    ra, rb = via_minutes(mins_a), via_minutes(mins_b)
+    ra, rb = via_finest(mins_a), via_finest(mins_b)
     chk("path A read from its minutes: the dip came before the buy - bought 100, held, nothing assumed", [(f["side"], f["price"]) for f in ra[0].fills] == [("BUY", 100)] and ra[0].pos == 1 and ra[1] == [])
     chk("path B read from its minutes: the dip came after the buy - bought 100, stopped 97 in the minute that crossed it",
         [(f["side"], f["price"], XT.wall(f["t"])[-5:]) for f in rb[0].fills] == [("BUY", 100, "09:30"), ("SELL", 97, "09:32")] and rb[0].pos == 0 and rb[1] == [])

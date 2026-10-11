@@ -535,7 +535,6 @@ def _keep_day(fetch, date, arch):
 
 
 # ---------------------------------------------------------------- the candles that must exist --------------------
-SIZE_WORDS = {"1minute": "1-minute", "1day": "1-day"}
 
 
 def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, kinds=("missing", "recent", "old")):
@@ -590,7 +589,7 @@ def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=C
     arch = Path(arch) if arch is not None else ARCHIVE
     work = candle_work(size, stretches, arch, now_t, now_s=now_s, kinds=kinds)
     rep = {"size": size, "work": len(work), "asked": 0, "kept": 0, "errors": [], "aborted": False, "budget_spent": False}
-    phase = "months of %s candles" % SIZE_WORDS.get(size, size)
+    phase = "months of %s candles" % XT.words(XT.size_named(*pf.SIZES[size]))
     if progress is not None and work:
         progress(0, len(work), phase)
     t0 = time.time()

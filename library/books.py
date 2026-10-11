@@ -540,8 +540,9 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
     good = {"name": "sphb", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
     b = validate(good)
-    chk("a valid book: the swing turn on SPHB at a day's candle, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1 and b.res == "1D")
-    chk("a weekly book on the closes with a wiggle over the last 20 candles: valid", validate(dict(good, rule="swturnclwig20:4~xnext_open/next_open", res="1W")).res == "1W")
+    chk("a valid book: the swing turn on SPHB at a day's candle, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1 and b.res == good["res"])
+    wk_book = dict(good, rule="swturnclwig20:4~xnext_open/next_open", res="1W")
+    chk("a weekly book on the closes with a wiggle over the last 20 candles: valid", validate(wk_book).res == wk_book["res"])
     bad = [dict(good, extra=1), dict(good, mode="live"), dict(good, rule="swturnwigtrailwigre:2,0.5~xnext_open/resting/replaced"), dict(good, rule="swturnwigmemo:2~xnext_open/next_open"),
            dict(good, rule="swturnwigshort:2~xnext_open/next_open"), dict(good, rule="swturnwig:2"), dict(good, res="15m"), {k: v for k, v in good.items() if k != "res"}, dict(good, list={"names": []}),
            dict(good, list={"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}), dict(good, name="../x"), {k: v for k, v in good.items() if k != "capital"}]
@@ -559,18 +560,18 @@ def _selftest():
     import simulate as _S, timeline as _TL
     import exchange_time as _XT
     cal_ = _calendar()
-    rg_ = random.Random(5); px_ = 80.0; daily_ = []; k0_ = cal_.index("2023-01-03")
+    rg_ = random.Random(5); px_ = 80.0; bars_ = []; k0_ = cal_.index("2023-01-03")
     for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
         o = px_ * (1 + rg_.gauss(0, 0.007)); c = o * (1 + 0.02 * math.sin(i / 11.0) + rg_.gauss(0, 0.012))
-        daily_.append({"date": cal_.dates[k0_ + i], "o": o, "h": max(o, c) * (1 + abs(rg_.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg_.gauss(0, 0.005))), "c": c}); px_ = c
+        bars_.append({"date": cal_.dates[k0_ + i], "o": o, "h": max(o, c) * (1 + abs(rg_.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg_.gauss(0, 0.005))), "c": c}); px_ = c
     for wk_rule, wk_res, every in (("swturnclwig20:2~xnext_open/next_open", "1W", 1), ("swturnwig:2~xnext_open/next_open", "1D", 3)):
         bw = validate({"name": "w", "rule": wk_rule, "res": wk_res, "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
         stg_ = model(bw, "T")
-        src_ = _TL.TapeSource({"T": [(_XT.size_named(1, "day"), daily_)]})
+        src_ = _TL.TapeSource({"T": [(_XT.size_named(1, "day"), bars_)]})
         full_ = _S.run(stg_, "T", src_, cal_, unclear=stg_.ex.matcher_unclear)
         bad_, n_rows, n_held = [], 0, 0
-        for k in range(60, len(daily_) - 1, every):
-            t_ = daily_[k]["date"]; nx = daily_[k + 1]["date"]
+        for k in range(60, len(bars_) - 1, every):
+            t_ = bars_[k]["date"]; nx = bars_[k + 1]["date"]
             rows_, held_ = alpha(bw, "T", src_, t_, cal_)
             pos_ = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full_.fills if f["t_end"] <= _XT.stretch(cal_, t_, t_)[1])
             want_ = [(f["side"], f["why"]) for f in full_.fills if f["session"] == nx and f["t"] == cal_.open(nx)]
@@ -579,7 +580,7 @@ def _selftest():
             if got_ != want_ or held_ != (pos_ > 1e-12):
                 bad_.append((t_, got_, want_, held_, pos_))
         chk("THE MODEL AT A DAY'S END IS THE ENGINE'S RUN AT THAT MOMENT (%s, %s): at %d trading days' ends alpha's resting orders are the full run's fills at the next open and its holding the run's position then (%d orders, held at %d of them, %d trades in the run)"
-            % (wk_res, wk_rule.split("~")[0], len(range(60, len(daily_) - 1, every)), n_rows, n_held, sum(1 for f in full_.fills if f["side"] == "SELL")),
+            % (wk_res, wk_rule.split("~")[0], len(range(60, len(bars_) - 1, every)), n_rows, n_held, sum(1 for f in full_.fills if f["side"] == "SELL")),
             not bad_ and n_rows >= 5 and n_held >= 5, str(bad_[:2]))
     beta = validate({"name": "beta20", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
     chk("universe: a constant list is itself; a rule list asks the provider as of the date and refuses more names than top", universe(b, "2026-09-24") == ["SPHB"] and universe(beta, "2026-09-24", lambda L, t: ["A", "B"]) == ["A", "B"])

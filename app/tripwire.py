@@ -15,7 +15,7 @@ app, time is a moment; a trading day is the calendar's own fact (library/exchang
 one door where a person's date becomes a moment) and a label shown to a person. Everywhere else a day used as time is a mark: the
 calendar's day handles asked outside it (a date turned into a moment by picking its open, close or end; a day's index; today's date),
 a list of trading days or a day's index or label read as time, a name that makes the day the unit (first_day, day_end, nDays,
-today). Rigs are not read for these (a test world is written by its dates: the functions named _selftest / selftest / _rig* / test*,
+today). Rigs are not read for these (a test world is written by its dates: the functions named _selftest / selftest / _rig* / test* / *_selftest,
 the command-line block, the rig files), nor is the calendar itself.
 
   python app/tripwire.py            its rigs, then the scan against the list (the gate's command)
@@ -47,8 +47,9 @@ DAY_EXEMPT = {   # not read for a day standing in for a moment (the size rules s
     "app/cold_rig.py": "the cold machine's rig",
 }
 DAY = ("day-api", "day-list", "day-key", "day-word")
+DEFINITION = ("library/exchange_time.py", re.compile(r'^\s*"m": Unit\("minute", "minute", length=60 \* NS,'))   # the unit's own definition: a minute is sixty seconds, said once, where the units are defined
 _CAL = r"\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?\."              # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal
-_RIG = re.compile(r"^_?(?:selftest|rig|test)")
+_RIG = re.compile(r"^_?(?:selftest|rig|test)|^\w*_selftest$")   # a rig, as the code names one: _selftest, _rig_x, test_x - and a part of one, _accessor_selftest
 
 _SIZE = r"(?:1D|1W|1M|1d|1w|1day|1minute|1second|\d+m|\d+h|\d+s)"
 RULES = (   # (name, what it is, the pattern, read with the strings kept)
@@ -197,7 +198,7 @@ def files():
 
 
 def _rig_lines(text):
-    """The lines of a Python file's rigs: its functions named _selftest / selftest / _rig* / test* (and all inside them) and its
+    """The lines of a Python file's rigs: its functions named _selftest / selftest / _rig* / test* / *_selftest (and all inside them) and its
     command-line block (`if __name__ == ...`)."""
     out = set()
     try:
@@ -231,6 +232,8 @@ def marks(name, text):
                     continue
                 if rule == "size-compare" and _LOOP.search(line[:m.start()]):
                     continue                                 # `for size in ("15m", "1D")`: the same thing done at every size - the opposite of a split
+                if rule == "built-in-unit" and name == DEFINITION[0] and DEFINITION[1].match(src[ln - 1]):
+                    continue                                 # the minute's own definition in the unit table - the one place a unit is said
                 taken.append((m.start(), m.end()))
                 found.append((rule, ln, src[ln - 1].strip() if ln <= len(src) else ""))
     return found
@@ -328,6 +331,11 @@ if (isIntraday()) { }
 '''
     got = marks("x.html", html)
     check("a page: its HTML is words on the screen - only the script inside it is read", [(r, ln) for r, ln, _ in got] == [("size-helper", 3)], got)
+    unit = '''    "m": Unit("minute", "minute", length=60 * NS, within="part"),
+step = 60 * NS
+'''
+    check("the minute's own definition in the unit table is no mark there - the same words anywhere else are, and so is a minute used elsewhere in that file",
+          [(r, ln) for r, ln, _ in marks(DEFINITION[0], unit)] == [("built-in-unit", 2)] and [(r, ln) for r, ln, _ in marks("x.py", unit)] == [("built-in-unit", 1), ("built-in-unit", 2)])
     loops = '''for sz in ("15m", "1D"):
     run(sz)
 if res in ("1W", "1M"):
@@ -347,6 +355,8 @@ e = XT.span(cal, t, "1D")
 w = dt.date.fromisoformat(x)
 raise ValueError("no session on dates[0] for c.date")
 def _selftest():
+    assert cal.close(d) == XT.stretch(cal, d, d)[1]
+def _store_selftest():
     assert cal.close(d) == XT.stretch(cal, d, d)[1]
 if __name__ == "__main__":
     print(XT.today())

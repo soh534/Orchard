@@ -613,7 +613,7 @@ _hb_lock = Lock()
 def _ec_words(bk):
     """A book's rule in words (library/engine_chart.describe) and its candle size: what the Books pane says."""
     import engine_chart
-    return "%s · %s candles" % (engine_chart.describe(bk.rule), {"1D": "daily", "1W": "weekly", "1M": "monthly"}[bk.res])
+    return "%s · %s candles" % (engine_chart.describe(bk.rule), XT.words(bk.res))
 
 class _ClientGone(Exception):
     """The browser went away mid-request (a superseded fetch aborted, F5, a closed tab): the request is over and nobody is left to
@@ -936,9 +936,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.today()
             ks = [k for k, d in enumerate(cal.dates) if frm <= d <= today]
             pre, op, cl, post = (a // 1_000_000 for a in _XT.day_parts(cal))
-            per = {sz: _XT.per_session(cal, sz) for sz in (q.get("sizes") or [""])[0].split(",") if sz}   # the chart's sizes: how many candles of each a session holds (its automatic size)
+            szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
+            per = {sz: _XT.per_session(cal, sz) for sz in szs}   # the chart's sizes: how many candles of each a session holds (its automatic size)
             self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "open": [int(op[k]) for k in ks], "close": [int(cl[k]) for k in ks],
-                                    "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks], "per": per}).encode(), code=200)
+                                    "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks], "per": per,
+                                    "words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)   # each size as a person says it (exchange_time.words)
             return
         if self.path.startswith("/datastatus"):
             try:
@@ -1140,9 +1142,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 derivations._progdone(job)
             return
         # PROFILES (L2): the volume-at-price / impact / $-at-VWAP profile of the VISIBLE candles i0..i1, out of
-        # the minutes or the sessions beneath them, and the positioning-ledger family (full daily history through
-        # the last visible candle's day, binned at the client's dollar step). Same series address as /candles.
-        # /profile?<series>&src=vol|walls|vwapd|flow|flownet|flownetfar|flowboth&gran=minute|session&i0&i1&nbins&dollar&inv&dstep&daily2
+        # the finest candles stored under them, and the positioning-ledger family (the whole history through the
+        # last visible candle, binned at the client's dollar step). Same series address as /candles.
+        # /profile?<series>&src=vol|walls|vwapd|flow|flownet|flownetfar|flowboth&i0&i1&nbins&dollar&inv&dstep
         if self.path.startswith("/profile"):
             from urllib.parse import urlparse, parse_qs
             import profiles as _prof
@@ -1152,21 +1154,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             tk = g1("ticker", "")
             res, eth, group = g1("res", "1D"), g1("eth", "0"), g1("group")
             t0, t1 = _window(q)
-            src, gran = g1("src", "vol"), g1("gran", "session")
+            src = g1("src", "vol")
             i0, i1 = g1("i0"), g1("i1")
-            nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"; daily2 = g1("daily2", "0") == "1"
+            nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"
             dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
             own = g1("own")                               # the series' own-moves lens (same address as /candles?own=): refused — volume-at-price is a raw-price fact and cannot sit on a residual axis
-            job = g1("job")                               # progress for a cold minute fetch (minute granularity over daily-family candles)
+            job = g1("job")                               # progress for the trading days the store lacks, asked cold
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if group is not None:
-                    out = _prof.profile(src, gran, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
+                    out = _prof.profile(src, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                out = _prof.profile(src, gran, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog, own=own)
+                out = _prof.profile(src, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)

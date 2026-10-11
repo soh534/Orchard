@@ -309,7 +309,7 @@
   // 7 — intraday: 1D period pairs to 5m bars; bars must arrive and the header must carry both gains
   await step("the 1D period: its candles + gains", async () => {
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "1")); paint();
-    const okBars = await until(() => /candles/.test(range()) && $("stockInterval").value !== "1D", 30000);   // the automatic size for a session's length: candles inside it (a cold fetch + the live merge can take a while in market hours)
+    const okBars = await until(() => /candles/.test(range()) && _perSession[$("stockInterval").value] > 1, 30000);   // the automatic size for a session's length: candles inside it (a cold fetch + the live merge can take a while in market hours)
     const okSpy = okBars && await until(() => /SPY\s+[+-]?\d/.test(range()), 10000);   // a NUMERIC SPY gain, not the bare "SPY" label (which the readout only shows WITH a number, but assert the number so a future stray label can't pass)
     log(okBars && okSpy, "the 1D period: its candles + gains", okBars ? range() + " · " + $("stockInterval").value : "the candles never arrived (server down?)");
   });
@@ -619,11 +619,12 @@
   await step("tile click: the bar size and the period stay", async () => {
     const keepTk = selectedTicker, keepSlider = $("slider").value; const keepView = { ...view };
     $("slider").value = dates.length - 1;
-    setView({ mid: "live", len: 21, res: "1D" }, true);
+    const set = { mid: "live", len: 21, res: "1D" };
+    setView(set, true);
     const before = JSON.stringify(view);
     chartAtCursor(ID.AAPL);                                   // the map leaf's own handler call
     paint();
-    const ok = $("stockInterval").value === "1D" && JSON.stringify(view) === before && selectedTicker === ID.AAPL;
+    const ok = $("stockInterval").value === set.res && JSON.stringify(view) === before && selectedTicker === ID.AAPL;
     log(ok, "tile click: the bar size and the period stay",
         ok ? "a 1-month window on daily bars: a stock click charts AAPL, 1D and the window kept" : `interval=${$("stockInterval").value} view=${JSON.stringify(view)} before=${before} tk=${selectedTicker}`);
     $("slider").value = keepSlider; selectedTicker = keepTk; view = { ...keepView }; _viewSig = ""; _applyView(); _stockKey = ""; render(); paint();
@@ -2564,11 +2565,12 @@
   await step("bar-lock holds against the period buttons: locked on 15-minute bars, pressing 1M changes only the span; unlocked, the same press returns the bar size to auto", async () => {
     const was = { ...view }, lockWas = barLock; let ok = false, note = "";
     try {
-      const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "1M");
-      setView({ mid: "live", len: 5, res: "15m" });
+      const btn = [...$("stockPeriod").querySelectorAll("button[data-d]")].find(b => +b.dataset.d === 21);   // a period longer than the window set
+      const lockedRes = "15m";
+      setView({ mid: "live", len: 5, res: lockedRes });
       barLock = true; $("barLockBtn").classList.add("on");
       btn.click();
-      const held = _resolveRes(view) === "15m" && view.len === +btn.dataset.d;
+      const held = _resolveRes(view) === lockedRes && view.len === +btn.dataset.d;
       barLock = false; $("barLockBtn").classList.remove("on");
       btn.click();
       const freed = view.res === "auto";
@@ -2584,23 +2586,24 @@
     const was = { ...view }, lockWas = barLock, tkWas = selectedTicker, dockWas = _dockOpen.chart; let ok = false, note = "";
     try {
       _dockOpen.chart = true; selectedTicker = ID.AAPL;
-      setView({ mid: "live", len: 504, res: "1D" }, true);
+      const r0 = "1D", r1 = "1W";
+      setView({ mid: "live", len: 504, res: r0 }, true);
       $("barLockBtn").click();                                         // the real control
       const locked = barLock === true && $("barLockBtn").classList.contains("on");
       chartAtCursor(ID.MSFT); paint();
-      const atLive = $("stockInterval").value === "1D" && selectedTicker === ID.MSFT;
+      const atLive = $("stockInterval").value === r0 && selectedTicker === ID.MSFT;
       chartAtCursor(ID.NVDA, undefined, undefined, dates.length - 300); paint();
-      const atPast = $("stockInterval").value === "1D" && selectedTicker === ID.NVDA;
-      $("stockInterval").value = "1W"; $("stockInterval").dispatchEvent(new Event("change"));
-      const picked = $("stockInterval").value === "1W" && view.res === "1W";
+      const atPast = $("stockInterval").value === r0 && selectedTicker === ID.NVDA;
+      $("stockInterval").value = r1; $("stockInterval").dispatchEvent(new Event("change"));
+      const picked = $("stockInterval").value === r1 && view.res === r1;
       chartAtCursor(ID.AAPL, 126, true, dates.length - 1, true); paint();   // the List's open (a span and daily forced)
-      const list = $("stockInterval").value === "1W";
+      const list = $("stockInterval").value === r1;
       $("barLockBtn").click();
-      setView({ mid: "live", len: 504, res: "1D" }, true);
+      setView({ mid: "live", len: 504, res: r0 }, true);
       chartAtCursor(ID.MSFT); paint();
-      const freed = barLock === false && _resolveRes(view) === "1D";     // unlocked, a click keeps the chart's size as well (2026-10-09: a click never changes the chart's settings)
+      const freed = barLock === false && _resolveRes(view) === r0;     // unlocked, a click keeps the chart's size as well (2026-10-09: a click never changes the chart's settings)
       ok = locked && atLive && atPast && picked && list && freed;
-      note = "locked=" + locked + " · map open at the latest day keeps 1D=" + atLive + " · at a past cursor=" + atPast + " · a person's pick 1W goes through=" + picked + " · a List open keeps 1W=" + list + " · unlocked, a click keeps 1D=" + freed + " (" + _resolveRes(view) + ")";
+      note = "locked=" + locked + " · map open at the latest day keeps " + r0 + "=" + atLive + " · at a past cursor=" + atPast + " · a person's pick " + r1 + " goes through=" + picked + " · a List open keeps " + r1 + "=" + list + " · unlocked, a click keeps " + r0 + "=" + freed + " (" + _resolveRes(view) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(was, true); }
     log(ok, "bar-lock holds when a chart is opened from the map or the List; the size dropdown still changes it; unlocked, an open keeps the size too", note);
@@ -2946,10 +2949,11 @@
       $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
       const shown = $("indOn").style.display !== "none" && $("indSres").style.display !== "none";
-      $("indOn").value = ID.SPY; $("indSres").value = "1W"; $("indPeriod").value = "3"; 
+      const src = "1W";                                                   // the source's candles picked in the add row
+      $("indOn").value = ID.SPY; $("indSres").value = src; $("indPeriod").value = "3"; 
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
-      const named = d.key === "sma" && d.on === ID.SPY && d.sres === "1W" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 weekly") && $("showSpy").checked;
+      const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 week") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10);
       const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()),
@@ -2987,11 +2991,12 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change")); $("indWin").value = "20";
       $("indInput").value = "cl"; await execCtl();
-      $("indOn").value = ID.QQQ; $("indSres").value = "1W";
+      const src = "1W";                                                   // the source's candles picked in the add row
+      $("indOn").value = ID.QQQ; $("indSres").value = src;
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
-      const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === "1W" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);   // brought along, or one already on the chart (a restored layout)
-      const placed = !!d && d.on === ID.QQQ && d.sres === "1W" && !!sw && sw.on === ID.QQQ && sw.sres === "1W" && $("showNdq").checked;
+      const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === src && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);   // brought along, or one already on the chart (a restored layout)
+      const placed = !!d && d.on === ID.QQQ && d.sres === src && !!sw && sw.on === ID.QQQ && sw.sres === src && $("showNdq").checked;
       const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
       const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1W", "");
       const [r, rw, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1W&ind=" + encodeURIComponent(base)).then(x => x.json()),
@@ -3125,10 +3130,11 @@
       $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
       const sizes = [...$("indSres").options].map(o => o.value).join() === ",1D,1W,1M,4h,2h,1h,15m,5m,1m";
-      $("indOn").value = ID.SPY; $("indSres").value = "1h"; $("indPeriod").value = "3"; 
+      const src = "1h";                                                   // the source's candles picked in the add row
+      $("indOn").value = ID.SPY; $("indSres").value = src; $("indPeriod").value = "3"; 
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
-      const named = d.key === "sma" && d.on === ID.SPY && d.sres === "1h" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
+      const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
@@ -3163,11 +3169,12 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change")); $("indWin").value = "20";
       $("indInput").value = "cl"; await execCtl();
-      $("indOn").value = ID.QQQ; $("indSres").value = "1h";
+      const src = "1h";                                                   // the source's candles picked in the add row
+      $("indOn").value = ID.QQQ; $("indSres").value = src;
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
-      const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === "1h" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
-      const placed = !!d && d.on === ID.QQQ && d.sres === "1h" && !!sw && $("showNdq").checked;
+      const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === src && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
+      const placed = !!d && d.on === ID.QQQ && d.sres === src && !!sw && $("showNdq").checked;
       const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 60000);
       const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1h", ""), q = "&t0=" + _calT.pre[dates.length - 15] + "&eth=0";
       const [r, rh, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q + "&ind=" + encodeURIComponent(base)).then(x => x.json()),
@@ -3231,7 +3238,7 @@
       }
       const got = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today).map(x => x.a + ">" + x.b);
       const same = want.length >= 5 && got.join() === want.join();
-      const decides = r.meta[sp].decides === "1h" && legend().includes("decides each line at the close of the candles it reads (1 hour)");   // it reads SPY's hours alone: it decides at each hour's close, and says so
+      const decides = r.meta[sp].decides === sm.sres && legend().includes("decides each line at the close of the candles it reads (1 hour)");   // it reads SPY's hours alone: it decides at each hour's close, and says so
       ok = words && drawn && same && sp.startsWith("rule:") && noSize && decides;
       note = text + " | no candle size of its own: " + noSize + " | decides at each hour's close, said in the legend: " + decides + " (" + r.meta[sp].decides + ") | drawn, no refusal=" + drawn + " | AAPL: " + got.length + " trades; by hand from SPY's hours " + want.length + ", the same candles: " + same + (same ? "" : " | got " + got.slice(0, 5) + " want " + want.slice(0, 5));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
@@ -3761,7 +3768,7 @@
       $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker enters the Signal test
       const entered = $("strategy").value === "signal" && signalIndId === d.id && _sigStock === ID.AAPL && $("sigExec").style.display === "none";
       const cfg = signalCfg(), a = dates.length - 400, b = dates.length - 1;
-      const specOk = !!cfg && cfg.res === "1D" && cfg.spec.startsWith("rule:") && cfg.spec.endsWith("~xnext_open/next_open");
+      const specOk = !!cfg && cfg.res === $("stockInterval").value && cfg.spec.startsWith("rule:") && cfg.spec.endsWith("~xnext_open/next_open");
       const [bt, ch] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json())]);
       if (bt.error || ch.error) { throw new Error(bt.error || ch.error); }
       const legs = bt.bt.legs.filter(x => x.inIdx > a && x.outIdx != null && x.outIdx < b).map(x => x.inIdx + "|" + x.outIdx + "|" + x.inPrice.toFixed(6) + "|" + x.outPrice.toFixed(6));

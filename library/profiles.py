@@ -1,5 +1,5 @@
 """The profile column (L2): volume-at-price / delta / impact / $-at-VWAP profiles and the POSITIONING LEDGER
-family, computed ON THE SERVER over the same candles (or the minutes beneath them) the chart draws.
+family, computed ON THE SERVER out of the finest candles stored under the ones the chart draws.
 
 [[server-computes-client-renders]]: the browser names its visible bars (or lookback), the profile kind and
 the rendering parameters (nbins, the ledger's dollar step = its "row height == candle body width" pixel law,
@@ -7,26 +7,22 @@ the ⇄ inversion) and receives the finished bins; plotPane draws them unchanged
 always consumed as opts.profile). Ported verbatim from the browser's computeProfile / computeImpactProfile /
 computeVwapDollarProfile / computeFlowLedger — the parity targets.
 
-The contract: `src` = WHAT to compute, `gran` = OUT OF WHAT (the bars beneath the visible candles i0..i1):
-  gran `minute`  = the raw 1-minute bars under those candles (intraday: the minutes of the visible buckets;
-                   daily family: the minutes of the visible sessions — the minute store, cold months fetched)
-  gran `session` = the daily sessions under those candles (1D: the candles themselves; W/M: the sessions of
-                   those buckets; intraday: the sessions of the visible days)
+The contract: `src` = WHAT to compute, ALWAYS OUT OF THE FINEST CANDLES STORED UNDER the visible candles i0..i1 (2026-10-12:
+one rule, no source to pick: for each trading day the finest record that fits inside the chart's candles and holds the day - the
+1-minute candles where they exist, else the day's own candle; a day the store lacks asked as the chart's own read asks):
   src `vol`   volume-at-price (+ buy/sell split from the tick rule; the client's profileDelta flag decides
               whether it draws the split), `dollar` values each bin at its own price
   src `walls` the impact profile (λ, or depth with `inv`), each bar anchored at its OPEN
   src `vwapd` turnover-at-VWAP (each bar's whole $-volume at its own VWAP), winner-coloured
   src `flow|flownet|flownetfar|flowboth` the LEDGER — cumulative from the FIRST BAR OF DATA through the viewing
-              edge (the last visible candle's day) over DAILY history: a property of the stock's history, not
+              edge (the last visible candle) over the 1-day candles: a property of the stock's history, not
               the zoom; `dstep` = the client's dollar step (its pixel law: row height == candle body width)
-  `daily2`    also return the session profile's POC / VA (the "both" overlay) as profile2
 """
 
 import math
 
 
 import candles as _c
-import exchange_time as XT
 
 
 # ---------------------------------------------------------------- the profiles ------------------------
@@ -309,27 +305,21 @@ def _cols(rows):
     return {k: [r.get(k) for r in rows] for k in ("h", "l", "v", "o", "c", "vw")}
 
 
-def _under(ticker, group, ds, size, cands, i0, i1, eth, progress=None):
-    """THE CANDLES OF `size` UNDER the chart's candles i0..i1 (2026-10-11, one rule at every size): those overlapping the stretch the
-    chart's candles cover - a security's through the one accessor (the chart's parts of the trading day), a group's from its line - as
-    the {h,l,v,o,c,vw} column lists the profiles bin (volume in millions, the candle service's one unit)."""
-    t0, t1 = cands[i0]["t"], cands[i1]["tEnd"]
-    if group is not None:
-        got = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], size, hold=group["hold"], base=group.get("from"))
-    else:
-        got = _c.candles(ticker, size, t0 * 1_000_000, t1 * 1_000_000, eth, progress=progress)
-    return _cols(_overlapping(got, t0, t1))
+def _under(ticker, res, cands, i0, i1, eth, progress=None):
+    """THE FINEST CANDLES UNDER the chart's candles i0..i1 (2026-10-12: one rule, no source to pick): for each trading day the
+    finest the data holds that fits inside the chart's candles (candles.under: the minutes where they exist, else the day's own candle),
+    the chart's parts of the trading day - as the {h,l,v,o,c,vw} column lists the profiles bin (volume in millions, the candle service's
+    one unit)."""
+    parts, _pool = _c.parts_of_eth(eth)
+    got = _c.under(ticker, res, cands[i0]["t"] * 1_000_000, cands[i1]["tEnd"] * 1_000_000, parts, progress)
+    nn = lambda a: [None if x != x else float(x) for x in a.tolist()]
+    return {"h": nn(got["h"]), "l": nn(got["l"]), "v": [None if x != x else x / 1e6 for x in got["v"].tolist()], "o": nn(got["o"]), "c": nn(got["c"]), "vw": nn(got["vw"])}
 
 
-def _overlapping(got, t0, t1):
-    """The candles whose stretch [t, tEnd) overlaps [t0, t1) - finer ones lie inside it, a coarser one holds part of it."""
-    return [c for c in got if c["tEnd"] > t0 and c["t"] < t1]
-
-
-def profile(src, gran, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i0=None, i1=None,
-            nbins=64, dollar=False, inv=False, dstep=None, daily2=False, progress=None, own=None):
-    """{profile, profile2} for the chart's visible candles i0..i1 (the same series address as /candles, so the
-    bins sit on the bars drawn). A ledger ignores gran/nbins: full daily history through the last visible
+def profile(src, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i0=None, i1=None,
+            nbins=64, dollar=False, inv=False, dstep=None, progress=None, own=None):
+    """{profile} for the chart's visible candles i0..i1 (the same series address as /candles, so the bins sit on the bars drawn), out of
+    the finest candles under them (_under). A ledger ignores nbins: full daily history through the last visible
     candle's day, binned at the client's dollar step. `own` (the address's own-moves lens) is REFUSED:
     volume-at-price and the positioning ledgers are facts at RAW price levels — on a residual axis those
     levels mean nothing, and a residual path has no volume of its own to bin. Unknown is not drawn."""
@@ -343,11 +333,11 @@ def profile(src, gran, ticker=None, group=None, res="1D", t0=None, t1=None, eth=
     else:
         cands = _c.candles(ticker, res, t0, t1, eth)
     if not cands:
-        return {"profile": None, "profile2": None}
+        return {"profile": None}
     lo_i = max(0, int(i0)) if i0 is not None else 0
     hi_i = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
     if lo_i > hi_i:
-        return {"profile": None, "profile2": None}
+        return {"profile": None}
     if src in LEDGER_MODE:
         if group is not None:
             days = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
@@ -358,28 +348,19 @@ def profile(src, gran, ticker=None, group=None, res="1D", t0=None, t1=None, eth=
             if c["t"] < cands[hi_i]["tEnd"]:
                 sb = j
         if sb < 0:
-            return {"profile": None, "profile2": None}
+            return {"profile": None}
         k = _cols(days)
-        return {"profile": compute_flow_ledger(k["h"], k["l"], k["v"], k["o"], k["c"], k["vw"], sb, dstep, LEDGER_MODE[src], 1e6), "profile2": None}
-    if gran == "minute":
-        if group is not None:
-            raise ValueError("a group average has no minutes")
-        bars = _under(ticker, group, ds, "1m", cands, lo_i, hi_i, eth, progress)
-    else:
-        bars = _under(ticker, group, ds, "1D", cands, lo_i, hi_i, eth, progress)
+        return {"profile": compute_flow_ledger(k["h"], k["l"], k["v"], k["o"], k["c"], k["vw"], sb, dstep, LEDGER_MODE[src], 1e6)}
+    if group is not None:
+        return {"profile": None}                                     # a group average is a line of closes: no volume at any price
+    bars = _under(ticker, res, cands, lo_i, hi_i, eth, progress)
     if src == "walls":
         prof = compute_impact_profile(bars, nbins, inv)
     elif src == "vwapd":
         prof = compute_vwap_dollar_profile(bars, nbins)
     else:
         prof = compute_profile(bars, nbins, dollar)
-    if prof is not None and gran == "session":
-        prof["tag"] = "daily"                                        # the session-granularity POC label says so, as it always did
-    prof2 = None
-    if daily2 and prof is not None:
-        sess = _under(ticker, group, ds, "1D", cands, lo_i, hi_i, eth, progress)
-        prof2 = compute_profile({"h": sess["h"], "l": sess["l"], "v": sess["v"]}, nbins, dollar)
-    return {"profile": prof, "profile2": prof2}
+    return {"profile": prof}
 
 
 # ---------------------------------------------------------------- rigged ground truth ------------------
@@ -433,14 +414,6 @@ def _selftest():
     s1 = compute_flow_ledger(H, L, V, O, Cc, VW, 1, 1.0, "path", 1e6)
     check("snapshot at an earlier viewing day; grid over the FULL history", eqlist(s1["bins"], [1e7, 2.2e7, 0, 0]) and s1["nbins"] == 4 and close(s1["refPx"], 11.0))
     check("no dstep -> 120 steps over the range", compute_flow_ledger(H, L, V, O, Cc, VW, 2, None, False, 1e6)["nbins"] == 121 and compute_flow_ledger(H, L, V, O, Cc, VW, 2, 0.01, False, 1e6)["nbins"] == 211)
-    # 5. the candles under the chart's candles: the same rule at every size - those overlapping the stretch the chart's candles cover
-    cal = _c._cal()
-    days = [dict(zip(("t", "tEnd"), (x // 1_000_000 for x in XT.stretch(cal, d, d))), date=d) for d in cal.dates[cal.index("2026-01-05"):cal.index("2026-01-16") + 1]]
-    wk = [dict(zip(("t", "tEnd"), (x // 1_000_000 for x in XT.stretch(cal, a, b)))) for a, b in (("2026-01-05", "2026-01-09"), ("2026-01-12", "2026-01-16"))]
-    check("the days under a week: its own five", [c["date"] for c in _overlapping(days, wk[1]["t"], wk[1]["tEnd"])] == ["2026-01-%02d" % d for d in range(12, 17)])
-    check("the days under days: the candles themselves", _overlapping(days, days[2]["t"], days[4]["tEnd"]) == days[2:5])
-    q = XT.et("2026-01-07", "10:00") // 1_000_000
-    check("the day under a quarter-hour: the one that holds it", [c["date"] for c in _overlapping(days, q, q + (XT.et("2026-01-07", "10:15") - XT.et("2026-01-07", "10:00")) // 1_000_000)] == ["2026-01-07"])
     print("FAILS" if fails else "ALL OK", fails)
     return not fails
 

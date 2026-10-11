@@ -578,6 +578,23 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, liv
     return out
 
 
+def under(sid, size, t0=None, t1=None, parts=SESSION, progress=None):
+    """THE FINEST CANDLES UNDER A SECURITY'S CANDLES OF `size` over the moments [t0, t1) (2026-10-12, the profile column's one rule): for
+    each trading day the finest record that fits inside candles of `size` and holds the day (cover over the records finest first: the
+    minutes where they exist, else the day's own candle; a day the store lacks asked as the accessor asks), its splits applied, the parts of
+    the day asked - the candles themselves, never assembled. Columns as cover's."""
+    cal = _cal()
+    recs = store_records(sid, dq._load(), cal, True, progress)
+    k0, k1 = days_for(cal, size, t0, t1)
+    if k1 < k0:
+        return _empty_rows()
+    got = cover(list(reversed(recs)), size, cal, k0, k1).cols
+    _s, _e, keep = _keys(cal, got["start"], got["end"], size, parts, False)
+    lo = -1 if t0 is None else int(t0)
+    hi = np.iinfo(np.int64).max if t1 is None else int(t1)
+    return _take(got, keep & (got["end"] > lo) & (got["start"] < hi) & ~np.isnan(got["c"]))
+
+
 def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=None, own=None, forming=True):
     """A SECURITY'S CANDLES OF ANY SIZE for the chart, the indicators, the engine (2026-10-11: one path for every size): the one
     accessor's candles over the moments [t0, t1) (nanoseconds; None = open) as dicts, the same at every size - t, tEnd (start and end,
@@ -1166,6 +1183,17 @@ def _accessor_selftest(chk):
             and len(qp) == 28 and (qp[0]["t"], qp[0]["tEnd"]) == (XT.parts_ns(cal, week[0])[0] // MS, XT.parts_ns(cal, week[0])[1] // MS)
             and (qp[-1]["t"], qp[-1]["tEnd"]) == (XT.parts_ns(cal, week[0])[2] // MS, XT.parts_ns(cal, week[0])[3] // MS))
         chk("every candle the same shape at every size", len({tuple(sorted(c)) for c in (d1[0], w1[0], q[0], qa[0])}) == 1)
+        mins = sorted(sum(days_t, []) + fri, key=lambda r: r["t"])
+        u = under("T", "1W", *wk)
+        uc = under("CPN@x", "1W", *wk)
+        ua = under("T", "1W", *wk, parts=EVERY_PART)
+        uq = under("T", "15m", *XT.stretch(cal, week[0], week[0]))
+        chk("THE FINEST CANDLES UNDER (the profile column's read): under T's week every session minute as stored - never assembled, never the "
+            "day records that also hold Monday to Thursday; under Calpine's week (no minutes) its four day records; with every part of the day "
+            "the 03:59 and 20:05 minutes too; under Monday's 15-minute candles Monday's 390 minutes",
+            (u["start"] // MS).tolist() == [r["t"] for r in mins] and near(u["c"].tolist(), [r["c"] for r in mins]) and near(u["v"].tolist(), [r["v"] for r in mins])
+            and uc["c"].tolist() == [155.0, 156.0, 157.0, 158.0] and len(ua["start"]) == len(mins) + 2
+            and (uq["start"] // MS).tolist() == [r["t"] for r in mon] and near(uq["h"].tolist(), [r["h"] for r in mon]))
         fl1 = candles("T", "1D", *XT.stretch(cal, week[0], week[0]), flow=True)[0]
         flq = candles("T", "15m", *XT.stretch(cal, week[0], week[0]), flow=True)[0]
         mfm = lambda rs: sum(((r["c"] - r["l"]) - (r["h"] - r["c"])) / (r["h"] - r["l"]) * r["v"] for r in rs)
@@ -1175,9 +1203,11 @@ def _accessor_selftest(chk):
         recs["T"] = dict(rec, splits=[[week[2], 2.0]])
         ds_ = candles("T", "1D", *wk)
         qs = candles("T", "15m", *XT.stretch(cal, week[0], week[0]))
+        us = under("T", "1W", *wk)
         chk("a split applied on the read at every size: before its first session prices x 2 and volume / 2, from it nothing moves",
             near(vals(ds_[0])[:4], (100.0, 120.0, 80.0, 110.0)) and abs(ds_[0]["v"] - 1_000_000.0 / 2e6) < 1e-12 and near(vals(ds_[2])[:4], (52.0, 62.0, 42.0, 57.0))
-            and abs(qs[0]["o"] - 2 * mon[0]["o"]) < 1e-9)
+            and abs(qs[0]["o"] - 2 * mon[0]["o"]) < 1e-9 and abs(us["o"][0] - 2 * mon[0]["o"]) < 1e-9 and abs(us["v"][0] - mon[0]["v"] / 2) < 1e-9
+            and abs(us["o"][-1] - fri[-1]["o"]) < 1e-9)
         recs["T"] = rec
         chk("a ticker is exact: CpN reads Citigroup's preferred N, CPN Calpine - never one for the other",
             [c["c"] for c in candles("CpN@x", "1D", *wk)] == [255.0, 256.0, 257.0, 258.0] and [c["c"] for c in candles("CPN@x", "1D", *wk)] == [155.0, 156.0, 157.0, 158.0])
@@ -1294,11 +1324,11 @@ def _selftest():
         dq.umask = lambda ds_, m, kind, floor: (np.array([True, True, False, False, False]) if (m["t"] == "C" and kind != "full")
                                                 else np.ones(m["last"] - m["first"] + 1, dtype=bool))
         held = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0, hold=True))
-        daily = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0))
+        rebal = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0))
         chk("bought and held: equal dollars on d0, then no trade - 100, 125, 137.5, 137.5, 137.5 (C held after it leaves the universe, D kept at its last close, E never bought)",
             [round(held[k], 9) for k in range(5)] == [100.0, 125.0, 137.5, 137.5, 137.5])
         chk("the daily-rebalanced index is a different line on the same members: 125 on d1, 125 x (1 + (-0.5 + 0 - 0.5) / 3) on d2",
-            abs(daily[1] - 125.0) < 1e-9 and abs(daily[2] - 125.0 * (1 - 1.0 / 3)) < 1e-9)
+            abs(rebal[1] - 125.0) < 1e-9 and abs(rebal[2] - 125.0 * (1 - 1.0 / 3)) < 1e-9)
         h1 = group_candles(ds, ["A", "B", "C", "D", "E"], "sp500", 0, "1D", t1=XT.stretch(_cal(), None, gd[4])[1], base=gd[1], hold=True)
         chk("bought on the line's first day at its opens (here equal to the closes): from d1 100, 125, 125, 125; before it its past, the equal-weight index meeting it at d1's close (d0: 100 x 100 / 125 = 80)",
             [(c_["date"], round(c_["c"], 9)) for c_ in h1] == [(gd[0], 80.0), (gd[1], 100.0), (gd[2], 125.0), (gd[3], 125.0), (gd[4], 125.0)])
