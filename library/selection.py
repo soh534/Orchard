@@ -9,8 +9,9 @@ from the trading days that have ENDED by then (a 1-day candle is known once its 
   rank     {"kind": "rank", "set", "as_of", "measure", "window", "lo", "hi"[, "cw"]}  - the names in the universe ON the
            close that have the measure there, highest first (ties in the dataset's record order), ranks lo..hi (1-based, inclusive); "cw" = the
            crowd window of the measure that has one (rscrowd)
-  cluster  {"kind": "cluster", "set", "as_of", "window", "node", "own"}  - the co-move tree over the `window` sessions
-           ending at the close; node = its id there; own = the node's own atoms (the "all clusters" box), else its whole membership
+  cluster  {"kind": "cluster", "set", "as_of", "window", "res", "node", "own"}  - the co-move tree over the `window` (a size: the
+           calendar's unit back from the moment) of `res` candles ending at the moment; node = its id there; own = the node's own
+           atoms (the "all clusters" box), else its whole membership
   sector   {"kind": "sector", "set", "as_of", "name"}  - the universe's members on the close whose sector is `name`
   The universe is `set` with the dataset's one dollar-volume floor (dataset_query.FLOOR) - nobody chooses it, so no recipe names it.
 
@@ -47,22 +48,22 @@ def check(r):
     """A recipe whole, or ValueError naming what is missing - never a default filled in."""
     if not isinstance(r, dict) or r.get("kind") not in KINDS:
         raise ValueError("a group's recipe is one of %s: %r" % (", ".join(KINDS), r))
-    need = {"rank": ("set", "as_of", "measure", "window", "res", "lo", "hi"), "cluster": ("set", "as_of", "window", "node", "own"),
+    need = {"rank": ("set", "as_of", "measure", "window", "res", "lo", "hi"), "cluster": ("set", "as_of", "window", "res", "node", "own"),
             "sector": ("set", "as_of", "name")}[r["kind"]]
     missing = [k for k in need if r.get(k) is None]
     if missing:
         raise ValueError("a %s recipe names %s: %r" % (r["kind"], ", ".join(missing), r))
     if r["kind"] == "rank" and not (1 <= int(r["lo"]) <= int(r["hi"])):
         raise ValueError("ranks run 1 ..: %r" % r)
-    if r["kind"] == "rank":
+    if r["kind"] in ("rank", "cluster"):
         try:
             XT.size_of(str(r["window"]))                                   # the window is a size: the calendar's unit counted back from the moment (a recipe saved with a count of days is refused: make it again)
         except ValueError:
-            raise ValueError("a rank recipe's window is a size, the calendar's unit back from its moment (1M, 3M, 1W ..): %r" % (r["window"],))
+            raise ValueError("a %s recipe's window is a size, the calendar's unit back from its moment (1M, 3M, 1W ..): %r" % (r["kind"], r["window"]))
         try:
             XT.size_of(str(r["res"]))
         except ValueError:
-            raise ValueError("a rank recipe's res is a candle size (1D, 15m ..): %r" % (r["res"],))
+            raise ValueError("a %s recipe's res is a candle size (1D, 15m ..): %r" % (r["kind"], r["res"]))
     if isinstance(r["as_of"], bool) or not isinstance(r["as_of"], int):
         raise ValueError("a recipe's as_of is a moment (epoch milliseconds): %r" % (r["as_of"],))
     return r
@@ -156,11 +157,10 @@ def _members(recipe):
         H = len(ds["dates"]) - 1
         if r["kind"] == "cluster":
             import comove as cm
-            import strategy as eng
-            U = eng.universe(r["set"], dq.FLOOR)
-            nd = _node(cm.world_tree(U, H - int(r["window"]) + 1, H)["root"], r["node"])
+            S = cm.Struct(r["set"], dq.FLOOR, r["res"], r["window"], int(r["as_of"]) * 1_000_000)   # the structure the pane showed: its set over its window of its candles ending at the recipe's moment, in the world as it stood then
+            nd = _node(cm.world_tree(S)["root"], r["node"])
             if nd is None:
-                raise ValueError("no cluster %r in the %s clustering of the %d sessions to %s" % (r["node"], r["set"], int(r["window"]), ds["dates"][H]))
+                raise ValueError("no cluster %r in the %s clustering over %s of %s candles ending %s" % (r["node"], r["set"], r["window"], r["res"], XT.wall(S.b)))
             return list(nd.get("atoms") or []) if r["own"] else cm._wt_members(nd)[nd["id"]]
         out = []
         for m in ds["recs"]:

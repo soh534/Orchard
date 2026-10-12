@@ -635,6 +635,17 @@ def _group_of(q):
             "born": _sel.born(r), "from": _sel.first_day(r), "chosen": _sel.chosen_on(r)}   # born: the moment it exists (ns); from: the session it is bought at the open of; chosen: the day its data ends with
 
 
+def _struct(q, kind, eth, res="sres", win="swin", b="sb"):
+    """THE STRUCTURE A REQUEST NAMES (step 3): a set (kind, floor) at a size over a window (a size) ending at a moment (epoch ms) - the
+    clustering's window, from the query's fields `res`, `win`, `b` (named by the caller: /world's own, /gderive's s-prefixed beside
+    its measure window). Refused naming what is missing."""
+    import comove as _cmv
+    g1 = lambda k, d=None: (q.get(k) or [d])[0]
+    if not g1(win) or not g1(b) or not g1(res):
+        raise ValueError("a structure is a set at a size over a window ending at a moment: %s=<size>&%s=<size>&%s=<epoch ms>" % (res, win, b))
+    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), int(g1(b)) * 1_000_000, eth)
+
+
 def _laid(res, a, b, eth):
     """What a derive reply says about the stretch it ran over: a, b (epoch ms), slots (the candles of `res` inside it, by the cut), and
     the trading days its ends lie in as labels for a person (from, to)."""
@@ -1543,85 +1554,110 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._reply(json.dumps({"name": name, "set": kind, "values": out, **extra, **_laid(res, a, b, eth)}).encode(), code=200)
             return
-        # same metric as its tiles — comove.group_scores). Membership frozen at the clustering window.
-        # /gderive?name=<metric>&kind=<sector|broad|tight|comm>&set=&b=<epoch ms>&win=<signed size>&wa=&wb= (the window laid by the cut, as /derive takes it)
+        # same metric as its tiles — comove.group_scores). The partition is a structure's (set, res, win, b: the clustering window
+        # the tree is grouped by; for the sector partition the tiling window itself - the set's names over it), each territory
+        # measured over the measure window the server lays (b + a signed size, or a / b), at the measure's own size.
+        # /gderive?name=<metric>&kind=<sector|tree|own>&set=&swin=<size>&sres=<size>&sb=<epoch ms>&b=<epoch ms>&win=<signed size>&res=<size>[&eth=]
         if self.path.startswith("/gderive"):
             from urllib.parse import urlparse, parse_qs
-            import comove as _cmv, strategy as _eng
+            import comove as _cmv
             q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
-                U = _eng.universe((q.get("set") or ["sp500"])[0], float((q.get("floor") or ["50000000"])[0]))
-                import numpy as _np
                 import dataset_query as _dq
-                res = (q.get("res") or [""])[0] or _dq.SIZE
-                a_, b_ = _stretch(q, res, (q.get("eth") or ["0"])[0])   # the window laid by the cut; the territory scores still count in the kept matrix's slots (step 3): the last slot begun before b, and the slots inside [a, b)
-                mx_ = _dq._load()["matrix"]
-                i_ = int(_np.searchsorted(mx_["starts"], b_, side="left")) - 1
-                w_ = i_ - (int(_np.searchsorted(mx_["starts"], a_, side="left")) - 1)
-                out = _cmv.group_scores(U, (q.get("kind") or ["sector"])[0],
-                                        int((q.get("wa") or ["-1"])[0]), int((q.get("wb") or ["-1"])[0]),
-                                        (q.get("name") or [""])[0], i_, max(1, w_))
+                eth = g1("eth") or "0"
+                res = g1("res") or _dq.SIZE
+                a_, b_ = _stretch(q, res, eth)
+                S = _struct(q, g1("set") or "sp500", eth)
+                out = _cmv.group_scores(S, g1("kind") or "sector", g1("name") or "", a_, b_, res)
+            except (ValueError, KeyError) as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
-            self._reply(json.dumps({"name": (q.get("name") or [""])[0], "kind": (q.get("kind") or [""])[0],
-                                    "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else out)}).encode(), code=200)
+            self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "",
+                                    "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else out), **_laid(res, a_, b_, eth)}).encode(), code=200)
             return
-        # world universe — recursive divisive clustering (raw at the root, parent-residual below) + the
-        # above-cut merge order per node (agg). The client cuts the tree; the server measures it.
-        # /world?wa=<sessionIdx>&wb=<sessionIdx>[&prev=<previously shown wb>][&set=world&floor=]
+        # recursive divisive clustering (raw at the root, parent-residual below) + the above-cut merge order per node (agg). The client
+        # cuts the tree; the server measures it. /world?set=world&res=<size>&win=<size>&b=<epoch ms>[&prev=<the previously shown window's b, epoch ms>][&floor=&eth=]
         if self.path.startswith("/world"):
             from urllib.parse import urlparse, parse_qs
-            import comove as _cmv, strategy as _eng
+            import comove as _cmv
             q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
-                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
-                wa_, wb_ = int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0])
-                out = _cmv.world_tree(U, wa_, wb_)
-                prev = (q.get("prev") or [""])[0]
-                if prev.isdigit():
-                    out = dict(out, lineage=_cmv.world_lineage(U, wa_, wb_, int(prev)), prevWb=int(prev))   # a shallow copy: the cached tree object is never mutated
+                S = _struct(q, g1("set") or "world", g1("eth") or "0", "res", "win", "b")
+                out = _cmv.world_tree(S)
+                prev = g1("prev") or ""
+                pb = int(prev) * 1_000_000 if prev.isdigit() else None
+                if pb is not None:
+                    out = dict(out, lineage=_cmv.world_lineage(S, pb), prevB=int(prev))   # a shallow copy: the cached tree object is never mutated
                 import dataset_query as _dq
-                pw = int(prev) if prev.isdigit() else None
                 _by = _dq._load()["by_t"]
-                out = dict(out, labels={s_["t"]: (_by.get(s_["t"]) or {}).get("label") for s_ in U["stocks"]},   # the tickers of the securities in the tree (ids inside, tickers on screen)
-                           macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(U, wa_, wb_, pw), events=(_cmv.world_events(U, wa_, wb_, pw) if pw is not None else {}))
+                out = dict(out, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # the tickers of the securities in the tree (ids inside, tickers on screen)
+                           macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))
                 self._reply(json.dumps(out).encode(), code=200)
-            except ValueError as e:
+            except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
-        # THE NET'S ANSWERS (2026-09-09): /predict?wa=&wb=&h=&set=[&run=] -> {"values": {nodeId: {"p": the answer at h, "y": the
-        # realised target}}, ...} - the ledger's clusters matched to this frame's nodes by their member sets; /predict?meta=1 ->
-        # the ledgers on this machine. World family: it needs the frame's tree.
+        # THE NET'S ANSWERS (2026-09-09): /predict?set=&res=&win=&b=<epoch ms>&h=<+size>[&run=] -> {"values": {nodeId: {"p": the answer at h,
+        # "y": the realised target}}, ...} - the ledger's clusters matched to this frame's nodes by their member sets; /predict?meta=1 ->
+        # the ledgers on this machine. The net's film is a frame per trading day until step 5: the structure's window and the horizon
+        # become its day indexes here, at the edge (the days the window's ends lie in; h = the trading days the forward window lays).
         if self.path.startswith("/predict"):
             from urllib.parse import urlparse, parse_qs
             import deepnet as _dn, strategy as _eng
             q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 if q.get("meta"):
                     self._reply(json.dumps(_dn.ledger_meta()).encode(), code=200)
                     return
-                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
-                out = _dn.predict_values(U, int(q["wa"][0]), int(q["wb"][0]), int((q.get("h") or ["5"])[0]), run=(q.get("run") or [None])[0])
+                import numpy as _np
+                import dataset_query as _dq
+                import exchange_time as _XT
+                import candles as _candles
+                U = _eng.universe(g1("set") or "world", float(g1("floor") or "50000000"))
+                S = _struct(q, g1("set") or "world", g1("eth") or "0", "res", "win", "b")
+                mx_ = _dq._load()["matrix"]
+                wb_ = int(_np.searchsorted(mx_["ends"], S.b, side="right")) - 1
+                wa_ = int(_np.searchsorted(mx_["ends"], S.a, side="right"))
+                hw = g1("h") or ""
+                if not hw.startswith("+"):
+                    raise ValueError("the net answers forward: h=+<size> (the window after b)")
+                parts, pool = _candles.parts_of_eth(g1("eth") or "0")
+                cal = _XT.Calendar.xnys()
+                n_, _u = _XT.size_of(hw[1:])
+                e_ = _XT.forward(cal, S.b, n_, "1" + hw[1 + len(str(n_)):], parts, pool)
+                h_ = max(1, _XT.count(cal, S.b, e_, "1D", parts, pool))
+                out = _dn.predict_values(U, wa_, wb_, h_, run=g1("run"))
                 self._reply(json.dumps(out).encode(), code=200)
+            except (ValueError, KeyError) as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
-        # WORLD NODE VALUES: the colour channel at node grain — composite return per frontier node over
-        # (i-w..i], same composite law as /gderive. /wderive?wa=&wb=&i=&w=&ids=r.0,r.1[&set=world&floor=]
+        # WORLD NODE VALUES: the colour channel at node grain - each frontier node's composite return over the measure window the server
+        # lays (mb + a signed size, or ma / mb) at the measure's own size, the same composite law as /gderive.
+        # /wderive?set=&res=&win=&b=<epoch ms>&mb=<epoch ms>&mwin=<signed size>|&ma=<epoch ms>&mres=<size>&ids=r.0,r.1[&lens=&floor=&eth=]
         if self.path.startswith("/wderive"):
             from urllib.parse import urlparse, parse_qs
-            import comove as _cmv, strategy as _eng
+            import comove as _cmv
             q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
-                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
-                ids = [s for s in (q.get("ids") or [""])[0].split(",") if s]
-                out = _cmv.world_node_values(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]),
-                                             ids, int((q.get("i") or ["0"])[0]), int((q.get("w") or ["1"])[0]),
-                                             lens=(q.get("lens") or ["raw"])[0])   # raw | world | parent: what the return is measured against
-                self._reply(json.dumps({"values": out}).encode(), code=200)
+                eth = g1("eth") or "0"
+                S = _struct(q, g1("set") or "world", eth, "res", "win", "b")
+                mres = g1("mres") or S.res
+                am, bm = _stretch({"b": [g1("mb")], "win": [g1("mwin")], "a": [g1("ma")]}, mres, eth)
+                ids = [s for s in (g1("ids") or "").split(",") if s]
+                out = _cmv.world_node_values(S, ids, am, bm, mres, lens=g1("lens") or "raw")   # raw | world | parent: what the return is measured against
+                self._reply(json.dumps({"values": out, **_laid(mres, am, bm, eth)}).encode(), code=200)
+            except (ValueError, KeyError) as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return

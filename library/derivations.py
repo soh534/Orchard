@@ -141,6 +141,7 @@ REACH = {                                                              # how far
     "return": _reach_one, "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
     "pocdist": _reach_one, "pocpct": _reach_asof, "dollarvol": _reach_asof, "cmf": _reach_asof, "netflow": _reach_asof, "vwapdist": _reach_asof,
     "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
+    "cluster": _reach_one,                                                 # the clustering's returns: each candle over the one before
     "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
     "rscrowd": _reach_crowd, "dvspike": None, "align": None, "alignvel": None, "alignacc": None,
     "rankrows": None, "marketrows": _reach_one, "offexrows": _reach_one,
