@@ -292,7 +292,7 @@ def load_facts():
 
 
 # ---------------------------------------------------------------- the matrix --------------------------------------------------------
-def lay(slot_starts, starts, cols, cube_row):
+def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):
     """Place a security's candles (columns from the one accessor: start, FIELDS) on the slots: each candle on the slot it begins at. A
     candle beginning at no slot is refused, naming it (the accessor's candles are the cut's slots). Returns (first, last) slot indexes,
     None when there are no candles."""
@@ -302,7 +302,7 @@ def lay(slot_starts, starts, cols, cube_row):
     if j.max() >= len(slot_starts) or not np.array_equal(slot_starts[j], starts):
         k = int(np.flatnonzero((j >= len(slot_starts)) | (slot_starts[np.minimum(j, len(slot_starts) - 1)] != starts))[0])
         raise ValueError("a candle beginning at %s lies on no slot of the matrix" % XT.wall(int(starts[k]), True))
-    for f_i, f in enumerate(FIELDS):
+    for f_i, f in enumerate(fields):
         cube_row[j, f_i] = cols[f]
     return int(j[0]), int(j[-1])
 
@@ -369,6 +369,135 @@ def load_matrix(size, set_name=SET):
             "starts": np.array(j["starts"], dtype=np.int64), "ends": np.array(j["ends"], dtype=np.int64),
             "first": np.array(j["first"], dtype=np.int64), "last": np.array(j["last"], dtype=np.int64),
             "cube": cube, "facts_built": j["facts_built"], "built": j["built"]}
+
+
+# ---------------------------------------------------------------- A SET AT A SIZE OVER A STRETCH (the world program's step 2, 2026-10-13)
+from collections import OrderedDict as _OrderedDict
+
+_KEPT = _OrderedDict()                                   # the matrices built or viewed so far, newest last: key -> Matrix
+KEPT_BUDGET = 2 * 1024 ** 3                              # bytes of BUILT cubes kept in memory (a view of the kept cube costs nothing)
+
+
+class Matrix:
+    """A SET AT A SIZE OVER A STRETCH [a, b): the set's securities (members on any trading day the stretch touches, or the names asked)
+    x THE SLOTS OF THE ONE CUT over it - each cell what the one accessor returns (real units, every known split applied; NaN = no
+    candle); `member` (name x slot: in the set on the slot's trading day - the S&P stretches, the liquidity floor, a curated list, the
+    one membership dq.umask decides, read by the trading day each slot lies in; a named list: the security's own cells); `kept` (each
+    slot's trading day as an index into the kept 1D matrix). The world set at the kept size is a VIEW of the kept cube (no copy);
+    any other (set, size, stretch) is built through the accessor and kept in memory. A measure reads `vals(field, j0, j1)`: name x
+    slot, NaN outside the matrix and, masked, outside membership - the same read at every size."""
+
+    def __init__(self, kind, floor, size, parts, a, b, ids, starts, ends, fields, cube, rows, off, member, kept, view):
+        self.kind, self.floor, self.size, self.parts, self.a, self.b = kind, floor, size, parts, a, b
+        self.ids, self.row = ids, {t: i for i, t in enumerate(ids)}
+        self.starts, self.ends, self.fields = starts, ends, fields
+        self._cube, self._rows, self._off = cube, rows, off
+        self.member, self.kept, self.view = member, kept, view
+
+    @property
+    def n(self):
+        return len(self.ids)
+
+    @property
+    def m(self):
+        return len(self.starts)
+
+    def slots(self, a, b):
+        """The slots whose start lies in [a, b): (j0, j1)."""
+        return int(np.searchsorted(self.starts, int(a), side="left")), int(np.searchsorted(self.starts, int(b), side="left"))
+
+    def before(self, t):
+        """The index of the slot holding the instant just before `t` (the last slot begun strictly before t - a slot starting at t is
+        not it); -1 before the first."""
+        return int(np.searchsorted(self.starts, int(t), side="left")) - 1
+
+    def vals(self, field, j0, j1, masked=True):
+        """name x slot over [j0, j1) in real units: NaN where no candle, outside the matrix, and - masked - outside membership."""
+        fi = self.fields.index(field)
+        out = np.full((self.n, max(0, j1 - j0)), np.nan)
+        s, e = max(0, j0), min(self.m, j1)
+        if e > s:
+            blk = self._cube[:, self._off + s:self._off + e, fi] if self._rows is None else self._cube[self._rows, self._off + s:self._off + e, fi]
+            blk = np.array(blk, dtype=np.float64)
+            if masked:
+                blk = np.where(self.member[:, s:e], blk, np.nan)
+            out[:, s - j0:e - j0] = blk
+        return out
+
+    def col(self, field, j, masked=True):
+        return self.vals(field, j, j + 1, masked)[:, 0]
+
+    @property
+    def nbytes(self):
+        return 0 if self.view else int(self._cube.nbytes)
+
+
+def _member_full(ds, m, kind, floor, own):
+    """A record's membership over every slot of the kept matrix: the set's rule (dq.umask over the record's own window, False outside
+    it), or - `own`, a named list - the record's own cells."""
+    import dataset_query as dq
+    mx = ds["matrix"]
+    full = np.zeros(len(mx["starts"]), dtype=bool)
+    if m.get("row") is None:
+        return full
+    full[m["first"]:m["last"] + 1] = True if own else dq.umask(ds, m, kind, floor)
+    return full
+
+
+def _trim():
+    held = sum(M.nbytes for M in _KEPT.values())
+    while held > KEPT_BUDGET and len(_KEPT) > 1:
+        _k, M = _KEPT.popitem(last=False)
+        held -= M.nbytes
+
+
+def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
+    """THE MATRIX OF A SET AT A SIZE OVER [a, b) (moments, nanoseconds): `kind` / `floor` the set (dq.umask's universes: sp500, sp500macro,
+    expanded, world, full) or `ids` a named list (the watchlist, a benchmark - their own cells, member or not); `parts` the parts of the
+    trading day the candles lie in; `flow`: with each candle's money-flow volume and its lit volume (the accessor's flow columns). The
+    kept size: a view of the kept cube; any other: built through the accessor (settled candles) and kept in memory."""
+    import candles
+    import dataset_query as dq
+    ds = dq._load()
+    mx = ds["matrix"]
+    if mx is None:
+        raise RuntimeError("the world matrix is not built yet")
+    a, b = int(a), int(b)
+    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"])
+    hit = _KEPT.get(key)
+    if hit is not None:
+        _KEPT.move_to_end(key)
+        return hit
+    cal = XT.Calendar.xnys()
+    k0 = int(np.searchsorted(mx["ends"], a, side="right"))         # the kept trading days the stretch touches: the first ending after a ..
+    k1 = max(k0, int(np.searchsorted(mx["starts"], b, side="left")))   # .. up to the first starting at or after b
+    pool = ds["recs"] if ids is None else [ds["by_t"][t] for t in ids if t in ds["by_t"]]
+    recs, seg = [], []
+    for m in pool:
+        f = _member_full(ds, m, kind, floor, ids is not None)[k0:k1]
+        if ids is not None or f.any():
+            recs.append(m)
+            seg.append(f)
+    member1 = np.array(seg, dtype=bool).reshape(len(recs), k1 - k0)
+    names = [m["t"] for m in recs]
+    if size == mx["size"] and not flow:                              # the kept size: a view of the kept cube, nothing copied
+        rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
+        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
+    else:
+        sl = XT.slots(cal, a, b, size, parts)
+        starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
+        ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
+        fields = FIELDS + (("mfv", "lit") if flow else ())
+        cube = np.full((len(recs), len(starts), len(fields)), np.nan)
+        for i, m in enumerate(recs):
+            cols = candles.rows(m["t"], size, a, b, parts, False, flow, live=False)
+            lay(starts, cols["start"], cols, cube[i], fields)
+        kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
+        member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)
+        M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, fields, cube, None, 0, member, kept, False)
+    _KEPT[key] = M
+    _trim()
+    return M
 
 
 def floor_mask(cal, starts, ends, close, shares, floor, look=LOOK, min_obs=MIN_OBS):

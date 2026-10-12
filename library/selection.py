@@ -29,6 +29,7 @@ import threading
 from collections import OrderedDict
 
 import dataset_query as dq
+import exchange_time as XT
 
 KINDS = ("rank", "cluster", "sector")
 
@@ -53,6 +54,11 @@ def check(r):
         raise ValueError("a %s recipe names %s: %r" % (r["kind"], ", ".join(missing), r))
     if r["kind"] == "rank" and not (1 <= int(r["lo"]) <= int(r["hi"])):
         raise ValueError("ranks run 1 ..: %r" % r)
+    if r["kind"] == "rank":
+        try:
+            XT.size_of(str(r["window"]))                                   # the window is a size: the calendar's unit counted back from the moment (a recipe saved with a count of days is refused: make it again)
+        except ValueError:
+            raise ValueError("a rank recipe's window is a size, the calendar's unit back from its moment (1M, 3M, 1W ..): %r" % (r["window"],))
     if isinstance(r["as_of"], bool) or not isinstance(r["as_of"], int):
         raise ValueError("a recipe's as_of is a moment (epoch milliseconds): %r" % (r["as_of"],))
     return r
@@ -90,7 +96,10 @@ def ranking(set_kind, as_of, measure, window, cw=None):
         raise ValueError("co-move weight is the ego frame's share, not a measure of the universe: nothing to rank by")
     with dq.as_of(_ended_by(as_of)) as ds:
         H = len(ds["dates"]) - 1
-        vals = dv.compute(measure, set_kind, dq.FLOOR, H, int(window), cw=cw)
+        b = int(ds["ends"][H])                                             # the end of the last trading day ended by the moment: the stretch is judged there
+        n, _unit = XT.size_of(str(window))
+        a = XT.back(XT.Calendar.xnys(), b, n, "1" + str(window)[len(str(n)):])   # the recipe's window: the calendar's unit counted back from it, laid by the one cut
+        vals = dv.compute(measure, set_kind, dq.FLOOR, dq.SIZE, a, b, cw=cw)
         vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
         order = [m["t"] for m in ds["recs"] if _num(vals.get(m["t"])) and m["first"] <= H <= m["last"] and dq.umask(ds, m, set_kind, dq.FLOOR)[H - m["first"]]]
         order.sort(key=lambda t: -vals[t])                 # stable: ties keep the dataset's record order
@@ -197,8 +206,10 @@ def _selftest():
     try:
         dq._load_full = lambda: full
 
-        def fake_compute(name, kind, floor, i, w, job=None, cw=None):     # the 3-session return at i, read through the world it runs in
+        def fake_compute(name, kind, floor, res, a0, b0, job=None, cw=None, eth="0"):     # the 3-session return as of b0, read through the world it runs in
+            import numpy as np
             ds = dq._load()
+            i = int(np.searchsorted(ds["matrix"]["starts"], b0, side="left")) - 1       # the last slot begun before the moment
             out = {}
             for m in ds["recs"]:
                 a = dq.series(ds, m, "px")
@@ -207,13 +218,13 @@ def _selftest():
             return out
         dv.compute = fake_compute
         E = lambda d: XT.stretch(cal_, d, d)[1] // 1_000_000                 # the end of a trading day, epoch ms: the moment its 1-day candle is known
-        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": 3, "lo": 1, "hi": 2}
+        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": "3D", "lo": 1, "hi": 2}
         names = lambda *a: [t for t, _v in ranking(*a)]
         chk("a ranked basket as of a close: D (12 -> 18, +50%) then A (11 -> 14, +27%) - the next session's prices (A to 99, D to 1) and E's later listing never reach it",
-            members(R) == ["D", "A"] and names("sp500", E(dates[4]), "return", 3) == ["D", "A", "B", "C"]
-            and abs(ranking("sp500", E(dates[4]), "return", 3)[0][1] - 0.5) < 1e-9, ranking("sp500", E(dates[4]), "return", 3))
+            members(R) == ["D", "A"] and names("sp500", E(dates[4]), "return", "3D") == ["D", "A", "B", "C"]
+            and abs(ranking("sp500", E(dates[4]), "return", "3D")[0][1] - 0.5) < 1e-9, ranking("sp500", E(dates[4]), "return", "3D"))
         chk("...the same recipe a session later sees that session: C (8 -> 99) and A (12 -> 99) first, D (14 -> 1) last", members(dict(R, as_of=E(dates[5]))) == ["C", "A"]
-            and names("sp500", E(dates[5]), "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of=E(dates[5]))))
+            and names("sp500", E(dates[5]), "return", "3D") == ["C", "A", "B", "D"], members(dict(R, as_of=E(dates[5]))))
         S = {"kind": "sector", "set": "sp500", "as_of": E(dates[1]), "name": "Energy"}
         chk("a sector as of a day: the universe's members of that sector on it (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E(dates[4]))) == ["B", "C", "E"], members(S))
         at_close = XT.et(dates[5], "16:00") // 1_000_000
@@ -230,7 +241,7 @@ def _selftest():
             bad_at = True
         chk("a recipe naming a date instead of a moment is refused", bad_at)
         bad = []
-        for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0)):
+        for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0), dict(R, window=21)):
             try:
                 check(r_)
                 bad.append(r_)
