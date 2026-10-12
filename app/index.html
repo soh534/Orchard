@@ -5953,7 +5953,7 @@ function render() {
   const _coSel = _sinceF ? "@" + _calT.pre[Math.min(dates.length - 1, _mfz.wb + 1)] : ($("colorOffset").value || "-21D");   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window); since-freeze reads as a TRAILING window of (cursor - freeze) sessions
   const colorW = _coSel;   // the color channel's window WIDTH
   const co = String(_coSel)[0] === "+" ? _coSel : "";   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
-  const coW = colorW, coSlots = (co && _coShown && _coShown.laid) ? _coShown.laid.slots : 0;   // the color channel's effective window WIDTH
+  const coW = colorW;   // the colour window as its control names it (a slot count read here before its record existed - a + window threw - lost its last reader in step 3 and is gone)
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
