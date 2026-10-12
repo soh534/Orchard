@@ -223,9 +223,19 @@ def _u_key(U):
 # ================================================================ the residual-correlation core =========
 def _log_returns(PX, wa, wb):
     """index.html 4429-4432 / 3128: r[i-wa-1] = Math.log(px[i]/px[i-1]) for i in wa+1..wb where both > 0, NaN
-    else; -> M x T and the per-row finite count."""
+    else; -> M x T and the per-row finite count. (The own-moves lenses' day grid; the structure reads _log_returns_of.)"""
     with np.errstate(invalid="ignore", divide="ignore"):
         A, B = PX[:, wa:wb], PX[:, wa + 1:wb + 1]
+        ok = (A > 0) & (B > 0)
+        R = np.where(ok, v8_log(np.where(ok, B / A, 1.0)), np.nan)
+    return R, ok.sum(axis=1)
+
+
+def _log_returns_of(CL):
+    """Each candle's log return over the candle before it, from a closes block whose first column is the candle before the window:
+    name x candle inside, NaN unless both closes are positive; and the per-row finite count."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        A, B = CL[:, :-1], CL[:, 1:]
         ok = (A > 0) & (B > 0)
         R = np.where(ok, v8_log(np.where(ok, B / A, 1.0)), np.nan)
     return R, ok.sum(axis=1)
@@ -347,14 +357,125 @@ def _avg_link_memo(DM, M):
 # ================================================================ structure(U, wa, wb) ====================
 
 
-def _struct_key(U, wa, wb):
-    """THE IDENTITY OF THE STRUCTURE over [wa..wb]: what it is a function of - the universe (kind, floor, its roster) and the
-    prices inside the window, hashed - never the dataset's mtime (2026-09-09: a volume revision on one recent session rebuilt
-    the dataset and, under mtime keys, orphaned every tree back to 2019; a tree of a window whose prices did not change is the
-    same tree). The dates name the window so the key reads; the hash is the truth."""
-    h = hashlib.sha1(np.ascontiguousarray(_px_of(U)[:, wa:wb + 1]).tobytes())
-    h.update(_tickers_of(U).encode())
-    return f"{U.get('kind')}|{U.get('floor')!r}|{U['dates'][wa]}|{U['dates'][wb]}|{h.hexdigest()[:16]}"
+def _size(sz):
+    """A size string ('126D', '6M') -> (n, '1<unit>'): how many of the calendar's unit; refused naming it when it is no size."""
+    import exchange_time as XT
+    n, _u = XT.size_of(sz)
+    return n, "1" + sz[len(str(n)):]
+
+
+class Struct:
+    """THE CLUSTERING'S WINDOW (the world program's step 3, 2026-10-13): a set (kind, floor) at a size (res) over the stretch a window
+    (`win`, a size - the calendar's unit counted back by the one cut) lays ending at the moment b, in the parts of the trading day `eth`
+    names - its candles the world matrix's (world.matrix over [the candle before a, b)), `ids` its names, `closes` name x candle with the
+    candle before the window first (the first return is that candle's), `key` what the structure is a function of (the closes inside and
+    the roster, hashed - never the dataset's mtime: a tree of a window whose prices did not change is the same tree), `chain_key` the
+    chain registry's home (the set, the size and the window - a lineage outlives every rebuild). `facts` (id -> sector, shares) are the
+    world's records, or a rig's own; a rig hands a matrix built in memory (M) and its previous windows read the same one."""
+
+    def __init__(self, kind, floor, res, win, b, eth="0", M=None, facts=None):
+        import exchange_time as XT
+        self.kind, self.floor, self.res, self.win, self.b, self.eth = kind, float(floor), res, win, int(b), eth
+        self.parts, _pool = _c.parts_of_eth(eth)
+        cal = XT.Calendar.xnys()
+        n, unit = _size(win)
+        self.a = XT.back(cal, self.b, n, unit, self.parts)
+        self.hand = M is not None
+        if M is None:
+            import world as _world
+            M = _world.matrix(kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.b, self.parts)
+        self.M = M
+        self.j0, self.j1 = M.slots(self.a, self.b)
+        self.ids = list(M.ids)
+        self.closes = M.vals("c", self.j0 - 1, self.j1)
+        self._facts = facts
+        self._key = None
+
+    @property
+    def key(self):
+        if self._key is None:
+            import exchange_time as XT
+            h = hashlib.sha1(np.ascontiguousarray(self.closes).tobytes())
+            h.update("|".join(self.ids).encode())
+            self._key = f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|{XT.wall(self.b)}|{h.hexdigest()[:16]}"
+        return self._key
+
+    @property
+    def chain_key(self):
+        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains2"
+
+    def prev(self, prev_b):
+        """The same window ending at another moment (the previously shown one): the structure continuity is read against."""
+        return Struct(self.kind, self.floor, self.res, self.win, prev_b, self.eth, self.M if self.hand else None, self._facts)
+
+    def facts(self):
+        """id -> {sector, shares} for the structure's names."""
+        if self._facts is None:
+            by = dq._load()["by_t"]
+            self._facts = {t: {"sector": (by.get(t) or {}).get("sector"), "shares": (by.get(t) or {}).get("shares")} for t in self.ids}
+        return self._facts
+
+    def _over(self, am, bm, res, ids=None):
+        """The matrix of this set (or of the named ids, their own cells) over the measure stretch [am, bm) at `res` with the candle
+        before it; a rig's own matrix."""
+        if self.hand:
+            return self.M
+        import exchange_time as XT
+        import world as _world
+        cal = XT.Calendar.xnys()
+        return _world.matrix(self.kind if ids is None else "full", self.floor if ids is None else 0.0, res, XT.back(cal, am, 1, res, self.parts), bm, self.parts, ids=ids)
+
+    def measure(self, ids, am, bm, res=None):
+        """The closes of `ids` over the measure stretch [am, bm) at the size `res` (this structure's when none) with the candle before it
+        first (name x candle)."""
+        am, bm, res = int(am), int(bm), res or self.res
+        Mm = self._over(am, bm, res)
+        j0, j1 = Mm.slots(am, bm)
+        rows = [Mm.row[t] for t in ids if t in Mm.row]
+        return Mm.vals("c", j0 - 1, j1)[rows] if rows else np.empty((0, max(0, j1 - j0 + 1)))
+
+    def bench(self, ticker, am, bm, res=None):
+        """A benchmark's closes over the measure stretch with the candle before, or None (a rig has none)."""
+        if self.hand:
+            return None
+        sid = dq.holder_of(ticker)
+        if sid is None:
+            return None
+        am, bm, res = int(am), int(bm), res or self.res
+        B = self._over(am, bm, res, ids=[sid])
+        if not B.ids:
+            return None
+        j0, j1 = B.slots(am, bm)
+        return B.vals("c", j0 - 1, j1, masked=False)[0]
+
+
+def _rig_struct(U, wa, wb):
+    """A rig's structure over its universe's trading days wa..wb: a matrix laid from the rig's prices (one candle a trading day, the close
+    the price), kept on the universe; the window the count of those days, ending as the last one ends."""
+    M = U.get("_rig_matrix")
+    if M is None:
+        M = U["_rig_matrix"] = _rig_matrix([s["t"] for s in U["stocks"]], [s["px"] for s in U["stocks"]], U["dates"])
+    facts = {s["t"]: {"sector": s.get("sector"), "shares": s.get("shares")} for s in U["stocks"]}
+    return Struct("rig", 0.0, "1D", "%dD" % (wb - wa + 1), int(M.ends[wb]), "0", M=M, facts=facts)
+
+
+def _rig_matrix(names, PX, dates):
+    """A matrix built in memory from names x prices over the trading days `dates` (None = no candle) - the rigs' world."""
+    import exchange_time as XT
+    import world as _world
+    cal = XT.Calendar.xnys()
+    pre, _op, _cl, post = XT.day_parts(cal)
+    ks = [cal.index(d) for d in dates]
+    starts = np.array([int(pre[k]) for k in ks], dtype=np.int64)
+    ends = np.array([int(post[k]) for k in ks], dtype=np.int64)
+    cube = np.full((len(names), len(dates), len(_world.FIELDS)), np.nan)
+    for i, px in enumerate(PX):
+        c = np.array([np.nan if (v is None or v != v) else float(v) for v in px], dtype=np.float64)
+        for f in ("o", "h", "l", "c", "vw"):
+            cube[i, :, _world.FIELDS.index(f)] = c
+        cube[i, :, _world.FIELDS.index("v")] = np.where(np.isfinite(c), 1.0, np.nan)
+    return _world.Matrix("rig", 0.0, "1D", tuple(_c.SESSION), int(starts[0]), int(ends[-1]), list(names), starts, ends, _world.FIELDS, cube, None, 0,
+                         np.ones((len(names), len(dates)), dtype=bool), np.arange(len(dates)), False)
 
 
 
@@ -678,9 +799,15 @@ def _selftest():
     _Ub["stocks"][0]["px"][39] += 1.0; _Ub.pop("_px", None)                     # a price OUTSIDE the window [0..30]
     _Uc = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
     _Uc["stocks"][0]["px"][10] += 1.0; _Uc.pop("_px", None)                     # a price INSIDE the window
-    chk("a tree's key is its window's content: the same under a change outside the window, another under a change inside",
-        _struct_key(_Ua, 0, 30) == _struct_key(_Ub, 0, 30) and _struct_key(_Ua, 0, 30) != _struct_key(_Uc, 0, 30) and _struct_key(_Ua, 0, 30) != _struct_key(_Ua, 0, 31)
-        and _chain_alias_key(_Ua, 31) == _chain_alias_key(_Uc, 31) and price_fp(_Ua) != price_fp(_Ub))
+    chk("a tree's key is its window's content: the same under a change outside the window, another under a change inside; the chain registry's home the set, the size and the window",
+        _rig_struct(_Ua, 0, 30).key == _rig_struct(_Ub, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Uc, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Ua, 0, 31).key
+        and _rig_struct(_Ua, 0, 30).chain_key == _rig_struct(_Uc, 0, 30).chain_key and _rig_struct(_Ua, 0, 30).chain_key != _rig_struct(_Ua, 0, 31).chain_key and price_fp(_Ua) != price_fp(_Ub))
+    _Sw = _rig_struct(_Ua, 5, 30)
+    chk("a structure's closes: the window's candles with the candle before it first; the first return is that candle's",
+        _Sw.closes.shape == (6, 27) and _Sw.closes[0, 0] == _Ua["stocks"][0]["px"][4] and _Sw.closes[0, -1] == _Ua["stocks"][0]["px"][30] and _Sw.j1 - _Sw.j0 == 26
+        and _log_returns_of(_Sw.closes)[0].shape == (6, 26) and abs(_log_returns_of(_Sw.closes)[0][0, 0] - math.log(_Ua["stocks"][0]["px"][5] / _Ua["stocks"][0]["px"][4])) < 1e-12)
+    _S0 = _rig_struct(_Ua, 0, 30)
+    chk("a window from the first candle: no candle before it, its first return unknown", _S0.closes.shape == (6, 32) and np.isnan(_S0.closes[:, 0]).all() and np.isnan(_log_returns_of(_S0.closes)[0][:, 0]).all())
 
     # (1) THE TREE by construction: T = 250 days. A, B, C share a hidden factor (B IS the factor -> the medoid); D and E
     # move against each other; Z00..Z24 are independent noise. F prices only 10 days -> below the gate -> counted in
@@ -698,7 +825,10 @@ def _selftest():
     F = [None] * (N - 10) + path(rng.normal(0, 0.01, 10))
     Zs = [path(rng.normal(0, 0.02, N)) for _ in range(25)]
     U = _rig_universe(["A", "B", "C", "D", "E", "F"] + [f"Z{k:02d}" for k in range(25)], [A, B, Cc, D, Ee, F] + Zs)
-    t = world_tree(U, 0, N - 1)
+    S = lambda wa, wb: _rig_struct(U, wa, wb)          # the structure over the rig's trading days wa..wb (a matrix built in memory from its prices)
+    RM = S(0, 1).M
+    b_at = lambda k: int(RM.ends[k])                   # the moment a rig trading day ends: where a window ends
+    t = world_tree(S(0, N - 1))
     root = t["root"]; mem = _wt_members(root)
     abc = [c for c in root["children"] if sorted(mem[c["id"]]) == ["A", "B", "C"]]
     others = [c for c in root["children"] if not abc or c is not abc[0]]
@@ -720,47 +850,48 @@ def _selftest():
     # cap (rig shares equal -> the highest price at the cursor). Continuity: the same circle at [3..N-1], matched mutually to the
     # first, KEEPS that name and its chain; asked again with no prev, the registry answers the same; every own name is one of the
     # node's own atoms and every all name one of its members; the root is never named.
-    n1 = cluster_names(U, 0, N - 4)
-    own_a = _wt_own(world_tree(U, 0, N - 4)["root"]); mem_a = _wt_members(world_tree(U, 0, N - 4)["root"])
+    n1 = cluster_names(S(0, N - 4))
+    own_a = _wt_own(world_tree(S(0, N - 4))["root"]); mem_a = _wt_members(world_tree(S(0, N - 4))["root"])
     abc1 = next(nid for nid, at in own_a.items() if {"A", "B", "C"} <= set(at))
     cap1 = max(("A", "B", "C"), key=lambda t: U["INSTR"][t]["px"][N - 4])
-    chk("names: a newborn circle is named by its largest market cap (rig: the highest price at the cursor) in both scopes, the root unnamed",
-        n1[abc1]["own"] == cap1 and n1[abc1]["all"] == cap1 and root["id"] not in n1 and n1[abc1]["chain"] == f"{N - 4}:{abc1}")
+    chk("names: a newborn circle is named by its largest market cap (rig: the highest price at the window's end) in both scopes, the root unnamed, its chain born at that moment",
+        n1[abc1]["own"] == cap1 and n1[abc1]["all"] == cap1 and root["id"] not in n1 and n1[abc1]["chain"] == f"{b_at(N - 4) // 1_000_000}:{abc1}")
     chk("names: every own name is one of the node's own atoms, every all name one of its members",
         all((r["own"] is None or r["own"] in own_a[nid]) and r["all"] in mem_a[nid] for nid, r in n1.items()))
-    n2 = cluster_names(U, 3, N - 1, prev_wb=N - 4)
-    own_b = _wt_own(world_tree(U, 3, N - 1)["root"])
+    n2 = cluster_names(S(3, N - 1), prev_b=b_at(N - 4))
+    own_b = _wt_own(world_tree(S(3, N - 1))["root"])
     abc2 = next(nid for nid, at in own_b.items() if {"A", "B", "C"} <= set(at))
     chk("names: the continued circle keeps its name and its chain across the step (matched mutually to its predecessor)",
-        n2[abc2]["own"] == n1[abc1]["own"] and n2[abc2]["chain"] == n1[abc1]["chain"] and world_lineage(U, 3, N - 1, N - 4).get(abc2) == abc1)
+        n2[abc2]["own"] == n1[abc1]["own"] and n2[abc2]["chain"] == n1[abc1]["chain"] and world_lineage(S(3, N - 1), b_at(N - 4)).get(abc2) == abc1)
     chk("names: the registry is fixed at the first arrival - asked again without a prev, the same names come back",
-        cluster_names(U, 3, N - 1) is n2)
-    ev = world_events(U, 3, N - 1, N - 4)
+        cluster_names(S(3, N - 1)) is n2)
+    ev = world_events(S(3, N - 1), b_at(N - 4))
     chk("events: the continued circle says continues (its predecessor, the shared count), not born",
         ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"] and ev[abc2]["absorbed"] == [])
     # against its neighbour, the matched circle's chain RESOLVES to the older lineage's id - and the neighbour, served against
     # it, agrees. Nothing in the registry's names changes.
     _NAMES.clear(); _CHAIN_ALIAS.clear()
-    s1 = cluster_names(U, 6, N - 1)                  # a scrub lands here first: fresh chains
-    own_s = _wt_own(world_tree(U, 6, N - 1)["root"]); abcS = next(nid for nid, at in own_s.items() if {"A", "B", "C"} <= set(at))
-    s0 = cluster_names(U, 0, N - 7)                  # its neighbour, reached later, also fresh
-    own_0 = _wt_own(world_tree(U, 0, N - 7)["root"]); abc0 = next(nid for nid, at in own_0.items() if {"A", "B", "C"} <= set(at))
+    s1 = cluster_names(S(6, N - 1))                  # a scrub lands here first: fresh chains
+    own_s = _wt_own(world_tree(S(6, N - 1))["root"]); abcS = next(nid for nid, at in own_s.items() if {"A", "B", "C"} <= set(at))
+    s0 = cluster_names(S(0, N - 7))                  # its neighbour, reached later, also fresh
+    own_0 = _wt_own(world_tree(S(0, N - 7))["root"]); abc0 = next(nid for nid, at in own_0.items() if {"A", "B", "C"} <= set(at))
     chk("seam: two windows reached independently carry two chains for one circle", s1[abcS]["chain"] != s0[abc0]["chain"])
-    r1 = cluster_names_resolved(U, 6, N - 1, prev_wb=N - 7)
-    r0 = cluster_names_resolved(U, 0, N - 7, prev_wb=N - 1)
+    r1 = cluster_names_resolved(S(6, N - 1), prev_b=b_at(N - 7))
+    r0 = cluster_names_resolved(S(0, N - 7), prev_b=b_at(N - 1))
     chk("seam: served against each other, both resolve the circle to ONE chain, the older lineage's (born at the earlier window); the names are untouched",
         r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["own"] == s1[abcS]["own"] and r0[abc0]["own"] == s0[abc0]["own"])
     # parent's - (1+r)/(1+ref)-1, the chart's ÷ form; the root stays raw in every lens (its reference is the numeraire); an atom's
     # parent is the node that owns it; a mass under the parent lens whose parent is the root reads the same as under the world lens
-    tL = world_tree(U, 3, N - 1); rootId = tL["root"]["id"]; parL = _wt_parents(tL["root"]); tks = {s["t"] for s in U["stocks"]}
+    SL = S(3, N - 1); tL = world_tree(SL); rootId = tL["root"]["id"]; parL = _wt_parents(tL["root"]); tks = {s["t"] for s in U["stocks"]}
     kidL = (tL["root"].get("children") or [{}])[0].get("id")
     atomL = next((t for t, pp in parL.items() if pp != rootId and t in tks), None)   # an atom owned below the root
     idsL = [x for x in (rootId, kidL, atomL) if x]
-    vRaw = world_node_values(U, 3, N - 1, idsL, N - 1, 21)
-    vWorld = world_node_values(U, 3, N - 1, idsL, N - 1, 21, lens="world")
-    vPar = world_node_values(U, 3, N - 1, idsL, N - 1, 21, lens="parent")
+    am21, bm21 = int(RM.starts[N - 21]), int(RM.ends[N - 1])    # the measure stretch: the last 21 trading days (their returns from the candle before)
+    vRaw = world_node_values(SL, idsL, am21, bm21)
+    vWorld = world_node_values(SL, idsL, am21, bm21, lens="world")
+    vPar = world_node_values(SL, idsL, am21, bm21, lens="parent")
     ratio = lambda x, y: (1.0 + x) / (1.0 + y) - 1.0
-    ownerV = world_node_values(U, 3, N - 1, [parL[atomL]], N - 1, 21)[parL[atomL]] if atomL else None
+    ownerV = world_node_values(SL, [parL[atomL]], am21, bm21)[parL[atomL]] if atomL else None
     chk("colour lens: the root raw in every lens, a mass ÷ world = (1+r)/(1+world)-1 (= ÷ parent for a root child), an atom ÷ parent against the node that owns it",
         kidL is not None and atomL is not None and vWorld[rootId] == vRaw[rootId] == vPar[rootId]
         and abs(vWorld[kidL] - ratio(vRaw[kidL], vRaw[rootId])) < 1e-12 and vPar[kidL] == vWorld[kidL]
@@ -774,30 +905,36 @@ def _selftest():
     _orig_node = globals()["_wt_node"]
 
     def _counting_node(*a, **k):
-        if a[7] == "r":
-            _roots.append(a[5:7])
+        if a[4] == "r":
+            _roots.append(a[4])
         return _orig_node(*a, **k)
     globals()["_wt_node"] = _counting_node
     try:
-        wa3 = 3; _WTREE.clear(); got3 = [None] * 4
-        ths = [_th.Thread(target=lambda j=j: got3.__setitem__(j, world_tree(U, wa3, N - 1))) for j in range(4)]
+        S3 = S(3, N - 1); _WTREE.clear(); got3 = [None] * 4
+        ths = [_th.Thread(target=lambda j=j: got3.__setitem__(j, world_tree(S3))) for j in range(4)]
         [t.start() for t in ths]; [t.join() for t in ths]
         chk("one build: 4 threads asking one tree at once -> the root built once, one shared object",
             len(_roots) == 1 and all(g is got3[0] for g in got3) and got3[0] is not None)
         _roots.clear(); _WTREE.clear(); _GS.clear()
         chk("no territory meaning -> undef without a tree (a Price score costs no clustering)",
-            group_scores(U, "own", wa3, N - 1, "price", N - 1, 5).get("_undef") is True and len(_roots) == 0)
+            group_scores(S3, "own", "price", int(RM.starts[N - 5]), int(RM.ends[N - 1])).get("_undef") is True and len(_roots) == 0)
     finally:
         globals()["_wt_node"] = _orig_node
     # (1b) territories on the tree: every node keyed by id, members = its subtree's atoms; scores = the composite law at every depth
-    terr = _territories(U, "tree", 0, N - 1)
+    S0 = S(0, N - 1)
+    terr = _territories(S0, "tree")
     chk("tree territories: the {A,B,C} mass keyed by its id with exactly its members; the root holds everyone measured",
-        sorted(r2["t"] for r2 in terr[abc[0]["id"]]) == ["A", "B", "C"] and sorted(r2["t"] for r2 in terr[root["id"]]) == sorted(mem[root["id"]]))
-    gs = group_scores(U, "tree", 0, N - 1, "return", N - 1, 10)
-    recs3 = [s2 for s2 in U["stocks"] if s2["t"] in ("A", "B", "C")]
-    chk("tree scores: the mass's return = its equal-weight daily-rebalanced composite over the window, the root scored too",
-        abs(gs[abc[0]["id"]] - _composite_win_ret(recs3, N - 1, 10)) < 1e-12 and gs.get(root["id"]) is not None)
-    chk("a metric with no territory meaning -> _undef (honest, never a member-sum pretend)", group_scores(U, "tree", 0, N - 1, "cmf", N - 1, 10).get("_undef") is True)
+        sorted(terr[abc[0]["id"]]) == ["A", "B", "C"] and sorted(terr[root["id"]]) == sorted(mem[root["id"]]))
+    am10, bm10 = int(RM.starts[N - 10]), int(RM.ends[N - 1])
+    gs = group_scores(S0, "tree", "return", am10, bm10)
+    CL3 = S0.measure(["A", "B", "C"], am10, bm10)
+    pxA = [U["INSTR"][t]["px"] for t in ("A", "B", "C")]
+    by_hand = 1.0
+    for j in range(N - 10, N):
+        by_hand *= 1.0 + sum(pxA[q][j] / pxA[q][j - 1] - 1.0 for q in range(3)) / 3.0
+    chk("tree scores: the mass's return = its equal-weight composite rebalanced every candle over the window (the last 10 trading days, by hand), the root scored too",
+        abs(gs[abc[0]["id"]] - _composite_ret(CL3)) < 1e-12 and abs(gs[abc[0]["id"]] - (by_hand - 1.0)) < 1e-9 and gs.get(root["id"]) is not None and CL3.shape == (3, 11))
+    chk("a metric with no territory meaning -> _undef (honest, never a member-sum pretend)", group_scores(S0, "tree", "cmf", am10, bm10).get("_undef") is True)
     # (1c) the medoid rule by construction: 3 names where X correlates 0.9 with both others and they 0.5 with each other
     Cx = np.array([[1, .9, .9], [.9, 1, .5], [.9, .5, 1]])
     chk("medoid = the member with the highest mean corr (X), avg 0.9", _medoid([1, 0, 2], Cx) == (0, 0.9))
@@ -812,7 +949,7 @@ def _selftest():
         base = [f1, f2, f3][k // 8]
         PXl.append(path(base + rng.normal(0, 0.005, N)))
     U2 = _rig_universe(names, PXl)
-    t2 = world_tree(U2, 0, 125)
+    t2 = world_tree(_rig_struct(U2, 0, 125))
     mem2 = _wt_members(t2["root"])
     groups = sorted(sorted(mem2[c["id"]]) for c in t2["root"]["children"])
     chk("tree: three groups of 8 by construction (0-7 / 8-15 / 16-23) at the root",
@@ -920,44 +1057,44 @@ def _selftest():
 _GS = {}
 
 
-def _territories(U, kind, wa, wb):
-    """{territoryKey: [member records]} for one grouping. kind "sector" = the GICS partition (wa/wb unused);
-    kind "tree" = EVERY node of world_tree(U, wa, wb) keyed by its id (the root included), members = the
-    subtree's measured atoms (the treemap draws the tree, so every node is a territory
-    and an instrument at once - the same score law at every depth). Unclustered/other is NOT emitted for
-    sectors: a grab bag is a container, not an instrument (the hdrAvg precedent)."""
+def _territories(S, kind):
+    """{territoryKey: [member ids]} for one grouping of the structure's names. kind "sector" = the GICS partition (the window plays
+    no part); kind "tree" = EVERY node of world_tree(S) keyed by its id (the root included), members = the subtree's measured atoms
+    (the treemap draws the tree, so every node is a territory and an instrument at once - the same score law at
+    every depth); "own" = every circle's DIRECT atoms. Unclustered/other is NOT emitted for sectors: a grab bag is a container, not an
+    instrument (the hdrAvg precedent)."""
     if kind == "sector":
         out = {}
-        for s2 in U["stocks"]:
-            sec = s2.get("sector")
+        facts = S.facts()
+        for t in S.ids:
+            sec = (facts.get(t) or {}).get("sector")
             if sec:
-                out.setdefault(sec, []).append(s2)
+                out.setdefault(sec, []).append(t)
         return out
     if kind not in ("tree", "own"):
         raise ValueError(f"unknown territory kind {kind!r} (sector|tree|own)")
-    tree = world_tree(U, wa, wb)
-    mem = _wt_members(tree["root"]) if kind == "tree" else _wt_own(tree["root"])   # own = every circle's DIRECT atoms (all clusters)
-    by_t = {s2["t"]: s2 for s2 in U["stocks"]}
+    tree = world_tree(S)
+    mem = _wt_members(tree["root"]) if kind == "tree" else _wt_own(tree["root"])
+    known = set(S.ids)
     out = {}
     for nid, names in mem.items():
-        recs = [by_t[t] for t in names if t in by_t]
-        if recs:
-            out[nid] = recs
+        ids = [t for t in names if t in known]
+        if ids:
+            out[nid] = ids
     return out
 
 
-def _composite_win_ret(recs, i, w):
-    """The territory-as-instrument return over (i-w .. i]: equal-weight member returns, DAILY REBALANCED
-    (the same composite the ⌀ header-click charts), compounded. >= 2 contributors EVERY day of the
-    window, else None — a thin day inside the window is a gap, the same no-gap honesty as the name-level
-    return metric."""
-    if i - w < 0 or w <= 0:
+def _composite_ret(CL):
+    """The territory-as-instrument return over the candles of a closes block (name x candle, the candle before the window first):
+    equal-weight member returns, REBALANCED EVERY CANDLE (the same composite the ⌀ header-click charts), compounded. >= 2 contributors
+    at EVERY candle of the window, else None - a thin candle inside the window is a gap, the same no-gap honesty as the name-level
+    return measure."""
+    if CL.shape[1] < 2 or CL.shape[0] == 0:
         return None
-    PX = _px_matrix(recs)
-    A, B = PX[:, i - w:i], PX[:, i - w + 1:i + 1]
+    A, B = CL[:, :-1], CL[:, 1:]
     with np.errstate(invalid="ignore", divide="ignore"):
         ok = np.isfinite(A) & np.isfinite(B) & (A > 0) & (B > 0)
-        R = np.where(ok, B / A - 1.0, 0.0)
+        R = np.where(ok, B / np.where(ok, A, 1.0) - 1.0, 0.0)
     cnt = ok.sum(axis=0)
     if (cnt < 2).any():
         return None
@@ -965,15 +1102,16 @@ def _composite_win_ret(recs, i, w):
     return float(np.prod(1.0 + rbar) - 1.0)
 
 
-def group_scores(U, kind, wa, wb, metric, i, w, floor=dq.FLOOR):
-    """{territoryKey: value|None} for the treemap's instrument hierarchy, or {"_undef": True} for a metric
-    with no declared cluster-level meaning yet (the browser then falls back to member-sum areas AND SAYS SO
-    — honest nulls, never a silent pretend). Defined v1:
-      return   — on the composite (instrument view, never mean-of-member-returns over the window)
-      rsrsp    — (1+composite return)/(1+RSP window return)-1
-      dollarvol, marketcap — sums of the SAME per-name values /derive serves (parity by construction)
-    """
-    key = (_u_key(U), kind, wa if kind != "sector" else -1, wb if kind != "sector" else -1, metric, i, w, float(floor))
+def group_scores(S, kind, metric, am, bm, res=None):
+    """{territoryKey: value|None} for the treemap's instrument hierarchy over the structure S, each territory measured over the stretch
+    [am, bm) (the tiling or colour window) at the size `res` (the structure's when none), or {"_undef": True} for a metric with no
+    declared cluster-level meaning yet (the browser then falls back to member-sum areas AND SAYS SO - honest nulls, never a silent
+    pretend). Defined:
+      return   - on the composite (instrument view, never mean-of-member-returns over the window)
+      rsrsp    - (1 + composite return) / (1 + RSP's return over the same stretch) - 1
+      dollarvol, marketcap - sums of the SAME per-name values /derive serves (parity by construction)"""
+    am, bm, res = int(am), int(bm), res or S.res
+    key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, metric, am, bm, res)
     hit = _GS.get(key)
     if hit is not None:
         return hit
@@ -983,26 +1121,25 @@ def group_scores(U, kind, wa, wb, metric, i, w, floor=dq.FLOOR):
             _GS.pop(next(iter(_GS)))
         _GS[key] = out
         return out
-    terr = _territories(U, kind, wa, wb)
+    terr = _territories(S, kind)
     out = {}
     if metric in ("return", "rsrsp"):
         rb = None
         if metric == "rsrsp":
-            rsp = (U["INSTR"].get("RSP") or {}).get("px")
-            if rsp and i - w >= 0 and rsp[i - w] and rsp[i] and rsp[i - w] > 0:
-                rb = rsp[i] / rsp[i - w] - 1.0
-        for k2, recs in terr.items():
-            rc = _composite_win_ret(recs, i, w)
+            rsp = S.bench("RSP", am, bm, res)
+            if rsp is not None and len(rsp) >= 2 and np.isfinite(rsp[-1]) and rsp[0] > 0:
+                rb = float(rsp[-1] / rsp[0] - 1.0)
+        for k2, ids in terr.items():
+            rc = _composite_ret(S.measure(ids, am, bm, res))
             if metric == "return":
                 out[k2] = rc
             else:
                 out[k2] = ((1 + rc) / (1 + rb) - 1.0) if (rc is not None and rb is not None and rb > -1) else None
     elif metric in ("dollarvol", "marketcap"):
         import derivations
-        mx_ = derivations.dq._load()["matrix"]                  # the territory scores still count in the kept matrix's slots (step 3): the stretch of the window (i-w, i]
-        vals = derivations.compute(metric, U.get("kind", "sp500"), U.get("floor", floor), derivations.dq.SIZE, int(mx_["starts"][max(0, i - w + 1)]), int(mx_["ends"][i]))
-        for k2, recs in terr.items():
-            got = [vals.get(r["t"]) for r in recs]
+        vals = derivations.compute(metric, S.kind, S.floor, res, am, bm, eth=S.eth)
+        for k2, ids in terr.items():
+            got = [vals.get(t) for t in ids]
             got = [v for v in got if isinstance(v, (int, float))]
             out[k2] = float(sum(got)) if got else None
     if len(_GS) >= 64:
@@ -1022,14 +1159,14 @@ WT_MIN_RECURSE = 6                                 # a node smaller than this st
 WT_MAX_DEPTH = 6
 
 
-def _wt_corr(PX, idx, wa, wb, remove_mkt, gated=True):
-    """One level's correlation matrix over the atoms in idx (rows of PX) that pass the window's coverage gate
-    (gated=False: every row, for a leaf mass's COORDINATES only - the cut never sees an ungated matrix).
-    -> (C, rows): C = the level's Float32 correlation matrix over rows (None under 2 rows), rows = the kept
-    PX rows in idx order. Raw when remove_mkt is False (the root); else each member less the day-mean of
-    THIS level's members (the parent-composite factor, the recursive one-law residual)."""
-    R, fin = _log_returns(PX[idx], wa, wb)
-    T = wb - wa
+def _wt_corr(CL, idx, remove_mkt, gated=True):
+    """One level's correlation matrix over the atoms in idx (rows of CL, the window's closes with the candle before first) that pass
+    the window's coverage gate (gated=False: every row, for a leaf mass's COORDINATES only - the cut never sees an ungated matrix).
+    -> (C, rows): C = the level's Float32 correlation matrix over rows (None under 2 rows), rows = the kept rows in idx order. Raw
+    when remove_mkt is False (the root); else each member less the candle-mean of THIS level's members (the parent-composite factor,
+    the recursive one-law residual)."""
+    R, fin = _log_returns_of(CL[idx])
+    T = CL.shape[1] - 1
     gate = max(40, min(126, math.floor(T * 0.8)))
     keepm = (fin >= gate) if gated else np.ones(len(idx), dtype=bool)
     rows = [i for i, k in zip(idx, keepm) if k]
@@ -1039,11 +1176,11 @@ def _wt_corr(PX, idx, wa, wb, remove_mkt, gated=True):
     return _f32(_corr_matrix(Z, NF, CMV_MIN_OVERLAP)), rows
 
 
-def _wt_cluster(PX, idx, wa, wb, remove_mkt):
-    """One level: cluster the atoms in idx (rows of PX) over [wa..wb]. -> (groups, loose, C, rows).
+def _wt_cluster(CL, idx, remove_mkt):
+    """One level: cluster the atoms in idx (rows of CL) over the window's candles. -> (groups, loose, C, rows).
     groups = lists of LOCAL indices into rows (each >= CLU_MIN_GROUP); loose = local indices that
     joined no group; C = the level's correlation matrix over rows (for medoid + cohesion)."""
-    C, rows = _wt_corr(PX, idx, wa, wb, remove_mkt)
+    C, rows = _wt_corr(CL, idx, remove_mkt)
     if C is None:
         return [], list(range(len(rows))), None, rows
     DM = _f32(1.0 - C)
@@ -1215,7 +1352,7 @@ def _wt_edges(C, groups, loose, resid):
     return edges
 
 
-def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
+def _wt_node(CL, tk, dv, idx, nid, depth, remove_mkt):
     """Build one tree node over the atom rows idx. Children = the level's clusters (recursed while big
     enough) + loose atoms as direct leaves. Cohesion (set by the parent on each child) = mean pairwise
     corr among the child's members AT THE PARENT LEVEL's frame — the zoom expands the LOOSEST node
@@ -1223,14 +1360,14 @@ def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
     node = {"id": nid, "n": len(idx), "depth": depth}
     if len(idx) < WT_MIN_RECURSE or depth >= WT_MAX_DEPTH:   # a leaf mass: no cut, every member an atom, no agg, no edges - exactly as before; only its COORDINATES come from an (ungated) matrix of its members, for the blob's arrangement
         groups, loose, C, rows = [], list(range(len(idx))), None, list(idx)
-        Cxy, _rows = _wt_corr(PX, idx, wa, wb, remove_mkt, gated=False)
+        Cxy, _rows = _wt_corr(CL, idx, remove_mkt, gated=False)
     else:
-        groups, loose, C, rows = _wt_cluster(PX, idx, wa, wb, remove_mkt)
+        groups, loose, C, rows = _wt_cluster(CL, idx, remove_mkt)
         Cxy = C
     kids = []
     for ci, g in enumerate(groups):
         rowsg = [rows[k] for k in g]
-        child = _wt_node(U, PX, tk, dv, rowsg, wa, wb, nid + "." + str(ci), depth + 1, True)
+        child = _wt_node(CL, tk, dv, rowsg, nid + "." + str(ci), depth + 1, True)
         sub = C[np.ix_(g, g)]
         child["coh"] = float((sub.sum() - len(g)) / max(1, len(g) * (len(g) - 1)))
         if len(g) > 1:
@@ -1289,10 +1426,10 @@ def _build_lock(key):
         return lk
 
 
-def world_tree(U, wa, wb):
-    """The full measured hierarchy for the world universe over [wa..wb]; cached (memory + disk), built ONCE per key per process
-    (concurrent askers wait for the build in progress and read the cache)."""
-    key = _struct_key(U, wa, wb) + "|wtree11"   # wtree11: every node carries xy (fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
+def world_tree(S):
+    """The full measured hierarchy of the structure's set over its window's candles; cached (memory + disk), built ONCE per key per
+    process (concurrent askers wait for the build in progress and read the cache)."""
+    key = S.key + "|wtree12"   # wtree12: over the candles of a window at a size (step 3; wtree11 carried xy: fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
@@ -1300,10 +1437,10 @@ def world_tree(U, wa, wb):
         hit = _WTREE.get(key)                    # built by whoever held the lock before us
         if hit is not None:
             return hit
-        return _world_tree_build(U, wa, wb, key)
+        return _world_tree_build(S, key)
 
 
-def _world_tree_build(U, wa, wb, key):
+def _world_tree_build(S, key):
     """The disk read or the build itself - under the key's build lock only."""
     fpath = CACHE_DIR / ("wtree_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
@@ -1316,15 +1453,14 @@ def _world_tree_build(U, wa, wb, key):
         except Exception:
             pass
     t0 = time.time()
-    if not (0 <= wa < wb < len(U["dates"])):
-        raise ValueError(f"world tree window out of range: wa={wa} wb={wb}")
-    stocks = [s for s in U["stocks"] if s.get("px")]
-    PX = _px_of(U)
-    tk = [s["t"] for s in stocks]
+    if S.j1 - S.j0 < 2:
+        raise ValueError("world tree: the window %s ending %s holds fewer than two candles of %s" % (S.win, S.b, S.res))
+    CL = S.closes
+    tk = list(S.ids)
     with np.errstate(invalid="ignore"):
-        dv = np.nan_to_num(PX[:, wa:wb + 1]).sum(axis=1)   # crude window activity for the topdv fallback name
-    root = _wt_node(U, PX, tk, dv, list(range(len(stocks))), wa, wb, "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world
-    out = {"wa": wa, "wb": wb, "N": len(stocks), "root": root, "ms": round((time.time() - t0) * 1000)}
+        dv = np.nan_to_num(CL[:, 1:]).sum(axis=1)        # crude window activity for the topdv fallback name
+    root = _wt_node(CL, tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world
+    out = {"a": S.a // 1_000_000, "b": S.b // 1_000_000, "win": S.win, "res": S.res, "N": len(tk), "root": root, "ms": round((time.time() - t0) * 1000)}
     if DISK_CACHE:
         _sweep_dead(time.time())                    # housekeeping before the first new file lands (once per process per day)
         try:
@@ -1355,13 +1491,17 @@ LEADER_RULE = "marketcap"
 _NAMES = {}
 
 
-def _leader_marketcap(recs, wa, wb):
-    """{ticker: market cap at the cursor (price x shares)} for the records that have both."""
+def _leader_marketcap(S, ids):
+    """{id: market cap at the window's end (the last close inside x shares)} for the names that have both."""
+    facts = S.facts()
+    last = S.closes[:, -1]
+    row = {t: i for i, t in enumerate(S.ids)}
     out = {}
-    for r in recs:
-        px, sh = r["px"][wb], r.get("shares")
-        if px is not None and sh:
-            out[r["t"]] = float(px) * float(sh)
+    for t in ids:
+        sh = (facts.get(t) or {}).get("shares")
+        i = row.get(t)
+        if i is not None and sh and np.isfinite(last[i]):
+            out[t] = float(last[i]) * float(sh)
     return out
 
 
@@ -1402,16 +1542,14 @@ def _wt_lineage_match(cur_mem, prev_mem):
     return {cid: pid for cid, pid in best_c.items() if best_p.get(pid) == cid}
 
 
-def world_events(U, wa, wb, prev_wb):
-    """{curId: {prev, shared, ofCur, ofPrev, split, merged}} between the tree at [wa..wb] and the same-length tree ending at
-    prev_wb - the same best-match relation the identification reads: split = other current nodes were born out of my
-    predecessor; merged = other previous nodes ended in me (their largest overlap is me, not mutually)."""
-    L = wb - wa
-    pa = prev_wb - L
-    if not (0 <= pa < prev_wb < len(U["dates"])) or prev_wb == wb:
+def world_events(S, prev_b):
+    """{curId: {prev, shared, ofCur, ofPrev, split, merged}} between the structure's tree and the same window's tree ending at prev_b -
+    the same best-match relation the identification reads: split = other current nodes were born out of my predecessor; merged =
+    other previous nodes ended in me (their largest overlap is me, not mutually)."""
+    if prev_b is None or int(prev_b) == S.b:
         return {}
-    cur = _wt_members(world_tree(U, wa, wb)["root"])
-    prev = _wt_members(world_tree(U, pa, prev_wb)["root"])
+    cur = _wt_members(world_tree(S)["root"])
+    prev = _wt_members(world_tree(S.prev(prev_b))["root"])
     best_c, best_p, shared = _wt_best_matches(cur, prev)
     match = {cid: pid for cid, pid in best_c.items() if best_p.get(pid) == cid}
     out = {}
@@ -1428,15 +1566,10 @@ def world_events(U, wa, wb, prev_wb):
 _CHAIN_ALIAS = {}
 
 
-def _chain_alias_key(U, L):
-    """The chain registry's home: the universe and the window length - never the dataset's mtime, so cluster continuity
-    outlives every rebuild (2026-09-09; before, it restarted from the leaders every data day)."""
-    return f"{U.get('kind')}|{U.get('floor')!r}|chains1|{L}"
-
-
-def _chain_aliases(U, L):
-    """{younger chain id: older chain id} for this universe + window length (memory + disk)."""
-    key = _chain_alias_key(U, L)
+def _chain_aliases(S):
+    """{younger chain id: older chain id} for this set at this size and window (memory + disk) - never the dataset's mtime, so
+    cluster continuity outlives every rebuild (2026-09-09; before, it restarted from the leaders every data day)."""
+    key = S.chain_key
     hit = _CHAIN_ALIAS.get(key)
     if hit is not None:
         return hit
@@ -1451,10 +1584,10 @@ def _chain_aliases(U, L):
     return out
 
 
-def _chain_save(U, L):
+def _chain_save(S):
     if not DISK_CACHE:
         return
-    key = _chain_alias_key(U, L)
+    key = S.chain_key
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
@@ -1523,19 +1656,19 @@ def _chain_unique(raw, alias, size):
     return {nid: _chain_resolve(alias, r["chain"]) for nid, r in raw.items()}, cut
 
 
-def cluster_names_resolved(U, wa, wb, prev_wb=None):
-    """The registry's names for [wa..wb] with every chain RESOLVED through the aliases - and, when prev_wb's registry exists, the
-    two windows RECONCILED first: matched nodes carrying two different chains alias the younger (born later) to the older, so
-    a lineage reached from two directions ends up with one id (the seam a follow fell through, 2026-09-07)."""
-    raw = cluster_names(U, wa, wb, prev_wb)
-    L = wb - wa
-    alias = _chain_aliases(U, L)
+def cluster_names_resolved(S, prev_b=None):
+    """The registry's names for the structure with every chain RESOLVED through the aliases - and, when the previously shown
+    window's registry exists, the two windows RECONCILED first: matched nodes carrying two different chains alias the younger
+    (born later) to the older, so a lineage reached from two directions ends up with one id (the seam a follow fell through,
+    2026-09-07)."""
+    raw = cluster_names(S, prev_b)
+    alias = _chain_aliases(S)
     changed = False
-    if prev_wb is not None and prev_wb != wb and 0 <= prev_wb - L < prev_wb < len(U["dates"]):
-        pkey = _struct_key(U, prev_wb - L, prev_wb) + "|names1|" + LEADER_RULE
+    if prev_b is not None and int(prev_b) != S.b:
+        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE
         prev_names = _NAMES.get(pkey)
         if prev_names:
-            for cid, pid in world_lineage(U, wa, wb, prev_wb).items():
+            for cid, pid in world_lineage(S, prev_b).items():
                 a, b = raw.get(cid), prev_names.get(pid)
                 if not a or not b:
                     continue
@@ -1548,10 +1681,10 @@ def cluster_names_resolved(U, wa, wb, prev_wb=None):
                         continue                               # two lineages side by side in a frame at hand: not one lineage reached twice
                     alias[young] = old
                     changed = True
-    size = {nid: len(m) for nid, m in _wt_members(world_tree(U, wa, wb)["root"]).items()}
+    size = {nid: len(m) for nid, m in _wt_members(world_tree(S)["root"]).items()}
     res, cut = _chain_unique(raw, alias, size)
     if changed or cut:
-        _chain_save(U, L)
+        _chain_save(S)
     return {nid: dict(r, chain=res[nid]) for nid, r in raw.items()}
 
 
@@ -1567,11 +1700,11 @@ def _nodes_of(root):
     return out
 
 
-def cluster_names(U, wa, wb, prev_wb=None):
-    """THE NAME REGISTRY for the tree at [wa..wb]: {nodeId: {"own": t|None, "all": t, "chain": str}} for every non-root node -
-    fixed at the first arrival (memory + disk), computed then by continuity from the registered names at prev_wb when there are
-    any (the matched node keeps its name while the bearer is still inside; the chain is inherited), else by the leaders."""
-    key = _struct_key(U, wa, wb) + "|names1|" + LEADER_RULE
+def cluster_names(S, prev_b=None):
+    """THE NAME REGISTRY for the structure's tree: {nodeId: {"own": t|None, "all": t, "chain": str}} for every non-root node - fixed
+    at the first arrival (memory + disk), computed then by continuity from the registered names at the previously shown window when
+    there are any (the matched node keeps its name while the bearer is still inside; the chain is inherited), else by the leaders."""
+    key = S.key + "|names1|" + LEADER_RULE
     hit = _NAMES.get(key)
     if hit is not None:
         return hit
@@ -1583,12 +1716,13 @@ def cluster_names(U, wa, wb, prev_wb=None):
             return out
         except Exception:
             pass
-    tree = world_tree(U, wa, wb)
+    tree = world_tree(S)
     own, mem = _wt_own(tree["root"]), _wt_members(tree["root"])
-    by_t = {s2["t"]: s2 for s2 in U["stocks"]}
+    by_t = {t: i for i, t in enumerate(S.ids)}
     names = sorted({t for atoms in mem.values() for t in atoms if t in by_t})
-    score = _LEADER_RULES[LEADER_RULE]([by_t[t] for t in names], wa, wb)
-    alive = {t for t in names if by_t[t]["px"][wb] is not None}
+    score = _LEADER_RULES[LEADER_RULE](S, names)
+    last = S.closes[:, -1]
+    alive = {t for t in names if np.isfinite(last[by_t[t]])}
 
     def leader(nd, atoms):
         live = [t for t in atoms if t in alive] or [t for t in atoms if t in by_t]
@@ -1599,10 +1733,9 @@ def cluster_names(U, wa, wb, prev_wb=None):
             return min(with_cap, key=lambda t: (-score[t], t))
         md = nd.get("medoid")
         return md if md in live else min(live)
-    L = wb - wa
     prev_names, match = {}, {}
-    if prev_wb is not None and prev_wb != wb and 0 <= prev_wb - L < prev_wb < len(U["dates"]):
-        pkey = _struct_key(U, prev_wb - L, prev_wb) + "|names1|" + LEADER_RULE
+    if prev_b is not None and int(prev_b) != S.b:
+        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE
         prev_names = _NAMES.get(pkey) or {}
         if not prev_names and DISK_CACHE:
             pf = CACHE_DIR / ("names_" + hashlib.sha1(pkey.encode()).hexdigest()[:16] + ".json")
@@ -1612,7 +1745,7 @@ def cluster_names(U, wa, wb, prev_wb=None):
                 except Exception:
                     prev_names = {}
         if prev_names:
-            match = world_lineage(U, wa, wb, prev_wb)
+            match = world_lineage(S, prev_b)
     out = {}
     for nd, depth in _nodes_of(tree["root"]):
         if depth == 0:
@@ -1620,7 +1753,7 @@ def cluster_names(U, wa, wb, prev_wb=None):
         nid = nd["id"]
         inherited = prev_names.get(match.get(nid)) if match.get(nid) else None
         own_atoms, all_atoms = own.get(nid) or [], mem.get(nid) or []
-        rec = {"own": None, "all": None, "chain": (inherited or {}).get("chain") or f"{wb}:{nid}"}
+        rec = {"own": None, "all": None, "chain": (inherited or {}).get("chain") or f"{S.b // 1_000_000}:{nid}"}   # a chain born here: the moment (epoch ms) and the node
         rec["all"] = inherited["all"] if inherited and inherited.get("all") in all_atoms else leader(nd, all_atoms)
         rec["own"] = (inherited["own"] if inherited and inherited.get("own") in own_atoms else leader(nd, own_atoms)) if own_atoms else None
         out[nid] = rec
@@ -1637,19 +1770,17 @@ def cluster_names(U, wa, wb, prev_wb=None):
 _WLIN = {}
 
 
-def world_lineage(U, wa, wb, prev_wb):
-    """{curNodeId: prevNodeId} between the tree at [wa..wb] and the SAME-LENGTH tree ending at prev_wb
-    (the previously shown window). Memoized per pair; both trees come from world_tree's own cache."""
-    L = wb - wa
-    pa = prev_wb - L
-    if not (0 <= pa < prev_wb < len(U["dates"])) or prev_wb == wb:
+def world_lineage(S, prev_b):
+    """{curNodeId: prevNodeId} between the structure's tree and the SAME window's tree ending at prev_b (the previously shown
+    window). Memoized per pair; both trees come from world_tree's own cache."""
+    if prev_b is None or int(prev_b) == S.b:
         return {}
-    key = _struct_key(U, wa, wb) + "|lin|" + str(prev_wb)
+    key = S.key + "|lin|" + str(int(prev_b))
     hit = _WLIN.get(key)
     if hit is not None:
         return hit
-    cur = _wt_members(world_tree(U, wa, wb)["root"])
-    prev = _wt_members(world_tree(U, pa, prev_wb)["root"])
+    cur = _wt_members(world_tree(S)["root"])
+    prev = _wt_members(world_tree(S.prev(prev_b))["root"])
     out = _wt_lineage_match(cur, prev)
     if len(_WLIN) >= 16:
         _WLIN.pop(next(iter(_WLIN)))
@@ -1675,20 +1806,22 @@ def _wt_parents(root):
     return out
 
 
-def world_node_values(U, wa, wb, ids, i, w, lens="raw"):
-    """{nodeId: return over (i-w..i]} for the requested frontier nodes - the colour channel at node grain, the same composite
-    law as group_scores (equal-weight daily-rebalanced, >=2 contributors); a single-atom node's composite IS the atom, served
-    as its own return. THE LENS (the conservation picture): "raw" measures against the numeraire (dollars),
-    "world" against the root's composite, "parent" against the parent's - (1+r)/(1+ref)-1, the chart's ÷ form. The root's
-    reference is the numeraire in every lens (raw at the root, relative within: the tree's own law), a "+" union's parent is its
-    parts' parent, and a reference without a value leaves the node without one."""
+def world_node_values(S, ids, am, bm, res=None, lens="raw"):
+    """{nodeId: return over the stretch [am, bm) at the size `res` (the structure's when none)} for the requested frontier nodes - the
+    colour channel at node grain, the same composite law as group_scores (equal-weight, rebalanced every candle, >=2 contributors); a
+    single-atom node's composite IS the atom, served as its own return (its last close inside over the close before). THE LENS (the
+    2026-09-08 ask, the conservation picture): "raw" measures against the numeraire (dollars), "world" against the root's composite,
+    "parent" against the parent's - (1+r)/(1+ref)-1, the chart's ÷ form. The root's reference is the numeraire in every lens (raw at
+    the root, relative within: the tree's own law), a "+" union's parent is its parts' parent, and a reference without a value leaves
+    the node without one."""
     if lens not in LENSES:
         raise ValueError(f"unknown colour lens {lens!r}")
-    tree = world_tree(U, wa, wb)
+    am, bm, res = int(am), int(bm), res or S.res
+    tree = world_tree(S)
     root_id = tree["root"]["id"]
     mem = _wt_members(tree["root"])
     par = _wt_parents(tree["root"]) if lens != "raw" else {}
-    by_t = {s["t"]: s for s in U["stocks"]}
+    by_t = set(S.ids)
     memo = {}
 
     def raw(nid):
@@ -1697,12 +1830,13 @@ def world_node_values(U, wa, wb, ids, i, w, lens="raw"):
         names = []
         for part in nid.split("+"):                # composite ids ("a+b+BIL"): a zoom-out frontier object ABOVE a node's own children - the client cuts the served agg merge order and asks for the union of node ids + loose atoms
             names += mem.get(part) or ([part] if part in by_t else [])
-        recs = [by_t[t] for t in names if t in by_t]
-        if len(recs) >= 2:
-            v = _composite_win_ret(recs, i, w)
-        elif len(recs) == 1:
-            a = recs[0]["px"]
-            v = (a[i] / a[i - w] - 1.0) if (i - w >= 0 and i < len(a) and a[i] and a[i - w] and a[i - w] > 0) else None
+        ids_ = [t for t in names if t in by_t]
+        CL = S.measure(ids_, am, bm, res) if ids_ else None
+        if len(ids_) >= 2:
+            v = _composite_ret(CL)
+        elif len(ids_) == 1 and CL is not None and CL.shape[1] >= 2:
+            c0, c1 = CL[0, 0], CL[0, -1]
+            v = float(c1 / c0 - 1.0) if (np.isfinite(c1) and c0 > 0) else None
         else:
             v = None
         memo[nid] = v
@@ -1731,7 +1865,7 @@ if __name__ == "__main__":
     if "--time" in sys.argv:                          # real-data timings: the tree over the last 126/504 sessions, the two lenses on MSFT
         U = E.universe(); N = len(U["dates"])
         for w in (126, 504):
-            t0 = time.time(); s = world_tree(U, N - w, N - 1); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
+            t0 = time.time(); s = world_tree(Struct(U["kind"], U["floor"], dq.SIZE, "%dD" % w, int(dq._load()["matrix"]["ends"][-1]))); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
         for k in OWN_KINDS:
             t0 = time.time(); r = own_series(U, "MSFT", k); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
             t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
