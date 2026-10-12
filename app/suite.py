@@ -143,18 +143,22 @@ def run(port=8795, keep=False, timeout=1500, log=print, only=None):
                     log("FAIL the page went away: %s" % str(ex)[:120])
                     return False
                 for x in rec["log"][seen:]:
+                    secs = (" · %.1fs" % x["secs"]) if x.get("secs") is not None else ""   # the step's seconds: where a run's time went
                     if x.get("ok"):
-                        log("PASS " + x["name"])
+                        log("PASS " + x["name"] + secs)
                     elif is_known(x["name"], known):
-                        log("KNOWN " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else ""))
+                        log("KNOWN " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else "") + secs)
                     else:
-                        log("FAIL " + x["name"] + (" - " + x.get("note", "") if x.get("note") else ""))   # the note in full: a failure's evidence is never cut
+                        log("FAIL " + x["name"] + (" - " + x.get("note", "") if x.get("note") else "") + secs)   # the note in full: a failure's evidence is never cut
                         fails.append(x["name"])
                 seen = len(rec["log"])
                 if rec["res"]:
                     result = rec["res"]
                     break
             b.close()
+        slow = sorted((x for x in (rec.get("log") or []) if x.get("secs") is not None), key=lambda x: -x["secs"])[:10]
+        if slow:
+            log("SLOWEST " + " · ".join("%.0fs %s" % (x["secs"], x["name"][:50]) for x in slow))   # the ten steps that took the most: a budget outlived is explained here
         if result is None:
             log("FAIL the suite did not finish within %d s (%d steps logged)" % (timeout, seen))
             return False

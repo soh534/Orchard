@@ -91,7 +91,7 @@
   const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
   const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
   let reached = !from, past = false;
-  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (only && !name.includes(only))) { return; } if (to && name.includes(to)) { past = true; } try { await fn(); } catch (e) { log(false, name, e.message || e); } };
+  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (only && !name.includes(only))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
@@ -151,7 +151,7 @@
   await step("positive color offset renders (lead-lag branch)", async () => {
     const was = $("colorOffset").value;
     $("colorOffset").value = "+5D"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    const drew = await until(() => $("legAt").style.display !== "none" && /color @ \+5d|\+5d past/.test($("legAt").textContent), 10000);
+    const drew = await until(() => $("legAt").style.display !== "none" && /5 days forward/.test($("legAt").textContent), 10000);   // the legend says the window as the server words it
     const noBanner = !document.getElementById("bootErr");
     $("colorOffset").value = was; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
     log(drew && noBanner, "positive color offset renders (lead-lag branch)",
@@ -558,12 +558,12 @@
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
       const shownForGroup = $("groupAvg").style.display !== "none";
-      const mem = await groupLanded(key), bv = _shownBv, first = INSTR[key].from, lastDate = bv.candles[bv.n - 1].date, k0 = bv.candles.findIndex(c => c.date === first);   // bought at the first session after the close it was chosen at; its past before it
+      const mem = await groupLanded(key), bv = _shownBv, first = INSTR[key].from, kLast = (() => { let k = bv.n - 1; while (k > 0 && bv.candles[k].forming) { k--; } return k; })(), lastDate = bv.candles[kLast].date, k0 = bv.candles.findIndex(c => c.date === first);   // bought at the first session after the close it was chosen at; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
       const own = {};
       for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.date, c])); }
-      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate).c / own[t].get(first).o, 0) / mem.length, got = bv.c[bv.n - 1];   // bought at the first day's OPENS (2026-10-11: the open of the candle after the last one it was chosen from)
+      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate).c / own[t].get(first).o, 0) / mem.length, got = bv.c[kLast];   // bought at the first day's OPENS (2026-10-11: the open of the candle after the last one it was chosen from)
       const want0 = 100 * mem.reduce((m, t) => m + own[t].get(first).c / own[t].get(first).o, 0) / mem.length;   // its first close: the members' open-to-close move that day
-      const daily = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), dLast = daily.candles[daily.candles.length - 1].c;
+      const daily = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), dLast = (daily.candles.find(c => c.date === lastDate) || daily.candles[daily.candles.length - 1]).c;
       ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
       note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 " + (mem || []).join(" ") + " bought " + first + " (" + k0 + " candles of its past before it): the drawn line ends " + lastDate + " at " + got.toFixed(4)
         + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the daily-rebalanced line ends at " + dLast.toFixed(4);
@@ -1259,6 +1259,7 @@
       $("cmPeriod").value = "252D"; $("cmPeriod").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "+21D"; $("cmColorWin").dispatchEvent(new Event("input"));
       drawComoveView();
+      await until(() => winFit("-252D") && winFit("+21D"), 15000); drawComoveView();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
       const cs = $("cmSlider"), pr = cursorRange("pane");
       cs.value = 0; cs.dispatchEvent(new Event("input")); drawComoveView();
       const lo1 = +cs.value;
@@ -1279,6 +1280,7 @@
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
       $("sizeMetric").value = "return";        // a WINDOWED tiling metric: a point-in-time one (market cap, the default) consumes no tiling window, so that window cannot bind - the conjuring law, and the range law agrees
       $("tileWindow").value = "-252D"; $("colorOffset").value = "+63D"; render(); paint();
+      await until(() => winFit("-252D") && winFit("+63D"), 15000); render(); paint();   // the map's windows laid too
       const sl = $("slider"), mr = cursorRange("map");
       sl.value = 0; render(); const mlo = +sl.value;
       sl.value = last; render(); const mhi = +sl.value;
@@ -1735,7 +1737,7 @@
       // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
       const chains0 = new Map(boxes.map(c => [c.data.chain, c.data.name]));
       const slot0 = topOf().filter(c => c.data.own).map(c => c.data.chain);
-      _follow = { nodeId: boxes[0].data.id, wb: wm.wb, name: boxes[0].data.name }; paint();
+      _follow = { nodeId: boxes[0].data.id, b: wm.b, name: boxes[0].data.name }; paint();
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
       $("step").value = "5"; $("step").dispatchEvent(new Event("input", { bubbles: true })); click($("fwd")); paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").wb === wm.wb + 5 && /^\d+ stocks/.test($("status").textContent), 120000); paint();
