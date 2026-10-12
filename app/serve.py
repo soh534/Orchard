@@ -672,6 +672,40 @@ def _group_of(q):
             "born": _sel.born(r), "from": _sel.first_day(r), "chosen": _sel.chosen_on(r)}   # born: the moment it exists (ns); from: the session it is bought at the open of; chosen: the day its data ends with
 
 
+def _laid(res, a, b, eth):
+    """What a derive reply says about the stretch it ran over: a, b (epoch ms), slots (the candles of `res` inside it, by the cut), and
+    the trading days its ends lie in as labels for a person (from, to)."""
+    import exchange_time as _XT
+    import candles as _candles
+    cal = _XT.Calendar.xnys()
+    parts, pool = _candles.parts_of_eth(eth)
+    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": _XT.count(cal, a, b, res, parts, pool)}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}
+
+
+def _stretch(q, res, eth):
+    """THE STRETCH A MEASURE IS ASKED OVER (the world program's step 2, 2026-10-13): /derive?b=<epoch ms>&win=<signed size>, or &a=<epoch
+    ms>&b=<epoch ms>. `win` is the calendar's own unit laid by the one cut from b: "-1M" the month before b (the stretch [a, b), judged as
+    of b); "+1M" the month after it (the stretch [b, b'), judged as of its end). -> (a, b) in nanoseconds."""
+    import exchange_time as _XT
+    import candles as _candles
+    g1 = lambda k, d=None: (q.get(k) or [d])[0]
+    if g1("b") in (None, ""):
+        raise ValueError("a measure is asked as of a moment: b=<epoch ms>")
+    b = int(g1("b")) * 1_000_000
+    if g1("a") not in (None, ""):
+        return int(g1("a")) * 1_000_000, b
+    win = g1("win") or ""
+    if not win or win[0] not in "+-":
+        raise ValueError("the window is a signed size: win=-1M (the month before b) or win=+1M (the month after it)")
+    cal = _XT.Calendar.xnys()
+    parts, pool = _candles.parts_of_eth(eth)
+    n, _unit = _XT.size_of(win[1:])
+    size = "1" + win[1 + len(str(n)):]
+    if win[0] == "-":
+        return _XT.back(cal, b, n, size, parts, pool), b
+    return b, _XT.forward(cal, b, n, size, parts, pool)
+
+
 def _window(q):
     """A SERIES' WINDOW IS A STRETCH OF MOMENTS (2026-10-11, step 7): t0= / t1= in epoch milliseconds - the browser's clock - as moments
     in nanoseconds (absent: open). The page asks in moments; no date names a window."""
@@ -1475,7 +1509,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 cw = g("cw")
-                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), int(g("window", "0")), int(cw) if cw else None)   # as_of: a moment, epoch ms
+                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it)
                 self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1489,27 +1523,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             name = (q.get("name") or [""])[0]
             kind = (q.get("set") or [""])[0] or "sp500"
             floor = float((q.get("floor") or ["50000000"])[0] or "50000000")
-            i = int((q.get("i") or ["0"])[0] or "0")
-            w = int((q.get("w") or ["0"])[0] or "0")
-            cw = int((q.get("cw") or ["0"])[0] or "0") or None    # the conjured CROWD window (rscrowd only): who the peers are; 0/absent = the 126 default
+            import dataset_query as _dq
+            res = (q.get("res") or [""])[0] or _dq.SIZE          # the candle size the measure runs over (the kept world's until the pane carries one - step 4)
+            eth = (q.get("eth") or ["0"])[0]                      # the parts of the trading day the candles lie in, as /candles takes it
+            cw = (q.get("cw") or [""])[0] or None                 # the CROWD window (rscrowd alone): a size - who the peers are; absent = the default
             job = (q.get("job") or [""])[0] or None
             names = [t for t in q["names"][0].split(",") if t.strip()] if "names" in q else None   # None = no names list (the set= universe); [] = an explicit empty list
             tier = (q.get("tier") or [""])[0] or None
             try:
-                if name == "rankrows":                    # the List's general rows: universe (set) OR an explicit names list (watchlist); + the window's SPY-red-day count (the rsred gate)
-                    res = derivations.rankrows(kind, floor, i, w, names, job)
-                    self._reply(json.dumps({"name": name, "set": kind, "values": res["rows"], "red": res["red"]}).encode(), code=200)
+                a, b = _stretch(q, res, eth)              # THE STRETCH [a, b) the measure runs over (moments): b as of, a given or laid from b by the signed window
+                if name == "rankrows":                    # the List's general rows: universe (set) OR an explicit names list (watchlist); + the window's SPY-red-candle count (the rsred gate)
+                    rr = derivations.rankrows(kind, floor, res, a, b, names, job, eth)
+                    self._reply(json.dumps({"name": name, "set": kind, "values": rr["rows"], "red": rr["red"], **_laid(res, a, b, eth)}).encode(), code=200)
                     return
-                if name == "marketrows":                  # the whole US market / one cap tier over the window (dataset.bin, every name)
-                    out = derivations.marketrows(i, w, tier)
-                    self._reply(json.dumps({"name": name, **out}).encode(), code=200)
+                if name == "marketrows":                  # the whole US market / one cap tier over the stretch (every name)
+                    out = derivations.marketrows(res, a, b, tier, eth)
+                    self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
                     return
-                if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (per-name minutes under the minute lock)
-                    out = derivations.offexrows(kind, floor, i, w, names, tier, job, lambda tk: _nullctx())   # no per-name lock: the minute store shares in-flight months itself (2026-09-26)
-                    self._reply(json.dumps({"name": name, **out}).encode(), code=200)
+                if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (the accessor's flow columns)
+                    out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth)
+                    self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
                     return
-                out = derivations.compute(name, kind, floor, i, w, job, cw=cw)
-                extra = {"spy": derivations.bench_ret("SPY", i, w)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME window, beside the return metric it anchors
+                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth)
+                extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
             except derivations.JobCancelled:
                 self._reply(json.dumps({"name": name, "aborted": True}).encode(), code=200)   # superseded, not an error: the client discards and never caches it
                 return
@@ -1522,19 +1558,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
-            self._reply(json.dumps({"name": name, "set": kind, "values": out, **extra}).encode(), code=200)
+            self._reply(json.dumps({"name": name, "set": kind, "values": out, **extra, **_laid(res, a, b, eth)}).encode(), code=200)
             return
         # same metric as its tiles — comove.group_scores). Membership frozen at the clustering window.
-        # /gderive?name=<metric>&kind=<sector|broad|tight|comm>&set=&i=&w=&wa=&wb=
+        # /gderive?name=<metric>&kind=<sector|broad|tight|comm>&set=&b=<epoch ms>&win=<signed size>&wa=&wb= (the window laid by the cut, as /derive takes it)
         if self.path.startswith("/gderive"):
             from urllib.parse import urlparse, parse_qs
             import comove as _cmv, strategy as _eng
             q = parse_qs(urlparse(self.path).query)
             try:
                 U = _eng.universe((q.get("set") or ["sp500"])[0], float((q.get("floor") or ["50000000"])[0]))
+                import numpy as _np
+                import dataset_query as _dq
+                res = (q.get("res") or [""])[0] or _dq.SIZE
+                a_, b_ = _stretch(q, res, (q.get("eth") or ["0"])[0])   # the window laid by the cut; the territory scores still count in the kept matrix's slots (step 3): the last slot begun before b, and the slots inside [a, b)
+                mx_ = _dq._load()["matrix"]
+                i_ = int(_np.searchsorted(mx_["starts"], b_, side="left")) - 1
+                w_ = i_ - (int(_np.searchsorted(mx_["starts"], a_, side="left")) - 1)
                 out = _cmv.group_scores(U, (q.get("kind") or ["sector"])[0],
                                         int((q.get("wa") or ["-1"])[0]), int((q.get("wb") or ["-1"])[0]),
-                                        (q.get("name") or [""])[0], int((q.get("i") or ["0"])[0]), int((q.get("w") or ["1"])[0]))
+                                        (q.get("name") or [""])[0], i_, max(1, w_))
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
@@ -1608,10 +1651,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             tk = (q.get("ticker") or [""])[0]
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
-            i = int((q.get("i") or ["0"])[0])
-            look = int((q.get("look") or ["0"])[0] or "0") or None   # the map's conjured crowd window (ego grouping); absent = the 126 default
+            import dataset_query as _dq
+            b = int((q.get("b") or ["0"])[0]) * 1_000_000       # as of this moment (epoch ms)
+            res = (q.get("res") or [""])[0] or _dq.SIZE
+            look = (q.get("look") or [""])[0] or None             # the map's crowd window (a size: the calendar's unit back from the last candle); absent = the default
             try:
-                out = derivations.ego_neighbors(kind, floor, tk, i, look)
+                out = derivations.ego_neighbors(kind, floor, tk, res, b, look, (q.get("eth") or ["0"])[0])
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return

@@ -1,26 +1,25 @@
-"""Server-side DERIVATIONS: values COMPUTED from the raw dataset, never stored raw.
+"""Server-side DERIVATIONS - THE MEASURES OVER A STRETCH (the world program's step 2, 2026-10-13).
 
-The architecture ([[server-computes-client-renders]]): raw Polygon facts live in dataset.bin;
-every derived quantity is computed HERE, on the server, cached and VERSIONED to the raw
-dataset's mtime so it self-invalidates when the raw data changes; the browser consumes the
-result and derives nothing itself. This module is the single source of truth for each
-derivation — no browser copy, no drift.
-
-Each metric is ported to match the JS `METRICS.<name>` semantics OP-FOR-OP on identical inputs
-(real units, same window bounds, same guards, same summation order) so the parity harness
-(viz/parity.js, /?parity=1) confirms bit-identical agreement with the code it replaces.
+A measure is A FUNCTION OVER THE CANDLES OF A SET AT A SIZE INSIDE A STRETCH OF MOMENTS [a, b), as of b - computed on the world
+matrix (world.matrix: the set's names x the slots of the one cut, every cell the one accessor's), the same function at every candle
+size: a return is the last close inside the stretch over the close of the candle before it; a dollar volume the sum over the candles
+inside; a beta the slope of the name's candle returns on SPY's over them. A window a person picks is the calendar's own unit counted
+back from b (the server lays it by the one cut: /derive takes the moments); a window a definition fixes - the vol regime's 21 and 252
+trading days, 12-1 momentum's months, leader age's blocks of 21 trading days, the crowd's look-back - is laid by the cut in that unit
+from b and read over whatever candles the matrix holds. A measure declares how far before a it reads (REACH); the matrix is built over
+that reach, so nothing is cut short. Every derived quantity is computed HERE, cached and versioned to the world; the browser renders.
 """
 
-import datetime as _dt
 import math
 
 import numpy as np
 
 import candles as _c
 import dataset_query as dq
+import exchange_time as XT
+import world as _world
 
-_cache = {}          # (name, kind, floor, i, w, mtime) -> {ticker: value|None}
-_bench_cache = {}    # (ticker, mtime) -> unmasked full-axis px for a benchmark (SPY/RSP), computed once
+_cache = {}          # (name, kind, floor, res, a, b, ...) -> {id: value|None}
 
 # Server-reported COMPUTE PROGRESS. A slow derivation writes (done, total) here keyed by a client-
 # supplied job id as it loops; the concurrent /progress endpoint (serve.py, ThreadingHTTPServer) serves
@@ -87,814 +86,409 @@ def bind(job):
 def tick(done, total):
     """A checkpoint inside any long loop: progress for the bar, and the raise when the bound job was cancelled. Nothing bound = nothing."""
     _prog(getattr(_TL, "job", None), done, total)
+
+
 def get_progress(job):
     p = _PROGRESS.get(job)
     return {"done": p[0], "total": p[1], "at": None if p[2] is None else p[2] // 1_000_000} if p else None   # at: epoch ms, the browser's clock
 
 
-def _real_full(ds, m, mask, field):
-    """One record's field on the full date axis in REAL units (px = $, vol = millions of shares),
-    NaN outside [first,last] and outside the universe on each day — identical to what the browser
-    decoder yields for a slice, so a derivation here matches the JS arithmetic bit-for-bit. The dataset's one read (dq.series)."""
-    arr = np.full(len(ds["dates"]), np.nan)
-    arr[m["first"]:m["last"] + 1] = np.where(mask, dq.series(ds, m, field), np.nan)
-    return arr
+# ---------------------------------------------------------------- the stretch, the reach, the context -----------------------------
+def _cal():
+    return XT.Calendar.xnys()
 
 
-# --- metric providers: (ds, record, membership-mask, cursor i, window w) -> value|None ---------
-# Each mirrors the JS METRICS.<name>.fn exactly.
-
-def _m_return(ds, m, mask, i, w):
-    """px[i]/px[i-w]-1, only if i-w>=0, no data gap anywhere in [i-w,i], and px[i-w]>0."""
-    px = _real_full(ds, m, mask, "px")
-    if i - w < 0:
-        return None
-    if np.isnan(px[i - w:i + 1]).any() or px[i - w] <= 0:   # no gap in window (== JS nullBefore[i] < i-w) + endpoints present
-        return None
-    return px[i] / px[i - w] - 1.0
+def _units_back(cal, b, n, unit, parts):
+    """The start of the window of n whole units of `unit` ending by b, laid by the one cut."""
+    return XT.back(cal, int(b), n, unit, parts)
 
 
-def _m_marketcap(ds, m, mask, i, w):                        # winFree: px[i] != null ? shares*px[i] : null
-    px = _real_full(ds, m, mask, "px")
-    if np.isnan(px[i]):
-        return None
-    sh = m.get("shares")
-    if not sh:                                              # UNKNOWN share count (a delisted name, no reference record) -> null, never a real 0.0 (the tile drops as unknown, the count is reported)
-        return None
-    ip = m.get("issuer_primary")
-    if ip and ip != m["t"]:                                 # a sibling CLASS of a multi-class issuer: the PRIMARY listing carries the company's cap on the days it trades (one tile per company, no double count); on days the primary has no price (a renamed issuer's old ticker) this listing carries it
-        pm = ds["by_t"].get(ip)
-        if pm is not None and dq.value(ds, pm, "px", i) is not None:   # the primary's RAW close at i exists (membership masks don't matter: the question is whether it trades)
+def _whole_start(ds):
+    """Where every series begins: the kept matrix's first slot (a measure reading its whole history - an EMA ladder, an effort
+    series - reads from here)."""
+    return int(ds["matrix"]["starts"][0])
+
+
+def _size(s):
+    """A size string ('6M', '21D', '1W') -> (n, '1<unit>'): how many of the calendar's unit; refused naming it when it is no size."""
+    n, _unit = XT.size_of(s)
+    return n, "1" + s[len(str(n)):]
+
+
+def _reach_one(cal, a, b, res, parts, cw):
+    return XT.back(cal, int(a), 1, res, parts)                         # the candle before the window: a base close, the first return
+
+
+def _reach_asof(cal, a, b, res, parts, cw):
+    return int(a)                                                      # the window's own candles alone
+
+
+def _reach_units(n, unit="1D"):
+    """n units of `unit` before b, and the candle before that."""
+    return lambda cal, a, b, res, parts, cw: XT.back(cal, XT.back(cal, int(b), n, unit, parts), 1, res, parts)
+
+
+def _reach_crowd(cal, a, b, res, parts, cw):
+    """The crowd's look-back `cw` (a size: n units) counted back from the start of the last candle, and the candle before it."""
+    n, unit = _size(cw or CROWD_WINDOW)
+    last = XT.back(cal, int(b), 1, res, parts)                         # the last candle's start
+    return XT.back(cal, XT.back(cal, last, n, unit, parts), 1, res, parts)
+
+
+CROWD_WINDOW = "126D"
+
+REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
+    "return": _reach_one, "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
+    "pocdist": _reach_one, "pocpct": _reach_asof, "dollarvol": _reach_asof, "cmf": _reach_asof, "netflow": _reach_asof, "vwapdist": _reach_asof,
+    "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
+    "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
+    "rscrowd": _reach_crowd, "dvspike": None, "align": None, "alignvel": None, "alignacc": None,
+}
+
+
+class _Ctx:
+    """What a measure may read beside the matrix: the calendar, the stretch, the size and parts, the benchmarks (raw closes over the
+    same slots, never masked - a name is measured AGAINST the whole index series)."""
+
+    def __init__(self, cal, kind, floor, res, parts, a, b, M, cw=None):
+        self.cal, self.kind, self.floor, self.res, self.parts, self.a, self.b, self.M, self.cw = cal, kind, floor, res, parts, int(a), int(b), M, cw
+
+    def bench(self, ticker, j0, j1):
+        """The benchmark's closes over the matrix's slots [j0, j1), or None when the world has no such security."""
+        sid = dq.holder_of(ticker)
+        if sid is None:
             return None
-    return float(sh * px[i])
+        B = _world.matrix("full", 0.0, self.res, self.M.a, self.M.b, self.parts, ids=[sid])
+        if not B.ids:
+            return None
+        return B.vals("c", j0, j1, masked=False)[0]
 
 
-def _m_price(ds, m, mask, i, w):                           # winFree: px[i]
-    px = _real_full(ds, m, mask, "px")
-    return None if np.isnan(px[i]) else float(px[i])
+def _dict(M, v):
+    return {t: (None if np.isnan(v[i]) else float(v[i])) for i, t in enumerate(M.ids)}
 
 
-def _m_dollarvol(ds, m, mask, i, w):
-    """Σ vol[j]·px[j] over j in [max(0,i-w+1), i] where both present ($ millions). Sequential
-    ascending sum to match the JS loop's float order exactly. None if no valid day."""
-    px = _real_full(ds, m, mask, "px")
-    vol = _real_full(ds, m, mask, "vol")
-    s = 0.0
-    any_ = False
-    for j in range(max(0, i - w + 1), i + 1):
-        if not np.isnan(vol[j]) and not np.isnan(px[j]):
-            s += vol[j] * px[j]
-            any_ = True
-    return s if any_ else None
-
-
-def _mfm_full(ds, m, mask):
-    """Money-flow multiplier per bar: ((c-l)-(h-c))/(h-l), NaN where h<=l or any of h/l/c missing
-    (c = close = px). THE single server-side source for mfm — replaces the browser's 3 copies."""
-    h = _real_full(ds, m, mask, "h")
-    lo = _real_full(ds, m, mask, "l")
-    c = _real_full(ds, m, mask, "px")
-    ok = (~np.isnan(h)) & (~np.isnan(lo)) & (~np.isnan(c)) & (h > lo)
-    with np.errstate(invalid="ignore"):
-        return np.where(ok, ((c - lo) - (h - c)) / (h - lo), np.nan)
-
-
-def _m_cmf(ds, m, mask, i, w):
-    """Chaikin money flow: Σ(mfm·vol)/Σ(vol) over [max(0,i-w+1),i] where mfm & vol present.
-    None if Σvol <= 0. Sequential sums to match the JS float order."""
-    mfm = _mfm_full(ds, m, mask)
-    vol = _real_full(ds, m, mask, "vol")
-    mfv = 0.0
-    v = 0.0
-    for j in range(max(0, i - w + 1), i + 1):
-        if not np.isnan(mfm[j]) and not np.isnan(vol[j]):
-            mfv += mfm[j] * vol[j]
-            v += vol[j]
-    return (mfv / v) if v > 0 else None
-
-
-def _m_netflow(ds, m, mask, i, w):
-    """Net dollar flow (A/D in $ millions): Σ(mfm·vol·px) over [max(0,i-w+1),i] where all present.
-    None if no valid day. Sequential sums to match the JS float order."""
-    mfm = _mfm_full(ds, m, mask)
-    vol = _real_full(ds, m, mask, "vol")
-    px = _real_full(ds, m, mask, "px")
-    s = 0.0
-    any_ = False
-    for j in range(max(0, i - w + 1), i + 1):
-        if not np.isnan(mfm[j]) and not np.isnan(vol[j]) and not np.isnan(px[j]):
-            s += mfm[j] * vol[j] * px[j]
-            any_ = True
-    return s if any_ else None
-
-
-def _bench_px(ds, ticker):
-    """Unmasked full-axis px for a benchmark (SPY/RSP), computed once per dataset. Benchmarks are
-    raw facts, never universe-masked — a name is measured AGAINST the full index series."""
-    key = (ticker, ds["mtime"])
-    if key in _bench_cache:
-        return _bench_cache[key]
-    arr = None
-    m = ds["by_t"].get(dq.holder_of(ticker, ds))                # the benchmark is the security holding its ticker today (an edge: the code names it)
-    if m is not None:
-        w = m["last"] - m["first"] + 1
-        arr = _real_full(ds, m, np.ones(w, dtype=bool), "px")
-    _bench_cache[key] = arr
-    return arr
-
-
-def bench_ret(ticker, i, w):
-    """A benchmark's plain window return px[i]/px[i-w]-1 over the map's window (i-w >= 0, px[i-w] > 0,
-    px[i] present; else None) — the treemap legend's "SPY +x%" anchor, served beside the return metric
-    (the browser used to divide two entries of its own SPY array here)."""
-    ds = dq._load()
-    px = _bench_px(ds, ticker)
-    i = int(i); w = int(w)
-    if px is None or i - w < 0 or i >= len(px):
-        return None
-    a, b = px[i - w], px[i]
-    if np.isnan(a) or a <= 0 or np.isnan(b):
-        return None
-    return float(b / a - 1.0)
-
-
-def bench_ret_live(rows, ticker):
-    """The benchmark's live return last/prevClose-1 from the snapshot rows (None if the feed lacks it) —
-    the legend's live anchor, the same arithmetic as the live `return` metric."""
-    r = rows.get(ticker)
-    if not r or not r[1] or r[1] <= 0:
-        return None
-    return float(r[0] / r[1] - 1.0)
-
-
-def drawdowns(thresh=0.10):
-    """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) from the dataset's
-    SPY close series. A DERIVATION, computed on the server — the browser only renders the timeline
-    bands. Faithful port of the retired data.js builder's drawdowns(). Returns [{s, t, dep}] = peak date,
-    trough date, trough depth (negative, 3dp). Cached to the dataset mtime."""
-    ds = dq._load()
-    key = ("drawdowns", float(thresh), ds["mtime"])
-    if key in _cache:
-        return _cache[key]
-    dates = ds["dates"]
-    spy = _bench_px(ds, "SPY")
-    eps = []
-    if spy is not None:
-        cmax = None
-        in_ep = False
-        last_peak = 0                                             # index of the running peak (matches pandas cummax over the dropna'd series)
-        start = 0
-        trough = 0.0
-        trough_i = 0
-        for i in range(len(spy)):
-            v = spy[i]
-            if v is None or (isinstance(v, float) and math.isnan(v)) or v <= 0:
-                continue                                          # dropna: only real closes participate, exactly like the pipeline
-            if cmax is None or v > cmax:
-                cmax = v
-            d = v / cmax - 1.0
-            if d >= -1e-9:                                        # at/above the running peak: close any qualifying episode
-                last_peak = i
-                if in_ep and trough <= -thresh:
-                    eps.append((start, trough_i, trough))
-                in_ep = False
-            else:
-                if not in_ep:
-                    in_ep, start, trough, trough_i = True, last_peak, d, i
-                elif d < trough:
-                    trough, trough_i = d, i
-        if in_ep and trough <= -thresh:
-            eps.append((start, trough_i, trough))
-    out = [{"s": dates[a], "t": dates[b], "dep": round(float(c), 3)} for a, b, c in eps]
-    _cache[key] = out
-    return out
-
-
-def _rswin(px, i, w):
-    """Simple window return px[i]/px[i-w]-1 — endpoints only, NO gap guard (matches the JS
-    `_rsWinRet`, which the RS metrics use, distinct from the stricter `return` metric)."""
-    if i - w >= 0 and not np.isnan(px[i]) and px[i - w] > 0:
-        return px[i] / px[i - w] - 1.0
-    return None
-
-
-def _m_rsrsp(ds, m, mask, i, w):
-    """RS vs RSP: (1+stockRet)/(1+RSP_ret)-1, geometric window ratio vs the equal-weight S&P ETF."""
-    rsp = _bench_px(ds, "RSP")
-    if rsp is None:
-        return None
-    px = _real_full(ds, m, mask, "px")
-    rs2 = _rswin(px, i, w)
-    rb = _rswin(rsp, i, w)
-    if rs2 is not None and rb is not None and rb > -1:
-        return (1 + rs2) / (1 + rb) - 1.0
-    return None
-
-
-def _m_rsdown(ds, m, mask, i, w):
-    """Mean EXCESS return (stock − SPY) on the window's SPY-down days (SPY day-return <= -0.5%),
-    over j in [max(1,i-w+1), i]. None unless >= 3 such days. Measures refusal to fall with the
-    market (low-beta caveat noted in the JS)."""
-    spy = _bench_px(ds, "SPY")
-    if spy is None:
-        return None
-    px = _real_full(ds, m, mask, "px")
-    s = 0.0
-    n = 0
-    for j in range(max(1, i - w + 1), i + 1):
-        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
-        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
-            continue
-        sr = sp1 / sp0 - 1
-        if sr <= -0.005:
-            s += (p1 / p0 - 1) - sr
-            n += 1
-    return (s / n) if n >= 3 else None
-
-
-def _m_rsup(ds, m, mask, i, w):
-    """Mean EXCESS return (stock − SPY) on the window's SPY-UP days (SPY day-return >= +0.5%) —
-    rsdown's twin and the beta untangler: strong on red days AND not weak here = accumulation;
-    strong-red + weak-up = just low beta. None unless >= 3 such days."""
-    spy = _bench_px(ds, "SPY")
-    if spy is None:
-        return None
-    px = _real_full(ds, m, mask, "px")
-    s = 0.0
-    n = 0
-    for j in range(max(1, i - w + 1), i + 1):
-        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
-        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
-            continue
-        sr = sp1 / sp0 - 1
-        if sr >= 0.005:
-            s += (p1 / p0 - 1) - sr
-            n += 1
-    return (s / n) if n >= 3 else None
-
-
-def _spy_day_pairs(ds, m, mask, i, w):
-    """The window's (SPY day-return, stock day-return) pairs where BOTH sides have consecutive
-    prices — the one shared sample for beta and own-news vol, so their variance decomposition
-    is exact on it. -> (x, y) arrays, or (None, None) with no SPY."""
-    spy = _bench_px(ds, "SPY")
-    if spy is None:
-        return None, None
-    px = _real_full(ds, m, mask, "px")
-    xs = []
-    ys = []
-    for j in range(max(1, i - w + 1), i + 1):
-        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
-        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
-            continue
-        xs.append(sp1 / sp0 - 1.0)
-        ys.append(p1 / p0 - 1.0)
-    return np.asarray(xs), np.asarray(ys)
-
-
-def _m_beta(ds, m, mask, i, w):
-    """Beta vs SPY over the window (a, i]: OLS slope of the stock's daily returns on SPY's
-    (covariance ÷ SPY variance) over day-pairs where both sides have consecutive prices.
-    THE control variable for the flip reads: where a lens's map matches the beta map, the
-    lens was beta. None unless >= 10 pairs (too gappy to regress = unknown, never zero)."""
-    x, y = _spy_day_pairs(ds, m, mask, i, w)
-    if x is None or len(x) < 10:
-        return None
-    vx = float(((x - x.mean()) ** 2).sum())
-    if vx <= 0:
-        return None
-    return float(((x - x.mean()) * (y - y.mean())).sum() / vx)
-
-
-def _m_ownvol(ds, m, mask, i, w):
-    """OWN-NEWS volatility: the part of a name's daily movement NOT imported from the market —
-    the std of the beta-regression residuals over the window, per day. On the shared sample this
-    is EXACTLY total² = (beta·SPYvol)² + own² rearranged, computed as residuals so the root
-    never goes negative. The DIVERSIFIABLE part of risk: own-news averages out across a basket;
-    the beta part never does. None unless >= 10 pairs."""
-    x, y = _spy_day_pairs(ds, m, mask, i, w)
-    if x is None or len(x) < 10:
-        return None
-    vx = float(((x - x.mean()) ** 2).mean())
-    vy = float(((y - y.mean()) ** 2).mean())
-    if vx <= 0:
-        return float(np.sqrt(vy))                              # SPY flat in the window: nothing imported — all own
-    b = float(((x - x.mean()) * (y - y.mean())).mean() / vx)
-    return float(np.sqrt(max(0.0, vy - b * b * vx)))
-
-
-def _m_volregime(ds, m, mask, i, w):
-    """PAT-2's trigger verbatim as a metric: realized vol (std of daily returns) of the last 21
-    sessions ÷ of the last 252, both ending at i. FIXED periods — the window select has no
-    effect (winFree); >= 2x = the confirmed break zone (−19..−33 bp/day for weeks, then the
-    hangover). None unless >= 15 short / >= 126 long valid returns."""
-    px = _real_full(ds, m, mask, "px")
-
-    def _rets(n):
-        rs = []
-        for j in range(max(1, i - n + 1), i + 1):
-            p0, p1 = px[j - 1], px[j]
-            if np.isnan(p0) or np.isnan(p1) or p0 <= 0:
-                continue
-            rs.append(p1 / p0 - 1.0)
-        return rs
-
-    s = _rets(21)
-    l = _rets(252)
-    if len(s) < 15 or len(l) < 126:
-        return None
-    sd_l = float(np.std(np.asarray(l)))
-    if sd_l <= 0:
-        return None
-    return float(np.std(np.asarray(s))) / sd_l
-
-
-def _m_mom121(ds, m, mask, i, w):
-    """12-1 momentum: px[i-21] ÷ px[i-252] − 1 — the year's move EXCLUDING the last month (the
-    classic separation of momentum from short-term reversal). Fixed periods (winFree); None
-    when either endpoint is missing."""
-    px = _real_full(ds, m, mask, "px")
-    if i - 252 < 0:
-        return None
-    p0, p1 = px[i - 252], px[i - 21]
-    if np.isnan(p0) or np.isnan(p1) or p0 <= 0:
-        return None
-    return float(p1 / p0 - 1.0)
-
-
-def _m_vwapdist(ds, m, mask, i, w):
-    """Price vs the WINDOW's VWAP: px[i] ÷ (Σ vol·vw ÷ Σ vol over (a, i]) − 1 — how far the name
-    trades from where the window's volume actually changed hands (the extension-into-vacuum lens,
-    PAT-L1: breakouts into thin volume FADE). None unless the window has >= max(5, w//4)
-    volume-weighted days."""
-    px = _real_full(ds, m, mask, "px")
-    vol = _real_full(ds, m, mask, "vol")
-    vw = _real_full(ds, m, mask, "vw")
-    if np.isnan(px[i]) or px[i] <= 0:
-        return None
-    sv = 0.0
-    sd = 0.0
-    n = 0
-    for j in range(max(0, i - w + 1), i + 1):
-        v, p = vol[j], vw[j]
-        if np.isnan(v) or np.isnan(p) or v <= 0 or p <= 0:
-            continue
-        sv += v * p
-        sd += v
-        n += 1
-    if sd <= 0 or n < max(5, w // 4):
-        return None
-    return float(px[i] / (sv / sd) - 1.0)
-
-
-def _m_pocdist(ds, m, mask, i, w):
-    """Distance from the POINT OF CONTROL, volatility-scaled: build the
-    window's volume-at-price profile from daily (vw, $ volume) in 2.5% log bins — the pattern
-    mine's vap.py conventions — take the heaviest bin's center as the node (the point of
-    control: the price where the window's money actually traded), and serve
-    log(px / node) / (daily-return vol over the same window): how many of its OWN typical
-    daily moves the price sits from control. Positive = above control. Minimums are the
-    MATHEMATICAL floor only — >= 3 profiled days, >= 3 returns, vol > 0 — not a statistical
-    taste: a 1-week window serves its coarse 5-point answer rather than refusing (the
-    2026-08-28 call, asked twice; the coarseness is judged on the instrument)."""
-    px = _real_full(ds, m, mask, "px")
-    vol = _real_full(ds, m, mask, "vol")
-    vw = _real_full(ds, m, mask, "vw")
-    if np.isnan(px[i]) or px[i] <= 0:
-        return None
-    BIN = np.log(1.025)
-    bins = {}
-    n = 0
-    for j in range(max(0, i - w + 1), i + 1):
-        v, p = vol[j], vw[j]
-        if np.isnan(v) or np.isnan(p) or v <= 0 or p <= 0:
-            continue
-        b = int(np.floor(np.log(p) / BIN))
-        bins[b] = bins.get(b, 0.0) + v * p
-        n += 1
-    if n < 3 or not bins:
-        return None
-    node = float(np.exp((max(bins.items(), key=lambda kv: kv[1])[0] + 0.5) * BIN))
-    rets = []
-    for j in range(max(1, i - w + 1), i + 1):
-        p0, p1 = px[j - 1], px[j]
-        if np.isnan(p0) or np.isnan(p1) or p0 <= 0:
-            continue
-        rets.append(p1 / p0 - 1.0)
-    if len(rets) < 3:
-        return None
-    sd = float(np.std(np.asarray(rets)))
-    if sd <= 0:
-        return None
-    return float(np.log(px[i] / node) / sd)
-
-
-def _m_pocpct(ds, m, mask, i, w):
-    """Distance from the point of control in RAW PERCENT (log points): the same node as
-    _m_pocdist, WITHOUT the vol divisor — dollars of dislocation, not personal units. The
-    2026-08-29 question; the strategy comparison answered it: the sigma scaling was right
-    for the LENS (cross-sectional comparability) and wrong for the SELECTION (the weekly
-    below-control book at bottom-5%: 26.2%/yr vs 19.5%). Both are served; each does its job."""
-    px = _real_full(ds, m, mask, "px")
-    vol = _real_full(ds, m, mask, "vol")
-    vw = _real_full(ds, m, mask, "vw")
-    if np.isnan(px[i]) or px[i] <= 0:
-        return None
-    BIN = np.log(1.025)
-    bins = {}
-    n = 0
-    for j in range(max(0, i - w + 1), i + 1):
-        v, p = vol[j], vw[j]
-        if np.isnan(v) or np.isnan(p) or v <= 0 or p <= 0:
-            continue
-        b = int(np.floor(np.log(p) / BIN))
-        bins[b] = bins.get(b, 0.0) + v * p
-        n += 1
-    if n < 3 or not bins:
-        return None
-    node = float(np.exp((max(bins.items(), key=lambda kv: kv[1])[0] + 0.5) * BIN))
-    return float(np.log(px[i] / node))
-
-
-def _pe(ds, kind, floor, i, w, job=None):
-    """P/E — the first CROSS-SECTIONAL derivation. Per name: value = px[i]/eps (eps>0 & px present);
-    color = log2(pe ÷ that day's SECTOR-median P/E). Sector medians need >= 5 positive-P/E members
-    (px>0), and the median is the element at index len//2 of the sorted list (matches JS `a[len>>1]`).
-    Returns {ticker: {"v": value, "c": color}} (or None where value is undefined)."""
-    rows = []                                                  # (record, eps, px[i])
-    by_sector = {}
-    for m in ds["recs"]:
-        mask = dq.umask(ds, m, kind, floor)
-        if not mask.any():
-            continue
-        pxi = _real_full(ds, m, mask, "px")[i]
-        eps = m.get("eps")
-        rows.append((m, eps, pxi))
-        if eps is not None and eps > 0 and not np.isnan(pxi) and pxi > 0:   # median pool: eps>0 AND price>0
-            by_sector.setdefault(m["sector"], []).append(pxi / eps)
-    med = {}
-    for sec, arr in by_sector.items():
-        if len(arr) >= 5:
-            a = sorted(arr)
-            med[sec] = a[len(a) // 2]
-    out = {}
-    for m, eps, pxi in rows:
-        if eps is not None and eps > 0 and not np.isnan(pxi):
-            v = pxi / eps
-            sm = med.get(m["sector"])
-            c = math.log2(v / sm) if (sm is not None and sm > 0) else None
-            out[m["t"]] = {"v": v, "c": c}
-        else:
-            out[m["t"]] = None
-    return out
-
-
-_LENS_LOOK, _PAIR_CUT, _CLU_MIN_OVERLAP, _LENS_MIN_PEERS = 126, 0.38, 30, 3
-
-
-def _ego_setup(ds, kind, floor, i, look=None):
-    """The crowd/correlation CORE shared by rscrowd and ego_neighbors (one implementation, no drift):
-    the in-universe records, their ego-window (`look` sessions ending at i-1; default _LENS_LOOK=126)
-    daily returns R, validity, and the per-day sum/count over all names (for the leave-self-out
-    market). None if the window underflows. `look` is the conjured CROWD WINDOW (the 2026-08-29
-    ruling: no fixed 6-month crowd definition — 126 is only the dropdown's default)."""
-    N = len(ds["dates"])
-    hi = min(N - 1, i) - 1
-    lo = hi - (int(look) if look else _LENS_LOOK) + 1
-    if lo < 1:
-        return None
-    recs, pxs = [], []
-    for m in ds["recs"]:
-        mask = dq.umask(ds, m, kind, floor)
-        if mask.any():
-            recs.append(m)
-            pxs.append(_real_full(ds, m, mask, "px"))
-    if not recs:
-        return None
-    PX = np.array(pxs)
-    a, b = PX[:, lo - 1:hi], PX[:, lo:hi + 1]                  # px[j-1], px[j] for j in [lo,hi]
-    with np.errstate(invalid="ignore"):
-        R = np.where((a > 0) & (b > 0), b / a - 1.0, np.nan)
-    validR = ~np.isnan(R)
-    return {"recs": recs, "PX": PX, "R": R, "validR": validR,
-            "S": np.where(validR, R, 0.0).sum(axis=0), "Cnt": validR.sum(axis=0), "hi": hi, "lo": lo}
-
-
-def _focal_corr(eg, ti):
-    """Correlation of focal ti's market-residualized (leave-self-out) returns vs every candidate over
-    the ego window, aligned to eg['recs']; also the per-pair overlap count n. corr[ti] is self (ignore)."""
-    R, validR, S, Cnt = eg["R"], eg["validR"], eg["S"], eg["Cnt"]
-    den = Cnt - validR[ti].astype(np.int64)
-    with np.errstate(invalid="ignore"):
-        mkt = np.where(den > 0, (S - np.where(validR[ti], R[ti], 0.0)) / den, 0.0)
-    rself = np.where(validR[ti], R[ti] - mkt, np.nan)
-    Y = np.where(validR, R - mkt[None, :], np.nan)             # candidate residuals y = rc - mkt_t
-    ov = (~np.isnan(rself))[None, :] & (~np.isnan(Y))
-    n = ov.sum(axis=1).astype(np.float64)
-    x = np.where(ov, rself[None, :], 0.0)
-    y = np.where(ov, Y, 0.0)
-    sx, sy = x.sum(axis=1), y.sum(axis=1)
-    sxx, syy, sxy = (x * x).sum(axis=1), (y * y).sum(axis=1), (x * y).sum(axis=1)
-    cov, vx, vy = n * sxy - sx * sy, n * sxx - sx * sx, n * syy - sy * sy
+def _rets(M, j0, j1, X):
+    """Consecutive-candle returns over the slots [j0, j1) - each candle's close over the close before it (NaN unless both exist and the
+    base is positive) - for every name, and SPY's over the same slots (None without SPY)."""
+    c = M.vals("c", j0 - 1, j1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        corr = np.where((vx > 1e-18) & (vy > 1e-18), cov / np.sqrt(vx * vy), 0.0)
-    return corr, n
-
-
-def ego_neighbors(kind, floor, ticker, i, look=None):
-    """One focal name's neighbourhood at cursor i: peers with corr >= PAIR_CUT over >= CLU_MIN_OVERLAP
-    shared sessions, sorted by corr desc — the exact set ÷pairwise / the ego treemap use. `look` = the
-    map's conjured crowd window; the CHART's ÷pairwise lens keeps its own standing definition."""
-    ds = dq._load()
-    eg = _ego_setup(ds, kind, float(floor), int(i), look)
-    if eg is None:
-        return {"focus": ticker, "list": []}
-    recs = eg["recs"]
-    idx = next((k for k, m in enumerate(recs) if m["t"] == ticker), None)
-    if idx is None or not eg["validR"][idx].any():
-        return {"focus": ticker, "at": eg["hi"], "list": []}
-    corr, n = _focal_corr(eg, idx)
-    out = [{"t": recs[k]["t"], "c": float(corr[k])}
-           for k in range(len(recs)) if k != idx and n[k] >= _CLU_MIN_OVERLAP and corr[k] >= _PAIR_CUT]
-    out.sort(key=lambda x: -x["c"])
-    return {"focus": ticker, "at": eg["hi"], "lo": eg["lo"], "list": out}
-
-
-def _rscrowd(ds, kind, floor, i, w, job=None, cw=None):
-    """RS vs crowd, via the shared ego engine. The crowd's window-w return is the corr-weighted mean of
-    the focal's egoNeighbors' returns; rscrowd = (1+stockRet)/(1+crowdRet)-1. None unless >= LENS_MIN_PEERS.
-    `cw` = the conjured crowd window (who the peers ARE); `w` = the return leg (the tiling/color window)."""
-    eg = _ego_setup(ds, kind, floor, i, cw)
-    recs = eg["recs"] if eg else []
-    out = {m["t"]: None for m in recs}
-    if eg is None:
-        return out
-    PX = eg["PX"]
-    rswin = np.full(len(recs), np.nan)                         # window-w return per name (endpoints, px[i-w] > 0)
-    if i - w >= 0:
-        pi, piw = PX[:, i], PX[:, i - w]
-        with np.errstate(invalid="ignore"):
-            rswin = np.where((~np.isnan(pi)) & (piw > 0), pi / piw - 1.0, np.nan)
-    for ti in range(len(recs)):
-        if (ti & 63) == 0:
-            _prog(job, ti, len(recs))                          # report the slow correlation loop to /progress
-        if np.isnan(PX[ti, i]) or not eg["validR"][ti].any():  # JS skips focal names with no px at the cursor
-            continue
-        corr, n = _focal_corr(eg, ti)
-        peers = (n >= _CLU_MIN_OVERLAP) & (corr >= _PAIR_CUT)
-        peers[ti] = False                                      # candidates exclude self
-        pk = np.where(peers)[0]
-        if pk.size < _LENS_MIN_PEERS:
-            continue
-        pk = pk[np.argsort(-corr[pk])]                         # DESC corr, matching the JS nb.list float-sum order
-        sw = sr = 0.0
-        for k in pk:
-            r = rswin[k]
-            if not np.isnan(r):
-                sw += corr[k]
-                sr += corr[k] * r
-        if sw <= 0:
-            continue
-        cr = sr / sw
-        rt = rswin[ti]
-        if not np.isnan(rt) and cr > -1:
-            out[recs[ti]["t"]] = (1 + rt) / (1 + cr) - 1.0
-    return out
-
-
-# --- RANK / List panel general-path metrics (renderRankPanel), over the window (a, i], a=max(0,i-w),
-# for every in-universe name. Ports the intricate JS — median-Amihud impact, the prior-250 rolling
-# spike percentile, the loudest-day surge via effortSeries, red/green-day excess — OP-FOR-OP (drafted
-# by parallel agents, parity-verified in viz/parity.js). The client sorts + displays (presentation).
-
-def _rank_impact(px, o, vol, vw, a, i):
-    """Median Amihud illiquidity over (a,i]: median |px/o-1|/(vw·vol) × 1e6, needs >= 3 samples."""
-    imps = []
-    for j in range(a + 1, i + 1):
-        v, c = vol[j], px[j]
-        if np.isnan(v) or v <= 0 or np.isnan(c):
-            continue
-        vwj = _c.vwap_of(vw[j], v, "illiquidity")
-        oj = o[j]
-        if (not np.isnan(oj)) and oj > 0 and vwj * v > 0:
-            imps.append(abs(c / oj - 1.0) / (vwj * v))
-    if len(imps) < 3:
-        return None
-    imps.sort()
-    return imps[len(imps) // 2] * 1e6
-
-
-def _rank_spike(px, vol, vw, a, i, w, dollar):
-    """This window's per-day avg vs every same-length rolling window in the prior ~250 sessions
-    (complete windows only): {pct: below/pool*100, ratio: x/median}. None if too little history."""
-    dv = sv = 0.0
-    nv = 0
-    for t in range(a + 1, i + 1):
-        v, c = vol[t], px[t]
-        if np.isnan(v) or v <= 0 or np.isnan(c):
-            continue
-        vwt = _c.vwap_of(vw[t], v, "dollar volume")
-        dv += vwt * v
-        sv += v
-        nv += 1
-    if nv == 0:
-        return None
-    x = (dv / nv) if dollar else (sv / nv)
-    t0 = max(0, a - 250 - w + 1)
-    mm = a - t0 + 1
-    if mm < w + 30:
-        return None
-    cs = [0.0] * (mm + 1)
-    ck = [0] * (mm + 1)
-    for t in range(t0, a + 1):
-        v, c = vol[t], px[t]
-        good = (not np.isnan(v)) and v > 0 and (not np.isnan(c))
-        add = ((_c.vwap_of(vw[t], v, "dollar volume") * v) if dollar else v) if good else 0.0
-        cs[t - t0 + 1] = cs[t - t0] + add
-        ck[t - t0 + 1] = ck[t - t0] + (1 if good else 0)
-    pool = []
-    for e in range(w, mm + 1):
-        if ck[e] - ck[e - w] == w:                             # only COMPLETE windows (every day traded)
-            pool.append((cs[e] - cs[e - w]) / w)
-    if len(pool) < 30:
-        return None
-    pool.sort()
-    med = pool[len(pool) >> 1]
-    below = sum(1 for y in pool if y <= x)
-    return {"pct": below / len(pool) * 100.0, "ratio": (x / med) if med > 0 else None}
-
-
-def _shift_val(sp):
-    """The sortable dshift/vshift value: pct + min(ratio||0, 999)/1e5 (ratio breaks percentile ties)."""
-    if sp is None:
-        return None
-    r = sp["ratio"] or 0.0
-    return sp["pct"] + min(r, 999) / 1e5
-
-
-def _effort_series(arr, a, b):
-    """value ÷ median of the prior <=20 non-missing bars (needs >= 8 prior samples) — the chart's
-    effort tint. Matches index.html effortSeries op-for-op. arr may hold NaN/None for missing."""
-    out = [None] * len(arr)
-    buf = []
-    for t in range(0, b + 1):
-        v = arr[t]
-        if v is None or v != v:                                # None / NaN -> missing, never buffered
-            continue
-        if len(buf) >= 8 and t >= a:
-            s = sorted(buf)
-            med = s[len(s) // 2]
-            if med > 0:
-                out[t] = v / med
-        buf.append(v)
-        if len(buf) > 20:
-            buf.pop(0)
-    return out
-
-
-def _peak_of(arr, a, i, dates):
-    """Loudest single bar over (a,i] on the effort scale -> {r: peak ratio, d: 'MM-DD', v: raw value}."""
-    eff = _effort_series(arr, a + 1, i)
-    pk = pkt = None
-    for t in range(a + 1, i + 1):
-        e = eff[t]
-        if e is not None and (pk is None or e > pk):           # strict > -> earliest bar wins ties
-            pk = e
-            pkt = t
-    if pk is None:
-        return None
-    return {"r": float(pk), "d": dates[pkt][5:], "v": float(arr[pkt])}
-
-
-def _rank_rsred(px, spy, a, i):
-    """Mean stock-minus-SPY excess on the window's SPY-down days (rsred) and SPY-up days (rsup),
-    each defined only with >= 3 such days. |SPY day-return| < 0.5% is a dead band (neither bucket)."""
-    dnS = upS = 0.0
-    dnN = upN = 0
-    for j in range(a + 1, i + 1):
-        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
-        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
-            continue
-        sr = sp1 / sp0 - 1.0
-        ex = (p1 / p0 - 1.0) - sr
-        if sr <= -0.005:
-            dnS += ex
-            dnN += 1
-        elif sr >= 0.005:
-            upS += ex
-            upN += 1
-    return ((dnS / dnN) if dnN >= 3 else None), ((upS / upN) if upN >= 3 else None)
-
-
-def _pool(ds, kind, floor, names=None):
-    """The List's member pool as (record, per-window mask) pairs: a universe (kind/floor, masked by
-    umask — the same membership the /universe slice serves) or an explicit `names` set (the watchlist:
-    the name's own full raw series, unmasked). Built up front so /progress has a real total. names=None
-    = the universe; names=[] = an explicit EMPTY list (an empty watchlist) -> an empty pool, never the universe."""
-    want = set(names) if names is not None else None
-    pool = []
-    for m in ds["recs"]:
-        if want is not None:
-            if m["t"] not in want:
-                continue
-            mask = np.ones(m["last"] - m["first"] + 1, dtype=bool)
-        else:
-            mask = dq.umask(ds, m, kind, floor)
-            if not mask.any():
-                continue
-        pool.append((m, mask))
-    return pool
-
-
-def _red_days(spy, a, i):
-    """The window's SPY-down days (day return <= -0.5%) — the RS·red-days gate's count. Line for line
-    the browser's old count: spy[t-1] > 0, spy[t] present, spy[t]/spy[t-1]-1 <= -0.005."""
+        r = np.where(np.isfinite(c[:, 1:]) & (c[:, :-1] > 0), c[:, 1:] / c[:, :-1] - 1.0, np.nan)
+    spy = X.bench("SPY", j0 - 1, j1)
     if spy is None:
-        return 0
-    red = 0
-    for t in range(a + 1, i + 1):
-        if spy[t - 1] > 0 and (not np.isnan(spy[t])) and spy[t] / spy[t - 1] - 1.0 <= -0.005:
-            red += 1
-    return red
+        return r, None
+    with np.errstate(invalid="ignore", divide="ignore"):
+        sr = np.where(np.isfinite(spy[1:]) & (spy[:-1] > 0), spy[1:] / spy[:-1] - 1.0, np.nan)
+    return r, sr
 
 
-def _rankrows(ds, kind, floor, i, w, names=None, job=None):
-    """The rank/List panel's general per-name row (window (a,i], a=max(0,i-w)). Over a universe
-    (kind/floor) by default, or over an explicit `names` set (the watchlist) served unmasked from the
-    complete dataset. Returns {ticker: {ret,dvol,vol,impact,depth,cmf,rsred,rsup,dshift,vshift,dsurge,vsurge}}."""
-    a = max(0, i - w)
-    dates = ds["dates"]
-    spy = _bench_px(ds, "SPY")
-    out = {}
-    pool = _pool(ds, kind, floor, names)
-    N = len(pool)
-    for k in range(N):
-        if (k & 31) == 0:
-            _prog(job, k, N)
-        m, mask = pool[k]
-        px = _real_full(ds, m, mask, "px")
-        if np.isnan(px[a]) or np.isnan(px[i]) or px[a] <= 0:   # rank caller guard: px[a],px[i] present, px[a]>0
+def _endpoints(c):
+    """The window return from a closes block whose first column is the candle before the window: last / first - 1 where the last
+    exists and the first is positive (no gap guard - the RS measures' reading)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(np.isfinite(c[:, -1]) & (c[:, 0] > 0), c[:, -1] / c[:, 0] - 1.0, np.nan)
+
+
+def _vwap(vw, v, what):
+    """candles.vwap_of's rule over arrays (never the close standing in): a traded candle without a VWAP refuses the whole read, naming it."""
+    bad = np.isfinite(v) & (v > 0) & ~np.isfinite(vw)
+    if bad.any():
+        _c.vwap_of(float("nan"), 1.0, what)
+    return vw
+
+
+# ---------------------------------------------------------------- the per-name measures: fn(M, j0, j1, X) -> value per name ----------
+def _m_return(M, j0, j1, X):
+    """The last close inside [a, b) over the close of the candle before a, minus one - only with no missing candle anywhere from that
+    candle through the last, and a positive base."""
+    c = M.vals("c", j0 - 1, j1)
+    if c.shape[1] < 2:
+        return np.full(M.n, np.nan)
+    ok = np.isfinite(c).all(axis=1) & (c[:, 0] > 0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(ok, c[:, -1] / c[:, 0] - 1.0, np.nan)
+
+
+def _m_price(M, j0, j1, X):
+    return M.col("c", j1 - 1)
+
+
+def _m_marketcap(M, j0, j1, X):
+    """shares x the last close; a sibling CLASS of a multi-class issuer carries nothing on a trading day its PRIMARY listing trades (one
+    tile per company), and carries the company's cap itself when the primary is not in this view that day (compute's second pass)."""
+    ds = dq._load()
+    px = M.col("c", j1 - 1)
+    k = int(M.kept[j1 - 1]) if 0 <= j1 - 1 < M.m else None
+    out = np.full(M.n, np.nan)
+    for i, t in enumerate(M.ids):
+        m = ds["by_t"][t]
+        sh = m.get("shares")
+        if not sh or not np.isfinite(px[i]):                            # UNKNOWN share count (a delisted name, no reference record) -> unknown, never a real 0.0
             continue
-        o = _real_full(ds, m, mask, "o")
-        h = _real_full(ds, m, mask, "h")
-        lo = _real_full(ds, m, mask, "l")
-        vol = _real_full(ds, m, mask, "vol")
-        vw = _real_full(ds, m, mask, "vw")
-        dv = sv = mfS = mfV = 0.0
-        nv = 0
-        for t in range(a + 1, i + 1):                          # window sums: $vol, share vol, CMF (Σmfm·vol / Σvol)
-            v, c = vol[t], px[t]
-            if np.isnan(v) or v <= 0 or np.isnan(c):
+        ip = m.get("issuer_primary")
+        if ip and ip != t and k is not None:
+            pm = ds["by_t"].get(ip)
+            if pm is not None and dq.value(ds, pm, "px", k) is not None:   # the primary's RAW close on the trading day exists (membership does not matter: the question is whether it trades)
                 continue
-            vwt = _c.vwap_of(vw[t], v, "window sums")
-            dv += vwt * v
-            sv += v
-            nv += 1
-            hh, ll = h[t], lo[t]
-            if (not np.isnan(hh)) and (not np.isnan(ll)) and hh > ll:
-                mfS += (((c - ll) - (hh - c)) / (hh - ll)) * v
-                mfV += v
-        if nv == 0:
-            continue
-        impact = _rank_impact(px, o, vol, vw, a, i)
-        rsred, rsup = _rank_rsred(px, spy, a, i) if spy is not None else (None, None)
-        dsp = _rank_spike(px, vol, vw, a, i, w, True)          # each spike computed once -> composite + raw ratio
-        vsp = _rank_spike(px, vol, vw, a, i, w, False)
-        mult = np.where(~np.isnan(vw), vw, np.where(~np.isnan(px), px, 0.0))
-        dvolser = np.where(~np.isnan(vol), vol * mult, np.nan)  # $-volume series for dsurge
-        out[m["t"]] = {
-            "ret": float(px[i] / px[a] - 1.0),
-            "dvol": dv / nv,
-            "vol": sv / nv,
-            "impact": impact,
-            "depth": (1.0 / impact) if (impact is not None and impact > 0) else None,
-            "cmf": (mfS / mfV) if mfV > 0 else None,
-            "rsred": rsred,
-            "rsup": rsup,
-            "dshift": _shift_val(dsp), "dshR": (dsp["ratio"] if dsp else None),
-            "vshift": _shift_val(vsp), "vshR": (vsp["ratio"] if vsp else None),
-            "dsurge": _peak_of(dvolser, a, i, dates),
-            "vsurge": _peak_of(vol, a, i, dates),
-        }
+        out[i] = float(sh * px[i])
     return out
 
 
-def _m_dvspike(ds, m, mask, i, w):
-    """The treemap-size form of the List's "$vol spike (loudest day)": the window's loudest single
-    day's DOLLAR volume vs the name's own prior-20-day median — the SAME _peak_of/_effort_series
-    the rank rows use (ONE definition; the screen and its green variant are untouched). Value =
-    the peak ratio (1.0 = an ordinary loudest day, 2x+ = what brightens chart bars)."""
-    px = _real_full(ds, m, mask, "px")
-    vol = _real_full(ds, m, mask, "vol")
-    vw = _real_full(ds, m, mask, "vw")
-    mult = np.where(~np.isnan(vw), vw, np.where(~np.isnan(px), px, 0.0))
-    dvolser = np.where(~np.isnan(vol), vol * mult, np.nan)
-    a = max(0, i - w)
-    sp = _peak_of(dvolser, a, i, ds["dates"])
-    return sp["r"] if sp else None
+def _m_dollarvol(M, j0, j1, X):
+    """Sum of volume x close over the candles inside, where both exist ($ millions); unknown with none."""
+    v, c = M.vals("v", j0, j1), M.vals("c", j0, j1)
+    ok = np.isfinite(v) & np.isfinite(c)
+    s = np.where(ok, v * c, 0.0).sum(axis=1) / 1e6
+    return np.where(ok.any(axis=1), s, np.nan)
 
 
-_METRICS = {                                                   # per-name: fn(ds, record, mask, i, w) -> value
+def _mfm(h, l, c):
+    """Money-flow multiplier per candle: ((c-l)-(h-c))/(h-l), NaN where h<=l or any of h/l/c missing."""
+    ok = np.isfinite(h) & np.isfinite(l) & np.isfinite(c) & (h > l)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(ok, ((c - l) - (h - c)) / (h - l), np.nan)
+
+
+def _m_cmf(M, j0, j1, X):
+    """Chaikin money flow: sum(mfm x volume) / sum(volume) over the candles inside where both exist; unknown unless the volume is positive."""
+    mfm = _mfm(M.vals("h", j0, j1), M.vals("l", j0, j1), M.vals("c", j0, j1))
+    v = M.vals("v", j0, j1)
+    ok = np.isfinite(mfm) & np.isfinite(v)
+    mfv = np.where(ok, mfm * v, 0.0).sum(axis=1)
+    vv = np.where(ok, v, 0.0).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(vv > 0, mfv / np.where(vv > 0, vv, 1.0), np.nan)
+
+
+def _m_netflow(M, j0, j1, X):
+    """Net dollar flow ($ millions): sum(mfm x volume x close) over the candles inside where all exist; unknown with none."""
+    c = M.vals("c", j0, j1)
+    mfm = _mfm(M.vals("h", j0, j1), M.vals("l", j0, j1), c)
+    v = M.vals("v", j0, j1)
+    ok = np.isfinite(mfm) & np.isfinite(v) & np.isfinite(c)
+    s = np.where(ok, mfm * v * c, 0.0).sum(axis=1) / 1e6
+    return np.where(ok.any(axis=1), s, np.nan)
+
+
+def _m_rsrsp(M, j0, j1, X):
+    """RS vs RSP: (1 + the name's window return) / (1 + RSP's) - 1, endpoints only."""
+    rsp = X.bench("RSP", j0 - 1, j1)
+    if rsp is None or j1 - j0 < 1:
+        return np.full(M.n, np.nan)
+    rs = _endpoints(M.vals("c", j0 - 1, j1))
+    rb = _endpoints(rsp[None, :])[0]
+    if not np.isfinite(rb) or rb <= -1:
+        return np.full(M.n, np.nan)
+    return (1.0 + rs) / (1.0 + rb) - 1.0
+
+
+def _m_excess(M, j0, j1, X, down):
+    """Mean EXCESS return (the name's candle return minus SPY's) over the window's SPY-down candles (SPY's return <= -0.5%) or SPY-up
+    ones (>= +0.5%); unknown unless 3 such candles."""
+    r, sr = _rets(M, j0, j1, X)
+    if sr is None:
+        return np.full(M.n, np.nan)
+    pick = (sr <= -0.005) if down else (sr >= 0.005)
+    ok = np.isfinite(r) & np.isfinite(sr)[None, :] & pick[None, :]
+    n = ok.sum(axis=1)
+    s = np.where(ok, r - sr[None, :], 0.0).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(n >= 3, s / np.maximum(n, 1), np.nan)
+
+
+def _m_rsdown(M, j0, j1, X):
+    return _m_excess(M, j0, j1, X, True)
+
+
+def _m_rsup(M, j0, j1, X):
+    return _m_excess(M, j0, j1, X, False)
+
+
+def _pairs(M, j0, j1, X):
+    """The window's (SPY return, name return) pairs where both sides have consecutive closes - the one shared sample of beta and
+    own-news vol: (sr, r, ok) with ok name x candle."""
+    r, sr = _rets(M, j0, j1, X)
+    if sr is None:
+        return None, None, None
+    ok = np.isfinite(r) & np.isfinite(sr)[None, :]
+    return sr, r, ok
+
+
+def _m_beta(M, j0, j1, X):
+    """Beta vs SPY over the window: the slope of the name's candle returns on SPY's (covariance / SPY's variance) over the pairs where both
+    sides have consecutive closes; unknown unless 10 pairs (too gappy to regress = unknown, never zero)."""
+    sr, r, ok = _pairs(M, j0, j1, X)
+    out = np.full(M.n, np.nan)
+    if sr is None:
+        return out
+    for i in range(M.n):
+        k = ok[i]
+        if k.sum() < 10:
+            continue
+        x, y = sr[k], r[i, k]
+        vx = float(((x - x.mean()) ** 2).sum())
+        if vx <= 0:
+            continue
+        out[i] = float(((x - x.mean()) * (y - y.mean())).sum() / vx)
+    return out
+
+
+def _m_ownvol(M, j0, j1, X):
+    """OWN-NEWS volatility: the std of the beta-regression residuals over the window's pairs - the part of the name's movement not imported
+    from the market; unknown unless 10 pairs."""
+    sr, r, ok = _pairs(M, j0, j1, X)
+    out = np.full(M.n, np.nan)
+    if sr is None:
+        return out
+    for i in range(M.n):
+        k = ok[i]
+        if k.sum() < 10:
+            continue
+        x, y = sr[k], r[i, k]
+        vx = float(((x - x.mean()) ** 2).mean())
+        vy = float(((y - y.mean()) ** 2).mean())
+        if vx <= 0:
+            out[i] = float(np.sqrt(vy))                                 # SPY flat in the window: nothing imported - all own
+            continue
+        bt = float(((x - x.mean()) * (y - y.mean())).mean() / vx)
+        out[i] = float(np.sqrt(max(0.0, vy - bt * bt * vx)))
+    return out
+
+
+def _m_volregime(M, j0, j1, X):
+    """PAT-2's trigger: the std of the candle returns over the last 21 trading days / over the last 252, both ending at b (fixed units -
+    the person's window plays no part); unknown unless 15 short and 126 long returns exist."""
+    js = M.slots(_units_back(X.cal, X.b, 21, "1D", X.parts), X.b)[0]
+    jl = M.slots(_units_back(X.cal, X.b, 252, "1D", X.parts), X.b)[0]
+    rs, _ = _rets(M, js, j1, X)
+    rl, _ = _rets(M, jl, j1, X)
+    out = np.full(M.n, np.nan)
+    for i in range(M.n):
+        s, l = rs[i][np.isfinite(rs[i])], rl[i][np.isfinite(rl[i])]
+        if len(s) < 15 or len(l) < 126:
+            continue
+        sd_l = float(np.std(l))
+        if sd_l <= 0:
+            continue
+        out[i] = float(np.std(s)) / sd_l
+    return out
+
+
+def _m_mom121(M, j0, j1, X):
+    """12-1 momentum: the close 21 trading days before b over the close 252 trading days before it, minus one (the year's move excluding
+    the last month); unknown when either close is missing."""
+    p1 = M.col("c", M.before(_units_back(X.cal, X.b, 21, "1D", X.parts)))
+    p0 = M.col("c", M.before(_units_back(X.cal, X.b, 252, "1D", X.parts)))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(np.isfinite(p0) & np.isfinite(p1) & (p0 > 0), p1 / np.where(p0 > 0, p0, 1.0) - 1.0, np.nan)
+
+
+def _m_vwapdist(M, j0, j1, X):
+    """Price vs the window's VWAP: the last close / (sum vol x vwap / sum vol over the candles inside) - 1; unknown unless the window has
+    max(5, a quarter of its candles) volume-weighted candles."""
+    px = M.col("c", j1 - 1)
+    v, vw = M.vals("v", j0, j1), M.vals("vw", j0, j1)
+    ok = np.isfinite(v) & np.isfinite(vw) & (v > 0) & (vw > 0)
+    sv = np.where(ok, v * vw, 0.0).sum(axis=1)
+    sd = np.where(ok, v, 0.0).sum(axis=1)
+    n = ok.sum(axis=1)
+    need = max(5, (j1 - j0) // 4)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(np.isfinite(px) & (px > 0) & (sd > 0) & (n >= need), px / (sv / np.where(sd > 0, sd, 1.0)) - 1.0, np.nan)
+
+
+_POC_BIN = np.log(1.025)
+
+
+def _poc_node(v, vw):
+    """The point of control per name: the window's volume-at-price profile from (vwap, $ volume) in 2.5% log bins, the heaviest bin's
+    centre; NaN unless 3 profiled candles."""
+    out = np.full(v.shape[0], np.nan)
+    ok = np.isfinite(v) & np.isfinite(vw) & (v > 0) & (vw > 0)
+    for i in range(v.shape[0]):
+        k = ok[i]
+        if k.sum() < 3:
+            continue
+        bins_ = np.floor(np.log(vw[i, k]) / _POC_BIN).astype(np.int64)
+        w = v[i, k] * vw[i, k]
+        acc = {}
+        for bb, ww in zip(bins_.tolist(), w.tolist()):
+            acc[bb] = acc.get(bb, 0.0) + ww
+        out[i] = float(np.exp((max(acc.items(), key=lambda kv: kv[1])[0] + 0.5) * _POC_BIN))
+    return out
+
+
+def _m_pocdist(M, j0, j1, X):
+    """Distance from the point of control in the name's own candle-return vols: log(close / node) / std of the window's candle returns;
+    unknown unless 3 profiled candles, 3 returns and a positive vol (a short window serves its coarse answer)."""
+    px = M.col("c", j1 - 1)
+    node = _poc_node(M.vals("v", j0, j1), M.vals("vw", j0, j1))
+    r, _ = _rets(M, j0, j1, X)
+    out = np.full(M.n, np.nan)
+    for i in range(M.n):
+        if not (np.isfinite(px[i]) and px[i] > 0 and np.isfinite(node[i])):
+            continue
+        rr = r[i][np.isfinite(r[i])]
+        if len(rr) < 3:
+            continue
+        sd = float(np.std(rr))
+        if sd <= 0:
+            continue
+        out[i] = float(np.log(px[i] / node[i]) / sd)
+    return out
+
+
+def _m_pocpct(M, j0, j1, X):
+    """Distance from the point of control in raw log points (no vol divisor)."""
+    px = M.col("c", j1 - 1)
+    node = _poc_node(M.vals("v", j0, j1), M.vals("vw", j0, j1))
+    ok = np.isfinite(px) & (px > 0) & np.isfinite(node)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(ok, np.log(np.where(ok, px / np.where(ok, node, 1.0), 1.0)), np.nan)
+
+
+def _effort_rows(arr):
+    """Each candle's value / the median of the prior <= 20 existing candles (needs 8 prior) - the chart's effort tint, name x candle; NaN
+    where unknown. The median is the upper middle of the sorted prior values (the browser's a[len>>1])."""
+    n, L = arr.shape
+    out = np.full((n, L), np.nan)
+    for i in range(n):
+        idx = np.flatnonzero(np.isfinite(arr[i]))
+        x = arr[i, idx]
+        for p in range(8, len(x)):
+            buf = x[max(0, p - 20):p]
+            med = float(np.sort(buf)[len(buf) // 2])
+            if med > 0:
+                out[i, idx[p]] = x[p] / med
+    return out
+
+
+def _dollar_series(M, j0, j1):
+    """Dollar volume per candle ($ millions): volume x (vwap, else the close, else 0); NaN where the volume is missing."""
+    v, vw, c = M.vals("v", j0, j1), M.vals("vw", j0, j1), M.vals("c", j0, j1)
+    mult = np.where(np.isfinite(vw), vw, np.where(np.isfinite(c), c, 0.0))
+    return np.where(np.isfinite(v), v * mult / 1e6, np.nan)
+
+
+def _peaks(eff, j0, j1):
+    """The loudest candle of [j0, j1) on the effort scale per name: (ratio, slot index), NaN / -1 where none; ties go to the earliest."""
+    win = eff[:, j0:j1]
+    n = win.shape[0]
+    if win.shape[1] == 0:
+        return np.full(n, np.nan), np.full(n, -1, dtype=np.int64)
+    has = np.isfinite(win).any(axis=1)
+    arg = np.argmax(np.where(np.isfinite(win), win, -np.inf), axis=1)
+    pk = np.where(has, win[np.arange(n), arg], np.nan)
+    return pk, np.where(has, arg + j0, -1)
+
+
+def _m_dvspike(M, j0, j1, X):
+    """The window's loudest single candle's DOLLAR volume vs the name's own prior-20-candle median (the List's surge, one definition)."""
+    pk, _at = _peaks(_effort_rows(_dollar_series(M, 0, j1)), j0, j1)
+    return pk
+
+
+_METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> value per name (NaN unknown)
     "return": _m_return,
     "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,
@@ -912,29 +506,157 @@ _METRICS = {                                                   # per-name: fn(ds
     "pocdist": _m_pocdist,
     "pocpct": _m_pocpct,
     "rsrsp": _m_rsrsp,
-}                                                              # NOT here: "cmw" (co-move weight) — it is not a per-name derivation of the universe but the ego frame's per-member share (ego_neighbors -> list[].c, served by /ego); the treemap sizes ego tiles from that frame directly
+}                                                                      # NOT here: "cmw" (co-move weight) — the ego frame's per-member share (ego_neighbors -> list[].c, served by /ego)
+
+
+# ---------------------------------------------------------------- the whole-set measures: fn(M, j0, j1, X, job) -> {id: value} -------
+def _pe(M, j0, j1, X, job=None):
+    """P/E: the last close / TTM eps (eps > 0, a close present); colour = log2(pe / the sector's median P/E) - a sector's median needs 5
+    positive-P/E members (close > 0), the upper middle of the sorted list. {id: {"v", "c"}} or None where undefined."""
+    ds = dq._load()
+    px = M.col("c", j1 - 1)
+    by_sector = {}
+    rows = []
+    for i, t in enumerate(M.ids):
+        m = ds["by_t"][t]
+        eps = m.get("eps")
+        rows.append((m, eps, px[i]))
+        if eps is not None and eps > 0 and np.isfinite(px[i]) and px[i] > 0:
+            by_sector.setdefault(m["sector"], []).append(px[i] / eps)
+    med = {}
+    for sec, arr in by_sector.items():
+        if len(arr) >= 5:
+            srt = sorted(arr)
+            med[sec] = srt[len(srt) // 2]
+    out = {}
+    for m, eps, pxi in rows:
+        if eps is not None and eps > 0 and np.isfinite(pxi):
+            v = float(pxi / eps)
+            sm = med.get(m["sector"])
+            out[m["t"]] = {"v": v, "c": (math.log2(v / sm) if (sm is not None and sm > 0) else None)}
+        else:
+            out[m["t"]] = None
+    return out
+
+
+_PAIR_CUT, _CLU_MIN_OVERLAP, _LENS_MIN_PEERS = 0.38, 30, 3
+
+
+def _ego(M, j1, X, look):
+    """The crowd / correlation CORE shared by rscrowd and ego_neighbors: the names' candle returns over the crowd window - `look` (a
+    size: n units) counted back from the start of the last candle inside the stretch, so the crowd is defined before the candle being
+    judged - their validity, and the per-candle sum / count over all names (the leave-self-out market). None when the window has no
+    candle before it."""
+    n, unit = _size(look or CROWD_WINDOW)
+    last = int(M.starts[j1 - 1]) if 0 < j1 <= M.m else X.b
+    lo = M.slots(_units_back(X.cal, last, n, unit, X.parts), last)[0]
+    hi = j1 - 2
+    if lo < 1 or hi < lo:
+        return None
+    PX = M.vals("c", lo - 1, hi + 1)
+    p0, p1 = PX[:, :-1], PX[:, 1:]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        R = np.where((p0 > 0) & (p1 > 0), p1 / np.where(p0 > 0, p0, 1.0) - 1.0, np.nan)
+    validR = ~np.isnan(R)
+    return {"R": R, "validR": validR, "S": np.where(validR, R, 0.0).sum(axis=0), "Cnt": validR.sum(axis=0), "hi": hi, "lo": lo}
+
+
+def _focal_corr(eg, ti):
+    """Correlation of focal ti's market-residualized (leave-self-out) returns vs every candidate over the crowd window; also the per-pair
+    overlap count n. corr[ti] is self (ignore)."""
+    R, validR, S, Cnt = eg["R"], eg["validR"], eg["S"], eg["Cnt"]
+    den = Cnt - validR[ti].astype(np.int64)
+    with np.errstate(invalid="ignore"):
+        mkt = np.where(den > 0, (S - np.where(validR[ti], R[ti], 0.0)) / np.where(den > 0, den, 1), 0.0)
+    rself = np.where(validR[ti], R[ti] - mkt, np.nan)
+    Y = np.where(validR, R - mkt[None, :], np.nan)
+    ov = (~np.isnan(rself))[None, :] & (~np.isnan(Y))
+    n = ov.sum(axis=1).astype(np.float64)
+    x = np.where(ov, rself[None, :], 0.0)
+    y = np.where(ov, Y, 0.0)
+    sx, sy = x.sum(axis=1), y.sum(axis=1)
+    sxx, syy, sxy = (x * x).sum(axis=1), (y * y).sum(axis=1), (x * y).sum(axis=1)
+    cov, vx, vy = n * sxy - sx * sy, n * sxx - sx * sx, n * syy - sy * sy
+    with np.errstate(invalid="ignore", divide="ignore"):
+        corr = np.where((vx > 1e-18) & (vy > 1e-18), cov / np.sqrt(np.where((vx > 1e-18) & (vy > 1e-18), vx * vy, 1.0)), 0.0)
+    return corr, n
+
+
+def ego_neighbors(kind, floor, ticker, res, b, look=None, eth="0"):
+    """One focal name's neighbourhood as of b: peers with corr >= PAIR_CUT over >= CLU_MIN_OVERLAP shared candles of the crowd window
+    (`look`, a size - the map's crowd window), sorted by corr desc. `at` / `lo`: the window's last candle's end and first candle's start
+    (epoch ms)."""
+    cal = _cal()
+    parts, _pool = _c.parts_of_eth(eth)
+    b = int(b)
+    a0 = _reach_crowd(cal, b, b, res, parts, look)
+    M = _world.matrix(kind, float(floor), res, a0, b, parts)
+    j1 = M.slots(a0, b)[1]
+    eg = _ego(M, j1, _Ctx(cal, kind, floor, res, parts, a0, b, M, look), look)
+    if eg is None or ticker not in M.row:
+        return {"focus": ticker, "list": []}
+    idx = M.row[ticker]
+    if not eg["validR"][idx].any():
+        return {"focus": ticker, "at": int(M.ends[eg["hi"]]) // 1_000_000, "list": []}
+    corr, n = _focal_corr(eg, idx)
+    out = [{"t": M.ids[k], "c": float(corr[k])}
+           for k in range(M.n) if k != idx and n[k] >= _CLU_MIN_OVERLAP and corr[k] >= _PAIR_CUT]
+    out.sort(key=lambda x: -x["c"])
+    return {"focus": ticker, "at": int(M.ends[eg["hi"]]) // 1_000_000, "lo": int(M.starts[eg["lo"]]) // 1_000_000, "list": out}
+
+
+def _rscrowd(M, j0, j1, X, job=None):
+    """RS vs crowd: the crowd's window return is the corr-weighted mean of the focal's neighbours' window returns (endpoints);
+    rscrowd = (1 + the name's) / (1 + the crowd's) - 1; unknown unless LENS_MIN_PEERS. `X.cw` = the crowd window (who the peers are)."""
+    eg = _ego(M, j1, X, X.cw)
+    out = {t: None for t in M.ids}
+    if eg is None:
+        return out
+    rswin = _endpoints(M.vals("c", j0 - 1, j1)) if j1 - j0 >= 1 else np.full(M.n, np.nan)
+    last = M.col("c", j1 - 1)
+    for ti in range(M.n):
+        if (ti & 63) == 0:
+            _prog(job, ti, M.n)
+        if np.isnan(last[ti]) or not eg["validR"][ti].any():          # a focal with no close at the cursor is skipped
+            continue
+        corr, n = _focal_corr(eg, ti)
+        peers = (n >= _CLU_MIN_OVERLAP) & (corr >= _PAIR_CUT)
+        peers[ti] = False
+        pk = np.where(peers)[0]
+        if pk.size < _LENS_MIN_PEERS:
+            continue
+        pk = pk[np.argsort(-corr[pk])]
+        sw = sr = 0.0
+        for k in pk:
+            r = rswin[k]
+            if not np.isnan(r):
+                sw += corr[k]
+                sr += corr[k] * r
+        if sw <= 0:
+            continue
+        cr = sr / sw
+        rt = rswin[ti]
+        if not np.isnan(rt) and cr > -1:
+            out[M.ids[ti]] = float((1 + rt) / (1 + cr) - 1.0)
+    return out
+
 
 _align_cache = {}
 _ALIGN_STEP = 1
 
 
-def _align_matrix(ds, kind, floor, wmax, job=None):
-    """The whole [name, day] spectrum-alignment matrix for the ladder with max period wmax:
-    the fraction of the ladder's C(n,2) EMA pairs with the faster STRICTLY above the slower,
-    ladder = indicators.spectrum_periods(wmax). Vectorized over names but MIRRORING
-    indicators.ALIGN op-for-op (SMA seed over the first p bars, null bars carry, NaN until
-    EVERY EMA is seeded — unknown is never zero); the parity rig asserts the mirror against
-    the class. Built once per (universe, ladder, dataset) and cached — align and its
-    slope/concavity readers share it, each /derive after the build is a column read.
-    -> ({ticker: row}, al[name, day])."""
+def _align_matrix(X, wmax, job=None):
+    """The whole [name, candle] spectrum-alignment matrix of the set over its whole history at the size, ladder max period wmax: the
+    fraction of the ladder's C(n,2) EMA pairs with the faster STRICTLY above the slower (SMA seed over the first p candles, missing
+    candles carry, NaN until EVERY EMA is seeded). Built once per (set, size, ladder, world) and cached - align and its slope /
+    concavity readers share it. -> (the matrix of the whole history, al[name, candle])."""
     import indicators as I
-    key = (kind, float(floor), wmax, ds["mtime"])
+    ds = dq._load()
+    key = (X.kind, float(X.floor), X.res, tuple(X.parts), wmax, ds["mtime"])
     if key not in _align_cache:
-        pool = _pool(ds, kind, floor, None)
-        N, T = len(pool), len(ds["dates"])
-        PX = np.full((N, T), np.nan)
-        for k2, (m, mask) in enumerate(pool):
-            PX[k2] = _real_full(ds, m, mask, "px")
+        W = _world.matrix(X.kind, X.floor, X.res, _whole_start(ds), int(ds["matrix"]["ends"][-1]), X.parts)
+        PX = W.vals("c", 0, W.m)
+        N, T = PX.shape
         ps = I.spectrum_periods(wmax)
         E = np.full((len(ps), N, T), np.nan)
         for pi, per in enumerate(ps):
@@ -963,125 +685,93 @@ def _align_matrix(ds, kind, floor, wmax, job=None):
                 for b2 in range(a2 + 1, len(ps)):
                     al += E[a2] > E[b2]
         al = np.where(np.isfinite(E).all(axis=0), al / max(tot, 1), np.nan)
-        _align_cache.clear()                                   # one ladder matrix at a time (~20MB expanded); a new ladder/dataset replaces it
-        _align_cache[key] = ({m["t"]: k2 for k2, (m, _) in enumerate(pool)}, al)
+        _align_cache.clear()                                           # one ladder matrix at a time; a new ladder / set / world replaces it
+        _align_cache[key] = (W, al)
     return _align_cache[key]
 
 
-def _align_col(pos, v):
-    return {t: (None if np.isnan(v[k2]) else float(v[k2])) for t, k2 in pos.items()}
+def _align_col(W, v):
+    return {t: (None if np.isnan(v[k]) else float(v[k])) for k, t in enumerate(W.ids)}
 
 
-def _align(ds, kind, floor, i, w, job=None):
-    """Spectrum ALIGNMENT per name at cursor i (the LEVEL, 0..1); ladder max period = w (the
-    window select doing double duty for the whole align family)."""
-    pos, al = _align_matrix(ds, kind, floor, max(2, int(w)), job)
-    return _align_col(pos, al[:, i])
+def _align(M, j0, j1, X, job=None):
+    """Spectrum ALIGNMENT per name as of b (the LEVEL, 0..1); the ladder's max period = the window's count of candles."""
+    W, al = _align_matrix(X, max(2, j1 - j0), job)
+    j = W.before(X.b)
+    return _align_col(W, al[:, j] if j >= 0 else np.full(W.n, np.nan))
 
 
-def _alignvel(ds, kind, floor, i, w, job=None):
-    """Alignment SLOPE at cursor i: the DAY's change of the level (align(i) - align(i-1)) —
-    the instantaneous slope of the curve the chart's alignment indicator draws; positive =
-    the shorter EMAs climbed over the longer ones today. Same ladder rule as align
-    (window = max period). None unless BOTH points exist (NaN propagates)."""
-    s = _ALIGN_STEP
-    pos, al = _align_matrix(ds, kind, floor, max(2, int(w)), job)
-    v = (al[:, i] - al[:, i - s]) if i >= s else np.full(al.shape[0], np.nan)
-    return _align_col(pos, v)
+def _alignvel(M, j0, j1, X, job=None):
+    """Alignment SLOPE as of b: the last candle's change of the level; unknown unless both points exist."""
+    W, al = _align_matrix(X, max(2, j1 - j0), job)
+    j, s = W.before(X.b), _ALIGN_STEP
+    return _align_col(W, (al[:, j] - al[:, j - s]) if j >= s else np.full(W.n, np.nan))
 
 
-def _alignacc(ds, kind, floor, i, w, job=None):
-    """Alignment CONCAVITY at cursor i: today's change minus yesterday's
-    (align(i) - 2*align(i-1) + align(i-2)) — the instantaneous second difference; positive =
-    the alignment curve is bending upward. Same ladder rule; None unless all three points exist."""
-    s = _ALIGN_STEP
-    pos, al = _align_matrix(ds, kind, floor, max(2, int(w)), job)
-    v = (al[:, i] - 2.0 * al[:, i - s] + al[:, i - 2 * s]) if i >= 2 * s else np.full(al.shape[0], np.nan)
-    return _align_col(pos, v)
+def _alignacc(M, j0, j1, X, job=None):
+    """Alignment CONCAVITY as of b: the last change minus the one before; unknown unless all three points exist."""
+    W, al = _align_matrix(X, max(2, j1 - j0), job)
+    j, s = W.before(X.b), _ALIGN_STEP
+    return _align_col(W, (al[:, j] - 2.0 * al[:, j - s] + al[:, j - 2 * s]) if j >= 2 * s else np.full(W.n, np.nan))
 
 
-def _leadage(ds, kind, floor, i, w, job=None):
-    """LEADER AGE: how many CONSECUTIVE trailing 21-session blocks (newest first, ending at i)
-    the name ranked in the TOP QUINTILE of the universe by that block's return. 0 = not a
-    leader right now; 7 = has led for ~seven straight months. The visual-mining v2 instrument
-    (2026-08-27): the 14-frame run suggested leadership AGE, not last month's heat, carries
-    the flip risk (fresh-hot leaders continued 2025-07; seven-month-old leaders crashed
-    2026-07). Blocks are fixed 21 sessions — the window select plays no part (winFree).
-    A name missing either endpoint of a block stops counting there (unknown ends the streak,
-    it never extends it)."""
-    pool = _pool(ds, kind, floor, None)
-    N = len(pool)
-    T = len(ds["dates"])
-    PX = np.full((N, T), np.nan)
-    for k2, (m, mask) in enumerate(pool):
-        PX[k2] = _real_full(ds, m, mask, "px")
+def _leadage(M, j0, j1, X, job=None):
+    """LEADER AGE: how many CONSECUTIVE trailing blocks of 21 trading days (newest first, ending at b) the name ranked in the TOP QUINTILE
+    of the set by the block's return (the close at the block's end over the close at its start). 0 = not a leader now; unknown for a
+    name with no return in the newest block (never 0); a missing endpoint ends the streak."""
+    N = M.n
     ages = np.zeros(N, np.int64)
     alive = np.ones(N, bool)
-    known = np.zeros(N, bool)                                  # a name with no return in the newest block is UNKNOWN, never 0 (2026-10-08: the pool holds every name ever in the universe - a later member, or one not yet listed, read 0 at a date before it)
-    for b in range(24):                                        # cap at ~two years of streak — beyond that the story is told
-        e = i - 21 * b
-        s = e - 21
-        if s < 0:
-            break
-        with np.errstate(invalid="ignore"):
-            r = np.where((PX[:, s] > 0) & ~np.isnan(PX[:, e]), PX[:, e] / PX[:, s] - 1.0, np.nan)
+    known = np.zeros(N, bool)
+    for blk in range(24):                                              # cap at ~two years of streak
+        e = X.b if blk == 0 else _units_back(X.cal, X.b, 21 * blk, "1D", X.parts)
+        s = _units_back(X.cal, X.b, 21 * (blk + 1), "1D", X.parts)
+        pe_, ps_ = M.col("c", M.before(e)), M.col("c", M.before(s))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = np.where((ps_ > 0) & np.isfinite(pe_), pe_ / np.where(ps_ > 0, ps_, 1.0) - 1.0, np.nan)
         valid = ~np.isnan(r)
         if valid.sum() < 25:
             break
-        cut = np.nanpercentile(r[valid], 80)                   # the block's top-quintile threshold among names that EXIST there
-        if b == 0:
+        cut = np.nanpercentile(r[valid], 80)
+        if blk == 0:
             known = valid
         top = valid & (r >= cut)
         ages[alive & top] += 1
         alive &= top
         if not alive.any():
             break
-    return {m["t"]: (int(ages[k2]) if known[k2] else None) for k2, (m, _) in enumerate(pool)}
+    return {t: (int(ages[k]) if known[k] else None) for k, t in enumerate(M.ids)}
 
 
-def _composite(ds, kind, floor, i, w, job=None):
-    """THE LEDGER COMPOSITE (built 2026-08-27). Ingredients are
-    the ledger's confirmed/classical effects, SIGNS from evidence, EQUAL weights declared
-    before any testing (fitted weights would be curve-fitting):
-        score = z(12-1 momentum) - z(past-5d return) - z(vol regime 21/252) - z(px vs 126d VWAP)
-    (momentum the slow positive; stretch, the PAT-2 vol-break penalty, and vacuum extension
-    the fades). Z-scores are cross-sectional per frame, clipped +-3. The two CORE terms
-    (momentum, 5d) are required; the two modifiers enter when defined and are NEUTRAL (0)
-    when unknown — declared here, never silent. Fixed periods throughout (winFree).
-    KNOWN BLIND SPOT, stated up front: deep-drawdown rebound months (2020-04 style) invert
-    every static ranking — those belong to the defense rule, not this score."""
-    pool = _pool(ds, kind, floor, None)
-    vals = {"mom": [], "st": [], "vr": [], "vx": []}
-    names = []
-    for m, mask in pool:
-        px = _real_full(ds, m, mask, "px")
-        mom = _m_mom121(ds, m, mask, i, w)
-        st = None
-        if i - 5 >= 0 and not np.isnan(px[i]) and not np.isnan(px[i - 5]) and px[i - 5] > 0:
-            st = float(px[i] / px[i - 5] - 1.0)
-        if mom is None or st is None:
-            continue
-        names.append(m["t"])
-        vals["mom"].append(mom)
-        vals["st"].append(st)
-        vals["vr"].append(_m_volregime(ds, m, mask, i, w))
-        vals["vx"].append(_m_vwapdist(ds, m, mask, i, 126))
-    if len(names) < 25:
+def _composite(M, j0, j1, X, job=None):
+    """THE LEDGER COMPOSITE: z(12-1 momentum) - z(the last 5 trading days' return) - z(vol regime 21/252) - z(price vs the 126-trading-day
+    VWAP), cross-sectional z-scores clipped +-3; the two core terms required, the modifiers neutral (0) when unknown; empty under 25 names."""
+    mom = _m_mom121(M, j0, j1, X)
+    p5 = M.col("c", M.before(_units_back(X.cal, X.b, 5, "1D", X.parts)))
+    pb = M.col("c", M.before(X.b))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        st = np.where(np.isfinite(pb) & np.isfinite(p5) & (p5 > 0), pb / np.where(p5 > 0, p5, 1.0) - 1.0, np.nan)
+    j126 = M.slots(_units_back(X.cal, X.b, 126, "1D", X.parts), X.b)[0]
+    vr = _m_volregime(M, j0, j1, X)
+    vx = _m_vwapdist(M, j126, j1, X)
+    keep = np.isfinite(mom) & np.isfinite(st)
+    if keep.sum() < 25:
         return {}
-    def z(a):
-        arr = np.array([np.nan if v is None else v for v in a], float)
+
+    def z(arr):
         fin = np.isfinite(arr)
         mu = arr[fin].mean()
         sd = arr[fin].std()
         out = np.zeros(len(arr))
         if sd > 0:
             out[fin] = np.clip((arr[fin] - mu) / sd, -3.0, 3.0)
-        return out                                             # unknown modifier -> z 0 (neutral, by declaration above)
-    score = z(vals["mom"]) - z(vals["st"]) - z(vals["vr"]) - z(vals["vx"])
-    return {t: float(score[k]) for k, t in enumerate(names)}
+        return out
+
+    score = z(mom[keep]) - z(st[keep]) - z(vr[keep]) - z(vx[keep])
+    return {t: float(score[k]) for k, t in enumerate(np.array(M.ids, dtype=object)[keep])}
 
 
-_WHOLE = {                                                     # cross-sectional: fn(ds, kind, floor, i, w) -> {ticker: value}
+_WHOLE = {                                                             # cross-sectional: fn(M, j0, j1, X, job) -> {id: value}
     "pe": _pe,
     "rscrowd": _rscrowd,
     "align": _align,
@@ -1091,233 +781,354 @@ _WHOLE = {                                                     # cross-sectional
     "composite": _composite,
 }
 
-_rankrows_cache = {}
+
+def _reach(name, cal, a, b, res, parts, cw):
+    r = REACH.get(name, _reach_one)
+    return _whole_start(dq._load()) if r is None else r(cal, int(a), int(b), res, parts, cw)
 
 
-def rankrows(kind="sp500", floor=dq.FLOOR, i=None, w=0, names=None, job=None):
-    """Public entry for the rank/List panel rows — universe (kind) or a names list (watchlist),
-    cached + versioned to the dataset. Served by /derive?name=rankrows (&set= or &names=).
-    Returns {"rows": {ticker: row}, "red": the window's SPY-down-day count (the rsred gate)}."""
+def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=None, cw=None, eth="0"):
+    """A named derivation for every name of the set over [a, b) (epoch ns) at the candle size `res`, cached + versioned to the world.
+    `cw` = the crowd window (a size; rscrowd alone: who the peers are); `eth` the parts of the trading day the candles lie in."""
+    cal = _cal()
     ds = dq._load()
-    i = int(i)
-    w = int(w)
-    key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), i, w, ds["mtime"])
-    if key in _rankrows_cache:
-        return _rankrows_cache[key]
-    try:
-        rows = _rankrows(ds, kind, floor, i, w, names, job)
-    finally:
-        _progdone(job)
-    out = {"rows": rows, "red": _red_days(_bench_px(ds, "SPY"), max(0, i - w), i)}
-    _rankrows_cache[key] = out
-    return out
-
-
-# --- the List panel's remaining screens, ported 2026-08-17 from renderRankPanel's browser loops (the
-# whole-market / cap-tier rows, the near-long-EMA screens, off-exchange share) — line for line, so the
-# parity harness (viz/parity.js "rank:*") holds them bit-exact against the JS copies it keeps as oracles.
-# Every one reads THE dataset (dataset.bin, the complete US market): the old browser paths pulled the
-# same facts from side caches (/grouped per-day files, the /caps sweep, /offexflow's Polygon daily) —
-# two sources of one fact. Now one.
-
-CAP_TIERS = {"nano": (0.0, 50e6), "micro": (50e6, 300e6), "small": (300e6, 2e9), "large": (2e9, math.inf)}   # [lo, hi) $ market cap
-OFFEX_TIER_N = 150   # off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
-_list_cache = {}     # (name, params..., ds mtime) -> served payload
-
-
-def _day_val(ds, m, field, i):
-    """One record's field on global day i in real units (px $, vol millions), or None outside the
-    record's window / on a NULL day — the per-day read the whole-market rows use (two days of 24k
-    names: no full-axis expansion)."""
-    return dq.value(ds, m, field, i)
-
-
-def _marketrows(ds, i, w, tier=None):
-    """The whole US market (optionally one cap tier) over the window: every name with a bar on both
-    the window's ends, >= $2 and >= $2M/day traded on the cursor day, ret/dvol/volD/impact/depth from
-    the two endpoint bars. Cap tiers are STOCK tiers (CS/ADRC — what the old caps sweep listed), cap =
-    shares x px[i], the treemap's marketcap derivation (one definition of market cap)."""
-    a = max(0, i - w)
-    lo, hi = CAP_TIERS[tier] if tier else (0.0, math.inf)
-    rows = []
-    for m in ds["recs"]:
-        c = _day_val(ds, m, "px", i)                          # r.c  (the cursor day's close)
-        c0 = _day_val(ds, m, "px", a)                         # base.get(r.t)  (the window start's close)
-        v = _day_val(ds, m, "vol", i)                         # r.v  (millions of shares)
-        vw = _day_val(ds, m, "vw", i)
-        if not c0 or not c or c < 2 or not v or not vw:       # needs both endpoints; sub-$2 shells out
-            continue
-        dv = v * vw                                           # $M traded on the day
-        if dv < 2:                                            # < $2M/day traded = pump-and-dump territory, not a signal
-            continue
-        if tier:
-            if m.get("type") not in ("CS", "ADRC"):
-                continue
-            sh = m.get("shares")
-            if not sh:
-                continue                                      # unknown share count -> no cap -> not in any tier
-            mc = sh * c
-            if mc < lo or mc >= hi:
-                continue
-        ret = c / c0 - 1.0
-        ar = abs(ret)
-        rows.append({"t": m["t"], "label": m.get("label"), "name": m.get("name") or m.get("label"), "ret": ret, "dvol": dv, "volD": v,
-                     "impact": ar / dv * 1e6, "depth": (dv / ar / 1e6) if ar > 1e-4 else None})
-    return {"rows": rows, "n": len(rows), "a": ds["dates"][a], "b": ds["dates"][i]}
-
-
-def marketrows(i, w, tier=None):
-    """Public entry: /derive?name=marketrows&i=&w=[&tier=nano|micro|small|large]."""
-    ds = dq._load()
-    i, w = int(i), int(w)
-    if tier and tier not in CAP_TIERS:
-        raise ValueError(f"unknown cap tier {tier!r}")
-    key = ("marketrows", i, w, tier or "", ds["mtime"])
-    if key not in _list_cache:
-        _list_cache[key] = _marketrows(ds, i, w, tier)
-    return _list_cache[key]
-
-
-def _offexrows(ds, pool, i, w, job, lock):
-    """OFF-EXCHANGE share over the window, each stock vs ITSELF: sum max(0, daily - lit) / sum daily over
-    (a, i], daily = the dataset's consolidated session volume, lit = the session's 1-minute volume
-    (candles.session_flow, RTH: the security's minutes, its labels and splits). A session without minutes counts in the denominator
-    only (the old browser loop's null handling). `lock(tk)` = serve.py's per-ticker minute lock (the
-    minute cache is a shared write)."""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    import candles as _cndl
-    a = max(0, i - w)
-    dates = ds["dates"]
-    da, db = dates[a], dates[i]
-    cands = []
-    for m, mask in pool:
-        px = _real_full(ds, m, mask, "px")
-        if np.isnan(px[i]) or np.isnan(px[a]) or px[a] <= 0:
-            continue
-        cands.append((m, mask, px))
-    N = len(cands)
-
-    def flow_of(tk):
-        with lock(tk):
-            rows = _cndl.session_flow(tk, da, db, rth=True)      # THE SECURITY's (the record id): its labels, its splits
-        return {r["d"]: r["vol"] for r in rows}
-
-    flows = {}
-    done = 0
-    _prog(job, 0, N)
-    with ThreadPoolExecutor(max_workers=6) as ex:                # I/O-bound cold (a real minute backfill), cache reads warm
-        futs = {ex.submit(flow_of, m["t"]): m["t"] for m, _, _ in cands}
-        for fut in as_completed(futs):
-            tk = futs[fut]
-            try:
-                flows[tk] = fut.result()
-            except Exception:
-                flows[tk] = None
-            done += 1
-            _prog(job, done, N)
-    rows = []
-    failed = 0
-    for m, mask, px in cands:
-        fm = flows.get(m["t"])
-        if fm is None:
-            failed += 1
-            continue
-        vol = _real_full(ds, m, mask, "vol")
-        vw = _real_full(ds, m, mask, "vw")
-        offEx = tot = dv = 0.0
-        nv = 0
-        for t in range(a + 1, i + 1):
-            v = vol[t]
-            if np.isnan(v) or v <= 0 or np.isnan(px[t]):
-                continue
-            dsh = v * 1e6
-            vwt = _c.vwap_of(vw[t], v, "flow")
-            tot += dsh
-            dv += vwt * v
-            nv += 1
-            f = fm.get(dates[t])
-            if f is not None:
-                offEx += max(0.0, dsh - f)                      # off-exchange = consolidated daily minus what the lit minutes captured (clamped on minute>daily quirk days)
-        if tot <= 0 or not nv:
-            continue
-        rows.append({"t": m["t"], "label": m.get("label"), "name": m.get("name") or m.get("label"), "offex": offEx / tot, "dvol": dv / nv,
-                     "ret": float(px[i] / px[a] - 1.0)})
-    return {"rows": rows, "n": N, "failed": failed, "a": da, "b": db}
-
-
-def offexrows(kind="sp500", floor=dq.FLOOR, i=None, w=0, names=None, tier=None, job=None, lock=None):
-    """Public entry: /derive?name=offexrows&i=&w=(&set= | &names= | &tier=): the S&P (PIT), the watchlist,
-    or a cap tier's TOP-N most-liquid names (the tier's market rows by cursor-day $vol — the same pool
-    marketrows serves)."""
-    ds = dq._load()
-    i, w = int(i), int(w)
-    if tier and tier not in CAP_TIERS:
-        raise ValueError(f"unknown cap tier {tier!r}")
-    key = ("offexrows", ("tier", tier) if tier else (tuple(sorted(names)) if names is not None else kind), float(floor), i, w, ds["mtime"])
-    if key in _list_cache:
-        return _list_cache[key]
-    if lock is None:
-        lock = lambda tk: __import__("threading").Lock()
-    try:
-        if tier:
-            top = sorted(marketrows(i, w, tier)["rows"], key=lambda r: -r["dvol"])[:OFFEX_TIER_N]
-            pool = _pool(ds, kind, floor, [r["t"] for r in top])
-        else:
-            pool = _pool(ds, kind, floor, names)
-        out = _offexrows(ds, pool, i, w, job, lock)
-    finally:
-        _progdone(job)
-    _list_cache[key] = out
-    return out
-
-
-def compute(name, kind="sp500", floor=dq.FLOOR, i=None, w=0, job=None, cw=None):
-    """Compute a named derivation for every name in the universe, cached + versioned to the raw
-    dataset. Per-name metrics run through _METRICS; cross-sectional ones through _WHOLE. `job` (a
-    client id) lets a cold compute report progress to /progress so the browser fills a real bar.
-    `cw` = the conjured crowd window — consumed only by rscrowd (who the peers are); part of the key."""
-    ds = dq._load()
-    i = int(i)
-    w = int(w)
-    cw = int(cw) if cw else None
-    key = (name, kind, float(floor), i, w, cw if name == "rscrowd" else None, ds["mtime"])
+    a, b = int(a), int(b)
+    parts, _pool = _c.parts_of_eth(eth)
+    key = (name, kind, float(floor), res, a, b, cw if name == "rscrowd" else None, eth, ds["mtime"])
     if key in _cache:
         return _cache[key]
+    if name not in _WHOLE and name not in _METRICS:
+        raise ValueError(f"unknown derivation {name!r}")
     try:
+        M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw), b, parts)
+        j0, j1 = M.slots(a, b)
+        X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw)
         if name in _WHOLE:
-            out = _WHOLE[name](ds, kind, floor, i, w, job, **({"cw": cw} if (name == "rscrowd" and cw) else {}))
-        elif name in _METRICS:
-            fn = _METRICS[name]
-            out = {}
-            members = []
-            for m in ds["recs"]:
-                mask = dq.umask(ds, m, kind, floor)
-                if mask.any():
-                    members.append((m, mask))
-            N = len(members)
-            for k, (m, mask) in enumerate(members):
-                if (k & 63) == 0:
-                    _prog(job, k, N)
-                out[m["t"]] = fn(ds, m, mask, i, w)
-            if name == "marketcap":                          # ONE tile per company WITHIN THIS VIEW: a sibling class whose primary listing is not in the view that day (not a member, or no price in it) carries the company's cap itself
-                for m, mask in members:
-                    ip = m.get("issuer_primary")
-                    if ip and ip != m["t"] and out.get(m["t"]) is None and out.get(ip) is None and m.get("shares"):
-                        px = _real_full(ds, m, mask, "px")
-                        if not np.isnan(px[i]):
-                            out[m["t"]] = float(m["shares"] * px[i])
+            out = _WHOLE[name](M, j0, j1, X, job)
         else:
-            raise ValueError(f"unknown derivation {name!r}")
+            _prog(job, 0, M.n)
+            v = _METRICS[name](M, j0, j1, X)
+            if name == "marketcap":                                    # ONE tile per company WITHIN THIS VIEW: a sibling class whose primary listing is not in the view that day carries the company's cap itself
+                px = M.col("c", j1 - 1)
+                for i, t in enumerate(M.ids):
+                    m = ds["by_t"][t]
+                    ip = m.get("issuer_primary")
+                    if ip and ip != t and np.isnan(v[i]) and (ip not in M.row or np.isnan(v[M.row[ip]])) and m.get("shares") and np.isfinite(px[i]):
+                        v[i] = float(m["shares"] * px[i])
+            out = _dict(M, v)
     finally:
         _progdone(job)
     _cache[key] = out
     return out
 
 
-# --- LIVE: the "today · LIVE" metrics, computed from the whole-market /snapshot feed rather than
-# dataset.bin. A snapshot row is [last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP] with the
-# day OHLC null OUTSIDE regular trading hours. The market-state contract falls out by construction:
-# return/marketcap/price/dollarvol/pe/rsrsp work around the clock (last vs prevClose); cmf/netflow
+def bench_ret(ticker, res, a, b, eth="0"):
+    """A benchmark's plain window return - the last close inside [a, b) over the close before a, minus one (the legend's "SPY +x%"
+    beside the return measure); None without the security or a close."""
+    cal = _cal()
+    parts, _pool = _c.parts_of_eth(eth)
+    sid = dq.holder_of(ticker)
+    if sid is None:
+        return None
+    a, b = int(a), int(b)
+    B = _world.matrix("full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts, ids=[sid])
+    if not B.ids:
+        return None
+    j0, j1 = B.slots(a, b)
+    if j1 - j0 < 1:
+        return None
+    r = _endpoints(B.vals("c", j0 - 1, j1, masked=False))[0]
+    return None if np.isnan(r) else float(r)
+
+
+def bench_ret_live(rows, ticker):
+    """The benchmark's live return last/prevClose-1 from the snapshot rows (None if the feed lacks it) —
+    the legend's live anchor, the same arithmetic as the live `return` metric."""
+    r = rows.get(ticker)
+    if not r or not r[1] or r[1] <= 0:
+        return None
+    return float(r[0] / r[1] - 1.0)
+
+
+def drawdowns(thresh=0.10):
+    """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) over SPY's whole history of 1-day candles - the
+    timeline's bands. [{s, t, dep}] = the peak's and the trough's trading day (labels for a person), the trough depth (negative, 3dp)."""
+    ds = dq._load()
+    key = ("drawdowns", float(thresh), ds["mtime"])
+    if key in _cache:
+        return _cache[key]
+    mx = ds["matrix"]
+    sid = dq.holder_of("SPY")
+    eps = []
+    if sid is not None:
+        W = _world.matrix("full", 0.0, "1D", int(mx["starts"][0]), int(mx["ends"][-1]), XT.EVERY_PART, ids=[sid])
+        spy = W.vals("c", 0, W.m, masked=False)[0] if W.ids else None
+        if spy is not None:
+            cmax = None
+            in_ep = False
+            last_peak = 0
+            start = 0
+            trough = 0.0
+            trough_i = 0
+            for i in range(len(spy)):
+                v = spy[i]
+                if not np.isfinite(v) or v <= 0:
+                    continue
+                if cmax is None or v > cmax:
+                    cmax = v
+                d = v / cmax - 1.0
+                if d >= -1e-9:
+                    last_peak = i
+                    if in_ep and trough <= -thresh:
+                        eps.append((start, trough_i, trough))
+                    in_ep = False
+                else:
+                    if not in_ep:
+                        in_ep, start, trough, trough_i = True, last_peak, d, i
+                    elif d < trough:
+                        trough, trough_i = d, i
+            if in_ep and trough <= -thresh:
+                eps.append((start, trough_i, trough))
+            lab = lambda j: XT.wall(int(W.ends[j]) - 1)[:10]
+            eps = [{"s": lab(a_), "t": lab(b_), "dep": round(float(c_), 3)} for a_, b_, c_ in eps]
+    _cache[key] = eps
+    return eps
+
+
+# ---------------------------------------------------------------- the List: rank rows, market rows, off-exchange rows ----------------
+_rankrows_cache = {}
+_list_cache = {}
+CAP_TIERS = {"nano": (0.0, 50e6), "micro": (50e6, 300e6), "small": (300e6, 2e9), "large": (2e9, math.inf)}   # [lo, hi) $ market cap
+OFFEX_TIER_N = 150   # off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
+
+
+def _red_count(sr):
+    """The window's SPY-down candles (return <= -0.5%) - the RS-red-days gate's count."""
+    return int((np.isfinite(sr) & (sr <= -0.005)).sum()) if sr is not None else 0
+
+
+def _label(M, j):
+    """A candle as a person reads it: the moment it starts, New York time."""
+    return XT.wall(int(M.starts[j]))[5:16]
+
+
+def _rank_spike(x_all, good, j0, j1, P, w):
+    """This window's per-candle average (of `x_all`: dollar or share volume) vs every same-length rolling window inside the P candles
+    before it (complete windows only): {pct: below / pool x 100, ratio: x / median}; None with too little history."""
+    xs = x_all[j0:j1][good[j0:j1]]
+    if not len(xs):
+        return None
+    x = float(xs.mean())
+    base = j0 - 1
+    t0 = max(0, base - P - w + 1)
+    mm = base - t0 + 1
+    if mm < w + 30:
+        return None
+    add = np.where(good[t0:base + 1], x_all[t0:base + 1], 0.0)
+    cs = np.concatenate([[0.0], np.cumsum(add)])
+    ck = np.concatenate([[0], np.cumsum(good[t0:base + 1].astype(np.int64))])
+    e = np.arange(w, mm + 1)
+    full = (ck[e] - ck[e - w]) == w
+    pool = ((cs[e] - cs[e - w]) / w)[full]
+    if len(pool) < 30:
+        return None
+    pool = np.sort(pool)
+    med = float(pool[len(pool) >> 1])
+    below = int((pool <= x).sum())
+    return {"pct": below / len(pool) * 100.0, "ratio": (x / med) if med > 0 else None}
+
+
+def _shift_val(sp):
+    """The sortable dshift/vshift value: pct + min(ratio||0, 999)/1e5 (ratio breaks percentile ties)."""
+    if sp is None:
+        return None
+    r = sp["ratio"] or 0.0
+    return sp["pct"] + min(r, 999) / 1e5
+
+
+def _rankrows(M, j0, j1, X, job=None):
+    """The rank / List panel's general per-name row over the window [a, b): {ret, dvol, vol, impact, depth, cmf, rsred, rsup, dshift,
+    vshift, dsurge, vsurge} for every name with a close at both ends (the base positive) and a traded candle inside."""
+    c = M.vals("c", 0, j1)
+    o, h, l = M.vals("o", j0, j1), M.vals("h", j0, j1), M.vals("l", j0, j1)
+    v, vw = M.vals("v", 0, j1), M.vals("vw", 0, j1)
+    spy = X.bench("SPY", j0 - 1, j1)
+    cw_ = c[:, j0:j1]
+    good = np.isfinite(v) & (v > 0) & np.isfinite(c)                 # a traded candle with a close, over the whole history
+    _vwap(np.where(good, vw, np.nan), np.where(good, v, np.nan), "window sums")
+    dv_all = np.where(good, v * vw, np.nan) / 1e6                      # $ millions per candle
+    v_all = v / 1e6
+    with np.errstate(invalid="ignore", divide="ignore"):
+        prev = c[:, j0 - 1:j1 - 1]
+        r = np.where(np.isfinite(cw_) & (prev > 0), cw_ / np.where(prev > 0, prev, 1.0) - 1.0, np.nan)
+        sr = np.where(np.isfinite(spy[1:]) & (spy[:-1] > 0), spy[1:] / np.where(spy[:-1] > 0, spy[:-1], 1.0) - 1.0, np.nan) if spy is not None else None
+    P = (j0 - 1) - M.slots(_units_back(X.cal, int(M.starts[j0 - 1]), 250, "1D", X.parts), X.b)[0] if j0 >= 1 else 0   # the candles of the 250 trading days before the base candle
+    w = j1 - j0
+    dser = _dollar_series(M, 0, j1)
+    pk_d, at_d = _peaks(_effort_rows(dser), j0, j1)
+    pk_v, at_v = _peaks(_effort_rows(v_all), j0, j1)
+    out = {}
+    base = c[:, j0 - 1] if j0 >= 1 else np.full(M.n, np.nan)
+    for i, t in enumerate(M.ids):
+        if (i & 31) == 0:
+            _prog(job, i, M.n)
+        if not (np.isfinite(base[i]) and np.isfinite(c[i, j1 - 1]) and base[i] > 0):
+            continue
+        g = good[i, j0:j1]
+        nv = int(g.sum())
+        if nv == 0:
+            continue
+        dvm, svm = float(dv_all[i, j0:j1][g].sum()), float(v_all[i, j0:j1][g].sum())
+        hh, ll, cc, vv, ww = h[i], l[i], cw_[i], v[i, j0:j1], vw[i, j0:j1]
+        mf = g & np.isfinite(hh) & np.isfinite(ll) & (hh > ll)
+        mfS = float(((((cc - ll) - (hh - cc)) / np.where(mf, hh - ll, 1.0)) * vv)[mf].sum()) if mf.any() else 0.0
+        mfV = float(vv[mf].sum()) if mf.any() else 0.0
+        oo = o[i]
+        imp_ok = g & np.isfinite(oo) & (oo > 0) & (ww * vv > 0)
+        imps = np.sort(np.abs(cc[imp_ok] / oo[imp_ok] - 1.0) / (ww[imp_ok] * vv[imp_ok] / 1e6)) if imp_ok.any() else np.zeros(0)
+        impact = float(imps[len(imps) // 2] * 1e6) if len(imps) >= 3 else None
+        rsred = rsup = None
+        if sr is not None:
+            both = np.isfinite(r[i]) & np.isfinite(sr)
+            ex = r[i] - sr
+            dn, up = both & (sr <= -0.005), both & (sr >= 0.005)
+            rsred = float(ex[dn].mean()) if dn.sum() >= 3 else None
+            rsup = float(ex[up].mean()) if up.sum() >= 3 else None
+        dsp = _rank_spike(dv_all[i], good[i], j0, j1, P, w)
+        vsp = _rank_spike(v_all[i], good[i], j0, j1, P, w)
+        out[t] = {
+            "ret": float(c[i, j1 - 1] / base[i] - 1.0),
+            "dvol": dvm / nv,
+            "vol": svm / nv,
+            "impact": impact,
+            "depth": (1.0 / impact) if (impact is not None and impact > 0) else None,
+            "cmf": (mfS / mfV) if mfV > 0 else None,
+            "rsred": rsred,
+            "rsup": rsup,
+            "dshift": _shift_val(dsp), "dshR": (dsp["ratio"] if dsp else None),
+            "vshift": _shift_val(vsp), "vshR": (vsp["ratio"] if vsp else None),
+            "dsurge": {"r": float(pk_d[i]), "d": _label(M, int(at_d[i])), "v": float(dser[i, int(at_d[i])])} if np.isfinite(pk_d[i]) else None,
+            "vsurge": {"r": float(pk_v[i]), "d": _label(M, int(at_v[i])), "v": float(v_all[i, int(at_v[i])])} if np.isfinite(pk_v[i]) else None,
+        }
+    return out
+
+
+def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None, job=None, eth="0"):
+    """The rank / List panel rows over [a, b) at `res` - a universe (kind / floor) or an explicit `names` list (the watchlist: the names'
+    own cells, unmasked; [] = an empty list, never the universe). {"rows": {id: row}, "red": the window's SPY-down candles}."""
+    cal = _cal()
+    ds = dq._load()
+    a, b = int(a), int(b)
+    parts, _pool = _c.parts_of_eth(eth)
+    key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), res, a, b, eth, ds["mtime"])
+    if key in _rankrows_cache:
+        return _rankrows_cache[key]
+    try:
+        M = _world.matrix(kind, floor, res, _whole_start(ds), b, parts, ids=names)
+        j0, j1 = M.slots(a, b)
+        X = _Ctx(cal, kind, floor, res, parts, a, b, M)
+        rows = _rankrows(M, j0, j1, X, job) if j1 - j0 >= 1 and j0 >= 1 else {}
+        _r, sr = _rets(M, j0, j1, X) if j1 - j0 >= 1 else (None, None)
+    finally:
+        _progdone(job)
+    out = {"rows": rows, "red": _red_count(sr)}
+    _rankrows_cache[key] = out
+    return out
+
+
+def marketrows(res="1D", a=None, b=None, tier=None, eth="0"):
+    """The whole US market (optionally one cap tier) over [a, b): every name with a close at both ends, >= $2 and >= $2M traded in the
+    last candle, ret / dvol / volD / impact / depth from the two end candles. Cap tiers are STOCK tiers (CS / ADRC), cap = shares x the
+    last close (the treemap's market cap, one definition)."""
+    cal = _cal()
+    ds = dq._load()
+    a, b = int(a), int(b)
+    parts, _pool = _c.parts_of_eth(eth)
+    if tier and tier not in CAP_TIERS:
+        raise ValueError(f"unknown cap tier {tier!r}")
+    key = ("marketrows", res, a, b, tier or "", eth, ds["mtime"])
+    if key in _list_cache:
+        return _list_cache[key]
+    lo, hi = CAP_TIERS[tier] if tier else (0.0, math.inf)
+    M = _world.matrix("full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts)
+    j0, j1 = M.slots(a, b)
+    c, c0 = M.col("c", j1 - 1), M.col("c", j0 - 1)
+    v, vw = M.col("v", j1 - 1), M.col("vw", j1 - 1)
+    rows = []
+    for i, t in enumerate(M.ids):
+        m = ds["by_t"][t]
+        if not (np.isfinite(c0[i]) and c0[i] > 0 and np.isfinite(c[i]) and c[i] >= 2 and np.isfinite(v[i]) and v[i] > 0 and np.isfinite(vw[i]) and vw[i] > 0):
+            continue
+        dv = v[i] * vw[i] / 1e6                                        # $ millions traded in the last candle
+        if dv < 2:
+            continue
+        if tier:
+            if m.get("type") not in ("CS", "ADRC"):
+                continue
+            sh = m.get("shares")
+            if not sh:
+                continue
+            mc = sh * c[i]
+            if mc < lo or mc >= hi:
+                continue
+        ret = float(c[i] / c0[i] - 1.0)
+        ar = abs(ret)
+        rows.append({"t": t, "label": m.get("label"), "name": m.get("name") or m.get("label"), "ret": ret, "dvol": float(dv), "volD": float(v[i] / 1e6),
+                     "impact": ar / dv * 1e6, "depth": (dv / ar / 1e6) if ar > 1e-4 else None})
+    out = {"rows": rows, "n": len(rows), "a": XT.wall(a)[:16], "b": XT.wall(b - 1)[:16]}
+    _list_cache[key] = out
+    return out
+
+
+def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None, tier=None, job=None, eth="0"):
+    """OFF-EXCHANGE share over [a, b), each name against itself: sum max(0, volume - lit) / sum volume over its traded candles, lit = the
+    volume of the candle's own 1-minute candles (the accessor's flow columns; a candle without them counts in the denominator alone).
+    The S&P, the watchlist, or a cap tier's TOP-N most-liquid names (the tier's market rows)."""
+    cal = _cal()
+    ds = dq._load()
+    a, b = int(a), int(b)
+    parts, _pool = _c.parts_of_eth(eth)
+    if tier and tier not in CAP_TIERS:
+        raise ValueError(f"unknown cap tier {tier!r}")
+    key = ("offexrows", ("tier", tier) if tier else (tuple(sorted(names)) if names is not None else kind), float(floor), res, a, b, eth, ds["mtime"])
+    if key in _list_cache:
+        return _list_cache[key]
+    try:
+        ids = names
+        if tier:
+            top = sorted(marketrows(res, a, b, tier, eth)["rows"], key=lambda r: -r["dvol"])[:OFFEX_TIER_N]
+            ids = [r["t"] for r in top]
+        M = _world.matrix(kind, floor, res, _reach_one(cal, a, b, res, parts, None), b, parts, ids=ids, flow=True)
+        j0, j1 = M.slots(a, b)
+        c = M.vals("c", j0 - 1, j1)
+        v, vw, lit = M.vals("v", j0, j1), M.vals("vw", j0, j1), M.vals("lit", j0, j1)
+        rows = []
+        _prog(job, 0, M.n)
+        for i, t in enumerate(M.ids):
+            if not (np.isfinite(c[i, 0]) and c[i, 0] > 0 and np.isfinite(c[i, -1])):
+                continue
+            g = np.isfinite(v[i]) & (v[i] > 0) & np.isfinite(c[i, 1:])
+            if not g.any():
+                continue
+            _vwap(np.where(g, vw[i], np.nan), np.where(g, v[i], np.nan), "flow")
+            tot = float(v[i][g].sum())
+            dv = float((v[i][g] * vw[i][g]).sum() / 1e6)
+            has = g & np.isfinite(lit[i])
+            off = float(np.maximum(0.0, v[i][has] - lit[i][has]).sum())
+            m = ds["by_t"][t]
+            rows.append({"t": t, "label": m.get("label"), "name": m.get("name") or m.get("label"), "offex": off / tot, "dvol": dv / int(g.sum()),
+                         "ret": float(c[i, -1] / c[i, 0] - 1.0)})
+            _prog(job, i + 1, M.n)
+        out = {"rows": rows, "n": M.n, "failed": 0, "a": XT.wall(a)[:16], "b": XT.wall(b - 1)[:16]}
+    finally:
+        _progdone(job)
+    _list_cache[key] = out
+    return out
+
+
+# --- LIVE: the "today · LIVE" metrics, computed from the whole-market /snapshot feed rather than the world. A snapshot row is
+# [last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP] with the day OHLC null OUTSIDE regular trading hours. The market-state
+# contract falls out by construction: return/marketcap/price/dollarvol/pe/rsrsp work around the clock (last vs prevClose); cmf/netflow
 # need the day bar (null outside RTH); rsdown/rscrowd are never live. Mirrors the JS METRICS.*.live.
 
 def _live_one(name, r, m, ctx):
@@ -1339,7 +1150,7 @@ def _live_one(name, r, m, ctx):
         if dvol and dh is not None and dl is not None and dc is not None and dh > dl:
             return ((dc - dl) - (dh - dc)) / (dh - dl) * dvol * last / 1e6
         return None
-    if name in ("rsdown", "rsup", "beta", "ownvol", "volregime", "mom121", "vwapdist", "pocdist", "pocpct", "composite", "rscrowd"):   # need completed sessions (dataset history, not the snapshot) -> never live
+    if name in ("rsdown", "rsup", "beta", "ownvol", "volregime", "mom121", "vwapdist", "pocdist", "pocpct", "composite", "rscrowd", "dvspike", "align", "alignvel", "alignacc", "leadage"):   # need completed candles
         return None
     if name == "rsrsp":
         b = ctx.get("rsp")

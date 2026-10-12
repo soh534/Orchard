@@ -999,7 +999,8 @@ def group_scores(U, kind, wa, wb, metric, i, w, floor=dq.FLOOR):
                 out[k2] = ((1 + rc) / (1 + rb) - 1.0) if (rc is not None and rb is not None and rb > -1) else None
     elif metric in ("dollarvol", "marketcap"):
         import derivations
-        vals = derivations.compute(metric, U.get("kind", "sp500"), U.get("floor", floor), i, w, None)
+        mx_ = derivations.dq._load()["matrix"]                  # the territory scores still count in the kept matrix's slots (step 3): the stretch of the window (i-w, i]
+        vals = derivations.compute(metric, U.get("kind", "sp500"), U.get("floor", floor), derivations.dq.SIZE, int(mx_["starts"][max(0, i - w + 1)]), int(mx_["ends"][i]))
         for k2, recs in terr.items():
             got = [vals.get(r["t"]) for r in recs]
             got = [v for v in got if isinstance(v, (int, float))]

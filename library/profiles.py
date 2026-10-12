@@ -48,7 +48,7 @@ def compute_profile(bars, nbins, dollar):
         if v is None or H[i] is None or L[i] is None:
             continue
         b0 = int(math.floor((L[i] - lo) / step)); b1 = int(math.floor((H[i] - lo) / step))
-        b0 = max(0, b0); b1 = min(nbins - 1, b1)
+        b0 = max(0, min(nbins - 1, b0)); b1 = max(0, min(nbins - 1, b1))   # both ends inside the bins: a candle whose low sits exactly at the window's top landed past the last bin while its high was clamped to it, and spanned zero bins (Sealed Air's pinned tape, 2026-10-13)
         w = v / (b1 - b0 + 1)
         fB = 0.5
         if split:

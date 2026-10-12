@@ -119,7 +119,7 @@ def main():
           "the build COUNTS every missing reference record", f"missing_ref={cov['missing_ref']} shares={cov['shares']} type={cov['type']}")
     check(all(m.get("shares") is None and m.get("name") is None and m.get("type") is None for m in ds["recs"]),
           "an unknown fact is None in the view - never 0, never the ticker")
-    caps = dv.compute("marketcap", "full", 0.0, N - 1, 5)
+    caps = dv.compute("marketcap", "full", 0.0, dq.SIZE, int(ds["matrix"]["starts"][max(0, N - 5)]), int(ds["matrix"]["ends"][N - 1]))
     zeros = [t for t, v in caps.items() if v == 0]
     check(caps and all(v is None for v in caps.values()),
           "MARKET CAP IS NULL WITHOUT A SHARE COUNT - never 0.0", f"{len(caps)} names, {len(zeros)} zeros")
@@ -149,7 +149,8 @@ def main():
     import comove                                                # noqa: F811
     import strategy as E                                         # noqa: F811
     ds = dq._load()
-    caps = dv.compute("marketcap", "full", 0.0, len(ds["dates"]) - 1, 5)
+    mx = ds["matrix"]
+    caps = dv.compute("marketcap", "full", 0.0, dq.SIZE, int(mx["starts"][max(0, len(mx["starts"]) - 5)]), int(mx["ends"][-1]))
     live = {t: v for t, v in caps.items() if v}
     check(len(live) >= 4 and all(v > 0 for v in live.values()), "market cap is a real number once shares exist", f"{len(live)} priced")
     U = E.universe("full", 0.0)
