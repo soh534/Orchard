@@ -6139,7 +6139,7 @@ function render() {
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const wantCo = _coSel;
-    _coShown = { want: wantCo, win: coW, since: _sinceF ? _mfz.date : null, sessions: _sinceF ? Math.max(0, i - _mfz.wb) : null, laid: deriveLaid(colorKey, uset, i, coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
+    _coShown = { want: wantCo, win: coW, since: _sinceF ? _mfz.date : null, candles: _sinceF ? Math.max(0, i - _mfz.k) : null, laid: deriveLaid(colorKey, uset, i, coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
     fitSizes("tileRes", sizeKey, uset, bOf(i), sizeW, sizeKey === "rscrowd" ? $("tileCrowdWin").value : ""); fitSizes("colRes", colorKey, uset, bOf(i), coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "");   /* the greying of each window's size menu */
     if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, bOf(i), "-" + $("tileCrowdWin").value); }
     if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, bOf(i), "-" + $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
@@ -6297,7 +6297,7 @@ function render() {
     if (!c || !c.want) { el.style.display = "none"; }
     else { el.style.display = "";
       el.textContent = c.live ? "color ← " + winWords(c.win) + " as of now" :
-        c.since ? "color ← since " + c.since + (c.sessions ? " (" + c.sessions + " session" + (c.sessions === 1 ? "" : "s") + ")" : " (0 sessions: nothing has happened yet, every return 0%)") :
+        c.since ? "color ← since " + c.since + (c.candles ? " (" + c.candles + " candle" + (c.candles === 1 ? "" : "s") + ")" : " (0 candles: nothing has happened yet, every return 0%)") :
         (c.win && String(c.win)[0] === "+") ? "color " + winWords(c.win) + (c.laid ? " → " + c.laid.to : "") :
                  "color ← its own window " + winWords(c.win);
       el.style.color = "#e0a52e"; } }
