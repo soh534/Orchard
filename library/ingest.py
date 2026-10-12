@@ -581,6 +581,47 @@ def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, ki
     return (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
 
 
+_LIVE_MARKET = {}                                 # (archive size, session) -> (asked at, nanoseconds; the reply's candles by ticker): the whole market's reply for the session under way, kept for the feed's candle length - every name's tail comes from one ask
+
+
+def live_tail(size, scope, cal=None, fetch=None):
+    """THE SESSION UNDER WAY INTO THE STORE (2026-10-13: the feed's reply received and added to the one format, read by the
+    lowest level): today's candles of the record asked of the feed in the shape the archive asks it - a record kept as whole-market
+    replies by the market's one reply (kept in memory for the feed's candle length: every name's tail comes from one ask), another by
+    the name's own - and written as the file's tail (candle_store.tail), replaced by the next ask and finally by the settled rows. The
+    reply reaches as far as the ask moment less the feed's delay, or its last candle's end when that is earlier. Nothing when today is
+    no trading day or the hour is one no candle can arrive in. `fetch(archive size, scope)`: the ask (a rig's stand-in)."""
+    import candle_store as cs
+    cal = cal or XT.Calendar.xnys()
+    now = XT.now_ns()
+    pa = XT.parts_at(cal, now - arc.FEED_DELAY)                        # the trading day the feed's reach lies in; None: no candle can arrive now
+    if pa is None:
+        return None
+    label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
+    asz = cs.archive_size(size)
+    ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
+    if cs.market(size):
+        hit = _LIVE_MARKET.get((asz, pa[0]))
+        if hit is None or now - hit[0] > arc.FEED_LEN:
+            rep = ask(asz, pf.MARKET)
+            by = {}
+            for c in pf.results(rep):
+                by.setdefault(c["T"], []).append(c)
+            hit = _LIVE_MARKET[(asz, pa[0])] = (int(rep["asked_at"] * XT.NS), by)
+            for k in [k for k in _LIVE_MARKET if k != (asz, pa[0])]:
+                _LIVE_MARKET.pop(k, None)
+        asked_at, cands = hit[0], hit[1].get(scope, [])
+    else:
+        rep = ask(asz, scope)
+        asked_at, cands = int(rep["asked_at"] * XT.NS), pf.results(rep)
+    rows = cs.encode(cands, size, "the feed %s %s" % (size, scope), cal)
+    reach = asked_at - arc.FEED_DELAY
+    if len(rows):
+        reach = min(reach, int(rows[:, 1].max()))
+    cs.tail(size, scope, label, pa[0], rows, reach, asked_at)
+    return len(rows)
+
+
 def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_t=None, now_s=None, kinds=("missing", "recent", "old")):
     """THE CANDLES THAT MUST EXIST, ASKED (2026-10-08): candle_work's asks, CANDLE_PARALLEL at a time, each reply kept in the candle
     archive as sent; asks stop being started once `budget` seconds have passed (the rest is derived again next pass). Consecutive

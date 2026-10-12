@@ -1358,7 +1358,7 @@ def _kept_values(spec, ticker, res, eth, cands):
     if snap is None:
         snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
     files = set()
-    for r in _c.store_records(ticker, live=False):
+    for r in _c.store_records(ticker):
         files |= r.files()
     KP.put(key, {"key": key, "code": KP.CODE, "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))

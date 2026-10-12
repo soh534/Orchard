@@ -197,7 +197,7 @@ def refresh(size, scope, arch=None, root=None):
         held = arc.held(asz, scope, arch)
         if h is not None:
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
-            fixed = [d for d in changed if h["last"] is not None and d <= h["last"]]
+            fixed = [d for d in changed if h["last"] is not None and d <= h["last"] and d != h.get("tail")]   # the tail session settling is no fix: nothing of it was settled before
             if fixed:                                        # a session the file held, or one before its last, put again: logged before it is written
                 log_fix(size, scope, fixed[0], root)
             if changed:                                      # new sessions or corrected ones: their rows put in place (_put)
@@ -205,7 +205,7 @@ def refresh(size, scope, arch=None, root=None):
                 cset = set(changed)
                 rows = encode([c for c in got if _polygon_session(c) in cset], size, "%s %s" % (size, scope))
                 _put(size, scope, changed, rows, root)
-                h = _head(path)
+                h = _settled(_head(path), changed)                 # the tail session among them has settled: it is no tail now
             h = dict(h, pack_bytes=pb, frames=len(frames))
             with open(path, "r+b") as fh:
                 _write_head(fh, h)
@@ -304,6 +304,61 @@ def _put(size, scope, days, rows, root):
     fileio.replace(tmp, path)
 
 
+def _settled(h, sessions):
+    """A header whose tail session is among `sessions` just put from the archive: the tail is no tail."""
+    if h is not None and h.get("tail") in set(sessions):
+        return {k: v for k, v in h.items() if k not in ("tail", "tail_reach", "tail_asked")}
+    return h
+
+
+def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=None):
+    """THE SESSION UNDER WAY AS THE FILE'S TAIL (2026-10-13: the feed's reply received and added to the one format, read by the
+    lowest level - no second holder of candles): `rows` (encode()d; the candles of the trading day under way so far, none when nothing
+    has traded) written in place of whatever the file holds from `since` (that trading day's start, nanoseconds) on - the previous reply's
+    tail, or nothing - in one open; replaced by the next reply and finally by the settled rows from the archive (refresh clears the tail
+    then); the header says the session, how far the reply reaches (`tail_reach`) and when it was asked (`tail_asked`). Not a fix of a
+    session held: nothing of it was settled."""
+    refresh(size, scope, arch, root)                                   # the file brought up to its pack first (a name read for the first time has no file yet)
+    path = path_of(size, scope, root)
+    since = int(since)
+    with _LOCAL, fileio.FileLock(path.with_suffix(".lock")):
+        h = _head(path) if path.exists() else None
+        if h is None:
+            hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": 0, "frames": 0,
+                  "first": session if len(rows) else None, "last": session if len(rows) else None, "tail": session, "tail_reach": int(reach), "tail_asked": int(asked_at)}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
+            with open(tmp, "wb") as fh:
+                _write_head(fh, hh)
+                fh.write(rows.tobytes())
+            fileio.replace(tmp, path)
+            return
+        n = h["rows"]
+        with open(path, "r+b") as fh:
+            lo, hi = 0, n                                              # the first row starting at or after the trading day's start: from there on the file holds only that day
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if _start_at(fh, mid) < since:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            fh.seek(HEADER + lo * _ROW)
+            fh.write(rows.tobytes())
+            fh.truncate()
+            nn = lo + len(rows)
+            last = session if len(rows) else (_sessions_of([_start_at(fh, lo - 1)])[0] if lo else None)
+            _write_head(fh, dict(h, rows=nn, first=h["first"] or (session if len(rows) else None), last=last, tail=session, tail_reach=int(reach), tail_asked=int(asked_at)))
+
+
+def tail_of(size, scope, root=None):
+    """The file's tail session - (session, reach, asked_at) - or None when it holds none."""
+    path = path_of(size, scope, root)
+    h = _head(path) if path.exists() else None
+    if h is None or h.get("tail") is None:
+        return None
+    return h["tail"], int(h["tail_reach"]), int(h["tail_asked"])
+
+
 _MSTATE = {}                                      # str(state path) -> (its mtime, the state)
 MARKET_CHUNK = 200                                # sessions taken in at once (their candles held as integer rows, not dicts)
 
@@ -360,6 +415,10 @@ def refresh_market(size, arch=None, root=None, progress=None):
                 t = tk[a]
                 seen.add(t)
                 _put(size, t, chunk, rows[a:b], root)
+                hh = _head(path_of(size, t, root))
+                if hh is not None and hh.get("tail") in chunk:          # the tail session among them has settled: it is no tail now
+                    with open(path_of(size, t, root), "r+b") as fh:
+                        _write_head(fh, _settled(hh, chunk))
             for t in old_tk - seen:
                 _put(size, t, chunk, np.empty((0, len(FIELDS)), dtype=np.int64), root)
             tickers |= seen

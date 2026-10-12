@@ -30,10 +30,10 @@ library/brokers/ibkr.py                  day-word           8
 library/brokers/sim.py                   day-api            3
 library/candle_store.py                  day-api            6
 library/candle_store.py                  day-word          13
-library/candles.py                       day-api           67
+library/candles.py                       day-api           62
 library/candles.py                       day-key           17
 library/candles.py                       day-list           7
-library/candles.py                       day-word          71
+library/candles.py                       day-word          55
 library/comove.py                        day-key            9
 library/dataset_meta.py                  day-api            2
 library/dataset_meta.py                  day-word           4

@@ -40,6 +40,9 @@ import zlib
 from pathlib import Path
 
 import exchange_time as XT
+
+FEED_SIZE = "1m"                                         # the size of the candles Polygon's feed sends for the session under way
+FEED_LEN = XT.size_of(FEED_SIZE)[0] * XT.size_of(FEED_SIZE)[1].length   # its length (nanoseconds): a reply older than this may lack the feed's next candle
 import fileio
 import paths
 

@@ -327,7 +327,7 @@ def build_matrix(size="1D", set_name=SET, ids=None, t0=None, t1=None, parts=EVER
     last = np.full(n, -1, dtype=np.int64)
     t_start = time.time()
     for i, f in enumerate(secs):
-        cols = candles.rows(f["t"], size, a, b, parts, False, False, live=False)
+        cols = candles.rows(f["t"], size, a, b, parts, False, False)
         fl = lay(slot_starts, cols["start"], cols, cube[i])
         if fl is not None:
             first[i], last[i] = fl
@@ -453,8 +453,8 @@ def fit(kind, floor, size, a, b, parts, ids=None):
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
-    k0 = int(np.searchsorted(mx["ends"], a, side="right"))
-    k1 = max(k0, int(np.searchsorted(mx["starts"], b, side="left")))
+    k0 = min(int(np.searchsorted(mx["ends"], a, side="right")), len(mx["starts"]) - 1)
+    k1 = max(k0 + 1, int(np.searchsorted(mx["starts"], b, side="left")))
     pool = ds["recs"] if ids is None else [ds["by_t"][t] for t in ids if t in ds["by_t"]]
     n = len(pool) if ids is not None else sum(1 for m in pool if _member_full(ds, m, kind, floor, False)[k0:k1].any())
     if size == mx["size"]:
@@ -465,7 +465,7 @@ def fit(kind, floor, size, a, b, parts, ids=None):
 
 def _trim():
     held = sum(M.nbytes for M in _KEPT.values())
-    while held > KEPT_BUDGET and len(_KEPT) > 1:
+    while (held > KEPT_BUDGET or len(_KEPT) > 256) and len(_KEPT) > 1:
         _k, M = _KEPT.popitem(last=False)
         held -= M.nbytes
 
@@ -488,8 +488,8 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         _KEPT.move_to_end(key)
         return hit
     cal = XT.Calendar.xnys()
-    k0 = int(np.searchsorted(mx["ends"], a, side="right"))         # the kept trading days the stretch touches: the first ending after a ..
-    k1 = max(k0, int(np.searchsorted(mx["starts"], b, side="left")))   # .. up to the first starting at or after b
+    k0 = min(int(np.searchsorted(mx["ends"], a, side="right")), len(mx["starts"]) - 1)   # the kept trading days the stretch touches: the first ending after a .. (a stretch past them all: the last kept day stands for the days the facts do not hold yet)
+    k1 = max(k0 + 1, int(np.searchsorted(mx["starts"], b, side="left")))                # .. up to the first starting at or after b
     pool = ds["recs"] if ids is None else [ds["by_t"][t] for t in ids if t in ds["by_t"]]
     recs, seg = [], []
     for m in pool:
@@ -499,7 +499,7 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
             seg.append(f)
     member1 = np.array(seg, dtype=bool).reshape(len(recs), k1 - k0)
     names = [m["t"] for m in recs]
-    if size == mx["size"] and not flow:                              # the kept size: a view of the kept cube, nothing copied
+    if size == mx["size"] and not flow and b <= int(mx["ends"][-1]):   # the kept size over kept days: a view of the kept cube, nothing copied (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
     else:
@@ -508,8 +508,10 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         fields = FIELDS + (("mfv", "lit") if flow else ())
         cube = np.full((len(recs), len(starts), len(fields)), np.nan)
+        if b > int(mx["ends"][-1]):                                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
+            candles.live_ahead(names, size)
         for i, m in enumerate(recs):
-            cols = candles.rows(m["t"], size, a, b, parts, False, flow, live=False)
+            cols = candles.rows(m["t"], size, a, b, parts, False, flow)
             lay(starts, cols["start"], cols, cube[i], fields)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)

@@ -145,7 +145,7 @@ class StoreSource(Source):
 
     def records(self, name):
         if name not in self._recs:
-            self._recs[name] = _c().store_records(name, live=True)
+            self._recs[name] = _c().store_records(name)
         return self._recs[name]
 
     def latest(self):
@@ -158,7 +158,7 @@ class TickerSource(StoreSource):
 
     def records(self, name):
         if name not in self._recs:
-            self._recs[name] = _c().named_records(name, live=True)
+            self._recs[name] = _c().named_records(name)
         return self._recs[name]
 
 

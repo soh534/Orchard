@@ -857,15 +857,6 @@ def bench_ret(ticker, res, a, b, eth="0"):
     return None if np.isnan(r) else float(r)
 
 
-def bench_ret_live(rows, ticker):
-    """The benchmark's live return last/prevClose-1 from the snapshot rows (None if the feed lacks it) —
-    the legend's live anchor, the same arithmetic as the live `return` metric."""
-    r = rows.get(ticker)
-    if not r or not r[1] or r[1] <= 0:
-        return None
-    return float(r[0] / r[1] - 1.0)
-
-
 def drawdowns(thresh=0.10):
     """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) over SPY's whole history of 1-day candles - the
     timeline's bands. [{s, t, dep}] = the peak's and the trough's trading day (labels for a person), the trough depth (negative, 3dp)."""
@@ -1142,72 +1133,19 @@ def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None
     return out
 
 
-# --- LIVE: the "today · LIVE" metrics, computed from the whole-market /snapshot feed rather than the world. A snapshot row is
-# [last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP] with the day OHLC null OUTSIDE regular trading hours. The market-state
-# contract falls out by construction: return/marketcap/price/dollarvol/pe/rsrsp work around the clock (last vs prevClose); cmf/netflow
-# need the day bar (null outside RTH); rsdown/rscrowd are never live. Mirrors the JS METRICS.*.live.
-
-def _live_one(name, r, m, ctx):
-    if r is None:
-        return None
-    last, pc, dvol, do, dh, dl, dc, dvw = r
-    if name == "marketcap":
-        sh = m.get("shares")
-        return sh * last if (sh and last) else None
-    if name == "return":
-        return last / pc - 1.0 if (pc and pc > 0) else None
-    if name == "price":
-        return last
-    if name == "dollarvol":
-        return dvol * (dvw or last) / 1e6 if dvol else None
-    if name == "cmf":                                          # today = ONE bar -> CMF reduces to its money-flow multiplier; needs the day bar (RTH)
-        return ((dc - dl) - (dh - dc)) / (dh - dl) if (dh is not None and dl is not None and dc is not None and dh > dl) else None
-    if name == "netflow":
-        if dvol and dh is not None and dl is not None and dc is not None and dh > dl:
-            return ((dc - dl) - (dh - dc)) / (dh - dl) * dvol * last / 1e6
-        return None
-    if name in ("rsdown", "rsup", "beta", "ownvol", "volregime", "mom121", "vwapdist", "pocdist", "pocpct", "composite", "rscrowd", "dvspike", "align", "alignvel", "alignacc", "leadage"):   # need completed candles
-        return None
-    if name == "rsrsp":
-        b = ctx.get("rsp")
-        if b is None or not (pc and pc > 0) or not (b[1] and b[1] > 0):
-            return None
-        return (last / pc) / (b[0] / b[1]) - 1.0
-    if name == "pe":
-        eps = m.get("eps")
-        if not (eps and eps > 0):
-            return None
-        v = last / eps
-        sm = ctx["pe_med"].get(m["sector"])
-        return {"v": v, "c": (math.log2(v / sm) if (sm and sm > 0) else None)}
-    raise ValueError(f"unknown live derivation {name!r}")
-
-
-def live(name, rows, kind="sp500", floor=dq.FLOOR):
-    """Compute a live metric for every in-universe name from the whole-market snapshot `rows` (keyed
-    by ticker). Pure in `rows`, so a test can pass rigged rows (market-open vs market-closed) and get
-    the contract deterministically — no dependence on whether the market is actually open."""
-    if name not in _METRICS and name not in _WHOLE:
-        raise ValueError(f"unknown derivation {name!r}")
-    ds = dq._load()
-    recs = [m for m in ds["recs"] if dq.umask(ds, m, kind, floor).any()]
-    ctx = {"rsp": rows.get("RSP")}
-    if name == "pe":                                          # live sector medians from live prices (last/eps), >= 5 members
-        by = {}
-        for m in recs:
-            r, eps = rows.get(dq.ticker_now(m)), m.get("eps")
-            if r and eps and eps > 0 and r[0] > 0:
-                        by.setdefault(m["sector"], []).append(r[0] / eps)
-        ctx["pe_med"] = {s: sorted(a)[len(a) // 2] for s, a in by.items() if len(a) >= 5}
-    return {m["t"]: _live_one(name, rows.get(dq.ticker_now(m)), m, ctx) for m in recs}   # Polygon's live rows are keyed by the ticker a security carries today
-
-
-if __name__ == "__main__":   # rigged-row LIVE contract self-test — market-state-independent (no live feed)
+if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory (no world): two names x four candles, the window the last three
     import sys
-    row = "[last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP]"
-    OPEN = {"AAPL": [200, 190, 50e6, 192, 205, 189, 200, 198], "RSP": [170, 168, 0, None, None, None, None, None]}
-    CLOSED = {"AAPL": [200, 190, 0, None, None, None, None, None], "RSP": [170, 168, 0, None, None, None, None, None]}
-    g = lambda rows, nm: live(nm, rows).get(dq.holder_of("AAPL"))     # the answers are keyed by permanent id
+    import world as _w
+    starts = np.arange(4, dtype=np.int64) * 10 + 100
+    ends = starts + 10
+    cube = np.full((2, 4, len(_w.FIELDS)), np.nan)
+    for k, r in enumerate([(9.5, 10.5, 9.0, 10.0, 1e6, 10.0, 5), (10.5, 11.5, 10.0, 11.0, 1e6, 11.0, 5), (11.5, 12.5, 11.0, 12.0, 1e6, 12.0, 5), (12.5, 13.5, 12.0, 13.0, 1e6, 13.0, 5)]):
+        cube[0, k] = r                                                 # A: a close a dollar up each candle, a million shares each
+    for k, r in enumerate([(20, 21, 19, 20, 2e6, 20, 5), (20, 22, 19, 21, 2e6, 21, 5), None, (20, 24, 19, 23, 2e6, 23, 5)]):
+        if r is not None:
+            cube[1, k] = r                                             # B: no candle in the third slot
+    M = _w.Matrix("full", 0.0, "1D", (True, True, True), 100, 140, ["A", "B"], starts, ends, _w.FIELDS, cube, None, 0, np.ones((2, 4), dtype=bool), np.arange(4), False)
+    X = _Ctx(None, "full", 0.0, "1D", (True, True, True), 110, 140, M)
     fails = []
 
     def chk(cond, msg):
@@ -1215,19 +1153,13 @@ if __name__ == "__main__":   # rigged-row LIVE contract self-test — market-sta
         if not cond:
             fails.append(msg)
 
-    print("LIVE contract (rigged rows " + row + "):")
-    print(" market OPEN (day bar present):")
-    chk(abs(g(OPEN, "return") - (200 / 190 - 1)) < 1e-12, "return = last/prevClose-1")
-    chk(g(OPEN, "price") == 200, "price = last")
-    chk(g(OPEN, "dollarvol") is not None, "dollarvol present")
-    chk(abs(g(OPEN, "cmf") - ((11 - 5) / 16)) < 1e-12, "cmf = day-bar money-flow multiplier")
-    chk(abs(g(OPEN, "netflow") - (0.375 * 50e6 * 200 / 1e6)) < 1e-9, "netflow = mfm*dayVol*last/1e6")
-    chk(g(OPEN, "rsdown") is None and g(OPEN, "rscrowd") is None, "rsdown/rscrowd never live")
-    print(" market CLOSED (day OHLC null):")
-    chk(g(CLOSED, "return") == g(OPEN, "return"), "return still works (last vs prevClose)")
-    chk(g(CLOSED, "price") == 200, "price still works")
-    chk(g(CLOSED, "cmf") is None, "cmf null (needs the day bar)")
-    chk(g(CLOSED, "netflow") is None, "netflow null (needs the day bar)")
-    chk(g(CLOSED, "dollarvol") is None, "dollarvol null (no day volume)")
+    j0, j1 = M.slots(110, 140)
+    r, dv, px, cmf = _m_return(M, j0, j1, X), _m_dollarvol(M, j0, j1, X), _m_price(M, j0, j1, X), _m_cmf(M, j0, j1, X)
+    chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 1, "the slots of a stretch are those begun inside it; the slot before a moment the last begun strictly before it")
+    chk(abs(r[0] - 0.3) < 1e-12 and np.isnan(r[1]), "return: A's last close over the close before the window, +30%; B unknown - a candle missing inside the window")
+    chk(abs(dv[0] - 36.0) < 1e-9 and abs(dv[1] - 88.0) < 1e-9, "dollar volume: the sum of volume x close over the candles inside ($ millions), a missing candle skipped")
+    chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")
+    chk(abs(cmf[0] - 1.0 / 3.0) < 1e-12, "money flow: ((c-l)-(h-c))/(h-l) per candle, volume-weighted over the window")
+    chk(abs(_endpoints(M.vals("c", j0 - 1, j1))[1] - 0.15) < 1e-12, "an endpoints-only return ignores the gap: B 23/20-1 = +15%")
     print("PASS" if not fails else f"FAIL ({len(fails)})")
     sys.exit(1 if fails else 0)

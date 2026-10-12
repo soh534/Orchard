@@ -54,43 +54,6 @@ _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in 
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
-_snap_lock = Lock()                         # /snapshot: one whole-market snapshot fetch at a time
-_snap_cache = {"t": 0.0, "data": None}      # 55s in-memory cache (parsed {asof, rows}) for the today-LIVE views
-
-
-def _ensure_snapshot():
-    """Fetch-if-stale the whole-market snapshot; return parsed {asof, rows}. rows keyed by ticker:
-    [last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP] — day OHLC null outside RTH. ONE source
-    for both /snapshot (served raw) and /derivelive (server-computed live metrics)."""
-    import polygon_fetch as pf
-    with _snap_lock:
-        if time.time() - _snap_cache["t"] > 55 or not _snap_cache["data"]:
-            try:
-                key = pf.key()
-                d = pf.get("https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers", key)
-                rows = {}
-                for r in d.get("tickers", []) or []:
-                    lt = r.get("lastTrade") or {}
-                    pv = r.get("prevDay") or {}
-                    dy = r.get("day") or {}
-                    mn = r.get("min") or {}
-                    # weekends/pre-open Polygon zeroes lastTrade -> fall back to last close (change 0)
-                    # rather than an EMPTY map (the Saturday-blank-treemap bug).
-                    p = lt.get("p") or mn.get("c") or dy.get("c") or pv.get("c")
-                    pc = pv.get("c")
-                    if not p or not pc:
-                        continue
-                    rows[r["ticker"]] = [p, pc, mn.get("av") or dy.get("v") or 0,
-                                         dy.get("o") or None, dy.get("h") or None, dy.get("l") or None,
-                                         dy.get("c") or None, dy.get("vw") or None]
-                _snap_cache["data"] = {"asof": int(time.time() * 1000), "rows": rows}
-                _snap_cache["t"] = time.time()
-            except Exception as e:
-                if not _snap_cache["data"]:
-                    _snap_cache["data"] = {"error": str(e)[:200], "rows": {}}
-    return _snap_cache["data"]
-
-
 def _books_root():
     import paths
     return paths.books_dir()
@@ -679,7 +642,8 @@ def _laid(res, a, b, eth):
     import candles as _candles
     cal = _XT.Calendar.xnys()
     parts, pool = _candles.parts_of_eth(eth)
-    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": _XT.count(cal, a, b, res, parts, pool)}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}
+    import candles_archive as _arc
+    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": _XT.count(cal, a, b, res, parts, pool), "again": _arc.FEED_LEN // 1_000_000}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}   # again: how long (ms) before the feed may hold a newer candle - the page's cue to ask a live frame again
 
 
 def _stretch(q, res, eth):
@@ -950,13 +914,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _get(self):
         # THE PROCESS SPLIT: heavy whole-universe computations go to the compute child (its own
         # interpreter, its own GIL) so a chart/candle request never waits out a treemap build.
-        # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
+        # /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
         if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/predict") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
             self._proxy(_WORLD_PORT)
             return
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/ranking") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/ranking") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
             self._proxy(_COMPUTE_PORT)
             return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
@@ -1485,28 +1449,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._reply(json.dumps({"drawdowns": out}).encode(), code=200)
             return
-        # LIVE derivations: the "today · LIVE" metrics computed on the server from the /snapshot feed
-        # (market-state-aware — day-bar metrics return null outside RTH). Checked BEFORE /derive since
-        # this path also starts with "/derive". /derivelive?name=return&set=sp500
-        if self.path.startswith("/derivelive"):
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            q = parse_qs(urlparse(self.path).query)
-            name = (q.get("name") or [""])[0]
-            kind = (q.get("set") or ["sp500"])[0]
-            floor = float((q.get("floor") or ["50000000"])[0])
-            snap = _ensure_snapshot()
-            try:
-                out = derivations.live(name, snap.get("rows", {}), kind, floor)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-                return
-            except Exception as e:
-                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
-                return
-            extra = {"spy": derivations.bench_ret_live(snap.get("rows", {}), "SPY")} if name == "return" else {}   # the legend's live SPY anchor beside the return metric
-            self._reply(json.dumps({"name": name, "set": kind, "asof": snap.get("asof"), "values": out, **extra}).encode(), code=200)
-            return
         # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
         # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
         if self.path.startswith("/cancel"):      # a newer client state superseded a running compute: kill it mid-loop (derivations._prog raises JobCancelled at its next tick). Fire-and-forget from the client; idempotent; a job that already finished is a no-op
@@ -1746,15 +1688,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Whole-market live snapshot (15-min delayed on Starter): ONE Polygon call for all
         # ~13k names -> slim rows for the treemap's "today · LIVE" window. In-memory cache
         # 55s so the browser can poll every minute without burning API calls.
-        if self.path.startswith("/snapshot"):
-            body = json.dumps(_ensure_snapshot()).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
         if self.path.startswith("/events"):
             import datetime as _dt
             import polygon_fetch as pf
