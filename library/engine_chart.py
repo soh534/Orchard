@@ -128,7 +128,7 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     runs = _CACHE.get(ck)
     if runs is None:
         cut = last["tEnd"] * 1_000_000                            # the run as of the end of the last settled chart candle
-        runs = runner(TL.Truncated(src, cal, cut), cal, rres, last["date"])
+        runs = runner(TL.Truncated(src, cal, cut), cal, rres, cut)
         _CACHE[ck] = runs
         while len(_CACHE) > _CACHE_MAX:
             _CACHE.popitem(last=False)
@@ -154,7 +154,7 @@ def _draw(runs, cands, hi, ex, cl=None, by_fills=False):
         tagged = []
         sd = r["side"]
         cols = r["cols"]
-        for j in range(len(cols["date"])):
+        for j in range(len(cols["t"])):
             k = at(cols["t_end"][j] - 1)                          # a run's candle lands on the chart's candle in which it ended: its decision is known there (an hour on its last 15-minute candle)
             if k is None or k < 0:
                 continue
@@ -342,14 +342,14 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     N = len(cands)
     keys = [c["t"] for c in cands[:hi + 1]]
     hold = _holder(cands, hi)
-    at_bar = lambda d, t: hold(min(t, cal.close(d) - 1))      # the chart's candle a fill falls in (one at the close: the session's last print)
+    at_bar = lambda t: hold(min(t, XT.parts_at(cal, t)[2] - 1))      # the chart's candle a fill falls in (one at the close: the session's last print)
     pos = [None] * N
     for k in range(hi + 1):
         pos[k] = 0
     shown = []                                                 # the trades on the chart: (trade, its entry candle - -1 before the first, its exit candle or None)
     for t in list(out["trades"]) + ([out["open"]] if out["open"] else []):
-        a = at_bar(t["entry"], t["entry_t"])
-        b = at_bar(t["exit"], t["exit_t"]) if t.get("exit") else None   # an exit after the visible end: held there
+        a = at_bar(t["entry_t"])
+        b = at_bar(t["exit_t"]) if t.get("exit_t") is not None else None   # an exit after the visible end: held there
         if a is None or (b is not None and b < 0):
             continue                                           # entered after the visible end, or wholly before the first candle
         shown.append((t, a, b))
@@ -451,7 +451,7 @@ def _selftest():
     fresh_tr = []
     ent = None
     for f in fresh.fills:
-        k = next(j for j, c in enumerate(cands) if c["date"] == f["session"])
+        k = next(j for j, c in enumerate(cands) if cal.open(c["date"]) == f["session"])
         if f["side"] == "BUY":
             ent = (k, f["price"])
         elif ent is not None:

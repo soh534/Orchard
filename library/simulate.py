@@ -42,6 +42,9 @@ class Decision:
     state: object = None            # the strategy's own memory, carried to its next decision
 
 
+_DAY = XT.size_named(1, "day")   # the calendar's trading day, as a size of the one cut
+
+
 class Strategy:
     """Decides at its moments from what the door shows, its book and its own state; never reads prices any other way. `size`: the candles
     it decides on; `before_close`: it decides a minute before their close is set (its execution acts at the close) instead of at their
@@ -89,9 +92,9 @@ def _moments(strategy, names, door, source, cal, end=None):
     sizes = strategy.decision_sizes()
     latest = source.latest()
     bound = np.iinfo(np.int64).max if latest is None else latest
-    if latest is not None:
-        pre = XT.day_parts(cal)[0]
-        under = int(pre[int(np.searchsorted(pre, latest, side="right")) - 1])   # the session under way begins
+    sp = None if latest is None else XT.span(cal, latest, _DAY)
+    if sp is not None:
+        under = sp[0]                                             # the trading day under way begins
         if not any(under < E.decision_time(cal, e, strategy.before_close) <= latest for sz in sizes for _s, e in XT.spans(cal, under, latest, sz, TL.SESSION)):
             bound = under
     out = set()
@@ -105,8 +108,7 @@ def _moments(strategy, names, door, source, cal, end=None):
                     break
                 if t >= e and not ok:
                     break                                         # the data does not reach this candle: the door knows none from here
-                d = cal.dates[k]
-                if end is not None and d > end:
+                if end is not None and t > end:
                     continue
                 if t <= s or (b0 is not None and t < b0):
                     continue
@@ -160,7 +162,7 @@ class _Books(dict):
 
 def run_many(strategy, names, source, cal=None, end=None, mode="auto", unclear="stopped", progress=None):
     """THE RUN OVER MANY NAMES: run's loop with one matcher book per name in `names` (every name the strategy may trade). The schedule
-    is the strategy's instants over the sessions any of the names trades in, to `end`, never past the data. At an instant the
+    is the strategy's instants over the sessions any of the names trades in, to the moment `end`, never past the data. At an instant the
     strategy sees the door (the closed candles of any name) and a copy of the books (_Books: every book that holds, rests or filled since
     the last decision); it answers Decision(place=((name, order),
     ...), cancel=True for every book or {name: True | order ids}). Between two instants each book with live orders is carried by the
@@ -214,7 +216,7 @@ class Run:
         return Run.loads(self.dumps())
 
     def go(self, source, end=None, keep_at=None, progress=None):
-        """Decide at every moment after the last decision, as far as the data reaches (to `end`'s trading day when given). `keep_at`: a
+        """Decide at every moment after the last decision, as far as the data reaches (at or before the moment `end` when given). `keep_at`: a
         moment - returns the run as it stood at its last decision at or before it, as bytes (Run.loads; None when the run stopped before
         it). `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
@@ -375,7 +377,7 @@ class _Breakout(Strategy):
         return Decision(place=(M.Order("SELL", "STP", trail, qty=book.pos, why="trail", oca="x"),), cancel=True, state=held)
 
 
-def _tape(cal, first, n, seed, gaps=False, step=0.0012):
+def _rig_tape(cal, first, n, seed, gaps=False, step=0.0012):
     """n sessions of hand-made candles from `first`: each trading day's candle and its finest candles (timeline.synth_day)."""
     import random
     rng = random.Random(seed)
@@ -394,6 +396,11 @@ def _src(whole, fine=()):
     return TL.TapeSource({"T": [(_DAY, whole), (XT.size_named(1, "minute"), list(fine))]})
 
 
+def _rig_day(m):
+    """A fill's session (its open, a moment) as the rig's day."""
+    return XT.wall(m)[:10]
+
+
 def _selftest():
     fails = []
 
@@ -410,7 +417,7 @@ def _selftest():
         return None
 
     cal = XT.Calendar.xnys()
-    whole, fine = _tape(cal, "2024-01-02", 60, 5)
+    whole, fine = _rig_tape(cal, "2024-01-02", 60, 5)
     src = _src(whole, fine)
     dates = [r["date"] for r in whole]
 
@@ -444,7 +451,7 @@ def _selftest():
 
         def decide(self, door, book, state):
             day = door.candles("T", _DAY).last()["date"]
-            return Decision(place=(M.Order("BUY", "MOC", session=day),))
+            return Decision(place=(M.Order("BUY", "MOC", session=cal.open(day)),))
 
     msg = raises(lambda: run(CloseToday(), "T", src, cal), TL.IllegalOrder)
     chk("ILLEGAL: a buy at a day's close decided once its candle has ended (midnight) is refused - its cutoff passed at 15:50", msg is not None and "15:50" in msg, str(msg))
@@ -457,16 +464,16 @@ def _selftest():
             now = door.now()
             today = XT.wall(now)[:10]
             if today == dates[3] and XT.wall(now)[-5:] == "15:49" and book.pos == 0:
-                return Decision(place=(M.Order("BUY", "MOC", session=today, why="at the close"),), state=state)
+                return Decision(place=(M.Order("BUY", "MOC", session=cal.open(today), why="at the close"),), state=state)
             return Decision(state=state)
 
     r5 = run(AtClose(), "T", src, cal)
     chk("a buy at the close decided a minute before the cutoff (15:49) on the prices known then is legal and fills at that day's closing auction",
-        [(f["session"], f["price"], f["res"]) for f in r5.fills] == [(dates[3], whole[3]["c"], "close")] and r5.halted is None, str(r5.fills[:1]))
-    key = lambda r: [(f["session"], f["side"], round(f["price"], 9), f["why"], f.get("assumed")) for f in r.fills]
+        [(_rig_day(f["session"]), f["price"], f["res"]) for f in r5.fills] == [(dates[3], whole[3]["c"], "close")] and r5.halted is None, str(r5.fills[:1]))
+    key = lambda r: [(_rig_day(f["session"]), f["side"], round(f["price"], 9), f["why"], f.get("assumed")) for f in r.fills]
     same = 0; n_f = 0; n_a = 0; first_bad = None
     for seed in (5, 6, 7, 8):
-        dly, mns = _tape(cal, "2024-01-02", 60, seed, gaps=True)
+        dly, mns = _rig_tape(cal, "2024-01-02", 60, seed, gaps=True)
         s_ = _src(dly, mns)
         for stop in (0.004, 0.01):
             a_ = run(_Breakout("T", stop=stop), "T", s_, cal, mode="auto")
@@ -479,8 +486,8 @@ def _selftest():
         same == 8 and n_f >= 60, str(first_bad))
     ra = run(_Breakout("T"), "T", src, cal)
     by = {r["date"]: r for r in whole}
-    inside = all(by[f["session"]]["l"] - 1e-9 <= f["price"] <= by[f["session"]]["h"] + 1e-9 for f in ra.fills)
-    at_open = all(abs(f["price"] - by[f["session"]]["o"]) < 1e-9 for f in ra.fills if f["at_open"])
+    inside = all(by[_rig_day(f["session"])]["l"] - 1e-9 <= f["price"] <= by[_rig_day(f["session"])]["h"] + 1e-9 for f in ra.fills)
+    at_open = all(abs(f["price"] - by[_rig_day(f["session"])]["o"]) < 1e-9 for f in ra.fills if f["at_open"])
     chk("every fill lies inside its day's range; every fill at an open is that day's open", inside and at_open)
     at_level = [f for f in ra.fills if not f["at_open"] and f["res"] != "close"]
     nd, nm = ra.settled.get("coarse", 0), ra.settled.get("finest", 0)
@@ -488,16 +495,16 @@ def _selftest():
         len(at_level) > 5 and not any(f["coarse"] for f in at_level) and nd > 0 and nm > 0)
     found = None
     for seed in range(5, 80):
-        dly, mns = _tape(cal, "2024-01-02", 60, seed, gaps=True)
+        dly, mns = _rig_tape(cal, "2024-01-02", 60, seed, gaps=True)
         rn = run(_Breakout("T", stop=0.03), "T", _src(dly), cal)
         rm = run(_Breakout("T", stop=0.03), "T", _src(dly, mns), cal)
         halt_day = rn.halted and rn.halted["why"].split(":")[0].split()[-1]
-        before = lambda r: [(f["session"], f["side"], round(f["price"], 9), f["why"]) for f in r.fills if halt_day and f["session"] < halt_day]
+        before = lambda r: [(_rig_day(f["session"]), f["side"], round(f["price"], 9), f["why"]) for f in r.fills if halt_day and _rig_day(f["session"]) < halt_day]
         if rn.halted and len(before(rn)) >= 1:
             found = (seed, rn, rm, halt_day, before(rn) == before(rm), len(before(rn)))
             break
     chk("NO DATA, NO RESULT: without its finest candles the run stops at the first day that needs them and names it (%s); every fill before that day is the run with them's own (%s fills, tape %s)" % (found and found[1].halted["why"], found and found[5], found and found[0]),
-        found is not None and "no finer candles" in found[1].halted["why"] and found[4] and all(f["session"] <= found[3] for f in found[1].fills))
+        found is not None and "no finer candles" in found[1].halted["why"] and found[4] and all(_rig_day(f["session"]) <= found[3] for f in found[1].fills))
     # THE SETTING IN A RUN: a buy stop at 100 whose attached stop sits at the buy price, bought in a minute whose low is below 100 and close above it
     D = cal.dates[cal.index("2024-03-04"):cal.index("2024-03-04") + 6]
     flat = lambda d, p: {"date": d, "o": p, "h": p, "l": p, "c": p}
@@ -531,12 +538,12 @@ def _selftest():
 
     rs, rh = run(Floor(), "T", src2, cal), run(Floor(), "T", src2, cal, unclear="held")
     rx = run(Floor(), "T", src2, cal, unclear="halt")
-    fk = lambda r: [(f["session"], f["side"], f["price"], f["why"], f.get("assumed")) for f in r.fills]
+    fk = lambda r: [(_rig_day(f["session"]), f["side"], f["price"], f["why"], f.get("assumed")) for f in r.fills]
     chk("THE SETTING 'stopped' in a run: the buy's candle cannot say whether its own-price stop fired - taken as fired (sold at 100 in it, labelled assumed, recorded once); the next trade is untouched",
         fk(rs) == [(D[1], "BUY", 100.0, "entry", None), (D[1], "SELL", 100.0, "floor", "stopped"), (D[4], "BUY", 101.0, "again", None), (D[5], "SELL", 102.0, "done", None)] and len(rs.assumed) == 1 and rs.halted is None, str(fk(rs)))
     chk("THE SETTING 'held' in a run: the same candle taken as held - sold at the next close 101 instead; the choice recorded",
         fk(rh) == [(D[1], "BUY", 100.0, "entry", None), (D[2], "SELL", 101.0, "out", None), (D[4], "BUY", 101.0, "again", None), (D[5], "SELL", 102.0, "done", None)] and len(rh.assumed) == 1, str(fk(rh)))
-    chk("THE SETTING 'halt' in a run: the run stops at that candle, names it, and reports nothing after", rx.halted is not None and "09:31" in rx.halted["why"] and all(f["session"] < D[1] for f in rx.fills), str(rx.halted))
+    chk("THE SETTING 'halt' in a run: the run stops at that candle, names it, and reports nothing after", rx.halted is not None and "09:31" in rx.halted["why"] and all(_rig_day(f["session"]) < D[1] for f in rx.fills), str(rx.halted))
     # UNTIL (2026-10-02, the paper book's model): a weekly strategy's book carried to a mid-week close by the matcher alone
     class _Weekly(Strategy):
         size = "1W"
@@ -555,8 +562,8 @@ def _selftest():
         X = cal.close(d)
         ru = run(_Weekly(), "T", TL.Truncated(src, cal, X), cal, until=X)
         rn = run(_Weekly(), "T", TL.Truncated(src, cal, X), cal)
-        mine = [(f["session"], f["side"], f["price"], f["why"]) for f in ru.fills]
-        truth = [(f["session"], f["side"], f["price"], f["why"]) for f in full.fills if f["t_end"] <= X]
+        mine = [(_rig_day(f["session"]), f["side"], f["price"], f["why"]) for f in ru.fills]
+        truth = [(_rig_day(f["session"]), f["side"], f["price"], f["why"]) for f in full.fills if f["t_end"] <= X]
         pos = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full.fills if f["t_end"] <= X)
         ok_u.append(mine == truth and abs(ru.book.pos - pos) < 1e-9 and not ru.book.orders and ru.halted is None
                     and len(rn.fills) < len(ru.fills) and len(rn.book.orders) == 1 and rn.book.orders[0].kind == "MOO")

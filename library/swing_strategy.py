@@ -94,7 +94,7 @@ class Swing(CS.CandleStrategy):
         self._bars = []                                           # every closed candle: {i, date, t, t_end, last} - where a fill belongs
         self.cols = {"date": [], "t": [], "t_end": [], "pos": [], "stop": [], "wait": []}
         self.fl = []                                              # the fills in the chart's words: (bar, in | out, price, why)
-        return {"inpos": False, "entry_px": None, "entry_i": None, "entry_t": None, "entry_how": None, "entry_date": None, "best": None, "lvl": None,
+        return {"inpos": False, "entry_px": None, "entry_i": None, "entry_t": None, "entry_how": None, "entry_session": None, "best": None, "lvl": None,
                 "re_pos": False, "floor": None, "prev_buy": None, "rest": None, "lost": False, "pending": None, "exit_pending": None,
                 "placed": None, "wait_next": None, "nf": 0, "thr": None, "dist": None, "run": (0, None, None), "leg": 0, "ph": None, "pl": None,
                 "entered_i": None, "entry_lvl": None, "start_lvl": None, "start_rest": None, "exit_levels": []}
@@ -159,7 +159,7 @@ class Swing(CS.CandleStrategy):
         after it. (high, low, last); the swings on the closes judge the last alone."""
         seq = self._finest(door, st["entry_t"], t_end)
         if not seq:
-            raise TL.NoData("%s %s: no finest candles after the fill to judge the exits" % (self.name, st["entry_date"]))
+            raise TL.NoData("%s %s: no finest candles after the fill to judge the exits" % (self.name, XT.wall(st["entry_session"])[:10]))
         if self.closes:
             return seq[-1]["c"], seq[-1]["c"], seq[-1]["c"]
         hs = [seq[0]["c"]] + [r["h"] for r in seq[1:]]
@@ -212,7 +212,7 @@ class Swing(CS.CandleStrategy):
             kind = f["why"]
             self.fl.append((i, "in", px, FILL_WHY.get(kind, kind)))
             how = "close" if f["res"] == "close" else ("open" if self._at_candle_open(f) else "level")
-            st.update(inpos=True, entry_px=px, entry_i=i, entry_t=f["t"], entry_how=how, entry_date=f["session"], best=px, re_pos=(kind == "re-entry"),
+            st.update(inpos=True, entry_px=px, entry_i=i, entry_t=f["t"], entry_how=how, entry_session=f["session"], best=px, re_pos=(kind == "re-entry"),
                       floor=(st["prev_buy"] if kind == "re-entry" else None), rest=None, entered_i=i, exit_pending=None)
             d0 = pl_.get("d0")
             if self.stop in ("trail", "fixed") and d0 is not None:
@@ -230,7 +230,7 @@ class Swing(CS.CandleStrategy):
             self.fl.append((i, "out", px, cw))
             epx = st["entry_px"]
             lost = (px - epx) * sgn <= 0 if epx is not None else True
-            st.update(inpos=False, lost=lost, entry_px=None, entry_i=None, entry_t=None, entry_how=None, entry_date=None, best=None, lvl=None,
+            st.update(inpos=False, lost=lost, entry_px=None, entry_i=None, entry_t=None, entry_how=None, entry_session=None, best=None, lvl=None,
                       exit_pending=None, exit_levels=[])
             if self.re and cw == "stop":
                 st["prev_buy"] = epx if lost else None
@@ -403,7 +403,7 @@ class Swing(CS.CandleStrategy):
         """The orders for what comes after this decision, and the live orders kept (IBKR's trail, which carries its own peak)."""
         sgn, i = self.sgn, bar["i"]
         es, xs = ("BUY", "SELL") if sgn > 0 else ("SELL", "BUY")
-        ends_session = bar["t_close"] == self._cal.close(bar["date"])   # its close is the session's: an order for after it goes at the next open
+        ends_session = CS.ends_session(self._cal, bar["t_close"])   # its close is the session's: an order for after it goes at the next open
         end_px, kd = self._exit_levels(st)
         piv = self._zz.piv
         broken_against = self._brokenD if sgn > 0 else self._brokenU
@@ -492,6 +492,11 @@ def run_swing(name, spec, ps, source, cal=None, execution=None, res="1D", end=No
     return [CS.said(r) for r in runs]
 
 
+def _rig_day(m):
+    """A fill's session (its open, a moment) as the rig's day."""
+    return XT.wall(m)[:10]
+
+
 def _selftest():
     import random
     import swings as _sw
@@ -561,12 +566,12 @@ def _selftest():
         mins5 += [{"t": cal.open(d), "o": o_, "h": o_, "l": o_, "c": o_, "v": 1}, {"t": XT.et(d, "15:48"), "o": p1548, "h": p1548, "l": p1548, "c": p1548, "v": 1}]
     rc = run_swing("T", "swturnfixedpct", [10, 5], tape(days5, mins5), cal, execution=X("swturnfixedpct", "at_close", "at_close"))[0]
     gc = [(b, d, r9(p), w) for b, d, p, w in rc["fills"]]
-    fk = [(f["session"], f["side"], f["res"], XT.wall(f["t"])[-5:]) for f in rc["result"].fills]
+    fk = [(_rig_day(f["session"]), f["side"], f["res"], XT.wall(f["t"])[-5:]) for f in rc["result"].fills]
     chk("15:49 BY HAND (the highs and lows so far): D2's high 104.4 is short of the turn level 104.5; D3's high by 15:48, 105, turns it - bought at D3's closing auction 105.2; the fixed stop from that fill 99.94; D5's 15:48 price 99.5 is under it - sold at D5's close 99.2; both orders sent at 15:49, both filled at 16:00",
         gc == [(3, "in", 105.2, "entry"), (5, "out", 99.2, "stop")] and fk == [(D[3], "BUY", "close", "16:00"), (D[5], "SELL", "close", "16:00")], str((gc, fk)))
 
     # 6. ANY CANDLE SIZE: the swings on 60-minute candles and on weekly candles are the whole-series zigzag over the same candles
-    dly, mns = S._tape(cal, "2024-01-02", 6, 11, gaps=True)
+    dly, mns = S._rig_tape(cal, "2024-01-02", 6, 11, gaps=True)
     src6 = tape(dly, mns)
     stg = Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m")
     r60 = S.run(stg, "T", src6, cal)
@@ -582,7 +587,7 @@ def _selftest():
         len(ends) == 7 and XT.wall(ends[0])[-5:] == "10:30" and XT.wall(ends[-1])[-5:] == "16:00" and got60 == want60 and len(got60) > 5 and r60.halted is None and len(H60) == len(stg.cols["pos"]), str((got60[:4], want60[:4])))
     n6, c6 = S.causal_run(Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m"), "T", src6, XT.et(dly[3]["date"], "12:30"), cal)
     chk("60-MINUTE CANDLES, CAUSAL: the run on the full data and on the data cut at 12:30 of the fourth session agree up to the cut (%d fills)" % n6, c6 is None and n6 > 0, str(c6))
-    dlyw, mnsw = S._tape(cal, "2024-01-02", 70, 12, gaps=True)
+    dlyw, mnsw = S._rig_tape(cal, "2024-01-02", 70, 12, gaps=True)
     srcw = tape(dlyw, mnsw)
     stw = Swing("T", "swturnfixedpct", [4, 3], 1, X("swturnfixedpct", "next_open", "resting"), "1W")
     rw = S.run(stw, "T", srcw, cal)
@@ -601,7 +606,7 @@ def _selftest():
         gotw == wantw and len(gotw) >= 3 and len(stw.cols["pos"]) == len(weeks) and rw.halted is None, str((gotw, wantw)))
 
     # 7. THE CLOSE LINE WITH RESTING BUYS: its swings are the zigzag on the closes
-    dlyc, mnsc = S._tape(cal, "2024-01-02", 120, 13, gaps=True)
+    dlyc, mnsc = S._rig_tape(cal, "2024-01-02", 120, 13, gaps=True)
     srcc = tape(dlyc, mnsc)
     stc = Swing("T", "swturnclfixedpct", [3, 2], 1, X("swturnclfixedpct", "next_open", "next_open"))
     rcl = S.run(stc, "T", srcc, cal)
@@ -609,16 +614,16 @@ def _selftest():
     wantc = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(clc, clc, 0.03)["piv"]]
     gotc = [(p["i"], p["conf"], r9(p["px"])) for p in stc._zz.piv]
     by_ = {d_["date"]: d_ for d_ in dlyc}
-    inside = all(by_[f["session"]]["l"] - 1e-9 <= f["price"] <= by_[f["session"]]["h"] + 1e-9 for f in rcl.fills)
-    at_open = all(f["res"] != "close" and f["at_open"] and abs(f["price"] - by_[f["session"]]["o"]) < 1e-9 for f in rcl.fills)
+    inside = all(by_[_rig_day(f["session"])]["l"] - 1e-9 <= f["price"] <= by_[_rig_day(f["session"])]["h"] + 1e-9 for f in rcl.fills)
+    at_open = all(f["res"] != "close" and f["at_open"] and abs(f["price"] - by_[_rig_day(f["session"])]["o"]) < 1e-9 for f in rcl.fills)
     chk("THE CLOSE LINE AT THE NEXT OPEN: the swings are the zigzag on the closes (%d pivots); every buy and every sale is a market-on-open at that day's open, after the close that decided it (%d fills)" % (len(gotc), len(rcl.fills)),
-        gotc == wantc and len(gotc) > 5 and inside and at_open and len(rcl.fills) > 4 and rcl.halted is None, str((gotc[:3], wantc[:3], [(f["session"], f["price"], f["at_open"]) for f in rcl.fills[:3]])))
+        gotc == wantc and len(gotc) > 5 and inside and at_open and len(rcl.fills) > 4 and rcl.halted is None, str((gotc[:3], wantc[:3], [(_rig_day(f["session"]), f["price"], f["at_open"]) for f in rcl.fills[:3]])))
 
     # 8. THE DAY WHERE IT PROVES, THE MINUTES ELSEWHERE, and CAUSAL, across the executions
     agree = n4 = nf4 = 0
     causal = []
     for seed in (3, 4, 5):
-        dly8, mns8 = S._tape(cal, "2024-01-02", 140, seed, gaps=True)
+        dly8, mns8 = S._rig_tape(cal, "2024-01-02", 140, seed, gaps=True)
         src8 = tape(dly8, mns8)
         for spec, ps, ex in (("swturnwigtrailwigre", [1.5, 1.5], X("swturnwigtrailwigre", "resting", "resting", "trailing")), ("swturnwigtrailwigre", [1.5, 1.5], CHART("swturnwigtrailwigre")),
                              ("swbreakbothwigfixedwigre", [1.5, 1.5], X("swbreakbothwigfixedwigre", "resting", "resting")), ("swturnwigtrailwigre", [1.5, 1.5], X("swturnwigtrailwigre", "at_close", "at_close")),
@@ -662,7 +667,7 @@ def _selftest():
     # the tapes meet them (the rule is not empty), under a resting buy and under IBKR's trail after a buy at the open
     n10, bad10, met = 0, [], {"resting buy": 0, "IBKR trail after an auction buy": 0}
     for seed in (21, 22, 23):
-        d10, m10 = S._tape(cal, "2024-01-02", 140, seed, gaps=True)
+        d10, m10 = S._rig_tape(cal, "2024-01-02", 140, seed, gaps=True)
         s10 = tape(d10, m10)
         for spec, ps in (("swturnwigtrailwigre", [1.5, 1.0]), ("swturntrailpct", [3, 0.1]), ("swbreakwigfixedwigre", [1.5, 1.0]), ("swturnwigswing", [1.5])):
             for e in E.ENTRIES:
@@ -683,7 +688,7 @@ def _selftest():
     chk("AN UNCLEAR MINUTE ONLY WHERE THE CHOICES ALLOW ONE: %d runs of every valid execution of two trailing stops (one at 0.1 %%), a fixed and a swing stop on jumping minutes - none stating no unclear minute met one; those stating one met %s" % (n10, met),
         not bad10 and n10 == 3 * (10 + 10 + 7 + 7) and all(v > 0 for v in met.values()), str(bad10[:3]))
     vwap = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
-    dlyv, mnsv = S._tape(cal, "2024-01-02", 120, 31, gaps=True)
+    dlyv, mnsv = S._rig_tape(cal, "2024-01-02", 120, 31, gaps=True)
     srcv = tape(dlyv, mnsv)
     stv = Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open"))
     rv = S.run(stv, "T", srcv, cal)
@@ -691,11 +696,11 @@ def _selftest():
     wantv = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwd, vwd, 0.03)["piv"]]
     gotv = [(p["i"], p["conf"], r9(p["px"])) for p in stv._zz.piv]
     byv = {d_["date"]: d_ for d_ in dlyv}
-    at_openv = all(f["at_open"] and abs(f["price"] - byv[f["session"]]["o"]) < 1e-9 for f in rv.fills)
+    at_openv = all(f["at_open"] and abs(f["price"] - byv[_rig_day(f["session"])]["o"]) < 1e-9 for f in rv.fills)
     chk("THE VWAP, DAILY: the swings are the zigzag on each day's own VWAP (the day row's - %d pivots); every buy and sale a market-on-open after the close that decided it (%d fills)" % (len(gotv), len(rv.fills)),
         gotv == wantv and len(gotv) > 5 and at_openv and len(rv.fills) > 4 and rv.halted is None and gotv != [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines([d_["c"] for d_ in dlyv], [d_["c"] for d_ in dlyv], 0.03)["piv"]],
         str((gotv[:3], wantv[:3])))
-    dly6, mns6 = S._tape(cal, "2024-01-02", 10, 32, gaps=True)
+    dly6, mns6 = S._rig_tape(cal, "2024-01-02", 10, 32, gaps=True)
     st6 = Swing("T", "swturnvwfixedpct", [0.5, 0.5], 1, X("swturnvwfixedpct", "next_open", "next_open"), "60m")
     r6 = S.run(st6, "T", tape(dly6, mns6), cal)
     blocks = {}
@@ -718,7 +723,7 @@ def _selftest():
     rq = S.run(stq, "T", tape(dlyq, mnsv), cal)
     vwq = [d_["vw"] for d_ in dlyq]
     wantq = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwq, vwq, 0.03)["piv"]]
-    tq = [f for f in rq.fills if f["session"] in quiet_days]
+    tq = [f for f in rq.fills if _rig_day(f["session"]) in quiet_days]
     chk("A DAY WITH NO TRADES (no VWAP) IS PASSED OVER: three such days - the zigzag skips them like the chart's (%d pivots), the run goes on, no order acts on them" % len(wantq),
         [(p["i"], p["conf"], r9(p["px"])) for p in stq._zz.piv] == wantq and rq.halted is None and len(stq.cols["pos"]) == len(dlyq), str(tq))
     refusedv = []

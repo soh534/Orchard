@@ -73,7 +73,7 @@ class Order:
     tif: str = "GTC"                # GTC | DAY (gone at its session's close)
     oca: str = None                 # one-cancels-all: when one fills the others of its group go
     children: tuple = ()
-    session: str = None             # MOO / MOC / DAY: the session it lives in (set at placement)
+    session: int = None             # MOO / MOC / DAY: the session it lives in - its open, a moment (set at placement)
     id: int = 0
     placed: int = 0
     parent: int = None
@@ -443,7 +443,7 @@ def _choose(outs, c, unclear):
     return (rank[0], rank[-1]) if unclear == "stopped" else (rank[-1], rank[0])
 
 
-def _finest_walk(book, name, cols, i0, i1, first_i, date, size, mode, unclear):
+def _finest_walk(book, name, cols, i0, i1, first_i, session, size, mode, unclear):
     """The finest stored candles i0..i1-1 of a session (columns, in time order) - the finest prices there are: a stretch of them no order
     can reach is cleared by one check of its extremes (the longest such stretch from where the walk stands, halved until one is found);
     a candle an order can reach is resolved - or, when it cannot say what came first, settled by the `unclear` setting and recorded.
@@ -460,7 +460,7 @@ def _finest_walk(book, name, cols, i0, i1, first_i, date, size, mode, unclear):
             while w > 1:
                 j = i + w
                 bo, bh, bl = float(O[i]), float(np.max(H[i:j])), float(np.min(L[i:j]))
-                if not any(_reachable(od, bo, bh, bl, {"session": date, "first_of_session": i == first_i}) for od in b.orders):
+                if not any(_reachable(od, bo, bh, bl, {"session": session, "first_of_session": i == first_i}) for od in b.orders):
                     _mark(b, bh)
                     _mark(b, bl)
                     step = w
@@ -470,7 +470,7 @@ def _finest_walk(book, name, cols, i0, i1, first_i, date, size, mode, unclear):
                 i += step
                 continue
         r = {"t": int(S[i]), "o": float(O[i]), "h": float(H[i]), "l": float(L[i]), "c": float(Cc[i])}
-        ctx = {"t": r["t"], "t_end": int(E[i]), "t_open": r["t"], "session": date, "res": size, "coarse": False, "first_of_session": i == first_i}
+        ctx = {"t": r["t"], "t_end": int(E[i]), "t_open": r["t"], "session": session, "res": size, "coarse": False, "first_of_session": i == first_i}
         out = resolve(b, r, ctx)
         if out[0] == "ok":
             b = out[1]
@@ -486,7 +486,7 @@ def _finest_walk(book, name, cols, i0, i1, first_i, date, size, mode, unclear):
         for f in ec:
             if (f["order"], round(f["price"], 9)) not in other or (moved and f["kind"] == "TRAIL"):
                 f["assumed"] = unclear
-        assumed.append({"t": r["t"], "session": date, "name": name, "chose": unclear, "fills": [dict(f) for f in ec], "other": [dict(f) for f in eo],
+        assumed.append({"t": r["t"], "session": session, "name": name, "chose": unclear, "fills": [dict(f) for f in ec], "other": [dict(f) for f in eo],
                         "value": _value(ec, bc.pos, r["c"]), "value_other": _value(eo, bo_.pos, r["c"])})
         b = bc
         i += 1
@@ -509,17 +509,18 @@ def place(book, od, T, cal):
         od.level = line(od.side, od.pct, od.floor, od.peak)
     if od.kind == "MOO":
         if od.session is None:
-            od.session = cal.dates[cal.first_open_after(T)]
-        elif cal.open(od.session) <= T:
-            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (od.session, XT.wall(T, True)))
+            od.session = XT.next_session(cal, T)[0]
+        elif od.session <= T:
+            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (XT.wall(od.session)[:10], XT.wall(T, True)))
     elif od.kind == "MOC":
         if od.session is None:
-            od.session = cal.dates[cal.first_cutoff_at_or_after(T)]
-        elif cal.moc_cutoff(od.session) < T:
-            raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (od.session, XT.wall(T, True), XT.wall(cal.moc_cutoff(od.session))))
+            od.session = XT.session_for_close(cal, T)[0]
+        else:
+            cutoff = XT.session_at(cal, od.session)[1] - XT.MOC_CUTOFF
+            if cutoff < T:
+                raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (XT.wall(od.session)[:10], XT.wall(T, True), XT.wall(cutoff)))
     elif od.tif == "DAY" and od.session is None:
-        k = cal.session_at(T)
-        od.session = cal.dates[k if k is not None else cal.first_open_after(T)]
+        od.session = (XT.session_at(cal, T) or XT.next_session(cal, T))[0]
     book.seq += 1
     od.id = book.seq
     od.placed = T
@@ -581,25 +582,25 @@ class _Levels:
 
 
 def _session(b, name, k, t0, t1, recs, finest, cal, mode, unclear, stats=None):
-    date, op, cl = cal.dates[k], cal.opens[k], cal.closes[k]
+    op, cl = cal.opens[k], cal.closes[k]
     levels = _Levels(recs, k)                                 # the records holding the day, largest first
     bb = b.clone()
     if levels.get(0) is None:                                 # the name did not trade this session: nothing fills; its session orders go at the close
         if cl <= t1:
-            bb.orders = [od for od in bb.orders if od.session != date]
+            bb.orders = [od for od in bb.orders if od.session != op]
         return bb, []
     top = _day_cols(levels.get(0), k, op, cl)
     whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
     auction = float(top["c"][whole[0]]) if len(whole) else None   # the closing auction: the close of the candle that holds the whole session
-    if cl <= t1 and auction is None and any(od.kind == "MOC" and od.session == date for od in bb.orders):
-        raise Halt("%s %s: no closing price for a market-on-close (no stored candle holds the whole session)" % (name, date))
-    bb, assumed = _level(bb, name, date, k, levels, 0, max(op, t0), min(cl, t1), op, cl, finest, mode, unclear, stats, cols=top)
+    if cl <= t1 and auction is None and any(od.kind == "MOC" and od.session == op for od in bb.orders):
+        raise Halt("%s %s: no closing price for a market-on-close (no stored candle holds the whole session)" % (name, XT.wall(op)[:10]))
+    bb, assumed = _level(bb, name, op, k, levels, 0, max(op, t0), min(cl, t1), op, cl, finest, mode, unclear, stats, cols=top)
     if cl <= t1:
-        close_auction(bb, date, {"c": auction}, cl)
+        close_auction(bb, op, {"c": auction}, cl)
     return bb, assumed
 
 
-def _level(b, name, date, k, levels, i, lo, hi, op, cl, finest, mode, unclear, stats, cols=None):
+def _level(b, name, session, k, levels, i, lo, hi, op, cl, finest, mode, unclear, stats, cols=None):
     """The candles of the i-th record holding day k (levels) inside the stretch [lo, hi) of the session, in time order (see advance)."""
     rec = levels.get(i)
     cols = _day_cols(rec, k, op, cl) if cols is None else cols
@@ -609,7 +610,7 @@ def _level(b, name, date, k, levels, i, lo, hi, op, cl, finest, mode, unclear, s
         p0, p1 = np.maximum(cols["start"], op), np.minimum(cols["end"], cl)   # the stretches their prices come from
         i0 = int(np.searchsorted(p0, lo, side="left"))
         i1 = int(np.searchsorted(p1, hi, side="right"))
-        return _finest_walk(b, name, cols, i0, max(i0, i1), 0, date, rec.size, mode, unclear)
+        return _finest_walk(b, name, cols, i0, max(i0, i1), 0, session, rec.size, mode, unclear)
     assumed = []
     for j in range(len(cols["start"])):
         if not b.orders:
@@ -619,7 +620,7 @@ def _level(b, name, date, k, levels, i, lo, hi, op, cl, finest, mode, unclear, s
         if p1 <= lo or p0 >= hi:
             continue
         cnd = {"o": float(cols["o"][j]), "h": float(cols["h"][j]), "l": float(cols["l"][j]), "c": float(cols["c"][j])}
-        ctx = {"t": p0, "t_end": p1, "t_open": p0, "session": date, "res": rec.size, "coarse": True, "first_of_session": p0 == op}
+        ctx = {"t": p0, "t_end": p1, "t_open": p0, "session": session, "res": rec.size, "coarse": True, "first_of_session": p0 == op}
         if p0 >= lo and p1 <= hi and mode == "auto":
             out = resolve(b, cnd, ctx)
             if out[0] == "ok":
@@ -628,14 +629,14 @@ def _level(b, name, date, k, levels, i, lo, hi, op, cl, finest, mode, unclear, s
                     stats["coarse"] = stats.get("coarse", 0) + 1
                 continue
         if levels.get(i + 1) is not None:                     # opened into the next stored size inside it
-            b, a = _level(b, name, date, k, levels, i + 1, max(lo, s), min(hi, e), op, cl, finest, mode, unclear, stats)
+            b, a = _level(b, name, session, k, levels, i + 1, max(lo, s), min(hi, e), op, cl, finest, mode, unclear, stats)
             assumed += a
             continue
         if not any(_reachable(od, cnd["o"], cnd["h"], cnd["l"], ctx) for od in b.orders):
             if any(od.kind == "TRAIL" and ((od.side == "SELL" and cnd["h"] > od.peak) or (od.side == "BUY" and cnd["l"] < od.peak)) for od in b.orders):
-                raise Halt("%s %s: no finer candles - a trailing stop's peak moves inside this candle and only its finer candles say where to" % (name, date))
+                raise Halt("%s %s: no finer candles - a trailing stop's peak moves inside this candle and only its finer candles say where to" % (name, XT.wall(session)[:10]))
             continue
-        raise Halt("%s %s: no finer candles - an order is reached inside this candle and only its finer candles can say where it filled" % (name, date))
+        raise Halt("%s %s: no finer candles - an order is reached inside this candle and only its finer candles can say where it filled" % (name, XT.wall(session)[:10]))
     return b, assumed
 
 
@@ -654,20 +655,20 @@ def _selftest():
     op, cl = cal.open(D), cal.close(D)
     DAY, FINE = XT.size_named(1, "day"), XT.size_named(1, "minute")            # the rigs' stored sizes: a trading day's record and Polygon's finest
     M = XT.size_of(FINE)[1].length                                            # the rig lays out its finest candles one after another
-    ctx = {"t": op, "t_end": cl, "t_open": op, "session": D, "res": DAY, "coarse": True, "first_of_session": True}
-    ctxm = {"t": op, "t_end": op + M, "t_open": op, "session": D, "res": FINE, "coarse": False, "first_of_session": True}
+    ctx = {"t": op, "t_end": cl, "t_open": op, "session": op, "res": DAY, "coarse": True, "first_of_session": True}
+    ctxm = {"t": op, "t_end": op + M, "t_open": op, "session": op, "res": FINE, "coarse": False, "first_of_session": True}
     cols = lambda rows: _cndl.Rows.of(FINE, rows, cal).cols
 
     def walk(bb, rows, mode, unclear):
         c_ = cols(rows)
-        return _finest_walk(bb, "T", c_, 0, len(c_["start"]), 0, D, FINE, mode, unclear)
+        return _finest_walk(bb, "T", c_, 0, len(c_["start"]), 0, op, FINE, mode, unclear)
 
     def one(od, cnd, pos=0.0, avg=None, cx=None):
         b = Book(pos, avg)
         b.seq += 1
         od.id = b.seq
         if od.kind in ("MOO", "MOC"):
-            od.session = D
+            od.session = op
         b.orders.append(od)
         out = resolve(b, cnd, cx or ctxm)
         return out
@@ -694,8 +695,8 @@ def _selftest():
         and len(vb.orders) == 1 and abs(vb.orders[0].qty - 0.25 / 40) < 1e-15 and abs(vb.orders[0].level - 38.0) < 1e-9, vo)
     b = Book(1, 100)
     b.seq = 1
-    b.orders.append(Order("SELL", "MOC", qty=1, why="close", session=D, id=1))
-    close_auction(b, D, C(99, 103, 96, 101), cl)
+    b.orders.append(Order("SELL", "MOC", qty=1, why="close", session=op, id=1))
+    close_auction(b, op, C(99, 103, 96, 101), cl)
     chk("a market-on-close sale fills at the closing auction, the daily close", [(f["side"], f["price"], f["res"]) for f in b.fills] == [("SELL", 101, "close")] and b.pos == 0)
     # THE THREE PATHS: a buy stop at 100 with a 3 % stop attached (97)
     bracket = lambda: Order("BUY", "STP", 100, children=(Child("SELL", "STP", pct=0.03, why="stop"),))
@@ -928,7 +929,7 @@ def _selftest():
         trailed += any(f["kind"] == "TRAIL" for f in outs["auto"][0].fills)
         for f in outs["auto"][0].fills:
             if f["coarse"]:
-                inside_t = inside_t and days[f["session"]]["l"] - 1e-9 <= f["price"] <= days[f["session"]]["h"] + 1e-9
+                inside_t = inside_t and days[XT.wall(f["session"])[:10]]["l"] - 1e-9 <= f["price"] <= days[XT.wall(f["session"])[:10]]["h"] + 1e-9
             else:
                 m_ = next(x for x in fine if x["t"] == f["t"])
                 inside_t = inside_t and m_["l"] - 1e-9 <= f["price"] <= m_["h"] + 1e-9

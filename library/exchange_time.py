@@ -7,6 +7,10 @@ stores, the trader, the server). ONE source for every exchange-time fact:
   slots / count / back / forward / window / pick   THE SLOTS OF A SIZE - the cut's candles counted and walked: a window of n slots
                 ending at, starting at or around a moment; the automatic size by the real count over a window.
   latest_traded   the latest moment the market was trading in the parts shown (a window reaching it is live).
+  next_session / session_at / session_for_close / parts_at / now_ns   THE SESSIONS AS MOMENTS (2026-10-12, the world program's step 0):
+                the first session opening after a moment, the one in progress at it, the one whose market-on-close cutoff is not yet
+                past, the parts of the trading day holding it - (open, close) pairs, never an index or a date; the clock as a moment.
+                The calendar's date handles (index, open, close, dates) stay inside this module and the edges a person's date enters at.
   newest_window   the window through the newest candle: the slot under way (begun, its end ahead of the clock) and n slots, or with
                 `whole` the slot under way plus n whole slots before it (a period button).
   inst / wall / et   a moment (a whole nanosecond since the epoch, UTC - the exchanges' own unit, 2026-10-11) from a datetime, shown in
@@ -90,9 +94,6 @@ class Calendar:
     def close(self, date):
         return self.closes[self.index(date)]
 
-    def moc_cutoff(self, date):
-        return self.close(date) - MOC_CUTOFF
-
     def overlapping(self, t0, t1):
         """The indices of the sessions with market events in (t0, t1]: those that have not closed by t0 and have opened by t1."""
         k = bisect.bisect_right(self.closes, t0)
@@ -101,14 +102,6 @@ class Calendar:
             out.append(k)
             k += 1
         return out
-
-    def first_open_after(self, t):
-        """The index of the first session whose open is after t."""
-        return bisect.bisect_right(self.opens, t)
-
-    def first_cutoff_at_or_after(self, t):
-        """The index of the first session whose market-on-close cutoff is not yet past at t."""
-        return bisect.bisect_left(self.closes, t + MOC_CUTOFF)
 
     def parts(self, date):
         """A session day's parts as moments: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
@@ -143,11 +136,6 @@ class Calendar:
             pre, op, cl, post = (x // 1_000_000 for x in self.parts(self.dates[k]))
             out.append({"date": self.dates[k], "pre": pre, "open": op, "close": cl, "post": post})
         return out
-
-    def session_at(self, t):
-        """The index of the session in progress at t (open <= t < close), else None."""
-        k = bisect.bisect_right(self.opens, t) - 1
-        return k if k >= 0 and t < self.closes[k] else None
 
 
 _SIZE_RX = None
@@ -584,6 +572,38 @@ def spans(cal, t0, t1, size, parts=(True, True, True)):
     return out
 
 
+def now_ns():
+    """Now, as a moment (a whole nanosecond since the epoch)."""
+    return inst(now())
+
+
+def next_session(cal, t):
+    """THE FIRST SESSION OPENING AFTER t: (open, close) - a market-on-open placed at t fills at that open. None past the calendar."""
+    k = bisect.bisect_right(cal.opens, int(t))
+    return (cal.opens[k], cal.closes[k]) if k < len(cal.opens) else None
+
+
+def session_at(cal, t):
+    """The session in progress at t (open <= t < close): (open, close), else None."""
+    k = bisect.bisect_right(cal.opens, int(t)) - 1
+    return (cal.opens[k], cal.closes[k]) if k >= 0 and int(t) < cal.closes[k] else None
+
+
+def session_for_close(cal, t):
+    """The first session whose market-on-close cutoff is not yet past at t: (open, close) - a market-on-close placed at t fills at its
+    closing auction. None past the calendar."""
+    k = bisect.bisect_left(cal.closes, int(t) + MOC_CUTOFF)
+    return (cal.opens[k], cal.closes[k]) if k < len(cal.opens) else None
+
+
+def parts_at(cal, t):
+    """The parts of the trading day holding t: (the pre-market's start, the open, the close, the after-hours' end), else None."""
+    import numpy as np
+    pre, op, cl, post = _day_arrays(cal)
+    k = int(np.searchsorted(pre, int(t), side="right")) - 1
+    return (int(pre[k]), int(op[k]), int(cl[k]), int(post[k])) if k >= 0 and int(t) < post[k] else None
+
+
 def price_end(cal, end):
     """The moment a candle ending at `end` stops having prices: its own end, or - when it reaches past its last trading day's session - that
     session's close (the closing auction is the close's print; the engine reads the regular session)."""
@@ -652,7 +672,14 @@ def _selftest():
     cal = Calendar.xnys()
     chk("the calendar: 2018-05-09 opens 09:30 and closes 16:00 exchange time; 2025-11-28 closes early at 13:00 and its market-on-close cutoff is 12:50; 2025-12-25 is no session",
         wall(cal.open("2018-05-09")) == "2018-05-09 09:30" and wall(cal.close("2018-05-09")) == "2018-05-09 16:00" and wall(cal.close("2025-11-28")) == "2025-11-28 13:00"
-        and wall(cal.moc_cutoff("2025-11-28")) == "2025-11-28 12:50" and not cal.has("2025-12-25"))
+        and wall(session_for_close(cal, et("2025-11-28", "12:50"))[1] - MOC_CUTOFF) == "2025-11-28 12:50" and not cal.has("2025-12-25"))
+    chk("THE SESSIONS AS MOMENTS (2026-10-12): after Friday 2024-03-01 17:00 the next session opens Monday 03-04 09:30; at 03-04 12:00 the session in progress closes 16:00, at 16:00 none is; "
+        "a market-on-close placed 03-04 15:49 belongs to 03-04 (its 15:50 cutoff not past), placed 15:51 to 03-05; the parts at 03-04 02:00 are 00:00 / 09:30 / 16:00 / 03-05 00:00, on Saturday none",
+        wall(next_session(cal, et("2024-03-01", "17:00"))[0]) == "2024-03-04 09:30" and wall(session_at(cal, et("2024-03-04", "12:00"))[1]) == "2024-03-04 16:00"
+        and session_at(cal, et("2024-03-04", "16:00")) is None and wall(session_for_close(cal, et("2024-03-04", "15:49"))[1]) == "2024-03-04 16:00"
+        and wall(session_for_close(cal, et("2024-03-04", "15:51"))[1]) == "2024-03-05 16:00"
+        and [wall(x) for x in parts_at(cal, et("2024-03-04", "02:00"))] == ["2024-03-04 00:00", "2024-03-04 09:30", "2024-03-04 16:00", "2024-03-05 00:00"]
+        and parts_at(cal, et("2024-03-02", "12:00")) is None)
     # the day, the part's end cutting the last
     d1 = "2024-03-04"
     op1, cl1 = cal.open(d1), cal.close(d1)

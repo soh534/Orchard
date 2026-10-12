@@ -30,6 +30,8 @@ import numpy as np
 
 import candle_store as cs
 import exchange_time as XT
+
+_DAY = XT.size_named(1, "day")   # the calendar's trading day, as a size of the one cut
 import fileio
 import paths
 
@@ -107,18 +109,17 @@ def put(key, entry, root=None):
 
 def holds(entry, cal, store=None):
     """Does a kept entry still hold: no fix logged since it was made touched a file it read, at a session before the day it was kept at."""
-    day = cal.dates[int(np.searchsorted(XT.day_parts(cal)[0], entry["keep_at"], side="right")) - 1]
+    kept_from = XT.parts_at(cal, entry["keep_at"])[0]                     # the trading day the run was kept at begins
     for f in cs.fixes_since(entry["seq"], store):
-        if (f["size"], f["scope"]) in entry["files"] and f["first"] < day:
+        if (f["size"], f["scope"]) in entry["files"] and XT.stretch(cal, f["first"], None)[0] < kept_from:
             return False
     return True
 
 
 def keep_moment(cal, latest):
     """The moment a run is kept at, for data reaching `latest`: the start of the trading day BACK days before the last one it reaches."""
-    pre = XT.day_parts(cal)[0]
-    k = int(np.searchsorted(pre, latest, side="right")) - 1
-    return int(pre[max(0, k - BACK)])
+    start = XT.parts_at(cal, XT.latest_traded(cal, latest) - 1)[0]       # the trading day the data reaches begins
+    return XT.back(cal, start, BACK, _DAY)
 
 
 def go(key, make, source, end=None, root=None, store=None):

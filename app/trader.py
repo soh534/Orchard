@@ -148,7 +148,8 @@ def derive_orders(book, st, t, data, ledger, log=say):
     import timeline as TL
     cal = B._calendar()
     src = data()
-    door = TL.Door(TL.Clock(day_end(t)), src, cal)
+    end = day_end(t)                                                  # the moment the day's candle is complete: the book decides on it
+    door = TL.Door(TL.Clock(end), src, cal)
     DAY = XT.size_named(1, "day")
     attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a further derivation from the same close carries a2, a3 ...
     tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
@@ -194,7 +195,7 @@ def derive_orders(book, st, t, data, ledger, log=say):
             orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
             resize.pop(tk, None)
             continue
-        model, model_in = B.alpha(book, tk, src, t, cal)          # THE ENGINE (2026-10-02): what rests at the end of t, whether the model holds then
+        model, model_in = B.alpha(book, tk, src, end, cal)          # THE ENGINE (2026-10-02): what rests at the end of t, whether the model holds then
         entering = next((od for od in model if od["side"] == "BUY" and od["type"] == "MOO"), None)   # the model enters at the next open (the one reading, 2026-09-30)
         leaving = any(od["side"] == "SELL" and od["type"] == "MOO" for od in model)   # the model sells at the next open
         if held is not None and held.qty > 0 and not model_in and entering is not None and st.status != "removed":   # THE BOOK ALREADY HOLDS WHAT THE MODEL BUYS AT THE NEXT OPEN (2026-09-30): from that open on the two are the same position - the book keeps it and carries the entry's exits on the held quantity; a stop from the fill is set from this close's mark, the nearest known price to that open (the model's is from the open itself; the next close re-sets it from the model's peak), a level exit at its level
@@ -774,6 +775,11 @@ def replay_from(books_, root, start, log=say):
     return brokers
 
 
+def _rig_day(m):
+    """A fill's session (its open, a moment) as the rig's day."""
+    return XT.wall(m)[:10]
+
+
 def _selftest():
     import timeline as TL
     import datetime as _dt
@@ -813,9 +819,9 @@ def _selftest():
     etr = []; op = None
     for f in eng.fills:
         if f["side"] == "BUY":
-            op = (by_date[f["session"]], f["price"])
+            op = (by_date[_rig_day(f["session"])], f["price"])
         else:
-            etr.append((op[0], by_date[f["session"]], round(op[1], 6), round(f["price"], 6))); op = None
+            etr.append((op[0], by_date[_rig_day(f["session"])], round(op[1], 6), round(f["price"], 6))); op = None
     held40 = [x for x in etr if x[0] <= 40 < x[1]]                # the model holds at the book's first close: the book buys at the next open (follow)
     want = [(41, x[1], round(tape[41]["o"], 6), x[3]) for x in held40] + [x for x in etr if x[0] >= 41]
     chk("THE BOOK ON THE ENGINE: the trader's cycle, day by day through the ledger and the sim broker, makes the engine's own trades exactly - entry and exit sessions and prices (%d trades%s)" % (len(want), ", the first a follow of the position the model held at the book's first close" if held40 else ""),
@@ -843,9 +849,9 @@ def _selftest():
     eW = []; op = None
     for f in engW.fills:
         if f["side"] == "BUY":
-            op = (byW[f["session"]], f["price"])
+            op = (byW[_rig_day(f["session"])], f["price"])
         else:
-            eW.append((op[0], byW[f["session"]], round(op[1], 6), round(f["price"], 6))); op = None
+            eW.append((op[0], byW[_rig_day(f["session"])], round(op[1], 6), round(f["price"], 6))); op = None
     heldW = [x for x in eW if x[0] <= startW < x[1]]
     wantW = [(startW + 1, x[1], round(tapeW[startW + 1]["o"], 6), x[3]) for x in heldW] + [x for x in eW if x[0] > startW]
     wk_end = lambda d: XT.span(B._calendar(), day_end(d) - 1, "1W")[1] == day_end(d)            # the week's candle ends with this day's

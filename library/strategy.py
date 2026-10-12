@@ -373,6 +373,7 @@ def book_record(books, dates, cal):
     one instant, the book whose first fill there closes before the one that opens (a stock sold at an open before another is bought
     there) -> held[i] (what is held at day i's close: CASH, a ticker (long) or {ticker: -1.0} (short)) and the day's events
     {i: [{a: in | out, px, why, w, tk, at}]} (at: 0 the open, 1 inside the day, 2 the close)."""
+    import exchange_time as XT
     import swing_strategy as SS
     k_of = {d: k for k, d in enumerate(dates)}
     evs = []
@@ -387,11 +388,11 @@ def book_record(books, dates, cal):
             elif abs(after) < 1e-12:
                 a, w = "out", (1.0 if before > 0 else -1.0)
             else:
-                raise ValueError("%s %s: a fill of %s that neither opens nor closes the position (%s -> %s)" % (tk, f["session"], f["qty"], before, after))
+                raise ValueError("%s %s: a fill of %s that neither opens nor closes the position (%s -> %s)" % (tk, XT.wall(f["session"])[:10], f["qty"], before, after))
             pos = after
             at = 0 if f.get("at_open") else 2 if f.get("res") == "close" else 1
             first.setdefault((bi, f["t"]), 0 if a == "out" else 1)
-            evs.append((f["t"], bi, len(evs), tk, {"a": a, "px": f["price"], "why": SS.FILL_WHY.get(f["why"], f["why"]), "w": w, "tk": tk, "at": at}, f["session"]))
+            evs.append((f["t"], bi, len(evs), tk, {"a": a, "px": f["price"], "why": SS.FILL_WHY.get(f["why"], f["why"]), "w": w, "tk": tk, "at": at}, XT.wall(f["session"])[:10]))
     evs.sort(key=lambda e: (e[0], first[(e[1], e[0])], e[1], e[2]))
     day = {}
     for e in evs:
@@ -431,12 +432,13 @@ def _engine_run(cfg, dates):
             _RUNS[key] = _RUNS.pop(key)
             return hit
     cal = XT.Calendar.xnys()
-    end = dates[-1]
-    src = TL.Truncated(TL.StoreSource(), cal, XT.stretch(cal, end, end)[1])   # the data as it stood at the end of the window's last trading day
+    last = dates[-1]
+    cut = XT.stretch(cal, last, last)[1]                                  # the data as it stood at the end of the window's last trading day
+    src = TL.Truncated(TL.StoreSource(), cal, cut)
     if cfg["strategy"] == "signal":
-        out = _signal_runs(cfg, src, cal, end)
+        out = _signal_runs(cfg, src, cal, cut)
     elif cfg["strategy"] == "netflow":
-        out = _netflow_runs(cfg, src, cal, end)
+        out = _netflow_runs(cfg, src, cal, cut)
     else:
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     with _RUNS_LOCK:

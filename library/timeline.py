@@ -335,7 +335,7 @@ class _Series:
             self.to = int(since) if sp is None else (sp[0] if sp[0] >= since else sp[1])
         self._ds = self._de = np.empty(0, dtype=np.int64)
         lt = src.latest()                                     # the session under way: its day is read only when the moment asked reaches into it (its feed costs a call)
-        self._last = int(np.searchsorted(pre, lt, side="right")) - 1 if lt is not None else bisect.bisect_right(cal.dates, XT.today()) - 1
+        self._last = int(np.searchsorted(pre, lt if lt is not None else XT.now_ns(), side="right")) - 1
         self.missing = set()                                  # traded days whose candles of this size cannot be built (candles.uncovered)
         self._seen = np.full(len(cal.dates), C.NEVER, dtype=np.int64)   # how far each trading day built is seen (candles.Cover.seen)
         self._reach = None                                    # (candles built, the first the data does not reach)
