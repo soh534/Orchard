@@ -185,7 +185,7 @@ def _calendar():
     return _CAL[0]
 
 
-def alpha(book, ticker, source, t, cal=None):
+def alpha(book, ticker, source, end, cal=None):
     """THE MODEL OF ONE NAME AT THE END OF TRADING DAY t (2026-10-02, the book on the engine; one rule at every size 2026-10-11): the book's
     strategy run by the engine (simulate.run) over the name's data as it stood at that moment (`source`, a timeline.Source, cut there), at
     the book's candle size, its book carried to that moment by the matcher (a weekly strategy's Wednesday: its Monday open filled, nothing
@@ -196,16 +196,15 @@ def alpha(book, ticker, source, t, cal=None):
     import timeline as TL
     import exchange_time as XT
     cal = cal or _calendar()
-    end = XT.stretch(cal, t, t)[1]                                # the end of trading day t: its midnight
     stg = model(book, ticker)
     res = S.run(stg, ticker, TL.Truncated(source, cal, end), cal, unclear=stg.ex.matcher_unclear, until=end)
     if res.halted is not None:
         raise RuntimeError("book %s: %s: the model stopped at %s: %s" % (book.name, ticker, XT.wall(res.halted["at"]), res.halted["why"]))
-    nxt = cal.dates[cal.index(t) + 1]
+    nxt = XT.next_session(cal, end)[0]
     rows = []
     for od in res.book.orders:
         if od.kind != "MOO" or od.children or od.session != nxt:
-            raise RuntimeError("book %s: %s: the model rests a %s %s for %s at %s's close - the trader places market-on-open orders for the next session only, so far" % (book.name, ticker, od.side, od.kind, od.session, t))
+            raise RuntimeError("book %s: %s: the model rests a %s %s for %s at %s's close - the trader places market-on-open orders for the next session only, so far" % (book.name, ticker, od.side, od.kind, XT.wall(od.session)[:10], XT.wall(end)))
         rows.append({"side": od.side, "type": "MOO", "level": None, "pct": None, "floor": None, "why": od.why, "children": []})
     return rows, res.book.pos > 1e-12
 
@@ -314,7 +313,8 @@ def open_for(decided, cal=None):
     (a cycle's close; a command's own moment) - written on every orders record ("for"), so the reconcile knows when the record's
     next-open orders are over."""
     cal = cal or _calendar()
-    return cal.dates[cal.first_open_after(decided)]
+    import exchange_time as XT
+    return XT.wall(XT.next_session(cal, decided)[0])[:10]
 
 
 def window(decided, at, cal=None):
@@ -323,10 +323,10 @@ def window(decided, at, cal=None):
     broker (`at`, the ledger's stamp - placed in the minute of an open is after its opening print)."""
     import exchange_time as XT
     cal = cal or _calendar()
-    k = cal.first_open_after(decided)
-    if k != cal.first_open_after(XT.stamped(at)):
+    o = XT.next_session(cal, decided)[0]
+    if o != XT.next_session(cal, XT.stamped(at))[0]:
         raise Late("decided at %s for the open of %s, which passed at %s; going out at %s - nothing is sent, the book decides again at the next close"
-                   % (XT.wall(decided), cal.dates[k], XT.wall(cal.opens[k])[11:], at))
+                   % (XT.wall(decided), XT.wall(o)[:10], XT.wall(o)[11:], at))
 
 
 def risk(book, state, orders, marks, filled=()):
@@ -572,9 +572,9 @@ def _selftest():
         bad_, n_rows, n_held = [], 0, 0
         for k in range(60, len(bars_) - 1, every):
             t_ = bars_[k]["date"]; nx = bars_[k + 1]["date"]
-            rows_, held_ = alpha(bw, "T", src_, t_, cal_)
+            rows_, held_ = alpha(bw, "T", src_, _XT.stretch(cal_, t_, t_)[1], cal_)
             pos_ = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full_.fills if f["t_end"] <= _XT.stretch(cal_, t_, t_)[1])
-            want_ = [(f["side"], f["why"]) for f in full_.fills if f["session"] == nx and f["t"] == cal_.open(nx)]
+            want_ = [(f["side"], f["why"]) for f in full_.fills if f["session"] == cal_.open(nx) and f["t"] == cal_.open(nx)]
             got_ = [(r["side"], r["why"]) for r in rows_]
             n_rows += len(rows_); n_held += held_
             if got_ != want_ or held_ != (pos_ > 1e-12):

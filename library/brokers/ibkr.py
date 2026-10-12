@@ -486,7 +486,7 @@ def opg_open(t, cal):
     instant t? Not while a regular session is open ("At the open order can not be executed", 2026-10-02 09:50), nor in the minutes just
     after its close ("Exchange is closed"); at any other time yes. The rule of the venue, in one place - a set holding such an order is
     staged until then (place raises NotAcceptedYet; the ledger holds it and the reconcile hands it over again)."""
-    if cal.session_at(t) is not None:
+    if XT.session_at(cal, t) is not None:
         return False
     k = cal.last_closed(t)
     return k is None or t >= cal.closes[k] + OPG_AFTER_CLOSE

@@ -422,7 +422,7 @@ class Rule(CS.CandleStrategy):
         self._ev = ev
         self._t_step = now
         self._t_last = now
-        return {"i": self._i, "date": self._cal.dates[int(XT.days_of(self._cal, [now - 1])[0])], "t": now, "t_end": now, "t_close": XT.price_end(self._cal, now)}
+        return {"i": self._i, "date": XT.wall(now - 1)[:10], "t": now, "t_end": now, "t_close": XT.price_end(self._cal, now)}
 
     def _advance_sources(self, t, t_end, ev=None):
         """Every indicator on another source fed what ended by t_end; its value appended to its history; its swing events since t."""
@@ -618,7 +618,7 @@ class Rule(CS.CandleStrategy):
         return S.Decision(place=tuple(place), cancel=True, state=st)
 
     def _orders(self, st, bar, book):
-        ends = bar["t_close"] == self._cal.close(bar["date"])   # its close is the session's: an order for after it goes at the next open
+        ends = CS.ends_session(self._cal, bar["t_close"])   # its close is the session's: an order for after it goes at the next open
         grp = "r%d" % bar["i"]
         out = []
         if st["inpos"]:
@@ -654,6 +654,11 @@ def run_rule(name, rule, source, cal=None, execution=None, res="1D", end=None, m
     return [CS.said(r) for r in runs]
 
 
+def _rig_end(cal, d):
+    """A rig's last day as the moment a run ends at: the end of that trading day."""
+    return XT.stretch(cal, None, d)[1]
+
+
 def _selftest():
     import timeline as TL
     fails = []
@@ -684,7 +689,7 @@ def _selftest():
     turn = {"buy": [{"when": W(S10, "upturn")}], "sell": [{"when": W(S10, "downturn")}]}
 
     def fills(rule, *ex):
-        r = run_rule("T", rule, src, cal, execution=E.Execution(*ex), end=days[-1])[0]
+        r = run_rule("T", rule, src, cal, execution=E.Execution(*ex), end=_rig_end(cal, days[-1]))[0]
         return [(b, a, round(px, 4)) for b, a, px, _w in r["fills"]], r
     f1, _r = fills(turn, "next_open", "resting")
     chk("next open, exits resting: the upturn on day 4 buys at day 5's open (95); the exit rests at the downturn level as known at each close - day 7 trades through 93.6 (104 x 0.9) and sells there",
@@ -725,7 +730,7 @@ def _selftest():
 
     def run_(rule, rows, *ex):
         cs, sr = mk(rows)
-        r = run_rule("T", rule, sr, cal, execution=E.Execution(*ex), end=cs[-1]["date"])[0]
+        r = run_rule("T", rule, sr, cal, execution=E.Execution(*ex), end=_rig_end(cal, cs[-1]["date"]))[0]
         return [(b, a, round(px, 4)) for b, a, px, _w in r["fills"]]
     NR = ("next_open", "resting")
     NN = ("next_open", "next_open")
@@ -756,7 +761,7 @@ def _selftest():
                                    ("swing turn on the closes", {"buy": [{"when": W("swingscl:10", "upturn")}], "sell": [{"when": W("swingscl:10", "downturn")}]}, "swturncl", NN),
                                    ("swing turn as two states (no event: in while in an up-swing, out while in a down-swing) at the next open", {"buy": [{"while": [W(SWs, "up_swing")]}], "sell": [{"while": [W(SWs, "down_swing")]}]}, "swturn", NN)):
         a = run_(rule, tape, *ex_)
-        sw = SS.run_swing("T", chip, [10], sr_t, cal, execution=E.Execution(*ex_), end=cs_t[-1]["date"])[0]
+        sw = SS.run_swing("T", chip, [10], sr_t, cal, execution=E.Execution(*ex_), end=_rig_end(cal, cs_t[-1]["date"]))[0]
         b = [(i, act, round(px, 4)) for i, act, px, _w in sw["fills"]]
         chk("THE SEAM - the %s strategy is a sentence of the strategy chip: on the engine, the same trades fill for fill on a jagged gapping tape (%d fills)" % (label, len(b)), a == b and len(b) >= 10, (len(a), len(b), a[:4], b[:4]))
     ev_bars = {"upturn": set(), "breakup": set()}
@@ -877,7 +882,7 @@ def _selftest():
     WK = "1W"                                                                       # the candles S's line is read at
     rs = {"buy": [{"while": [W("sma:2~sS/" + WK, "price_above")]}], "sell": [{"while": [W("sma:2~sS/" + WK, "price_below")]}]}
     wall_fills = lambda r_: [(XT.wall(f["t"]), f["side"]) for f in r_["result"].fills]
-    r2 = run_rule("T", rs, src2, cal, execution=E.Execution("next_open", "next_open"), end=wd[-1])[0]
+    r2 = run_rule("T", rs, src2, cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, wd[-1]))[0]
     got2 = wall_fills(r2)
     chk("A RULE READS ANOTHER SOURCE ONLY WHERE IT IS COMPLETE: S's weekly close against its 2-week SMA (week 2: 12 > 11, week 3: 11 < 11.5, week 4: 13 > 12) on T's daily chart - the rule reads weeks alone, so it decides at each week's last close (2026-10-07) and acts at the next open of a week: bought at the open after week 2, sold after week 3, bought again after week 4; never inside a week",
         got2 == [(wd[10] + " 09:30", "BUY"), (wd[15] + " 09:30", "SELL"), (wd[20] + " 09:30", "BUY")] and r2["strategy"].size == WK, got2)
@@ -890,7 +895,7 @@ def _selftest():
     w3 = SwingWords("swingscl:5")
     ups = [k for k, r in enumerate(tape3["S"]) if "upturn" in w3.step(dict(r))]
     rs3 = {"buy": [{"when": W("swingscl:5~sS", "upturn")}], "sell": [{"when": W("swingscl:5~sS", "downturn")}]}
-    r3 = run_rule("T", rs3, src3, cal, execution=E.Execution("next_open", "next_open"), end=dd[-1])[0]
+    r3 = run_rule("T", rs3, src3, cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, dd[-1]))[0]
     got3 = [(tape3["T"][b]["date"], a) for b, a, px, _w in r3["fills"]]
     chk("A SOURCE'S EVENT IS THE CANDLE'S IN WHICH IT HAPPENS: S turns up on day 2 and on day 7 (its own reader), T trades from day 5 - \"buy when S's swings turn up\" buys T at day 8's open; the turn of day 2 (and the down-turn of day 4) are S's past on T's first day, never read as events then",
         ups == [2, 7] and got3 == [(dd[8], "in")], (ups, got3))
@@ -907,8 +912,8 @@ def _selftest():
             for n in ("S", "T")}
     src4 = TL.TapeSource({n: [(DAY, tape4[n]), (FINE, min4[n])] for n in tape4})
     rs4 = {"buy": [{"while": [W("sma:2~sS/" + HR, "price_above")]}], "sell": [{"while": [W("sma:2~sS/" + HR, "price_below")]}]}
-    r4 = run_rule("T", rs4, src4, cal, execution=E.Execution("next_open", "next_open"), end=hd[-1])[0]
-    got4, got5 = wall_fills(r4), wall_fills(run_rule("T", rs4, src4, cal, execution=E.Execution("at_close", "at_close"), end=hd[-1])[0])
+    r4 = run_rule("T", rs4, src4, cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, hd[-1]))[0]
+    got4, got5 = wall_fills(r4), wall_fills(run_rule("T", rs4, src4, cal, execution=E.Execution("at_close", "at_close"), end=_rig_end(cal, hd[-1]))[0])
     chk("A RULE READS AN INTRADAY SOURCE AS IT STOOD, AT ITS HOURS (2026-10-07: it reads hours alone, so it decides at each hour's close on T's daily chart): at day 3's last hour S (12) is above its 2-hour average (11) - the session's close, so bought at day 4's open; day 4's first hour (10) is below (11) - sold at the next open of an hour, 10:30; day 5's last hour (8) below (9) holds nothing; day 6's first hour (10) above (9) - bought at 10:30",
         got4 == [(hd[4] + " 09:30", "BUY"), (hd[4] + " 10:30", "SELL"), (hd[6] + " 10:30", "BUY")] and r4["strategy"].size == HR, got4)
     chk("...and a decision a minute before each hour's close sees S's hours through the hour before alone (the hour under way is never read): each of those trades one hour later, at the close of the hour after",
@@ -922,7 +927,7 @@ def _selftest():
     min5 = {n: [{"t": hour(d, b), "o": hrow(n, k, b), "h": hrow(n, k, b), "l": hrow(n, k, b), "c": hrow(n, k, b), "v": 1000, "vw": hrow(n, k, b)} for k, d in enumerate(d4) for b in range(7)]
             for n in ("S", "T")}
     rs5 = {"buy": [{"while": [W("sma:2~sS/1D", "price_above")]}], "sell": [{"while": [W("sma:2~sS/" + HR, "price_below")]}]}
-    r5 = run_rule("T", rs5, TL.TapeSource({n: [(DAY, tape5[n]), (FINE, min5[n])] for n in tape5}), cal, execution=E.Execution("next_open", "next_open"), end=d4[-1])[0]
+    r5 = run_rule("T", rs5, TL.TapeSource({n: [(DAY, tape5[n]), (FINE, min5[n])] for n in tape5}), cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, d4[-1]))[0]
     got6 = wall_fills(r5)
     chk("EACH LINE AT ITS OWN WORDS' CLOSES: day 1's candle (ended at its midnight) puts S (12) above its 2-day average (11) - bought at day 2's open; day 2's first hour (9 < 10.5) sells at 10:30; the buy, still true as of day 1, is not read again until day 2's candle ends (14 > 13) - bought back at day 3's open, never at 11:30",
         got6 == [(d4[2] + " 09:30", "BUY"), (d4[2] + " 10:30", "SELL"), (d4[3] + " 09:30", "BUY")] and r5["strategy"].size == HR, got6)
@@ -971,7 +976,7 @@ def _selftest():
     src6 = tape_of(tape6)
     rs6 = {"buy": [{"when": W("sma:2", "cross_up", {"src": "sma:2~s/1W"})}], "sell": [{"when": W("sma:2", "cross_down", {"src": "sma:2~s/1W"})}]}
     CH = "1D"                                                                       # the chart's candles, which the rule's own line reads
-    r6 = run_rule("T", rs6, src6, cal, execution=E.Execution("next_open", "next_open"), res=CH, end=wd[-1])[0]
+    r6 = run_rule("T", rs6, src6, cal, execution=E.Execution("next_open", "next_open"), res=CH, end=_rig_end(cal, wd[-1]))[0]
     got7 = [(b, a, px) for b, a, px, _w in r6["fills"]]
     chk("A DAILY LINE AGAINST A WEEKLY ONE, by hand: T's 2-day average against its own 2-week average (weekly closes 51, 58, 47, 59, 47 - each week counted once its Friday has closed: 54.5 from day 9, 52.5 from day 14, 53 from day 19). Day 17 (50) is at or below 52.5, day 18 (54) above it - an up-cross, bought at day 19's open (59); day 22 (56) above 53, day 23 (52) below - sold at day 24's open (47). The rule decides daily (the finer of the two)",
         got7 == [(19, "in", 59.0), (24, "out", 47.0)] and r6["strategy"].size == CH, got7)
@@ -991,7 +996,7 @@ def _selftest():
     day_a = {"date": ub[0], "o": 100.0, "h": 177.0, "l": 100.0, "c": 177.0, "v": 7800, "vw": 140.0}
     rb = {"buy": [{"while": [W("sma:2", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}
     srcB = TL.TapeSource({"T": [(DAY, [day_a]), (FINE, mins_b)]})
-    runs_b = [run_rule("T", rb, src_, cal, execution=E.Execution("next_open", "next_open"), res="5m", end=ub[1])[0]
+    runs_b = [run_rule("T", rb, src_, cal, execution=E.Execution("next_open", "next_open"), res="5m", end=_rig_end(cal, ub[1]))[0]
               for src_ in (srcB, TL.Truncated(srcB, cal, XT.stretch(cal, None, ub[0])[1]))]   # the data reaching day B, and the settled day A alone
     gb, gs = (wall_fills(r_) for r_ in runs_b)
     last_end = runs_b[0]["strategy"].cols["t_end"][-1]
@@ -1000,8 +1005,8 @@ def _selftest():
         and last_end == XT.et(ub[1], "10:45"), (gb, gs, XT.wall(last_end)))
     full_b = [m for m in mins_b if XT.wall(m["t"])[:10] == ub[0]] + [mrow(ub[1], k, j, (blk[ub[1]] + [150.0] * 78)[k]) for k in range(78) for j in range(5)]   # day B's every finest candle, through 15:59 - its trading-day candle not stored
     srcF = TL.TapeSource({"T": [(DAY, [day_a]), (FINE, full_b)]})
-    r5c = run_rule("T", rb, srcF, cal, execution=E.Execution("next_open", "next_open"), res="5m", end=ub[1])[0]
-    r1d = run_rule("T", rb, srcF, cal, execution=E.Execution("next_open", "next_open"), res="1D", end=ub[1])[0]
+    r5c = run_rule("T", rb, srcF, cal, execution=E.Execution("next_open", "next_open"), res="5m", end=_rig_end(cal, ub[1]))[0]
+    r1d = run_rule("T", rb, srcF, cal, execution=E.Execution("next_open", "next_open"), res="1D", end=_rig_end(cal, ub[1]))[0]
     chk("ONE RULE AT EVERY SIZE AT THE DATA'S EDGE: day B with every finest candle through 15:59 - the 5-minute rule's last decision is the 15:55 - 16:00 candle's end (the data reaches it); the trading-day rule decides once, at day A's candle's end - day B's candle ends at its midnight, past where the data reaches",
         r5c["strategy"].cols["t_end"][-1] == cal.close(ub[1]) and r1d["result"].decisions == 1, (XT.wall(r5c["strategy"].cols["t_end"][-1]), r1d["result"].decisions))
     asked = []
@@ -1031,9 +1036,9 @@ def _selftest():
 
         def records(self, name):
             return [_Watch(r) for r in TL.TapeSource.records(self, name)]
-    run_rule("T", rb, Feed({"T": [(DAY, [day_a]), (FINE, full_b)]}), cal, execution=E.Execution("next_open", "next_open"), res="1D", end=ub[1])
+    run_rule("T", rb, Feed({"T": [(DAY, [day_a]), (FINE, full_b)]}), cal, execution=E.Execution("next_open", "next_open"), res="1D", end=_rig_end(cal, ub[1]))
     n_first = len(asked)
-    run_rule("T", rb, Feed({"T": [(DAY, [day_a]), (FINE, full_b)]}), cal, execution=E.Execution("next_open", "next_open"), res="5m", end=ub[1])
+    run_rule("T", rb, Feed({"T": [(DAY, [day_a]), (FINE, full_b)]}), cal, execution=E.Execution("next_open", "next_open"), res="5m", end=_rig_end(cal, ub[1]))
     chk("THE FEED IS ASKED ONLY WHERE A DECISION CAN FALL INSIDE THE SESSION UNDER WAY: the trading-day rule (its next decision is day B's midnight) never reads day B - over hundreds of names the Strategy pane would ask each one's feed; the 5-minute rule reads it",
         n_first == 0 and len(asked) > 0, (n_first, len(asked)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))

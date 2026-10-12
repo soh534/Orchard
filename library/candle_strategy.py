@@ -12,6 +12,13 @@ import exchange_time as XT
 import timeline as TL
 
 
+def ends_session(cal, t_close):
+    """Does a candle whose prices end at t_close end with its session (its close is the closing auction)? An order for after it goes at
+    the next open; inside a session a market order fills at the next print."""
+    s = XT.session_at(cal, t_close - 1)
+    return s is not None and t_close == s[1]
+
+
 def finer_first(cal, sizes):
     """Candle sizes in the order the finer comes first: a size that lies inside another (exchange_time.nests) before it; sizes neither of
     which lies inside the other in their written order (the same order every run)."""
@@ -85,8 +92,7 @@ class CandleStrategy(S.Strategy):
         sp = XT.span(self._cal, f["t"], self.size)
         if not f.get("at_open") or sp is None:
             return False
-        k = int(XT.days_of(self._cal, [sp[0]])[0])
-        return f["t"] == max(sp[0], int(XT.day_parts(self._cal)[1][k]))
+        return f["t"] == max(sp[0], XT.parts_at(self._cal, sp[0])[1])
 
     def _finest(self, door, t0, t1):
         """The finest candles there are (the door's: candles.FINEST) that begin at or after t0 and end by t1 - through the door."""

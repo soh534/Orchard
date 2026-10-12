@@ -100,9 +100,9 @@ class Hold(CS.CandleStrategy):
             bar = self._partial(door)
             v = self._step(bar)
             self._val, self._hist = saved
-            ends = bar["t_close"] == self._cal.close(bar["date"])     # its close is the session's: an order for after it goes at the next open
+            ends = CS.ends_session(self._cal, bar["t_close"])     # its close is the session's: an order for after it goes at the next open
         else:
-            ends = XT.price_end(self._cal, bar["t_end"]) == self._cal.close(bar["date"])
+            ends = CS.ends_session(self._cal, XT.price_end(self._cal, bar["t_end"]))
         want, pos = target(v, self.side), round(book.pos)
         place = []
         if want != pos:
@@ -147,18 +147,18 @@ def _selftest():
     NO = E.Execution("next_open", "next_open")
     # the derivative of the close: the change since the last close; long while it rises, out when it falls - at the next open
     r = run_hold("T", "close~d", "close~d", "long", src, cal, execution=NO)
-    got = [(f["session"], f["side"], f["price"], f["why"]) for f in r.fills]
+    got = [(XT.wall(f["session"])[:10], f["side"], f["price"], f["why"]) for f in r.fills]
     want = [(days[2], "BUY", 103.5, "entry"), (days[4], "SELL", 100.5, "signal"), (days[8], "BUY", 102.5, "entry"), (days[11], "SELL", 99.5, "signal")]
     chk("long while the close rises (its derivative above zero): in at the open after the first rise (day 1 -> day 2's open 103.5), out at the open after the first fall (day 3 -> day 4's 100.5); again from day 7's rise to day 10's fall",
         got == want, str(got))
     r2 = run_hold("T", "close~d", "close~d", "both", src, cal, execution=NO)
-    got2 = [(f["session"], f["side"], f["why"]) for f in r2.fills]
+    got2 = [(XT.wall(f["session"])[:10], f["side"], f["why"]) for f in r2.fills]
     chk("both sides: at the fall the long leaves and the short opens at the same open, two orders, the exit first; at the rise the reverse",
         got2[:4] == [(days[2], "BUY", "entry"), (days[4], "SELL", "signal"), (days[4], "SELL", "entry"), (days[8], "BUY", "signal")] and abs(r2.book.pos) <= 1, str(got2))
     mins = [r_ for b in tape for r_ in ({"t": cal.open(b["date"]), "o": b["o"], "h": b["o"], "l": b["o"], "c": b["o"]},
                                          {"t": XT.et(b["date"], "15:48"), "o": b["c"], "h": b["c"], "l": b["c"], "c": b["c"]})]   # the open's minute and the 15:48 minute, at the close's price
     r3 = run_hold("T", "close~d", "close~d", "long", TL.TapeSource({"T": [(DAY, tape), (FINE, mins)]}), cal, execution=E.Execution("at_close", "at_close"))
-    got3 = [(f["session"], f["side"], f["price"]) for f in r3.fills]
+    got3 = [(XT.wall(f["session"])[:10], f["side"], f["price"]) for f in r3.fills]
     chk("at the close: decided a minute before it on the candle so far (day 1's 102 against day 0's 100: rising), bought at that same close; out at day 3's close 103",
         got3 == [(days[1], "BUY", 102), (days[3], "SELL", 103), (days[7], "BUY", 100), (days[10], "SELL", 102)], str(got3))
     chk("refused by name: a window-relative chip, a period with a unit (an indicator is fed a count of candles - 'ema:20d' is no spec), a column the chip does not have, resting orders",

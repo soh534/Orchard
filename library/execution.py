@@ -193,9 +193,9 @@ def decision_time(cal, end, before_close):
     if not before_close:
         return end
     pe = XT.price_end(cal, end)
-    k = int(XT.days_of(cal, [pe - 1])[0])
-    if k >= 0 and pe == cal.closes[k]:
-        return cal.moc_cutoff(cal.dates[k]) - MARGIN
+    s = XT.session_at(cal, pe - 1)
+    if s is not None and pe == s[1]:
+        return s[1] - XT.MOC_CUTOFF - MARGIN
     return pe - MARGIN
 
 
