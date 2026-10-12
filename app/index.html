@@ -3376,9 +3376,9 @@ function drawStock(t, i, a, b, legs, adds) {
   chartBusy(t, interval);                        // AFTER the frame issued its requests (before them nothing is in flight yet, and nothing re-renders during the wait); the bar ticks itself and each store's onLand redraws, which clears it
   if (r.bv && r.bv.n && r.vb >= r.va) {          // the visible-window readout: always know exactly what you're looking at
     const bv = r.bv, fig = windowFig(r.src, r.va, r.vb, true);   // THE WINDOW'S GAIN, served: the first candle's open -> the last close, and SPY's over the same candles (matched by the server's candle keys)
-    const liveTail = !!bv.candles[bv.n - 1].forming && r.vb === bv.n - 1;   // the session under way is on screen, still filling in (feed 15-min delayed)
+    const liveTail = !!bv.candles[bv.n - 1].forming && r.vb === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
     $("stockRange").innerHTML = bv.labelAt(r.va) + " → " + bv.labelAt(r.vb) + " · " + (r.vb - r.va + 1) + " candles" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
-      + (liveTail ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
+      + (liveTail ? ' <span style="color:#e0a52e">· last candle under way (the feed runs 15 minutes behind)</span>' : "");
   } else { $("stockRange").textContent = (r.wait || r.pending) ? "loading…" : ""; }
   _drawnWin = r.bv && r.bv.n ? { bv: r.bv, a: r.rawVa, b: r.vb, pending: !!r.pending } : null;   // pending: the window's own stretch still on its way (what is drawn is the last one)   // what is drawn: the gestures move the window by these candles
   const cpos = _shownBv && _shownBv.n ? momentPos(_shownBv, cursorMoment()) : null;   // THE CURSOR AT ITS MOMENT: a fractional candle position at every size
@@ -3792,7 +3792,7 @@ $("stockPeriod").addEventListener("click", e => {
   navPush();                                                                  // period jump -> remember where we were
   const key = btn.dataset.back, bk = parseBack(key);
   if (!bk) { setView({ a: null, b: "live", period: "max" }); if (chartFloor(selectedTicker) != null) { askWindow({ a: _calT.pre[chartFloor(selectedTicker)], b: "live" }, { period: "max", max: true }); } return; }
-  askWindow({ end: (_quiz && !_quiz.revealed) ? _calT.post[_quiz.cut] : "live", n: bk.n, res: bk.res }, { period: key });
+  askWindow({ end: (_quiz && !_quiz.revealed) ? _calT.post[_quiz.cut] : "live", n: bk.n, res: bk.res, whole: 1 }, { period: key });
 });
 // ---- OWN-MOVES: the ÷ lenses live on the SERVER (viz/comove.py — ÷SPY, ÷all(β) hierarchical factor stack, ÷cluster
 // point-in-time peer vintages, ÷pairwise per-bar neighbourhood; every free parameter under its JS name there, "no

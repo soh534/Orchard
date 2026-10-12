@@ -943,7 +943,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
         # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
         # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
-        # /window?res&eth&n&end=<ms|live>|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
+        # /window?res&eth&n&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
         if self.path.startswith("/window"):
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
@@ -963,12 +963,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else:
                     n = int(g1("n", "1"))
                     anchor = {}
-                    if g1("end") not in (None, ""):
-                        if g1("end") == "live":                                # THROUGH THE NEWEST CANDLE: the slot under way at the latest traded moment is the newest; a weekend's is the last whole one
-                            s0 = _XT.slot_at(cal, now, res, parts, pool)
-                            anchor["end"] = s0[1] if s0 is not None and s0[0] <= now and not int(g1("shift", "0")) else now   # a stride counts from the latest traded moment itself (from the slot's end it would walk the slot's own future)
-                        else:
-                            anchor["end"] = ms(g1("end"))
+                    if g1("end") == "live" and not int(g1("shift", "0")):     # THROUGH THE NEWEST CANDLE (exchange_time.newest_window): the slot under way and n slots, or - a period button, whole=1 - the slot under way plus n whole slots before it
+                        anchor["end"] = None
+                        a, b = _XT.newest_window(cal, _XT.inst(_XT.now()), n, res, parts, pool, whole=g1("whole", "0") == "1")
+                    elif g1("end") not in (None, ""):
+                        anchor["end"] = now if g1("end") == "live" else ms(g1("end"))   # a stride counts from the latest traded moment itself (from the slot's end it would walk the slot's own future)
                     elif g1("first") not in (None, ""):                     # the window ending with the security's first slot (the page knows its first moment)
                         s0 = _XT.slot_at(cal, ms(g1("first")), res, parts, pool)
                         if s0 is None:
@@ -979,9 +978,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     else:
                         anchor["around"] = ms(g1("around"))
                     sh = int(g1("shift", "0"))
-                    if sh and "end" in anchor:                              # the end moved first by |shift| slots of shift_size, that way
+                    if sh and anchor.get("end") is not None:                # the end moved first by |shift| slots of shift_size, that way
                         anchor["end"] = (_XT.back if sh < 0 else _XT.forward)(cal, anchor["end"], abs(sh), g1("shift_size", res), parts, pool)
-                    a, b = _XT.window(cal, res, n, parts, pool, **anchor)
+                    if anchor.get("end", 0) is not None:
+                        a, b = _XT.window(cal, res, n, parts, pool, **anchor)
                     live = b >= now                                        # A WINDOW REACHING THE LATEST TRADED MOMENT IS LIVE (as a drag to the newest candle makes it): through the newest candle, refreshed as it forms - judged on the window laid, never on the ask (end=live shifted back by a stride is a window in the past; the first cut called it live and the window grew to now)
                 counts = None
                 szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
