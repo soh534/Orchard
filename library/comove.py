@@ -1834,7 +1834,7 @@ def world_node_values(S, ids, am, bm, res=None, lens="raw"):
         CL = S.measure(ids_, am, bm, res) if ids_ else None
         if len(ids_) >= 2:
             v = _composite_ret(CL)
-        elif len(ids_) == 1 and CL is not None and CL.shape[1] >= 2:
+        elif len(ids_) == 1 and CL is not None and CL.shape[0] == 1 and CL.shape[1] >= 2:   # a name absent from the measure stretch (not a member over it) has no value
             c0, c1 = CL[0, 0], CL[0, -1]
             v = float(c1 / c0 - 1.0) if (np.isfinite(c1) and c0 > 0) else None
         else:

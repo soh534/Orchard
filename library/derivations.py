@@ -860,7 +860,8 @@ def bench_ret(ticker, res, a, b, eth="0"):
 
 def drawdowns(thresh=0.10):
     """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) over SPY's whole history of 1-day candles - the
-    timeline's bands. [{s, t, dep}] = the peak's and the trough's trading day (labels for a person), the trough depth (negative, 3dp)."""
+    timeline's bands. [{s, t, dep}] = the moment the peak's candle starts and the moment the trough's ends (epoch ms), the trough depth
+    (negative, 3dp)."""
     ds = dq._load()
     key = ("drawdowns", float(thresh), ds["mtime"])
     if key in _cache:
@@ -897,8 +898,7 @@ def drawdowns(thresh=0.10):
                         trough, trough_i = d, i
             if in_ep and trough <= -thresh:
                 eps.append((start, trough_i, trough))
-            lab = lambda j: XT.wall(int(W.ends[j]) - 1)[:10]
-            eps = [{"s": lab(a_), "t": lab(b_), "dep": round(float(c_), 3)} for a_, b_, c_ in eps]
+            eps = [{"s": int(W.starts[a_]) // 1_000_000, "t": int(W.ends[b_]) // 1_000_000, "dep": round(float(c_), 3)} for a_, b_, c_ in eps]
     _cache[key] = eps
     return eps
 
@@ -1156,7 +1156,7 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
 
     j0, j1 = M.slots(110, 140)
     r, dv, px, cmf = _m_return(M, j0, j1, X), _m_dollarvol(M, j0, j1, X), _m_price(M, j0, j1, X), _m_cmf(M, j0, j1, X)
-    chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 1, "the slots of a stretch are those begun inside it; the slot before a moment the last begun strictly before it")
+    chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 0 and M.before(120) == 1 and M.slots(110, 135) == (1, 3), "the slots of a stretch are those begun at or after its start and ended by its end (a candle a measure stands on has ended); the slot before a moment the last ended by it")
     chk(abs(r[0] - 0.3) < 1e-12 and np.isnan(r[1]), "return: A's last close over the close before the window, +30%; B unknown - a candle missing inside the window")
     chk(abs(dv[0] - 36.0) < 1e-9 and abs(dv[1] - 88.0) < 1e-9, "dollar volume: the sum of volume x close over the candles inside ($ millions), a missing candle skipped")
     chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")

@@ -403,13 +403,20 @@ class Matrix:
         return len(self.starts)
 
     def slots(self, a, b):
-        """The slots whose start lies in [a, b): (j0, j1)."""
-        return int(np.searchsorted(self.starts, int(a), side="left")), int(np.searchsorted(self.starts, int(b), side="left"))
+        """THE SLOTS A MEASURE READS over [a, b): begun at or after a and ENDED by b - a candle is a fact once it has ended, so a stretch
+        ending inside a candle does not hold it - and, when b lies inside the slot under way at the clock (its end ahead of now), that
+        slot too: what it holds so far (the feed's tail, the live row). (j0, j1)."""
+        a, b = int(a), int(b)
+        j0 = int(np.searchsorted(self.starts, a, side="left"))
+        j1 = int(np.searchsorted(self.ends, b, side="right"))
+        if j1 < self.m and self.starts[j1] < b and self.ends[j1] > XT.now_ns():
+            j1 += 1
+        return j0, max(j0, j1)
 
     def before(self, t):
-        """The index of the slot holding the instant just before `t` (the last slot begun strictly before t - a slot starting at t is
-        not it); -1 before the first."""
-        return int(np.searchsorted(self.starts, int(t), side="left")) - 1
+        """The index of the last slot ended by the moment t (or the one under way at the clock that t lies in): the candle a measure as
+        of t stands on; -1 before the first."""
+        return self.slots(int(self.starts[0]) if self.m else 0, int(t))[1] - 1
 
     def vals(self, field, j0, j1, masked=True):
         """name x slot over [j0, j1) in real units: NaN where no candle, outside the matrix, and - masked - outside membership."""
@@ -432,15 +439,32 @@ class Matrix:
         return 0 if self.view else int(self._cube.nbytes)
 
 
-def _member_full(ds, m, kind, floor, own):
-    """A record's membership over every slot of the kept matrix: the set's rule (dq.umask over the record's own window, False outside
-    it), or - `own`, a named list - the record's own cells."""
+def members_of(ds, kind, floor):
+    """THE SET'S MEMBERSHIP OVER THE KEPT TRADING DAYS, one fact computed once per (set, floor) in a world: records x kept days, True
+    where the record is in the set on the day (dq.umask over the record's own window, False outside it) - what every matrix, fit and
+    member ask slices (before, each walked all 24,772 records through umask again: 0.6-1.3 s an ask). Kept in the world's own cache: a
+    rebuilt dataset or a world as of another close starts empty."""
     import dataset_query as dq
+    key = (kind, float(floor))
+    cache = dq._cache(ds, "membership")
+    hit = cache.get(key)
+    if hit is None:
+        mx = ds["matrix"]
+        hit = np.zeros((len(ds["recs"]), len(mx["starts"])), dtype=bool)
+        for i, m in enumerate(ds["recs"]):
+            if m.get("row") is not None and m["last"] >= m["first"]:
+                hit[i, m["first"]:m["last"] + 1] = dq.umask(ds, m, kind, floor)
+        cache[key] = hit
+    return hit
+
+
+def _own_full(ds, m):
+    """A named record's own cells over every kept trading day (a named list: the security's own cells, member or not)."""
     mx = ds["matrix"]
     full = np.zeros(len(mx["starts"]), dtype=bool)
     if m.get("row") is None:
         return full
-    full[m["first"]:m["last"] + 1] = True if own else dq.umask(ds, m, kind, floor)
+    full[m["first"]:m["last"] + 1] = True
     return full
 
 
@@ -455,8 +479,7 @@ def fit(kind, floor, size, a, b, parts, ids=None):
     a, b = int(a), int(b)
     k0 = min(int(np.searchsorted(mx["ends"], a, side="right")), len(mx["starts"]) - 1)
     k1 = max(k0 + 1, int(np.searchsorted(mx["starts"], b, side="left")))
-    pool = ds["recs"] if ids is None else [ds["by_t"][t] for t in ids if t in ds["by_t"]]
-    n = len(pool) if ids is not None else sum(1 for m in pool if _member_full(ds, m, kind, floor, False)[k0:k1].any())
+    n = len([t for t in ids if t in ds["by_t"]]) if ids is not None else int(members_of(ds, kind, floor)[:, k0:k1].any(axis=1).sum())   # the names in the set on any trading day the stretch touches
     if size == mx["size"]:
         return n, k1 - k0, 0, True
     m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
@@ -490,14 +513,14 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
     cal = XT.Calendar.xnys()
     k0 = min(int(np.searchsorted(mx["ends"], a, side="right")), len(mx["starts"]) - 1)   # the kept trading days the stretch touches: the first ending after a .. (a stretch past them all: the last kept day stands for the days the facts do not hold yet)
     k1 = max(k0 + 1, int(np.searchsorted(mx["starts"], b, side="left")))                # .. up to the first starting at or after b
-    pool = ds["recs"] if ids is None else [ds["by_t"][t] for t in ids if t in ds["by_t"]]
-    recs, seg = [], []
-    for m in pool:
-        f = _member_full(ds, m, kind, floor, ids is not None)[k0:k1]
-        if ids is not None or f.any():
-            recs.append(m)
-            seg.append(f)
-    member1 = np.array(seg, dtype=bool).reshape(len(recs), k1 - k0)
+    if ids is None:                                                             # the set: the records in it on any trading day the stretch touches, their membership per day sliced from the one fact
+        MB = members_of(ds, kind, floor)[:, k0:k1]
+        keep = np.nonzero(MB.any(axis=1))[0]
+        recs = [ds["recs"][i] for i in keep]
+        member1 = np.ascontiguousarray(MB[keep]).reshape(len(recs), k1 - k0)
+    else:                                                                       # a named list: each security's own cells, member or not
+        recs = [ds["by_t"][t] for t in ids if t in ds["by_t"]]
+        member1 = np.array([_own_full(ds, m)[k0:k1] for m in recs], dtype=bool).reshape(len(recs), k1 - k0)
     names = [m["t"] for m in recs]
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]):   # the kept size over kept days: a view of the kept cube, nothing copied (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
@@ -687,6 +710,17 @@ def _rig_selftest():
     except ValueError:
         bad = True
     chk("a candle beginning at no slot is refused, naming it", bad)
+    # THE SLOTS A MEASURE READS: begun at or after a, ended by b; a stretch ending inside a candle leaves it out, unless that candle is under way at the clock
+    H = 3_600 * 10 ** 9; now = XT.now_ns()
+    st4 = np.array([now - 40 * H, now - 30 * H, now - 20 * H, now - 10 * H], dtype=np.int64)
+    settled = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[0]), int(st4[-1] + 10 * H), ["A"], st4, st4 + 10 * H, FIELDS, np.zeros((1, 4, len(FIELDS))), None, 0, np.ones((1, 4), dtype=bool), np.arange(4), False)
+    under = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[0]), int(now + 5 * H), ["A"], st4, np.append(st4[:3] + 10 * H, now + 5 * H), FIELDS, np.zeros((1, 4, len(FIELDS))), None, 0, np.ones((1, 4), dtype=bool), np.arange(4), False)
+    chk("a stretch ending inside a settled candle leaves it out (begun at or after a, ended by b); the slot before a moment is the last ended by it",
+        settled.slots(int(st4[1]), int(now - 5 * H)) == (1, 3) and settled.slots(int(st4[1]), int(st4[3] + 10 * H)) == (1, 4) and settled.before(int(now - 5 * H)) == 2 and settled.before(int(st4[1])) == 0 and settled.before(int(st4[0])) == -1,
+        (settled.slots(int(st4[1]), int(now - 5 * H)), settled.before(int(now - 5 * H))))
+    chk("the candle under way at the clock is read as what it holds so far: a stretch ending inside it holds it, and it is the slot before a moment inside it",
+        under.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and under.before(int(now - 5 * H)) == 3 and under.slots(int(st4[1]), int(st4[3])) == (1, 3),
+        (under.slots(int(st4[1]), int(now - 5 * H)), under.before(int(now - 5 * H))))
     # THE FLOOR OVER SLOTS: five 1-day slots, then the same five trading days as 15-minute slots - the same verdicts at the days' ends; inside a day the previous day's verdict holds
     week = XT.stretches(cal, [(d, d) for d in ("2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08")])
     ds = np.array([s for s, _e in week], dtype=np.int64); de = np.array([e for _s, e in week], dtype=np.int64)
