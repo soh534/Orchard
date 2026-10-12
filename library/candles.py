@@ -621,8 +621,8 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
     accessor's candles over the moments [t0, t1) (nanoseconds; None = open) as dicts, the same at every size - t, tEnd (start and end,
     the chart's epoch-ms), key (its start), date / dateStart (the trading day it ends / starts in), di / diStart (their index in the
     dataset's calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label, forming
-    (a candle holding the session under way's minutes from the feed); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the
-    off-exchange share). eth: the parts of the trading day (parts_of_eth). forming=False: THE SETTLED READ - never the feed, and only the
+    (A CANDLE UNDER WAY: its end still ahead of the clock - drawn with what is known so far and updated until its end passes, the
+    2026-10-12 call, IBKR's way); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). eth: the parts of the trading day (parts_of_eth). forming=False: THE SETTLED READ - never the feed, and only the
     candles whose last trading day the dataset's calendar holds (the engine, the trader and the picks decide on these alone).
     own=rspy|rall|rclu|rpair: the security's OWN-MOVES path under that lens (comove.py) - closes-only candles carrying its raw volume."""
     cal = _cal()
@@ -682,15 +682,18 @@ def dicts(cols, cal=None, flow=False, dates=None):
     """THE ONE CANDLE AS A DICT, at every size (the chart's, the indicators', a line's): t, tEnd (its start and end, epoch-ms - the
     browser's clock), key (its start), date / dateStart (the trading days it ends / starts in), di / diStart (their index in the dataset's
     calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label (the moment it
-    starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (a candle holding the feed's candles); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). A value the candle does not
-    have is None - a line of closes alone has no open, high, low, volume or VWAP."""
+    starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (A CANDLE UNDER WAY: its end still ahead of the clock,
+    whatever its numbers came from - the month on a weekend as much as the minute at 10:07); `flow`: mfv, lit (millions) and offExchFrac
+    (1 - lit / v: the off-exchange share). A value the candle does not have is None - a line of closes alone has no open, high, low,
+    volume or VWAP."""
     cal = cal or _cal()
     di = _day_index(dates)
     ks = XT.days_of(cal, cols["start"]).tolist()
     ke = XT.days_of(cal, cols["end"] - 1).tolist()
     st_ns, t_, te_ = cols["start"].tolist(), (cols["start"] // 1_000_000).tolist(), (cols["end"] // 1_000_000).tolist()
     o_, h_, l_, c_, vw_ = (cols[k].tolist() for k in ("o", "h", "l", "c", "vw"))
-    v_, n_, fed = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist(), cols["fed"].tolist()
+    v_, n_ = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist()
+    clock = XT.inst(XT.now()) // 1_000_000
     if flow:
         mf_, li_ = cols["mfv"].tolist(), cols["lit"].tolist()
     nn = lambda x: None if x != x else x
@@ -701,7 +704,7 @@ def dicts(cols, cal=None, flow=False, dates=None):
         c = {"t": t_[j], "tEnd": te_[j], "key": t_[j], "date": d1, "dateStart": d0, "di": di.get(d1), "diStart": di.get(d0),
              "o": nn(o_[j]), "h": nn(h_[j]), "l": nn(l_[j]), "c": nn(c_[j]), "v": nn(v_[j]), "vw": nn(vw_[j]), "n": n_[j],
              "label": XT.wall(st_ns[j])}
-        if fed[j]:
+        if te_[j] > clock:
             c["forming"] = True
         if flow:
             mf, li = mf_[j], li_[j]

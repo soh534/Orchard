@@ -866,13 +866,13 @@
     const liveAsk = urls.some(u => u.indexOf("t1=") < 0);
     const shown = !!L && L.b === L.bv.n - 1 && !!L.bv.candles[L.bv.n - 1].forming;
     const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) == null && L.bv.dateIndexOf(L.bv.n - 2) != null;
-    const said = /today LIVE \(15-min delayed\)/.test(rangeL);
+    const said = /last candle under way \(the feed runs 15 minutes behind\)/.test(rangeL);   // the header's note on a candle under way (its end ahead of the clock)
     const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c.forming) && !P2.bv.candles.some(c => c.forming);
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
         (liveAsk ? "asked with no end" : "EVERY ASK BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
         + (shown ? " · drawn at the right edge" : " · NOT DRAWN at the live edge")
         + (dayBlind ? " · it belongs to no settled day" : " · IT CARRIES A SETTLED DAY'S INDEX")
-        + (said ? " · the range says LIVE" : " · the range is SILENT: \"" + rangeL.slice(-60) + "\"")
+        + (said ? " · the range says the last candle is under way" : " · the range is SILENT: \"" + rangeL.slice(-60) + "\"")
         + (pastBlind ? " · a window in the past never sees it" : " · A WINDOW IN THE PAST SHOWED IT"));
   });
 

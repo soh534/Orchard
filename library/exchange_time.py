@@ -6,7 +6,9 @@ stores, the trader, the server). ONE source for every exchange-time fact:
                 under way at an instant; the last session closed by an instant.
   slots / count / back / forward / window / pick   THE SLOTS OF A SIZE - the cut's candles counted and walked: a window of n slots
                 ending at, starting at or around a moment; the automatic size by the real count over a window.
-  latest_traded   the latest moment the market was trading in the parts shown (a period counts back from it; a window reaching it is live).
+  latest_traded   the latest moment the market was trading in the parts shown (a window reaching it is live).
+  newest_window   the window through the newest candle: the slot under way (begun, its end ahead of the clock) and n slots, or with
+                `whole` the slot under way plus n whole slots before it (a period button).
   inst / wall / et   a moment (a whole nanosecond since the epoch, UTC - the exchanges' own unit, 2026-10-11) from a datetime, shown in
                 exchange time, from an exchange-time wall clock.
   at_ms / now / today   a Polygon timestamp (epoch milliseconds) in exchange time; now in exchange time; today's exchange-time date.
@@ -479,6 +481,20 @@ def latest_traded(cal, now, parts=EVERY_PART):
     return int(pre[0])
 
 
+def newest_window(cal, clock, n, size, parts=EVERY_PART, pool=False, whole=False):
+    """THE WINDOW THROUGH THE NEWEST CANDLE at the clock's moment: THE SLOT UNDER WAY is the slot holding the latest traded moment whose
+    end is still ahead of the clock (a candle is under way until its end passes - drawn with what is known so far); the window is n slots
+    ending with it, or with the last whole slot when none is under way. `whole` (a period button): the slot under way
+    plus n whole slots before it - 1W on a Monday morning is last week and this morning; on a weekend the last whole week. (a, b)."""
+    edge = latest_traded(cal, clock, parts)
+    s0 = slot_at(cal, edge, size, parts, pool)
+    under = s0 is not None and s0[0] <= edge and s0[1] > int(clock)
+    if under:
+        return back(cal, s0[0] if whole else s0[1], n, size, parts, pool), s0[1]
+    a = back(cal, edge, n, size, parts, pool)
+    return a, forward(cal, a, n, size, parts, pool)
+
+
 def pick(cal, t0, t1, sizes, most, parts=EVERY_PART, pool=False):
     """THE AUTOMATIC SIZE: of `sizes`, the one with the most slots over [t0, t1) that puts at most `most` there - else the one with the
     fewest. Returns (the size, {size: its count})."""
@@ -691,6 +707,16 @@ def _selftest():
          wall(latest_traded(cal, et("2026-10-10", "12:00"))), wall(latest_traded(cal, et("2026-10-12", "00:45")))])
     wk = window(cal, "1D", 3, end=et("2026-10-13", "00:00"))
     chk("three trading days ending at Tuesday 00:00: Thursday 10-08 00:00 on (the weekend no slot)", (wall(wk[0]), wall(wk[1])) == ("2026-10-08 00:00", "2026-10-13 00:00"), wk)
+    mon = et("2026-10-12", "10:30")                                                            # a Monday morning, the market open
+    nw = newest_window(cal, mon, 1, "1W", SESO, whole=True)
+    nq = newest_window(cal, mon, 4, "15m", SESO)
+    sat = newest_window(cal, et("2026-10-10", "12:00"), 1, "1W", SESO, whole=True)
+    mid = newest_window(cal, et("2026-10-12", "00:45"), 1, "1D", SESO, whole=True)
+    chk("THE SLOT UNDER WAY AND A PERIOD: at Monday 10:30, 1W whole = last week and the week under way (10-05 00:00 to 10-17 00:00); four quarter-hours "
+        "through the newest = the one under way (10:30 - 10:45) and three before; on a Saturday 1W = the last whole week; at Monday 00:45 (nothing traded yet) 1D = Friday whole",
+        (wall(nw[0]), wall(nw[1])) == ("2026-10-05 00:00", "2026-10-17 00:00") and (wall(nq[0]), wall(nq[1])) == ("2026-10-12 09:45", "2026-10-12 10:45")
+        and (wall(sat[0]), wall(sat[1])) == ("2026-10-05 00:00", "2026-10-10 00:00") and (wall(mid[0]), wall(mid[1])) == ("2026-10-09 00:00", "2026-10-10 00:00"),
+        [(wall(x[0]), wall(x[1])) for x in (nw, nq, sat, mid)])
     cut_ = window(cal, "1M", 3, end=et("2026-10-05", "00:00"))
     chk("THE WINDOW IS WHOLE SLOTS, CHOSEN BY THEIR MIDDLES: three months ending at Monday 10-05 00:00 are July, August, September - October's middle lies "
         "past that end, so it is not one and the window ends at October 1st (the page draws a candle when its middle lies in the window)",
