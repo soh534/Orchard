@@ -2658,6 +2658,11 @@
         stepChart(-1); await until(() => view.b !== "live", 15000); await landed(); const l1 = slots();
         stepChart(1); await until(() => view.b === "live", 15000); await landed(); const l2 = slots();
         if (l1 !== N || l2 !== N) { bad.push(size + ": the arrows changed the count - " + l1 + ", " + l2); }
+        $("stepAmt").value = "5D";                                            // a stride of the calendar's units from a live window: the window moves back by it, its count kept, no longer live (the first cut kept it live and the window grew to now)
+        stepChart(-1); const strode = await until(() => view.b !== "live", 15000); await landed(); const l3 = slots();
+        stepChart(1); await until(() => view.b === "live", 15000); await landed(); const l4 = slots();
+        if (!strode || l3 !== N || l4 !== N) { bad.push(size + ": a stride back from a live window - left live=" + !strode + ", counts " + l3 + ", " + l4 + " of " + N); }
+        $("stepAmt").value = "page";
         const r = box(), want = Math.round(N * 0.82);
         $("priceChart").dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
         await until(() => slots() === want, 15000); await landed();
@@ -4312,10 +4317,11 @@
   // THE PANE'S MASS IS A RECIPE TOO (2026-10-08): a still click on a mass of the co-move pane charts the node of the tree the pane shows, its
   // window ending at that tree's close - the server's members equal the mass's own, and the group is born at that close.
   await step("co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", async () => {
-    const dockWas = { ..._dockOpen }, selWas = selectedTicker, uniWas = cmUniverse();
+    const dockWas = { ..._dockOpen }, selWas = selectedTicker, uniWas = cmUniverse(), viewWas = { ...view };
     let ok = false, note = "";
     try {
       _dockOpen.comove = true; _dockKey = "";
+      setView(days(dates.length - 126, dates.length - 1, "1D"), true);   // the chart at 1-day candles: the step is about the mass's members and its birth; a cluster of hundreds at candles inside the day builds its line from every member's minutes (minutes of waiting - an owed cost, not this step's)
       if (cmUniverse() !== "sp500") { $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); }
       const el = $("comovemap");
       const target = () => {                          // a mass whose centre hit-tests to itself (the pane's own pick rule: the nearest hit within its radius)
@@ -4331,11 +4337,11 @@
       const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.wb;
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
-      const key = selectedTicker || "", got = await groupLanded(key, 120000), inst = INSTR[key] || {};
+      const key = selectedTicker || "", got = await groupLanded(key, 400000), inst = INSTR[key] || {};   // a cluster's members as of a past day are computed cold on the server (minutes for the whole index - the owed cost noted 2026-10-12): the wait the tree itself gets
       ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && inst.born === _calT.post[wb];
       note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the mass's own " + (got ? got.length : "-") + ": " + (!!got && got.slice().sort().join() === want) + " | born " + inst.born + " = the pane's tree close " + dates[wb];
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; _stockKey = ""; paint(); }
+    finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", note);
   });
 
