@@ -943,7 +943,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
         # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
         # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
-        # /window?res&eth&n&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
+        # /window?res&eth[&ticker=<the series>]&n&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
         if self.path.startswith("/window"):
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
@@ -954,7 +954,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cal = _XT.Calendar.xnys()
                 res = g1("res", "1D")
                 parts, pool = _candles.parts_of_eth(g1("eth", "0"))
-                now = _XT.latest_traded(cal, _XT.inst(_XT.now()), parts)   # THE LATEST MOMENT THE MARKET WAS TRADING in the parts shown - never the clock (Monday 00:45: Friday's close)
+                clock = _candles.series_clock(g1("ticker"))               # THE CLOCK OF THE SERIES (candles.series_clock, 2026-10-13): the wall clock for a listing that is active, the end of its life for one that has ended - its newest candle is laid from it (a 6M window of a name taken private in April ended at the market's newest slot and held its last week alone)
+                now = _XT.latest_traded(cal, clock, parts)                # THE LATEST MOMENT THE MARKET WAS TRADING by that clock, in the parts shown - never the clock itself (Monday 00:45: Friday's close)
                 ms = lambda v: int(v) * 1_000_000
                 live = False
                 if g1("a") not in (None, "") and g1("b") not in (None, ""):
@@ -965,7 +966,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     anchor = {}
                     if g1("end") == "live" and not int(g1("shift", "0")):     # THROUGH THE NEWEST CANDLE (exchange_time.newest_window): the slot under way and n slots, or - a period button, whole=1 - the slot under way plus n whole slots before it
                         anchor["end"] = None
-                        a, b = _XT.newest_window(cal, _XT.inst(_XT.now()), n, res, parts, pool, whole=g1("whole", "0") == "1")
+                        a, b = _XT.newest_window(cal, clock, n, res, parts, pool, whole=g1("whole", "0") == "1")
                     elif g1("end") not in (None, ""):
                         anchor["end"] = now if g1("end") == "live" else ms(g1("end"))   # a stride counts from the latest traded moment itself (from the slot's end it would walk the slot's own future)
                     elif g1("first") not in (None, ""):                     # the window ending with the security's first slot (the page knows its first moment)
@@ -990,7 +991,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 least = int(g1("min", "0"))
                 if least and _XT.count(cal, a, b, res, parts, pool) < least:
                     a = _XT.back(cal, b, least, res, parts, pool)
-                self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b // 1_000_000, "res": res, "counts": counts}).encode(), code=200)
+                self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b // 1_000_000, "end": b // 1_000_000, "res": res, "counts": counts}).encode(), code=200)   # end: the window laid, a moment even when live (the slot under way's end)
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
@@ -1107,13 +1108,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
             own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
-            def newest(rows):                              # THE REPLY HOLDS THE NEWEST CANDLE (2026-10-12): its last candle ends at or after the newest slot of the size begun by now - a drag reaching it makes the window live, whichever stretch was asked
+            def newest(rows):                              # THE REPLY HOLDS THE NEWEST CANDLE (2026-10-12): the stretch asked reaches the latest traded moment, so its last candle is the newest the data has - a drag reaching it makes the window live
                 if not rows:
                     return False
                 import exchange_time as _XT
                 cal = _XT.Calendar.xnys()
                 parts, pool = _candles.parts_of_eth(eth)
-                return rows[-1]["tEnd"] * 1_000_000 >= _XT.latest_traded(cal, _XT.inst(_XT.now()), parts)   # its last candle reaches the latest moment the market was trading
+                return t1 is None or t1 >= _XT.latest_traded(cal, _candles.series_clock(tk), parts)   # THE ASK REACHED THE LATEST TRADED MOMENT BY THE SERIES' CLOCK (candles.series_clock: the wall clock, or the end of an ended security's life): whatever candle it holds last is the newest there is (the feed trails the clock; at a size shorter than its lag the newest candle ends before now, so the candle's own end cannot say)
             try:
                 if own is not None:
                     import comove as _cmv

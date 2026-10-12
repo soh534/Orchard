@@ -173,12 +173,12 @@ class _Cut:
         sp = XT.span(cal, cut, r.size)
         self._partial = sp is not None and self._k >= 0 and sp[0] > int(pre[self._k])
 
-    def held(self, k0, k1):
+    def held(self, k0, k1, want=None):
         if k1 < self._k:                                      # days wholly before the cut's day: as they are
-            return self.r.held(k0, k1)
+            return self.r.held(k0, k1, want)
         post = XT.day_parts(self.cal)[3]
         out = set()
-        for k in self.r.held(k0, min(k1, self._k)):
+        for k in self.r.held(k0, min(k1, self._k), want):
             if int(post[k]) <= self.cut or (k == self._k and self._partial):
                 out.add(k)
         return out
@@ -651,8 +651,8 @@ def _selftest():
         def __init__(self, r):
             self.r, self.size = r, r.size
 
-        def held(self, k0, k1):
-            return self.r.held(k0, k1)
+        def held(self, k0, k1, want=None):
+            return self.r.held(k0, k1, want)
 
         def read(self, k0, k1):
             return self.r.read(k0, k1)
@@ -676,8 +676,8 @@ def _selftest():
         def __init__(self, r, k, at):
             self.r, self.size, self.k, self.at = r, r.size, k, at
 
-        def held(self, k0, k1):
-            return self.r.held(k0, k1)
+        def held(self, k0, k1, want=None):
+            return self.r.held(k0, k1, want)
 
         def read(self, k0, k1):
             return self.r.read(k0, k1)

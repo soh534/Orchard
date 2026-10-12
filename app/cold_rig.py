@@ -38,7 +38,7 @@ import datetime as dt                                   # noqa: E402
 import json                                             # noqa: E402
 from pathlib import Path                                # noqa: E402
 
-import build_dataset                                    # noqa: E402
+import world                                            # noqa: E402
 import factstore as fs                                  # noqa: E402
 import ingest                                           # noqa: E402
 import paths                                            # noqa: E402
@@ -85,11 +85,11 @@ def main():
     except ingest.StoreIncomplete:
         check(True, "ingest.sessions() refuses an empty store")
     try:
-        build_dataset.build()
-        check(False, "the builder refuses to build over an empty store")
+        world.build()
+        check(False, "the world refuses to build over an empty store")
     except ingest.StoreIncomplete:
-        check(True, "the builder refuses to build over an empty store")
-    check(not paths.DATASET_BIN.exists(), "no dataset was written", "a refusal must leave nothing behind")
+        check(True, "the world refuses to build over an empty store")
+    check(not world.facts_path().exists(), "no facts were written", "a refusal must leave nothing behind")
     try:
         dq._load()
         check(False, "the dataset reader raises when there is no dataset")
@@ -107,7 +107,7 @@ def main():
     shutil.rmtree(paths.REF, ignore_errors=True)                 # the sync's facts step fetched them from the fake: take them away again - THIS is the cold-machine shape
     paths.REF.mkdir(parents=True, exist_ok=True)
     _fresh_modules()
-    r = build_dataset.build()
+    r = world.build()
     import dataset_query as dq                                   # noqa: F811  (re-imported against the new dataset)
     import derivations as dv
     import comove
@@ -143,7 +143,7 @@ def main():
     ingest.sync(root=paths.INGEST, fetch=fk, now=now + dt.timedelta(seconds=ingest.UNPOSTED_COOLDOWN + 1), target=tgt)
     check(ingest.facts_status()["missing"] == 0, "the facts store completes")
     _fresh_modules()
-    build_dataset.build()
+    world.build()
     import dataset_query as dq                                   # noqa: F811
     import derivations as dv                                     # noqa: F811
     import comove                                                # noqa: F811

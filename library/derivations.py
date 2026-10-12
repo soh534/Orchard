@@ -1380,7 +1380,7 @@ if __name__ == "__main__":   # rigged-row LIVE contract self-test — market-sta
     row = "[last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP]"
     OPEN = {"AAPL": [200, 190, 50e6, 192, 205, 189, 200, 198], "RSP": [170, 168, 0, None, None, None, None, None]}
     CLOSED = {"AAPL": [200, 190, 0, None, None, None, None, None], "RSP": [170, 168, 0, None, None, None, None, None]}
-    g = lambda rows, nm: live(nm, rows).get("AAPL")
+    g = lambda rows, nm: live(nm, rows).get(dq.holder_of("AAPL"))     # the answers are keyed by permanent id
     fails = []
 
     def chk(cond, msg):

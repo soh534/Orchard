@@ -1016,8 +1016,8 @@ def _selftest():
         def __init__(self, r):
             self.r, self.size = r, r.size
 
-        def held(self, k0, k1):
-            return self.r.held(k0, k1)
+        def held(self, k0, k1, want=None):
+            return self.r.held(k0, k1, want)
 
         def read(self, k0, k1):
             if k0 <= kB <= k1:

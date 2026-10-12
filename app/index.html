@@ -1459,7 +1459,7 @@ const SIZES = () => [...$("stockInterval").options].map(o => o.value);   // the 
 let _askSeq = 0;
 function askWindow(ask, opts) {                    // A JUMP KEEPS THE CANDLE SIZE AND THE COUNT OF SLOTS (auto: false - start, now, the arrows, a row, sync); a period button, a wheel notch and a selection pick the size anew. THE SERVER LAYS THE WINDOW (/window): n slots of a size ending at / starting at / around a moment (end "live": now; first: the slot holding the security's first moment), or the page's own [a, b) - and picks THE AUTOMATIC SIZE by the real count of slots over it (unless the size is locked, or the ask keeps it). A later ask stands over an earlier one still on its way
   const o = opts || {}, auto = o.auto !== false && !barLock, seq = ++_askSeq;
-  const q = { res: view.res, eth: ethSrv(), ...ask };
+  const q = { res: view.res, eth: ethSrv(), ticker: selectedTicker, ...ask };   /* the series: its newest candle is laid from ITS clock (the slot under way for a listing that is active, its last candle for one that has ended - candles.series_clock) */
   if (auto) { q.sizes = SIZES().join(","); q.max = AUTO_CANDLES; }
   const url = "/window?" + Object.entries(q).filter(([k, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
   return fetch(url).then(r => r.json()).then(d => {
@@ -2276,7 +2276,7 @@ function renderChartLoading(msg) {                 // the one loading/empty stat
 // `base` (INSTR[t]); earn day-indices remap to bar indices so the markers land on the right candle.
 function instFromBv(bv, base) {
   const earn = (base && base.earn && base.earn.length)
-    ? base.earn.map(g => barContaining(bv, Math.ceil(g))).filter(i => i >= 0) : null;   // the bar holding the reaction day (a W/M bucket, or the day itself)
+    ? base.earn.map(ms => { const p = eventAt(bv, ms); return p ? p.on : -1; }).filter(i => i >= 0) : null;   // each release a moment (epoch ms): the candle holding it, by the one event rule (eventAt)
   return { c: bv.c, o: bv.o, h: bv.h, l: bv.l, vol: bv.v, vw: bv.vw, mfm: bv.mfm,
            t: base ? base.t : null, name: base ? base.name : null, sector: base ? base.sector : null,
            synth: base ? base.synth : false, extra: base ? base.extra : false, earn };
@@ -2285,7 +2285,7 @@ function macdLens(d) {                         // resolve (fast,slow,signal) for
   if (d.mode === "strat") { const W = +$("stratWindow").value; return [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))]; }
   return [12, 26, 9];                          // classic
 }
-const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(",.1f")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
+const fmtNum = (v, dec) => { const own = Math.abs(v) >= 10 ? 1 : 2; return d3.format(",." + (dec != null ? Math.max(own, dec) : own) + "f")(v); };
 const fmtBig = v => Math.abs(v) >= 1e12 ? d3.format(",.2f")(v / 1e12) + "T" : Math.abs(v) >= 1e9 ? d3.format(",.2f")(v / 1e9) + "B" : Math.abs(v) >= 1e6 ? d3.format(",.1f")(v / 1e6) + "M" : d3.format(",.0f")(v);   // dollar MAGNITUDES (market cap, $-volume, net flow): T / B / M as finance writes them, full digits below a million — never "k"
 const fmtDollar = fmtNum;                          // (kept name) dollars print like any number: full digits, no SI
 function candleNet() { const v = $("viewMode").value; return v === "hollow" || v === "gapless"; }   // in these views candles are colored by close-vs-PREVIOUS-close (net move); volume + impact follow suit
@@ -2294,7 +2294,7 @@ function volArr(v, vw, c) {                        // volume-pane series: shares
   return v.map((x, i) => x == null ? null : x * (vw && vw[i] != null ? vw[i] : (c && c[i] != null ? c[i] : 0)));
 }
 function volName() { return $("volDollar").checked ? "$ volume (M)" : "volume (M)"; }
-function volFmt() { return $("volDollar").checked ? (v => "$" + fmtNum(v) + "M") : (v => fmtNum(v) + "M"); }
+function volFmt() { return $("volDollar").checked ? ((v, dec) => "$" + fmtNum(v, dec) + "M") : ((v, dec) => fmtNum(v, dec) + "M"); }
 function candleColUp(C, O, t) {                    // is bar t "up" per the active view's candle coloring? (net for hollow/gapless, session otherwise)
   if (candleNet()) { for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { return C[t] >= C[k]; } } return (O && O[t] != null) ? C[t] >= O[t] : true; }
   return (O && O[t] != null) ? C[t] >= O[t] : true;
@@ -2326,9 +2326,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const x = d3.scaleLinear().domain([a, b]).range([pl, xr]);
   const y = d3.scaleLinear().domain([lo, hi]).range([H0 - pb, pt]);
   const nyt = Math.max(3, Math.min(10, Math.round((H0 - pt - pb) / 45)));   // height-adaptive y-gridlines (~1 per 45px): tall price panes get fine steps (85/90/95...), small subpanes stay at 3
-  if (!opts.heat) { for (const v of y.ticks(nyt)) {   // y gridlines + value labels (a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
+  if (!opts.heat) { const tks = y.ticks(nyt), dec = tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null; for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", "#20242b");
-    svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(yfmt(v));
+    svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(yfmt(v, dec));
   } }
   const _slot = (xr - pl) / Math.max(1, b - a + 1);    // px per bar (price region only — excludes the profile gutter)
   if (_slot >= 9) {                                // a faint gridline per bar -> each bar its own column; ONLY when bars are wide (dense views got 150 vertical lines of noise behind the candles — the sparse separators above replace them)

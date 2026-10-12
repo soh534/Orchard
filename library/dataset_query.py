@@ -1,23 +1,19 @@
-"""Serve consistent universe SLICES from the one dataset (paths.DATASET_BIN + manifest).
+"""THE DATASET'S READS OVER THE WORLD MATRIX (2026-10-12, the world program's step 1 - library/world.py): the securities' facts by
+moment and the matrix of the world set at one size, read by every consumer of the old per-day dataset through the same functions until
+steps 2-6 move them to (set, size, stretch) asks. The record view a caller gets (`recs`) keeps its shape - first / last the slot indexes of
+the matrix, labels and splits as dates derived from the facts' moments, earn as moments - and every cell comes from the matrix: float64,
+the one accessor's numbers (real units, every known split applied). Every universe is a FILTER computed here, at query time, and cached;
+the caches start afresh when the matrix changes. The browser is a pure consumer: it asks for a universe's membership, never a price array.
 
-The dataset stores FACTS only — raw splice-repaired prices + the in_sp flag (external
-index membership). Every universe is a FILTER computed here, at query time, and cached;
-the cache is dropped whenever the dataset file changes (dirty). This is the single source
-of truth; the browser is a pure consumer that asks for a universe and receives exactly
-that slice — a name's prices are present only on the days it belongs to the requested
-universe (whole-universe slice, never per-ticker).
+THE WORLD AS IT STOOD AT A MOMENT (2026-10-08: model the world, then make wrong impossible; a moment since 2026-10-12):
+inside `with as_of(date):` (the edge where a person's date becomes the end of that trading day) or `as_of_moment(t)` every load - so every
+read, every universe, every measure and clustering built on it - is the world of that moment: the slots ended by it, a security listed
+later does not exist, each record's cells end there, only the splits, ticker labels and earnings releases known by then apply - a cell is
+put back in the units of that moment by dividing out the splits after it - and the one-tile-per-issuer choice is made from what had traded
+by then. A fact derived inside the block cannot have seen what came after - not checked, impossible. The facts the store holds without a
+date (shares, the GICS sector, the latest EPS) are today's. Each world keeps its own caches.
 
-THE DATASET AS IT STOOD AT A DATE'S CLOSE (2026-10-08: model the world, then make wrong impossible): inside
-`with as_of(date):` every load of the dataset - so every read, every universe, every measure and clustering built on it - is the
-world of that close: its calendar ends there, a security listed later does not exist, each record's cells end there (its window and
-its stored runs cut, so a read past the close finds nothing), only the splits, ticker labels and earnings days known by then apply,
-and the one-tile-per-issuer choice is made from what had traded by then. A fact derived inside the block cannot have seen what came
-after - not checked, impossible. The facts the store holds without a date (shares, the GICS sector, the latest EPS) are today's: the
-dataset has no history of them. Each world keeps its own caches.
-
-Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated bins in the manifest's cell],
-i.e. the dataset's own encoding, restricted + universe-masked. The cell (int64 since 2026-10-02: the day store's exact
-cells) is read from the manifest, never assumed: a dataset without it was written by an older build and is refused.
+Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated float64 bins], universe-masked.
 """
 
 import bisect
@@ -37,8 +33,14 @@ import pandas as pd
 
 import dataset_meta as _dm
 
+import exchange_time as XT
+import world as _world
+
 HERE = Path(__file__).resolve().parent
-from paths import DATASET_BIN as BIN, DATASET_MAN as MAN   # .local/derived — rebuilt from the store, never a source
+SET = _world.SET                                   # the world set: every security the store holds (world.py)
+SIZE = "1D"                                        # THE SIZE THE DATASET'S READS ARE SERVED AT until steps 2-6 ask by size (the matrix exists at every size; this module's callers still think in its slots)
+MAN = _world.matrix_json(SIZE, SET)                              # the matrix's json, naming its cube (dataset_reader's fingerprint)
+FIELD = {"px": "c", "o": "o", "h": "h", "l": "l", "vol": "v", "vw": "vw"}   # the dataset's field names over the matrix's columns (vol in millions of shares, the one unit the readers hold)
 
 LOOK = 63          # trailing sessions for the dollar-volume median
 MIN_OBS = 30       # need this many observed sessions to judge liquidity
@@ -88,9 +90,17 @@ def _load():
 
 @contextmanager
 def as_of(date):
-    """Everything inside the block sees the dataset as it stood at `date`'s close (the last session on or before it): yields that
-    world. A thread the block starts does not carry it - the code that derives a fact as of a date runs in the block's thread."""
-    tok = _AS_OF.set(date)
+    """Everything inside the block sees the world as it stood at the END OF THE TRADING DAY `date` (the last session on or before it) -
+    THE EDGE where a person's date becomes a moment (exchange_time.stretch). A thread the block starts does not carry it."""
+    with as_of_moment(XT.stretches(XT.Calendar.xnys(), [(date, date)])[0][1]) as w:
+        yield w
+
+
+@contextmanager
+def as_of_moment(t):
+    """Everything inside the block sees the world as it stood at the moment t (nanoseconds): the slots ended by then, the facts known
+    by then. Yields that world."""
+    tok = _AS_OF.set(int(t))
     try:
         yield _load()
     finally:
@@ -112,42 +122,89 @@ def _world_as_of(full, date):
     return w
 
 
-def _cut(full, date):
-    """The world as of `date`'s close (see the module head) - pure."""
-    dates = full["dates"]
-    H = bisect.bisect_right(dates, date) - 1
+def _cells(ds, m, name):
+    """A record's cells of the dataset field `name` over its window [first..last] - the matrix's column (NaN none), the one accessor's
+    numbers: real units, every known split applied."""
+    mx = ds["matrix"]
+    if mx is None or m.get("row") is None:
+        raise RuntimeError("the world matrix is not built yet: no cells to read")
+    return mx["cube"][m["row"], m["first"]:m["last"] + 1, _world.FIELDS.index(FIELD[name])]
+
+
+PRICE_FIELDS = ("px", "o", "h", "l", "vw")
+
+
+def _record(f, mx):
+    """A security's RECORD VIEW from its facts (world.facts) and its row of the matrix `mx` (None while the matrix is not built): the
+    facts as they are, plus - for the readers still thinking in the matrix's slots - first / last (slot indexes), labels and splits as
+    dates derived from the moments, label (the ticker carried last) and row (its row of the cells)."""
+    m = dict(f)
+    m["labels"] = [[lab, XT.wall(a)[:10], XT.wall(b - 1)[:10]] for lab, a, b in f["stretches"]]
+    m["label"] = f["stretches"][-1][0]
+    m["splits"] = [[XT.wall(t)[:10], fac] for t, fac in f["split_moments"]]
+    m["earn"] = list(f["earn"])
+    if mx is not None and f["t"] in mx["row"]:
+        r = mx["row"][f["t"]]
+        m["row"], m["first"], m["last"] = r, int(mx["first"][r]), int(mx["last"][r])
+    else:
+        m["row"] = None
+        m["first"], m["last"] = 0, -1                            # no cells yet: a window of nothing
+    return m
+
+
+def _cells(ds, m, name):
+    """A record's cells of the dataset field `name` over its window [first..last] - the matrix's column (NaN none), the one accessor's
+    numbers: real units, every known split applied."""
+    mx = ds["matrix"]
+    if mx is None or m.get("row") is None:
+        raise RuntimeError("the world matrix is not built yet: no cells to read")
+    return mx["cube"][m["row"], m["first"]:m["last"] + 1, _world.FIELDS.index(FIELD[name])]
+
+
+PRICE_FIELDS = ("px", "o", "h", "l", "vw")
+
+
+def _cut(full, t):
+    """The world as of the moment t (see the module head) - pure. Its slots are those ended by t; a record's cells are put back in the
+    units of that moment (divided by the splits after it), its labels and releases cut there; the one-tile-per-issuer choice made from
+    what had traded by then."""
+    mx = full["matrix"]
+    if mx is None:
+        raise ValueError("the world matrix is not built yet: no world as of a moment")
+    H = int(np.searchsorted(mx["ends"], t, side="right")) - 1
     if H < 0:
-        raise ValueError("no session on or before %s: the dataset holds nothing as of then" % date)
-    dH = dates[H]
+        raise ValueError("no candle ended by %s: the world holds nothing as of then" % XT.wall(t))
     recs = []
     for m in full["recs"]:
         if m["first"] > H:
             continue                                         # listed later: it does not exist yet
-        last = min(m["last"], H)
-        n = last - m["first"] + 1
-        c = {k: v for k, v in m.items() if k not in ("off", "issuer_primary")}
-        c["last"] = last
-        c["off"] = {f: [o, min(ln, n)] for f, (o, ln) in m["off"].items()}   # each stored run (one cell a day) ends at the close
-        c["splits"] = [sp for sp in (m.get("splits") or []) if sp[0] <= dH]
-        later = 1.0                                          # the splits after the close: the undated per-share facts (today's) in that day's units
-        for first, factor in (m.get("splits") or []):
-            if first > dH:
+        c = {k: v for k, v in m.items() if k != "issuer_primary"}
+        c["last"] = min(m["last"], H)
+        later = 1.0                                          # the splits not yet in force at the moment (a split applies from its trading day's START - at the previous day's end, the same instant, it is not yet): the cells and the undated per-share facts (today's) in that moment's units
+        for at, factor in m["split_moments"]:
+            if at >= t:
                 later *= factor
+        c["unadjust"] = later
+        c["split_moments"] = [sp for sp in m["split_moments"] if sp[0] < t]
+        c["splits"] = [[XT.wall(a)[:10], f] for a, f in c["split_moments"]]
         if later != 1.0:
             for k in ("shares", "class_shares"):
                 if c.get(k) is not None:
                     c[k] = c[k] * later
             if c.get("eps") is not None:
                 c["eps"] = c["eps"] / later
-        if m.get("labels"):
-            labs = [list(l) for l in m["labels"] if l[1] <= dH]
-            if labs:
-                labs[-1][2] = min(labs[-1][2], dH)
-                c["labels"], c["label"] = labs, labs[-1][0]
-        c["earn"] = [e for e in (m.get("earn") or []) if e <= H]
+        st = [[lab, a, min(b, t)] for lab, a, b in m["stretches"] if a < t]
+        if st:
+            c["stretches"] = st
+            c["labels"] = [[lab, XT.wall(a)[:10], XT.wall(b - 1)[:10]] for lab, a, b in st]
+            c["label"] = st[-1][0]
+        c["earn"] = [e for e in m["earn"] if e <= t]
+        c["sp"] = [[a, min(b, t)] for a, b in m["sp"] if a < t]
         recs.append(c)
-    world = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole dataset carries over
-    world.update(mtime=(full["mtime"], "as of", dH), dates=dates[:H + 1], recs=recs, by_t={m["t"]: m for m in recs}, as_of=dH)
+    world = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole world carries over
+    for k in ("dates", "ends"):                              # the slots ended by the moment, and their labels
+        world[k] = full[k][:H + 1]
+    world.update(mtime=(full["mtime"], "as of", int(t)), recs=recs, by_t={m["t"]: m for m in recs}, as_of=int(t))
     liq = {}
     for cik, ms in _dm.issuer_groups(recs).items():
         for m in ms:
@@ -161,97 +218,68 @@ def _cut(full, date):
 
 
 def _load_full():
-    """Load (or reload on change) the dataset; a change starts every cache afresh (each world keeps its own). The builder commits
-    manifest-then-blob atomically and stamps blob_len in the manifest; a read that lands between the
-    two replacements (or on a foreign/partial pair) fails the length check and is retried briefly —
-    never cached, so a torn moment can't become a permanently wrong dataset in memory."""
+    """Load (or reload on change) the world: the facts (world.load_facts) and the matrix of the world set at SIZE (world.load_matrix,
+    memory-mapped). A change of either starts every cache afresh (each world keeps its own). Before the matrix is built (a cold machine,
+    or the facts just rebuilt) the facts alone load: every identity read answers, a read of cells says the matrix is not built."""
     global _ds
-    mt = fileio.stat(BIN).st_mtime
+    mt = _world.version(SIZE, SET)
     if _ds.get("mtime") == mt:
         return _ds
-    for attempt in range(10):
-        man = fileio.read_json(MAN)
-        buf = fileio.read_bytes(BIN)
-        mt = fileio.stat(BIN).st_mtime
-        if man.get("blob_len") == len(buf):
-            break
-        time.sleep(0.2)                                          # the builder is mid-commit: manifest replaced, blob not yet
-    else:
-        raise RuntimeError(f"{BIN.name} ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
-    for m in man["members"]:                                     # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
+    facts = _world.load_facts()
+    mx = _world.load_matrix(SIZE, SET) if _world.matrix_json(SIZE, SET).exists() else None
+    if mx is not None and mx["facts_built"] != facts["built"]:
+        mx = None                                                # a matrix of other facts: not this world's cells (the build writes the matrix after the facts)
+    recs = [_record(f, mx) for f in facts["securities"]]
+    if mx is not None:
+        recs = [m for m in recs if m["row"] is not None]         # a security with no candle in the matrix is not in the world's view (as the dataset left out a record with no priced day)
+    for m in recs:                                               # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
         m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), macro_family(m))
-    fresh = dict(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"], by_t={m["t"]: m for m in man["members"]},
-                 cell=np.dtype(man["cell"]), scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
-    liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per dataset); total, not mean: a when-issued stub that traded heavily for a week (KVUEw) must not outrank the enduring listing
-    for cik, ms in _dm.issuer_groups(man["members"]).items():
-        for m in ms:
-            px = series(fresh, m, "px"); vol = series(fresh, m, "vol")
-            ok = ~np.isnan(px) & ~np.isnan(vol)
-            liq[m["t"]] = float(np.sum(px[ok] * vol[ok])) if ok.any() else 0.0
-    prim = _dm.issuer_primaries(man["members"], liq)             # ONE tile per issuer: which listing carries the company's market cap (the others are classes of it)
-    for m in man["members"]:
+    dates = [XT.wall(int(e) - 1)[:10] for e in mx["ends"]] if mx is not None else []   # the slots' labels for the readers still thinking in them; none before the matrix is built
+    fresh = dict(mtime=mt, matrix=mx, recs=recs, dates=dates, by_t={m["t"]: m for m in recs}, fields=list(FIELD), coverage=facts.get("coverage") or {},
+                 ends=(mx["ends"] if mx is not None else None), built=facts["built"])
+    liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per world)
+    if mx is not None:
+        for cik, ms in _dm.issuer_groups(recs).items():
+            for m in ms:
+                px = series(fresh, m, "px"); vol = series(fresh, m, "vol")
+                ok = ~np.isnan(px) & ~np.isnan(vol)
+                liq[m["t"]] = float(np.sum(px[ok] * vol[ok])) if ok.any() else 0.0
+    prim = _dm.issuer_primaries(recs, liq)                       # ONE tile per issuer: which listing carries the company's market cap (the others are classes of it)
+    for m in recs:
         m["issuer_primary"] = prim.get(m["t"])
-    _ds = fresh                                                  # ATOMIC swap (2026-08-30, found as an intermittent KeyError:'buf' 500 under the threaded child during a rebuild commit): the old `_ds.clear(); _ds.update(...)` left a WINDOW where a concurrent reader saw an empty dict. Rebinding the name is atomic — every reader holds either the complete old dataset or the complete new one, never a torn middle.
+    _ds = fresh                                                  # ATOMIC swap: the old world stays whole for the readers mid-request
     return _ds
 
 
-def _ints(ds, m, name):
-    """A record's cells as the store holds them (as traded, scaled ints) - read only by series / value / the wire, never outside this module."""
-    off, ln = m["off"][name]
-    cell = ds["cell"]
-    return np.frombuffer(ds["buf"][off:off + ln * cell.itemsize], dtype=cell)
-
-
-def _bytes(ds, m, name):
-    off, ln = m["off"][name]
-    return np.frombuffer(ds["buf"][off:off + ln], dtype=np.uint8)
-
-
-PRICE_FIELDS = ("px", "o", "h", "l", "vw")
 FLOOR = 50e6                                       # THE UNIVERSE'S DOLLAR-VOLUME FLOOR (one constant, 2026-10-03): a name is a member on a day its trailing dollar volume clears it
 
 
-def _split_factors(ds, m):
-    """The security's split factor on each day of its window: the product of every split whose first session is after that day
-    (prices x it, volume / it). Cached per record on the loaded dataset."""
-    cache = ds.setdefault("_fac", {})
-    f = cache.get(m["t"])
-    if f is None:
-        dates, a, b = ds["dates"], m["first"], m["last"] + 1
-        f = np.ones(b - a)
-        for first, factor in m["splits"]:
-            f[:bisect.bisect_left(dates, first, a, b) - a] *= factor
-        cache[m["t"]] = f
-    return f
-
-
 def series(ds, m, field):
-    """THE ONE READ OF A RECORD'S DAILY FACTS (2026-10-02): its window [first..last] in real units (prices $, volume millions of
-    shares), the security's splits applied - every bar dated before a split's first session has its prices x factor and its volume
-    / factor, the rule candles.bars applies to its minutes - NaN where the store has no value. The cells hold the bars as
-    traded (exact, never too large to store); a split-adjusted price of trillions of dollars a share (a serial reverse-splitter's
-    early years) is computed here, in 64-bit floating point, never stored."""
-    raw = _ints(ds, m, field)
-    out = np.where(raw == ds["null"], np.nan, raw / ds["scales"][field])
-    if m["splits"] and (field in PRICE_FIELDS or field == "vol"):
-        f = _split_factors(ds, m)
-        out = out * f if field in PRICE_FIELDS else out / f
+    """THE ONE READ OF A RECORD'S CELLS over its window [first..last] in real units (prices $, volume millions of shares), the
+    security's splits applied as the one accessor applies them (the matrix's numbers), NaN where there is no candle. In a world as of a
+    moment the cells are put back in that moment's units: divided by the splits after it (prices), multiplied (volume)."""
+    out = np.array(_cells(ds, m, field), dtype=np.float64)
+    if field == "vol":
+        out = out / 1e6
+    un = m.get("unadjust", 1.0)
+    if un != 1.0 and (field in PRICE_FIELDS or field == "vol"):
+        out = out / un if field in PRICE_FIELDS else out * un
     return out
 
 
 def value(ds, m, field, i):
-    """One record's field on global day i - series' arithmetic for that one day - or None outside its window / where the store has
-    no value (the per-day read of the whole-market rows: no full-window expansion)."""
+    """One record's field at slot i - series' arithmetic for that one slot - or None outside its window / where there is no candle."""
     if i < m["first"] or i > m["last"]:
         return None
-    x = _ints(ds, m, field)[i - m["first"]]
-    if x == ds["null"]:
+    x = float(_cells(ds, m, field)[i - m["first"]])
+    if x != x:
         return None
-    v = x / ds["scales"][field]
-    if m["splits"] and (field in PRICE_FIELDS or field == "vol"):
-        f = _split_factors(ds, m)[i - m["first"]]
-        v = v * f if field in PRICE_FIELDS else v / f
-    return float(v)
+    if field == "vol":
+        x = x / 1e6
+    un = m.get("unadjust", 1.0)
+    if un != 1.0 and (field in PRICE_FIELDS or field == "vol"):
+        x = x / un if field in PRICE_FIELDS else x * un
+    return x
 
 
 def member_closes(ds, tickers, set_kind, floor):
@@ -280,12 +308,24 @@ def _member_prices(ds, tickers, set_kind, floor, field):
 
 
 def _expanded_mask(ds, m, floor):
-    """Per-window uint8: 1 where the trailing-63-session MEDIAN dollar-volume >= floor.
-    Computed from stored volume × price — never stored (a derivation, not a fact)."""
+    """Per-window uint8: 1 where the name clears the liquidity floor - THE RULE (unchanged since the dataset, a trading day its unit):
+    the median of a trading day's dollars (its close x its shares) over the last LOOK trading days ended by the candle's end (none until
+    MIN_OBS are in) >= floor. The same number at every candle size by construction - a trading day's shares are the sum of its candles',
+    its close the last of them - world.floor_mask lays it over the matrix's slots; here the matrix is at SIZE, its slots the trading days."""
     px, vol = series(ds, m, "px"), series(ds, m, "vol")                 # $, millions of shares
     dv = px * vol * 1e6                                                 # dollars traded that day
     med = pd.Series(dv).rolling(LOOK, min_periods=MIN_OBS).median().to_numpy()
     return (med >= floor).astype(np.uint8)
+
+
+def _sp_mask(ds, m):
+    """Per-window bool: the slots whose start lies in one of the security's S&P membership stretches (moments)."""
+    mx = ds["matrix"]
+    st = mx["starts"][m["first"]:m["last"] + 1]
+    out = np.zeros(len(st), dtype=bool)
+    for a, b in m.get("sp") or []:
+        out |= (st >= a) & (st < b)
+    return out
 
 
 def umask(ds, m, kind, floor):
@@ -295,9 +335,9 @@ def umask(ds, m, kind, floor):
     if kind == "full":
         return np.ones(w, dtype=bool)
     if kind == "sp500":
-        return _bytes(ds, m, "in_sp").astype(bool)
+        return _sp_mask(ds, m)
     if kind == "sp500macro":
-        return np.ones(w, dtype=bool) if listed(m, MACRO_FAMILY) else _bytes(ds, m, "in_sp").astype(bool)
+        return np.ones(w, dtype=bool) if listed(m, MACRO_FAMILY) else _sp_mask(ds, m)
     # expanded = the "what's growing" cross-asset detector universe:
     #   - STOCKS (common stock, ADR): liquid — trailing-63d median $-vol >= floor. The floor is how
     #     ~24k listings sift down to the ones that matter; it is a STOCK rule.
@@ -357,7 +397,7 @@ def _build_wire(ds, items):
     blob = bytearray()
     members = []
     for m, mask in items:
-        rec = {k: m.get(k) for k in META_KEYS}
+        rec = _meta(m)
         rec["off"] = {}
         for fld in FIELDS:
             a = np.where(mask, series(ds, m, fld), np.nan)
@@ -410,9 +450,10 @@ def slice_names(tickers):
 
 def _meta(m):
     """One record's metadata (identity facts only — never a price array): the browser's INSTR shape. The sector is
-    the one derived at load (dataset_meta.display_sector), the same label the slice and the server's derivations hold."""
+    the one derived at load (dataset_meta.display_sector), the same label the slice and the server's derivations hold; the earnings
+    releases as moments in the browser's clock (epoch ms)."""
     d = {k: m.get(k) for k in META_KEYS}
-    d["earn"] = m.get("earn") or []
+    d["earn"] = [int(e) // 1_000_000 for e in (m.get("earn") or [])]
     return d
 
 
@@ -579,27 +620,30 @@ def last_close(ticker):
 
 
 def _selftest():
-    """THE ONE READ, rigged in memory (no dataset file): cells as traded, the record's splits applied on the read - prices x factor
-    and volume / factor before each split's first session, nothing from it on; a factor of 1.35 trillion (MULN's seven reverse splits)
-    held; no value = NaN / None; value() is series() for one day; member_closes masks by the universe; the wire carries series'
-    values. Answers known by construction."""
+    """THE ONE READ, rigged in memory over a matrix of two names and a week (no file): the cells the one accessor gives (every known
+    split applied), the world as of a moment putting them back in that moment's units (a factor of 1.35 trillion - MULN's seven reverse
+    splits - held); no value = NaN / None; value() is series() for one slot; member_closes masks by the universe; the wire carries series'
+    values; the as-of world's calendar, labels and releases cut at the moment. Answers known by construction."""
     fails = []
     F = ["px", "o", "h", "l", "vol", "vw"]
-    sc = {"px": 1_000_000, "o": 1_000_000, "h": 1_000_000, "l": 1_000_000, "vol": 1_000_000_000_000, "vw": 1_000_000}
-    NUL = -9223372036854775808
-    dates = ["d0", "d1", "d2", "d3", "d4"]
-    cells = {"A": {"px": [310_000, 450_000, NUL, 5_580_000, 6_000_000], "vol": [2_000_000_000_000, 1_000_000_000_000, NUL, 3_000_000, 1_500_000]},
-             "B": {"px": [10_000_000, 11_000_000, 12_000_000, 13_000_000, 14_000_000], "vol": [1_000_000] * 5}}
-    recs = [{"t": "A", "first": 0, "last": 4, "splits": [["d1", 100.0], ["d3", 1.35e10]]},     # 1.35e12 before d1, 1.35e10 on d1..d2
-            {"t": "B", "first": 0, "last": 4, "splits": []}]
-    buf = bytearray()
-    for m in recs:
-        m["off"] = {}
-        for f in F:
-            col = cells[m["t"]].get(f) or cells[m["t"]]["px"]
-            m["off"][f] = [len(buf), len(col)]
-            buf += np.array(col, dtype="<i8").tobytes()
-    ds = {"dates": dates, "buf": bytes(buf), "cell": np.dtype("<i8"), "scales": sc, "null": NUL, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}}
+    cal = XT.Calendar.xnys()
+    week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
+    spans = XT.stretches(cal, [(d, d) for d in week])
+    starts = np.array([x for x, _e in spans], dtype=np.int64); ends = np.array([e for _x, e in spans], dtype=np.int64)
+    # THE MATRIX'S CELLS are the one accessor's numbers, every known split applied: A traded at 0.31, 0.45, -, 5.58, 6.00 with a x100
+    # split from the second day and a x1.35e10 from the fourth (MULN's seven reverse splits), so its cells read 0.31 x 1.35e12, 0.45 x 1.35e10,
+    # NaN, 5.58, 6.0; its shares as traded 2.0 M, 1.0 M, -, 3, 1.5 become shares / factor
+    cube = np.full((2, 5, len(_world.FIELDS)), np.nan)
+    C_, V_ = _world.FIELDS.index("c"), _world.FIELDS.index("v")
+    cube[0, :, C_] = [0.31 * 1.35e12, 0.45 * 1.35e10, np.nan, 5.58, 6.0]
+    cube[0, :, V_] = [2e6 / 1.35e12, 1e6 / 1.35e10, np.nan, 3.0, 1.5]
+    cube[1, :, C_] = [10.0, 11.0, 12.0, 13.0, 14.0]; cube[1, :, V_] = [1e6] * 5
+    for f_ in ("o", "h", "l", "vw"):
+        cube[:, :, _world.FIELDS.index(f_)] = cube[:, :, C_]
+    mx = {"cube": cube, "starts": starts, "ends": ends, "row": {"A": 0, "B": 1}, "ids": ["A", "B"]}
+    recs = [{"t": "A", "row": 0, "first": 0, "last": 4, "split_moments": [[int(starts[1]), 100.0], [int(starts[3]), 1.35e10]], "stretches": [["A", int(starts[0]), int(ends[4])]], "sp": [], "earn": []},
+            {"t": "B", "row": 1, "first": 0, "last": 4, "split_moments": [], "stretches": [["B", int(starts[0]), int(ends[4])]], "sp": [], "earn": []}]
+    ds = {"dates": week, "ends": ends, "matrix": mx, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}}
     a = series(ds, recs[0], "px")
     want = [0.31 * 1.35e12, 0.45 * 1.35e10, None, 5.58, 6.0]
     if not (np.isnan(a[2]) and all(abs(x - w) <= 1e-12 * abs(w) for x, w in zip(a[[0, 1, 3, 4]], [want[0], want[1], 5.58, 6.0]))):
@@ -632,14 +676,14 @@ def _selftest():
     # THE WORLD AS OF A CLOSE (2026-10-08): A cut at d2 - its calendar d0..d2, A's cells end at d2, the split of d3 not yet known (only
     # the d1 split's x100 before d1), its label and earnings as of then; C, listed at d3, does not exist; every load inside the block is
     # that world, outside it the whole dataset; each world keeps its own caches
-    recs[0].update(labels=[["OLDA", "d0", "d2"], ["A", "d3", "d4"]], label="A", earn=[1.5, 3.5])
-    cC = {"t": "C", "first": 3, "last": 4, "splits": [], "off": {f: list(recs[1]["off"][f]) for f in F}}
+    recs[0].update(stretches=[["OLDA", int(starts[0]), int(ends[2])], ["A", int(starts[3]), int(ends[4])]], label="A", earn=[int(starts[1]) + 1, int(starts[3]) + 1])
+    cC = {"t": "C", "row": 1, "first": 3, "last": 4, "split_moments": [], "stretches": [["C", int(starts[3]), int(ends[4])]], "sp": [], "earn": []}
     full = dict(ds, mtime=1.0, recs=recs + [cC], by_t={m["t"]: m for m in recs + [cC]})
-    w2 = _cut(full, "d2")
+    w2 = _cut(full, int(ends[2]))
     a2 = series(w2, w2["by_t"]["A"], "px")
-    ok_cut = (w2["dates"] == ["d0", "d1", "d2"] and "C" not in w2["by_t"] and len(a2) == 3 and abs(a2[0] - 0.31 * 100) < 1e-9
+    ok_cut = (w2["dates"] == week[:3] and "C" not in w2["by_t"] and len(a2) == 3 and abs(a2[0] - 0.31 * 100) < 1e-9
               and abs(a2[1] - 0.45) < 1e-12 and np.isnan(a2[2]) and value(w2, w2["by_t"]["A"], "px", 3) is None
-              and w2["by_t"]["A"]["label"] == "OLDA" and w2["by_t"]["A"]["earn"] == [1.5] and w2["mtime"] != full["mtime"]
+              and w2["by_t"]["A"]["label"] == "OLDA" and w2["by_t"]["A"]["earn"] == [int(starts[1]) + 1] and w2["mtime"] != full["mtime"]
               and np.array_equal(series(w2, w2["by_t"]["B"], "px"), np.array([10.0, 11.0, 12.0])))
     if not ok_cut:
         fails.append(f"the world as of d2: calendar, cells, splits known by then, a later listing absent, labels and earnings cut: {a2} {w2['by_t']['A'].get('label')}")
@@ -647,9 +691,9 @@ def _selftest():
     real_full = _load_full
     try:
         _load_full = lambda: full
-        with as_of("d2") as w:
+        with as_of(week[2]) as w:
             inside = _load()
-            ok_ctx = inside is w and inside["dates"][-1] == "d2" and _load()["by_t"]["A"]["last"] == 2
+            ok_ctx = inside is w and inside["dates"][-1] == week[2] and _load()["by_t"]["A"]["last"] == 2
         ok_ctx = ok_ctx and _load() is full
         _cache(inside, "masks")["x"] = 1
         ok_ctx = ok_ctx and "x" not in _cache(full, "masks")
