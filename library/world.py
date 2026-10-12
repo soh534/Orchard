@@ -444,6 +444,25 @@ def _member_full(ds, m, kind, floor, own):
     return full
 
 
+def fit(kind, floor, size, a, b, parts, ids=None):
+    """What the matrix of the set at `size` over [a, b) would be, without building it: (names, slots, bytes, view) - the names in the set
+    on any trading day the stretch touches, the slots of the one cut, the cube's bytes (a view of the kept cube costs none)."""
+    import dataset_query as dq
+    ds = dq._load()
+    mx = ds["matrix"]
+    if mx is None:
+        raise RuntimeError("the world matrix is not built yet")
+    a, b = int(a), int(b)
+    k0 = int(np.searchsorted(mx["ends"], a, side="right"))
+    k1 = max(k0, int(np.searchsorted(mx["starts"], b, side="left")))
+    pool = ds["recs"] if ids is None else [ds["by_t"][t] for t in ids if t in ds["by_t"]]
+    n = len(pool) if ids is not None else sum(1 for m in pool if _member_full(ds, m, kind, floor, False)[k0:k1].any())
+    if size == mx["size"]:
+        return n, k1 - k0, 0, True
+    m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
+    return n, m, n * m * len(FIELDS) * 8, False
+
+
 def _trim():
     held = sum(M.nbytes for M in _KEPT.values())
     while held > KEPT_BUDGET and len(_KEPT) > 1:

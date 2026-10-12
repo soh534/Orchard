@@ -47,7 +47,7 @@ def check(r):
     """A recipe whole, or ValueError naming what is missing - never a default filled in."""
     if not isinstance(r, dict) or r.get("kind") not in KINDS:
         raise ValueError("a group's recipe is one of %s: %r" % (", ".join(KINDS), r))
-    need = {"rank": ("set", "as_of", "measure", "window", "lo", "hi"), "cluster": ("set", "as_of", "window", "node", "own"),
+    need = {"rank": ("set", "as_of", "measure", "window", "res", "lo", "hi"), "cluster": ("set", "as_of", "window", "node", "own"),
             "sector": ("set", "as_of", "name")}[r["kind"]]
     missing = [k for k in need if r.get(k) is None]
     if missing:
@@ -59,6 +59,10 @@ def check(r):
             XT.size_of(str(r["window"]))                                   # the window is a size: the calendar's unit counted back from the moment (a recipe saved with a count of days is refused: make it again)
         except ValueError:
             raise ValueError("a rank recipe's window is a size, the calendar's unit back from its moment (1M, 3M, 1W ..): %r" % (r["window"],))
+        try:
+            XT.size_of(str(r["res"]))
+        except ValueError:
+            raise ValueError("a rank recipe's res is a candle size (1D, 15m ..): %r" % (r["res"],))
     if isinstance(r["as_of"], bool) or not isinstance(r["as_of"], int):
         raise ValueError("a recipe's as_of is a moment (epoch milliseconds): %r" % (r["as_of"],))
     return r
@@ -86,7 +90,7 @@ def _num(v):
     return v is not None and not (isinstance(v, float) and math.isnan(v))
 
 
-def ranking(set_kind, as_of, measure, window, cw=None):
+def ranking(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
     """[(name, value)] for every name in the universe on the last trading day ended by the moment `as_of` (epoch ms) with `measure` there,
     highest first - computed in the world as of that day. In
     the universe on the day, not merely once in the window (2026-10-08: a name delisted two months before - Genesis Healthcare, last traded
@@ -99,7 +103,7 @@ def ranking(set_kind, as_of, measure, window, cw=None):
         b = int(ds["ends"][H])                                             # the end of the last trading day ended by the moment: the stretch is judged there
         n, _unit = XT.size_of(str(window))
         a = XT.back(XT.Calendar.xnys(), b, n, "1" + str(window)[len(str(n)):])   # the recipe's window: the calendar's unit counted back from it, laid by the one cut
-        vals = dv.compute(measure, set_kind, dq.FLOOR, dq.SIZE, a, b, cw=cw)
+        vals = dv.compute(measure, set_kind, dq.FLOOR, res or dq.SIZE, a, b, cw=cw, cwres=cwres)
         vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
         order = [m["t"] for m in ds["recs"] if _num(vals.get(m["t"])) and m["first"] <= H <= m["last"] and dq.umask(ds, m, set_kind, dq.FLOOR)[H - m["first"]]]
         order.sort(key=lambda t: -vals[t])                 # stable: ties keep the dataset's record order
@@ -147,7 +151,7 @@ def first_day(recipe):
 def _members(recipe):
     r = check(recipe)
     if r["kind"] == "rank":
-        return [t for t, _v in ranking(r["set"], r["as_of"], r["measure"], r["window"], r.get("cw"))[int(r["lo"]) - 1:int(r["hi"])]]
+        return [t for t, _v in ranking(r["set"], r["as_of"], r["measure"], r["window"], r.get("cw"), r.get("res"), r.get("cwres"))[int(r["lo"]) - 1:int(r["hi"])]]
     with dq.as_of(chosen_on(r)) as ds:
         H = len(ds["dates"]) - 1
         if r["kind"] == "cluster":
@@ -206,7 +210,7 @@ def _selftest():
     try:
         dq._load_full = lambda: full
 
-        def fake_compute(name, kind, floor, res, a0, b0, job=None, cw=None, eth="0"):     # the 3-session return as of b0, read through the world it runs in
+        def fake_compute(name, kind, floor, res, a0, b0, job=None, cw=None, eth="0", cwres=None):     # the 3-session return as of b0, read through the world it runs in
             import numpy as np
             ds = dq._load()
             i = int(np.searchsorted(ds["matrix"]["starts"], b0, side="left")) - 1       # the last slot begun before the moment
@@ -218,7 +222,7 @@ def _selftest():
             return out
         dv.compute = fake_compute
         E = lambda d: XT.stretch(cal_, d, d)[1] // 1_000_000                 # the end of a trading day, epoch ms: the moment its 1-day candle is known
-        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": "3D", "lo": 1, "hi": 2}
+        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": "3D", "res": "1D", "lo": 1, "hi": 2}
         names = lambda *a: [t for t, _v in ranking(*a)]
         chk("a ranked basket as of a close: D (12 -> 18, +50%) then A (11 -> 14, +27%) - the next session's prices (A to 99, D to 1) and E's later listing never reach it",
             members(R) == ["D", "A"] and names("sp500", E(dates[4]), "return", "3D") == ["D", "A", "B", "C"]
@@ -241,7 +245,7 @@ def _selftest():
             bad_at = True
         chk("a recipe naming a date instead of a moment is refused", bad_at)
         bad = []
-        for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0), dict(R, window=21)):
+        for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0), dict(R, window=21), dict(R, res="daily")):
             try:
                 check(r_)
                 bad.append(r_)

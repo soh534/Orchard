@@ -143,6 +143,7 @@ REACH = {                                                              # how far
     "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
     "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
     "rscrowd": _reach_crowd, "dvspike": None, "align": None, "alignvel": None, "alignacc": None,
+    "rankrows": None, "marketrows": _reach_one, "offexrows": _reach_one,
 }
 
 
@@ -150,8 +151,8 @@ class _Ctx:
     """What a measure may read beside the matrix: the calendar, the stretch, the size and parts, the benchmarks (raw closes over the
     same slots, never masked - a name is measured AGAINST the whole index series)."""
 
-    def __init__(self, cal, kind, floor, res, parts, a, b, M, cw=None):
-        self.cal, self.kind, self.floor, self.res, self.parts, self.a, self.b, self.M, self.cw = cal, kind, floor, res, parts, int(a), int(b), M, cw
+    def __init__(self, cal, kind, floor, res, parts, a, b, M, cw=None, cwres=None):
+        self.cal, self.kind, self.floor, self.res, self.parts, self.a, self.b, self.M, self.cw, self.cwres = cal, kind, floor, res, parts, int(a), int(b), M, cw, cwres
 
     def bench(self, ticker, j0, j1):
         """The benchmark's closes over the matrix's slots [j0, j1), or None when the world has no such security."""
@@ -546,7 +547,21 @@ def _ego(M, j1, X, look):
     """The crowd / correlation CORE shared by rscrowd and ego_neighbors: the names' candle returns over the crowd window - `look` (a
     size: n units) counted back from the start of the last candle inside the stretch, so the crowd is defined before the candle being
     judged - their validity, and the per-candle sum / count over all names (the leave-self-out market). None when the window has no
-    candle before it."""
+    candle before it. THE CROWD WINDOW HAS ITS OWN CANDLE SIZE (X.cwres: every window has one): the crowd is then
+    read over a matrix of that size and its rows aligned to M's names (a name without candles there has no returns)."""
+    size = X.cwres or M.size
+    if size != M.size:
+        a0 = _reach_crowd(X.cal, X.b, X.b, size, X.parts, look)
+        C = _world.matrix(X.kind, X.floor, size, a0, X.b, X.parts)
+        eg = _ego(C, C.slots(a0, X.b)[1], _Ctx(X.cal, X.kind, X.floor, size, X.parts, a0, X.b, C, look), look)
+        if eg is None:
+            return None
+        idx = np.array([C.row.get(t, -1) for t in M.ids], dtype=np.int64)
+        R = np.full((M.n, eg["R"].shape[1]), np.nan)
+        has = idx >= 0
+        R[has] = eg["R"][idx[has]]
+        validR = ~np.isnan(R)
+        return {"R": R, "validR": validR, "S": eg["S"], "Cnt": eg["Cnt"], "hi": eg["hi"], "lo": eg["lo"], "over": C}   # S / Cnt: the leave-self-out market over the crowd matrix's own names
     n, unit = _size(look or CROWD_WINDOW)
     last = int(M.starts[j1 - 1]) if 0 < j1 <= M.m else X.b
     lo = M.slots(_units_back(X.cal, last, n, unit, X.parts), last)[0]
@@ -787,14 +802,15 @@ def _reach(name, cal, a, b, res, parts, cw):
     return _whole_start(dq._load()) if r is None else r(cal, int(a), int(b), res, parts, cw)
 
 
-def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=None, cw=None, eth="0"):
+def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=None, cw=None, eth="0", cwres=None):
     """A named derivation for every name of the set over [a, b) (epoch ns) at the candle size `res`, cached + versioned to the world.
-    `cw` = the crowd window (a size; rscrowd alone: who the peers are); `eth` the parts of the trading day the candles lie in."""
+    `cw` = the crowd window (a size; rscrowd alone: who the peers are) and `cwres` its candle size; `eth` the parts of the trading day
+    the candles lie in."""
     cal = _cal()
     ds = dq._load()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
-    key = (name, kind, float(floor), res, a, b, cw if name == "rscrowd" else None, eth, ds["mtime"])
+    key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"])
     if key in _cache:
         return _cache[key]
     if name not in _WHOLE and name not in _METRICS:
@@ -802,7 +818,7 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     try:
         M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw), b, parts)
         j0, j1 = M.slots(a, b)
-        X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw)
+        X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw, cwres)
         if name in _WHOLE:
             out = _WHOLE[name](M, j0, j1, X, job)
         else:
