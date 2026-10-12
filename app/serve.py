@@ -1031,6 +1031,41 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
+        # /fit?name=<measure>&set&floor&b=<ms>&win=<signed size>|&a&b&sizes=1m,5m,..&eth[&cw=<size>] -> {size: {slots, names, bytes, ok, why}}
+        if self.path.startswith("/fit"):
+            from urllib.parse import urlparse, parse_qs
+            import derivations
+            import exchange_time as _XT
+            import candles as _candles
+            import world as _world
+            import dataset_query as _dq
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                name = g1("name") or "return"
+                kind = g1("set") or "sp500"
+                floor = float(g1("floor") or "50000000")
+                eth = g1("eth") or "0"
+                cw = g1("cw") or None
+                cal = _XT.Calendar.xnys()
+                parts, pool = _candles.parts_of_eth(eth)
+                out = {}
+                for size in [x for x in (g1("sizes") or _dq.SIZE).split(",") if x]:
+                    a, b = _stretch(q, size, eth)
+                    slots = _XT.count(cal, a, b, size, parts, pool)                   # the window's own candles of this size, by the cut
+                    n, m, nbytes, view = _world.fit(kind, floor, size, derivations._reach(name, cal, a, b, size, parts, cw), b, parts)
+                    why = None
+                    if slots < 1:
+                        why = "no candle of this size lies in the window"
+                    elif nbytes > _world.KEPT_BUDGET:
+                        why = "too heavy: %.1f GB of candles over the measure's reach, the kept budget is %.0f GB" % (nbytes / 1e9, _world.KEPT_BUDGET / 1e9)
+                    out[size] = {"slots": slots, "names": n, "reach": m, "bytes": nbytes, "ok": why is None, "why": why}
+                self._reply(json.dumps(out).encode(), code=200)
+            except (ValueError, KeyError) as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/datastatus"):
             try:
                 body = json.dumps(dict(refresh.status(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03)   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
@@ -1284,7 +1319,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             try:
                 U = _eng.universe()
-                i = int((q.get("i") or [len(U["dates"]) - 1])[0]); W = int((q.get("w") or ["21"])[0])
+                import numpy as _np
+                import dataset_query as _dq
+                a_, b_ = _stretch(q, _dq.SIZE, "0")                       # the List's window laid by the cut; the setup screen still counts in the kept matrix's slots (its detector moves with step 3)
+                mx_ = _dq._load()["matrix"]
+                i = int(_np.searchsorted(mx_["starts"], b_, side="left")) - 1
+                W = max(1, i - (int(_np.searchsorted(mx_["starts"], a_, side="left")) - 1))
                 names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
                 key = ("setups", U["dates"][-1], i, W, tuple(names or []))
                 out = _BT_CACHE.get(key)
@@ -1509,7 +1549,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 cw = g("cw")
-                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it)
+                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
                 self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1527,6 +1567,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             res = (q.get("res") or [""])[0] or _dq.SIZE          # the candle size the measure runs over (the kept world's until the pane carries one - step 4)
             eth = (q.get("eth") or ["0"])[0]                      # the parts of the trading day the candles lie in, as /candles takes it
             cw = (q.get("cw") or [""])[0] or None                 # the CROWD window (rscrowd alone): a size - who the peers are; absent = the default
+            cwres = (q.get("cwres") or [""])[0] or None           # .. and its candle size (every window has one; absent = the measure's)
             job = (q.get("job") or [""])[0] or None
             names = [t for t in q["names"][0].split(",") if t.strip()] if "names" in q else None   # None = no names list (the set= universe); [] = an explicit empty list
             tier = (q.get("tier") or [""])[0] or None
@@ -1544,7 +1585,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth)
                     self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
                     return
-                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth)
+                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres)
                 extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
             except derivations.JobCancelled:
                 self._reply(json.dumps({"name": name, "aborted": True}).encode(), code=200)   # superseded, not an error: the client discards and never caches it

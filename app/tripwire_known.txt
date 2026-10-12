@@ -9,7 +9,7 @@ app/index.html                           day-word         125
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1
 app/serve.py                             day-api           10
-app/serve.py                             day-key            6
+app/serve.py                             day-key            5
 app/serve.py                             day-list           5
 app/serve.py                             day-word          17
 app/trader.py                            day-api           12

@@ -52,7 +52,7 @@
   const groupLanded = async (key, ms) => (await until(() => !!(INSTR[key] && INSTR[key].members), ms || 60000)) ? INSTR[key].members : null;   // a group's members, once the server's reply carried them   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
   // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
   // as of a close; the server computes them and its reply carries them onto the group's record (INSTR[key].members, .born, .from - dates)
-  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: 21, lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
+  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: "21D", res: "1D", lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
   const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
   const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
@@ -114,7 +114,7 @@
   // 0 — deterministic baseline: a restored "today · LIVE" window boots to an EMPTY map until the
   // snapshot lands, and a restored SECTORS view makes every chart step assert against the wrong
   // pane. Start from 1M, sectors off; the saved view (whatever it was) is restored at the end.
-  $("tileWindow").value = "21"; $("tileWindow").dispatchEvent(new Event("change"));
+  $("tileWindow").value = "-21D"; $("tileWindow").dispatchEvent(new Event("change"));
   if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
@@ -126,7 +126,7 @@
   for (const id of ["cmPredict", "mapPredict"]) { if ($(id) && $(id).value !== "off") { $(id).value = "off"; $(id).dispatchEvent(new Event("input", { bubbles: true })); } }   // deterministic baseline: no prediction mode (2026-09-09)
   _cmCurRestored = false; _cmCurInit = false;      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
-  $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
+  $("colorOffset").value = "-21D"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if (rankOn()) { setRank(false); }
   if (orderIs() !== "tree") { setOrder("tree"); }    // deterministic baseline: the clustering's own order   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
@@ -150,7 +150,7 @@
   // A code path only reachable by a control value the suite never sets is an UNTESTED code path.
   await step("positive color offset renders (lead-lag branch)", async () => {
     const was = $("colorOffset").value;
-    $("colorOffset").value = "5"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    $("colorOffset").value = "+5D"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
     const drew = await until(() => $("legAt").style.display !== "none" && /color @ \+5d|\+5d past/.test($("legAt").textContent), 10000);
     const noBanner = !document.getElementById("bootErr");
     $("colorOffset").value = was; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
@@ -1278,7 +1278,7 @@
       // map: 1y tiling window + a +3 months colour offset under the sector grouping
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
       $("sizeMetric").value = "return";        // a WINDOWED tiling metric: a point-in-time one (market cap, the default) consumes no tiling window, so that window cannot bind - the conjuring law, and the range law agrees
-      $("tileWindow").value = "252"; $("colorOffset").value = "63"; render(); paint();
+      $("tileWindow").value = "-252D"; $("colorOffset").value = "+63D"; render(); paint();
       const sl = $("slider"), mr = cursorRange("map");
       sl.value = 0; render(); const mlo = +sl.value;
       sl.value = last; render(); const mhi = +sl.value;
@@ -1606,7 +1606,7 @@
       await until(() => /since /.test($("legAt").textContent) && $("legAt").style.display !== "none", 60000); paint();
       okSince = new RegExp("since " + dates[cur0] + " \\(5 sessions\\)").test($("legAt").textContent) && _mapTree.key === key0;
       notes.push("since freeze: range from " + dates[r2.lo] + "=" + okRange + " · legend '" + $("legAt").textContent.slice(0, 48) + "'=" + okSince);
-      $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true }));
+      $("colorOffset").value = "-21D"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true }));
       $("mapFreeze").click(); paint();                                     // REAL click: unfreeze
       okGone = ![...$("colorOffset").options].some(o => o.value === "freeze") && $("mapFreezeAt").value === "" && $("mapFreezeLbl").textContent === "";
       await until(() => mapCluGate() === "ready" && _mapTree.key !== key0 && /into the cursor/.test($("legClu").textContent), 180000); paint();
@@ -1614,7 +1614,7 @@
       notes.push("unfrozen: option gone=" + okGone + " · the cursor's own tree adopted=" + okBack);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
-      $("colorOffset").value = wasCO === "freeze" ? "-21" : wasCO;
+      $("colorOffset").value = wasCO === "freeze" ? "-21D" : wasCO;
       $("mapFreeze").checked = wasF; $("mapFreezeAt").value = wasFa; mapFreezeOption(wasF, wasFa);
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
       $("slider").value = wasS; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
@@ -1892,7 +1892,7 @@
     let ok = false, note = "";
     try {
       for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; } selectedTicker = null; _stockKey = "";   // the treemap showing, the chart closed, nothing pinned (a pin would chart again on the next render): the pick's no-chart note
-      if ($("tileWindow").value === "today") { $("tileWindow").value = "21"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
+      if ($("tileWindow").value === "today") { $("tileWindow").value = "-21D"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
       _dockKey = ""; $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
       const bar0 = $("bar").clientHeight, h0 = $("map").clientHeight, w0 = $("map").clientWidth;
@@ -4062,7 +4062,7 @@
         if (!_dockOpen.map) { click($("dockMap")); }
         $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
         $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
-        $("colorOffset").value = "5"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
+        $("colorOffset").value = "+5D"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
         $("slider").value = mid; render(); paint();
         await until(() => /^\d+ stocks/.test($("status").textContent) && $("mapPredict").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
         $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
