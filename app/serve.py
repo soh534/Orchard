@@ -954,7 +954,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cal = _XT.Calendar.xnys()
                 res = g1("res", "1D")
                 parts, pool = _candles.parts_of_eth(g1("eth", "0"))
-                now = _XT.inst(_XT.now())
+                now = _XT.latest_traded(cal, _XT.inst(_XT.now()), parts)   # THE LATEST MOMENT THE MARKET WAS TRADING in the parts shown - never the clock (Monday 00:45: Friday's close)
                 ms = lambda v: int(v) * 1_000_000
                 live = False
                 if g1("a") not in (None, "") and g1("b") not in (None, ""):
@@ -964,7 +964,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     n = int(g1("n", "1"))
                     anchor = {}
                     if g1("end") not in (None, ""):
-                        anchor["end"] = now if g1("end") == "live" else ms(g1("end"))
+                        if g1("end") == "live":                                # THROUGH THE NEWEST CANDLE: the slot under way at the latest traded moment is the newest; a weekend's is the last whole one
+                            s0 = _XT.slot_at(cal, now, res, parts, pool)
+                            anchor["end"] = s0[1] if s0 is not None and s0[0] <= now and not int(g1("shift", "0")) else now   # a stride counts from the latest traded moment itself (from the slot's end it would walk the slot's own future)
+                        else:
+                            anchor["end"] = ms(g1("end"))
                     elif g1("first") not in (None, ""):                     # the window ending with the security's first slot (the page knows its first moment)
                         s0 = _XT.slot_at(cal, ms(g1("first")), res, parts, pool)
                         if s0 is None:
@@ -978,12 +982,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if sh and "end" in anchor:                              # the end moved first by |shift| slots of shift_size, that way
                         anchor["end"] = (_XT.back if sh < 0 else _XT.forward)(cal, anchor["end"], abs(sh), g1("shift_size", res), parts, pool)
                     a, b = _XT.window(cal, res, n, parts, pool, **anchor)
-                    newest = min(now, _XT.forward(cal, _XT.back(cal, now, 1, res, parts, pool), 1, res, parts, pool))   # the end of the newest slot begun, or now inside one
-                    if g1("end") == "live" or b >= newest:                 # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag there makes it): through the newest candle, refreshed as it forms
-                        live = True
-                        if b > now:
-                            b = now
-                            a = _XT.back(cal, now, n, res, parts, pool) if "start" not in anchor else a
+                    live = b >= now                                        # A WINDOW REACHING THE LATEST TRADED MOMENT IS LIVE (as a drag to the newest candle makes it): through the newest candle, refreshed as it forms - judged on the window laid, never on the ask (end=live shifted back by a stride is a window in the past; the first cut called it live and the window grew to now)
                 counts = None
                 szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
                 if szs:
@@ -1114,9 +1113,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 import exchange_time as _XT
                 cal = _XT.Calendar.xnys()
                 parts, pool = _candles.parts_of_eth(eth)
-                now = _XT.inst(_XT.now())
-                edge = min(now, _XT.forward(cal, _XT.back(cal, now, 1, res, parts, pool), 1, res, parts, pool))
-                return rows[-1]["tEnd"] * 1_000_000 >= edge
+                return rows[-1]["tEnd"] * 1_000_000 >= _XT.latest_traded(cal, _XT.inst(_XT.now()), parts)   # its last candle reaches the latest moment the market was trading
             try:
                 if own is not None:
                     import comove as _cmv
