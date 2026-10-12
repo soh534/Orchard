@@ -59,7 +59,8 @@ def parts_of_eth(eth):
     return (EVERY_PART if eth == "1" else SESSION), False
 
 
-FEED_SIZE = "1m"                                     # the size of the candles Polygon's feed sends for the session under way
+FEED_SIZE = arc.FEED_SIZE                            # the size of the candles Polygon's feed sends for the session under way (the raw layer's fact)
+FEED_LEN = arc.FEED_LEN                              # its length: a tail asked longer ago than this may lack the feed's next candle, and is asked again
 
 FINEST = FEED_SIZE
                                                      # the world, whatever records a source holds: a candle above them proves only its opening print and its extremes
@@ -109,7 +110,7 @@ class Rows(Record):
     def __init__(self, size, cols, cal):
         n = len(cols["start"])
         self.size = size
-        self.cols = {"start": np.asarray(cols["start"], dtype=np.int64), "end": np.asarray(cols["end"], dtype=np.int64), "fed": np.zeros(n, dtype=bool)}
+        self.cols = {"start": np.asarray(cols["start"], dtype=np.int64), "end": np.asarray(cols["end"], dtype=np.int64)}
         for f in FIELDS:
             self.cols[f] = np.asarray(cols[f], dtype=np.float64) if cols.get(f) is not None else np.full(n, np.nan)
         order = np.argsort(self.cols["start"], kind="stable")
@@ -180,8 +181,8 @@ class StoreRecord(Record):
 
     AHEAD = 64                                       # trading days read at once when a few are asked (the matcher asks a session at a time)
 
-    def __init__(self, sid, size, ds, cal, live=True, progress=None):
-        self.sid, self.size, self.ds, self.cal, self.live, self.progress = sid, size, ds, cal, live, progress
+    def __init__(self, sid, size, ds, cal, progress=None):
+        self.sid, self.size, self.ds, self.cal, self.progress = sid, size, ds, cal, progress
         self.m = _rec(ds, sid)
         self.marks = _split_marks(sid, ds)
         self._window = None                                  # (k0, k1, its columns, each row's day): the last days read, kept for the asks inside them
@@ -195,12 +196,13 @@ class StoreRecord(Record):
             if lo <= hi:
                 yield lab, lab.replace("-", "."), lo, hi
 
-    def _fed_day(self, lab):
-        """Today's calendar index when the feed's candles of the session under way belong to this record under `lab`, else None."""
-        today = XT.today()
-        if self.live and self.size == FEED_SIZE and self.cal.has(today) and self.m is not None and dq.ticker_now(self.m) == lab:
-            return self.cal.index(today)
-        return None
+    def _under_way(self, lab):
+        """The calendar index of the trading day under way - the one the feed's reach (now less its delay) lies in - when it belongs to
+        this record under `lab` (the security carries `lab` now), else None."""
+        if self.m is None or dq.ticker_now(self.m) != lab:
+            return None
+        k = int(XT.days_of(self.cal, np.array([XT.now_ns() - arc.FEED_DELAY], dtype=np.int64))[0])
+        return k if k >= 0 else None
 
     def files(self):
         import candle_store as cs
@@ -214,19 +216,10 @@ class StoreRecord(Record):
         first = next(self._labels(0, len(self.cal.dates) - 1), None)
         return None if first is None else first[2]
 
-    def _feed(self, lab, k):
-        """The feed's candles of the session under way (calendar index k) under `lab`, as columns."""
-        import candle_store as cs
-        feed = _forming_rows(lab)
-        if not feed:
-            return None
-        fd = cs.columns(cs.encode(feed, FEED_SIZE, "the feed %s" % lab, self.cal))
-        return _take(fd, XT.days_of(self.cal, fd["start"]) == k)
-
     def seen(self, k0, k1, held):
         """A stored session is seen up to the moment the archive last asked it less the feed's delay (candle_store.asked: what traded
-        later had not reached the feed); the session under way up to the end of the feed's last candle; a day of the security's life not
-        held is not seen; a day outside its life (no ticker of it covers the day) is whole."""
+        later had not reached the feed); the session under way - the file's tail - as far as the feed's reply reached (candle_store.tail);
+        a day of the security's life not held is not seen; a day outside its life (no ticker of it covers the day) is whole."""
         import candle_store as cs
         out = np.full(k1 - k0 + 1, WHOLE, dtype=np.int64)
         for lab, scope, lo, hi in self._labels(k0, k1):
@@ -234,11 +227,10 @@ class StoreRecord(Record):
             a = cs.asked(self.size, scope)[ks]
             have = np.isin(ks, np.fromiter(held, dtype=np.int64, count=len(held))) if held else np.zeros(len(ks), dtype=bool)
             out[lo - k0:hi - k0 + 1] = np.where(have & (a != cs.NEVER), a - arc.FEED_DELAY, NEVER)
-            fk = self._fed_day(lab)
-            if fk is not None and lo <= fk <= hi:                     # the session under way: the feed's last candle, beside what the store holds of it
-                fd = self._feed(lab, fk)
-                if fd is not None and len(fd["end"]):
-                    out[fk - k0] = max(int(out[fk - k0]), int(fd["end"].max()))
+            tl = cs.tail_of(self.size, scope)
+            fk = self.cal.index(tl[0]) if (tl is not None and self.cal.has(tl[0])) else None
+            if fk is not None and lo <= fk <= hi and fk in held:      # the session under way: as far as the feed's reply reached
+                out[fk - k0] = tl[1]
             lost = have & (a == cs.NEVER) & (ks != (fk if fk is not None else -1))
             if lost.any():
                 k = int(ks[np.flatnonzero(lost)[0]])
@@ -279,9 +271,12 @@ class StoreRecord(Record):
                     self._dcache.pop(scope, None)
                     days = self._days(scope)
             out |= {k for k in range(lo, hi + 1) if k in days} if hi - lo < len(days) else {k for k in days if lo <= k <= hi}
-            k = self._fed_day(lab)
-            if k is not None and lo <= k <= hi and k not in out and _forming_rows(lab):
-                out.add(k)
+            k = self._under_way(lab)
+            if k is not None and lo <= k <= hi and k not in out and (want is None or k in want):   # THE SESSION UNDER WAY: the file's tail - asked of the feed when it has none, or one older than the feed's candle length (_live: the reply written into the store, read like any rows)
+                ny = _live(self.size, scope)                          # the tail asked when it has none of the trading day under way, or a stale one
+                tl = cs.tail_of(self.size, scope)
+                if tl is not None and tl[0] == ny:
+                    out.add(k)
         return out
 
     def read(self, k0, k1):
@@ -304,14 +299,7 @@ class StoreRecord(Record):
         parts = []
         for lab, scope, lo, hi in self._labels(k0, k1):
             cs.refresh(self.size, scope)
-            got = cs.read(self.size, scope, int(pre[lo]), int(post[hi]))
-            parts.append(dict(got, fed=np.zeros(len(got["start"]), dtype=bool)))
-            k = self._fed_day(lab)
-            if k is not None and lo <= k <= hi:
-                fd = self._feed(lab, k)
-                if fd is not None:
-                    keep = ~np.isin(fd["start"], got["start"])            # the feed's candles the store does not hold yet
-                    parts.append(dict(_take(fd, keep), fed=np.ones(int(keep.sum()), dtype=bool)))
+            parts.append(cs.read(self.size, scope, int(pre[lo]), int(post[hi])))   # the file's rows, its tail (the session under way) among them
         parts = [p for p in parts if len(p["start"])]
         if not parts:
             return _empty_rows()
@@ -336,7 +324,7 @@ class NamedRecord(Record):
     ticker named that day (dataset_query.named_stretches - the edge from the broker's words to the ids); a ticker another security took
     later is never read as the first one's. A day the ticker named nobody is outside its life."""
 
-    def __init__(self, ticker, size, ds, cal, live=True, progress=None):
+    def __init__(self, ticker, size, ds, cal, progress=None):
         self.ticker, self.size, self.ds, self.cal, self.live, self.progress = ticker, size, ds, cal, live, progress
         self._recs = {}
 
@@ -387,26 +375,26 @@ def largest_first(cal, sizes):
     return sorted(sizes, key=lambda r: sum(1 for q in sizes if q != r and XT.nests(cal, q, r)), reverse=True)
 
 
-def store_records(sid, ds=None, cal=None, live=True, progress=None):
+def store_records(sid, ds=None, cal=None, progress=None):
     """A security's records in the candle store, the largest size first."""
     import candle_store as cs
     cal = cal or _cal()
     ds = ds or dq._load()
     if _rec(ds, sid) is None:
         raise LookupError("%s: no such security in the dataset" % sid)
-    return [StoreRecord(sid, s, ds, cal, live, progress) for s in largest_first(cal, cs.sizes())]
+    return [StoreRecord(sid, s, ds, cal, progress) for s in largest_first(cal, cs.sizes())]
 
 
-def named_records(ticker, ds=None, cal=None, live=True, progress=None):
+def named_records(ticker, ds=None, cal=None, progress=None):
     """A ticker's records as the broker and the ledger say it (NamedRecord), the largest size first."""
     import candle_store as cs
     cal = cal or _cal()
     ds = ds or dq._load()
-    return [NamedRecord(ticker, s, ds, cal, live, progress) for s in largest_first(cal, cs.sizes())]
+    return [NamedRecord(ticker, s, ds, cal, progress) for s in largest_first(cal, cs.sizes())]
 
 
 def _empty_rows(flow=False, ok=False):
-    out = {"start": np.empty(0, dtype=np.int64), "end": np.empty(0, dtype=np.int64), "fed": np.empty(0, dtype=bool)}
+    out = {"start": np.empty(0, dtype=np.int64), "end": np.empty(0, dtype=np.int64)}
     for f in FIELDS + (("mfv", "lit") if flow else ()):
         out[f] = np.empty(0)
     if ok:
@@ -518,7 +506,7 @@ def reduce(cov, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
     return {"ok": _reaches(cov, cal, S[first], E[first]), "start": S[first], "end": E[first], "o": got["o"][idx][first], "c": got["c"][idx][last],
             "h": np.maximum.reduceat(got["h"][idx], first), "l": np.minimum.reduceat(got["l"][idx], first),
             "v": np.where(hasv, np.add.reduceat(v, first), np.nan), "vw": np.where(wvol > 0, wsum / np.where(wvol > 0, wvol, 1.0), np.nan),
-            "n": np.add.reduceat(np.nan_to_num(got["n"][idx], nan=0.0), first), "fed": np.maximum.reduceat(got["fed"][idx].astype(np.int8), first) > 0}
+            "n": np.add.reduceat(np.nan_to_num(got["n"][idx], nan=0.0), first)}
 
 
 def _reaches(cov, cal, S, E):
@@ -553,15 +541,15 @@ def days_for(cal, size, t0=None, t1=None):
     return k0, min(k1, bisect.bisect_right(cal.dates, XT.today()) - 1)
 
 
-def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, live=True, progress=None):
-    """THE ONE ACCESSOR (2026-10-11: a candle is one concept at every size; its size is only a parameter value): a security's
-    candles of `size` overlapping the moments [t0, t1) (nanoseconds; None = open), each built whole by the one reducer from the best stored
-    candles for its days (cover: the security's records in the store - its names, its splits, the feed for the session under way when
-    `live`). Columns {start, end (nanoseconds), o h l c, v (shares), vw, n, fed (a candle holding the feed's candles)}; `flow`: also mfv,
-    lit (shares) - the money-flow volume and the volume of the candle's own FLOW_SIZE candles with a range, NaN where it has none."""
+def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, progress=None):
+    """THE ONE ACCESSOR (2026-10-11: a candle is one concept at every size): a security's candles of `size` overlapping the
+    moments [t0, t1) (nanoseconds; None = open), each built whole by the one reducer from the best stored candles for its days (cover: the
+    security's records in the store - its names, its splits; the session under way is the store's own tail, the feed's reply added to
+    the one format - 2026-10-13). Columns {start, end (nanoseconds), o h l c, v (shares), vw, n}; `flow`: also mfv, lit (shares) - the
+    money-flow volume and the volume of the candle's own FLOW_SIZE candles with a range, NaN where it has none."""
     cal = _cal()
     ds = dq._load()
-    recs = store_records(sid, ds, cal, live, progress)
+    recs = store_records(sid, ds, cal, progress)
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return _empty_rows(flow, ok=True)
@@ -589,7 +577,7 @@ def under(sid, size, t0=None, t1=None, parts=SESSION, progress=None):
     minutes where they exist, else the day's own candle; a day the store lacks asked as the accessor asks), its splits applied, the parts of
     the day asked - the candles themselves, never assembled. Columns as cover's."""
     cal = _cal()
-    recs = store_records(sid, dq._load(), cal, True, progress)
+    recs = store_records(sid, dq._load(), cal, progress)
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return _empty_rows()
@@ -641,7 +629,7 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
                 c["mfv"], c["lit"], c["offExchFrac"] = r.get("mfv"), r.get("lit"), r.get("offExchFrac")
         return out
     parts, pool = parts_of_eth(eth)
-    out = dicts(rows(ticker, res, t0, t1, parts, pool, flow, live=forming, progress=progress), cal, flow)
+    out = dicts(rows(ticker, res, t0, t1, parts, pool, flow, progress=progress), cal, flow)
     if not forming:
         out = [c for c in out if c["di"] is not None]
     return out
@@ -927,7 +915,7 @@ class _LineFinest(Record):
         ds, tickers = self.args[0], self.args[1]
         out = set()
         for t in tickers:
-            for r in store_records(t, ds, self.cal, live=False):
+            for r in store_records(t, ds, self.cal):
                 out |= r.files()
         return out
 
@@ -1108,29 +1096,49 @@ def _held(size, scope, a, b, progress=None):
             ingest.sync_candles(size, [(scope, a, b)], progress=prog, budget=10 ** 9, kinds=("missing",))
 
 
-_FORMING = {}       # label -> (fetch epoch, today, rows): the session under way, briefly kept
-_FORMING_TTL = 30.0  # s - the page asks about every 60 s; 30 s stays fresh and caps the asks under concurrent requests
+def _live(size, scope):
+    """THE SESSION UNDER WAY ASKED (2026-10-13): when the record's file has no tail of the trading day under way, or one asked longer ago
+    than the feed's candle length, the feed's reply for that day's candles of the record - a name's own, or the whole market's one reply -
+    is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. A feed error leaves the tail as it
+    was (the reader reads what the store holds). Returns the trading day under way as the store labels it."""
+    import candle_store as cs
+    import ingest
+    ny = XT.wall(XT.now_ns() - arc.FEED_DELAY)[:10]                  # the trading day the feed's reach lies in
+    fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))
+    if fresh():
+        return ny
+    with _ASKING_GUARD:
+        lk = _ASKING.setdefault(("live", size, scope), threading.Lock())
+    with lk:
+        if not fresh():
+            try:
+                ingest.live_tail(size, scope, _cal())
+            except Exception:
+                pass
+    return ny
 
 
-def _forming_rows(label):
-    """THE SESSION UNDER WAY: its 1-minute candles so far, from Polygon's feed (15 minutes delayed; polygon_fetch.candles) - never kept
-    (the archive holds a session once it has settled). Asked only in the hours new candles can arrive (a session day's pre-market start to
-    its after-hours end plus the feed's delay), at most every 30 s per name; a feed error keeps the last good rows."""
+def live_ahead(sids, size, workers=16):
+    """THE SESSION UNDER WAY FOR MANY NAMES AT ONCE (2026-10-13): for each name, the record a read of `size` will take the day from (the
+    largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
+    500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies share the market's one reply."""
+    from concurrent.futures import ThreadPoolExecutor
+    import candle_store as cs
+    ds = dq._load()
     cal = _cal()
-    today = XT.today()
-    now_i = XT.inst(XT.now())
-    if not cal.has(today) or not (cal.parts(today)[0] <= now_i < cal.parts(today)[3] + arc.FEED_DELAY):
-        return []
-    ent = _FORMING.get(label)
-    now = time.time()
-    if ent and ent[1] == today and (now - ent[0]) < _FORMING_TTL:
-        return ent[2]
-    try:
-        rows = pf.results(pf.candles("1minute", label.replace("-", "."), today, today, pf.key()))
-    except Exception:
-        rows = ent[2] if (ent and ent[1] == today) else []
-    _FORMING[label] = (now, today, rows)
-    return rows
+    sizes = largest_first(cal, cs.sizes())
+    jobs = []
+    for sid in sids:
+        m = _rec(ds, sid)
+        lab = dq.ticker_now(m) if m is not None else None
+        if not lab:
+            continue
+        for r_size in sizes:
+            if XT.nests(cal, r_size, size):
+                jobs.append((r_size, lab.replace("-", ".")))
+                break
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(lambda j: _live(*j), jobs))
 
 
 def _accessor_selftest(chk):
@@ -1142,7 +1150,7 @@ def _accessor_selftest(chk):
     import paths as _p
     cal = _cal()
     td = Path(tempfile.mkdtemp(prefix="orchard-accessor-"))
-    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.today, XT.now, globals()["_forming_rows"])
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.today, XT.now, globals()["_live"])
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
     one = XT.span(cal, XT.parts_ns(cal, week[0])[1], "1m")
     M1 = one[1] - one[0]                                      # a minute, as the one cut measures it
@@ -1280,19 +1288,38 @@ def _accessor_selftest(chk):
         XT.now = lambda: XT.moment(XT.et(week[4], "11:00"))
         asked = []
         feed = [bar(week[4], "08:00", 99.0)] + session(week[4], 80.0)[:90]      # a pre-market minute, then the session to 10:59
-        globals()["_forming_rows"] = lambda lab: asked.append(lab) or feed
+
+        def live_stub(size, scope):                                # THE FEED'S REPLY INTO THE STORE'S TAIL, in the archive's two shapes: the market's one reply (F's candle of the day so far, as Polygon's day record would read it) or the name's own minutes; a fresh tail asks nothing (_live's rule)
+            tl = cs.tail_of(size, scope)
+            if tl is not None and tl[0] == week[4]:
+                return week[4]
+            asked.append((size, scope))
+            sess = feed[1:]
+            if cs.market(size):
+                vwap = sum(x["vw"] * x["v"] for x in sess) / sum(x["v"] for x in sess)
+                day = [{"T": scope, "t": feed[0]["t"], "o": sess[0]["o"], "h": max(x["h"] for x in sess), "l": min(x["l"] for x in sess), "c": sess[-1]["c"], "v": float(sum(x["v"] for x in sess)), "vw": vwap, "n": sum(x["n"] for x in sess)}]
+                rows_ = cs.encode(day, size, "rig", cal)
+            else:
+                rows_ = cs.encode(feed, size, "rig", cal)
+            cs.tail(size, scope, week[4], XT.parts_ns(cal, week[4])[0], rows_, XT.now_ns() - arc.FEED_DELAY, XT.now_ns())
+            return week[4]
+        globals()["_live"] = live_stub
         live = candles("F", "1D", *XT.stretch(cal, week[0], week[4]))
         n_live = len(asked)
         sett = candles("F", "1D", *XT.stretch(cal, week[0], week[4]), forming=False)
         n_sett = len(asked)
         lw = candles("F", "1W", *XT.stretch(cal, week[0], week[4]))
-        chk("the session under way from the feed: Friday's candle its session minutes so far (the pre-market minute is not the session's), marked forming; the week takes them in; "
-            "the settled read asks the feed nothing and returns the days the dataset holds",
-            n_live > 0 and set(asked) == {"F"} and live[-1]["date"] == week[4] and live[-1].get("forming") is True and near(vals(live[-1]), by_hand(feed[1:]))
-            and [c["date"] for c in sett] == week[:4] and n_sett == n_live and len(asked) > n_sett and lw[-1]["c"] == feed[-1]["c"] and lw[-1].get("forming") is True)
+        f1 = candles("F", "15m", *XT.stretch(cal, week[4], week[4]))
+        chk("THE SESSION UNDER WAY IS THE STORE'S TAIL (2026-10-13): Friday's candle from the market's one reply (F's record of the day so far), written as the 1D file's tail, "
+            "marked forming; the week takes it in; the settled read asks nothing (the tail is fresh) and returns the days the dataset holds; a 15-minute read asks the name's own "
+            "minutes (the pre-market minute is not the session's) and the file's tail holds them - at 11:00 the 10:45 candle has just ended, nothing is under way at that size",
+            n_live == 1 and asked[0][1] == "F" and cs.market(asked[0][0]) and live[-1]["date"] == week[4] and live[-1].get("forming") is True and near(vals(live[-1]), by_hand(feed[1:]))
+            and [c["date"] for c in sett] == week[:4] and n_sett == n_live and lw[-1]["c"] == feed[-1]["c"] and lw[-1].get("forming") is True
+            and asked[-1][1] == "F" and not cs.market(asked[-1][0]) and len(f1) == 6 and f1[0]["o"] == feed[1]["o"] and not f1[-1].get("forming") and cs.tail_of("1m", "F") is not None and cs.tail_of("1m", "F")[0] == week[4],
+            (asked, len(f1)))
     finally:
         _p.ARCHIVE, _p.DERIVED, dq._load = real[0], real[1], real[2]
-        globals()["_held"], XT.today, XT.now, globals()["_forming_rows"] = real[3], real[4], real[5], real[6]
+        globals()["_held"], XT.today, XT.now, globals()["_live"] = real[3], real[4], real[5], real[6]
 
 
 def _selftest():

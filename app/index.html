@@ -876,16 +876,16 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
     if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render — and the chip meanwhile says "not answering" (see the fallback bar)
     delete _deriveSettle[ch];
     _deriveBusy[k] = true;
-    const jb = _startJobBar($("status"), (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + (dates[i] || "?") + " · " + w + " sessions" + (cw ? " · crowd " + cw : ""));
+    const jb = _startJobBar($("status"), (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + ((String(i).startsWith("live") ? "now" : dates[i]) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""));
     const ctrl = new AbortController();
     _deriveFlight[ch] = { k, job: jb.job, ctrl };
-    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&b=${_calT.post[i]}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}&job=${jb.job}`, { signal: ctrl.signal })   /* THE STRETCH: as of the cursor's trading day end; the window a signed size the server lays by the one cut, or since a moment */
+    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&b=${bOf(i)}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}&job=${jb.job}`, { signal: ctrl.signal })   /* THE STRETCH: as of the cursor's trading day end; the window a signed size the server lays by the one cut, or since a moment */
       .then(r => r.json()).then(d => {
         delete _deriveBusy[k]; jb.stop();
         if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
         delete _deriveErr[ch];                     // the server answered: the transport is healthy again
         if (d.aborted) { return; }                 // superseded on the server: discard, never cache — the newer fetch owns the frame
-        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; render();
+        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; if (String(i).startsWith("live") && d.laid) { _liveLast = d.laid; } render();
       })
       .catch(e => {
         delete _deriveBusy[k]; jb.stop(); if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
@@ -949,20 +949,6 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
   }
   return null;
 }
-const _liveDerCache = {}, _liveDerBusy = {}, _liveDerSpy = {};
-function liveGet(name, set) {                      // today·LIVE metric from /derivelive (server computes from the /snapshot feed) -> {ticker: value|{v,c}}; versioned by the snapshot the client holds
-  if (!_snap.rows) { return null; }               // no snapshot yet
-  const k = name + "|" + set + "|" + _snap.at;
-  if (k in _liveDerCache) { return _liveDerCache[k]; }
-  if (!_liveDerBusy[k]) {
-    _liveDerBusy[k] = true;
-    fetch(`/derivelive?name=${encodeURIComponent(name)}&set=${set}`)
-      .then(r => r.json()).then(d => { delete _liveDerBusy[k]; _liveDerCache[k] = d.values || {}; _liveDerSpy[k] = d.spy == null ? null : d.spy; render(); })
-      .catch(() => { delete _liveDerBusy[k]; });
-  }
-  return null;
-}
-function liveSpy(name, set) { if (!_snap.rows) { return null; } const v = _liveDerSpy[name + "|" + set + "|" + _snap.at]; return v == null ? null : v; }   // the served live SPY anchor beside the live return metric
 const _rankSrv = {}, _rankSrvBusy = {};
 let _rankSrvSeq = 0, _rankWant = "", _rankFlight = null;   // _rankFlight {k, job, ctrl}: the ONE in-flight List computation. A NEW query supersedes it — abort + /cancel, same rule as the map's channels (only the latest state deserves compute). The old "keeps computing, caches for the revisit" policy let a scrub stack 8-second screens that starved every cheap fetch behind the worker's GIL ("size = return computes forever", found 2026-08-27). _rankWant: the query the List is showing / waiting for RIGHT NOW — only its bar paints
 function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
@@ -999,17 +985,11 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
   }
   return null;
 }
-let _snap = { rows: null, at: 0, busy: false };    // whole-market live snapshot for the "today · LIVE" window (server caches 55s; we poll every minute while the window is on)
-function snapTick(force) {
-  if (!mapLive()) { return; }
-  if (_snap.busy || (!force && _snap.rows && Date.now() - _snap.at < 55000)) { return; }
-  _snap.busy = true;
-  fetch("/snapshot").then(r => r.json())
-    .then(d => { _snap = { rows: d.rows || {}, at: Date.now(), busy: false, err: d.error || null }; render(); })
-    .catch(() => { _snap.busy = false; _snap.err = "snapshot unreachable (needs the server)"; $("status").textContent = "today snapshot unreachable (needs the server)"; });
-}
-setInterval(() => snapTick(false), 15000);         // no-op unless the today window is selected and the data has gone stale
 
+let _liveStamp = 0, _liveLast = null;              // the moment a "today · LIVE" frame was asked at (the asks' key) and the last live reply's laid stretch: the frame is asked again once the feed may hold a newer candle (the reply's `again`, the feed's own candle length - the page keeps no clock of its own)
+function liveTick() { if (!mapLive()) { return; } if (!_liveLast || Date.now() - _liveLast.b >= _liveLast.again) { _liveStamp = Date.now(); render(); } }
+setInterval(liveTick, 15000);                      // no-op unless the today window is selected
+function bOf(i) { return String(i).startsWith("live") ? Date.now() : _calT.post[i]; }   // the moment a frame is asked as of: the cursor's trading day end, or now for the session under way
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
 // boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
@@ -5960,7 +5940,6 @@ let _cmCurInit = false, _cmCurRestored = false;   // the co-move pane's cursor: 
 function render() {
   if (!dates || !dates.length) { return; }         // NOT BOOTED YET: render draws the calendar's data and boot() is what lands it. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
-  if (liveWin) { snapTick(false); }
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
   { const cs = $("cmSlider");                                    // the co-move pane's own cursor: same calendar, its own position (parked at the live edge until it is moved)
     if (!_cmCurInit) { _cmCurInit = true; cs.min = 0; cs.max = dates.length - 1; if (!_cmCurRestored) { cs.value = dates.length - 1; } }   // "0" is a TRUTHY string, so a plain falsy test never fired - park it explicitly, once (the legal range is applied right below, every render)
@@ -5972,7 +5951,7 @@ function render() {
   const _gv0 = $("mapGroup").value, _grpClu = _gv0 === "tree" || _gv0 === "flat";   // the groupings that READ THE TREE (cluster tree, all clusters): they share the clustering window, the freeze, the not-in-the-tree box
   const _mfz = _grpClu ? mapFrozen() : null, _sinceF = !!(_mfz && $("colorOffset").value === "freeze"), _since0 = _sinceF && i - _mfz.wb <= 0;
   const _coSel = _sinceF ? "@" + _calT.pre[Math.min(dates.length - 1, _mfz.wb + 1)] : ($("colorOffset").value || "-21D");   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window); since-freeze reads as a TRAILING window of (cursor - freeze) sessions
-  const colorW = liveWin ? "-1D" : _coSel;   // the color channel's window WIDTH
+  const colorW = _coSel;   // the color channel's window WIDTH
   const co = String(_coSel)[0] === "+" ? _coSel : "";   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
   const coW = colorW, coSlots = (co && _coShown && _coShown.laid) ? _coShown.laid.slots : 0;   // the color channel's effective window WIDTH
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
@@ -6090,10 +6069,12 @@ function render() {
   const rankR = rankMode && !expWait ? rankingGet(uset, i, sizeKey, sizeW, sizeKey === "rscrowd" ? $("tileCrowdWin").value : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "") : null;
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the universe's membership is landing: no values are asked for the wrong set */ }
-  else if (liveWin) {                              // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
-    _coShown = { want: _coSel, live: true };   // today·LIVE serves the snapshot's intraday values: the color's own window (past or future) applies only at a historical cursor — the legend says so
-    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
-    if (showPrice) { priceVals = liveGet("price", uset); }
+  else if (liveWin) {                              // today · LIVE: the same measures as of NOW - the session under way is the store's own tail (the feed's reply in the one format), read by the matrix like any candle; asked again each minute (_liveStamp)
+    const il = "live:" + _liveStamp;
+    _coShown = { want: _coSel, win: coW, live: true, laid: deriveLaid(colorKey, uset, il, coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, il, sizeW, "size", sizeKey === "rscrowd" ? $("tileCrowdWin").value : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
+          colorVals = deriveGet(colorKey, uset, il, coW, "color", colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "");
+    if (showPrice) { priceVals = deriveGet("price", uset, il, sizeW, "price", "", tileRes); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
     else {
@@ -6181,12 +6162,12 @@ function render() {
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
     const _de = _deriveErr.size || _deriveErr.color;               // a transport failure must never wear the "computing" costume — say it (retries run ~every 4s)
-    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching today's whole-market snapshot" : (mapWhys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince });
+    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching the session under way" : (mapWhys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     _frameLine = { text: liveWin
-      ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / price work around the clock; market cap needs a share count"
-         : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
+      ? (!rows.length ? "today · LIVE: nothing valued yet - the session under way is being asked"
+         : `${rows.length} stocks · today LIVE (15-min delayed) · as of ${(_coShown && _coShown.laid) ? new Date(_coShown.laid.b).toLocaleTimeString() : "…"}`)
       : `${rows.length} stocks` + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : ""), live: liveWin };
     sayFrameLine();                                 // the frame's line, with the last pick's note riding it (a pick that only pointed says the chart stayed closed and why)
   }
@@ -6264,13 +6245,13 @@ function render() {
     const el = $("legAt");
     if (!c || !c.want) { el.style.display = "none"; }
     else { el.style.display = "";
-      el.textContent = c.live ? "color window " + winWords(c.want) + " needs a historical cursor" :
+      el.textContent = c.live ? "color ← " + winWords(c.win) + " as of now" :
         c.since ? "color ← since " + c.since + (c.sessions ? " (" + c.sessions + " session" + (c.sessions === 1 ? "" : "s") + ")" : " (0 sessions: nothing has happened yet, every return 0%)") :
         (c.win && String(c.win)[0] === "+") ? "color " + winWords(c.win) + (c.laid ? " → " + c.laid.to : "") :
                  "color ← its own window " + winWords(c.win);
       el.style.color = "#e0a52e"; } }
   const spyRet = (colorKey === "return" && !expWait && !_since0)   // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market) — SERVED beside the return metric's own reply (/derive · /derivelive carry `spy`), null until it lands
-    ? (liveWin ? liveSpy("return", uset) : deriveSpy("return", uset, i, coW, colRes))   // the SPY anchor rides the color channel: over the forward gap, or the color's own trailing window
+    ? deriveSpy("return", uset, liveWin ? "live:" + _liveStamp : i, coW, colRes)   // the SPY anchor rides the color channel: over the forward gap, or the color's own trailing window
     : null;
   $("legSpy").style.display = spyRet == null ? "none" : "";
   if (spyRet != null) {
