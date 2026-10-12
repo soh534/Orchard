@@ -457,28 +457,43 @@ def _meta(m):
     return d
 
 
-def members(kind="sp500", floor=FLOOR, i=None):
-    """The universe's MEMBERSHIP as metadata JSON — the browser holds no price matrix, so this is what it
-    boots on and asks per day. i=None: every record in the universe on at least one day (the same list a
-    slice carries) + the calendar; i=<day index>: the tickers whose membership holds ON that day (the
-    umask at i — the SAME membership every server derivation uses at that cursor). Cached per dataset."""
+def _meta_moments(ds, m):
+    """A record's metadata for the page: the identity facts, its life as moments (first = the start of its first kept trading day,
+    last = the end of its last one, epoch ms; none without cells)."""
+    mx = ds["matrix"]
+    d = _meta(m)
+    held = m.get("row") is not None and m["last"] >= m["first"]
+    d["first"] = int(mx["starts"][m["first"]]) // 1_000_000 if held else None
+    d["last"] = int(mx["ends"][m["last"]]) // 1_000_000 if held else None
+    return d
+
+
+def members(kind="sp500", floor=FLOOR, at=None):
+    """The universe's MEMBERSHIP as metadata JSON - the browser holds no price matrix, so this is what it boots on and asks as of a
+    moment. at=None: every record in the universe on at least one trading day (the same list a slice carries) + the kept data's life
+    ([a, b) in epoch ms: the first kept trading day's start to the last one's end - the stretch every pane's slider walks); at=<moment,
+    nanoseconds>: the ids whose membership holds as of it - on the trading day begun before the moment (the day a measure ending there
+    reads: a moment at a day's end names that day, one inside a day names it too). Cached per dataset."""
     ds = _load()
-    key = ("members", kind, float(floor), None if i is None else int(i))
+    mx = ds["matrix"]
+    key = ("members", kind, float(floor), None if at is None else int(at))
     _members_cache = _cache(ds, "members")
     hit = _members_cache.get(key)
     if hit is not None:
         return hit
-    if i is None:
-        out = {"set": kind, "dates": ds["dates"], "members": [_meta(m) for m in ds["recs"] if umask(ds, m, kind, floor).any()]}
+    if at is None:
+        out = {"set": kind, "life": [int(mx["starts"][0]) // 1_000_000, int(mx["ends"][-1]) // 1_000_000],
+               "members": [_meta_moments(ds, m) for m in ds["recs"] if umask(ds, m, kind, floor).any()]}
     else:
-        i = int(i)
-        if i < 0 or i >= len(ds["dates"]):
-            raise ValueError(f"day index {i} outside the calendar (0..{len(ds['dates']) - 1})")
+        at = int(at)
+        i = int(np.searchsorted(mx["starts"], at, side="right")) - 1
+        if i < 0 or i >= len(mx["starts"]):
+            raise ValueError("the moment %s lies outside the kept trading days" % XT.wall(at))
         names = []
         for m in ds["recs"]:
             if m["first"] <= i <= m["last"] and umask(ds, m, kind, floor)[i - m["first"]]:
                 names.append(m["t"])
-        out = {"set": kind, "i": i, "names": names}
+        out = {"set": kind, "at": at // 1_000_000, "names": names}
     body = json.dumps(out).encode("utf-8")
     _members_cache[key] = body
     return body
@@ -596,7 +611,7 @@ def members_named(tickers):
     dataset's identity facts about each, no universe. An id the dataset lacks is simply absent."""
     ds = _load()
     want = set(tickers)
-    return json.dumps({"members": [_meta(m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
+    return json.dumps({"members": [_meta_moments(ds, m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
 
 
 def close_asof(ticker, date):
@@ -749,9 +764,12 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
         t0 = time.time()
         mem = json.loads(members(kind))
         print(f"{kind:9} members: {len(mem['members'])} records, {len(members(kind))/1e3:.0f} KB, {time.time()-t0:.2f}s")
-        if [m["t"] for m in mem["members"]] != [m["t"] for m in n["members"]] or mem["dates"] != n["dates"]:
-            fails.append(f"{kind}: /members records or calendar differ from the slice")
-        for k in [k for k in META_KEYS if k != "earn"]:
+        mx_ = _load()["matrix"]
+        if [m["t"] for m in mem["members"]] != [m["t"] for m in n["members"]] or mem["life"] != [int(mx_["starts"][0]) // 1_000_000, int(mx_["ends"][-1]) // 1_000_000]:
+            fails.append(f"{kind}: /members records or the kept data's life differ from the slice")
+        if any((a.get("first") is None) != (b_["last"] < b_["first"]) for a, b_ in zip(mem["members"], n["members"])) or any(a["first"] >= a["last"] for a in mem["members"] if a.get("first") is not None):
+            fails.append(f"{kind}: a record's life (first, last as moments) does not match its cells")
+        for k in [k for k in META_KEYS if k not in ("earn", "first", "last")]:
             if any(a.get(k) != b_.get(k) for a, b_ in zip(mem["members"], n["members"])):
                 fails.append(f"{kind}: metadata field {k} differs from the slice")
         for a in n["members"]:                                       # two producers reading one field agree by construction, so the label itself is checked
@@ -760,13 +778,16 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
                 fails.append(f"{kind}: {a['t']} serves sector {a['sector']!r} / {a['sector_src']!r}, not its macro family")
     ds = _load()
     N = len(ds["dates"])
-    sp_ = set(json.loads(members("sp500", i=N - 1))["names"]); wm_ = set(json.loads(members("world", i=N - 1))["names"]); got_ = set(json.loads(members("sp500macro", i=N - 1))["names"])
+    at_ = lambda i_: int(ds["matrix"]["ends"][i_])                      # the moment a kept trading day ends: the members as of it are that day's
+    sp_ = set(json.loads(members("sp500", at=at_(N - 1)))["names"]); wm_ = set(json.loads(members("world", at=at_(N - 1)))["names"]); got_ = set(json.loads(members("sp500macro", at=at_(N - 1)))["names"])
     macro_ = {holder_of(t, ds) for t in MACRO_FAMILY if holder_of(t, ds) in wm_}   # the macro instruments alive on the last day (the world holds all of them by construction)
     print(f"sp500macro {len(got_)} names on the last day = {len(sp_)} index members + {len(macro_)} macro instruments")
     if got_ != sp_ | macro_ or len(macro_) < 20 or (sp_ & macro_):
         fails.append(f"sp500macro: the last day's members are not the index's plus the macro instruments ({len(got_)} vs {len(sp_ | macro_)})")
     for kind, i in (("sp500", N - 1), ("sp500", 0), ("expanded", N - 1), ("expanded", 1000)):   # per-day membership == the names whose masked px at i is present (the slice's own rule)
-        got = set(json.loads(members(kind, i=i))["names"])
+        got = set(json.loads(members(kind, at=at_(i)))["names"])
+        if i < N - 1 and set(json.loads(members(kind, at=at_(i) + 1))["names"]) != set(m["t"] for m in ds["recs"] if m["first"] <= i + 1 <= m["last"] and umask(ds, m, kind, FLOOR)[i + 1 - m["first"]]):
+            fails.append(f"{kind} day {i}: a moment just after the day's end names the next day's members")
         want = set()
         for m in ds["recs"]:
             if m["first"] <= i <= m["last"]:

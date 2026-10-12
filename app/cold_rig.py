@@ -124,7 +124,8 @@ def main():
     check(caps and all(v is None for v in caps.values()),
           "MARKET CAP IS NULL WITHOUT A SHARE COUNT - never 0.0", f"{len(caps)} names, {len(zeros)} zeros")
     U = E.universe("full", 0.0)                                  # (the top-cap strategy's own checks went with it, 2026-10-02: no strategy left ranks by market cap; the null law is checked on the derivation above)
-    wt = comove.world_tree(U, 0, N - 1)
+    import film as _film
+    wt = comove.world_tree(_film._struct(U, 0, N - 1))
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")) and "root" in wt,
           "the world tree measures every PRICED name - share counts are not its gate (2026-09-04: the tree replaced the share-gated structure)", f"N={wt['N']}")
     exp = json.loads(dq.members("expanded", dq.FLOOR))

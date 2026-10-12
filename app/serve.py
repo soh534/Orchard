@@ -937,7 +937,44 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
-        if self.path.startswith("/calendar"):               # THE EXCHANGE'S SESSIONS FOR THE CHART'S TIME (2026-10-09): each session's regular open and close and its trading day's start and end (ms) from `from` through today, and how many candles of each size in `sizes` a session holds - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
+        if self.path.startswith("/slots"):                  # THE SLOTS OF A SIZE OVER A STRETCH (the world program's step 4, 2026-10-13): every candle the one cut lays over [a, b) - a pane's slider walks them, its cursor one of them; binary: n starts then n ends, float64 epoch ms (exchange_time.slots is the bottom layer; the page lays nothing)
+            from urllib.parse import urlparse, parse_qs
+            import exchange_time as _XT
+            import candles as _candles
+            import numpy as _np
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                res = g1("res")
+                if not res or g1("a") in (None, "") or g1("b") in (None, ""):
+                    raise ValueError("the slots of a size over a stretch: res=<size>&a=<epoch ms>&b=<epoch ms>")
+                parts, pool = _candles.parts_of_eth(g1("eth") or "0")
+                sl = _XT.slots(_XT.Calendar.xnys(), int(g1("a")) * 1_000_000, int(g1("b")) * 1_000_000, res, parts, pool)
+                arr = _np.array([[s_ for s_, _e in sl], [e_ for _s, e_ in sl]], dtype=_np.int64).reshape(2, -1) // 1_000_000
+                body = arr.astype(_np.float64).tobytes()
+            except (ValueError, KeyError) as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/words"):                  # each size as a person says it (exchange_time.words): /words?sizes=1D,15m,126D
+            from urllib.parse import urlparse, parse_qs
+            import exchange_time as _XT
+            q = parse_qs(urlparse(self.path).query)
+            szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
+            try:
+                self._reply(json.dumps({"words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            return
+        if self.path.startswith("/calendar"):               # THE EXCHANGE'S SESSIONS (2026-10-09; since step 4 the page asks /slots and /words instead - a rig may still read the calendar's own facts here): each session's regular open and close and its trading day's start and end (ms) from `from` through today, and how many candles of each size in `sizes` a session holds - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
             q = parse_qs(urlparse(self.path).query)
@@ -1077,9 +1114,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
         # shows is served: /candles, /derive, /backtest, ...). /members?set=sp500|expanded[&floor=] -> the
-        # calendar + every record in the universe on at least one day (identity facts: t, name, sector +
-        # sector_src, gics, sic, type, kind, shares, eps, earn, first, last — no market cap: computed per
-        # day by /derive); &i=<day> -> the tickers whose membership holds
+        # kept data's life + every record in the universe on at least one trading day (identity facts: t, name, sector +
+        # sector_src, gics, sic, type, kind, shares, eps, earn, first, last - the record's life as moments; no market cap:
+        # computed by /derive); &at=<epoch ms> -> the ids whose membership holds as of that moment (the trading day begun before it)
         # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
         # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
         # ?find=<typed text> -> the security the text names (dataset_query.resolve: an id, the holder of the ticker exactly, else of its
@@ -1102,8 +1139,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else:
                     kind = (q.get("set") or ["sp500"])[0]
                     floor = float((q.get("floor") or ["50000000"])[0])
-                    i = (q.get("i") or [None])[0]
-                    body = dataset_query.members(kind, floor, None if i in (None, "") else int(i))
+                    at = (q.get("at") or [None])[0]
+                    body = dataset_query.members(kind, floor, None if at in (None, "") else int(at) * 1_000_000)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
@@ -1317,7 +1354,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import strategy as _eng, tape as _tape, random as _rnd
             q = parse_qs(urlparse(self.path).query)
             try:
+                import dataset_query as _dq
                 U = _eng.universe(); N = len(U["dates"])
+                mx_ = _dq._load()["matrix"]
                 use1 = (q.get("v1") or ["0"])[0] == "1"; use2 = (q.get("v2") or ["0"])[0] == "1"; last = (q.get("not") or [""])[0]
                 stocks = U["stocks"]; dealt = None
                 for tries in range(60):
@@ -1332,7 +1371,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cs = cases[_rnd.randrange(len(cases))]; key = f"{s['t']}|{cs['t']}|{cs['ver']}"
                     if key == last and tries < 59:
                         continue
-                    dealt = {"ticker": s["t"], "bar": cs["t"], "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
+                    dealt = {"ticker": s["t"], "bar": cs["t"], "t0": int(mx_["starts"][cs["t"]]) // 1_000_000, "t1": int(mx_["ends"][cs["t"]]) // 1_000_000,   # the bar's trading day as a stretch of moments (epoch ms): the chart lands on it
+                             "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
                 self._reply(json.dumps({"case": dealt}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
@@ -1346,11 +1386,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import strategy as _eng, random as _rnd
             q = parse_qs(urlparse(self.path).query)
             try:
+                import numpy as _np
+                import dataset_query as _dq
+                import exchange_time as _XT
+                import candles as _candles
                 U = _eng.universe(); N = len(U["dates"])
-                hzn = int((q.get("hzn") or ["21"])[0])
+                mx_ = _dq._load()["matrix"]
+                cal = _XT.Calendar.xnys()
+                hz = (q.get("hzn") or ["21D"])[0]                                   # the horizon: a size, the calendar's unit laid forward from the cut
+                n_, _u = _XT.size_of(hz)
+                parts, pool = _candles.parts_of_eth("0")
+                ms_ = lambda t_: int(t_) // 1_000_000
+                days_ = lambda cut_ns: max(1, _XT.count(cal, cut_ns, _XT.forward(cal, cut_ns, n_, "1" + hz[len(str(n_)):], parts, pool), "1D", parts, pool))   # the horizon as the die walks it: the trading days the forward window holds (the quiz counts the kept matrix's days until step 4c)
                 tk = (q.get("ticker") or [""])[0]
                 if tk:                                                              # score
-                    cut = int((q.get("cut") or ["0"])[0])
+                    cut_ns = int((q.get("cut") or ["0"])[0]) * 1_000_000
+                    cut = int(_np.searchsorted(mx_["starts"], cut_ns, side="right")) - 1   # the trading day begun before the cut moment (the cut is a day's end)
+                    hzn = days_(cut_ns)
                     rec = _eng.raw_rec(tk)
                     if rec is None:
                         raise ValueError("unknown ticker " + tk)
@@ -1361,16 +1413,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             break
                         j -= 1
                     ret = (p1 / px[cut] - 1) if (p1 is not None and px[cut] is not None and px[cut] > 0) else 0.0
-                    self._reply(json.dumps({"ticker": tk, "cut": cut, "hzn": hzn, "ret": ret, "died": j < fwd, "last": j}).encode(), code=200)
+                    after = min(N - 1, fwd + 10)
+                    self._reply(json.dumps({"ticker": tk, "cut": ms_(cut_ns), "hzn": hz, "ret": ret, "died": j < fwd, "last": ms_(mx_["ends"][j]),
+                                            "end": ms_(mx_["ends"][fwd]), "after": ms_(mx_["ends"][after]), "live": after >= N - 1}).encode(), code=200)   # end: the horizon's last trading day's end; after: ten trading days past it (the reveal's window end), live when that reaches the kept data's end
                     return
                 stocks = U["stocks"]; dealt = None
                 for _ in range(300):
                     s = stocks[_rnd.randrange(len(stocks))]
-                    cut = 252 + _rnd.randrange(N - 252 - hzn)
-                    px = s["px"]
-                    if px[cut] is None or px[cut - 251] is None or px[min(N - 1, cut + hzn)] is None:   # needs a year of history and a live horizon (skips pre-IPO / delisted draws)
+                    cut = 252 + _rnd.randrange(N - 253)
+                    hzn = days_(int(mx_["ends"][cut]))
+                    if cut + hzn > N - 1:
                         continue
-                    dealt = {"ticker": s["t"], "cut": cut, "hzn": hzn}; break
+                    px = s["px"]
+                    if px[cut] is None or px[cut - 251] is None or px[cut + hzn] is None:   # needs a year of history and a live horizon (skips pre-IPO / delisted draws)
+                        continue
+                    dealt = {"ticker": s["t"], "cut": ms_(mx_["ends"][cut]), "hzn": hz}; break
                 self._reply(json.dumps({"quiz": dealt}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)

@@ -32,6 +32,8 @@
   window.__forceSync = true;                        // tests draw the stock chart SYNCHRONOUSLY: rAF is FROZEN in a hidden/headless tab, so the rAF-scheduled chart draw never lands and every chart check would stall. Real users never set this; teardown restores it to false.
   const savedView = localStorage.getItem(VIEWKEY);   // restored at the end — the test's clicks must not overwrite the user's saved layout
   if (window.__bootWindow) { await window.__bootWindow; }   // the boot's default window has landed: no step races its reply
+  const dates = Array.from(_slots["1D"].starts, nyDate), _calT = { pre: _slots["1D"].starts, post: _slots["1D"].ends };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them (the page holds no list of days since step 4 - a test world is written by its dates); the sliders at 1-day candles count the same days
+  const dayIx = ms => dayOf(ms);                   // a moment's kept trading day (a record's life is moments: first, last)
 
   const box = document.createElement("div");
   box.style.cssText = "position:fixed;top:8px;right:8px;z-index:99999;background:#0d0f12;border:1px solid #3a4250;border-radius:6px;padding:10px 14px;font:12px/1.7 Consolas,monospace;color:#e6e6e6;max-width:460px;max-height:86vh;overflow:auto;box-shadow:0 4px 24px #000c";
@@ -167,7 +169,7 @@
     await until(() => document.querySelectorAll("#map rect").length > 10, 8000);   // let the treemap SETTLE — check 2 runs right after boot; a click into a still-transitioning treemap once charted a sector composite instead of the leaf
     const pick = () => {                              // a FULL-HISTORY leaf (trailing periods clamp at the listing date, so a young name makes the fixed-span asserts below misfire)
       const tiles = [...document.querySelectorAll("#map rect")].filter(r => (+r.getAttribute("width") || 0) > 20);
-      const full = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.first === 0; });   // first = the record's first day (metadata; the page holds no price arrays): 0 = listed since the calendar start
+      const full = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.first === _life[0]; });   // first = the record's life's start (metadata; the page holds no price arrays): the life's start = listed since the kept data began
       return full || tiles[Math.floor(tiles.length / 2)] || null;
     };
     let drew = false, wantTk = null;
@@ -240,10 +242,10 @@
   await step("start then End key", async () => {
     const first = chartFloor(selectedTicker);   // the stock's FIRST BAR per the app's own law
     click($("stepStart")); paint();
-    const atStart = await until(() => range().includes("→ " + dates[first]), 30000);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
+    const atStart = await until(() => range().includes("→ " + nyDate(first)), 30000);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
     key("End"); paint();
     const atEnd = await until(() => range().includes("→ " + liveEdgeDate()), 15000);
-    log(atStart && atEnd, "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + dates[first] + ")");
+    log(atStart && atEnd, "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + nyDate(first) + ")");
   });
 
   // 6c — start must be a WALL: neither ◀ nor a real drag may scrub past the first bar of data
@@ -252,14 +254,14 @@
   // date — on a full-history name the wall coincides with index 0 and can't catch that bug.
   await step("start is a wall: ◀ and drag can't pass it", async () => {
     const ipoChip = [...document.querySelectorAll("#watchlist .wchip")]
-      .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.first != null) ? s.first : -1 }; })   // first = the record's first day (metadata) — the same fact chartFloor reads
-      .filter(x => x.f > 0)
+      .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.first != null) ? s.first : -1 }; })   // first = the record's life's start, a moment (metadata) — the same fact chartFloor reads
+      .filter(x => x.f > _life[0])
       .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
     if (ipoChip) { click(ipoChip.c); paint(); }
     click($("stepStart")); paint(); await settled();
     const atWall = range();
     const first = chartFloor(selectedTicker);
-    const rightAnchored = atWall.includes("→ " + dates[first]);   // the wall view = first candle at the RIGHT edge — no exceptions
+    const rightAnchored = atWall.includes("→ " + nyDate(first));   // the wall view = first candle at the RIGHT edge — no exceptions
     click($("stepBack")); paint(); await settled();
     const stepHeld = range() === atWall;
     const pc = $("priceChart"), r = pc.getBoundingClientRect();
@@ -278,9 +280,9 @@
   // not relight the nearest small preset (the shipped bug: VCX at 78d lit 3M after a 6M click — the
   // click looked dead because the window was already everything and the only feedback lied)
   await step("short history: 6M click lights Max", async () => {
-    const young = Object.values(INSTR).filter(s2 => s2.first != null && s2.first > dates.length - 100 && !s2.synth).sort((p2, q2) => q2.first - p2.first)[0];   // the youngest name in the data
+    const young = Object.values(INSTR).filter(s2 => s2.first != null && dayIx(s2.first) > dates.length - 100 && !s2.synth).sort((p2, q2) => q2.first - p2.first)[0];   // the youngest name in the data
     if (!young) { log(true, "short history: 6M click lights Max", "no short-history name in the data — skipped"); return; }
-    const avail = dates.length - young.first, tkWas = selectedTicker, was = { ...view };
+    const avail = dates.length - dayIx(young.first), tkWas = selectedTicker, was = { ...view };
     exitSectors(); selectedTicker = young.t; _dockOpen.chart = true; setView(days(dates.length - 21, dates.length - 1, "1D"), true);   // a live window on it
     click(periodBtn("6M")); paint();
     await until(() => { const l = [...document.querySelectorAll("#stockPeriod button")].find(b => b.classList.contains("on")); return !!l && l.textContent === "Max"; }, 15000);
@@ -416,7 +418,7 @@
       setView(days(dates.length - 165, dates.length - 40, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
-      await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed date
+      await awaitFrame(() => rankStamp("asof") === paneLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed slot
       const row = $("rankBody").querySelector(".rrow");
       if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed)"); }
       const tkc = row.dataset.tk;
@@ -905,7 +907,7 @@
     const boxes = ["showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend"];
     const wasBox = {}, wasOwn = $("ownMode").value, wasSel = selectedTicker, wasChart = _dockOpen.chart;
     if (!(wasSel && INSTR[wasSel] && !INSTR[wasSel].synth)) {              // a lens needs a subject; pick a full-history member so no lens is starved of bars
-      const cand = stocks.find(x => x.first === 0);
+      const cand = stocks.find(x => x.first === _life[0]);
       if (cand) { selectedTicker = cand.t; }
     }
     _dockOpen.chart = true; _stockKey = ""; render();
@@ -959,7 +961,7 @@
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
-    const cand = INSTR.AMAT ? INSTR.AMAT : stocks.find(x => x.first === 0);   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
+    const cand = INSTR.AMAT ? INSTR.AMAT : stocks.find(x => x.first === _life[0]);   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
     if (cand) {
       selectedTicker = cand.t; paint();
       await awaitFrame(() => mapStamp("focus") === cand.t && document.querySelectorAll("#map .leaf").length > 3, 8000);   // the crowd is server-computed (egoGet) — wait for THIS focus's resolved frame, not a kept one
@@ -1062,7 +1064,7 @@
       const cur = +$("cmSlider").value, want = Math.max(0, cur - 5);
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input"));
       const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === dates[want] && _cmw.tree && _cmw.tree.prevB === _calT.post[cur]) break; await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === paneLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === _calT.post[cur]) break; await new Promise(r => setTimeout(r, 400)); }
       const v3 = { ...window.__worldVis };
       const linOk = v3.prevB === _calT.post[cur] && v3.continued >= 3;
       lawOk = lawOk && linOk;
@@ -1070,7 +1072,7 @@
       $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input"));
       {
         const t3 = Date.now();
-        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === dates[cur] && window.__worldVis && window.__worldVis.prevWb === want) break; await new Promise(r => setTimeout(r, 400)); }
+        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === paneLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === _calT.post[want]) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
         const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; drawComoveView(); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
@@ -1289,7 +1291,7 @@
       notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (last - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
-      $("cmFreeze").checked = was.freeze; $("cmFreezeAt").value = was.freezeAt; cmFreezeOption(was.freeze, was.freezeAt);
+      $("cmFreeze").checked = was.freeze; $("cmFreezeAt").value = was.freezeAt; cmFreezeOption(was.freeze, was.freeze ? nyDate(+was.freezeAt - 1) : "");
       $("cmPeriod").value = was.cmPeriod; $("cmPeriod").dispatchEvent(new Event("input")); $("cmColorWin").value = was.cmColorWin;
       $("sizeMetric").value = was.sizeMetric; $("tileWindow").value = was.tileWindow; $("colorOffset").value = was.colorOffset; $("mapGroup").value = was.mapGroup; $("mapGroup").dispatchEvent(new Event("input"));
       render();                                    // ranges back to the inherited windows before the cursors are put back
@@ -1312,7 +1314,7 @@
       if (wasF) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
       $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input"));
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
-      const landed = async (wb, ms) => { const t1 = Date.now(); while (Date.now() - t1 < ms) { drawComoveView(); if (_cmw.uni === "world" && _cmw.wb === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + _calT.post[wb] + "|") > 0 && !(_cmwColor(_cmw.vis.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
+      const landed = async (wb, ms) => { const t1 = Date.now(); while (Date.now() - t1 < ms) { drawComoveView(); if (_cmw.uni === "world" && _cmw.k === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + _calT.post[wb] + "|") > 0 && !(_cmwColor(_cmw.vis.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
       const cur0 = +$("cmSlider").value;
       if (!(await landed(cur0, 400000))) { notes.push("the cursor's frame never landed"); }
       const treeKey0 = _cmw.key, snap = () => { const m2 = new Map(); for (const it of _cmw.lay.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; }, pos0 = snap(), csig0 = _cmwColor(_cmw.vis.ids).sig;
@@ -1321,7 +1323,7 @@
       $("cmSlider").value = cur1; $("cmSlider").dispatchEvent(new Event("input"));
       const t2 = Date.now(); let coloured = false;
       while (Date.now() - t2 < 400000) { drawComoveView(); const c2 = _cmwColor(_cmw.vis.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
-      okPin = _cmw.key === treeKey0 && _cmw.wb === cur0 && +$("cmSlider").value === cur1;   // the structure stayed at the freeze date while the cursor moved
+      okPin = _cmw.key === treeKey0 && _cmw.k === cur0 && +$("cmSlider").value === cur1;   // the structure stayed at the freeze date while the cursor moved
       let moved = 0; for (const [id2, p2] of pos0) { const q2 = _cmw.lay.items.get(id2); if (!q2 || Math.hypot(q2.x - p2[0], q2.y - p2[1]) > 1e-9) { moved += 1; } }
       okPos = moved === 0 && _cmw.lay.items.size === pos0.size;
       okCol = coloured;
@@ -1333,7 +1335,7 @@
       notes.push("unfrozen: " + (okBack ? "the cursor's own tree adopted (" + dates[cur1] + ")" : "the cursor's tree never landed"));
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
-      $("cmFreeze").checked = wasF; $("cmFreezeAt").value = wasFa; cmFreezeOption(wasF, wasFa); $("cmColorWin").value = wasCW;
+      $("cmFreeze").checked = wasF; $("cmFreezeAt").value = wasFa; cmFreezeOption(wasF, wasF ? nyDate(+wasFa - 1) : ""); $("cmColorWin").value = wasCW;
       $("cmUniverse").value = wasU; $("cmUniverse").dispatchEvent(new Event("input"));
       $("cmSlider").value = wasS; $("cmSlider").dispatchEvent(new Event("input")); Object.assign(_cmwZ, zWas);
       if (!was) { click($("dockComove")); paint(); }
@@ -1579,7 +1581,7 @@
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
     let notes = [], okCtl = false, okOpt = false, okPin = false, okMem = false, okCol = false, okLeg = false, okRange = false, okSince = false, okGone = false, okBack = false;
-    const setCur = async k => { $("slider").value = k; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); await until(() => mapStamp("asof") === dates[+$("slider").value] && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint(); };
+    const setCur = async k => { $("slider").value = k; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); await until(() => mapStamp("asof") === paneLabel("map", +$("slider").value) && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint(); };
     const member = () => { const m2 = new Map(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (!d2) { continue; } const top2 = d2.ancestors().find(a2 => a2.depth === 1), nm = top2 ? String(top2.data.name || "") : ""; if (d2.data.row) { m2.set(d2.data.row.s.t, nm); } else { for (const L of d2.leaves()) { if (L.data.row) { m2.set(L.data.row.s.t, nm); } } } } return m2; };
     const colSig = () => [...$("map").querySelectorAll("g.leaf rect")].slice(0, 400).map(r => r.getAttribute("fill")).join("");
     try {
@@ -1593,7 +1595,7 @@
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent), 400000); paint();
       const key0 = _mapTree.key, mem0 = member(), sig0 = colSig();
       $("mapFreeze").click(); paint();                                     // REAL click: freeze at the cursor
-      okOpt = $("mapFreezeAt").value === dates[cur0] && [...$("colorOffset").options].some(o => o.value === "freeze" && o.textContent === "since " + dates[cur0]) && $("mapFreezeLbl").textContent === "as of " + dates[cur0];
+      okOpt = +$("mapFreezeAt").value === _calT.post[cur0] && [...$("colorOffset").options].some(o => o.value === "freeze" && o.textContent === "since " + dates[cur0]) && $("mapFreezeLbl").textContent === "as of " + dates[cur0];
       const cur1 = cur0 - 5;
       await setCur(cur1);
       okPin = _mapTree.key === key0 && +$("slider").value === cur1;      // the structure stayed at the freeze date while the cursor moved back
@@ -1740,7 +1742,7 @@
       _follow = { nodeId: boxes[0].data.id, b: wm.b, name: boxes[0].data.name }; paint();
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
       $("step").value = "5"; $("step").dispatchEvent(new Event("input", { bubbles: true })); click($("fwd")); paint();
-      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").wb === wm.wb + 5 && /^\d+ stocks/.test($("status").textContent), 120000); paint();
+      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").k === wm.k + 5 && /^\d+ stocks/.test($("status").textContent), 120000); paint();
       const ent2 = mapTree().tree, boxes2 = topOf().filter(c => c.data.own);
       const kept = boxes2.filter(c => chains0.has(c.data.chain));
       const okCont = !!(ent2 && ent2.events) && kept.length > boxes2.length / 2 && kept.every(c => c.data.name === chains0.get(c.data.chain) || !own[c.data.id] || !own[c.data.id].includes(chains0.get(c.data.chain)));   // a kept chain keeps its name unless the bearer left (then the registry re-named it, by the rule)
@@ -2448,7 +2450,7 @@
     try {
       const optsOf = id => [...$(id).options].map(o => o.value).join(",");
       const last = dates.length - 1;
-      const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&i=" + last).then(x => x.json())));
+      const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&at=" + _calT.post[last]).then(x => x.json())));
       const S = new Set(sp.names), M = new Set(mx.names), W = new Set(wd.names), extra = [...M].filter(t => !S.has(t));
       ok = optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
       note = "map options " + optsOf("mapUniverse") + " \u00b7 pane options " + optsOf("cmUniverse") + " \u00b7 last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) \u00b7 label '" + uniLabel("sp500macro") + "'";
@@ -2538,12 +2540,12 @@
       _dockOpen.rank = true; _dockKey = ""; paint();
       const iL = dates.length - 150;
       $("rankSlider").value = iL; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      await awaitFrame(() => rankStamp("asof") === dates[iL] && $("rankBody").querySelector(".rrow"), 15000);
-      const ranked = rankStamp("asof") === dates[iL], readout = $("rankAt").textContent === dates[iL], mapStayed = $("slider").value === sWas;
+      await awaitFrame(() => rankStamp("asof") === paneLabel("rank", iL) && $("rankBody").querySelector(".rrow"), 15000);
+      const ranked = rankStamp("asof") === paneLabel("rank", iL), readout = $("rankAt").textContent === paneLabel("rank", iL), mapStayed = $("slider").value === sWas;
       click($("syncBtn")); paint();                                       // SYNC: every pane at the date set last - the List's
       const adopted = +$("slider").value === iL && +$("cmSlider").value === iL;
       $("slider").value = iL - 30; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const mirrored = +$("rankSlider").value === iL && $("rankAt").textContent.endsWith(dates[iL]);   // a later treemap scrub leaves the List where it is (nothing mirrors)
+      const mirrored = +$("rankSlider").value === iL && $("rankAt").textContent.endsWith(paneLabel("rank", iL));   // a later treemap scrub leaves the List where it is (nothing mirrors)
       saveView(); const saved = JSON.parse(localStorage.getItem(VIEWKEY));
       const carried = saved.rankAtEnd === false && +saved.rankSlider === iL;
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
@@ -3929,13 +3931,13 @@
   await step("signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", async () => {
     let ok = false, note = "";
     try {
-      const late = Object.values(INSTR).filter(s => s && !s.synth && s.first != null && s.first > 400 && s.first < dates.length - 300 && stocks.some(x => x.t === s.t)).sort((x, y) => y.first - x.first)[0];
+      const late = Object.values(INSTR).filter(s => s && !s.synth && s.first != null && dayIx(s.first) > 400 && dayIx(s.first) < dates.length - 300 && stocks.some(x => x.t === s.t)).sort((x, y) => y.first - x.first)[0];
       if (!late) { throw new Error("no late-listed name in the universe to test with"); }
-      const a = Math.max(0, late.first - 200), b = dates.length - 1, spec = "swturnwig:2~xnext_open/resting";
+      const lateK = dayIx(late.first), a = Math.max(0, lateK - 200), b = dates.length - 1, spec = "swturnwig:2~xnext_open/resting";
       const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close&res=1D").then(r => r.json());
       const eq = d.bt.spyEq, first = eq.findIndex((v, i) => i >= a && v != null);
-      ok = first >= late.first && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first, b + 1).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
-      note = late.t + " listed " + dates[late.first] + ", window from " + dates[a] + ": buy & hold starts " + (first >= 0 ? dates[first] : "never") + " at " + (first >= 0 ? eq[first] : "-") + ", drawdown served=" + !!d.bt.ddBench;
+      ok = first >= lateK && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first, b + 1).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
+      note = late.t + " listed " + dates[lateK] + ", window from " + dates[a] + ": buy & hold starts " + (first >= 0 ? dates[first] : "never") + " at " + (first >= 0 ? eq[first] : "-") + ", drawdown served=" + !!d.bt.ddBench;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", note);
   });
@@ -4148,9 +4150,9 @@
         && _mapRanked.hidden === 0 && N === _mapRanked.names && B.every((b, k) => b.recipe && b.recipe.lo === 20 * k + 1 && b.recipe.hi === 20 * k + b.rows.length && b.recipe.as_of === _calT.post[dates.length - 60]);
       // THE SEAM (2026-10-08): the boxes are the server's ranking AS OF the close; the map's other groupings size the same tiles by /derive over the
       // whole dataset - for a measure not in price units (beta) both must order the day's names the same, value for value
-      const iC = dates.length - 60, wC = mapWinDays();
+      const iC = dates.length - 60, wC = mapWin();   // the tiling window as the page names it (a signed size the server lays)
       await until(() => !!deriveGet("beta", "sp500", iC, wC, "suite-seam"), 60000);
-      const dv = deriveGet("beta", "sp500", iC, wC, "suite-seam"), byDerive = (setMembers("sp500", iC) || stocks).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
+      const dv = deriveGet("beta", "sp500", iC, wC, "suite-seam"), byDerive = (setMembers("sp500", _calT.post[iC]) || stocks).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
       const flat = B.flatMap(b => b.rows), seamOk = byDerive.length === flat.length && flat.every((r, k) => r.s.t === byDerive[k] || dv[r.s.t] === dv[byDerive[k]]) && flat.every(r => Math.abs(r.sz - dv[r.s.t]) < 1e-9);
       const ranked = vals.every((v, k) => k === 0 || Math.min(...vals[k - 1]) >= Math.max(...v));
       const named = B[0].name.startsWith("#1\u201320 ") && B[1].name.startsWith("#21\u201340 ");
@@ -4345,7 +4347,7 @@
         return null;
       };
       await until(() => { drawComoveView(); return _cmw.uni === "sp500" && el.clientWidth > 0 && !!target(); }, 400000);
-      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.wb;
+      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.k;
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
       const key = selectedTicker || "", got = await groupLanded(key, 400000), inst = INSTR[key] || {};   // a cluster's members as of a past day are computed cold on the server (minutes for the whole index - the owed cost noted 2026-10-12): the wait the tree itself gets
@@ -4496,7 +4498,7 @@
   await step("Fundamentals tab: renders, sums, memoizes", async () => {
     const wasOpen = _dockOpen.fund;
     if (!selectedTicker || !INSTR[selectedTicker] || INSTR[selectedTicker].synth) {   // ensure a SUBJECT is charted — prior checks (ego survives-no-focus, 15L) clear the selection, and with none charted the panel sits on "click a stock first" forever. Chart via the REAL search box, like the PIT check.
-      const cand = stocks.find(x => x.first === 0);
+      const cand = stocks.find(x => x.first === _life[0]);
       if (cand) { $("search").value = cand.t; $("search").dispatchEvent(new Event("input", { bubbles: true })); $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); paint(); }
     }
     if (!_dockOpen.fund) { click($("dockFund")); }

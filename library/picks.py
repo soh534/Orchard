@@ -15,19 +15,22 @@ import indicators as I
 
 
 
+def _ended(t):
+    """The moment the exchange date t ends (nanoseconds): the one door where the pick date becomes time."""
+    import candles as _c
+    import exchange_time as XT
+    return XT.stretch(_c._cal(), None, t)[1]
+
+
 def _members_asof(universe, t):
     import json
     import dataset_query as dq
-    cal = json.loads(dq.members(universe, dq.FLOOR, None))["dates"]
-    if t not in cal:
-        raise ValueError("pick date %s is not a session in the dataset" % t)
-    return list(json.loads(dq.members(universe, dq.FLOOR, cal.index(t)))["names"])
+    return list(json.loads(dq.members(universe, dq.FLOOR, _ended(t)))["names"])
 
 
 def _bars_upto(ticker, t):
     import candles as _c
-    import exchange_time as XT
-    return [b for b in _c.candles(ticker, "1D", None, XT.stretch(_c._cal(), None, t)[1], forming=False) if b.get("date") <= t]
+    return [b for b in _c.candles(ticker, "1D", None, _ended(t), forming=False) if b.get("date") <= t]
 
 
 def names_of(spec, t, members_of=None, bars_of=None, bench=None):
