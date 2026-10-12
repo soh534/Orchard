@@ -34,6 +34,7 @@
   if (window.__bootWindow) { await window.__bootWindow; }   // the boot's default window has landed: no step races its reply
   const dates = Array.from(_slots["1D"].starts, nyDate), _calT = { pre: _slots["1D"].starts, post: _slots["1D"].ends };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them (the page holds no list of days since step 4 - a test world is written by its dates); the sliders at 1-day candles count the same days
   const dayIx = ms => dayOf(ms);                   // a moment's kept trading day (a record's life is moments: first, last)
+  const _dayIdx = new Map(dates.map((d, i) => [d, i])), _dayEndedBy = ms => slotEndedBy("1D", ms);   // the rig's date -> day index, and the last trading day ended by a moment (the page's own were deleted with its day grid)
 
   const box = document.createElement("div");
   box.style.cssText = "position:fixed;top:8px;right:8px;z-index:99999;background:#0d0f12;border:1px solid #3a4250;border-radius:6px;padding:10px 14px;font:12px/1.7 Consolas,monospace;color:#e6e6e6;max-width:460px;max-height:86vh;overflow:auto;box-shadow:0 4px 24px #000c";
@@ -336,14 +337,14 @@
     await until(() => { const W = drawn(); return !!W && !W.pending && W.a < 0 && W.b >= 0; }, 30000);   // the birth view landed: emptiness left of the first candle
     const W = drawn(), okIv = $("stockInterval").value === ivWas;     // candle size SURVIVES
     const endT = lastDrawnMs();
-    const okAnchor = !!W && W.a < 0 && W.b >= 0 && endT != null && endT > _calT.pre[first] && endT <= _calT.post[first];   // the window ends with the first slot: its last drawn candle there, emptiness to its left
+    const okAnchor = !!W && W.a < 0 && W.b >= 0 && endT != null && endT > first && endT <= _calT.post[dayIx(first)];   // the window ends with the first slot: its last drawn candle there, emptiness to its left (first = the life's start, a moment)
     const okSpan = view.b !== "live";
     const width = W ? W.b - W.a + 1 : null;
     const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));   // THE PERIOD LENGTH IN SLOTS NEVER CHANGES
     key("End"); paint();
     click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);   // the chart back to the 6M window at the live edge for the remaining checks
     log(okIv && okAnchor && okSpan && okWidth, "start keeps the candle size and the window's length and puts the first candle at the right edge",
-        (okIv ? ivWas + " kept" : "the size changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: the last drawn candle ends at T " + endT + " vs the first session " + first + " (" + selectedTicker + ")") + " · the window's end a moment " + okSpan + " · width " + width + " vs " + widthWas);
+        (okIv ? ivWas + " kept" : "the size changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + nyDate(first) : "WRONG: the last drawn candle ends at T " + endT + " vs the first moment " + first + " (" + selectedTicker + ")") + " · the window's end a moment " + okSpan + " · width " + width + " vs " + widthWas);
   });
 
   // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
@@ -1508,7 +1509,7 @@
     const contOk = notHeld.length ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
     const agree = !!ent && !ent.loading && !!ent.root && _mapTree.key === wm.key + "|" + uSet2;
     const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
-    const fW = winFit("-" + ($("cmWindow").value || "126D")), rangeOk = !!fW && cursorRange("map").lo >= fW.back - 1;   // the clustering window as the server laid it bounds the cursor
+    const fW = winFit("-" + ($("cmWindow").value || "126D")), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
     const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === notHeld.length;
     // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
@@ -1608,7 +1609,7 @@
       const r2 = cursorRange("map"); okRange = r2.lo === cur0 + 1 && +$("slider").value >= cur0 + 1;
       await setCur(cur0 + 5);
       await until(() => /since /.test($("legAt").textContent) && $("legAt").style.display !== "none", 60000); paint();
-      okSince = new RegExp("since " + dates[cur0] + " \\(5 sessions\\)").test($("legAt").textContent) && _mapTree.key === key0;
+      okSince = new RegExp("since " + dates[cur0] + " \\(5 candles\\)").test($("legAt").textContent) && _mapTree.key === key0;
       notes.push("since freeze: range from " + dates[r2.lo] + "=" + okRange + " · legend '" + $("legAt").textContent.slice(0, 48) + "'=" + okSince);
       $("colorOffset").value = "-21D"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true }));
       $("mapFreeze").click(); paint();                                     // REAL click: unfreeze
@@ -4104,9 +4105,9 @@
     $("sizeMetric").value = "marketcap"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
     $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const i2 = +$("slider").value;
-    await until(() => setMembers("world", i2) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 180000);   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
+    await until(() => setMembers("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 180000);   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
     paint();
-    const served = (setMembers("world", i2) || []).map(r => r.t), rowsN = +mapStamp("rows");
+    const served = (setMembers("world", _calT.post[i2]) || []).map(r => r.t), rowsN = +mapStamp("rows");
     const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
     const on = new Set(); let twice = 0;
     for (const d of leaves) { if (d.data.row) { if (on.has(d.data.row.s.t)) { twice++; } on.add(d.data.row.s.t); } else { for (const L of d.leaves()) { if (L.data.row) { if (on.has(L.data.row.s.t)) { twice++; } on.add(L.data.row.s.t); } } } }
@@ -4373,9 +4374,9 @@
     try {
       $("sizeMetric").value = "align"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setRank(true); paint();
       await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10, 60000); paint();
-      const i = +$("slider").value, mem = (setMembers($("mapUniverse").value, i) || stocks).map(s => s.t);
+      const i = +$("slider").value, mem = (setMembers($("mapUniverse").value, _calT.post[i]) || stocks).map(s => s.t);
       const uniK = $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, pick = pre => { const key = Object.keys(_deriveCache).find(k2 => k2.startsWith(pre)); return key ? (_deriveCache[key] || {}) : {}; };   // the map's OWN served values for this cursor (its windows are the metric's business - a winFree metric like alignment carries its own): read the store by prefix, never re-derive the key
-      const preS = "align|" + uniK + "|" + i + "|", preC = $("colorMetric").value + "|" + uniK + "|" + (i + Math.max(0, +$("colorOffset").value)) + "|";
+      const preS = "align|" + uniK + "|" + curKey(i) + "|", preC = $("colorMetric").value + "|" + uniK + "|" + curKey(i) + "|";   // the store is keyed by the cursor's moment; a forward colour window rides in its window, not in the key
       await until(() => Object.keys(_deriveCache).some(k2 => k2.startsWith(preS)) && Object.keys(_deriveCache).some(k2 => k2.startsWith(preC)), 60000); paint();   // the STORE says the values landed (the landing itself renders): the status text and the leaf count above were the previous measure's frame, kept while the alignment fetch was in flight - read that way the step saw an empty store ("valued 0", 2026-09-08)
       const sz = pick(preS), cl = pick(preC);
       const has = (m, t) => { const v = m[t]; return v != null && (typeof v === "number" ? isFinite(v) : v.v != null); };
@@ -4436,7 +4437,7 @@
     const follows = msft.length > 1 && amat.length > 1 && msft.join() !== amat.join() && msft.includes(ID.MSFT) && amat.includes(ID.AMAT) && !amat.includes("MSFT_NEVER");   // PRESENT, not first: territories are sorted by area, so the focus tile is not necessarily leaf 0 (the first version of this check asserted position and failed a working feature)
     const sl = $("slider");                          // the SAME focus at a different cursor date must re-strike the crowd
     sl.value = Math.max(300, Math.floor(dates.length * 0.25)); sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
-    await until(() => selfTk() === ID.AMAT && tickers().join() !== amat.join(), 8000); _stockKey = ""; paint();   // same focus, earlier cursor -> a fresh per-date egoGet; wait for the re-struck crowd, not a fixed beat
+    await until(() => selfTk() === ID.AMAT && tickers().join() !== amat.join(), 30000); _stockKey = ""; paint();   // same focus, earlier cursor -> a fresh egoGet as of that moment; wait for the re-struck crowd, not a fixed beat
     const past = tickers();
     sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
     const perBar = past.length > 0 && past.join() !== amat.join();
@@ -4465,8 +4466,8 @@
     const N = dates.length, i2 = N - 1, W2 = 21;
     const inMenu = [...$("colorMetric").options].some(o => o.value === "rsrsp") && [...$("colorMetric").options].some(o => o.value === "rscrowd");
     const pct = fmt("rscrowd", 0.1234) === "12.3%";
-    const cr = (await fetch(`/derive?name=rscrowd&set=sp500&i=${i2}&w=${W2}`).then(r => r.json())).values || {};
-    const rr = (await fetch(`/derive?name=rsrsp&set=sp500&i=${i2}&w=${W2}`).then(r => r.json())).values || {};
+    const cr = (await fetch(`/derive?name=rscrowd&set=sp500&b=${_calT.post[i2]}&win=-${W2}D&res=1D`).then(r => r.json())).values || {};
+    const rr = (await fetch(`/derive?name=rsrsp&set=sp500&b=${_calT.post[i2]}&win=-${W2}D&res=1D`).then(r => r.json())).values || {};
     const vals = Object.values(cr), nulls = vals.filter(v => v == null).length, fin = vals.every(v => v == null || (Number.isFinite(v) && v > -1));
     const rvals = Object.values(rr).filter(v => v != null), rfin = rvals.length > 100 && rvals.every(v => Number.isFinite(v) && v > -1);
     const ok = inMenu && pct && vals.length > 100 && nulls > 0 && fin && rfin;
