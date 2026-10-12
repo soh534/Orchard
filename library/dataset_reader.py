@@ -58,10 +58,10 @@ def _drawdowns():
 
 
 def fingerprint():
-    """(short hash, built-at) of the dataset snapshot: the manifest's sha256 (dates + every record's offsets and
-    metadata — a rebuild always changes it) and the blob's mtime."""
+    """(short hash, built-at) of the world matrix: its json's sha256 (the slots, every record's row and the cube it names - a rebuild
+    always changes it) and the json's mtime (written after the cube)."""
     h = hashlib.sha256(fileio.read_bytes(dq.MAN)).hexdigest()[:12]
-    mt = dt.datetime.fromtimestamp(fileio.stat(dq.BIN).st_mtime).strftime("%Y-%m-%d %H:%M")
+    mt = dt.datetime.fromtimestamp(fileio.stat(dq.MAN).st_mtime).strftime("%Y-%m-%d %H:%M")
     return h, mt
 
 
@@ -72,7 +72,7 @@ if __name__ == "__main__":   # smoke: shape + a few invariants against the raw d
     n = len(D["dates"])
     ok = (all(len(s["px"]) == n and len(s["vol"]) == n and len(s["mfm"]) == n for s in D["stocks"])
           and len(D["spy"]) == n and any(v is not None for v in D["spy"]))
-    aapl = next((s for s in D["stocks"] if s["t"] == "AAPL"), None)
+    aapl = next((s for s in D["stocks"] if s["t"] == dq.holder_of("AAPL")), None)   # a record's key is its permanent id
     print(f"{len(D['stocks'])} stocks, {len(D['extras'])} extras, {n} dates {D['dates'][0]}..{D['dates'][-1]}, "
           f"AAPL last close {aapl['px'][-1] if aapl else None}, spy last {D['spy'][-1]}, fingerprint {fingerprint()}, {time.time() - t0:.1f}s")
     print("PASS" if ok and aapl and aapl["px"][-1] else "FAIL")

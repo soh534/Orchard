@@ -16,6 +16,8 @@ stores, the trader, the server). ONE source for every exchange-time fact:
   inst / wall / et   a moment (a whole nanosecond since the epoch, UTC - the exchanges' own unit, 2026-10-11) from a datetime, shown in
                 exchange time, from an exchange-time wall clock.
   at_ms / now / today   a Polygon timestamp (epoch milliseconds) in exchange time; now in exchange time; today's exchange-time date.
+  stretch / stretches   THE ONE DOOR where a person's or an outside source's date becomes a stretch of moments (a trading day's start to
+                a trading day's end) - one pair, or many at once.
   span / spans  THE ONE CUT: the candle of any size holding a moment (a week's or a month's stretch is the candle holding it).
   words         a size as a person says it ('15m' -> '15 minutes').
 
@@ -246,6 +248,22 @@ def stretch(cal, first=None, last=None):
         k = _b.bisect_right(cal.dates, last) - 1
         t1 = int(post[k]) if k >= 0 else int(pre[0])
     return t0, t1
+
+
+def stretches(cal, pairs):
+    """THE ONE DOOR FOR MANY DATES AT ONCE: stretch() over a list of (first, last) ISO-date pairs - [(t0, t1)] - for the edges where
+    an outside source speaks in dates by the thousand (the identity ledger's pieces, the index's change list, the filings' dates)."""
+    import bisect as _b
+    import numpy as np
+    pre, _op, _cl, post = _day_arrays(cal)
+    out = []
+    for first, last in pairs:
+        k = _b.bisect_left(cal.dates, first)
+        t0 = int(pre[k]) if k < len(cal.dates) else int(post[-1])
+        k = _b.bisect_right(cal.dates, last) - 1
+        t1 = int(post[k]) if k >= 0 else int(pre[0])
+        out.append((t0, t1))
+    return out
 
 
 def _groups(cal, unit, n):
@@ -744,6 +762,9 @@ def _selftest():
         (wall(nw[0]), wall(nw[1])) == ("2026-10-05 00:00", "2026-10-17 00:00") and (wall(nq[0]), wall(nq[1])) == ("2026-10-12 09:45", "2026-10-12 10:45")
         and (wall(sat[0]), wall(sat[1])) == ("2026-10-05 00:00", "2026-10-10 00:00") and (wall(mid[0]), wall(mid[1])) == ("2026-10-09 00:00", "2026-10-10 00:00"),
         [(wall(x[0]), wall(x[1])) for x in (nw, nq, sat, mid)])
+    chk("the one door for many dates: stretches() answers stretch() pair for pair (a session, a weekend's dates, a span across a holiday)",
+        stretches(cal, [("2024-03-04", "2024-03-04"), ("2024-03-02", "2024-03-03"), ("2024-03-28", "2024-04-02")])
+        == [stretch(cal, "2024-03-04", "2024-03-04"), stretch(cal, "2024-03-02", "2024-03-03"), stretch(cal, "2024-03-28", "2024-04-02")])
     cut_ = window(cal, "1M", 3, end=et("2026-10-05", "00:00"))
     chk("THE WINDOW IS WHOLE SLOTS, CHOSEN BY THEIR MIDDLES: three months ending at Monday 10-05 00:00 are July, August, September - October's middle lies "
         "past that end, so it is not one and the window ends at October 1st (the page draws a candle when its middle lies in the window)",

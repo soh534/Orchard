@@ -60,6 +60,7 @@ def parts_of_eth(eth):
 
 
 FEED_SIZE = "1m"                                     # the size of the candles Polygon's feed sends for the session under way
+
 FINEST = FEED_SIZE
                                                      # the world, whatever records a source holds: a candle above them proves only its opening print and its extremes
 
@@ -78,7 +79,7 @@ class Record:
     broker says it (NamedRecord) and candles kept in memory - a rig's, a basket's line (Rows)."""
     size = None
 
-    def held(self, k0, k1):
+    def held(self, k0, k1, want=None):
         raise NotImplementedError
 
     def read(self, k0, k1):
@@ -127,7 +128,7 @@ class Rows(Record):
         col = lambda f: np.array([np.nan if r.get(f) is None else float(r[f]) for r in rows], dtype=np.float64)
         return cls(size, dict({f: col(f) for f in FIELDS}, start=s, end=e), cal)
 
-    def held(self, k0, k1):
+    def held(self, k0, k1, want=None):
         return set(np.unique(self._days[(self._days >= k0) & (self._days <= k1)]).tolist())
 
     def read(self, k0, k1):
@@ -262,15 +263,19 @@ class StoreRecord(Record):
             self._dcache[scope] = got
         return got
 
-    def held(self, k0, k1):
+    def held(self, k0, k1, want=None):
+        """The trading days k0..k1 it holds. `want` (calendar indexes): the days actually wanted - only a wanted day the archive lacks is
+        asked for (2026-10-12: a 1-day read whose stretch merely spanned a security's life asked its whole life of minutes, since the
+        days left after the market's record lay on both sides of the life and the finer record was asked across it)."""
         import candle_store as cs
         out = set()
         for lab, scope, lo, hi in self._labels(k0, k1):
             days = self._days(scope)
             if not cs.market(self.size):
                 done = min(hi, bisect.bisect_right(self.cal.closes, XT.inst(XT.now()) - arc.FEED_DELAY) - 1)   # the last session settled by now
-                if any(k not in days for k in range(lo, done + 1)):
-                    _held(cs.archive_size(self.size), scope, self.cal.dates[lo], self.cal.dates[hi], self.progress)   # ask only what the archive lacks
+                need = [k for k in range(lo, done + 1) if k not in days and (want is None or k in want)]
+                if need:
+                    _held(cs.archive_size(self.size), scope, self.cal.dates[need[0]], self.cal.dates[need[-1]], self.progress)   # ask only what the archive lacks, of the days wanted
                     self._dcache.pop(scope, None)
                     days = self._days(scope)
             out |= {k for k in range(lo, hi + 1) if k in days} if hi - lo < len(days) else {k for k in days if lo <= k <= hi}
@@ -344,10 +349,10 @@ class NamedRecord(Record):
                     self._recs[sid] = StoreRecord(sid, self.size, self.ds, self.cal, self.live, self.progress)
                 yield self._recs[sid], lo, hi
 
-    def held(self, k0, k1):
+    def held(self, k0, k1, want=None):
         out = set()
         for r, lo, hi in self._parts(k0, k1):
-            out |= r.held(lo, hi)
+            out |= r.held(lo, hi, want)
         return out
 
     def read(self, k0, k1):
@@ -430,7 +435,7 @@ def cover(records, size, cal, k0, k1):
         if not XT.nests(cal, r.size, size):
             continue
         a, b = min(rest), max(rest)
-        hd = r.held(a, b)
+        hd = r.held(a, b, rest)
         have = hd & rest
         ks = np.arange(a, b + 1)
         sn = r.seen(a, b, hd)
@@ -451,20 +456,20 @@ def cover(records, size, cal, k0, k1):
 
 
 def uncovered(records, size, cal, k0, k1):
-    """The trading days k0..k1 the series has candles in that no record whose candles lie inside candles of `size` holds - its candles of
-    `size` those days cannot be built (the data they need does not exist; a day it did not trade is not one of them)."""
-    days = set(range(k0, k1 + 1))
+    """The trading rest k0..k1 the series has candles in that no record whose candles lie inside candles of `size` holds - its candles of
+    `size` those rest cannot be built (the data they need does not exist; a day it did not trade is not one of them)."""
+    rest = set(range(k0, k1 + 1))
     for r in records:
-        if not days:
+        if not rest:
             break
         if XT.nests(cal, r.size, size):
-            days -= r.held(min(days), max(days))
+            rest -= r.held(min(rest), max(rest), rest)
     out = set()
-    if days:
+    if rest:
         for r in records:
             if not XT.nests(cal, r.size, size):
-                got = r.read(min(days), max(days))
-                out |= set(XT.days_of(cal, got["start"]).tolist()) & days
+                got = r.read(min(rest), max(rest))
+                out |= set(XT.days_of(cal, got["start"]).tolist()) & rest
     return out
 
 
@@ -693,7 +698,7 @@ def dicts(cols, cal=None, flow=False, dates=None):
     st_ns, t_, te_ = cols["start"].tolist(), (cols["start"] // 1_000_000).tolist(), (cols["end"] // 1_000_000).tolist()
     o_, h_, l_, c_, vw_ = (cols[k].tolist() for k in ("o", "h", "l", "c", "vw"))
     v_, n_ = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist()
-    clock = XT.inst(XT.now()) // 1_000_000
+    clock = XT.now_ns() // 1_000_000
     if flow:
         mf_, li_ = cols["mfv"].tolist(), cols["lit"].tolist()
     nn = lambda x: None if x != x else x
@@ -903,7 +908,7 @@ class _LineFinest(Record):
         for k in missing:
             self._by_day[k] = r.read(k, k)
 
-    def held(self, k0, k1):
+    def held(self, k0, k1, want=None):
         self._ensure(k0, k1)
         return {k for k in range(k0, k1 + 1) if k in self._by_day and len(self._by_day[k]["start"])}
 
@@ -1070,6 +1075,18 @@ def label_stretches(sid, start, end, ds=None):
     return out
 
 
+def series_clock(name, ds=None):
+    """THE CLOCK OF A SERIES (2026-10-13, after a 6M window of Sealed Air - taken private in April - was laid from the market's newest slot
+    and held its last week alone): the moment a series' time has reached, which its newest candle is laid from. A security whose listing
+    is active runs on the wall clock (its newest candle is the slot under way, filled by the delayed feed); one whose life has ended
+    (world.facts life: the listing inactive in its reference record, or its ticker carried by a later security) stopped at the end of its
+    life - its newest candle is its last. A series that is no security (a group's line) runs on the clock. Nanoseconds."""
+    now = XT.now_ns()
+    m = (ds or dq._load())["by_t"].get(name) if name else None
+    end = m["life"][1] if m is not None else None
+    return now if end is None else min(now, int(end))
+
+
 # ---------------------------------------------------------------- A SECURITY'S MINUTES - the one door (2026-10-02)
 
 
@@ -1182,6 +1199,13 @@ def _accessor_selftest(chk):
             "its session's minutes by the reducer's rule; each candle its whole date (00:00 to the next 00:00); volume in millions",
             [c["date"] for c in d1] == week and all(near(vals(d1[i]), (50.0 + i, 60.0 + i, 40.0 + i, 55.0 + i, (1_000_000.0 + i) / 1e6, 52.0 + i)) for i in range(4))
             and near(vals(d1[4]), by_hand(fri)) and [(c["t"], c["tEnd"]) for c in d1] == stretch_of and [c["di"] for c in d1] == [0, 1, 2, 3, None])
+        asks = []
+        globals()["_held"] = lambda size, scope, a, b, progress=None: asks.append((size, scope, a, b))
+        c1 = candles("CPN@x", "1D", *XT.stretch(cal, "2024-02-26", "2024-03-15"))
+        chk("A DAY'S READ ASKS NO MINUTES (2026-10-12): CPN's 1-day candles over a stretch wider than its life come from the market's day records and ask the "
+            "archive for nothing - a finer record is asked only for wanted days the coarser does not hold (the read had asked a thin name's whole life of minutes)",
+            len(c1) == 4 and asks == [], asks)
+        globals()["_held"] = lambda size, scope, a, b, progress=None: None
         w1 = candles("T", "1W", *wk)
         want_w = (50.0, max(63.0, max(r["h"] for r in fri)), min(40.0, min(r["l"] for r in fri)), fri[-1]["c"])
         part = candles("T", "1W", XT.et(week[2], "12:00"), XT.et(week[2], "13:00"))
@@ -1285,6 +1309,16 @@ def _selftest():
     fake = {"by_t": {"AA": {"t": "AA", "label": "AA", "holder": True, "labels": [["AX0", "2019-01-02", "2021-01-25"], ["AA", "2021-01-26", "2026-09-18"]]},
                      "GP~2020": {"t": "GP~2020", "label": "GP", "holder": False, "labels": [["GP", "2018-01-02", "2020-11-25"]]}}}
     chk("label stretches: a range across a rename is asked in two parts, each under its own label", label_stretches("AA", "2021-01-20", "2021-02-01", fake) == [("AX0", "2021-01-20", "2021-01-25"), ("AA", "2021-01-26", "2021-02-01")])
+    # THE CLOCK OF A SERIES (2026-10-13): the wall clock for a living security and for a series that is no security; the end of its life for an ended one
+    world = {"by_t": {"LIVE": {"t": "LIVE", "life": [1_000_000_000_000_000_000, None]}, "GONE": {"t": "GONE", "life": [1_000_000_000_000_000_000, 1_700_000_000_000_000_000]}}}
+    real_now = XT.now_ns
+    try:
+        XT.now_ns = lambda: 1_770_000_000_000_000_000
+        chk("the clock of a series: a living security's is the wall clock, an ended one's the end of its life, a group's the clock",
+            series_clock("LIVE", world) == 1_770_000_000_000_000_000 and series_clock("GONE", world) == 1_700_000_000_000_000_000
+            and series_clock("\u2300 a group", world) == 1_770_000_000_000_000_000 and series_clock("", world) == 1_770_000_000_000_000_000)
+    finally:
+        XT.now_ns = real_now
     chk("label stretches: a security's candles begin on its first day in the data - a range from before it, or with no start, begins there",
         label_stretches("AA", "2018-06-01", "2019-03-01", fake) == [("AX0", "2019-01-02", "2019-03-01")] and label_stretches("AA", None, "2019-03-01", fake) == [("AX0", "2019-01-02", "2019-03-01")]
         and label_stretches("AA", "2018-06-01", "2018-12-31", fake) == [])
@@ -1296,7 +1330,7 @@ def _selftest():
         chk("label stretches: an id the dataset lacks is refused - a ticker is never read in its place", False)
     except LookupError:
         chk("label stretches: an id the dataset lacks is refused - a ticker is never read in its place", True)
-    orig_ints, orig_umask = dq._ints, dq.umask
+    orig_cells, orig_umask = dq._cells, dq.umask
     gd = _cal().dates[_cal().index("2024-04-01"):_cal().index("2024-04-01") + 6]   # the rigs' dataset days: real trading days (a line lies on the calendar)
     try:
         def rec(t, first, vals):
@@ -1304,7 +1338,7 @@ def _selftest():
         # (a) the selftest.js construction: T1 = 50,100,110,132,132 ; T2 = -,100,130,104,104
         ds = {"dates": gd[:5], "null": -1, "scales": {"px": 1, "o": 1},
               "recs": [rec("T1", 0, [50, 100, 110, 132, 132]), rec("T2", 1, [100, 130, 104, 104])]}
-        dq._ints = lambda ds_, m, f: np.array(m["_vals"], dtype=np.int64)
+        dq._cells = lambda ds_, m, f: np.array(m["_vals"], dtype=np.float64)     # the matrix read, rigged: the record's values in real units
         dq.umask = lambda ds_, m, kind, floor: np.ones(m["last"] - m["first"] + 1, dtype=bool)
         out = dict(group_index(ds, ["T1", "T2"], "sp500", 0))
         chk("d0 has ONE priced member -> no index (null, never a 1-stock average)", 0 not in out)
@@ -1355,7 +1389,7 @@ def _selftest():
         # 16; B closes 50 opening d1 at 40. Held from d1: bought at 16 and 40 - d1's close 100 x (20/16 + 50/40) / 2 = 125, d2 100 x (10/16 +
         # 50/40) / 2 = 93.75, d0 the past meeting d1's close: 100 x 125 / 150. Rebalanced: its value at d1's open is d0's level x the mean of
         # open / previous close = 100 x (16/10 + 40/50) / 2 = 120 -> scaled to 100 there: d0 83.33, d1 150 / 1.2 = 125, d2 112.5 / 1.2 = 93.75
-        dq._ints = lambda ds_, m, f: np.array(m["_open"] if f == "o" and "_open" in m else m["_vals"], dtype=np.int64)
+        dq._cells = lambda ds_, m, f: np.array(m["_open"] if f == "o" and "_open" in m else m["_vals"], dtype=np.float64)
         dq.umask = lambda ds_, m, kind, floor: np.ones(m["last"] - m["first"] + 1, dtype=bool)
         ds = {"dates": gd[:3], "null": -1, "scales": {"px": 1, "o": 1},
               "recs": [dict(rec("A", 0, [10, 20, 10]), _open=[10, 16, 20]), dict(rec("B", 0, [50, 50, 50]), _open=[50, 40, 50])]}
@@ -1364,7 +1398,7 @@ def _selftest():
         chk("BOUGHT AT THE OPEN of the candle after the last one it was chosen from: held 83.333.., 125, 93.75 (bought at 16 and 40, not at the closes 20 and 50); rebalanced 100 at that open - 83.333.., 125, 93.75",
             ho == [round(100 * 125 / 150, 9), 125.0, 93.75] and ew == [round(100 * 100 / 120, 9), 125.0, 93.75], (ho, ew))
     finally:
-        dq._ints, dq.umask = orig_ints, orig_umask
+        dq._cells, dq.umask = orig_cells, orig_umask
     dly_ = [{"date": "2024-03-04", "o": 10, "h": 11, "l": 9, "c": 10, "v": 2.0, "vw": 10.2}, {"date": "2024-03-05", "o": 10, "h": 10, "l": 10, "c": 10, "v": 0.0, "vw": None},
             {"date": "2024-03-06", "o": 10, "h": 12, "l": 10, "c": 11, "v": 6.0, "vw": 11.4}]
     wk_ = line_candles([Rows.of(DATASET_SIZE, dly_, _cal())], "1W", None, *XT.stretch(_cal(), "2024-03-04", "2024-03-08"), dates=[])

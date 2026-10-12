@@ -865,7 +865,8 @@
     }
     const liveAsk = urls.some(u => u.indexOf("t1=") < 0);
     const shown = !!L && L.b === L.bv.n - 1 && !!L.bv.candles[L.bv.n - 1].forming;
-    const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) == null && L.bv.dateIndexOf(L.bv.n - 2) != null;
+    const lastSettled = L ? (() => { for (let k = L.bv.n - 2; k >= 0; k--) { if (L.bv.candles[k].date <= dates[dates.length - 1]) { return k; } } return -1; })() : -1;   // the newest candle of a settled day (the day under way may hold several candles already)
+    const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) == null && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;
     const said = /last candle under way \(the feed runs 15 minutes behind\)/.test(rangeL);   // the header's note on a candle under way (its end ahead of the clock)
     const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c.forming) && !P2.bv.candles.some(c => c.forming);
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
@@ -2631,12 +2632,19 @@
     const N = 40;
     const ny = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short", hourCycle: "h23" });
     const startOf = c => ny.format(new Date(c.t)).replace(", ", " ");
-    const landed = () => until(() => { const W = _drawnWin; return !!W && !!W.bv.src && !W.bv.src.loading && !W.pending && W.bv.n > 0 && W.b >= W.a; }, 90000);
+    const landed = () => until(() => { const W = _drawnWin; return !!W && !!W.bv.src && !W.bv.src.loading && !W.pending && W.bv.n > 0 && W.b >= W.a; }, 300000);   // a landing during the session can wait minutes behind a cold tree or the feed
     const box = () => $("priceChart").getBoundingClientRect();
-    const drag = (dxs, after) => {                                       // the real handlers: a press, moves, a release
+    const tail = async size => {                                            // THE SLOTS THE DATA HAS NOT REACHED in a live window (the feed trails the clock): the window the server laid, less the slots after the newest candle it has - counted by the server
+      const laid = await fetch("/window?res=" + size + "&n=" + N + "&end=live&eth=0").then(r => r.json());
+      const end = lastDrawnMs();
+      if (end == null || laid.end == null || end >= laid.end) { return 0; }
+      const c = await fetch("/window?res=" + size + "&a=" + end + "&b=" + laid.end + "&eth=0&sizes=" + size).then(r => r.json());
+      return (c.counts || {})[size] || 0;
+    };
+    const drag = async (dxs, after) => {                                 // the real handlers: a press, moves - each letting the stretch it reaches land, as a hand's motion does (the page re-anchors the drag on it) - a release
       const r = box(), x0 = r.left + r.width / 2, y = r.top + r.height / 2;
       $("priceChart").dispatchEvent(new MouseEvent("mousedown", { clientX: x0, clientY: y, bubbles: true, button: 0 }));
-      for (const dx of dxs) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + dx, clientY: y, bubbles: true })); after(); }
+      for (const dx of dxs) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + dx, clientY: y, bubbles: true })); after(); await landed(); }
       window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     };
     try {
@@ -2644,41 +2652,42 @@
       for (const size of SIZES()) {
         const past = async () => { view = { ...view, res: size }; _applyView(); await askWindow({ end: "live", n: N, res: size }, { auto: false }); paint(); await landed(); };   // forty slots of this size, ending with the newest candle
         await past();
-        if (slots() !== N) { bad.push(size + ": " + slots() + " slots drawn of " + N); continue; }
+        let n0 = slots(), miss = await tail(size);                                // the candles on screen: the window's slots less the ones the data has not reached (none once the session has ended)
+        if (n0 !== N - miss) { bad.push(size + ": " + n0 + " slots drawn of " + N + " laid, " + miss + " not yet reached by the data"); continue; }
         const cnt = [];
-        drag([150], () => cnt.push(slots())); await landed();                   // a few slots back: the window is in the past
+        await drag([150], () => cnt.push(slots()));                             // a few slots back: the window is in the past
         const wentBack = view.b !== "live";
-        drag([-200, -800, -2000, -4000, -8000], () => cnt.push(slots()));       // and far past the newest candle: it stops there, live
-        await landed();
-        if (!cnt.every(x => x === N) || !wentBack || view.b !== "live") { bad.push(size + ": a drag back then past the newest candle - " + cnt.join(",") + " slots of " + N + ", back=" + wentBack + ", " + (view.b === "live" ? "live" : "not live")); }
+        await drag([-200, -800, -2000, -4000, -8000], () => cnt.push(slots()));   // and far past the newest candle: it stops there, live (during the session the stretches it crosses land as it moves)
+        if (!cnt.every(x => x === n0) || !wentBack || view.b !== "live") { bad.push(size + ": a drag back then past the newest candle - " + cnt.join(",") + " slots of " + n0 + ", back=" + wentBack + ", " + (view.b === "live" ? "live" : "not live")); }
         const W = _drawnWin, lab = W.bv.candles.slice(Math.max(0, W.a), W.b + 1).filter(c => c.label !== startOf(c));
         if (lab.length) { bad.push(size + ": labels not the candle's start - " + lab.slice(0, 2).map(c => c.label + " for " + startOf(c)).join(", ")); }
         const ticks = [...document.querySelectorAll("#priceChart text")].filter(t => /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(t.textContent)).map(t => t.getBBox()).sort((p, q) => p.x - q.x);
         if (ticks.some((t, i) => i > 0 && t.x < ticks[i - 1].x + ticks[i - 1].width)) { bad.push(size + ": axis labels overlap"); }
-        stepChart(-1); await until(() => view.b !== "live", 15000); await landed(); const l1 = slots();
-        stepChart(1); await until(() => view.b === "live", 15000); await landed(); const l2 = slots();
-        if (l1 !== N || l2 !== N) { bad.push(size + ": the arrows changed the count - " + l1 + ", " + l2); }
+        stepChart(-1); await until(() => view.b !== "live", 300000); await landed(); const l1 = slots();
+        stepChart(1); await until(() => view.b === "live", 300000); await landed(); const l2 = slots();
+        if (l1 !== n0 || l2 !== n0) { bad.push(size + ": the arrows changed the count - " + l1 + ", " + l2 + " of " + n0); }
         $("stepAmt").value = "5D";                                            // a stride of the calendar's units from a live window: the window moves back by it, its count kept, no longer live (the first cut kept it live and the window grew to now)
-        stepChart(-1); const strode = await until(() => view.b !== "live", 15000); await landed(); const l3 = slots();
-        stepChart(1); await until(() => view.b === "live", 15000); await landed(); const l4 = slots();
-        if (!strode || l3 !== N || l4 !== N) { bad.push(size + ": a stride back from a live window - left live=" + !strode + ", counts " + l3 + ", " + l4 + " of " + N); }
+        stepChart(-1); const strode = await until(() => view.b !== "live", 300000); await landed(); const l3 = slots();
+        stepChart(1); await until(() => view.b === "live", 300000); await landed(); const l4 = slots();
+        if (!strode || l3 !== n0 || l4 !== n0) { bad.push(size + ": a stride back from a live window - left live=" + !strode + ", counts " + l3 + ", " + l4 + " of " + n0); }
         $("stepAmt").value = "page";
-        const r = box(), want = Math.round(N * 0.82);
+        const r = box(), want = Math.round(n0 * 0.82);
         $("priceChart").dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
-        await until(() => slots() === want, 15000); await landed();
+        await until(() => slots() === want, 300000); await landed();
         if (slots() !== want) { bad.push(size + ": a wheel notch left " + slots() + " slots, not " + want); }
         await past();
-        const S = _drawnWin, pa = Math.max(0, S.a) + 5, pb = pa + 20, ca = S.bv.candles[pa], cb = S.bv.candles[pb];
-        if (!ca || !cb) { bad.push(size + ": too few candles to select from (" + S.a + ".." + S.b + ")"); continue; }
-        applySelZoom(pa, pb); await until(() => slots() === 21, 15000); await landed();
+        const S = _drawnWin, pa = Math.max(0, S.a) + 2, pb = Math.min(S.b, pa + 20), ca = S.bv.candles[pa], cb = S.bv.candles[pb];
+        if (!ca || !cb || pb - pa < 5) { bad.push(size + ": too few candles to select from (" + S.a + ".." + S.b + ")"); continue; }
+        applySelZoom(pa, pb); await until(() => slots() === pb - pa + 1, 300000); await landed();
         const D = _drawnWin, got = D.bv.candles.slice(Math.max(0, D.a), D.b + 1);
         if (!got.length || got[0].t !== ca.t || got[got.length - 1].t !== cb.t) { bad.push(size + ": a selection of candles " + ca.label + " .. " + cb.label + " drew " + (got.length ? got[0].label + " .. " + got[got.length - 1].label : "nothing")); }
         await past();
-        stepToStart(); await until(() => _drawnWin && _drawnWin.a < 0 && !_drawnWin.pending, 30000); await landed();
-        if (slots() !== N || _drawnWin.b !== 0) { bad.push(size + ": start - " + slots() + " slots, the last drawn slot " + _drawnWin.b + " (the first candle is 0)"); }
+        n0 = slots();
+        stepToStart(); await until(() => _drawnWin && _drawnWin.a < 0 && !_drawnWin.pending, 300000); await landed();
+        if (slots() !== n0 || _drawnWin.b !== 0) { bad.push(size + ": start - " + slots() + " slots of " + n0 + ", the last drawn slot " + _drawnWin.b + " (the first candle is 0)"); }
         const back = [];
-        drag([200, 800, 2000], () => back.push(slots()));
-        if (!back.every(x => x === N) || _drawnWin.b < 0) { bad.push(size + ": a drag past the first candle - " + back.join(",") + " slots of " + N + ", the last drawn slot " + _drawnWin.b); }
+        await drag([200, 800, 2000], () => back.push(slots()));
+        if (!back.every(x => x === n0) || _drawnWin.b < 0) { bad.push(size + ": a drag past the first candle - " + back.join(",") + " slots of " + n0 + ", the last drawn slot " + _drawnWin.b); }
       }
       ok = bad.length === 0;
       note = ok ? "every size held to the same result" : bad.join(" | ");

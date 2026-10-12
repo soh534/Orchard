@@ -172,23 +172,25 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
+    import exchange_time as XT
+    import world as _world
     F = ["px", "o", "h", "l", "vol", "vw"]
-    sc = {f: 1_000_000 for f in F}
-    dates = ["2025-01-0%d" % k for k in range(2, 8)]
+    cal_ = XT.Calendar.xnys()
+    dates = cal_.dates[cal_.index("2025-01-02"):cal_.index("2025-01-02") + 6]          # six sessions: 01-02, 01-03, 01-06, 01-07, 01-08, 01-10
+    spans = XT.stretches(cal_, [(d, d) for d in dates])
+    starts = np.array([x for x, _e in spans], dtype=np.int64); ends = np.array([e for _x, e in spans], dtype=np.int64)
     px = {"A": [10, 11, 12, 13, 14, 99], "B": [10, 10, 10, 10, 10, 10], "C": [10, 9, 8, 7, 6, 99], "D": [10, 12, 14, 16, 18, 1], "E": [None, None, None, None, 30, 60]}
-    recs, buf = [], bytearray()
-    for t, col in px.items():
+    cube = np.full((len(px), 6, len(_world.FIELDS)), np.nan)
+    recs = []
+    for row, (t, col) in enumerate(px.items()):
         first = next(k for k, v in enumerate(col) if v is not None)
-        m = {"t": t, "first": first, "last": 5, "splits": [], "sector": "Tech" if t in "AD" else "Energy", "kind": "stock", "type": "CS", "off": {}}
-        for f in F:
-            cells = [int(v * 1_000_000) for v in col[first:]]
-            m["off"][f] = [len(buf), len(cells)]
-            buf += np.array(cells, dtype="<i8").tobytes()
-        m["off"]["in_sp"] = [len(buf), 6 - first]
-        buf += bytes([1] * (6 - first))
-        recs.append(m)
-    full = {"mtime": 1.0, "dates": dates, "buf": bytes(buf), "cell": np.dtype("<i8"), "scales": sc, "null": -2 ** 63, "fields": F,
-            "recs": recs, "by_t": {m["t"]: m for m in recs}, "coverage": {}}
+        for k, v in enumerate(col):
+            if v is not None:
+                cube[row, k, :] = float(v)
+        recs.append({"t": t, "row": row, "first": first, "last": 5, "split_moments": [], "stretches": [[t, int(starts[first]), int(ends[5])]],
+                     "sp": [[int(starts[first]), int(ends[5])]], "earn": [], "sector": "Tech" if t in "AD" else "Energy", "kind": "stock", "type": "CS"})
+    mx = {"cube": cube, "starts": starts, "ends": ends, "row": {m["t"]: m["row"] for m in recs}, "ids": [m["t"] for m in recs]}
+    full = {"mtime": 1.0, "dates": dates, "ends": ends, "matrix": mx, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}, "coverage": {}}
     real = dq._load_full
     import derivations as dv
     real_compute = dv.compute
@@ -204,25 +206,23 @@ def _selftest():
                 out[m["t"]] = float(a[j] / a[j - 3] - 1) if 3 <= j < len(a) else None
             return out
         dv.compute = fake_compute
-        import exchange_time as XT
-        cal_ = XT.Calendar.xnys()
         E = lambda d: XT.stretch(cal_, d, d)[1] // 1_000_000                 # the end of a trading day, epoch ms: the moment its 1-day candle is known
-        R = {"kind": "rank", "set": "sp500", "as_of": E("2025-01-06"), "measure": "return", "window": 3, "lo": 1, "hi": 2}
+        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": 3, "lo": 1, "hi": 2}
         names = lambda *a: [t for t, _v in ranking(*a)]
         chk("a ranked basket as of a close: D (12 -> 18, +50%) then A (11 -> 14, +27%) - the next session's prices (A to 99, D to 1) and E's later listing never reach it",
-            members(R) == ["D", "A"] and names("sp500", E("2025-01-06"), "return", 3) == ["D", "A", "B", "C"]
-            and abs(ranking("sp500", E("2025-01-06"), "return", 3)[0][1] - 0.5) < 1e-9, ranking("sp500", E("2025-01-06"), "return", 3))
-        chk("...the same recipe a session later sees that session: C (8 -> 99) and A (12 -> 99) first, D (14 -> 1) last", members(dict(R, as_of=E("2025-01-07"))) == ["C", "A"]
-            and names("sp500", E("2025-01-07"), "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of=E("2025-01-07"))))
-        S = {"kind": "sector", "set": "sp500", "as_of": E("2025-01-03"), "name": "Energy"}
-        chk("a sector as of a day: the universe's members of that sector on it (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E("2025-01-06"))) == ["B", "C", "E"], members(S))
-        at_close = XT.et("2025-01-07", "16:00") // 1_000_000
+            members(R) == ["D", "A"] and names("sp500", E(dates[4]), "return", 3) == ["D", "A", "B", "C"]
+            and abs(ranking("sp500", E(dates[4]), "return", 3)[0][1] - 0.5) < 1e-9, ranking("sp500", E(dates[4]), "return", 3))
+        chk("...the same recipe a session later sees that session: C (8 -> 99) and A (12 -> 99) first, D (14 -> 1) last", members(dict(R, as_of=E(dates[5]))) == ["C", "A"]
+            and names("sp500", E(dates[5]), "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of=E(dates[5]))))
+        S = {"kind": "sector", "set": "sp500", "as_of": E(dates[1]), "name": "Energy"}
+        chk("a sector as of a day: the universe's members of that sector on it (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E(dates[4]))) == ["B", "C", "E"], members(S))
+        at_close = XT.et(dates[5], "16:00") // 1_000_000
         chk("CHOSEN FROM WHAT HAD ENDED: at 2025-01-07's close its 1-day candle is not known yet - the group is chosen from 2025-01-06; from that day's end on, from 2025-01-07 (a moment past the data names its last day)",
-            chosen_on(dict(R, as_of=at_close)) == "2025-01-06" and chosen_on(dict(R, as_of=E("2025-01-07"))) == "2025-01-07" and chosen_on(dict(R, as_of=E("2025-01-10"))) == "2025-01-07",
-            (chosen_on(dict(R, as_of=at_close)), chosen_on(dict(R, as_of=E("2025-01-07")))))
+            chosen_on(dict(R, as_of=at_close)) == dates[4] and chosen_on(dict(R, as_of=E(dates[5]))) == dates[5] and chosen_on(dict(R, as_of=E("2025-01-14"))) == dates[5],
+            (chosen_on(dict(R, as_of=at_close)), chosen_on(dict(R, as_of=E(dates[5])))))
         chk("born: the group exists from the moment it is chosen - its recipe's, never the close of a date",
-            born(dict(R, as_of=at_close)) == at_close * 1_000_000 and born(dict(R, as_of=E("2025-01-06"))) == E("2025-01-06") * 1_000_000)
-        chk("first_day: the session of the candle after the last one it was chosen from (it is bought at that candle's open)", first_day(dict(R, as_of=E("2025-01-03"))) == dates[dates.index("2025-01-03") + 1] and first_day(dict(R, as_of=E("2025-01-07"))) is None)
+            born(dict(R, as_of=at_close)) == at_close * 1_000_000 and born(dict(R, as_of=E(dates[4]))) == E(dates[4]) * 1_000_000)
+        chk("first_day: the session of the candle after the last one it was chosen from (it is bought at that candle's open)", first_day(dict(R, as_of=E(dates[1]))) == dates[dates.index("2025-01-03") + 1] and first_day(dict(R, as_of=E(dates[5]))) is None)
         bad_at = False
         try:
             check(dict(R, as_of="2025-01-06"))

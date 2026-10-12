@@ -686,7 +686,7 @@ def _selftest():
     k0 = cal.index("2025-03-03")
     dts = cal.dates[k0:k0 + 6]
     T = lambda d, op: cal.open(d) if op else cal.close(d)
-    F = lambda d, side, px, why, op=True: {"t": T(d, op), "session": d, "side": side, "qty": 1.0, "price": px, "why": why, "at_open": op, "res": "minute" if op else "close"}
+    F = lambda d, side, px, why, op=True: {"t": T(d, op), "session": cal.open(d), "side": side, "qty": 1.0, "price": px, "why": why, "at_open": op, "res": "minute" if op else "close"}
     hb, hd = book_record([("A", [F(dts[1], "BUY", 10, "entry"), F(dts[3], "SELL", 12, "signal")]),
                           ("B", [F(dts[3], "BUY", 20, "entry"), F(dts[4], "SELL", 21, "signal", op=False)])], dts, cal)
     chk("the engine's books as the pane counts them: A held from day 1 to day 3's open, B from day 3's open to day 4's close; at day 3's open A leaves before B enters",

@@ -48,12 +48,11 @@ REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per 
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
 DERIVED = LOCAL / "derived"    # REBUILT FROM THE STORE, NEVER A SOURCE: the dataset (the per-name view the server slices) and the derived caches — disposable, per machine (state-vs-data: a derived artifact does not live beside the code)
-DATASET_BIN = DERIVED / "securities.bin"          # the dataset in the day store's exact 64-bit cells (2026-10-02; the 32-bit dataset.bin before it is removed by hand)
-DATASET_MAN = DERIVED / "securities_manifest.json"   # 2026-10-08: one record per SECURITY keyed by its permanent id (identity.permanent_id); the dataset_exact files, keyed by ticker / T~YEAR, are removed by hand once nothing runs the code that read them
+WORLD = DERIVED / "world"      # THE WORLD (2026-10-12, the world program's step 1): the securities' facts by moment (facts.json) and the matrix of a set at a size ({size}/{set}.bin + .json), built from the store through the one accessor - a new location; securities.bin (the per-day dataset) is removed by hand once nothing runs the code that read it
 MEMBERS = CACHE_ROOT / "members"  # the curated S&P membership + GICS CSVs (git: data/sp500_*.csv), MIRRORED into the store by the ingest (sha-stamped) so every reader reads the store, never the repo file
 ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every candle reply Polygon sent, any size, kept as sent (candles_archive.py) - what every derived form is rebuilt from
 INGEST = LOCAL / "ingest"      # THE INGEST'S OWN RECORDS (2026-10-08): the split feed and its check, the re-settle marker - what the ingest keeps beside the candle archive (the per-session day files that lived in .local/days_exact are retired: the candle store holds every security's days, built from the archive)
-for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, MEMBERS):
+for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, MEMBERS, WORLD):
     _d.mkdir(parents=True, exist_ok=True)
 
 

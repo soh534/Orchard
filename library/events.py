@@ -129,19 +129,12 @@ def earn_events(ticker, cands):
     m = _c._rec(ds, ticker)
     if m is None or not m.get("earn"):
         return {"earn": [], "bars": []}
-    dates = ds["dates"]
-    cal = XT.Calendar.xnys()
     lo, hi = cands[0]["t"], cands[-1]["tEnd"]
-    react_dates = []
-    for pos in m["earn"]:                                  # r - 0.5 in the dataset's day space: the reaction session is dates[r]
-        r = int(math.ceil(pos))
-        if 0 <= r < len(dates):
-            react_dates.append(dates[r])
     earn = []; tpos = {}
-    for d in sorted(set(react_dates)):
-        at = _moment(d, "open", cal)
+    for t in sorted(set(m["earn"])):                       # each release a MOMENT (world.py): the open of the first session that trades on the news
+        at = int(t) // 1_000_000
         if lo <= at < hi:
-            earn.append(at); tpos[d] = at
+            earn.append(at); tpos[XT.wall(int(t))[:10]] = at
     bars = []
     if tpos:
         try:

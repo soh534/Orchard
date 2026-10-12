@@ -2,7 +2,7 @@
 
 The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
-  build_dataset.build()  .local/derived/dataset.bin from the store, when the store or a fact cache moved past it
+  world.build()  the securities' facts and the world matrix (.local/derived/world) from the store, when the store or a fact cache moved past them
   audit_data.run()       the data audit's verdict (viz/.data_audit.json)
 serve.py calls main() on every page load and every 5 minutes. main() never blocks: it starts ONE
 background worker (sync -> build -> audit) if none is running, then writes the status. A cold machine
@@ -33,15 +33,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DS_BUILDER = ROOT / "library" / "build_dataset.py"
-DS_BIN = None                                  # set below: the dataset lives in .local/derived (paths.DATASET_BIN)
 STATUS = HERE / ".data_status.json"            # the derived status, surfaced to the browser (/datastatus)
 AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit_data.run)
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import fileio  # noqa: E402
 import paths  # noqa: E402
-from paths import DATASET_BIN as DS_BIN            # noqa: E402
 import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
@@ -92,41 +89,24 @@ def _is_store_fact(name):
 
 
 def dataset_stale():
-    """The dataset must be rebuilt when: it doesn't exist; its builder changed; THE CANDLE STORE'S DAYS moved past it (a session newly
-    held or corrected in any security's file - candle_store.market_state's changed_at - or a new split in the feed); or a FACT CACHE it
-    bakes in moved past it (earnings dates, EPS, reference metadata). Judged by times so an out-of-band change is caught the same way."""
-    if not DS_BIN.exists():
-        return True
-    bm = DS_BIN.stat().st_mtime
-    if DS_BUILDER.stat().st_mtime > bm:
-        return True
-    import candle_store
-    import ingest
-    from paths import EARN, INGEST, QUARTERS, REF
-    fixes = paths.CORRECTIONS            # a confirmed split / exchange ratio re-bases a record: the dataset follows the file (identity.py)
-    if fixes.exists() and fixes.stat().st_mtime > bm:
-        return True
-    days = candle_store.market_state("1D", ingest.places()[1]).get("changed_at") or 0.0
-    return max(days, _newest_mtime(INGEST, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
+    """What the world must rebuild (world.stale): the facts when the store's sessions, the split feed, a fact cache, a confirmed correction
+    or the builder moved past them; the world matrix when it is missing or belongs to older facts. None when current."""
+    import world
+    return world.stale()
 
 
-CANDLE_SET = "sp500macro"
-CANDLE_ALSO = ("SPY", "QQQ", "RSP")  # ...and the reference instruments every chart reads beside it (an indicator or a rule "on QQQ / SPY", the equal-weight benchmark)
+CANDLE_SET = "world"
 
 
 def candle_stretches():
-    """[(the name Polygon knows a security by, from, to)] for every security that was ever in CANDLE_SET since the store's start, and
-    CANDLE_ALSO - each
-    by the names it carried (identity's label stretches), its whole life: the stretches whose 1-minute candles the archive keeps."""
-    import candles
+    """[(the name Polygon knows a security by, from, to)] for EVERY security in the world, each by the names it carried (its label
+    stretches), its whole life: the stretches whose 1-minute candles the archive keeps (the whole market)."""
     import dataset_query as dq
     ds = dq._load()
-    D = ds["dates"]
     out = []
     for m in ds["recs"]:
-        if m["t"] in CANDLE_ALSO or dq.umask(ds, m, CANDLE_SET, dq.FLOOR).any():
-            for lab, a, b in candles.label_stretches(m["t"], D[m["first"]], D[m["last"]], ds):
-                out.append((lab.replace("-", "."), a, b))
+        for lab, a, b in m["labels"]:
+            out.append((lab.replace("-", "."), a, b))
     return out
 
 
@@ -174,10 +154,10 @@ def _worker():
         _w.update(phase="build", prog=None)
         write_status()
         t0 = _time.time()
-        import build_dataset
-        r = build_dataset.build(progress=lambda done, total: prog(done, total, "securities identified"))   # the identity ledger is brought current inside the build (identity.py, 2026-09-22): on a cold machine that is the long part, and the chip counts it
+        import world
+        r = world.build(progress=lambda done, total: prog(done, total, "securities identified"))
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
-        print(f"dataset rebuilt in {_time.time() - t0:.0f}s (through {r['through']}, {r['names']} names)", flush=True)
+        print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
         _w["error"] = None if not rep.get("errors") else _w["error"]
         _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
         _w.update(phase="audit")
