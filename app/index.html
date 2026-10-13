@@ -1579,6 +1579,7 @@ function dragTo(st, dd) {                          // A DRAG: the slots under th
   const [a, b] = slotsMs(bv, na, nb);
   view = { ...view, a, b: _liveEnded(bv, nb) ? "live" : b }; _winN = nb - na + 1;   // the slots under the hand are the window's count now
   _applyView(); _stockKey = ""; redrawStock(); queueSave();
+  return st.a - na;                                                          // the slots the window moved back (what the hand's place is credited with)
 }
 function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or fewer slots around the one under the cursor (frac of the way across), the count scaled by f - then the automatic size for the new window
   const bv = W.bv, span = W.b - W.a + 1, ns = Math.max(10, Math.round(span * f)), E = (bv.empty || []).length;
@@ -3132,18 +3133,27 @@ let _impactInv = false, _impactLog = true;         // impact pane inverted (dept
 // loaded; a stretch reaching the newest session asks with no end (the server answers through the newest candle, the session under way
 // included - one address all day, refreshed in place); a quiz asks up to the end of its cut's trading day. Until the next stretch has landed
 // the last one drawn for the same series holds.
-function _stretchMs() {
+const _pad = {};                                  // series key -> { l, r }: how much wider than the grid a side is asked, doubled each time a stretch lands with no candle on that side of the window (the padding is wall time; after a weekend a window's length of it holds no candle)
+function _stretchMs(sk) {
   const fence = (_quiz && !_quiz.revealed) ? _quiz.cut : null;
   if (view.a == null) { return [null, fence]; }
   const [a, bMs] = winMs(), L = Math.pow(2, Math.ceil(Math.log2(Math.max(bMs - a, 1))));   // the grid: the power of two at or above the window's length - stable as now moves (a live window's end), so a small move or a tick asks nothing new
   const S0 = Math.floor((a - L) / L) * L, S1 = Math.ceil((bMs + L) / L) * L;
   const t1 = view.b === "live" || S1 >= Date.now() ? null : S1;   // a stretch reaching now is open-ended: the newest candle lands with it (and a drag to it makes the window live)
-  return [S0, fence == null ? t1 : t1 == null ? fence : Math.min(t1, fence)];
+  const pd = sk && _pad[sk], S0p = pd && pd.l ? S0 - pd.l : S0, t1p = pd && pd.r && t1 != null ? t1 + pd.r : t1;
+  return [S0p, fence == null ? t1p : t1p == null ? fence : Math.min(t1p, fence)];
 }
 const _heldSeries = {};                            // a series (name|size|hours|lens) -> the last candle entry drawn for it: it holds while the next stretch loads
 function seriesAt(t, res, lens) {                  // the candles to draw for a series in the window: { src, bv, rawVa, va, vb, pending } or { wait, err }
-  const [t0, t1] = _stretchMs(), eth = ethSrv(), sk = [t, res, eth, lens || ""].join("|");
+  const eth = ethSrv(), sk = [t, res, eth, lens || ""].join("|"), [t0, t1] = _stretchMs(sk);
   const st = ensureCandles(t, res, t0, t1, eth, lens || undefined);
+  if (!st.loading && !st.err && st.candles && st.candles.length) {          // THE STRETCH HOLDS CANDLES ON BOTH SIDES OF THE WINDOW: a side that landed bare is asked wider (the drag's clamp sits at the stretch's first and last candle)
+    const [a, bMs] = winMs(), c = st.candles, floor = chartFloor(t), pd = _pad[sk] || (_pad[sk] = { l: 0, r: 0 }), L = Math.max(1, bMs - a);
+    if (view.a != null && c[0].t >= a && (floor == null || t0 > floor)) { pd.l = (pd.l || L) * 2; }
+    else if (t1 != null && view.b !== "live" && c[c.length - 1].tEnd <= bMs) { pd.r = (pd.r || L) * 2; }
+    if (_pad[sk].l !== pd.l || _pad[sk].r !== pd.r) { _pad[sk] = pd; }
+    if ((pd.l || pd.r) && (_stretchMs(sk)[0] !== t0 || _stretchMs(sk)[1] !== t1)) { ensureCandles(t, res, ..._stretchMs(sk), eth, lens || undefined); }   // the wider stretch on its way; this one holds until it lands
+  }
   let src = st;
   if (st.loading || st.err || !st.candles) {
     if (_heldSeries[sk]) { src = _heldSeries[sk]; }
@@ -3476,7 +3486,8 @@ function drawStock(t, i, a, b, legs, adds) {
     $("stockRange").innerHTML = bv.labelAt(r.va) + " → " + bv.labelAt(r.vb) + " · " + (r.vb - r.va + 1) + " candles" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
       + (liveTail ? ' <span style="color:#e0a52e">· last candle under way (the feed runs 15 minutes behind)</span>' : "");
   } else { $("stockRange").textContent = (r.wait || r.pending) ? "loading…" : ""; }
-  _drawnWin = r.bv && r.bv.n ? { bv: r.bv, a: r.rawVa, b: r.vb, pending: !!r.pending } : null;   // pending: the window's own stretch still on its way (what is drawn is the last one)   // what is drawn: the gestures move the window by these candles
+  _drawnWin = r.bv && r.bv.n ? { bv: r.bv, a: r.rawVa, b: r.vb, pending: !!r.pending } : null;
+  if (_panS && _drawnWin && !_drawnWin.pending && _drawnWin.bv !== _panS.st.bv) { setTimeout(() => panMove(_panS ? _panS.lastX : 0), 0); }   // a stretch landed under the hand: the drag goes on from where the hand is   // pending: the window's own stretch still on its way (what is drawn is the last one)   // what is drawn: the gestures move the window by these candles
   const cpos = _shownBv && _shownBv.n ? momentPos(_shownBv, cursorMoment()) : null;   // THE CURSOR AT ITS MOMENT: a fractional candle position at every size
   const setCur = (el, xf) => { const c = d3.select(el).select(".scursor"), dm = xf.domain(), inWin = cpos != null && cpos >= dm[0] - 0.5 && cpos <= dm[1] + 0.5; if (inWin) { c.attr("x1", xf(cpos)).attr("x2", xf(cpos)).attr("opacity", 0.5); } else { c.attr("opacity", 0); } };
   if (_spx) { setCur($("priceChart"), _spx); }
@@ -4037,7 +4048,7 @@ $("priceChart").addEventListener("mousedown", e => {
     return;
   }
   if (!_drawnWin) { return; }
-  _panS = { x0: e.clientX, st: { bv: _drawnWin.bv, a: _drawnWin.a, b: _drawnWin.b }, perBar: Math.max(0.4, (($("priceChart").clientWidth || 700) - 50) / Math.max(1, _drawnWin.b - _drawnWin.a + 1)), dd: 0, moved: false };   // the slots on screen as they were: the drag moves them under the hand
+  _panS = { x0: e.clientX, lastX: e.clientX, st: { bv: _drawnWin.bv, a: _drawnWin.a, b: _drawnWin.b }, perBar: Math.max(0.4, (($("priceChart").clientWidth || 700) - 50) / Math.max(1, _drawnWin.b - _drawnWin.a + 1)), dd: 0, applied: 0, moved: false };   // the slots on screen as they were: the drag moves them under the hand
   $("priceChart").style.cursor = "grabbing"; document.body.style.userSelect = "none";
 });
 window.addEventListener("mousemove", e => {                                  // drag the profile divider -> resize the profile column
@@ -4067,16 +4078,18 @@ function applySelZoom(pa, pb) {                    // zoom the window to the sel
   setView({ a, b, period: null }); _winN = pb - pa + 1;
   askWindow({ a, b }, { period: null });
 }
-window.addEventListener("mousemove", e => {                                  // drag the chart to pan: the window moves by the candles under the hand, at every size
+function panMove(x) {                              // THE HAND AT x: the window moves by the slots between the hand's place and x; when a stretch landed under the hand (a pan's own, the refresh tick's, a wider one) the drag goes on over the window drawn now, the hand's place credited with the slots actually moved so far (a move the clamp refused is re-applied whole once the candles are there; the event's own x swallowed it, 2026-10-14)
   if (!_panS) { return; }
-  if (_drawnWin && !_drawnWin.pending && _drawnWin.bv !== _panS.st.bv) {   // the next stretch landed under the hand (a pan's, or the refresh tick's while the market trades): the drag goes on over its slots from the window drawn now - the hand's place is where the moves applied so far put it, never the event's own x (that swallowed a move landing before it: the suite's drag at 15 minutes stayed live, 2026-10-14)
-    _panS.st = { bv: _drawnWin.bv, a: _drawnWin.a, b: _drawnWin.b }; _panS.x0 = _panS.x0 + _panS.dd * _panS.perBar; _panS.dd = 0;
+  _panS.lastX = x;
+  if (_drawnWin && !_drawnWin.pending && _drawnWin.bv !== _panS.st.bv) {
+    _panS.st = { bv: _drawnWin.bv, a: _drawnWin.a, b: _drawnWin.b }; _panS.x0 = _panS.x0 + _panS.applied * _panS.perBar; _panS.dd = 0; _panS.applied = 0;
   }
-  const dd = Math.round((e.clientX - _panS.x0) / _panS.perBar);
+  const dd = Math.round((x - _panS.x0) / _panS.perBar);
   if (dd === _panS.dd) { return; }
   _panS.dd = dd; _panS.moved = true;
-  dragTo(_panS.st, dd);
-});
+  _panS.applied = dragTo(_panS.st, dd);
+}
+window.addEventListener("mousemove", e => { panMove(e.clientX); });         // drag the chart to pan: the window moves by the candles under the hand, at every size
 let _dragAsk = null;                               // the count ask a released drag made (the suite awaits it)
 window.addEventListener("mouseup", () => { if (_panS) { const moved = _panS.moved; _panS = null; $("priceChart").style.cursor = "grab"; document.body.style.userSelect = ""; if (moved) { chartMoved(); if (view.b === "live") { _dragAsk = askWindow({ a: view.a, b: "live" }, { auto: false }); } } } });   // a drag that moved the window sets the chart's moment; one released on a live window asks the window's slot count through the newest slot (the candles under the hand stop at the newest candle the feed has)
 $("priceChart").addEventListener("wheel", e => {                             // scroll on the chart to zoom around the cursor: the window's length changes and the candle size follows it (unless bar-locked)
