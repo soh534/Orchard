@@ -557,6 +557,9 @@ def _start_at(fh, k):
     return struct.unpack("<q", fh.read(8))[0]
 
 
+PIECE_ROWS = 8192                                    # rows a read takes at once between two checks of the asking job (72 bytes a row: 590 KB)
+
+
 def read(size, scope, t0, t1, arch=None, root=None):
     """The rows starting in [t0, t1) (nanoseconds) as real-unit columns {start, end: int64; o h l c v vw n: float64 with NaN for none} -
     the file refreshed from its pack first. Empty columns when it holds none."""
@@ -580,7 +583,13 @@ def read(size, scope, t0, t1, arch=None, root=None):
         if b <= a:
             return empty
         fh.seek(HEADER + a * _ROW)
-        m = np.frombuffer(fh.read((b - a) * _ROW), dtype=np.int64).reshape(b - a, len(FIELDS))
+        import derivations as _dv
+        chunks = []
+        for i in range(a, b, PIECE_ROWS):                 # A READ IS PIECES OF ROWS, the asking job checked between them (2026-10-14): one rule for every record - a few hundred kilobytes a piece, so a cancelled ask stops within a disk read's worth under any load (a piece of 128 trading days was 128 rows of one record and 50,000 of another)
+            _dv.check()
+            k = min(PIECE_ROWS, b - i)
+            chunks.append(np.frombuffer(fh.read(k * _ROW), dtype=np.int64).reshape(k, len(FIELDS)))
+        m = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
     return columns(m)
 
 
