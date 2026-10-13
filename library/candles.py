@@ -288,15 +288,7 @@ class StoreRecord(Record):
                 b = max(b, k1)
             import derivations as _dv
             _dv.check()
-            PIECE = 128                                             # a long stretch is read in pieces with the asking job checked between them (a cold read of two years of minutes is one long syscall; 16-day pieces made a 500-name whole-history run ten times slower, 2026-10-14) otherwise)
-            if b - a + 1 > PIECE:
-                parts_ = []
-                for a2 in range(a, b + 1, PIECE):
-                    _dv.check()
-                    parts_.append(self._read(a2, min(b, a2 + PIECE - 1)))
-                cols = {f: np.concatenate([q[f] for q in parts_]) for f in parts_[0]}
-            else:
-                cols = self._read(a, b)
+            cols = self._read(a, b)                           # the store reads in pieces of rows with the asking job checked between them (candle_store.read)
             w = self._window = (a, b, cols, XT.days_of(self.cal, cols["start"]))   # each row's trading day, once (rows in time order)
         if (w[0], w[1]) == (k0, k1):
             return w[2]
