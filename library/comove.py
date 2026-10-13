@@ -1241,7 +1241,7 @@ def _wt_corr(CL, idx, remove_mkt, gated=True):
     the recursive one-law residual)."""
     R, fin = _log_returns_of(CL[idx])
     T = CL.shape[1] - 1
-    gate = max(40, min(126, math.floor(T * 0.8)))
+    gate = max(CMV_MIN_OVERLAP, min(126, math.floor(T * 0.8)))   # the correlation's floor of returns, said once (CMV_MIN_OVERLAP); a window too short for it is refused before the build (world_tree) and greyed on the page (/fit)
     keepm = (fin >= gate) if gated else np.ones(len(idx), dtype=bool)
     rows = [i for i, k in zip(idx, keepm) if k]
     if len(rows) < 2:
@@ -1530,8 +1530,8 @@ def _world_tree_build(S, key):
         except Exception:
             pass
     t0 = time.time()
-    if S.j1 - S.j0 < 2:
-        raise ValueError("world tree: the window %s ending %s holds fewer than two candles of %s" % (S.win, S.b, S.res))
+    if S.j1 - S.j0 - 1 < CMV_MIN_OVERLAP:                # the returns inside the window (its candles less one): fewer than the correlation's floor cluster nothing - said, never an empty tree
+        raise ValueError("clustering over %s of %s candles: %d returns inside the window, the correlation needs %d - a longer window, or finer candles" % (S.win, S.res, max(0, S.j1 - S.j0 - 1), CMV_MIN_OVERLAP))
     CL = S.closes
     tk = list(S.ids)
     with np.errstate(invalid="ignore"):
