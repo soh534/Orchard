@@ -226,7 +226,12 @@ def _load_full():
     if _ds.get("mtime") == mt:
         return _ds
     facts, mx = _world.load_world(SIZE, SET)                     # ONE VERSION (2026-10-14): the cube with the facts it was built from - a newer facts.json landing before its cube is the builder's business, never a reader's refusal
-    recs = [_record(f, mx) for f in facts["securities"]]
+    import derivations as _dv                                    # a cancelled ask stops inside a cold load too (the gate's server: a cancel waited out the world's load, stamped seconds late)
+    recs = []
+    for i, f in enumerate(facts["securities"]):
+        if i % 2000 == 0:
+            _dv.check()
+        recs.append(_record(f, mx))
     if mx is not None:
         recs = [m for m in recs if m["row"] is not None]         # a security with no candle in the matrix is not in the world's view (as the dataset left out a record with no priced day)
     for m in recs:                                               # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view

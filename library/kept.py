@@ -176,7 +176,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
         with _LOCK:
             waiting = set(fl["jobs"])
         if waiting and all(D.is_cancelled(j) for j in waiting):
-            raise D.JobCancelled(job)
+            raise D.JobCancelled(job, D._CANCELLED.get(job))
         D.note(job, k, n, T)
     seq = cs.fix_seq(store)                                    # noted before anything is read: a fix logged while it runs is after it
     at = keep_moment(cal, latest)

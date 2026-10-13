@@ -27,10 +27,20 @@ _cache = {}          # (name, kind, floor, res, a, b, ...) -> {id: value|None}
 # Cleared when the compute finishes. Single-key dict writes are safe enough under CPython threading.
 _PROGRESS = {}
 class JobCancelled(BaseException):
-    """Raised INSIDE a computation when its job was cancelled (a newer client state superseded it). A BaseException, not an Exception:
+    """Raised INSIDE a computation when its job was cancelled (a newer client state superseded it). Carries the moment the cancel was
+    received (`at`): the aborted reply says how long after it the computation stopped (after_ms) - THE CONTRACT'S NUMBER, the server's
+    own, never inflated by the page's connections. A BaseException, not an Exception:
     no handler's `except Exception` on the way out may swallow it - the cancellation reaches the request's one catch (serve._get).
     Every slow loop already reports through _prog, so the check lives there ONCE and every
     progress-reporting computation becomes cancellable for free — no per-loop plumbing."""
+
+    def __init__(self, job, at=None):
+        super().__init__(job)
+        self.job, self.at = job, at
+
+    def after_ms(self):
+        """Milliseconds from the cancel's arrival to now - the server's own measure of how long a computation took to stop."""
+        return None if self.at is None else int(round((_time.time() - self.at) * 1000))
 
 
 def cancel_job(job):
@@ -50,8 +60,7 @@ import time as _time
 def _prog(job, done, total):
     if job:
         if job in _CANCELLED:
-            _CANCELLED.pop(job, None)              # one-shot: the raise consumes the cancellation
-            raise JobCancelled(job)
+            raise JobCancelled(job, _CANCELLED.pop(job, None))   # one-shot: the raise consumes the cancellation, and carries its moment
         _PROGRESS[job] = (int(done), int(total), None)
 
 
@@ -93,8 +102,7 @@ def check():
     """A checkpoint that reports no progress (a loop whose count means nothing to a bar): the raise alone when the bound job was cancelled."""
     job = getattr(_TL, "job", None)
     if job and job in _CANCELLED:
-        _CANCELLED.pop(job, None)
-        raise JobCancelled(job)
+        raise JobCancelled(job, _CANCELLED.pop(job, None))
 
 
 def is_cancelled(job):

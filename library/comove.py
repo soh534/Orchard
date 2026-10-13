@@ -1503,6 +1503,23 @@ def _build_lock(key):
         return lk
 
 
+class _building:
+    """The key's build lock, taken with the asking job checked while waiting (2026-10-14): a waiter whose ask was cancelled stops waiting
+    at once (the build goes on for whoever asked it) - a cancelled ask had sat out a 4 s build behind the lock, its abort stamped 4 s late."""
+    def __init__(self, key):
+        self.lk = _build_lock(key)
+
+    def __enter__(self):
+        import derivations as _dv
+        while not self.lk.acquire(timeout=0.2):
+            _dv.check()
+        return self
+
+    def __exit__(self, *a):
+        self.lk.release()
+        return False
+
+
 def world_tree(S):
     """The full measured hierarchy of the structure's set over its window's candles; cached (memory + disk), built ONCE per key per
     process (concurrent askers wait for the build in progress and read the cache)."""
@@ -1510,7 +1527,7 @@ def world_tree(S):
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
-    with _build_lock(key):
+    with _building(key):
         hit = _WTREE.get(key)                    # built by whoever held the lock before us
         if hit is not None:
             return hit

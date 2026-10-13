@@ -439,6 +439,19 @@ def set_dev(arg):
     print("the dev server serves %s on port %d from the supervisor's next start (POST /restart, or the page's button)" % (dev, DEV_PORT))
 
 
+def quiet_wait(hold, timeout, step=10.0, sleep=time.sleep, clock=time.time):
+    """Wait until the holder's answer says no pass is under way (busy false): the seconds it took, or None past `timeout`. `hold` asks
+    the live server (moving the deadline each time); no server (None) counts as quiet."""
+    t0 = clock()
+    while True:
+        h = hold()
+        if not h or not h.get("busy"):
+            return clock() - t0
+        if clock() - t0 >= timeout:
+            return None
+        sleep(step)
+
+
 def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     app = Path(live) / "app"
     kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
@@ -526,7 +539,10 @@ class Code:
         glog = Log("gate")
         glog.write("gate for %s" % sha[:7])
         res = {"ok": True, "tail": [], "rigs": 0}
+        hold = lambda secs: self._hold("gate", secs)
         try:
+            h = hold(2700)                                 # THE GATE MEASURES THE CODE, SO THE MACHINE IS QUIET WHILE IT RUNS (2026-10-14): the live server's data work held for the gate's length (a deadline), a pass under way ending by itself
+            glog.write("the live server's data work held" + (" (a pass under way)" if h and h.get("busy") else "") if h else "no live server to hold")
             if wt.exists():
                 self.git("worktree", "remove", "--force", str(wt))
                 shutil.rmtree(wt, ignore_errors=True)
@@ -553,6 +569,9 @@ class Code:
                         senv["POLYGON_API_KEY"] = k_               # the live price data (the minute store is safe across processes), the worktree's own state
                     cmds = cmds + [("suite", [PY, *declared["suite"].split()], senv, 1800)]
                 for k_, cmd in enumerate(cmds):
+                    if isinstance(cmd, tuple):                  # the suite measures timing: it starts only once the live server reports no pass under way (the hold stops the next; one under way ends within its own budget)
+                        w = quiet_wait(lambda: hold(2700), 900)
+                        glog.write("the live server quiet after %.0fs" % w if w is not None else "the live server never reported quiet - the suite runs anyway")
                     glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):
                         label, cmd, cenv, tmo = cmd
@@ -574,12 +593,31 @@ class Code:
                         break
         except Exception as ex:
             res = {"ok": False, "tail": ["gate error: %s" % ex], "rigs": res.get("rigs", 0)}
+        finally:
+            self._release("gate")                          # the data work goes on whatever the verdict
         res.update(at=now_s(), secs=round(time.time() - t0, 1), sha=sha, worktree=str(wt))
         self.gate[sha] = res
         self.gate = dict(sorted(self.gate.items(), key=lambda kv: kv[1].get("at") or "")[-50:])   # the last fifty commits' verdicts
         kept_write(self.kept, self.gate)
         self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
         return res
+
+    def _hold(self, by, secs):
+        """POST /hold on the live server: the data work held for `secs` seconds (its answer: busy = a pass under way); None when no server answers."""
+        try:
+            import urllib.request
+            r = urllib.request.Request("http://127.0.0.1:%d/hold?by=%s&secs=%d" % (self.server_port, by, int(secs)), method="POST")
+            return json.loads(urllib.request.urlopen(r, timeout=5).read() or b"{}")
+        except Exception:
+            return None
+
+    def _release(self, by):
+        try:
+            import urllib.request
+            r = urllib.request.Request("http://127.0.0.1:%d/release?by=%s" % (self.server_port, by), method="POST")
+            urllib.request.urlopen(r, timeout=5).read()
+        except Exception:
+            pass
 
     def _promote(self):
         """THE CANDIDATE (2026-10-05, gated promotion - the merge queue's way): new work is pushed to origin/candidate, never to main.
@@ -763,6 +801,7 @@ class Supervisor:
         self.started = time.time()
         self.pid = os.getpid()
         self.port = port
+        self.server_port = server_port                 # the live app's port: the gate holds its data work there (THE MACHINE IS QUIET FOR A GATE)
         self.code = code if code is not None else Code(self.live, self.log)
         self.children = children if children is not None else default_children(self.live, self.pid, server_port, trader)
         self.notifier = notifier if notifier is not None else Notifier(self.log)
@@ -1185,6 +1224,17 @@ def _selftest():
     import urllib.error
     import urllib.request
     fails = []
+
+    def chk(name, cond):
+        print(("PASS " if cond else "FAIL "), name)
+        if not cond:
+            fails.append(name)
+    answers = [{"busy": True}, {"busy": True}, {"busy": False}]
+    clock = [0.0]
+    w = quiet_wait(lambda: answers.pop(0), 900, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0])
+    forever = quiet_wait(lambda: {"busy": True}, 30, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0])
+    chk("THE GATE WAITS FOR QUIET: a pass under way is waited out (two busy answers, then quiet after 20 s); a server busy past the timeout answers None; no server counts as quiet",
+        w == 20.0 and forever is None and quiet_wait(lambda: None, 30, sleep=lambda s_: None, clock=lambda: 5.0) == 0.0)
 
     def check(name, cond, detail=""):
         print(("PASS " if cond else "FAIL ") + name + (("  " + str(detail)) if detail and not cond else ""))
