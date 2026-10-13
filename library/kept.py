@@ -144,12 +144,21 @@ def go(key, make, source, end=None, root=None, store=None):
         with _LOCK:
             fl = _FLIGHT.get(mk)
             if fl is None:
-                fl = _FLIGHT[mk] = {"done": threading.Event(), "at": None}
+                fl = _FLIGHT[mk] = {"done": threading.Event(), "at": None, "jobs": set()}
+                if job:
+                    fl["jobs"].add(job)
                 break
-        while not fl["done"].wait(0.25):
-            D._prog(job, 0, 1)                                 # this ask's job cancelled: it stops waiting (the run goes on)
-            D.note(job, 0, 1, fl["at"])
-    D.bind(None)                                               # the run is no job's: a cancelled ask never stops it half made
+            if job:
+                fl["jobs"].add(job)                            # this ask waits on the run: the run is its job too
+        try:
+            while not fl["done"].wait(0.25):
+                D._prog(job, 0, 1)                             # this ask's job cancelled: it stops waiting (the run goes on while another ask waits for it)
+                D.note(job, 0, 1, fl["at"])
+        except D.JobCancelled:
+            with _LOCK:
+                fl["jobs"].discard(job)
+            raise
+    D.bind(None)                                               # inside the run no loop's tick speaks for one ask: the waiters' set does, at each decision (told)
     try:
         return _go(key, make, source, end, root, store, cal, latest, fl, job)
     finally:
@@ -164,6 +173,10 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
 
     def told(k, n, T):
         fl["at"] = T
+        with _LOCK:
+            waiting = set(fl["jobs"])
+        if waiting and all(D.is_cancelled(j) for j in waiting):
+            raise D.JobCancelled(job)
         D.note(job, k, n, T)
     seq = cs.fix_seq(store)                                    # noted before anything is read: a fix logged while it runs is after it
     at = keep_moment(cal, latest)
@@ -174,7 +187,13 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
         runs = [S.Run.loads(b) for b in entry["runs"]]
     if runs is None:
         runs = make()
-    kept = [r.go(source, end, keep_at=at, progress=told) for r in runs]
+    try:
+        kept = [r.go(source, end, keep_at=at, progress=told) for r in runs]
+    except D.JobCancelled:
+        stood = [r.dumps() for r in runs if r.prev is not None and r.halted is None]   # STOPPED BY ITS ASKS: kept as it stands at its last decision, so the same ask later continues from there
+        if stood and len(stood) == len(runs):
+            put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": max(r.prev for r in runs), "files": set(source.files()), "runs": stood, "made": time.time()}, root)
+        raise
     if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs):
         files = set(source.files()) | (set(entry["files"]) if entry is not None and runs is not None else set())
         put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": at, "files": files, "runs": kept, "made": time.time()}, root)
@@ -292,6 +311,40 @@ def _selftest():
         fa = (seen.get("first") or {}).get("at")
         chk("...the run reports the moment it has decided to on its asking job's progress: the last one it made (epoch ms)",
             "first" in got and fa is not None and fa == got["first"].prev // 1_000_000, (fa, got.get("first") and got["first"].prev))
+        # run is cancelled, the run stops at its next decision and is KEPT as it stands; the next ask continues from there
+        import simulate as S
+        made.clear(); _MEM.clear()
+        orig_go = S.Run.go
+
+        def slow_go(self, source, end=None, keep_at=None, progress=None):   # a decision every few milliseconds, so a cancel lands mid-run
+            def prog(k, n, T):
+                time.sleep(0.004)
+                if progress is not None:
+                    progress(k, n, T)
+            return orig_go(self, source, end, keep_at=keep_at, progress=prog)
+        S.Run.go = slow_go
+        res = {}
+
+        def ask2(name, job):
+            D.bind(job)
+            try:
+                res[name] = go("stop", mk, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
+            except D.JobCancelled as ex:
+                res[name] = ex
+            finally:
+                D._progdone(job)
+                D.bind(None)
+        d = threading.Thread(target=ask2, args=("stopped", "rigD"))
+        d.start()
+        time.sleep(0.4)
+        D.cancel_job("rigD")
+        d.join(30)
+        S.Run.go = orig_go
+        e1 = load("stop", root)
+        chk("a run whose every ask was cancelled stops at its next decision (the ask hears JobCancelled) and is kept as it stood, short of the end",
+            isinstance(res.get("stopped"), D.JobCancelled) and e1 is not None and e1["keep_at"] < end_of(days[299]["date"]) and len(made) == 1, (type(res.get("stopped")).__name__, e1 and e1["keep_at"], len(made)))
+        r5 = go("stop", mk, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
+        chk("...the next ask continues from where it stood: the whole run's fills, nothing made again", key(r5) == key(full) and len(made) == 1, (len(made),))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

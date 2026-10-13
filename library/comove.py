@@ -1431,6 +1431,8 @@ def _wt_node(CL, tk, dv, idx, nid, depth, remove_mkt):
     enough) + loose atoms as direct leaves. Cohesion (set by the parent on each child) = mean pairwise
     corr among the child's members AT THE PARENT LEVEL's frame — the zoom expands the LOOSEST node
     first: the least-glued aggregate splits first."""
+    import derivations as _dv
+    _dv.check()                                        # the asking job's cancellation ends the build at this node
     node = {"id": nid, "n": len(idx), "depth": depth}
     if len(idx) < WT_MIN_RECURSE or depth >= WT_MAX_DEPTH:   # a leaf mass: no cut, every member an atom, no agg, no edges - exactly as before; only its COORDINATES come from an (ungated) matrix of its members, for the blob's arrangement
         groups, loose, C, rows = [], list(range(len(idx))), None, list(idx)
@@ -1440,6 +1442,7 @@ def _wt_node(CL, tk, dv, idx, nid, depth, remove_mkt):
         Cxy = C
     kids = []
     for ci, g in enumerate(groups):
+        _dv.check()                                    # between the level's clusters too
         rowsg = [rows[k] for k in g]
         child = _wt_node(CL, tk, dv, rowsg, nid + "." + str(ci), depth + 1, True)
         sub = C[np.ix_(g, g)]
@@ -1533,7 +1536,7 @@ def _world_tree_build(S, key):
     tk = list(S.ids)
     with np.errstate(invalid="ignore"):
         dv = np.nan_to_num(CL[:, 1:]).sum(axis=1)        # crude window activity for the topdv fallback name
-    root = _wt_node(CL, tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world
+    root = _wt_node(CL, tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world (every node checks the asking job)
     out = {"a": S.a // 1_000_000, "b": S.b // 1_000_000, "win": S.win, "res": S.res, "N": len(tk), "root": root, "ms": round((time.time() - t0) * 1000)}
     if DISK_CACHE:
         _sweep_dead(time.time())                    # housekeeping before the first new file lands (once per process per day)

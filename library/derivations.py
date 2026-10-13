@@ -26,8 +26,9 @@ _cache = {}          # (name, kind, floor, res, a, b, ...) -> {id: value|None}
 # it so the browser fills a REAL progress bar — never a faked fraction — while a cold compute runs.
 # Cleared when the compute finishes. Single-key dict writes are safe enough under CPython threading.
 _PROGRESS = {}
-class JobCancelled(Exception):
-    """Raised INSIDE a computation when its job was cancelled (a newer client state superseded it).
+class JobCancelled(BaseException):
+    """Raised INSIDE a computation when its job was cancelled (a newer client state superseded it). A BaseException, not an Exception:
+    no handler's `except Exception` on the way out may swallow it - the cancellation reaches the request's one catch (serve._get).
     Every slow loop already reports through _prog, so the check lives there ONCE and every
     progress-reporting computation becomes cancellable for free — no per-loop plumbing."""
 
@@ -86,6 +87,19 @@ def bind(job):
 def tick(done, total):
     """A checkpoint inside any long loop: progress for the bar, and the raise when the bound job was cancelled. Nothing bound = nothing."""
     _prog(getattr(_TL, "job", None), done, total)
+
+
+def check():
+    """A checkpoint that reports no progress (a loop whose count means nothing to a bar): the raise alone when the bound job was cancelled."""
+    job = getattr(_TL, "job", None)
+    if job and job in _CANCELLED:
+        _CANCELLED.pop(job, None)
+        raise JobCancelled(job)
+
+
+def is_cancelled(job):
+    """Whether a job was cancelled - asked without consuming the cancellation (a run shared by several asks reads every waiter's)."""
+    return bool(job) and job in _CANCELLED
 
 
 def get_progress(job):
