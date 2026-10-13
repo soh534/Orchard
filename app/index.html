@@ -218,6 +218,7 @@
   #chartLegend .cb { color: #8a93a0; }
 #alertBar { background: #9b1c1c; color: #fff; padding: 4px 10px; font-size: 12px; line-height: 1.5; }
 #alertBar .ab-why { opacity: 0.9; font-style: italic; }
+.paneErr { color: #f0455a; font-size: 11px; padding: 2px 8px; background: rgba(240, 69, 90, 0.08); border-bottom: 1px solid rgba(240, 69, 90, 0.35); white-space: pre-wrap; }   /* an ask the server could not honour: its own words, at the pane that asked */
 </style>
 
 <div id="alertBar" hidden title="the trader machine's alerts (the supervisor's) - each says what happened and what resumes it; it disappears when the condition ends"></div>
@@ -471,7 +472,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></optgroup><optgroup label="strategies"><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></optgroup></select>
+      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="crsi">Connors RSI</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></optgroup><optgroup label="strategies"><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></optgroup></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
       <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings chip or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option><option value="vw">swings read: VWAP</option></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
@@ -822,6 +823,30 @@ function _progPoll() {
   }).catch(() => {}).finally(() => { if (_progWatch.size && !_progTimer) { _progTimer = setTimeout(_progPoll, 300); } });
 }
 const _tasks = {};                                 // channel -> { key, job, ctrl, promise, heavy, queued }
+let _askingPane = null;                            // THE PANE RENDERING NOW (set by each pane's render around its asks): every task is stamped with it, so a reply that is an error is shown at the pane that asked
+const _askedNow = {};                              // pane -> the channels asked (or touched) during its render now: an error outlives its ask no longer than that
+function taskTouch(channel, ok) {                 // the pane rendering now makes (or finds answered) an ask on this channel; ok = the answer at hand is a value, so no error of this channel stands
+  if (!_askingPane) { return; }
+  (_askedNow[_askingPane] || (_askedNow[_askingPane] = new Set())).add(channel);
+  if (ok && _paneErr[_askingPane]) { delete _paneErr[_askingPane][channel]; }
+}
+function asking(pane) { _askingPane = pane; if (pane && !_askedNow[pane]) { _askedNow[pane] = new Set(); } }   // a pane's render begins: what it asks (or finds cached) from here on is what its error line may speak of
+const _paneErr = {};                               // pane -> { channel: message }: the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a later ask on the channel lands
+function paneErrLine(pane) {                       // the pane's one error line, under its panel's top (made once)
+  const host = DOCK_EL[pane] ? DOCK_EL[pane]() : null; if (!host) { return null; }
+  let el = host.querySelector(":scope > .paneErr");
+  if (!el) { el = document.createElement("div"); el.className = "paneErr"; host.insertBefore(el, host.firstChild); }
+  return el;
+}
+function paneErrShow(only) {                       // every pane's error line from the layer's record: the messages, or hidden; a pane that rendered keeps only the errors of asks it still makes
+  for (const pane in DOCK_EL) {
+    if (only && pane !== only) { continue; }
+    if (_askedNow[pane]) { for (const ch of Object.keys(_paneErr[pane] || {})) { if (!_askedNow[pane].has(ch)) { delete _paneErr[pane][ch]; } } delete _askedNow[pane]; }
+    const el = paneErrLine(pane); if (!el) { continue; }
+    const msgs = [...new Set(Object.values(_paneErr[pane] || {}))];   // the same words once (two asks refused for one reason - the tree and its scores - say it once)
+    el.textContent = msgs.join("  ·  "); el.style.display = msgs.length ? "" : "none";
+  }
+}
 const TASK_HEAVY = 5;                              // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
 const _taskQueue = [];                             // heavy tasks waiting for a connection, in the order asked
 let _taskN = 0, _taskHeavyN = 0;
@@ -837,17 +862,26 @@ function taskCancel(channel) {                     // stop the channel's task at
 }
 function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
   const o = opts || {}, old = _tasks[channel];
+  taskTouch(channel);
   if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
   if (old) { taskCancel(channel); }
   const job = o.job || ("t" + _pageId + "-" + (++_taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
-  const me = { key, job, ctrl, heavy, queued: false };
+  const me = { key, job, ctrl, heavy, queued: false, pane: _askingPane };
   let settle, fail;
   me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
   me.settle = settle;
   me.start = () => {
     if (heavy) { _taskHeavyN++; }
     fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json())
-      .then(d => { if (_tasks[channel] === me) { delete _tasks[channel]; } settle((d && d.aborted) ? { aborted: true } : d); })
+      .then(d => {
+        if (_tasks[channel] === me) { delete _tasks[channel]; }
+        if (me.pane) {                                                          // the pane's error line: this channel's message, or cleared
+          const errs = _paneErr[me.pane] || (_paneErr[me.pane] = {});
+          if (d && d.error && !d.aborted) { errs[channel] = String(d.error); } else if (!(d && d.aborted)) { delete errs[channel]; }
+          paneErrShow();
+        }
+        settle((d && d.aborted) ? { aborted: true } : d);
+      })
       .catch(e => { if (_tasks[channel] === me) { delete _tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
       .finally(() => { if (heavy) { _taskHeavyN--; _taskNext(); } });
   };
@@ -863,9 +897,10 @@ function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S
 function curKey(i) { return String(i).startsWith("live") ? String(i) : String(bOf(i)); }   // a cursor as a store's key: the moment its slot ends (a slot index means another moment at another size), or the live frame's stamp
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame). cw = the conjured crowd window (rscrowd only) — part of the key and the request
   const k = name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "");
-  if (k in _deriveCache) { return _deriveCache[k]; }
-  if (!_deriveBusy[k]) {
-    const ch = "derive:" + (chan || name + "|" + set);   // THE CHANNEL: the consumer this derive serves (size | color | price ...) - the task layer holds one ask on it and cancels the one in flight the instant a new key comes (no settle hold: the new ask goes out at once)
+  const ch = "derive:" + (chan || name + "|" + set);
+  if (k in _deriveCache) { taskTouch(ch, true); return _deriveCache[k]; }
+  taskTouch(ch);
+  if (!_deriveBusy[k]) {   // THE CHANNEL: the consumer this derive serves (size | color | price ...) - the task layer holds one ask on it and cancels the one in flight the instant a new key comes (no settle hold: the new ask goes out at once)
     const er = _deriveErr[ch];
     if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render - and the chip meanwhile says "not answering" (see the fallback bar)
     _deriveBusy[k] = true;
@@ -874,6 +909,7 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
       .then(d => {
         delete _deriveBusy[k]; jb.stop();
         if (d && d.aborted) { return; }            // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
+        if (d && d.error) { _deriveErr[ch] = { at: performance.now(), msg: String(d.error) }; render(); return; }   // the server's refusal is no value: never cached, said on the pane's line (the layer recorded it), asked again after the backoff
         delete _deriveErr[ch];                     // the server answered: the transport is healthy again
         _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; if (String(i).startsWith("live") && d.laid) { _liveLast = d.laid; } render();
       })
@@ -887,8 +923,9 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
 const _basketRankCache = {};
 function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): /ranking - the universe's names on the close with the measure, highest first, computed AS OF that close (library/selection.py) -> {names, vals: {t: value}} | {err, names: [], vals: {}} once landed, else null (the frame holds). A scrub asks once the cursor settles (deriveGet's rule)
   const k = [set, curKey(i), measure, w, cw || 0, res || "", cwres || ""].join("|"), hit = _basketRankCache[k];
-  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { return hit; }
-  const ch = "ranking";                            // one ranking ask at a time: a moved cursor supersedes the one in flight at once
+  const ch = "ranking";
+  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err); return hit; }
+  taskTouch(ch);                            // one ranking ask at a time: a moved cursor supersedes the one in flight at once
   if (_tasks[ch] && _tasks[ch].key === k) { return null; }
   task(ch, k, `/ranking?set=${set}&as_of=${bOf(i)}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`).promise
     .then(d => {
@@ -938,6 +975,7 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
   _rankWant = k;
   if (k in _rankSrv) {
     const d = _rankSrv[k];
+    taskTouch("rank", !(d && d.error));
     if (d && d.transport) { delete _rankSrv[k]; }   // a transport failure is shown once (failed() paints it) and NOT kept: the next ask for this query retries instead of sticking
     return d;
   }
@@ -1501,6 +1539,7 @@ function setView(patch, pick) {
   const p = { ...patch };
   if (barLock && !pick && "res" in p) { p.res = view.res; }
   view = { ...view, ...p };
+  _winN = null;                                     // a window set here has no laid count until a /window reply (askWindow) or a slot gesture gives it one
   _applyView();
   _stockKey = ""; render(); queueSave();
 }
@@ -1517,6 +1556,7 @@ function askWindow(ask, opts) {                    // A JUMP KEEPS THE CANDLE SI
     const p = { a: o.max ? null : d.a, b: d.b, period: "period" in o ? o.period : view.period };
     if (auto) { p.res = d.res; }
     setView(p, true);
+    _winN = d.n || null;                                                       // the window's slot count, from the cut that laid it (setView forgets the count: a window set any other way has none until laid)
     if (o.moved) { chartMoved(); }
     return d;
   }).catch(e => { $("status").textContent = "window: " + String(e).slice(0, 80); });
@@ -1525,7 +1565,9 @@ function parseBack(key) {                          // a period button's or the s
   const m = /^(\d+)([A-Za-z])$/.exec(key);
   return m ? { n: +m[1], res: "1" + m[2] } : null;
 }
-function _slotsShown() {                           // how many slots the chart shows now (a drag, the arrows, start, now and sync keep it)
+let _winN = null;                                  // THE WINDOW'S OWN SLOT COUNT (2026-10-14): the server's `n` for a window it laid, the slots a drag / wheel / selection chose - what the arrows and strides keep (the drawn candles are fewer while the feed trails the clock: a live window of 40 slots draws 39, and a page laid from 39 landed one slot short of live)
+function _slotsShown() {                           // how many slots the window holds now (a drag, the arrows, start, now and sync keep it)
+  if (_winN) { return _winN; }
   if (_drawnWin && _drawnWin.b >= _drawnWin.a) { return _drawnWin.b - _drawnWin.a + 1; }
   if (typeof _secRef !== "undefined" && _secRef) { return _secRef.b - _secRef.a + 1; }
   return AUTO_CANDLES;
@@ -1535,7 +1577,7 @@ function dragTo(st, dd) {                          // A DRAG: the slots under th
   const bv = st.bv, E = (bv.empty || []).length, span = st.b - st.a;
   const na = Math.max(-E, -span, Math.min(bv.n - 1 - span, st.a - dd)), nb = na + span;   // THE LEFT WALL: the window never ends before the first candle (scrubbing back ends with it at the right edge - where "start" lands)
   const [a, b] = slotsMs(bv, na, nb);
-  view = { ...view, a, b: _liveEnded(bv, nb) ? "live" : b };
+  view = { ...view, a, b: _liveEnded(bv, nb) ? "live" : b }; _winN = nb - na + 1;   // the slots under the hand are the window's count now
   _applyView(); _stockKey = ""; redrawStock(); queueSave();
 }
 function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or fewer slots around the one under the cursor (frac of the way across), the count scaled by f - then the automatic size for the new window
@@ -1544,7 +1586,7 @@ function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or few
   const na = Math.max(-E, -(ns - 1), Math.min(bv.n - ns, Math.round(W.a + frac * span - frac * ns))), nb = Math.min(bv.n - 1, na + ns - 1);   // never ending before the first candle
   const [a, b] = slotsMs(bv, na, nb), bb = _liveEnded(bv, nb) ? "live" : b;
   _drawnWin = { bv, a: na, b: nb, pending: true };                           // the next notch zooms from this one, before the frame is drawn
-  view = { ...view, a, b: bb, period: null }; _applyView(); _stockKey = ""; redrawStock(); queueSave();
+  view = { ...view, a, b: bb, period: null }; _winN = nb - na + 1; _applyView(); _stockKey = ""; redrawStock(); queueSave();
   askWindow({ a, b: bb }, { period: null });
 }
 // --- view history (browser-style ⟨ ⟩): snapshots on discrete jumps only — period clicks, selection zooms, interval changes, "now", quiz. Pan/wheel are naturally reversible and never recorded.
@@ -1616,6 +1658,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (opts && opts.slot) { st.want(opts.slot(...args), key); }
     const hit = st.map[key];
     if (hit) {
+      taskTouch("store:" + key, !hit.err);                                                        // an ask answered before is still being made: a value clears the channel's error, an error keeps it on the pane's line
       if (hit.err && hit.transient && performance.now() - hit.at > 5000) { delete st.map[key]; }   // a TRANSPORT error is mortal: after 5s the next ensure refetches (the dev-server reload window is 2-5s — one blip must never kill a chart for the whole session). Server-REPORTED errors stay: they are answers
       else { return hit; }
     }
@@ -1747,7 +1790,7 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -1945,7 +1988,7 @@ function ruleKeepObj(old, c, part) {                 // a row's word changed: th
   const voc = ruleVocabOf(c.chip), w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : [];
   return ("chip" in old && kinds.includes("line")) || ("num" in old && kinds.includes("number")) ? old : fresh;
 }
-const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
+const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "crsi", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
 function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOUT A STRATEGY'S RUN (library/engine_chart.py), in the legend - the one place for every strategy chip (the swing strategies, the buy / sell rules):
   if (meta.error) { lines.push({ name: "not drawn: " + meta.error, arr: [], color: d.color, quiet: false }); return true; }   // a refusal - true: nothing of it is drawn
@@ -1973,6 +2016,7 @@ function indSpecOwn(d, a, b) {
   }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
   if (d.key === "rule") { const sr = ruleServer(d, a, b), xs = ruleExecSuffix(d); return sr && xs !== null ? "rule:" + b64url(JSON.stringify(sr)) + xs + costSuffix(d) : null; }
   if (d.key === "wiggle") { return "wiggle"; }   // the lifetime median day's range: no parameter, no window
+  if (d.key === "crsi") { return "crsi"; }       // Connors RSI with Connors' own 3, 2, 100 (the server's grammar also takes crsi:p1,p2,look)
   if (d.key === "ratio") {
     const side = v => { if (v === "price") { return "close"; } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };
     const A = side(d.a), B = side(d.b);
@@ -2197,6 +2241,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else if (d.key === "chop") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 above 61.8 = a range, below 38.2 = a trend", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [38.2, 61.8] } }); }
     else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
+    else if (d.key === "crsi") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 Connors reads below 10 as oversold, above 90 as overbought", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [10, 90] } }); }
     else if (d.key === "adx") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 above 25 = a trend, below 20 = none", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [20, 25] } }); }
     else if (d.key === "cmf" || d.key === "cmffine") {
       _normCmfColors();
@@ -2936,6 +2981,7 @@ function indLabelOwn(d) {
   if (d.key === "dvol") { return "$ volume " + d.period; }
   if (d.key === "beta") { return "beta " + d.period; }
   if (d.key === "wiggle") { return "wiggle (lifetime)"; }
+  if (d.key === "crsi") { return "Connors RSI 3/2/100"; }
   if (d.key === "ratio") { const nm = v => { if (v === "price") { return "price"; } const x = activeInds.find(y => y.id === v); return x ? indLabel(x) : "(removed)"; }; return nm(d.a) + " \u00f7 " + nm(d.b); }
   if (d.key === "chop") { return "choppiness " + d.period; }
   if (d.key === "boll") { return "Bollinger " + d.period + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
@@ -3499,7 +3545,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
   else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [] }] } : { buy: [], sell: [] }; d.exec = {}; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); }
-  else if (key === "wiggle") { /* the lifetime median takes no parameter */ }
+  else if (key === "wiggle" || key === "crsi") { /* the lifetime median and Connors RSI (3, 2, 100) take no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else if (key === "swings" || key === "swbreak" || key === "swturn") { d.input = $("indInput").value; const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { d.period = Math.max(2, +$("indPeriod").value || 20); }   // the period-based indicators degenerate below 2
@@ -3824,7 +3870,8 @@ function highlightPeriod() {                      // the period pressed last is 
   for (const bn of $("stockPeriod").querySelectorAll("button")) { bn.classList.toggle("on", !!key && bn.dataset.back === key); }
 }
 let _rafStock = 0, _rafStockTo = 0;
-function redrawStock() {                           // repaint ONLY the stock chart (pan/zoom), coalesced to one paint per animation frame -> smooth, no flicker
+function redrawStock() {
+  asking("chart");                           // repaint ONLY the stock chart (pan/zoom), coalesced to one paint per animation frame -> smooth, no flicker
   if (!_lastStockArgs) { return; }
   const go = () => {
     if (_rafStock) { cancelAnimationFrame(_rafStock); _rafStock = 0; }        // "loading intraday bars…" pane up FOREVER (_rafStock stayed pending, so every later nudge was
@@ -3934,9 +3981,9 @@ function chartCeil(t) {                          // the name's LAST moment (its 
 }
 function stepChart(dir) {                        // ◀ / ▶ (and ← / →): the window moves by a page (the slots on screen) or by a stride of the calendar's own units (the menu), its count of slots kept
   const sel = $("stepAmt").value, N = _slotsShown(), [a, bMs] = winMs();
-  if (sel === "page") { if (dir < 0 && a == null) { return; } askWindow(dir < 0 ? { end: a, n: N } : { start: bMs, n: N }, { auto: false, moved: true }); return; }
+  if (sel === "page") { if (dir < 0 && a == null) { return; } return askWindow(dir < 0 ? { end: a, n: N } : { start: bMs, n: N }, { auto: false, moved: true }); }
   const st = parseBack(sel); if (!st) { return; }
-  askWindow({ end: view.b === "live" ? "live" : bMs, n: N, shift: dir * st.n, shift_size: st.res }, { auto: false, moved: true });
+  return askWindow({ end: view.b === "live" ? "live" : bMs, n: N, shift: dir * st.n, shift_size: st.res }, { auto: false, moved: true });
 }
 function stepToStart() {                         // jump to the FIRST CANDLE - placed at the RIGHT EDGE of the window (ledger-at-birth: step ▶ from here and watch it build) — the mirror of "now", one meaning at every candle size
   const f = chartFloor(selectedTicker);
@@ -4017,20 +4064,21 @@ function applySelZoom(pa, pb) {                    // zoom the window to the sel
   if (!_drawnWin || pb - pa < 2) { return; }
   navPush();                                                                 // selection jump -> remember where we were
   const [a, b] = slotsMs(_drawnWin.bv, pa, pb);
-  setView({ a, b, period: null });
+  setView({ a, b, period: null }); _winN = pb - pa + 1;
   askWindow({ a, b }, { period: null });
 }
 window.addEventListener("mousemove", e => {                                  // drag the chart to pan: the window moves by the candles under the hand, at every size
   if (!_panS) { return; }
-  if (_drawnWin && !_drawnWin.pending && _drawnWin.bv !== _panS.st.bv) {   // the next stretch landed under the hand: the drag goes on over its slots from where the hand is now
-    _panS.st = { bv: _drawnWin.bv, a: _drawnWin.a, b: _drawnWin.b }; _panS.x0 = e.clientX; _panS.dd = 0;
+  if (_drawnWin && !_drawnWin.pending && _drawnWin.bv !== _panS.st.bv) {   // the next stretch landed under the hand (a pan's, or the refresh tick's while the market trades): the drag goes on over its slots from the window drawn now - the hand's place is where the moves applied so far put it, never the event's own x (that swallowed a move landing before it: the suite's drag at 15 minutes stayed live, 2026-10-14)
+    _panS.st = { bv: _drawnWin.bv, a: _drawnWin.a, b: _drawnWin.b }; _panS.x0 = _panS.x0 + _panS.dd * _panS.perBar; _panS.dd = 0;
   }
   const dd = Math.round((e.clientX - _panS.x0) / _panS.perBar);
   if (dd === _panS.dd) { return; }
   _panS.dd = dd; _panS.moved = true;
   dragTo(_panS.st, dd);
 });
-window.addEventListener("mouseup", () => { if (_panS) { const moved = _panS.moved; _panS = null; $("priceChart").style.cursor = "grab"; document.body.style.userSelect = ""; if (moved) { chartMoved(); } } });   // a drag that moved the window sets the chart's moment
+let _dragAsk = null;                               // the count ask a released drag made (the suite awaits it)
+window.addEventListener("mouseup", () => { if (_panS) { const moved = _panS.moved; _panS = null; $("priceChart").style.cursor = "grab"; document.body.style.userSelect = ""; if (moved) { chartMoved(); if (view.b === "live") { _dragAsk = askWindow({ a: view.a, b: "live" }, { auto: false }); } } } });   // a drag that moved the window sets the chart's moment; one released on a live window asks the window's slot count through the newest slot (the candles under the hand stop at the newest candle the feed has)
 $("priceChart").addEventListener("wheel", e => {                             // scroll on the chart to zoom around the cursor: the window's length changes and the candle size follows it (unless bar-locked)
   e.preventDefault();
   if (!_drawnWin) { return; }
@@ -4288,6 +4336,7 @@ function rankAtSync() {                            // the List cursor's date rea
   else { el2.textContent = want; el2.style.color = ""; }
 }
 function renderRankPanel(i, W) {
+  asking("rank");
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: rank re-renders on EVERY app render — recompute only when an input actually changed (a served
   // derivation landing bumps _rankSrvSeq, so loading states refresh into rows)
@@ -4860,6 +4909,7 @@ function cmAtSync() {
   else { el2.textContent = want; el2.style.color = ""; }
 }
 function drawComoveView() {
+  asking("comove");
   if (_life && paneSlots("pane") && $("cmSlider")) { if (applyCursorRange("pane").moved) { cmAtSync(); } }   // the pane's cursor range follows ITS windows, applied wherever the pane paints (its selects repaint the pane without render)
   if (!_life || !paneSlots("pane")) { return; }    // the slots of the pane's cursor size are on their way: the land repaints
   const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
@@ -4920,6 +4970,7 @@ function drawComoveView() {
     }, { passive: false });
   }
   drawWorldView(el, W, H);
+  paneErrShow("comove");
 }
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Clustering", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, books: { title: "Books", empty: "" },
@@ -6104,6 +6155,7 @@ function render() {
   if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
   tlMark();                                        // the timeline marker prints the LAST-TOUCHED cursor (map or pane) - one rule, tlMark
 
+  asking("map");
   if (dockPresent.map) {
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
@@ -6861,6 +6913,7 @@ function render() {
   }
   if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
 
+  asking("strategy");
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   let stockLegs = [], stockAdds = [];
   // THE PANEL'S STATE — derived ONCE from real state, rendered by exactly ONE branch below. The old shape had
@@ -6922,6 +6975,7 @@ function render() {
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
   if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || held("SPY"), i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || held("SPY"), i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
+  _askingPane = null; paneErrShow();              // every pane's error line from the layer's record
 }
 
 // --- controls ---

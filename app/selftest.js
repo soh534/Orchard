@@ -2289,8 +2289,10 @@
       ["group line (15m)", b => `/candles?group=${encodeURIComponent("⌀ Energy")}&recipe=${b64url(JSON.stringify({ kind: "sector", set: "sp500", as_of: b, name: "Energy", res: "1D" }))}&res=15m&t0=${b}&t1=${b + 30 * 86400e3}`],
       ["profile (1m) over two years", b => `/profile?ticker=${encodeURIComponent(ID.AAPL)}&res=1m&t0=${b - 700 * 86400e3}&t1=${b}&src=volume`],
     ];
-    for (const [what, url] of asks.concat(asks)) {   // every ask twice: the first warms the process that serves it (a cold load is no loop), the second is the one judged
-      if (results.length === asks.length) { results.length = 0; }
+    for (const [what, url] of asks) {               // every ask once to completion first: the process that serves it warms (a cold load, a cold disk - neither is a loop), and the judged pass below measures the steady state
+      const b = fresh(); await Promise.race([fetch(url(b) + "&job=cw" + _pageId + "-" + (++_jobN)).then(r => r.json()).catch(() => null), new Promise(r => setTimeout(r, 60000))]);
+    }
+    for (const [what, url] of asks) {
       const job = "cx" + _pageId + "-" + (++_jobN), b = fresh();
       const t0 = performance.now(); let tCancel = 0, reply = null, err = null;
       const p = fetch(url(b) + "&job=" + job).then(r => r.json()).then(d => { reply = d; }).catch(e => { err = String(e && e.message || e); });
@@ -2697,7 +2699,8 @@
       const r = box(), x0 = r.left + r.width / 2, y = r.top + r.height / 2;
       $("priceChart").dispatchEvent(new MouseEvent("mousedown", { clientX: x0, clientY: y, bubbles: true, button: 0 }));
       for (const dx of dxs) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + dx, clientY: y, bubbles: true })); after(); await landed(); }
-      window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      _dragAsk = null; window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      if (_dragAsk) { await _dragAsk; }                                      // a release on a live window asks the window's slot count
     };
     try {
       _dockOpen.chart = true; selectedTicker = ID.AAPL; barLock = true; $("barLockBtn").classList.add("on"); $("stepAmt").value = "page";
@@ -2715,13 +2718,20 @@
         if (lab.length) { bad.push(size + ": labels not the candle's start - " + lab.slice(0, 2).map(c => c.label + " for " + startOf(c)).join(", ")); }
         const ticks = [...document.querySelectorAll("#priceChart text")].filter(t => /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(t.textContent)).map(t => t.getBBox()).sort((p, q) => p.x - q.x);
         if (ticks.some((t, i) => i > 0 && t.x < ticks[i - 1].x + ticks[i - 1].width)) { bad.push(size + ": axis labels overlap"); }
-        stepChart(-1); await until(() => view.b !== "live", 300000); await landed(); const l1 = slots();
-        stepChart(1); await until(() => view.b === "live", 300000); await landed(); const l2 = slots();
-        if (l1 !== n0 || l2 !== n0) { bad.push(size + ": the arrows changed the count - " + l1 + ", " + l2 + " of " + n0); }
-        $("stepAmt").value = "5D";                                            // a stride of the calendar's units from a live window: the window moves back by it, its count kept, no longer live (the first cut kept it live and the window grew to now)
-        stepChart(-1); const strode = await until(() => view.b !== "live", 300000); await landed(); const l3 = slots();
-        stepChart(1); await until(() => view.b === "live", 300000); await landed(); const l4 = slots();
-        if (!strode || l3 !== n0 || l4 !== n0) { bad.push(size + ": a stride back from a live window - left live=" + !strode + ", counts " + l3 + ", " + l4 + " of " + n0); }
+        const uW = async r => fetch("/window?res=" + r + "&n=1&end=live&eth=0").then(x => x.json());   // the newest slot of a size (its start `a`) and the latest traded moment (`now`)
+        const same = async (u, r) => (await uW(r)).a === u.a;                 // the newest slot is still the one it was: a forward landing is judged live only then (a minute can tick between two presses)
+        const reach = async () => N - await tail(size);                       // the candles a live window of N slots draws: the slots the data has reached
+        const uA = await uW(size);                                           // THE ARROWS KEEP THE WINDOW'S SLOT COUNT (2026-10-14): a page back lays N slots, all settled and drawn; a page forward lays N from there - through the newest slot again, live
+        await stepChart(-1); await landed(); const l1 = slots(), w1 = _winN, p1 = view.b;
+        await stepChart(1); await landed(); const l2 = slots(), w2 = _winN, s2 = await same(uA, size), r2 = await reach();
+        if (p1 === "live" || w1 !== N || l1 !== N || w2 !== N || (s2 && (view.b !== "live" || l2 !== r2))) { bad.push(size + ": the arrows (a page) - back live=" + (p1 === "live") + " slots " + w1 + " drawn " + l1 + "; forward live=" + (view.b === "live") + " slots " + w2 + " drawn " + l2 + " of " + r2 + (s2 ? "" : " (the newest slot moved meanwhile)")); }
+        $("stepAmt").value = "5D";                                            // A STRIDE of the calendar's units moves the window's end moment by them, keeping its place inside its slot: back then forward returns to live (while the newest slot is still the same one); a stride that ends inside the newest slot leaves the window live (five trading days back from the 13th at 1M is still October)
+        const u1 = await uW("1D"), u6 = await fetch("/window?res=1D&n=6&end=live&eth=0").then(x => x.json()), uS = await uW(size);
+        const S5 = u6.a + (u1.now - u1.a);                                    // the moment five trading days before the latest traded one, at the same elapsed time of its trading day
+        const stays = S5 > uS.a;                                              // it lies inside the newest slot of this size: the window stays live
+        await stepChart(-1); await landed(); const l3 = slots(), w3 = _winN, left = view.b !== "live", r3 = left ? N : await reach();
+        await stepChart(1); await landed(); const l4 = slots(), w4 = _winN, s4 = await same(uS, size), r4 = await reach();
+        if (left === stays || w3 !== N || l3 !== r3 || w4 !== N || (s4 && (view.b !== "live" || l4 !== r4))) { bad.push(size + ": a stride of five trading days back from a live window - left live=" + left + " (the rule says " + !stays + ") slots " + w3 + " drawn " + l3 + " of " + r3 + "; forward live again=" + (view.b === "live") + " slots " + w4 + " drawn " + l4 + " of " + r4 + (s4 ? "" : " (the newest slot moved meanwhile)")); }
         $("stepAmt").value = "page";
         const r = box(), want = Math.round(n0 * 0.82);
         $("priceChart").dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
@@ -2736,10 +2746,10 @@
         await past();
         n0 = slots();
         stepToStart(); await until(() => _drawnWin && _drawnWin.a < 0 && !_drawnWin.pending, 300000); await landed();
-        if (slots() !== n0 || _drawnWin.b !== 0) { bad.push(size + ": start - " + slots() + " slots of " + n0 + ", the last drawn slot " + _drawnWin.b + " (the first candle is 0)"); }
+        if (slots() !== N || _drawnWin.b !== 0) { bad.push(size + ": start - " + slots() + " slots of " + N + ", the last drawn slot " + _drawnWin.b + " (the first candle is 0)"); }
         const back = [];
         await drag([200, 800, 2000], () => back.push(slots()));
-        if (!back.every(x => x === n0) || _drawnWin.b < 0) { bad.push(size + ": a drag past the first candle - " + back.join(",") + " slots of " + n0 + ", the last drawn slot " + _drawnWin.b); }
+        if (!back.every(x => x === N) || _drawnWin.b < 0) { bad.push(size + ": a drag past the first candle - " + back.join(",") + " slots of " + N + ", the last drawn slot " + _drawnWin.b); }
       }
       ok = bad.length === 0;
       note = ok ? "every size held to the same result" : bad.join(" | ");

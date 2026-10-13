@@ -330,16 +330,27 @@ def _pairs(M, j0, j1, X):
     return sr, r, ok
 
 
+PAIRS_MIN = 10
+
+
+def _window_pairs(M, j0, j1, X, what):
+    """The returns a window of candles holds (its candles less one); fewer than PAIRS_MIN: the measure refuses the window, naming the counts."""
+    n = max(0, j1 - j0 - 1)
+    if n < PAIRS_MIN:
+        raise ValueError("%s over %s .. %s of %s candles: %d returns inside the window, the slope needs %d - a longer window, or finer candles" % (what, XT.wall(X.a)[:16], XT.wall(X.b)[:16], XT.words(X.res), n, PAIRS_MIN))
+
+
 def _m_beta(M, j0, j1, X):
     """Beta vs SPY over the window: the slope of the name's candle returns on SPY's (covariance / SPY's variance) over the pairs where both
-    sides have consecutive closes; unknown unless 10 pairs (too gappy to regress = unknown, never zero)."""
+    sides have consecutive closes; unknown unless PAIRS_MIN pairs (too gappy to regress = unknown, never zero)."""
+    _window_pairs(M, j0, j1, X, "beta")
     sr, r, ok = _pairs(M, j0, j1, X)
     out = np.full(M.n, np.nan)
     if sr is None:
         return out
     for i in range(M.n):
         k = ok[i]
-        if k.sum() < 10:
+        if k.sum() < PAIRS_MIN:
             continue
         x, y = sr[k], r[i, k]
         vx = float(((x - x.mean()) ** 2).sum())
@@ -352,13 +363,14 @@ def _m_beta(M, j0, j1, X):
 def _m_ownvol(M, j0, j1, X):
     """OWN-NEWS volatility: the std of the beta-regression residuals over the window's pairs - the part of the name's movement not imported
     from the market; unknown unless 10 pairs."""
+    _window_pairs(M, j0, j1, X, "own-news volatility")
     sr, r, ok = _pairs(M, j0, j1, X)
     out = np.full(M.n, np.nan)
     if sr is None:
         return out
     for i in range(M.n):
         k = ok[i]
-        if k.sum() < 10:
+        if k.sum() < PAIRS_MIN:
             continue
         x, y = sr[k], r[i, k]
         vx = float(((x - x.mean()) ** 2).mean())
@@ -833,6 +845,8 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     try:
         M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw), b, parts)
         j0, j1 = M.slots(a, b)
+        if j1 <= j0:
+            raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
         X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw, cwres)
         if name in _WHOLE:
             out = _WHOLE[name](M, j0, j1, X, job)
