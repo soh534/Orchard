@@ -1218,7 +1218,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if not tk:
                         raise RuntimeError("no ticker")
                     rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "own": _cmv.own_meta(tk, own)}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
                     return
                 if group is not None:
                     import group_line as _gl
