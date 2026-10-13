@@ -38,6 +38,7 @@ def membership(kind="sp500"):
         k = min(k, inside.shape[1] - 1)
         return [ids[i] for i in np.flatnonzero(inside[:, k])]
     at.names = [ids[i] for i in np.flatnonzero(inside.any(axis=1))]
+    at.first = int(starts[0])                                      # the moment the kept data begins (ns): a run over the history starts there
     return at
 
 

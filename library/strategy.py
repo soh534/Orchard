@@ -415,8 +415,7 @@ def _netflow_runs(cfg, src, cal, end):
     import derivations
     import netflow_strategy as NF
     members = NF.membership()
-    mx = dq._load()["matrix"]
-    n_c = XT.count(cal, int(mx["starts"][0]), int(end), cfg["res"], _c.SESSION)
+    n_c = XT.count(cal, members.first, int(end), cfg["res"], _c.SESSION)   # the candles from the kept data's first moment to the end
     if len(members.names) * n_c > RUN_BUDGET:
         raise ValueError("net-flow follow at %s over the history would decide %s times (%d names x %s candles) - more than this machine runs in a session; chart larger candles"
                          % (XT.words(cfg["res"]), "{:,}".format(len(members.names) * n_c), len(members.names), "{:,}".format(n_c)))
@@ -810,6 +809,7 @@ def _selftest():
     try:
         big = lambda t: []
         big.names = ["N%d" % k for k in range(RUN_BUDGET)]                 # more names than the budget allows even for one candle
+        big.first = int(st_[0])
         NF.membership = lambda kind="sp500": big
         refused = False
         try:
