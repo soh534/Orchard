@@ -75,6 +75,35 @@ def facts_path():
     return WORLD / "facts.json"
 
 
+def facts_file(built):
+    """THE FACTS A CUBE WAS BUILT FROM, KEPT UNDER THEIR STAMP (2026-10-14): facts~<built>.json beside facts.json (the builder's newest).
+    A reader loads the pair the matrix json names (its facts_built), so a newer facts.json landing minutes before its cube refuses
+    nothing: the world a process reads is always one version."""
+    return WORLD / ("facts~" + built.replace("-", "").replace(":", "") + ".json")
+
+
+def sweep_facts(keep):
+    """The stamped facts files other than `keep` (names), removed."""
+    gone = []
+    for p in WORLD.glob("facts~*.json"):
+        if p.name not in keep:
+            try:
+                p.unlink()
+                gone.append(p.name)
+            except PermissionError:
+                pass
+    return gone
+
+
+def load_world(size, set_name=SET):
+    """THE WORLD A READER LOADS: (facts, matrix) - the matrix the json names with the facts it was built from (its facts_built); with no
+    matrix yet (a cold machine) the newest facts alone, the matrix None."""
+    if matrix_json(size, set_name).exists():
+        mx = load_matrix(size, set_name)
+        return load_facts(mx["facts_built"]), mx
+    return load_facts(), None
+
+
 def matrix_json(size, set_name=SET):
     """The matrix's json: its shape, slots, ids and the name of the cube file holding its cells (`file`)."""
     return WORLD / size / (set_name + ".json")
@@ -97,10 +126,13 @@ def sweep_cubes(json_p):
 
 
 def version(size, set_name=SET):
-    """The world's version a loader keys its caches on: the facts file's and the matrix file's modification times (0 when absent)."""
-    f = facts_path()
+    """The world's version a loader keys its caches on: the matrix json's modification time once one exists (it names its cube and its
+    facts: the pair changes only with it), else the newest facts file's."""
     j = matrix_json(size, set_name)
-    return (fileio.stat(f).st_mtime if f.exists() else 0.0, fileio.stat(j).st_mtime if j.exists() else 0.0)
+    if j.exists():
+        return (0.0, fileio.stat(j).st_mtime)
+    f = facts_path()
+    return (fileio.stat(f).st_mtime if f.exists() else 0.0, 0.0)
 
 
 # ---------------------------------------------------------------- the facts ---------------------------------------------------------
@@ -283,12 +315,15 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     tmp = facts_path().with_suffix(".json.tmp")
     tmp.write_text(json.dumps(facts))
     fileio.replace(tmp, facts_path())
+    tmp.write_text(json.dumps(facts))
+    fileio.replace(tmp, facts_file(facts["built"]))                            # the same facts under their stamp: the pair a cube built from them names
     log(f"wrote {facts_path().name}: {len(out)} securities through {sessions[-1]} (ref missing {missing_ref}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
     return facts
 
 
-def load_facts():
-    return fileio.read_json(facts_path())
+def load_facts(built=None):
+    """The newest facts (facts.json), or the facts of a stamp (the ones a cube was built from)."""
+    return fileio.read_json(facts_file(built) if built else facts_path())
 
 
 # ---------------------------------------------------------------- the matrix --------------------------------------------------------
@@ -668,6 +703,11 @@ def build(log=print, progress=None, fetch=None, root=None):
     if s is not None and s[0] == "matrix":
         log(f"matrix: {s[1]} - building")
         out["matrix"] = build_matrix("1D", SET, log=log, progress=progress)
+    j = matrix_json("1D", SET)
+    keep = {facts_file(f["built"]).name} | ({facts_file(fileio.read_json(j)["facts_built"]).name} if j.exists() else set())
+    gone = sweep_facts(keep)                                                    # the stamped facts no cube names and the newest does not carry
+    if gone:
+        log("swept " + ", ".join(gone))
     return out
 
 
@@ -755,6 +795,36 @@ def _rig_selftest():
     chk("THE MATRIX LAID BY HAND: three candles on Tuesday, Wednesday and Friday land on their slots, the first and last slot index 1 and 4, Monday and Thursday stay NaN, the second row untouched",
         fl == (1, 4) and cube[0, 2, FIELDS.index("c")] == 2.2 and np.isnan(cube[0, 0]).all() and np.isnan(cube[0, 3]).all() and np.isnan(cube[1]).all() and cube[0, 4, FIELDS.index("v")] == 30.0, (fl, cube[0, :, 3].tolist()))
     chk("a security with no candles lays nothing (None)", lay(ss, np.empty(0, dtype=np.int64), cols, cube[1]) is None)
+    import tempfile
+    g = globals()
+    world_was = g["WORLD"]
+    td = Path(tempfile.mkdtemp(prefix="orchard-world-pair-"))
+    try:                                                                       # THE WORLD IS ONE VERSION (2026-10-14): a reader loads the cube with the facts it was built from, whatever facts.json says now
+        g["WORLD"] = td
+        (td / "1D").mkdir()
+        def put_facts(stamp):
+            f = {"built": stamp, "through": "2024-03-04", "coverage": {}, "securities": [{"t": "A", "label": "A", "life": [0, None], "labels": [], "splits": [], "member": [], "earn": []}]}
+            facts_path().write_text(json.dumps(f)); facts_file(stamp).write_text(json.dumps(f))
+        def put_matrix(stamp, name):
+            cube_p = td / "1D" / name
+            np.zeros((1, 2, len(FIELDS))).tofile(cube_p)
+            matrix_json("1D", SET).write_text(json.dumps({"size": "1D", "set": SET, "parts": [1, 1, 1], "shape": [1, 2, len(FIELDS)], "ids": ["A"], "starts": [0, 10], "ends": [10, 20],
+                                                           "first": [0], "last": [1], "file": name, "facts_built": stamp, "built": stamp}))
+        put_facts("2024-03-05T00:00:01"); put_matrix("2024-03-05T00:00:01", "w~1.bin")
+        f1, m1 = load_world("1D", SET); v1 = version("1D", SET)
+        put_facts("2024-03-05T00:00:02")                                       # the builder's newer facts land; the cube is minutes away
+        f2, m2 = load_world("1D", SET); v2 = version("1D", SET)
+        put_matrix("2024-03-05T00:00:02", "w~2.bin")
+        f3, m3 = load_world("1D", SET)
+        gone = sweep_facts({facts_file("2024-03-05T00:00:02").name})
+        chk("THE WORLD IS ONE VERSION: a reader loads the cube with the facts it was built from - the newer facts.json landing before its cube changes nothing (the same pair, the same version), "
+            "the new matrix json brings its own facts; the sweep keeps the stamped facts a cube names and removes the rest",
+            f1["built"] == "2024-03-05T00:00:01" and m1["facts_built"] == "2024-03-05T00:00:01" and f2["built"] == "2024-03-05T00:00:01" and m2["facts_built"] == "2024-03-05T00:00:01" and v1 == v2
+            and f3["built"] == "2024-03-05T00:00:02" and m3["built"] == "2024-03-05T00:00:02" and gone == [facts_file("2024-03-05T00:00:01").name] and facts_file("2024-03-05T00:00:02").exists(),
+            (f1["built"], f2["built"], f3["built"], v1 == v2, gone))
+        del m1, m2, m3
+    finally:
+        g["WORLD"] = world_was
     try:
         lay(ss, np.array([ss[1] + 1]), cols, cube[1]); bad = False
     except ValueError:

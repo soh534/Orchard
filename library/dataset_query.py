@@ -225,10 +225,7 @@ def _load_full():
     mt = _world.version(SIZE, SET)
     if _ds.get("mtime") == mt:
         return _ds
-    facts = _world.load_facts()
-    mx = _world.load_matrix(SIZE, SET) if _world.matrix_json(SIZE, SET).exists() else None
-    if mx is not None and mx["facts_built"] != facts["built"]:
-        mx = None                                                # a matrix of other facts: not this world's cells (the build writes the matrix after the facts)
+    facts, mx = _world.load_world(SIZE, SET)                     # ONE VERSION (2026-10-14): the cube with the facts it was built from - a newer facts.json landing before its cube is the builder's business, never a reader's refusal
     recs = [_record(f, mx) for f in facts["securities"]]
     if mx is not None:
         recs = [m for m in recs if m["row"] is not None]         # a security with no candle in the matrix is not in the world's view (as the dataset left out a record with no priced day)
