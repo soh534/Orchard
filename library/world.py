@@ -439,6 +439,46 @@ class Matrix:
         return 0 if self.view else int(self._cube.nbytes)
 
 
+class Joined(Matrix):
+    """A MATRIX OVER A STRETCH REACHING PAST THE KEPT CUBE'S END, read as one (2026-10-13, after the live row rebuilt a set's whole
+    stretch through the accessor on every tick): `left` the settled stretch up to the kept end (kept under its own key - a view at the
+    kept size, built once at any other), `right` the stretch from there to the ask's end (the slot under way: built for the ask, the
+    feed's tail). The names are the settled stretch's; a name the tail lacks reads NaN there, one the settled stretch lacks is not in the
+    set then. Nothing is copied but the slot arrays and the membership."""
+
+    def __init__(self, left, right):
+        self.left, self.right = left, right
+        self.kind, self.floor, self.size, self.parts, self.a, self.b = left.kind, left.floor, left.size, left.parts, left.a, right.b
+        self.ids, self.row, self.fields = list(left.ids), dict(left.row), left.fields
+        self.starts = np.concatenate([np.asarray(left.starts, dtype=np.int64), np.asarray(right.starts, dtype=np.int64)])
+        self.ends = np.concatenate([np.asarray(left.ends, dtype=np.int64), np.asarray(right.ends, dtype=np.int64)])
+        self.kept = np.concatenate([np.asarray(left.kept, dtype=np.int64), np.asarray(right.kept, dtype=np.int64)])
+        self._rmap = np.array([right.row.get(t, -1) for t in self.ids], dtype=np.int64)   # each name's row in the tail (-1: none)
+        has = self._rmap >= 0
+        mem_r = np.zeros((len(self.ids), right.m), dtype=bool)
+        if right.m:
+            mem_r[has] = right.member[self._rmap[has]]
+        self.member = np.concatenate([left.member, mem_r], axis=1)
+        self._cube, self._rows, self._off, self.view = None, None, 0, False
+
+    def vals(self, field, j0, j1, masked=True):
+        n, m1 = len(self.ids), self.left.m
+        out = np.full((n, max(0, j1 - j0)), np.nan)
+        if j0 < m1 and j1 > j0:
+            L = self.left.vals(field, j0, min(j1, m1), masked)
+            out[:, :L.shape[1]] = L
+        if j1 > m1 and j1 > j0:
+            lo = max(j0, m1)
+            R = self.right.vals(field, lo - m1, j1 - m1, masked)
+            has = self._rmap >= 0
+            out[has, lo - j0:] = R[self._rmap[has]]
+        return out
+
+    @property
+    def nbytes(self):
+        return 0                                                  # its pieces are the ones kept
+
+
 def members_of(ds, kind, floor):
     """THE SET'S MEMBERSHIP OVER THE KEPT TRADING DAYS, one fact computed once per (set, floor) in a world: records x kept days, True
     where the record is in the set on the day (dq.umask over the record's own window, False outside it) - what every matrix, fit and
@@ -505,6 +545,9 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
+    kept_end = int(mx["ends"][-1])
+    if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
+        return Joined(matrix(kind, floor, size, a, kept_end, parts, ids, flow), matrix(kind, floor, size, kept_end, b, parts, ids, flow))
     key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"])
     hit = _KEPT.get(key)
     if hit is not None:
@@ -723,6 +766,23 @@ def _rig_selftest():
     chk("the candle under way at the clock is read as what it holds so far: a stretch ending inside it holds it, and it is the slot before a moment inside it",
         under.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and under.before(int(now - 5 * H)) == 3 and under.slots(int(st4[1]), int(st4[3])) == (1, 3),
         (under.slots(int(st4[1]), int(now - 5 * H)), under.before(int(now - 5 * H))))
+    # A STRETCH REACHING PAST THE KEPT END, READ AS ONE: the settled piece (A, B over three slots) and the tail (B alone, one slot under way) joined
+    cl = np.full((2, 3, len(FIELDS)), np.nan); cl[0, :, FIELDS.index("c")] = [1.0, 2.0, 3.0]; cl[1, :, FIELDS.index("c")] = [10.0, 20.0, 30.0]
+    left = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[0]), int(st4[3]), ["A", "B"], st4[:3], st4[:3] + 10 * H, FIELDS, cl, None, 0, np.array([[True, True, False], [True, True, True]]), np.arange(3), False)
+    cr = np.full((1, 1, len(FIELDS)), np.nan); cr[0, 0, FIELDS.index("c")] = 40.0
+    right = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[3]), int(now + 5 * H), ["B"], st4[3:], np.array([now + 5 * H]), FIELDS, cr, None, 0, np.ones((1, 1), dtype=bool), np.array([2]), False)
+    J = Joined(left, right)
+    v = J.vals("c", 0, 4)
+    chk("JOINED: the names are the settled piece's; its closes over the whole stretch read the settled piece then the tail (A, out of the set on the third slot and with no tail: NaN there); the membership and the slots follow",
+        J.ids == ["A", "B"] and J.m == 4 and v[1].tolist() == [10.0, 20.0, 30.0, 40.0] and v[0, :2].tolist() == [1.0, 2.0] and np.isnan(v[0, 2]) and np.isnan(v[0, 3])
+        and J.member.tolist() == [[True, True, False, False], [True, True, True, True]] and J.kept.tolist() == [0, 1, 2, 2] and int(J.ends[-1]) == now + 5 * H, (J.ids, v.tolist(), J.member.tolist()))
+    chk("...a read across the seam and one inside the tail: masked, A's third slot (out of the set) reads NaN; the tail's slot is the one under way at the clock",
+        J.vals("c", 2, 4)[1].tolist() == [30.0, 40.0] and np.isnan(J.vals("c", 2, 3)[0, 0]) and J.vals("c", 2, 3, masked=False)[0, 0] == 3.0 and J.vals("c", 3, 4)[1, 0] == 40.0
+        and J.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and J.before(int(now - 5 * H)) == 3, J.vals("c", 2, 4).tolist())
+    none = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[3]), int(st4[3]) + 1, ["B"], np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), FIELDS, np.full((1, 0, len(FIELDS)), np.nan), None, 0, np.zeros((1, 0), dtype=bool), np.zeros(0, dtype=np.int64), False)
+    J0 = Joined(left, none)
+    chk("...a tail holding no slot (the clock before the first candle of the day has begun): the joined matrix is the settled piece",
+        J0.m == 3 and np.array_equal(J0.vals("c", 0, 3), left.vals("c", 0, 3), equal_nan=True) and J0.member.shape == (2, 3) and J0.before(int(st4[3]) + 1) == 2, (J0.m, J0.vals("c", 0, 3).tolist()))
     # THE FLOOR OVER SLOTS: five 1-day slots, then the same five trading days as 15-minute slots - the same verdicts at the days' ends; inside a day the previous day's verdict holds
     week = XT.stretches(cal, [(d, d) for d in ("2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08")])
     ds = np.array([s for s, _e in week], dtype=np.int64); de = np.array([e for _s, e in week], dtype=np.int64)
