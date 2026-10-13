@@ -1125,12 +1125,12 @@ function fmt(metricKey, v) {
 const CASH = "$CASH";
 const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
 let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
-const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
-  (sk, W, a, b, tk, spec, col, ex, res, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b
-    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + "&res=" + res + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
-  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
+const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
+  (sk, W, t0, t1, res, tk, spec, col, ex, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res
+    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
+  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res }),
   () => { _listKey = ""; _stockKey = ""; render(); },
-  { progress: true, slot: (sk, W, a, b, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
+  { progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 let _btHeldLegs = null;                             // the strategy's trades as last landed for the chart: {sk, tk, sig, legs, adds} - held while the next window's run is on its way (2026-09-21)
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
@@ -1151,18 +1151,18 @@ function signalCfg() {                              // the Signal test's subject
   return { tk, spec, col: signalCol(d, spec), side: sigIsReader(d) ? "" : signalSide, ex: sigIsReader(d) ? "close" : signalExec, res,   // every run starts at the series' first candle (2026-10-11, one rule)   // THE CHART'S CANDLES (2026-10-03): the engine runs the test at the chart's candle size; the run is cut at the test's own window end   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make,
            own: chartOwn(tk) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
 }
-function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
+function btArgs(sk, W, t0, t1, res) {               // the request = every knob the strategy consumes (the server ignores what it does not); the window two moments at the chart's candle size
   const sc = sk === "signal" ? signalCfg() : null;
-  return [sk, W, a, b, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.res : "", sc ? sc.own : null, sc ? sc.side : ""];
+  return [sk, W, t0, t1, res, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.own : null, sc ? sc.side : ""];
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
   const st = STRATEGIES[sk]; if (!st || !st.warmup) { return 0; }
   const k = [1, 5, 21, 63, 126, 252].indexOf(+W);
   return k >= 0 ? st.warmup[k] : st.warmup[2];
 }
-function btNow(sk, W, a, b) {                       // the served backtest for a config, or null while it computes / on error (the callers show that state)
+function btNow(sk, W, t0, t1, res) {                // the served backtest for a config, or null while it computes / on error (the callers show that state)
   if (sk === "signal" && !signalCfg()) { return { empty: true }; }
-  const A = btArgs(sk, W, a, b), e = _btS.ensure(...A);
+  const A = btArgs(sk, W, t0, t1, res), e = _btS.ensure(...A);
   if (e.loading) { return null; }
   if (e.err) { return { err: e.err }; }
   _btKeyNow = _btS.key(...A);
@@ -1177,7 +1177,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
   const _name = _c.desc ? ({ macd: "MACD", fmacd: "flow-MACD", frate: "flow-MACD-rate" })[_c.desc.key] + " " + (_c.lens || []).join("/") : "";
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
-  const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-day` : ``;
+  const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-candle` : ``;
   const _badge = (_c.has
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
@@ -1215,7 +1215,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
       const vb = _bench ? _bench[lbl].val[i] : null;
       const bcol = vb == null ? "" : ` <span style="color:#8a93a0">−${(vb * 100).toFixed(1)}%</span>`;   // benchmark DD, gray to match its equity line
       rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v">−${(v * 100).toFixed(1)}%${bcol}</span>` +
-              `<div class="dd-dates">${dayLabel(d.pk[i])} → ${dayLabel(d.tr[i])}</div></div>`;
+              `<div class="dd-dates">${nyLabel(d.pk[i])} → ${nyLabel(d.tr[i])}</div></div>`;
     }
   }
   $("ddBody").innerHTML = rows;
@@ -1230,9 +1230,9 @@ function renderTradeList(bt) {
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
     const pct = L.pct == null ? "—" : (L.pct >= 0 ? "+" : "") + L.pct.toFixed(1) + "%";
-    html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
+    html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
-      `<div class="tmeta">${L.short ? "short · " : ""}${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
+      `<div class="tmeta">${L.short ? "short · " : ""}${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${nyLabel(L.outT)} $${fmtP(L.outPrice)}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -1263,24 +1263,24 @@ function renderLedger(E) {                     // the served ledger: every buy/s
     + `<span class="muted">+ open</span> <b style="color:${L.openPnl >= 0 ? "#13c08a" : "#f0455a"}">${money(L.openPnl)}</b> `
     + `<span class="muted">=</span> <b>${money(L.realized + L.openPnl)}</b></div>`
     + `<div class="muted">equity curve says ${money(L.curve)} · ${okResid ? "reconciles exactly" : "RESIDUAL " + money(L.resid) + " — the ledger does NOT explain the curve"}</div>`
-    + `<div class="muted">${L.nLegs} trades, ${L.nOpen} still open · first trade ${L.ev.length ? L.ev[L.ev.length - 1].date : "—"}</div>`
-    + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? shown[shown.length - 1].date : "—"})</div></div>`;
+    + `<div class="muted">${L.nLegs} trades, ${L.nOpen} still open · first trade ${L.ev.length ? nyLabel(L.ev[L.ev.length - 1].at) : "—"}</div>`
+    + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? nyLabel(shown[shown.length - 1].at) : "—"})</div></div>`;
   for (const e of shown) {
     if (e.kind === "add") {
-      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="staged buy ${e.stage}: the position EARNED this increment by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled block, filled at the touch day close (v1). Click: center this day."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.tk}</span>`
-        + `<span class="pnl muted">${cost(e)}$${fmtP(e.price)}</span><div class="tmeta">${e.date} · increment ${e.stage}</div></div>`;
+      html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="staged buy ${e.stage}: the position EARNED this increment by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled block, filled at the touch candle's close (v1). Click: center this candle."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.tk}</span>`
+        + `<span class="pnl muted">${cost(e)}$${fmtP(e.price)}</span><div class="tmeta">${nyLabel(e.at)} · increment ${e.stage}</div></div>`;
     } else if (e.kind === "buy") {
       html += e.carried
-        ? `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="already long when the backtest window opens — the TRUE entry was an earlier break outside this window; the ledger accounts it from the window's first day at that day's price. Widen the start slider to see the real BUY. Click: center this day in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
-          + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date} · held before window</div></div>`
-        : `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this ${e.short ? "short" : "buy"} day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#ff4dd2" : "#22d3ee"}">${e.short ? "SHORT" : "BUY"}</span> <span class="tk">${e.tk}</span>`
-          + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
+        ? `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="already long when the backtest window opens — the TRUE entry was an earlier break outside this window; the ledger accounts it from the window's first candle at that candle's price. Widen the start slider to see the real BUY. Click: center this candle in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
+          + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${nyLabel(e.at)} · held before window</div></div>`
+        : `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "short" : "buy"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#ff4dd2" : "#22d3ee"}">${e.short ? "SHORT" : "BUY"}</span> <span class="tk">${e.tk}</span>`
+          + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${nyLabel(e.at)}</div></div>`;
     } else {
       const up = e.pnl >= 0;
       const book = e.book;
-      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this ${e.short ? "cover" : "sell"} day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.tk}</span>`
+      html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "cover" : "sell"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.tk}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
-        + `<div class="tmeta">${e.date} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.days}d</div></div>`;
+        + `<div class="tmeta">${nyLabel(e.at)} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.candles} candles</div></div>`;
     }
   }
   if (CAP < L.ev.length) {
@@ -1303,7 +1303,7 @@ function renderHoldings(bt, i) {                  // basket: the current holding
   const rows = names.map(tk => {
     const L = legAt[tk], p1 = (bt.prices && bt.prices[tk] != null) ? bt.prices[tk] : null, inP = L ? L.inPrice : null;   // p1 = the served close at the panel's window end (engine.run carries it for every name held there) — no browser price array
     const raw = (inP != null && p1 != null && inP > 0) ? p1 / inP - 1 : null;
-    return { tk, w: h[tk], short: h[tk] < 0, inDate: L ? L.inDate : null, inP, ret: raw == null ? null : (h[tk] < 0 ? -raw : raw) };
+    return { tk, w: h[tk], short: h[tk] < 0, inT: L ? L.inT : null, inP, ret: raw == null ? null : (h[tk] < 0 ? -raw : raw) };
   }).sort((x, y) => Math.abs(y.w) - Math.abs(x.w) || ((y.ret == null ? -9 : y.ret) - (x.ret == null ? -9 : x.ret)));
   let html = "";
   for (const R of rows) {
@@ -1311,7 +1311,7 @@ function renderHoldings(bt, i) {                  // basket: the current holding
     const pct = R.ret == null ? "—" : (R.ret >= 0 ? "+" : "") + (R.ret * 100).toFixed(1) + "%";
     html += `<div class="trow hrow" data-tk="${R.tk}"><span class="tk">${R.tk}</span>${R.short ? '<span class="tk" style="color:#ff4dd2;font-size:10px"> short</span>' : ""}` +
       `<span class="pnl ${cls}">${pct}</span>` +
-      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · in ${R.inDate || "—"}${R.inP != null ? " $" + fmtP(R.inP) : ""}</div></div>`;
+      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · in ${R.inT != null ? nyLabel(R.inT) : "—"}${R.inP != null ? " $" + fmtP(R.inP) : ""}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -1374,7 +1374,7 @@ $("chart").addEventListener("mousemove", e => {
   const bt = _chartCtx.bt;
   const idx = Math.max(bt.a, Math.min(bt.b, Math.round(_chartCtx.x.invert(mx))));
   const pct = v => v != null ? ((v - 1) * 100 >= 0 ? "+" : "") + ((v - 1) * 100).toFixed(1) + "%" : "—";
-  tip.innerHTML = `<b>${dayLabel(idx)}</b><br><span style="color:#4db8ff">${_benchLabel === "SPY" ? "strategy" : "signal"}</span>: ${pct(bt.eq[idx])}` +
+  tip.innerHTML = `<b>${nyLabel(bt.starts[idx])}</b><br><span style="color:#4db8ff">${_benchLabel === "SPY" ? "strategy" : "signal"}</span>: ${pct(bt.eq[idx])}` +
     `<br><span style="color:#8a93a0">${_benchLabel}</span>: ${pct(bt.spyEq[idx])}`;
   placeTip(e);
 });
@@ -3258,14 +3258,19 @@ const BENCH_PANES = [
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
 // profiles, subpanes, SPY/QQQ companion panes, off-exchange) is DEFERRED to the next pass — where those
 // derivations move server-side — and is CLEARED here so nothing stale shows.
-function tradesLayer(bv, legs, adds) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs/adds are in DAY space; each lands on the bar whose day-span holds it (the same day<->bar translation the pins and the crosshair use) -> ▲/▼ marks, dashed day-lines, outcome rects
+function barHolding(bv, ms) {                        // the bar whose stretch [t, tEnd) holds a moment (a leg's candle start): -1 before the first bar or past the last
+  let lo = 0, hi = bv.n - 1, res = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t <= ms) { res = m; lo = m + 1; } else { hi = m - 1; } }
+  return (res >= 0 && ms < bv.candles[res].tEnd) ? res : -1;
+}
+function tradesLayer(bv, legs, adds) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs carry their candles' moments (inT / outT); each lands on the bar whose stretch holds it (one rule at every size) -> ▲/▼ marks, outcome rects
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
   if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
-  const at = g => barContaining(bv, g), markers = [], vlines = [], trades = [];
+  const at = ms => barHolding(bv, ms), markers = [], vlines = [], trades = [];
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
   for (const L of (legs || [])) {
-    const ai = at(L.inIdx), bi = at(L.outIdx);
+    const ai = at(L.inT), bi = at(L.outT);
     if (ai < 0) { continue; }
     markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? "#ff4dd2" : "#22d3ee" });
     if (L.why !== "open" && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: L.short ? "up" : "down", color: L.short ? "#22d3ee" : "#ff4dd2" }); }   // the closing order: a sell for a long, a buy for a short
@@ -4042,21 +4047,21 @@ $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
   exitSectors();
-  if (row.dataset.ci != null) {                        // LEDGER row: an EVENT click — center the row's own date (buy day on BUY rows, sell day on SELL rows) in the
-    const d0 = +row.dataset.ci;
+  if (row.dataset.at != null) {                        // LEDGER row: an EVENT click — center the row's own candle (the buy's on BUY rows, the sell's on SELL rows) in the
+    const at0 = +row.dataset.at;
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
     selectedTicker = row.dataset.tk; _dockOpen.chart = true;   // clicks from the map/list). ⟨ returns to where you were.
-    askWindow({ around: dayMid(d0), n: _slotsShown() }, { auto: false, moved: true });   // the event's trading day at the window's middle; the count of slots and the candle size as they are
+    askWindow({ around: at0, n: _slotsShown() }, { auto: false, moved: true });   // the event's candle at the window's middle; the count of slots and the candle size as they are
     return;
   }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
   // charts window to that place, without changing candle size or window width"): the same law as the ledger rows above - the trade's
   // midpoint lands at the centre of the CURRENT span, the bars stay their size, the backtest's window and the scrubber are untouched, and
   // ⟨ returns to where you were. The trade-zoom (its own window, its ↩ back button, Esc) is retired.
-  const ti = +row.dataset.i, to = +row.dataset.o, mid = Math.round((ti + to) / 2);
+  const mid = (+row.dataset.t0 + +row.dataset.t1) / 2;
   navPush();
   selectedTicker = row.dataset.tk; _dockOpen.chart = true;                  // show THIS trade's stock on the chart
-  askWindow({ around: dayMid(mid), n: _slotsShown() }, { auto: false, moved: true });   // the trade's middle trading day at the window's middle; the count of slots and the candle size as they are
+  askWindow({ around: mid, n: _slotsShown() }, { auto: false, moved: true });   // the trade's middle moment at the window's middle; the count of slots and the candle size as they are
 });
 let panelOpen = false;
 
@@ -4069,15 +4074,34 @@ function populateStrategySelect() {                // the strategy picker lists 
   $("strategy").value = STRATEGIES[cur] ? cur : "none";
 }
 populateStrategySelect();
-// bktStart/bktEnd ranges + lastB are set in boot() once `dates` has loaded.
+// THE PANE'S WINDOW IS TWO MOMENTS (step 4c): _bkt = { t0, t1 } (epoch ms; t1 null = through the newest candle), shown on the two sliders as
+// slots of the CHART'S candle size (bktSlots) - a size change keeps the window and re-lays the handles; a handle move sets the moments.
 let lastA = 0, lastB = 0;                     // the window before this move (for "fix period")
-function dateToIdx(str) {                       // snap a calendar date to the nearest kept trading day's index (on or before) - the backtest's day grid until step 4c
-  if (!str || !_slots["1D"]) { return null; }
-  let lo = 0, hi = _slots["1D"].n - 1;
-  if (str <= dayLabel(0)) { return 0; }
-  if (str >= dayLabel(hi)) { return hi; }
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (dayLabel(mid) <= str) { lo = mid; } else { hi = mid - 1; } }
-  return lo;
+let _bkt = { t0: null, t1: null, res: "" };   // the pane's window; res = the size its handles are laid at right now
+function bktRes() { return $("stockInterval").value; }
+function bktSlots() { return slotsOf(bktRes()); }   // the chart size's slots, or null while they land
+function bktLay() {                             // the handles from the moments at the current size (once per size); the moments from the handles otherwise
+  const S = bktSlots(); if (!S) { return null; }
+  const res = bktRes();
+  if (_bkt.t0 == null && _bkt.t1 == null && _bkt.res === "" && view && view.a != null) { _bkt.t0 = view.a; _bkt.t1 = view.b === "live" ? null : view.b; }   // THE PANE'S WINDOW STARTS AS THE CHART'S (step 4c): the strategy is judged over what the chart shows, at its candle size; the handles widen or narrow it from there
+  if (_bkt.res !== res) {
+    $("bktStart").max = S.n - 1; $("bktEnd").max = S.n - 1;
+    $("bktStart").value = _bkt.t0 == null ? 0 : Math.max(0, slotBegunBy(res, _bkt.t0));
+    $("bktEnd").value = _bkt.t1 == null ? S.n - 1 : Math.max(0, slotBegunBy(res, _bkt.t1 - 1));
+    _bkt.res = res; lastA = +$("bktStart").value; lastB = +$("bktEnd").value;
+  }
+  return S;
+}
+function bktSet(a, b) {                          // the handles -> the moments
+  const S = bktSlots(); if (!S) { return; }
+  _bkt.t0 = S.starts[Math.max(0, Math.min(S.n - 1, a))]; _bkt.t1 = b >= S.n - 1 ? null : S.ends[Math.max(0, Math.min(S.n - 1, b))];
+}
+function dateToIdx(str) {                       // a typed date -> the handle's slot: the chart size's slot begun by that day's start (the 1-day slots name the days)
+  const D = _slots["1D"], S = bktSlots();
+  if (!str || !D || !S) { return null; }
+  let lo = 0, hi = D.n - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nyDate(D.starts[mid]) <= str) { lo = mid; } else { hi = mid - 1; } }
+  return Math.max(0, slotBegunBy(bktRes(), D.starts[lo]));
 }
 let _bktT = null;
 function _bktRender(now) {                      // a drag fires "input" per mousemove, but a full strategy render is ~100ms — deferring the heavy work until the drag PAUSES (or releases) is what lets the thumb track the mouse continuously
@@ -4086,7 +4110,7 @@ function _bktRender(now) {                      // a drag fires "input" per mous
   else { _bktT = setTimeout(() => { _bktT = null; render(); }, 80); }
 }
 function onBkt(which, now) {
-  const N = _slots["1D"] ? _slots["1D"].n : 0;
+  const S = bktSlots(), N = S ? S.n : 0;
   if ($("fixPeriod").checked) {                 // keep the window WIDTH fixed; slide both handles together
     const width = lastB - lastA, lo = +$("bktStart").min;   // lo = warm-up lower bound (don't shrink at it)
     if (which === "start") {
@@ -4100,7 +4124,8 @@ function onBkt(which, now) {
     if (which === "start") { $("bktStart").value = $("bktEnd").value; } else { $("bktEnd").value = $("bktStart").value; }
   }
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;
-  $("bktStartDate").value = dayLabel(lastA); $("bktEndDate").value = dayLabel(lastB);   // live date feedback during the drag (render also sets these, but it's deferred while dragging)
+  bktSet(lastA, lastB);                         // the handles name the moments
+  if (S) { $("bktStartDate").value = nyDate(S.starts[lastA]); $("bktEndDate").value = nyDate(S.starts[lastB]); }   // live date feedback during the drag (render also sets these, but it's deferred while dragging)
   _bktRender(now);                              // NB: no cursor snap — the map's scrubber is the map's (each window owns its own slider)
 }
 $("bktStart").addEventListener("input", () => onBkt("start"));
@@ -4138,7 +4163,7 @@ function saveView() {
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
   v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
   v.sliderAtEnd = +$("slider").value >= cursorRange("map").hi;   // was the treemap cursor on its legal edge? -> follow new sessions on reload
-  v.bktEndAtEnd = +$("bktEnd").value >= (_slots["1D"] ? _slots["1D"].n : 1) - 1;      // same for the backtest window END: a raw index is stranded one day short when a new session appends, so a strategy renders up to the stale last day (the "stuck at yesterday" bug)
+  v.bkt = { t0: _bkt.t0, t1: _bkt.t1 };                                     // the pane's window as moments (t1 null = through the newest candle: a new candle never strands it)
   v.chartView = viewSnap();
   v.lastSet = _lastSet;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
@@ -4154,7 +4179,6 @@ function loadView() {
   for (const el2 of [$("slider"), $("cmSlider"), $("rankSlider")]) {   // RANGE BOUNDS FIRST: an <input type=range> CLAMPS an assigned value to its current max, so a cursor restored before its slots are on the control would collapse to 0 (the pane cursor came back as 2018-01-02 instead of the saved 2022-05-16); a restored size's slots land after, and applyCursorRange bounds the control then
     if (el2 && el2.type === "range") { el2.min = 0; el2.max = 2147483647; }
   }
-  for (const el2 of [$("bktStart"), $("bktEnd")]) { if (el2 && el2.type === "range") { el2.min = 0; el2.max = _slots["1D"].n - 1; } }
   if (v.cmFreeze && +v.cmFreezeAt > 0) { cmFreezeOption(true, nyDate(+v.cmFreezeAt - 1)); }   // a freeze is a moment (ms); a view saved with a date is not converted
   if (v.mapFreeze && +v.mapFreezeAt > 0) { mapFreezeOption(true, nyDate(+v.mapFreezeAt - 1)); }   // the map's conjured "since <freeze date>" colour option likewise   // the conjured "since <freeze date>" colour option must exist BEFORE the restore below, or a saved selection of it is dropped as a stale option
   for (const id of VIEW_IDS) {
@@ -4167,11 +4191,7 @@ function loadView() {
   if (v.cmAtEnd === false && v.cmSlider != null) { _cmCurRestored = true; }
   if (v.rankAtEnd === false && v.rankSlider != null) { _rankCurRestored = true; }   // a deliberately scrubbed-back List cursor survives the refresh; parked at the edge follows the live edge   // a DELIBERATELY scrubbed-back pane cursor survives the refresh; parked-at-the-edge (or an older save with no such flag) follows the live edge instead
   if (v.sliderAtEnd !== false) { $("slider").value = 2147483647; }   // cursor was on the live edge when saved (or a pre-flag save) -> follow the newest slot (applyCursorRange bounds it) instead of restoring the old last slot's index; a deliberately scrubbed-back cursor (false) restores exactly
-  if (v.bktEndAtEnd !== false) {                                           // backtest window END was on the live edge -> follow the newest session (else an appended day strands the strategy view at the old last day, the "stuck at yesterday" bug)
-    const delta = (_slots["1D"].n - 1) - (+$("bktEnd").value);
-    $("bktEnd").value = _slots["1D"].n - 1;
-    if (delta > 0 && $("fixPeriod").checked) { $("bktStart").value = Math.max(0, (+$("bktStart").value) + delta); }   // fixed-width window: slide the START forward too so the width is preserved
-  }
+  if (v.bkt && typeof v.bkt === "object") { _bkt = { t0: v.bkt.t0 == null ? null : +v.bkt.t0, t1: v.bkt.t1 == null ? null : +v.bkt.t1, res: "" }; }   // the window as moments; the handles are laid when the chart size's slots land (a view saved with indexes is not converted)
   if (Array.isArray(v.activeInds)) {
     activeInds = (v.activeInds || []).map(d => d.key === "swtrail" ? { ...d, key: "swbreak", stop: { kind: "trail", unit: d.unit || "pct", k: d.period } } : d);   // the break+trail chip became swing break with a trailing stop at the swing's own distance (2026-09-13): rewritten on load, nothing else kept
     for (const d of activeInds) { delete d.leg; delete d.room; delete d.roomBrk; }
@@ -4222,7 +4242,7 @@ function loadView() {
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
   syncStrategyInd(); sigHideApply();                                          // make sure the strategy's own MACD is on the chart after a restore too
-  lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
+  lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window (laid again when the slots land)
 }
 window.addEventListener("beforeunload", saveView);
 setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
@@ -6063,25 +6083,25 @@ function render() {
 
   // EACH WINDOW OWNS ITS SLIDER (2026-08-20): [a,bEnd] is the PANEL's window — it does not bound the map's
   // scrubber and never moves its cursor (the opt-in sync-windows switch is the one coupling, and it says so).
-  const N1 = _slots["1D"] ? _slots["1D"].n : 1;   // the backtest's day grid: the kept trading days (the 1-day slots) until step 4c
+  const BS = bktLay(), N1 = BS ? BS.n : 1;        // the pane's handles over the chart size's slots (null while they land); the window itself is two moments (_bkt)
   let a = 0, bEnd = N1 - 1;
-  if (stratActive) {
-    const warmup = warmupOf(sk, stratW);         // earliest day the strategy can trade — the SERVER's rule (metadata per W; the served bt echoes the effective window)
+  if (stratActive && BS) {
+    const warmup = Math.min(N1 - 1, warmupOf(sk, stratW));   // the earliest candle the strategy can trade at — the SERVER's rule (metadata per W, in candles; the served bt echoes the effective window)
     $("bktStart").min = warmup; $("bktEnd").min = warmup;                  // can't start the window before that
     a = Math.max(warmup, +$("bktStart").value); bEnd = Math.max(warmup, +$("bktEnd").value);
     if (a > bEnd) { const t = a; a = bEnd; bEnd = t; }
     $("bktStart").value = a; $("bktEnd").value = bEnd;
-    $("bktStartDate").value = dayLabel(a); $("bktEndDate").value = dayLabel(bEnd);
-    $("bktStartDate").min = $("bktEndDate").min = dayLabel(warmup);
-    $("bktStartDate").max = $("bktEndDate").max = dayLabel(N1 - 1);
+    $("bktStartDate").value = nyDate(BS.starts[a]); $("bktEndDate").value = nyDate(BS.starts[bEnd]);
+    $("bktStartDate").min = $("bktEndDate").min = nyDate(BS.starts[warmup]);
+    $("bktStartDate").max = $("bktEndDate").max = nyDate(BS.starts[N1 - 1]);
   }
   // individual-stock chart: the clicked stock, else the strategy's own stock (the Signal test's subject; another strategy's held stock)
   if (sk === "signal" && selectedTicker) { setSigStock(selectedTicker); }   // a pin while the test runs = "test this": the test's stock moves with it (the pin's changes all land here)
   let stockT = selectedTicker;
   if (!stockT && sk === "signal") { stockT = _sigStock; }   // unpinned, the chart follows the test's own stock - the strategy's stock IS its subject
-  const E = stratActive ? btNow(sk, stratW, a, bEnd) : null;   // the served backtest for this config (null while the server computes; {err} on failure; {empty} = a Signal test with nothing to test)
+  const E = (stratActive && BS) ? btNow(sk, stratW, BS.starts[a], BS.ends[bEnd], bktRes()) : null;   // the served backtest for this config (null while the server computes; {err} on failure; {empty} = a Signal test with nothing to test): the window's moments at the chart's size
   const bt = (E && E.bt) ? E.bt : null;
-  const heldNow = bt ? bt.held[bEnd] : CASH;   // "holds now" = at the panel's own window end, not wherever the map slider sits
+  const heldNow = bt ? bt.held[bt.b] : CASH;   // "holds now" = at the panel's own window end (the served record's last candle), not wherever the map slider sits
   if (!stockT && sk !== "signal" && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // another strategy: the chart follows its held stock; baskets hold many names -> no auto-pin (click a holding instead)
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = chartable(stockT);
@@ -6885,11 +6905,11 @@ function render() {
   if (dockPresent.strategy && panelState !== "ready") {
     $("side").classList.toggle("recomputing", panelState === "recomputing");
     $("sideBusy").textContent = panelState !== "recomputing" ? ""
-      : _btShownSk === sk ? `recomputing ${dayLabel(a)} → ${dayLabel(bEnd)} — the numbers below are still the previous window`
+      : _btShownSk === sk ? `recomputing ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"} — the numbers below are still the previous window`
       : `computing ${STRATEGIES[sk].label} on the server — the numbers below are still ${STRATEGIES[_btShownSk] ? STRATEGIES[_btShownSk].label : _btShownSk}'s`;
     if (panelState === "failed") { panelBlank(`<span style="color:#f0455a">backtest failed: ${E.err}</span>`); }
     else if (panelState === "nothing") { panelBlank('<span class="muted">Signal test — pin a stock and pick a signal chip</span>'); }
-    else if (panelState === "computing") { panelBlank(`<b style="color:#e0a52e">backtesting ${STRATEGIES[sk] ? STRATEGIES[sk].label : sk}${sk === "signal" ? " on " + _sigStock : ""} · ${dayLabel(a) || "?"} → ${dayLabel(bEnd) || "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }   // the Signal test names its subject while it computes: the test IS "this rule on this stock" (2026-09-28: the head said only "Signal test" until the numbers landed, so the stock the test took was invisible for the whole first run)
+    else if (panelState === "computing") { panelBlank(`<b style="color:#e0a52e">backtesting ${STRATEGIES[sk] ? STRATEGIES[sk].label : sk}${sk === "signal" ? " on " + _sigStock : ""} · ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }   // the Signal test names its subject while it computes: the test IS "this rule on this stock" (2026-09-28: the head said only "Signal test" until the numbers landed, so the stock the test took was invisible for the whole first run)
     else if (panelState === "empty") {           // panel open, NO strategy: an honest empty state (the selector row above it is the invitation)
       panelBlank('<span class="muted">no strategy — pick one above to backtest it</span>');
       if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
@@ -6899,13 +6919,13 @@ function render() {
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
       $("side").classList.remove("recomputing"); $("sideBusy").textContent = "";   // settled: the dim + the "previous window" line go with it
       _btShownSk = sk;                           // what is DRAWN right now — the next window change keeps it on screen instead of blanking
-      updateHUD(E, bEnd);                        // the panel's as-of is ITS OWN window end — never the treemap slider ("the slider is the MAP's
+      updateHUD(E, bt.b);                        // the panel's as-of is ITS OWN window end (the record's last candle) — never the treemap slider ("the slider is the MAP's
       if (bt.basket) {                           // cursor only"; scrubbing the map must not time-travel the holdings). Want history? Move the
         if (_panelList === "ledger") { if (_listKey !== _btKeyNow + "|led") { renderLedger(E); _listKey = _btKeyNow + "|led"; } }   // panel's end slider — that is what it is for.
-        else if (_listKey !== _btKeyNow + "|hold") { renderHoldings(bt, bEnd); _listKey = _btKeyNow + "|hold"; }   // as-of the window end -> cursor-independent, so it can memo like the ledger
+        else if (_listKey !== _btKeyNow + "|hold") { renderHoldings(bt, bt.b); _listKey = _btKeyNow + "|hold"; }   // as-of the window end -> cursor-independent, so it can memo like the ledger
       }
       else if (_listKey !== _btKeyNow) { renderTradeList(bt); _listKey = _btKeyNow; }   // a basket without a list pick falls back to the plain trade list (the study replays that used to live here were removed 2026-08-23 — their blobs were lost)
-      drawChart(bt, bEnd, $("chartLog").checked);
+      drawChart(bt, bt.b, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
     }
@@ -7349,9 +7369,6 @@ async function boot() {
   await slotsLoad("1D");                                          // THE TRADING DAYS' SLOTS: every pane's default cursor size, and the Strategy pane's day grid until step 4c
   if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window: the last six months the market traded, ending now (the suite waits for it)
   $("slider").max = 2147483647; $("slider").value = 2147483647;   // the cursor parks at its newest slot (applyCursorRange bounds the control to the slots of its size)
-  $("bktStart").max = _slots["1D"].n - 1; $("bktStart").value = 0;
-  $("bktEnd").max = _slots["1D"].n - 1; $("bktEnd").value = _slots["1D"].n - 1;
-  lastB = _slots["1D"].n - 1;
   (D.drawdowns || []).forEach(ev => {                            // timeline drawdown ribbon: each episode's moments over the life's span
     const span = _life[1] - _life[0];
     const band = document.createElement("div");
