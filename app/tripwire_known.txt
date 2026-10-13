@@ -8,13 +8,13 @@ app/index.html                           day-word          65
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1
 app/serve.py                             day-api           10
-app/serve.py                             day-key            5
+app/serve.py                             day-key            1
 app/serve.py                             day-list           3
 app/serve.py                             day-word          11
 app/trader.py                            day-api           12
 app/trader.py                            day-key            1
 app/trader.py                            day-list           2
-app/trader.py                            day-word          19
+app/trader.py                            day-word          18
 library/account.py                       day-key            1
 library/audit_data.py                    day-api            1
 library/audit_data.py                    day-key            1
@@ -68,11 +68,6 @@ library/ingest.py                        day-list           2
 library/ingest.py                        day-word          10
 library/kept.py                          day-api            1
 library/matcher.py                       day-api            3
-library/netflow_strategy.py              day-api            2
-library/netflow_strategy.py              day-key            3
-library/netflow_strategy.py              day-word           9
-library/picks.py                         day-api            1
-library/picks.py                         day-key            2
 library/profiles.py                      day-word           3
 library/rule_strategy.py                 day-key            3
 library/simulate.py                      day-word           1

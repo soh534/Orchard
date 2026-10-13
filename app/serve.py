@@ -688,6 +688,22 @@ def _window(q):
     return tuple(int(g(k)) * 1_000_000 if g(k) not in ("", "null") else None for k in ("t0", "t1"))
 
 
+_SP = {}                                                 # the dataset version -> the ids ever in the S&P set (the dice deal from them)
+
+
+def _sp_names(ds):
+    """The ids ever in the S&P 500 set in this world (world.members_of: on any kept day), kept per dataset version."""
+    import world as _world
+    import dataset_query as _dq
+    key = ds["mtime"]
+    hit = _SP.get(key)
+    if hit is None:
+        inside = _world.members_of(ds, "sp500", _dq.FLOOR).any(axis=1)
+        hit = [m["t"] for i, m in enumerate(ds["recs"]) if inside[i]]
+        _SP.clear(); _SP[key] = hit
+    return hit
+
+
 def _group_hold(q):
     """A group's averaging on its series address (avg=): rebal (rebalanced at each candle of the size it was chosen from, the default
     address) or hold (bought at the open of the candle after the one it was chosen from and held). Anything else is refused."""
@@ -1325,109 +1341,124 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # The SETUP SCREEN (the List panel's "setup" metric): the breakout detector's live state at day i over the
         # universe or an explicit names list — viz/tape.setup_screen over the same matrix the engine trades.
         # /setups?i=<dayIdx>&w=<window>[&names=A,B,C]
-        if self.path.startswith("/setups"):
+        if self.path.startswith("/setups"):                   # THE SETUP SCREEN ON THE MATRIX (step 4c): /setups?b=<ms>&win=<signed size>&res=<size>[&names=] - the List's window at its size, the detector's spans in candles of that size before it
             from urllib.parse import urlparse, parse_qs
-            import strategy as _eng, tape as _tape
+            import tape as _tape
             q = parse_qs(urlparse(self.path).query)
             try:
-                U = _eng.universe()
-                import numpy as _np
                 import dataset_query as _dq
-                a_, b_ = _stretch(q, _dq.SIZE, "0")                       # the List's window laid by the cut; the setup screen still counts in the kept matrix's slots (its detector moves with step 3)
-                mx_ = _dq._load()["matrix"]
-                i = int(_np.searchsorted(mx_["starts"], b_, side="left")) - 1
-                W = max(1, i - (int(_np.searchsorted(mx_["starts"], a_, side="left")) - 1))
+                import exchange_time as _XT
+                import candles as _candles
+                import world as _world
+                res = (q.get("res") or [""])[0]
+                if not res:
+                    raise ValueError("the setup screen runs at a candle size: res=<size>")
+                a_, b_ = _stretch(q, res, "0")
+                cal = _XT.Calendar.xnys()
+                parts, _pool = _candles.parts_of_eth("0")
+                a0 = min(a_, _XT.back(cal, b_, max(sp for sp, _l in _tape.SPANS), res, parts))   # the detector reads its longest span of candles before the window's end
                 names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
-                key = ("setups", U["dates"][-1], i, W, tuple(names or []))
+                key = ("setups", _dq._load()["mtime"], res, a_, b_, tuple(names or []))
                 out = _BT_CACHE.get(key)
                 if out is None:
-                    out = json.dumps({"i": i, "w": W, "rows": _tape.setup_screen(U, i, W, names)}).encode()
+                    M = _world.matrix("full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
+                    j0, j1 = M.slots(a_, b_)
+                    rows = _tape.setup_screen(M, j0, j1 - 1, names) if j1 > j0 else []
+                    out = json.dumps({"rows": rows, **_laid(res, a_, b_, "0")}).encode()
                     _BT_CACHE[key] = out
                 self._reply(out, code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
-        # The wall-case DIE: a random name's wall-signal firings (v1 and/or v2) — the deck is the server's
-        # (viz/tape.wall_cases over the universe matrix); the browser only jumps to the dealt bar. /wallcase?v1=1&v2=1&not=<lastKey>
+        # The wall-case DIE: a random S&P name's wall-signal firings (v1 and/or v2) over its whole history in the kept matrix - the deck
+        # is the server's (tape.wall_cases over the name's row); the browser only jumps to the dealt candle. /wallcase?v1=1&v2=1&not=<lastKey>
         if self.path.startswith("/wallcase"):
             from urllib.parse import urlparse, parse_qs
-            import strategy as _eng, tape as _tape, random as _rnd
+            import tape as _tape, random as _rnd
             q = parse_qs(urlparse(self.path).query)
             try:
                 import dataset_query as _dq
-                U = _eng.universe(); N = len(U["dates"])
-                mx_ = _dq._load()["matrix"]
+                import world as _world
+                import candles as _candles
+                ds = _dq._load(); mx_ = ds["matrix"]
                 use1 = (q.get("v1") or ["0"])[0] == "1"; use2 = (q.get("v2") or ["0"])[0] == "1"; last = (q.get("not") or [""])[0]
-                stocks = U["stocks"]; dealt = None
+                names = _sp_names(ds); dealt = None
+                parts, _pool = _candles.parts_of_eth("0")
                 for tries in range(60):
-                    s = stocks[_rnd.randrange(len(stocks))]
-                    ck = ("wallcase", U["dates"][-1], s["t"])
+                    t = names[_rnd.randrange(len(names))]
+                    ck = ("wallcase", ds["mtime"], t)
                     cc = _BT_CACHE.get(ck)
                     if cc is None:
-                        cc = _tape.wall_cases(s, N); _BT_CACHE[ck] = cc
+                        M = _world.matrix("full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
+                        cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _BT_CACHE[ck] = cc
                     cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
                     if not cases:
                         continue
-                    cs = cases[_rnd.randrange(len(cases))]; key = f"{s['t']}|{cs['t']}|{cs['ver']}"
+                    cs = cases[_rnd.randrange(len(cases))]; key = f"{t}|{cs['t']}|{cs['ver']}"
                     if key == last and tries < 59:
                         continue
-                    dealt = {"ticker": s["t"], "bar": cs["t"], "t0": int(mx_["starts"][cs["t"]]) // 1_000_000, "t1": int(mx_["ends"][cs["t"]]) // 1_000_000,   # the bar's trading day as a stretch of moments (epoch ms): the chart lands on it
+                    dealt = {"ticker": t, "t0": int(cc["starts"][cs["t"]]) // 1_000_000, "t1": int(cc["ends"][cs["t"]]) // 1_000_000,   # the absorption candle as a stretch of moments (epoch ms): the chart lands on it
                              "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
                 self._reply(json.dumps({"case": dealt}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
-        # The chart QUIZ die: /quiz?hzn=21 deals a random S&P member at a random cut with a year of history
-        # and a live horizon (the browser's old draw loop, over the engine's universe matrix — masked, so
-        # the name is a member across the year); /quiz?ticker=&cut=&hzn= scores the round on the name's RAW
-        # record (last trade inside the horizon if it delisted). The browser only jumps and shows.
+        # The chart QUIZ die (on the matrix, step 4c): /quiz?hzn=<size> deals a random S&P member at a random candle's end with a year of
+        # history behind it and the horizon's candles after it, all while a member (the set's matrix, masked); /quiz?ticker=&cut=&hzn=
+        # scores the round on the name's own candles (its last close inside the horizon if it stopped trading). The browser only jumps and shows.
         if self.path.startswith("/quiz"):
             from urllib.parse import urlparse, parse_qs
-            import strategy as _eng, random as _rnd
+            import random as _rnd
             q = parse_qs(urlparse(self.path).query)
             try:
                 import numpy as _np
                 import dataset_query as _dq
                 import exchange_time as _XT
                 import candles as _candles
-                U = _eng.universe(); N = len(U["dates"])
-                mx_ = _dq._load()["matrix"]
+                import world as _world
+                ds = _dq._load(); mx_ = ds["matrix"]
                 cal = _XT.Calendar.xnys()
                 hz = (q.get("hzn") or ["21D"])[0]                                   # the horizon: a size, the calendar's unit laid forward from the cut
                 n_, _u = _XT.size_of(hz)
                 parts, pool = _candles.parts_of_eth("0")
                 ms_ = lambda t_: int(t_) // 1_000_000
-                days_ = lambda cut_ns: max(1, _XT.count(cal, cut_ns, _XT.forward(cal, cut_ns, n_, "1" + hz[len(str(n_)):], parts, pool), "1D", parts, pool))   # the horizon as the die walks it: the trading days the forward window holds (the quiz counts the kept matrix's days until step 4c)
+                size = mx_["size"]
+                whole = lambda ids=None, kind="sp500": _world.matrix(kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
+                horizon = lambda cut_ns: _XT.forward(cal, cut_ns, n_, "1" + hz[len(str(n_)):], parts, pool)   # the moment the horizon ends
                 tk = (q.get("ticker") or [""])[0]
                 if tk:                                                              # score
                     cut_ns = int((q.get("cut") or ["0"])[0]) * 1_000_000
-                    cut = int(_np.searchsorted(mx_["starts"], cut_ns, side="right")) - 1   # the trading day begun before the cut moment (the cut is a day's end)
-                    hzn = days_(cut_ns)
-                    rec = _eng.raw_rec(tk)
-                    if rec is None:
+                    M = whole([tk], "full")
+                    if not M.n:
                         raise ValueError("unknown ticker " + tk)
-                    px = rec["px"]; fwd = min(N - 1, cut + hzn); j = fwd; p1 = None
+                    px = M.vals("c", 0, M.m)[0]
+                    cut = M.before(cut_ns)
+                    fwd = M.before(horizon(cut_ns)); j = fwd; p1 = None
                     while j > cut:
-                        p1 = px[j]
-                        if p1 is not None:
-                            break
+                        if px[j] == px[j]:
+                            p1 = float(px[j]); break
                         j -= 1
-                    ret = (p1 / px[cut] - 1) if (p1 is not None and px[cut] is not None and px[cut] > 0) else 0.0
-                    after = min(N - 1, fwd + 10)
-                    self._reply(json.dumps({"ticker": tk, "cut": ms_(cut_ns), "hzn": hz, "ret": ret, "died": j < fwd, "last": ms_(mx_["ends"][j]),
-                                            "end": ms_(mx_["ends"][fwd]), "after": ms_(mx_["ends"][after]), "live": after >= N - 1}).encode(), code=200)   # end: the horizon's last trading day's end; after: ten trading days past it (the reveal's window end), live when that reaches the kept data's end
+                    p0 = float(px[cut]) if cut >= 0 and px[cut] == px[cut] else None
+                    ret = (p1 / p0 - 1) if (p1 is not None and p0 is not None and p0 > 0) else 0.0
+                    after = _XT.forward(cal, int(M.ends[fwd]), 10, size, parts, pool)   # ten candles past the horizon's end: the reveal's window end
+                    self._reply(json.dumps({"ticker": tk, "cut": ms_(cut_ns), "hzn": hz, "ret": ret, "died": j < fwd, "last": ms_(M.ends[max(j, 0)]),
+                                            "end": ms_(M.ends[fwd]), "after": ms_(after), "live": after >= int(mx_["ends"][-1])}).encode(), code=200)
                     return
-                stocks = U["stocks"]; dealt = None
+                M = whole(); dealt = None
+                C = M.vals("c", 0, M.m)
                 for _ in range(300):
-                    s = stocks[_rnd.randrange(len(stocks))]
-                    cut = 252 + _rnd.randrange(N - 253)
-                    hzn = days_(int(mx_["ends"][cut]))
-                    if cut + hzn > N - 1:
+                    r = _rnd.randrange(M.n)
+                    cut = _rnd.randrange(M.m)
+                    cut_ns = int(M.ends[cut])
+                    year = M.before(_XT.back(cal, cut_ns, 12, "1M", parts, pool))  # a year of history: the candle ended by twelve months before the cut
+                    fwd = M.before(horizon(cut_ns))
+                    if year < 0 or fwd <= cut or int(M.ends[fwd]) > int(mx_["ends"][-1]) or horizon(cut_ns) > int(mx_["ends"][-1]):
                         continue
-                    px = s["px"]
-                    if px[cut] is None or px[cut - 251] is None or px[cut + hzn] is None:   # needs a year of history and a live horizon (skips pre-IPO / delisted draws)
+                    if not (C[r, cut] == C[r, cut] and C[r, year] == C[r, year] and C[r, fwd] == C[r, fwd]):   # a member, priced, across the year and the horizon (masked: outside the set NaN)
                         continue
-                    dealt = {"ticker": s["t"], "cut": ms_(mx_["ends"][cut]), "hzn": hz}; break
+                    dealt = {"ticker": M.ids[r], "cut": ms_(cut_ns), "hzn": hz}; break
                 self._reply(json.dumps({"quiz": dealt}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)

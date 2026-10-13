@@ -363,7 +363,7 @@ def _netflow_runs(cfg, src, cal, end):
     """Net-flow follow's books: [(ticker, fills)] for every member it traded, and the run's halt (or None)."""
     import derivations
     import netflow_strategy as NF
-    r = NF.run_netflow(int(cfg["W"]), src, cal, end=end, progress=lambda k, n, _t: derivations.tick(k, n) if k % 64 == 0 else None)
+    r = NF.run_netflow(int(cfg["W"]), src, cal, size=cfg["res"], end=end, progress=lambda k, n, _t: derivations.tick(k, n) if k % 64 == 0 else None)
     return list(r.fills.items()), r.halted
 
 

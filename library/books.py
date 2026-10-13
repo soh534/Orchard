@@ -255,14 +255,15 @@ def load(path):
     return out
 
 
-def universe(book, t, names_of=None):
-    """The names the rule runs on as of exchange date `t`. A constant list is itself; a rule list asks `names_of(book.list, t)` -
-    the provider the trader injects (library-side: the beta ranking over the dataset as of that close), so this stays pure."""
+def universe(book, at, names_of=None):
+    """The names the rule runs on as of the moment `at` (nanoseconds). A constant list is itself; a rule list asks `names_of(book.list,
+    at, book.res)` - the provider the trader injects (library/picks.py: the beta ranking over the book's candles ended by the moment), so
+    this stays pure."""
     if "names" in book.list:
         return list(book.list["names"])
     if names_of is None:
         raise ValueError("book %s: a rule list needs a names provider" % book.name)
-    names = list(names_of(book.list, t))
+    names = list(names_of(book.list, at, book.res))
     if len(names) > int(book.list["top"]):
         raise ValueError("book %s: the provider gave %d names for top %d" % (book.name, len(names), int(book.list["top"])))
     return names
@@ -583,9 +584,13 @@ def _selftest():
             % (wk_res, wk_rule.split("~")[0], len(range(60, len(bars_) - 1, every)), n_rows, n_held, sum(1 for f in full_.fills if f["side"] == "SELL")),
             not bad_ and n_rows >= 5 and n_held >= 5, str(bad_[:2]))
     beta = validate({"name": "beta20", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
-    chk("universe: a constant list is itself; a rule list asks the provider as of the date and refuses more names than top", universe(b, "2026-09-24") == ["SPHB"] and universe(beta, "2026-09-24", lambda L, t: ["A", "B"]) == ["A", "B"])
+    import exchange_time as _XT
+    at_ = _XT.et("2026-09-25", "00:00")                                                # the moment 2026-09-24's candle is complete
+    asked_ = []
+    chk("universe: a constant list is itself; a rule list asks the provider as of the moment at the book's candle size and refuses more names than top",
+        universe(b, at_) == ["SPHB"] and universe(beta, at_, lambda L, at, res: asked_.append((at, res)) or ["A", "B"]) == ["A", "B"] and asked_ == [(at_, "1D")])
     try:
-        universe(beta, "2026-09-24", lambda L, t: ["X"] * 21); chk("too many names refused", False)
+        universe(beta, at_, lambda L, at, res: ["X"] * 21); chk("too many names refused", False)
     except ValueError:
         chk("too many names refused", True)
     chk("pick dates: nothing picked -> pick; never -> not again; quarterly -> the first close of a new quarter; yearly -> of a new year",
