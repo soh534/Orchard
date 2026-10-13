@@ -15,7 +15,7 @@ one's start (serve._free_port), the page landing in the gap; worse, a page serve
 Before the browser, the runner WARMS the minute months of the names the suite's chart is likely to pick (the largest full-history
 names and SPY, the last seven months): a cold multi-month fetch inside a 30-second step was a red gate on a fresh machine.
   options: --port N (default 8795; the server's compute children take N+1 and N+2)  --keep (leave the server up afterwards)
-           --timeout S (the suite's budget, default 1500)
+           --timeout S (the suite's budget, default 2400 - the one long step, every gesture at every size, is ~630 s of its own client waits; the gate's colder server took the whole run past the old 1500 on 2026-10-13)
 
 KNOWN FAILURES: app/suite_known.txt lists steps that fail today (a line = a step's name or its beginning). They are printed as KNOWN and
 do not fail the run; a step outside the list that fails does. The list shrinks as they are fixed and must never grow silently: a new
@@ -105,7 +105,7 @@ def polygon_key_from_live(log=print):
     log("polygon key: none in the environment, no .env here or beside the live data - minute fetches will fail")
 
 
-def run(port=8795, keep=False, timeout=1500, log=print, only=None):
+def run(port=8795, keep=False, timeout=2400, log=print, only=None):
     busy = busy_ports(port)
     if busy:
         log("FAIL port %s already answers - the suite tests only the server it starts: stop what holds it or give another --port" % ", ".join(map(str, busy)))
@@ -204,6 +204,6 @@ if __name__ == "__main__":
     if "--selftest" in a:
         sys.exit(0 if _selftest() else 1)
     port = int(a[a.index("--port") + 1]) if "--port" in a else 8795
-    tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 1500
+    tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 2400
     only = a[a.index("--only") + 1] if "--only" in a else None
     sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only) else 1)

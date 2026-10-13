@@ -449,6 +449,32 @@ def forward(cal, start, n, size, parts=EVERY_PART, pool=False):
     return last_day[-1][1] if last_day else int(post[-1])
 
 
+def stride(cal, t, k, size, parts=EVERY_PART, pool=False):
+    """A MOMENT MOVED BY k SLOTS OF A SIZE (k < 0: back) - the slot holding t, or when t lies in none (a weekend, a closed hour) the
+    last slot ended by t with t standing at its end, moved k slots along the cut, t placed at the same elapsed time from the slot's
+    start (clipped to the slot's end). A stride back and the same stride forward return to t: the place inside the slot is never lost
+    (a stride laid as a window's own edge lost it, and a stride back from a live window could not be undone while the market traded)."""
+    t = int(t)
+    s = slot_at(cal, t, size, parts, pool)
+    if s is not None and s[0] <= t < s[1]:
+        off = t - s[0]
+    else:
+        s = ended_by(cal, t, size, parts, pool)
+        if s is None:
+            return t
+        off = s[1] - s[0]
+    if k == 0:
+        return t
+    mid = (s[0] + s[1]) // 2
+    if k < 0:
+        tgt = slot_at(cal, back(cal, mid + 1, 1 - k, size, parts, pool), size, parts, pool)   # s counts as the first slot back
+    else:
+        tgt = slot_at(cal, forward(cal, mid, k + 1, size, parts, pool) - 1, size, parts, pool)   # s counts as the first slot forward
+    if tgt is None:
+        return t
+    return min(tgt[0] + off, tgt[1] - 1)
+
+
 def window(cal, size, n, parts=EVERY_PART, pool=False, end=None, start=None, around=None):
     """A WINDOW OF n SLOTS OF A SIZE: ending at `end`, starting at `start`, or around a moment (the slot holding it the middle one) -
     [a, b) moments, the one cut's slots walked out. Exactly one anchor."""
@@ -785,6 +811,15 @@ def _selftest():
         (wall(nw[0]), wall(nw[1])) == ("2026-10-05 00:00", "2026-10-17 00:00") and (wall(nq[0]), wall(nq[1])) == ("2026-10-12 09:45", "2026-10-12 10:45")
         and (wall(sat[0]), wall(sat[1])) == ("2026-10-05 00:00", "2026-10-10 00:00") and (wall(mid[0]), wall(mid[1])) == ("2026-10-09 00:00", "2026-10-10 00:00"),
         [(wall(x[0]), wall(x[1])) for x in (nw, nq, sat, mid)])
+    s0 = et("2026-10-13", "10:50")
+    chk("A STRIDE KEEPS ITS PLACE INSIDE THE SLOT: five trading days back from Tuesday 10:50 = the Tuesday before at 10:50, and five forward from there = the start; "
+        "a month back = 09-13 10:50; two hours back inside the session = 15:50 the day before (the last hour cut short at the close); from 11:25, clipped to that hour's end; "
+        "Saturday noon one trading day back = Thursday's end (Saturday lies in no slot: Friday's end stands for it)",
+        wall(stride(cal, s0, -5, "1D", SESO)) == "2026-10-06 10:50" and stride(cal, stride(cal, s0, -5, "1D", SESO), 5, "1D", SESO) == s0
+        and wall(stride(cal, s0, -1, "1M")) == "2026-09-13 10:50" and wall(stride(cal, s0, -2, "1h", SESO)) == "2026-10-12 15:50"
+        and wall(stride(cal, et("2026-10-13", "11:25"), -2, "1h", SESO)) == "2026-10-12 15:59" and wall(stride(cal, et("2026-10-10", "12:00"), -1, "1D", SESO)) == "2026-10-08 23:59",
+        [wall(stride(cal, s0, -5, "1D", SESO)), wall(stride(cal, stride(cal, s0, -5, "1D", SESO), 5, "1D", SESO)), wall(stride(cal, s0, -1, "1M")), wall(stride(cal, s0, -2, "1h", SESO)),
+         wall(stride(cal, et("2026-10-13", "11:25"), -2, "1h", SESO)), wall(stride(cal, et("2026-10-10", "12:00"), -1, "1D", SESO))])
     chk("the one door for many dates: stretches() answers stretch() pair for pair (a session, a weekend's dates, a span across a holiday)",
         stretches(cal, [("2024-03-04", "2024-03-04"), ("2024-03-02", "2024-03-03"), ("2024-03-28", "2024-04-02")])
         == [stretch(cal, "2024-03-04", "2024-03-04"), stretch(cal, "2024-03-02", "2024-03-03"), stretch(cal, "2024-03-28", "2024-04-02")])

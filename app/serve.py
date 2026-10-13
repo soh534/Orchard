@@ -732,14 +732,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def handle_one_request(self):
         if not _VERIFY:
             return super().handle_one_request()
-        self._code = None; self._why_close = None; t0 = time.perf_counter(); sent0 = self.wfile.sent
+        self._code = None; self._why_close = None; self._said = None; t0 = time.perf_counter(); sent0 = self.wfile.sent
         super().handle_one_request()
         if not self.raw_requestline:
             self._eof = True
             return
         self._nreq += 1
-        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s" % (self.client_address[1], self._nreq, self.command, self.path[:140], self._code,
+        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s%s" % (self.client_address[1], self._nreq, self.command, self.path[:140], self._code,
               self.wfile.sent - sent0, (time.perf_counter() - t0) * 1000,
+              (" SAID %s" % self._said) if self._said else "",                 # a refusal's own words (a 400 or a 500): the log is where a red gate is read
               (" CLOSE (%s)" % (self._why_close or "asked by the request: Connection: %s" % (self.headers.get("Connection") if self.headers else "?"))) if self.close_connection else ""))
 
     def send_response(self, code, message=None):
@@ -781,6 +782,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """THE json reply path. Every endpoint used to hand-roll send_response / Content-Type /
         Content-Length / end_headers / write, and they drifted (several 500 replies never sent
         Content-Length). One path now; body is the already-encoded json bytes."""
+        if code >= 400:
+            self._said = body[:240].decode("utf-8", "replace")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -1039,7 +1042,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 live = False
                 if g1("a") not in (None, "") and g1("b") not in (None, ""):
                     a, b = ms(g1("a")), (now if g1("b") == "live" else ms(g1("b")))
-                    live = g1("b") == "live"
+                    live, b_out = g1("b") == "live", b
+                    if live:                                                # the page's own live window is laid through the newest slot (its `n` counts that slot, drawn or not yet)
+                        nw = _XT.slot_at(cal, now - 1, res, parts, pool)
+                        if nw:
+                            b = nw[1]
                 else:
                     n = int(g1("n", "1"))
                     anchor = {}
@@ -1058,11 +1065,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     else:
                         anchor["around"] = ms(g1("around"))
                     sh = int(g1("shift", "0"))
-                    if sh and anchor.get("end") is not None:                # the end moved first by |shift| slots of shift_size, that way
-                        anchor["end"] = (_XT.back if sh < 0 else _XT.forward)(cal, anchor["end"], abs(sh), g1("shift_size", res), parts, pool)
+                    if sh and anchor.get("end") is not None:                # A STRIDE MOVES THE END MOMENT by |shift| slots of shift_size, keeping its place inside its slot (exchange_time.stride): a stride back and the same one forward return to it (laid as a window edge it lost the place, and a stride back from a live window took two forward while the market traded)
+                        anchor["end"] = _XT.stride(cal, anchor["end"], sh, g1("shift_size", res), parts, pool)
                     if anchor.get("end", 0) is not None:
                         a, b = _XT.window(cal, res, n, parts, pool, **anchor)
-                    live = b >= now                                        # A WINDOW REACHING THE LATEST TRADED MOMENT IS LIVE (as a drag to the newest candle makes it): through the newest candle, refreshed as it forms - judged on the window laid, never on the ask (end=live shifted back by a stride is a window in the past; the first cut called it live and the window grew to now)
+                    b_out = anchor["end"] if anchor.get("end") is not None else b   # AN ASK THAT NAMES ITS END KEEPS IT AS THE WINDOW'S END (the slots drawn are those whose middles lie in it - the same set the laying chose); one laid from its start or its middle ends with its last slot
+                    nw = _XT.slot_at(cal, now - 1, res, parts, pool)       # THE NEWEST SLOT of the size: the one holding the latest traded moment
+                    live = b_out > (nw[0] if nw else now - 1)              # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag to the newest candle makes it): its end lies in that slot or after it - through the newest candle, refreshed as it forms; judged on the window, never on how it was asked
+                    if live and nw and not (g1("end") == "live" and not sh):   # A LIVE WINDOW IS n SLOTS THROUGH THE NEWEST SLOT (a stride forward returning to live was laid by middles before the strided moment - the slot under way left out - then drawn through it: n + 1 on screen)
+                        a, b = _XT.back(cal, nw[1], n, res, parts, pool), nw[1]
                 counts = None
                 szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
                 if szs:
@@ -1070,7 +1081,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 least = int(g1("min", "0"))
                 if least and _XT.count(cal, a, b, res, parts, pool) < least:
                     a = _XT.back(cal, b, least, res, parts, pool)
-                self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b // 1_000_000, "end": b // 1_000_000, "res": res, "counts": counts}).encode(), code=200)   # end: the window laid, a moment even when live (the slot under way's end)
+                self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b_out // 1_000_000, "end": b // 1_000_000, "now": now // 1_000_000, "res": res, "counts": counts,
+                                        "n": _XT.count(cal, a, b, res, parts, pool)}).encode(), code=200)   # end: the window laid, a moment even when live (the slot under way's end); now: the latest traded moment it was laid by; n: the window's slots by the cut (the count the arrows keep - the drawn candles may be fewer while the feed trails the clock)
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
