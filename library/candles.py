@@ -286,7 +286,17 @@ class StoreRecord(Record):
             if k1 - k0 < self.AHEAD:
                 b = min(k0 + self.AHEAD - 1, bisect.bisect_right(self.cal.dates, XT.today()) - 1)
                 b = max(b, k1)
-            cols = self._read(a, b)
+            import derivations as _dv
+            _dv.check()
+            PIECE = 128                                             # a long stretch is read in pieces with the asking job checked between them (a cold read of two years of minutes is one long syscall otherwise)
+            if b - a + 1 > PIECE:
+                parts_ = []
+                for a2 in range(a, b + 1, PIECE):
+                    _dv.check()
+                    parts_.append(self._read(a2, min(b, a2 + PIECE - 1)))
+                cols = {f: np.concatenate([q[f] for q in parts_]) for f in parts_[0]}
+            else:
+                cols = self._read(a, b)
             w = self._window = (a, b, cols, XT.days_of(self.cal, cols["start"]))   # each row's trading day, once (rows in time order)
         if (w[0], w[1]) == (k0, k1):
             return w[2]

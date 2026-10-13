@@ -1080,6 +1080,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/fit"):
             from urllib.parse import urlparse, parse_qs
             import derivations
+            import comove as _cmv
             import exchange_time as _XT
             import candles as _candles
             import world as _world
@@ -1102,6 +1103,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     why = None
                     if slots < 1:
                         why = "no candle of this size lies in the window"
+                    elif name == "cluster" and slots - 1 < _cmv.CMV_MIN_OVERLAP:   # the clustering's floor (comove.CMV_MIN_OVERLAP returns inside the window): a shorter window clusters nothing - greyed, with the count
+                        why = "the clustering needs %d returns inside the window, this size gives %d" % (_cmv.CMV_MIN_OVERLAP, max(0, slots - 1))
                     elif nbytes > _world.KEPT_BUDGET:
                         why = "too heavy: %.1f GB of candles over the measure's reach, the kept budget is %.0f GB" % (nbytes / 1e9, _world.KEPT_BUDGET / 1e9)
                     out[size] = {"slots": slots, "names": n, "reach": m, "bytes": nbytes, "ok": why is None, "why": why}
