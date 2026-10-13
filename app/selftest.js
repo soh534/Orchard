@@ -561,15 +561,15 @@
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
       const shownForGroup = $("groupAvg").style.display !== "none";
-      const mem = await groupLanded(key), bv = _shownBv, first = INSTR[key].from, kLast = (() => { let k = bv.n - 1; while (k > 0 && bv.candles[k].forming) { k--; } return k; })(), lastDate = bv.candles[kLast].date, k0 = bv.candles.findIndex(c => c.date === first);   // bought at the first session after the close it was chosen at; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
+      const mem = await groupLanded(key), bv = _shownBv, bought = INSTR[key].bought, kLast = (() => { let k = bv.n - 1; while (k > 0 && bv.candles[k].forming) { k--; } return k; })(), lastT = bv.candles[kLast].t, k0 = bv.candles.findIndex(c => c.t === bought);   // bought at the open of the candle beginning at the moment the server names; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
       const own = {};
-      for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.date, c])); }
-      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate).c / own[t].get(first).o, 0) / mem.length, got = bv.c[kLast];   // bought at the first day's OPENS (2026-10-11: the open of the candle after the last one it was chosen from)
-      const want0 = 100 * mem.reduce((m, t) => m + own[t].get(first).c / own[t].get(first).o, 0) / mem.length;   // its first close: the members' open-to-close move that day
-      const daily = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), dLast = (daily.candles.find(c => c.date === lastDate) || daily.candles[daily.candles.length - 1]).c;
-      ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
-      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 " + (mem || []).join(" ") + " bought " + first + " (" + k0 + " candles of its past before it): the drawn line ends " + lastDate + " at " + got.toFixed(4)
-        + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the daily-rebalanced line ends at " + dLast.toFixed(4);
+      for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.t, c])); }
+      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastT).c / own[t].get(bought).o, 0) / mem.length, got = bv.c[kLast];   // bought at the purchase candle's OPENS (2026-10-11: the open of the candle after the last one it was chosen from)
+      const want0 = 100 * mem.reduce((m, t) => m + own[t].get(bought).c / own[t].get(bought).o, 0) / mem.length;   // its first close: the members' open-to-close move in that candle
+      const rebal = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), rLast = (rebal.candles.find(c => c.t === lastT) || rebal.candles[rebal.candles.length - 1]).c;
+      ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(rLast - got) > 1e-6;
+      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 " + (mem || []).join(" ") + " bought " + nyLabel(bought) + " (" + k0 + " candles of its past before it): the drawn line ends " + nyLabel(lastT) + " at " + got.toFixed(4)
+        + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the rebalanced line ends at " + rLast.toFixed(4);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; view = viewWas; _applyView(); _stockKey = ""; paint(); }
     log(ok, "group average: the switch shows beside a group only, and bought and held draws the basket's value", note);
@@ -2999,7 +2999,7 @@
       const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === ID.AAPL && !legend().includes("not drawn: a strategy") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
       ok = onGroup && pctOk && afterBorn && onStock;
       note = "group average: trades drawn, the rule reading ATR refused saying why, no 'trades a security' refusal=" + onGroup + " | " + R.length + " trades; the first, decided " + dec + ": the members bought at " + ea + "'s open and sold at " + eb + "'s, by hand " + (hand == null ? "-" : (hand * 100).toFixed(4)) + " %, the box " + (x ? x.pct.toFixed(4) : "-") + " %: " + pctOk + " | AAPL: its trades drawn with no refusal=" + onStock;
-      note += " | members " + mem.join(" ") + ", chosen at " + born + "'s close; the line from " + line.candles[0].date + ", every trade bought after that close=" + afterBorn;
+      note += " | members " + mem.join(" ") + ", chosen at " + nyLabel(born) + "; the line from " + line.candles[0].date + ", every trade bought after that close=" + afterBorn;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % the members' average open-to-open move by hand; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
@@ -3201,12 +3201,12 @@
       const [r, line, rq, qq] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
                                                   fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D&ind=" + encodeURIComponent(sq)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D").then(x => x.json())]);
       for (const x of [r, line, rq, qq]) { if (x.error) { throw new Error(x.error); } }
-      const L = line.candles, Q = qq.candles, first = line.from;   // the first session after the close the members were chosen at: nothing is traded before it
+      const L = line.candles, Q = qq.candles, first = line.bought;   // the moment the group is bought at the open of (the candle after the one it was chosen from): nothing is traded before it
       const A = ((r.rects || {})[sp] || []).map(x => L[x.a].date + ">" + L[x.b].date);
-      const B = ((rq.rects || {})[sq] || []).filter(x => Q[x.a].date >= first).map(x => Q[x.a].date + ">" + Q[x.b].date);   // QQQ's own trades entered from the cluster's first session
+      const B = ((rq.rects || {})[sq] || []).filter(x => Q[x.a].t >= first).map(x => Q[x.a].date + ">" + Q[x.b].date);   // QQQ's own trades entered from the cluster's purchase candle on
       const same = A.length >= 5 && A.join() === B.join();
       ok = drawn && same && sp.startsWith("rule:");
-      note = "drawn, no refusal=" + drawn + " | the cluster from " + first + ": " + A.length + " trades, the first " + (A[0] || "-") + " | the same rule on QQQ's own chart: " + B.length + " entered after it, the first " + (B[0] || "-") + " | equal day for day: " + same + (same ? "" : " | cluster " + A.slice(0, 4) + " | QQQ " + B.slice(0, 4));
+      note = "drawn, no refusal=" + drawn + " | the cluster from " + nyLabel(first) + ": " + A.length + " trades, the first " + (A[0] || "-") + " | the same rule on QQQ's own chart: " + B.length + " entered after it, the first " + (B[0] || "-") + " | equal day for day: " + same + (same ? "" : " | cluster " + A.slice(0, 4) + " | QQQ " + B.slice(0, 4));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "rule on a cluster reading QQQ: buy when QQQ's swings turn up, sell when they turn down - drawn, and its trades are the same rule's on QQQ's own chart from the session after the close it was chosen at, day for day", note);
@@ -4184,34 +4184,30 @@
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
       setView(days(dates.length - 5, dates.length - 1, "15m"), true);
       const drawnOk = await until(() => { const W = drawn(); return selectedTicker === key && !!W && W.bv.n > 20; }, 60000);
-      const mem = await groupLanded(key), s0 = dates[dates.length - 6], base = INSTR[key].from;
+      const mem = await groupLanded(key), s0 = dates[dates.length - 6], bought = INSTR[key].bought;
       const addr = seriesQuery(key, "15m", _calT.pre[_dayIdx.get(s0)], undefined, undefined, "hold");
       const [g, gd, ...ms] = await Promise.all([fetch("/candles?" + addr).then(x => x.json()), fetch("/candles?" + seriesQuery(key, "1D", undefined, undefined, undefined, "hold")).then(x => x.json()),
         ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&t0=" + _calT.pre[_dayIdx.get(s0)] + "&eth=0").then(x => x.json())), ...mem.map(t => fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()))]);
       if (g.error) { throw new Error(g.error); }
       const G = g.candles, today = G[G.length - 1].date, M15 = ms.slice(0, mem.length).map(x => x.candles), MD = ms.slice(mem.length).map(x => x.candles);
-      const bp = MD.map(D => (D.find(c => c.date === base) || {}).o);   // bought at its first day's OPEN (2026-10-11: the open of the candle after the last one it was chosen from)
+      const bp = MD.map(D => (D.find(c => c.t === bought) || {}).o);   // bought at the purchase candle's OPEN (2026-10-11: the open of the candle after the last one it was chosen from)
       const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null);
       let n = 0, bad = 0;
-      const lastOf = new Map();
+      const sessions = new Set();
       for (const c of G) {
-        if (c.date >= today) { continue; }
-        lastOf.set(c.date, c);
-        const nxt = G.find(x => x.date === c.date && x.t > c.t);
-        if (!nxt) { continue; }                          // the session's last candle: the daily point (below), the members' official closes
+        if (c.date >= today || c.t < bought) { continue; }   // every candle since the purchase, the session's last one too (2026-10-13, one rule at every size: the line's 15-minute candles say what the members' 15-minute candles say; the 1-day candle, ending at midnight, is its own record and the two are never forced equal)
         const px = M15.map(C => { let v = null; for (const x of C) { if (x.t <= c.t) { v = x.c; } } return v; });   // each member's last 15-minute close by this candle (its own close when it traded in it)
         if (px.some(v => v == null) || bp.some(v => v == null)) { continue; }
         const want = 100 * px.reduce((acc, v, i) => acc + v / bp[i], 0) / mem.length;
-        n++;
+        n++; sessions.add(c.date);
         if (Math.abs(c.c - want) > 1e-6 * want) { bad++; }
       }
-      const daily = new Map(gd.candles.map(c => [c.date, c.c]));
-      const seam = [...lastOf.values()].every(c => daily.has(c.date) && Math.abs(c.c - daily.get(c.date)) < 1e-9) && lastOf.size >= 3;
-      ok = drawnOk && closesOnly && n > 50 && bad === 0 && seam;
-      note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " mid-session closes by hand from the members' own 15-minute closes, mismatches " + bad + " | each of " + lastOf.size + " sessions' last close = its daily point=" + seam;
+      const dayLine = gd.candles.filter(c => c.t >= bought).length >= 3;   // the 1-day line stands over the same stretch (its own candles, by the members' 1-day closes)
+      ok = drawnOk && closesOnly && n > 50 && bad === 0 && sessions.size >= 3 && dayLine;
+      note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " 15-minute closes over " + sessions.size + " sessions by hand from the members' own 15-minute closes, mismatches " + bad + " | the 1-day line over the stretch=" + dayLine;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
-    log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own, each session's last close its daily point", note);
+    log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own", note);
   });
 
   await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % is the members' average move from the entry candle's open to the exit candle's open, by hand from their own 15-minute candles", async () => {
@@ -4273,7 +4269,7 @@
     for (const t of rmem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); rown[t] = new Map(d.candles.map(c => [c.date, c])); }
     const prevD = dates[dates.length - 300], mean = f => rmem.reduce((m, t) => m + f(rown[t].get(fromD), rown[t].get(prevD)), 0) / rmem.length;
     const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) / mean((b, p) => b.o / p.c) : null;   // REBALANCED, 100 AT ITS FIRST DAY'S OPEN (2026-10-11): its value there is the previous close's level x the mean of open / previous close - so its first close reads 100 x mean(close / previous close) / mean(open / previous close)
-    const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].from === fromD
+    const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].bought === _calT.pre[dates.length - 300 + 1]
       && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
     $("slider").value = sliderWas;
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");

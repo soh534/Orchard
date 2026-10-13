@@ -325,13 +325,9 @@ def profile(src, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i
     levels mean nothing, and a residual path has no volume of its own to bin. Unknown is not drawn."""
     if own is not None:
         raise ValueError("no profile over an own-moves series: volume-at-price is a raw-price fact and cannot sit on a residual axis")
-    ds = None
     if group is not None:
-        import dataset_query as dq
-        ds = dq._load()
-        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, t0, t1, hold=group["hold"], base=group.get("from"))
-    else:
-        cands = _c.candles(ticker, res, t0, t1, eth)
+        return {"profile": None}                                     # a group's line is closes alone: no volume at any price, no ledger
+    cands = _c.candles(ticker, res, t0, t1, eth)
     if not cands:
         return {"profile": None}
     lo_i = max(0, int(i0)) if i0 is not None else 0
@@ -339,10 +335,7 @@ def profile(src, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i
     if lo_i > hi_i:
         return {"profile": None}
     if src in LEDGER_MODE:
-        if group is not None:
-            days = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
-        else:
-            days = _c.candles(ticker, "1D", None, cands[hi_i]["tEnd"] * 1_000_000, eth)   # the whole history through the last visible candle
+        days = _c.candles(ticker, "1D", None, cands[hi_i]["tEnd"] * 1_000_000, eth)   # the whole history through the last visible candle
         sb = -1
         for j, c in enumerate(days):
             if c["t"] < cands[hi_i]["tEnd"]:
@@ -351,8 +344,6 @@ def profile(src, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i
             return {"profile": None}
         k = _cols(days)
         return {"profile": compute_flow_ledger(k["h"], k["l"], k["v"], k["o"], k["c"], k["vw"], sb, dstep, LEDGER_MODE[src], 1e6)}
-    if group is not None:
-        return {"profile": None}                                     # a group average is a line of closes: no volume at any price
     bars = _under(ticker, res, cands, lo_i, hi_i, eth, progress)
     if src == "walls":
         prof = compute_impact_profile(bars, nbins, inv)

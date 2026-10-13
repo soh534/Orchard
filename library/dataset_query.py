@@ -289,11 +289,6 @@ def member_closes(ds, tickers, set_kind, floor):
     return _member_prices(ds, tickers, set_kind, floor, "px")
 
 
-def member_opens(ds, tickers, set_kind, floor):
-    """member_closes' opens: the price a basket is bought at (the open of the candle after the last one it was chosen from)."""
-    return _member_prices(ds, tickers, set_kind, floor, "o")
-
-
 def _member_prices(ds, tickers, set_kind, floor, field):
     D = len(ds["dates"])
     want = set(tickers)

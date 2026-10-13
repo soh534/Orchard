@@ -285,17 +285,18 @@ _LINES = OrderedDict()                                         # a cluster's lin
 
 
 def _line_source(group, source):
-    """The members' data with the cluster's line beside them - the line the chart draws (candles.group_candles, daily), its closes alone."""
-    import candles as _c
+    """The members' data with the group's line beside them - the line the chart draws (group_line.records: the world matrix, one rule at
+    every size), its closes alone."""
     import dataset_query as dq
     import basket_strategy as BS
+    import group_line as GL
+    import selection as _sel
     ds = dq._load()
-    start = group.get("from")
-    key = (tuple(group["tickers"]), group["set"], float(group["floor"]), bool(group["hold"]), start, group.get("born"), ds["mtime"], id(source) if source is not None else None)
+    key = (_sel.encode(group["recipe"]), bool(group["hold"]), group.get("born"), ds["mtime"], id(source) if source is not None else None)
     ls = _LINES.get(key)
     if ls is None:
-        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, _c.group_records(ds, group["tickers"], group["set"], group["floor"], group["hold"], start),
-                           born=group.get("born"))   # the line exists from the moment its members were chosen (selection.born: the end of the day chosen from): the engine refuses it before
+        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["hold"]),
+                           born=group.get("born"))   # the line exists from the moment its members were chosen (selection.born): the engine refuses it before
         _LINES[key] = ls
         while len(_LINES) > 8:
             _LINES.popitem(last=False)
@@ -313,7 +314,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     import basket_strategy as BS
     import candles as _c
     cal = cal or XT.Calendar.xnys()
-    start = group.get("from")                         # the group's own first day: its line is bought / 100 at that close
+    start = group.get("bought")                       # the moment the group is bought at the open of (selection.bought): the run's key holds it
     src = _line_source(group, source)
     members = list(group["tickers"])
     notes = []

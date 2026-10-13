@@ -531,9 +531,11 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         fields = FIELDS + (("mfv", "lit") if flow else ())
         cube = np.full((len(recs), len(starts), len(fields)), np.nan)
-        if b > int(mx["ends"][-1]):                                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
+        if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
             candles.live_ahead(names, size)
         for i, m in enumerate(recs):
+            if not len(starts):
+                break                                                  # a stretch holding no slot's middle: an empty matrix, nothing read
             cols = candles.rows(m["t"], size, a, b, parts, False, flow)
             lay(starts, cols["start"], cols, cube[i], fields)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
