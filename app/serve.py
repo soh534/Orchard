@@ -51,6 +51,26 @@ def _tree_scores(path):
 _WORLD_PORT = None
 _COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
+_HOLD = {"until": 0.0, "by": ""}   # THE MACHINE IS QUIET FOR A GATE (2026-10-14): while held the data refresher skips its passes (the backfill, the re-settle, the world rebuild wait); a deadline, so a gate that died never holds the data forever
+
+
+def hold_set(by, secs):
+    """Hold the data work for `secs` seconds (a POST /hold); the same caller asking again moves the deadline."""
+    _HOLD["until"], _HOLD["by"] = time.time() + float(secs), str(by or "")
+
+
+def hold_clear():
+    _HOLD["until"], _HOLD["by"] = 0.0, ""
+
+
+def held():
+    """Whether the data work is held now (the deadline not passed)."""
+    return time.time() < _HOLD["until"]
+
+
+def hold_state():
+    """What a holder sees: whether a pass is under way (a hold lands while one runs: it ends by itself, up to its own budget), and the hold."""
+    return {"held": held(), "by": _HOLD["by"] if held() else "", "until": int(_HOLD["until"]) if held() else None, "busy": _refresh_lock.locked()}
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
@@ -937,6 +957,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if self.path.startswith("/hold") or self.path.startswith("/release"):   # THE MACHINE IS QUIET FOR A GATE: /hold?by=gate&secs=2700 holds the data work (a deadline); /release?by= ends it; both answer hold_state (busy = a pass under way)
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            if self.path.startswith("/hold"):
+                hold_set((q.get("by") or ["?"])[0], (q.get("secs") or ["2400"])[0])
+            else:
+                hold_clear()
+            self._reply(json.dumps(hold_state()).encode(), code=200)
+            return
         self.send_response(404)
         self.send_header("Content-Length", "0")          # a kept connection: every reply states its length
         self.end_headers()
@@ -952,9 +981,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         _dv.bind(job)
         try:
             self._get1()
-        except _dv.JobCancelled:
+        except _dv.JobCancelled as c:
             if not self._replied:
-                self._reply(json.dumps({"aborted": job}).encode(), code=200)
+                self._reply(json.dumps({"aborted": job, "after_ms": c.after_ms()}).encode(), code=200)   # after_ms: the server's own stamp - from the cancel's arrival to this reply (the contract's number)
         finally:
             _dv.bind(None)
 
@@ -1128,7 +1157,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/datastatus"):
             try:
-                body = json.dumps(dict(refresh.status(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03)   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
+                body = json.dumps(dict(refresh.status(), alerts=_alerts(), hold=hold_state())).encode()   # the alert bar rides the status poll (2026-10-03); the hold (a gate's quiet) beside it   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
             except Exception as e:
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": f"{type(e).__name__}: {e}"}}).encode()
             self._reply(body, code=200)
@@ -1146,9 +1175,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 body = dataset_query.slice_universe(kind, floor, progress=prog)
-            except derivations.JobCancelled:              # superseded: said as such
-                self._reply(json.dumps({"aborted": job}).encode(), code=200)
-                return
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
                 return
@@ -1264,8 +1290,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth)}).encode(), code=200)   # the time before its first candle as the cut lays it: the chart's empty slots
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
-                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -1325,8 +1349,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
-                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -1363,8 +1385,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
-                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -1560,8 +1580,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if out is None:
                     try:
                         out = json.dumps(_eng.run(cfg)).encode()
-                    except derivations.JobCancelled:
-                        self._reply(json.dumps({"aborted": job}).encode(), code=200); return
                     finally:
                         derivations._progdone(job)
                     if len(_BT_CACHE) > 24:
@@ -1671,9 +1689,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres)
                 extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
-            except derivations.JobCancelled:
-                self._reply(json.dumps({"name": name, "aborted": True}).encode(), code=200)   # superseded, not an error: the client discards and never caches it
-                return
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
@@ -1995,8 +2010,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 rows = _cndl.session_flow(tk, a, b, rth=not eth, progress=prog)   # THE SECURITY's flow (labels, splits) - the candle layer's one door
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
                 self._reply(body, code=200)
-            except derivations.JobCancelled:              # superseded: said as such
-                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)
@@ -2198,6 +2211,8 @@ def _data_refresher():
     while True:
         time.sleep(300)
         cycle += 1
+        if held():                                   # a gate measures the code: no pass starts while the machine is held (one under way ends by itself)
+            continue
         try:
             with _refresh_lock:
                 (None if _VERIFY else refresh.main())
@@ -2250,15 +2265,15 @@ def _selftest():
     Thread(target=srv.serve_forever, daemon=True).start()
     c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
     got = []
-    for method, path, body in (("GET", "/subsectors.json", None), ("GET", "/ping", None), ("GET", "/", None), ("POST", "/bye", b"x" * 64),
+    for method, path, body in (("GET", "/subsectors.json", None), ("GET", "/ping", None), ("GET", "/", None), ("POST", "/bye", b"x" * 64), ("POST", "/hold?by=rig&secs=60", None), ("POST", "/release?by=rig", None),
                                ("POST", "/nosuch", None), ("GET", "/selftest.js", None), ("GET", "/ping", None)):
         c.request(method, path, body=body)
         r = c.getresponse()
         n = len(r.read())
         got.append((method, path, r.status, r.version, n))
     one = srv.accepted
-    chk("seven replies of every kind on ONE kept connection - json, the bodiless 204, the redirect, a POST with a body, a POST's 404, a static file, a 204 again - each whole, HTTP/1.1, one connection accepted",
-        [g[2] for g in got] == [200, 204, 302, 204, 404, 200, 204] and all(g[3] == 11 for g in got) and got[0][4] > 0 and got[5][4] > 0 and one == 1, str((got, one)))
+    chk("nine replies of every kind on ONE kept connection - json, the bodiless 204, the redirect, a POST with a body, the hold and its release (json), a POST's 404, a static file, a 204 again - each whole, HTTP/1.1, one connection accepted",
+        [g[2] for g in got] == [200, 204, 302, 204, 200, 200, 404, 200, 204] and all(g[3] == 11 for g in got) and got[0][4] > 0 and got[4][4] > 0 and got[7][4] > 0 and one == 1, str((got, one)))
     c.request("GET", "/nosuchfile.js")
     r = c.getresponse(); r.read(); miss = r.status
     c.request("GET", "/ping")

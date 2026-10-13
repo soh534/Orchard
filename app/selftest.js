@@ -2301,8 +2301,9 @@
       await Promise.race([p, new Promise(r => setTimeout(r, 8000))]);
       const dt = Math.round(performance.now() - tCancel), done = reply != null || err != null;
       const aborted = !!(reply && reply.aborted), finished = !!(reply && !reply.aborted && !reply.error);   // finished before the cancel landed: a quick ask, never a failure
-      const ok = done && dt <= 1000 && (aborted || finished || (reply && reply.error));
-      results.push({ what, ok, dt, how: aborted ? "aborted" : finished ? "finished first" : reply && reply.error ? "error: " + String(reply.error).slice(0, 50) : err ? "threw: " + err.slice(0, 40) : "no answer in 8 s" });
+      const srv = aborted && reply.after_ms != null ? reply.after_ms : null;                 // THE SERVER'S OWN STAMP: from the cancel's arrival to the abort (the contract's number; the page's connections never inflate it)
+      const ok = done && (srv != null ? srv <= 1000 : dt <= 1000) && (aborted || finished || (reply && reply.error));
+      results.push({ what, ok, dt, how: (aborted ? "aborted" : finished ? "finished first" : reply && reply.error ? "error: " + String(reply.error).slice(0, 50) : err ? "threw: " + err.slice(0, 40) : "no answer in 8 s") + (srv != null ? " (the server's own " + srv + " ms)" : "") });
     }
     log(results.every(r => r.ok), "cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile",
         results.map(r => r.what + ": " + r.how + " " + r.dt + " ms after the cancel" + (r.ok ? "" : " FAIL")).join(" · "));

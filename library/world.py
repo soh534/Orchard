@@ -526,7 +526,10 @@ def members_of(ds, kind, floor):
     if hit is None:
         mx = ds["matrix"]
         hit = np.zeros((len(ds["recs"]), len(mx["starts"])), dtype=bool)
+        import derivations as _dv
         for i, m in enumerate(ds["recs"]):
+            if i % 2000 == 0:
+                _dv.check()                                                      # a cancelled ask stops inside the membership's first build too
             if m.get("row") is not None and m["last"] >= m["first"]:
                 hit[i, m["first"]:m["last"] + 1] = dq.umask(ds, m, kind, floor)
         cache[key] = hit
