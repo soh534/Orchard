@@ -335,7 +335,7 @@ class NamedRecord(Record):
     later is never read as the first one's. A day the ticker named nobody is outside its life."""
 
     def __init__(self, ticker, size, ds, cal, progress=None):
-        self.ticker, self.size, self.ds, self.cal, self.live, self.progress = ticker, size, ds, cal, live, progress
+        self.ticker, self.size, self.ds, self.cal, self.progress = ticker, size, ds, cal, progress
         self._recs = {}
 
     def _parts(self, k0, k1):
@@ -344,7 +344,7 @@ class NamedRecord(Record):
             hi = k1 if b is None else min(k1, bisect.bisect_right(self.cal.dates, b) - 1)
             if lo <= hi:
                 if sid not in self._recs:
-                    self._recs[sid] = StoreRecord(sid, self.size, self.ds, self.cal, self.live, self.progress)
+                    self._recs[sid] = StoreRecord(sid, self.size, self.ds, self.cal, self.progress)
                 yield self._recs[sid], lo, hi
 
     def held(self, k0, k1, want=None):
@@ -1073,6 +1073,13 @@ def _accessor_selftest(chk):
                 candles("B", size, *wk)
             except ValueError as ex:
                 said.append(str(ex))
+        nr = NamedRecord("CPN", "1D", dq._load(), cal)                                 # THE BROKER'S TICKER (the trader's and the mirror's read, 2026-10-14): the security it named each day
+        sr = StoreRecord("CPN@x", "1D", dq._load(), cal)
+        kw = cal.dates.index(week[0])                                                   # the week's trading days in the calendar's own indexes
+        chk("A TICKER AS THE BROKER SAYS IT reads the record of the security it named (NamedRecord = StoreRecord row for row over its stretch; held and first alike)",
+            all(np.array_equal(nr.read(kw, kw + 3)[k], sr.read(kw, kw + 3)[k]) for k in sr.read(kw, kw + 3)) and len(nr.read(kw, kw + 3)["start"]) == 4
+            and nr.held(kw, kw + 4) == sr.held(kw, kw + 4) and nr.held(kw, kw + 3) == {kw, kw + 1, kw + 2, kw + 3} and nr.first() == sr.first() == kw,
+            (len(nr.read(kw, kw + 3)["start"]), len(sr.read(kw, kw + 3)["start"]), sorted(nr.held(kw, kw + 4)), sorted(sr.held(kw, kw + 4)), nr.first(), sr.first(), kw))
         chk("THE DATA'S OWN LAW at every size: a stored close without its high is refused naming the security and the moment, at 15 minutes and at a day (Friday from its minutes)",
             len(said) == 2 and all("B 2024-03-08 10:01" in x for x in said), said)
         late = "2025-11-28"
