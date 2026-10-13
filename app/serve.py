@@ -2425,13 +2425,27 @@ def _serve_compute(port):
     sup = os.environ.get("ORCHARD_SUP_PID")
     if sup and sup.isdigit():
         Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()
+    Thread(target=_warm_world, daemon=True).start()   # THE CHILD WARMS ITSELF (2026-10-13): the world and the S&P membership loaded now, not inside the page's first ask (the gate's cold compute child answered its first six derives in 25 s each - the boot's 15 s budget blown by a load every ask then waited on)
     print(f"Orchard compute child at http://127.0.0.1:{port}/  (owned by worker pid {sup})")
     server.serve_forever()
+
+
+def _warm_world():
+    """The world as every derive reads it - the facts, the cube mapped, the S&P membership over the kept days - loaded once at the start
+    of the process that will serve them, so the first ask pays nothing but its own work."""
+    try:
+        import dataset_query as dq
+        import world as _world
+        ds = dq._load()
+        _world.members_of(ds, "sp500", dq.FLOOR)
+    except Exception as ex:
+        print("warm: %s" % str(ex)[:160])
 
 
 def _serve():
     """The serving process itself — a worker under a supervisor, or a lone --no-reload process."""
     _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
+    Thread(target=_warm_world, daemon=True).start()   # the worker warms itself too (its /members and /slots read the same world)
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("", PORT), handler)
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
