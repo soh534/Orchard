@@ -19,8 +19,8 @@ every candle size.
   same arithmetic runs over whichever candles those are.
 
   THE DATA: the members' own candles from the world matrix (world.matrix over the named ids: each security's own cells, member of any
-  index or not), the settled stretch a view of the kept cube at its size and the stretch reaching the clock built through the one
-  accessor (the feed's tail), so the candle under way is the line's too.
+  index or not; a stretch reaching the clock is the matrix's own business - the settled stretch kept, the slot under way built from the
+  feed's tail), so the candle under way is the line's too.
 
   columns(recipe, hold, size, t0, t1, parts) -> {start, end, c (closes alone)}     candles(...) -> the one candle dict (candles.dicts)
   records(recipe, hold) -> the engine's records of the line (candles.LineRecord at the recipe's size and at the finest size)
@@ -47,28 +47,12 @@ def _ffill_index(C):
 
 
 def _cells(ids, size, a, b, parts):
-    """The members' own candles of `size` over [a, b) as (starts, ends, opens n x m, closes n x m, the ids found): the settled stretch
-    (up to the kept cube's end) and the stretch reaching the clock asked apart, so the settled one is the same matrix ask for ask."""
-    mx = dq._load()["matrix"]
-    if mx is None:
-        raise RuntimeError("the world matrix is not built yet")
-    kept_end = int(mx["ends"][-1])
-    a, b = int(a), int(b)
-    pieces = []
-    if a < kept_end:
-        pieces.append((a, min(b, kept_end)))
-    if b > kept_end:
-        pieces.append((max(a, kept_end), b))
-    Ms = [_world.matrix("full", dq.FLOOR, size, x, y, parts, ids=list(ids)) for x, y in pieces]
-    Ms = [M for M in Ms if M.m]
-    if not Ms:
+    """The members' own candles of `size` over [a, b) as (starts, ends, opens n x m, closes n x m, the ids found) - the world matrix over
+    the named ids (a stretch reaching past the kept cube's end is the matrix's own business: the settled stretch kept, the tail built)."""
+    M = _world.matrix("full", dq.FLOOR, size, int(a), int(b), parts, ids=list(ids))
+    if not M.m:
         return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros((0, 0)), np.zeros((0, 0)), []
-    names = list(Ms[0].ids)
-    starts = np.concatenate([np.asarray(M.starts, dtype=np.int64) for M in Ms])
-    ends = np.concatenate([np.asarray(M.ends, dtype=np.int64) for M in Ms])
-    O = np.concatenate([M.vals("o", 0, M.m) for M in Ms], axis=1)
-    C = np.concatenate([M.vals("c", 0, M.m) for M in Ms], axis=1)
-    return starts, ends, O, C, names
+    return np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64), M.vals("o", 0, M.m), M.vals("c", 0, M.m), list(M.ids)
 
 
 def _mean_ratio(num, den, ok):
