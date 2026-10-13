@@ -10,7 +10,7 @@ ONE ACCESSOR FOR EVERY SIZE (2026-10-11: a candle is one concept; its size is on
 security's candles of any size from the candle store (every stored candle the same row: its start and end in nanoseconds, its numbers)
 - each candle from the largest stored candles that lie inside it and are held for its days, the session under way from the feed - and
 candles() hands them on as the same dict at every size; a line (a basket's, an own-moves path) is records of its own built by the same
-reducer (line_records, line_candles).
+reducer (line_records, line_candles); a group's line is library/group_line.py (the world matrix, one rule at every size).
 """
 
 import bisect
@@ -39,11 +39,9 @@ import polygon_fetch as pf
 def _rec(ds, ticker):
     """The record a ticker names - EXACTLY, as the dataset spells it (2026-10-08: Polygon's tickers are case-sensitive - CpN is
     Citigroup's preferred N, CPN was Calpine - so nothing inside re-spells one; text becomes a ticker only at the edges:
-    dataset_query.resolve for what a person types, the asks and the build for Polygon's names)."""
-    for m in ds["recs"]:
-        if m["t"] == ticker:
-            return m
-    return None
+    dataset_query.resolve for what a person types, the asks and the build for Polygon's names). The world's own index (by_t: each
+    record under its id, exactly) - a scan of the 24,772 records four times a name made a set's live row 2.8 s of its 4.3 s (2026-10-13)."""
+    return ds["by_t"].get(ticker)
 
 
 SESSION = (False, True, False)                       # the parts of a trading day a candle may lie in (pre-market, session, after-hours)
@@ -747,198 +745,66 @@ def vwap_of(vw, v, where=""):
 DATASET_SIZE = XT.size_named(1, "day")              # the dataset holds one value per security per trading day: a line built from it is a record of this size
 
 
-def group_index(ds, tickers, set_kind="sp500", floor=dq.FLOOR, hold=False, start=None):
-    """The equal-weight, daily-rebalanced index of a GROUP of names (a treemap sector / co-move
-    cluster header): base 100, over the dataset calendar. Each member's series is read through
-    the universe mask (dq.umask — a name contributes only on days it is IN the universe: point-in-
-    time, the same membership the treemap and every derivation use). Per date: the mean of member
-    returns px[i]/px[i-1]-1 over members priced on both days; < 2 contributors is an honest null gap
-    (compounding pauses and resumes from the held level, never a 1-stock "average"); the base bar
-    (100) is the first date with >= 2 contributors. Returns [(di, level)] for dates with a level.
-    Bit-for-bit the rule the old browser chartGroupAvg applied (its parity target).
-    BOUGHT AND HELD (2026-10-04: the basket's actual value) when `hold`: equal dollars of every member priced and in the
-    universe on the first day - `start`'s first date with >= 2 such members, else the first such date - and never a trade after:
-    the level is 100 x the mean of each member's close / its close that day; a member that later leaves the universe is still held
-    (its own closes), one that stops trading keeps its last close, one that lists later is not bought."""
-    if hold:
-        return _held_index(ds, tickers, set_kind, floor, start)
-    D = len(ds["dates"])
-    series = list(dq.member_closes(ds, tickers, set_kind, floor).values())
-    out = []
-    if len(series) < 2:
-        return out
-    P = np.vstack(series)                                        # members x dates
-    prev, cur = P[:, :-1], P[:, 1:]
-    ok = (prev > 0) & (cur > 0)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        rets = np.where(ok, cur / prev - 1.0, np.nan)
-    cnt = ok.sum(axis=0)
-    mean = np.where(cnt > 0, np.nansum(np.where(ok, rets, 0.0), axis=0) / np.maximum(cnt, 1), np.nan)
-    v = None
-    for i in range(1, D):
-        if cnt[i - 1] >= 2:
-            if v is None:
-                v = 100.0
-                out.append((i - 1, 100.0))                     # base bar
-            v *= 1.0 + float(mean[i - 1])
-            out.append((i, v))
-    return out
+def line_records(levels, dates, cal=None, vols=None):
+    """A LINE AS RECORDS (2026-10-11: an own-moves line is built at every size by the one reducer, as a security is): its value each
+    trading day - `levels` [(the dataset's day index, level)], `vols` its volume per day index (None: none) - a record of the dataset's
+    size, closes alone."""
+    cal = cal or _cal()
+    rows_ = [{"date": dates[di], "c": lvl, "v": None if vols is None else vols[di]} for di, lvl in levels if cal.has(dates[di])]
+    return [Rows.of(DATASET_SIZE, rows_, cal)]
 
 
-def basket_session(names, ref, mins, slots, lvl_prev=None, base=None, close_level=None):
-    """ONE SESSION OF A BASKET, CANDLE BY CANDLE (pure, 2026-10-07; in moments 2026-10-11): [(start, value)] for the session's candles
-    starting at `slots` (in order). A member's price at a candle is its last trade by then - `mins[member]` = [(the start of the stored
-    candle it traded in, close)] chronological - and before its first trade of the session `ref[member]` (its last price before the
-    session). Equal-weight (`base` None): `lvl_prev` (the line at the previous close) x the mean of price / ref over the members with a
-    ref - fewer than 2: no value, the trading day's rule; bought and held (`base` = {member: its purchase price}): 100 x the mean of price
-    / base over them. Nothing after a candle is read for it. The values end at the last candle a member traded in (a session under way has
-    nothing after now); `close_level` (the members' official closes, known at the close) is the session's last candle when given."""
-    names = [n for n in names if ref.get(n) is not None and ref[n] > 0]
-    if (base is None and (len(names) < 2 or lvl_prev is None)) or (base is not None and not names) or not slots:
-        return []
-    px = {n: ref[n] for n in names}
-    seq = sorted((m, n, c) for n in names for (m, c) in mins.get(n, []) if slots[0] <= m <= slots[-1] and c is not None and c > 0)
-    top = slots[-1] if close_level is not None else (seq[-1][0] if seq else None)
-    if top is None:
-        return []
-    out, j = [], 0
-    for m in slots:
-        if m > top:
-            break
-        while j < len(seq) and seq[j][0] <= m:
-            px[seq[j][1]] = seq[j][2]
-            j += 1
-        if base is None:
-            out.append((m, lvl_prev * sum(px[n] / ref[n] for n in names) / len(names)))
-        else:
-            out.append((m, 100.0 * sum(px[n] / base[n] for n in names) / len(names)))
-    if close_level is not None and out and out[-1][0] == slots[-1]:
-        out[-1] = (slots[-1], close_level)
-    return out
+class LineRecord(Record):
+    """A LINE'S CANDLES OF ONE SIZE, WORKED OUT FOR THE TRADING DAYS ASKED (2026-10-13, a group's line: group_line.columns) and kept per
+    day: `make(t0, t1)` -> its columns over the moments [t0, t1); `first_start` the moment its first candle begins (None: none);
+    `files()` the store files it is worked out from (a kept run's fix log). The days with a candle are the days it holds; a day it has
+    none in is one the line did not trade (its members did not); the candle under way is seen to the end of its last candle."""
 
+    AHEAD = 16                                           # trading days worked out at once when a stretch is asked (a run asks ahead)
 
-def group_finest(ds, tickers, set_kind, floor, base, start, end, hold=False):
-    """THE BASKET'S VALUE AT EACH OF ITS MEMBERS' STORED CANDLES OF THE FINEST SIZE (2026-10-07; one record 2026-10-11): (that size, columns
-    {start, end, c}) over the regular sessions from `start` to `end` (dates) after the group's base close, on its line's own scale
-    (group_levels from `base`): each session by basket_session - equal-weight from the previous close's level over the members priced (and
-    in the universe) that close, bought and held over the members bought at the base close (each from its last close before the session) -
-    every member read once through the one accessor (its names, its splits, the regular session), the session's last candle its trading
-    day's point."""
-    cal = _cal()
-    size = FINEST                                             # the members' finest prices (a fact of the world)
-    dates = ds["dates"]
-    empty = (size, {"start": np.empty(0, dtype=np.int64), "end": np.empty(0, dtype=np.int64), "c": np.empty(0)})
-    levels = group_levels(ds, tickers, set_kind, floor, hold, base)
-    if not levels:
-        return empty
-    lv = {dates[di]: v for di, v in levels}
-    first = base or next((d for d in cal.dates if d > dates[levels[0][0]]), None)   # inside the day the line runs from its base day's open (2026-10-11), a line with no base from the session after its first close
-    sess = [d for d in cal.dates if first is not None and d >= first and start <= d <= end]
-    if not sess:
-        return empty
-    di = {d: k for k, d in enumerate(dates)}
-    prev_di = lambda d: (lambda k: k if k >= 0 else None)(bisect.bisect_left(dates, d) - 1)   # the last dataset session before d
-    t0, t1 = XT.stretch(cal, sess[0], sess[-1])
-    mins = {t: {} for t in tickers}
-    for t in tickers:
-        cols = rows(t, size, t0, t1, SESSION)                 # the regular session's: every candle inside one
-        for m, k, c in zip(cols["start"].tolist(), XT.days_of(cal, cols["start"]).tolist(), cols["c"].tolist()):
-            mins[t].setdefault(cal.dates[k], []).append((m, None if c != c else c))
-    if hold:
-        hb = _held_basket(ds, tickers, set_kind, floor, base)
-        if hb is None:
-            return empty
-        _t0, bought, basepx, own = hb
-    inside = dq.member_closes(ds, tickers, set_kind, floor)
-    out = []
-    for d in sess:
-        p = prev_di(d)
-        if p is None:
-            continue
-        slots = [s for s, _e in XT.spans(cal, cal.open(d), cal.close(d), size, SESSION)]
-        if hold and base and d >= base:                   # held from the base day's open on; before it the past's equal-weight rule (group_levels)
-            ref = {}
-            for t in bought:
-                ks = [k for k in range(p, -1, -1) if own[t][k] > 0][:1]
-                ref[t] = float(own[t][ks[0]]) if ks else None
-            vals = basket_session(bought, ref, {t: mins[t].get(d, []) for t in bought}, slots, base=basepx, close_level=lv.get(d) if d in di else None)
-        else:
-            ref = {t: float(inside[t][p]) for t in tickers if inside[t][p] > 0}
-            vals = basket_session(list(ref), ref, {t: mins[t].get(d, []) for t in ref}, slots, lvl_prev=lv.get(dates[p]), close_level=lv.get(d) if d in di else None)
-        out += vals
-    if not out:
-        return empty
-    s = np.array([m for m, _v in out], dtype=np.int64)
-    return size, {"start": s, "end": XT.span_many(cal, s, size)[1], "c": np.array([v for _m, v in out], dtype=np.float64)}
-
-
-class _LineFinest(Record):
-    """A basket's line at its members' finest stored size, worked out on first ask for the days asked (group_finest) and kept per day: the
-    trading days with a value are the days it holds - inside the dataset's days only those the line has a day value on (`days`, calendar
-    indexes: the members it averages are the same - fewer than two priced, no value either way), and past them the session under way."""
-
-    def __init__(self, ds, tickers, set_kind, floor, base, hold, cal, days):
-        self.args = (ds, tickers, set_kind, floor, base)
-        self.hold, self.cal = hold, cal
-        self.size = FINEST                                    # the members' finest prices (a fact of the world)
-        k_from = bisect.bisect_left(cal.dates, base) if base else (min(days) + 1 if days else 0)   # its base day (bought at the open: group_finest), a line with no base from the session after its first close
-        self._days = {k for k in days if k >= k_from}
-        self._after = bisect.bisect_right(cal.dates, ds["dates"][-1]) if ds["dates"] else 0   # the first trading day past the dataset's
-        self._by_day = {}                                     # calendar index -> its columns (empty: no value that day)
+    def __init__(self, size, make, cal, first_start, files):
+        self.size, self._make, self.cal, self._first_start, self._files = size, make, cal, first_start, files
+        self._by_day = {}
 
     def _ensure(self, k0, k1):
-        missing = [k for k in range(k0, k1 + 1) if k not in self._by_day and (k in self._days or k >= self._after)]
+        missing = [k for k in range(k0, k1 + 1) if k not in self._by_day]
         if not missing:
             return
-        ds, tickers, set_kind, floor, base = self.args
-        _size, cols = group_finest(ds, tickers, set_kind, floor, base, self.cal.dates[missing[0]], self.cal.dates[missing[-1]], self.hold)
-        r = Rows(self.size, cols, self.cal)
-        for k in missing:
-            self._by_day[k] = r.read(k, k)
+        pre, _op, _cl, post = XT.day_parts(self.cal)
+        for i in range(0, len(missing), self.AHEAD):
+            chunk = missing[i:i + self.AHEAD]
+            r = Rows(self.size, self._make(int(pre[chunk[0]]), int(post[chunk[-1]])), self.cal)
+            for k in chunk:
+                self._by_day[k] = r.read(k, k)
 
     def held(self, k0, k1, want=None):
         self._ensure(k0, k1)
-        return {k for k in range(k0, k1 + 1) if k in self._by_day and len(self._by_day[k]["start"])}
+        return {k for k in range(k0, k1 + 1) if len(self._by_day[k]["start"])}
 
     def read(self, k0, k1):
         self._ensure(k0, k1)
-        parts = [self._by_day[k] for k in range(k0, k1 + 1) if k in self._by_day and len(self._by_day[k]["start"])]
+        parts = [self._by_day[k] for k in range(k0, k1 + 1) if len(self._by_day[k]["start"])]
         if not parts:
             return _empty_rows()
         return {f: np.concatenate([p[f] for p in parts]) for f in parts[0]}
 
     def first(self):
-        return min(self._days) if self._days else (self._after if self._after < len(self.cal.dates) else None)
+        return None if self._first_start is None else int(XT.days_of(self.cal, [self._first_start])[0])
 
     def files(self):
-        """Its members' files: the line inside the day is worked out from their candles."""
-        ds, tickers = self.args[0], self.args[1]
-        out = set()
-        for t in tickers:
-            for r in store_records(t, ds, self.cal):
-                out |= r.files()
-        return out
+        return self._files()
 
     def seen(self, k0, k1, held):
-        """Worked out from its members' candles: a day the dataset holds whole; the session under way (after the dataset's last day) up
-        to the end of its last candle."""
-        out = np.full(k1 - k0 + 1, WHOLE, dtype=np.int64)
-        last = self.args[0]["dates"][-1]
+        """A day whose end has passed is seen whole (a day without a candle: the line did not trade); the day under way at the clock
+        up to the end of its last candle; a day not begun not seen."""
+        pre, _op, _cl, post = XT.day_parts(self.cal)
+        now = XT.now_ns()
+        out = np.where(pre[k0:k1 + 1] > now, NEVER, WHOLE).astype(np.int64)
         for k in held:
-            got = self._by_day.get(k)
-            if self.cal.dates[k] > last and got is not None and len(got["start"]):
-                out[k - k0] = int(got["end"].max())
+            if k0 <= k <= k1 and post[k] > now:
+                got = self._by_day.get(k)
+                out[k - k0] = int(got["end"].max()) if got is not None and len(got["start"]) else int(pre[k])
         return out
-
-
-def line_records(levels, dates, cal=None, finest=None, vols=None):
-    """A LINE AS RECORDS (2026-10-11: a basket's or an own-moves line is built at every size by the one reducer, as a security is): its
-    value each trading day - `levels` [(the dataset's day index, level)], `vols` its volume per day index (None: none) - a record of the
-    dataset's size, closes alone; `finest`, when given, its record inside the trading day (a basket's: _LineFinest)."""
-    cal = cal or _cal()
-    rows_ = [{"date": dates[di], "c": lvl, "v": None if vols is None else vols[di]} for di, lvl in levels if cal.has(dates[di])]
-    recs = [Rows.of(DATASET_SIZE, rows_, cal)]
-    return recs + ([finest] if finest is not None else [])
 
 
 def line_candles(records, size, cal=None, t0=None, t1=None, dates=None):
@@ -954,91 +820,8 @@ def closes_candles(dates, levels, size, t0=None, t1=None, vols=None):
     """CLOSES-ONLY candles for a derived series kept one value a trading day (an own-moves residual path): levels = [(di, level)] on the
     dataset calendar - a derived close has no open, high, low or VWAP (unknown, not zero and not "= close": the client draws a line);
     `vols` (per day index, None allowed) its volume - an own-moves path is one stock's sessions and their traded volume is a raw fact.
-    Built at `size` by the one reducer (line_records, line_candles)."""
+    Built at `size` by the one reducer (line_records, line_candles); a group's line is library/group_line.py (the world matrix, one rule at every size)."""
     return line_candles(line_records(levels, dates, vols=vols), size, t0=t0, t1=t1, dates=dates)
-
-
-def group_records(ds, tickers, set_kind, floor, hold=False, base=None):
-    """A group's line as records: its value each trading day with its past (group_levels) and, inside the trading day, its value at the
-    members' finest stored candles from the session after its base close (built when asked)."""
-    cal = _cal()
-    levels = group_levels(ds, tickers, set_kind, floor, hold, base)
-    days = {cal.index(ds["dates"][di]) for di, _v in levels if cal.has(ds["dates"][di])}
-    return line_records(levels, ds["dates"], cal, finest=_LineFinest(ds, tickers, set_kind, floor, base, hold, cal, days))
-
-
-def group_candles(ds, tickers, set_kind, floor, res, t0=None, t1=None, hold=False, base=None):
-    """Candles for a group index, closes only, at any size: re-based at 100 on `base`'s close (a cluster chart
-    begins the day after its clustering window, the first day the membership was knowable), where the bought-and-held basket (`hold`)
-    is bought; the moments [t0, t1) the window, as for a stock - built from the group's records by the one reducer."""
-    return line_candles(group_records(ds, tickers, set_kind, floor, hold, base), res, t0=t0, t1=t1, dates=ds["dates"])
-
-
-def _held_basket(ds, tickers, set_kind, floor, start):
-    """THE BOUGHT-AND-HELD PURCHASE (one definition - the daily line and its minutes): (t0 - the purchase session's index, the members
-    bought - opened, priced and in the universe that day, their purchase prices - THE SESSION'S OPENS (a basket is
-    bought at the open of the candle after the last one it was chosen from) - every member's own closes after it) or None."""
-    D = len(ds["dates"])
-    inside = dq.member_closes(ds, tickers, set_kind, floor)          # who is in the universe, priced, on the purchase day
-    opens = dq.member_opens(ds, tickers, set_kind, floor)
-    own = dq.member_closes(ds, tickers, "full", floor)               # every member's own closes after it (held whatever the universe does)
-    k0 = 0 if start is None else next((k for k, d in enumerate(ds["dates"]) if d >= start), D)
-    for k in range(k0, D):
-        priced = [t for t, px in inside.items() if px[k] > 0 and opens[t][k] > 0]
-        if len(priced) >= 2:
-            return k, priced, {t: opens[t][k] for t in priced}, own
-    return None
-
-
-def _held_index(ds, tickers, set_kind, floor, start):
-    """The bought-and-held basket (group_index's `hold`): [(di, level)] from its purchase day."""
-    D = len(ds["dates"])
-    hb = _held_basket(ds, tickers, set_kind, floor, start)
-    if hb is None:
-        return []
-    t0, bought, base, own = hb
-    last = dict(base)
-    out = []
-    for k in range(t0, D):
-        for t in bought:
-            v = own[t][k]
-            if v > 0:
-                last[t] = v
-        out.append((k, 100.0 * sum(last[t] / base[t] for t in bought) / len(bought)))
-    return out
-
-
-def group_levels(ds, tickers, set_kind, floor, hold=False, base=None):
-    """A GROUP'S LINE WITH ITS PAST (2026-10-08: the prices and swings before a basket existed are not forward-looking - only
-    trading there would be): [(di, level)] at each trading day's close over the whole calendar - the equal-weight index of the members'
-    moves - reading 100 AT `base`'s OPEN (2026-10-11: the open of the candle after the last one it was chosen from): bought and
-    held (`hold`) at that open, the past before it the equal-weight index meeting it at the first close; rebalanced, scaled so its value
-    at that open - the previous close's level times the mean of the members' open / previous close, the rule its candles inside the day
-    follow (basket_session) - is 100. Nothing of the past is traded: the engine refuses the group before the moment its members were
-    chosen (timeline.Source.born)."""
-    eq = group_index(ds, tickers, set_kind, floor, hold=False)
-    if not base:
-        return eq
-    dates = ds["dates"]
-    k0 = bisect.bisect_left(dates, base)
-    if hold:
-        held = group_index(ds, tickers, set_kind, floor, hold=True, start=base)
-        if not held:
-            return []
-        ref = dict(eq).get(held[0][0])
-        past = [(di, v * held[0][1] / ref) for di, v in eq if di < held[0][0]] if ref else []   # the past meets the bought line at its first close
-        return past + held
-    lv = dict(eq)
-    b = next((di for di, _v in eq if di >= k0), None)
-    if b is None:
-        return eq
-    at_open = lv[b]
-    if b - 1 in lv:                                         # the line's value at the base day's open: the previous close's level x the mean of open / previous close
-        cl, op = dq.member_closes(ds, tickers, set_kind, floor), dq.member_opens(ds, tickers, set_kind, floor)
-        r = [op[t][b] / cl[t][b - 1] for t in cl if cl[t][b - 1] > 0 and op[t][b] > 0 and cl[t][b] > 0]
-        if len(r) >= 2:
-            at_open = lv[b - 1] * sum(r) / len(r)
-    return [(di, 100.0 * (v / at_open)) for di, v in eq]
 
 
 def label_stretches(sid, start, end, ds=None):
@@ -1357,75 +1140,6 @@ def _selftest():
         chk("label stretches: an id the dataset lacks is refused - a ticker is never read in its place", False)
     except LookupError:
         chk("label stretches: an id the dataset lacks is refused - a ticker is never read in its place", True)
-    orig_cells, orig_umask = dq._cells, dq.umask
-    gd = _cal().dates[_cal().index("2024-04-01"):_cal().index("2024-04-01") + 6]   # the rigs' dataset days: real trading days (a line lies on the calendar)
-    try:
-        def rec(t, first, vals):
-            return {"t": t, "first": first, "last": first + len(vals) - 1, "_vals": vals, "splits": []}
-        # (a) the selftest.js construction: T1 = 50,100,110,132,132 ; T2 = -,100,130,104,104
-        ds = {"dates": gd[:5], "null": -1, "scales": {"px": 1, "o": 1},
-              "recs": [rec("T1", 0, [50, 100, 110, 132, 132]), rec("T2", 1, [100, 130, 104, 104])]}
-        dq._cells = lambda ds_, m, f: np.array(m["_vals"], dtype=np.float64)     # the matrix read, rigged: the record's values in real units
-        dq.umask = lambda ds_, m, kind, floor: np.ones(m["last"] - m["first"] + 1, dtype=bool)
-        out = dict(group_index(ds, ["T1", "T2"], "sp500", 0))
-        chk("d0 has ONE priced member -> no index (null, never a 1-stock average)", 0 not in out)
-        chk("base 100 at d1 (first date with 2 contributors on the NEXT step), 120 at d2, 120 at d3, 120 at d4",
-            out.get(1) == 100.0 and abs(out[2] - 120) < 1e-9 and abs(out[3] - 120) < 1e-9 and abs(out[4] - 120) < 1e-9)
-        # (b) late joiner + a mid-history null in one member
-        ds = {"dates": gd[:6], "null": -1, "scales": {"px": 1, "o": 1},
-              "recs": [rec("A", 0, [10, 11, 12, 12, 13, 14]), rec("B", 0, [20, 22, 22, 24, -1, 30]), rec("C", 3, [5, 5, 6])]}
-        out = dict(group_index(ds, ["A", "B", "C"], "sp500", 0))
-        exp = {0: 100.0, 1: 110.0}
-        exp[2] = exp[1] * (1 + (1 / 11 + 0) / 2); exp[3] = exp[2] * (1 + (0 + 2 / 22) / 2)
-        exp[4] = exp[3] * (1 + (1 / 12 + 0) / 2); exp[5] = exp[4] * (1 + (1 / 13 + 1 / 5) / 2)   # d4: B null -> A,C ; d5: B's prev null -> A,C
-        chk("late joiner + mid-history null: hand-computed compounding at every date", all(abs(out[k] - v) < 1e-9 for k, v in exp.items()) and len(out) == 6)
-        chk("a single member -> no index at all", group_index(ds, ["A"], "sp500", 0) == [])
-        cw = group_candles(ds, ["A", "B", "C"], "sp500", 0, "1D", t1=XT.stretch(_cal(), None, gd[5])[1])
-        chk("group candles are CLOSES ONLY: o/h/l/v/vw null, c present", all(c["o"] is None and c["h"] is None and c["v"] is None and c["c"] is not None for c in cw))
-        # (c) THE LINE'S PAST, REBASED: a group charted from a start date reads 100 at its base day's open (here each member opens where it
-        # closed the day before, so the base close reads 100 too)
-        ds = {"dates": gd[:6], "null": -1, "scales": {"px": 1, "o": 1},
-              "recs": [rec("A", 0, [171, 353, 328, 116, 239, 359]), rec("B", 0, [292, 370, 347, 83, 360, 56])]}
-        lv = dict(group_index(ds, ["A", "B"], "sp500", 0))
-        cs = group_candles(ds, ["A", "B"], "sp500", 0, "1D", t1=XT.stretch(_cal(), None, gd[5])[1], base=gd[5])
-        c3 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", t1=XT.stretch(_cal(), None, gd[5])[1], base=gd[3])
-        cw4 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", *XT.stretch(_cal(), gd[4], gd[5]), base=gd[3])
-        chk("a group's line carries its past and reads 100 at its base day's OPEN (2026-10-11; these members open where they closed the day before, so at the base close too): based at d5 the bars d0 .. d5, every bar the levels' ratio to d5's; based at d3 the same past",
-            [c_["date"] for c_ in cs] == gd[:6] and abs(cs[5]["c"] - 100.0) < 1e-9
-            and all(abs(c_["c"] - 100.0 * lv[i] / lv[5]) < 1e-9 for i, c_ in enumerate(cs))
-            and [c_["date"] for c_ in c3] == gd[:6] and abs(c3[3]["c"] - 100.0) < 1e-9 and all(abs(c_["c"] - 100.0 * lv[i] / lv[3]) < 1e-9 for i, c_ in enumerate(c3)))
-        chk("the window apart from the base: from d4 the bars of the line based at d3 - the same levels",
-            [(c_["date"], c_["c"]) for c_ in cw4] == [(c_["date"], c_["c"]) for c_ in c3[4:]])
-        # (d) BOUGHT AND HELD (2026-10-04): A doubles and returns, B flat, C leaves the universe on d2 and triples, D stops trading after d2
-        # at half, E lists on d3 - held from d0: 100, 125, 137.5, 137.5, 137.5; the daily-rebalanced index on d2 reads 125 x (1 + (-0.5 + 0
-        # - 0.5) / 3): C is out of the universe on d2, so its tripling never enters the daily average
-        ds = {"dates": gd[:5], "null": -1, "scales": {"px": 1, "o": 1},
-              "recs": [rec("A", 0, [10, 20, 10, 10, 10]), rec("B", 0, [50, 50, 50, 50, 50]), rec("C", 0, [10, 10, 30, 30, 30]),
-                       rec("D", 0, [40, 40, 20]), rec("E", 3, [5, 6])]}
-        dq.umask = lambda ds_, m, kind, floor: (np.array([True, True, False, False, False]) if (m["t"] == "C" and kind != "full")
-                                                else np.ones(m["last"] - m["first"] + 1, dtype=bool))
-        held = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0, hold=True))
-        rebal = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0))
-        chk("bought and held: equal dollars on d0, then no trade - 100, 125, 137.5, 137.5, 137.5 (C held after it leaves the universe, D kept at its last close, E never bought)",
-            [round(held[k], 9) for k in range(5)] == [100.0, 125.0, 137.5, 137.5, 137.5])
-        chk("the daily-rebalanced index is a different line on the same members: 125 on d1, 125 x (1 + (-0.5 + 0 - 0.5) / 3) on d2",
-            abs(rebal[1] - 125.0) < 1e-9 and abs(rebal[2] - 125.0 * (1 - 1.0 / 3)) < 1e-9)
-        h1 = group_candles(ds, ["A", "B", "C", "D", "E"], "sp500", 0, "1D", t1=XT.stretch(_cal(), None, gd[4])[1], base=gd[1], hold=True)
-        chk("bought on the line's first day at its opens (here equal to the closes): from d1 100, 125, 125, 125; before it its past, the equal-weight index meeting it at d1's close (d0: 100 x 100 / 125 = 80)",
-            [(c_["date"], round(c_["c"], 9)) for c_ in h1] == [(gd[0], 80.0), (gd[1], 100.0), (gd[2], 125.0), (gd[3], 125.0), (gd[4], 125.0)])
-        # 16; B closes 50 opening d1 at 40. Held from d1: bought at 16 and 40 - d1's close 100 x (20/16 + 50/40) / 2 = 125, d2 100 x (10/16 +
-        # 50/40) / 2 = 93.75, d0 the past meeting d1's close: 100 x 125 / 150. Rebalanced: its value at d1's open is d0's level x the mean of
-        # open / previous close = 100 x (16/10 + 40/50) / 2 = 120 -> scaled to 100 there: d0 83.33, d1 150 / 1.2 = 125, d2 112.5 / 1.2 = 93.75
-        dq._cells = lambda ds_, m, f: np.array(m["_open"] if f == "o" and "_open" in m else m["_vals"], dtype=np.float64)
-        dq.umask = lambda ds_, m, kind, floor: np.ones(m["last"] - m["first"] + 1, dtype=bool)
-        ds = {"dates": gd[:3], "null": -1, "scales": {"px": 1, "o": 1},
-              "recs": [dict(rec("A", 0, [10, 20, 10]), _open=[10, 16, 20]), dict(rec("B", 0, [50, 50, 50]), _open=[50, 40, 50])]}
-        ho = [round(v, 9) for _d, v in group_levels(ds, ["A", "B"], "sp500", 0, hold=True, base=gd[1])]
-        ew = [round(v, 9) for _d, v in group_levels(ds, ["A", "B"], "sp500", 0, base=gd[1])]
-        chk("BOUGHT AT THE OPEN of the candle after the last one it was chosen from: held 83.333.., 125, 93.75 (bought at 16 and 40, not at the closes 20 and 50); rebalanced 100 at that open - 83.333.., 125, 93.75",
-            ho == [round(100 * 125 / 150, 9), 125.0, 93.75] and ew == [round(100 * 100 / 120, 9), 125.0, 93.75], (ho, ew))
-    finally:
-        dq._cells, dq.umask = orig_cells, orig_umask
     dly_ = [{"date": "2024-03-04", "o": 10, "h": 11, "l": 9, "c": 10, "v": 2.0, "vw": 10.2}, {"date": "2024-03-05", "o": 10, "h": 10, "l": 10, "c": 10, "v": 0.0, "vw": None},
             {"date": "2024-03-06", "o": 10, "h": 12, "l": 10, "c": 11, "v": 6.0, "vw": 11.4}]
     wk_ = line_candles([Rows.of(DATASET_SIZE, dly_, _cal())], "1W", None, *XT.stretch(_cal(), "2024-03-04", "2024-03-08"), dates=[])
@@ -1455,19 +1169,6 @@ def _selftest():
     hours_ = [{"t": cal_.open(tue) // 1_000_000, "tEnd": cal_.open(tue) // 1_000_000 + 3_600_000}, {"t": cal_.close(tue) // 1_000_000 - 1_800_000, "tEnd": cal_.close(tue) // 1_000_000}]
     chk("known_index: Tuesday's hour candles read Monday's day - even the session's last, ending at its close: Tuesday's own day ends at its midnight",
         known_index(days_[:2], hours_) == [0, 0])
-    # ONE SESSION OF A BASKET, MINUTE BY MINUTE (2026-10-07): minutes 0..5; A from 10, B from 20 (their last prices before the session)
-    mA, mB = [(1, 11.0), (4, 9.0)], [(2, 22.0), (3, 24.0)]
-    slots_ = [0, 1, 2, 3, 4, 5]
-    ew = basket_session(["A", "B"], {"A": 10.0, "B": 20.0}, {"A": mA, "B": mB}, slots_, lvl_prev=200.0)
-    chk("a basket's minute, equal-weight: 200 x the mean of price / its last close - 200, 210, 220, 230, 210 - ending at the last minute a member traded (4), nothing past it",
-        [(m, round(v, 9)) for m, v in ew] == [(0, 200.0), (1, 210.0), (2, 220.0), (3, 230.0), (4, 210.0)])
-    ew2 = basket_session(["A", "B"], {"A": 10.0, "B": 20.0}, {"A": mA, "B": mB + [(5, 99.0)]}, slots_, lvl_prev=200.0)
-    chk("...nothing after a minute reaches it: B's price at minute 5 changes minute 5 alone", ew2[:5] == ew and len(ew2) == 6)
-    ho = basket_session(["A", "B"], {"A": 10.0, "B": 20.0}, {"A": mA, "B": mB}, slots_, base={"A": 5.0, "B": 40.0}, close_level=123.0)
-    chk("bought and held: 100 x the mean of price / purchase price (A bought at 5, B at 40) - 125, 135, 137.5, 140, 120 - and the session's last minute the daily point, given",
-        [(m, round(v, 9)) for m, v in ho] == [(0, 125.0), (1, 135.0), (2, 137.5), (3, 140.0), (4, 120.0), (5, 123.0)])
-    chk("equal-weight with fewer than 2 members priced at the last close: no value (the daily rule)",
-        basket_session(["A", "B"], {"A": 10.0}, {"A": mA}, slots_, lvl_prev=200.0) == [])
     o0 = cal_.open(wk1[0])
     one = [{"t": a, "c": float(v)} for v, (a, _b) in enumerate(XT.spans(cal_, o0, o0 + 1800 * XT.NS, FINEST, SESSION))]
     cm = line_candles([Rows.of(FINEST, one, cal_)], "15m", None, *XT.stretch(cal_, wk1[0], wk1[0]), dates=[])

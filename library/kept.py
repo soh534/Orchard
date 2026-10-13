@@ -95,7 +95,13 @@ def put(key, entry, root=None):
     tmp = p.with_name(p.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
     tmp.write_bytes(pickle.dumps(entry, protocol=pickle.HIGHEST_PROTOCOL))
     fileio.replace(tmp, p)
-    files = sorted(((q.stat().st_mtime, q.stat().st_size, q) for q in d.glob("*.pkl")), key=lambda x: x[0])
+    files = []
+    with os.scandir(d) as it:                                  # the folder read once, each entry's stat once (a glob with two stats a file walked thousands of entries at every put)
+        for e in it:
+            if e.name.endswith(".pkl"):
+                st = e.stat()
+                files.append((st.st_mtime, st.st_size, Path(e.path)))
+    files.sort(key=lambda x: x[0])
     total = sum(x[1] for x in files)
     for _mt, size, q in files[:-1]:
         if total <= _DISK_BYTES:

@@ -1,25 +1,25 @@
 """EVENTS on the chart (L2): the earnings markers with their EPS bars, and the market-wide macro lines (FOMC /
-CPI / jobs from viz/macro.json; OpEx, quad witching, month-end and Russell days from calendar math over the
-trading calendar). The browser asks for `earn` / `macro` on the same series address as /candles.
+CPI / jobs from viz/macro.json; OpEx, quad witching, month-end and Russell days from the calendar). The browser asks for `earn` /
+`macro` on the same series address as /candles.
 
-AN EVENT IS A MOMENT (2026-10-12): each one goes out with
-its moment (`at`, epoch ms) - a release before the open 08:30 (CPI, jobs), an afternoon one 14:00 (FOMC), an expiration, a rebalance
-or a reconstitution at the session's close (the closing auction they trade in), an earnings release by the open of the first session
-that trades on it (the source names that session, not the minute) - and the page places it where it is, by the cursor line's rule: on
-the candle whose time holds it, at its spot, or in the gap between two candles.
+AN EVENT IS A MOMENT (2026-10-12; every event one from
+its source on, 2026-10-13 step 4b): each one is derived as a moment where its source speaks - a release at its published date and
+clock time (CPI and jobs 08:30, the FOMC statement 14:00 - the source names the date, the schedule the hour), an expiration, a
+rebalance or a reconstitution at the close of the session it trades in (the closing auction), an earnings release by the open of the
+first session that trades on it (the source names that session, not the minute) - and goes out as that moment (`at`, epoch ms);
+the page places it where it is, by the cursor line's rule: on the candle whose time holds it, at its spot, or in the gap between two
+candles. No event is ever a date inside the app.
 
 EPS bars (the browser's earnBarsFor, moved here): each marker claims the latest UNCLAIMED fiscal quarter that
 ended before the reaction day (≤ 140 days), and reports eps / ni / rev / fiscal label / TTM P/E at the
-reaction day's DAILY close (four real consecutive quarters, positive TTM, no split-mixed share bases) / the
+reaction day's close (four real consecutive quarters, positive TTM, no split-mixed share bases) / the
 guidance stated in that release (fundq.guidance) / the reason there is no EPS bar. Unknown ≠ zero throughout.
 """
 
 import paths
-import bisect
 import datetime as dt
 import json
 import math
-from pathlib import Path
 
 import candles as _c
 import dataset_query as dq
@@ -28,79 +28,65 @@ import fundq
 
 MACRO_JSON = paths.MACRO
 
+_RELEASES = (("fomc", "#ffb454", "F", "14:00", "FOMC decision"), ("cpi", "#7ad1ff", "C", "08:30", "CPI release"), ("jobs", "#ff7ac8", "J", "08:30", "jobs report"))   # the published schedules' clock times
+
 
 def _macro_data():
     return json.loads(MACRO_JSON.read_text(encoding="utf-8"))
 
 
-# ---------------------------------------------------------------- the calendar events ------------------
-def macro_days(dates):
-    """Every macro event as (date, kind, color, letter, label): kind mid|pre|day. dates = the trading calendar
-    (chronological ISO). FOMC/CPI/jobs from macro.json (a weekend/holiday date maps to the next session, in
-    its gap); OpEx (3rd Friday; Mar/Jun/Sep/Dec = quad witching W), month-end rebalance M, Russell R from
-    calendar math, each on the session on-or-before the calendar day."""
-    M = _macro_data(); ds = set(dates); out = []
-    def next_session(d):
-        for s in dates:                                # first session >= d (dates chronological)
-            if s >= d:
-                return s
-        return None
-    for key, color, letter, kind, label in [("fomc", "#ffb454", "F", "mid", "FOMC decision"), ("cpi", "#7ad1ff", "C", "pre", "CPI release"), ("jobs", "#ff7ac8", "J", "pre", "jobs report")]:
-        for d in M.get(key) or []:
-            if d in ds:
-                out.append((d, kind, color, letter, label))
-            else:
-                s = next_session(d)
-                if s is not None and s != dates[0]:
-                    out.append((s, "pre", color, letter, label))   # weekend/holiday (FOMC 2020-03-15, a Sunday) -> the gap before the next session
+def _close_on_or_before(cal, date):
+    """The close of the last session at or before a calendar date (ISO) - where an expiration, a rebalance or a reconstitution trades: the
+    closing auction. Walked back a calendar day at a time over holidays (the date is the source's, the moment the calendar's)."""
+    d = dt.date.fromisoformat(date)
+    for _k in range(10):
+        got = XT.parts_at(cal, XT.et(d.isoformat(), "12:00"))
+        if got is not None:
+            return got[2]
+        d -= dt.timedelta(days=1)
+    return None
+
+
+def macro_moments(lo, hi):
+    """EVERY MACRO EVENT AS A MOMENT (nanoseconds) in [lo, hi): [(at, color, letter, label)] in time order - the releases at their
+    published date and hour (a weekend decision - 2020-03-15, a Sunday - at its own moment, in the gap before Monday's candles), OpEx
+    (the third Friday, or the session before it on a holiday; Mar / Jun / Sep / Dec quad witching + the S&P rebalance), each month's
+    last session (the rebalance), the last Friday of June (Russell), each at the session's close."""
+    M = _macro_data()
     cal = XT.Calendar.xnys()
-    inside = lambda s: s is not None and dates[0] <= s <= dates[-1]   # the calendar's events, kept within the data's span
-    y0, y1 = int(dates[0][:4]), int(dates[-1][:4])
+    out = []
+    for key, color, letter, hhmm, label in _RELEASES:
+        for d in M.get(key) or []:
+            out.append((XT.et(d, hhmm), color, letter, label))
+    y0, y1 = int(XT.wall(int(lo))[:4]), int(XT.wall(int(hi) - 1)[:4])
     for y in range(y0, y1 + 1):
         for m in range(1, 13):
-            s = XT.monthly_expiration(y, m, cal)          # the third Friday, or the session before it on a holiday
-            if inside(s):
+            at = _close_on_or_before(cal, XT.monthly_expiration(y, m, cal))
+            if at is not None:
                 if m in (3, 6, 9, 12):
-                    out.append((s, "day", "#c08cff", "W", "quad witching + S&P quarterly rebalance"))
+                    out.append((at, "#c08cff", "W", "quad witching + S&P quarterly rebalance"))
                 else:
-                    out.append((s, "day", "#8a93a0", "X", "monthly options expiration"))
-            s = XT.session_on_or_before((dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)).isoformat(), cal)   # the month's last session
-            if inside(s):
+                    out.append((at, "#8a93a0", "X", "monthly options expiration"))
+            at = _close_on_or_before(cal, (dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)).isoformat())   # the month's last session
+            if at is not None:
                 lb = ("year-end rebalance" if m == 12 else "month-end + MSCI semi-annual rebalance" if m in (5, 11)
                       else "quarter-end rebalance" if m in (3, 6, 9) else "month-end + MSCI quarterly rebalance" if m in (2, 8) else "month-end rebalance")
-                out.append((s, "day", "#56b6c2", "M", lb))
+                out.append((at, "#56b6c2", "M", lb))
         jun30 = dt.date(y, 6, 30).weekday()
-        s = XT.session_on_or_before(dt.date(y, 6, 30 - ((jun30 - 4) % 7)).isoformat(), cal)
-        if inside(s):
-            out.append((s, "day", "#22d3ee", "R", "Russell reconstitution"))
+        at = _close_on_or_before(cal, dt.date(y, 6, 30 - ((jun30 - 4) % 7)).isoformat())
+        if at is not None:
+            out.append((at, "#22d3ee", "R", "Russell reconstitution"))
+    out = [e for e in out if int(lo) <= e[0] < int(hi)]
+    out.sort(key=lambda e: e[0])
     return out
-
-
-# ---------------------------------------------------------------- an event's moment -------------------
-_AT = {"pre": "08:30", "mid": "14:00"}      # a release's moment: before the open (CPI, jobs), mid-afternoon (FOMC)
-
-
-def _moment(d, kind, cal):
-    """The moment (epoch ms) of an event on session d: a release at its hour, a calendar event ("day": an expiration, a rebalance, a
-    reconstitution) at the session's close, an earnings release ("open") by the session's open."""
-    if kind in _AT:
-        return XT.et(d, _AT[kind]) // 1_000_000
-    return (cal.close(d) if kind == "day" else cal.open(d)) // 1_000_000
 
 
 def macro_lines(cands):
     """[{at, color, letter, label}] - every macro event whose moment lies in this candle series' time (epoch ms), in order."""
     if not cands:
         return []
-    cal = XT.Calendar.xnys()
-    lo, hi = cands[0]["t"], cands[-1]["tEnd"]
-    out = []
-    for d, kind, color, letter, label in macro_days(dq._load()["dates"]):
-        m = _moment(d, kind, cal)
-        if lo <= m < hi:
-            out.append({"at": m, "color": color, "letter": letter, "label": label})
-    out.sort(key=lambda e: e["at"])
-    return out
+    lo, hi = cands[0]["t"] * 1_000_000, cands[-1]["tEnd"] * 1_000_000
+    return [{"at": at // 1_000_000, "color": color, "letter": letter, "label": label} for at, color, letter, label in macro_moments(lo, hi)]
 
 
 def _guid_for(g, react_date):
@@ -142,7 +128,7 @@ def earn_events(ticker, cands):
         except Exception:
             q = []
         g = fundq.guidance(dq.ticker_now(m))
-        close_of = {c["date"]: c["c"] for c in _c.candles(ticker, "1D")}   # the reaction day's RAW daily close, whatever the shown resolution or lens — a P/E is a real-price fact (on an own-moves chart the drawn closes are residual dollars; a P/E off them would be a fake multiple)
+        close_of = {c["label"][:10]: c["c"] for c in _c.candles(ticker, dq.SIZE)}   # the reaction day's RAW close, whatever the shown size or lens — a P/E is a real-price fact (on an own-moves chart the drawn closes are residual dollars; a P/E off them would be a fake multiple)
         claimed = set(); MAXLAG = 140
         for d in sorted(tpos):
             best = None
@@ -171,22 +157,66 @@ def earn_events(ticker, cands):
 
 
 # ---------------------------------------------------------------- the schedule (Events panel) ----------
-def macro_schedule(today, past7, end):
-    """Upcoming (and the last week's, dimmed) macro events for the Events panel: FOMC decisions + minutes
-    (decision + 21 days), CPI, jobs, OpEx — [{date, badge, color, label, past}]."""
+WEEK = 7 * 24 * 3600 * XT.NS                                # a calendar week; the panel's window is a stretch of the clock, not of sessions
+
+
+def macro_schedule(now):
+    """The Events panel's macro rows around the moment `now` (nanoseconds): the last week's (dimmed: `past`) and the next 45 days'
+    FOMC decisions + minutes (the decision + 21 days, 14:00), CPI, jobs, OpEx - [{at (epoch ms), badge, color, label, past}]."""
     M = _macro_data(); ev = []
+    lo, hi = int(now) - WEEK, int(now) + 45 * 24 * 3600 * XT.NS
     for k, col, lbl in [("fomc", "#e0a52e", "FOMC decision (14:00 ET)"), ("cpi", "#7ad1ff", "CPI release (08:30 ET)"), ("jobs", "#7ad1ff", "jobs report (08:30 ET)")]:
+        hhmm = next(h for key, _c_, _l, h, _lb in _RELEASES if key == k)
         for d in M.get(k) or []:
-            if past7 <= d <= end:
-                ev.append({"date": d, "badge": k.upper(), "color": col, "label": lbl, "past": d < today})
+            at = XT.et(d, hhmm)
+            if lo <= at <= hi:
+                ev.append({"at": at // 1_000_000, "badge": k.upper(), "color": col, "label": lbl, "past": at < now})
     for d in M.get("fomc") or []:
-        md = (dt.date.fromisoformat(d) + dt.timedelta(days=21)).isoformat()
-        if past7 <= md <= end:
-            ev.append({"date": md, "badge": "MIN", "color": "#c9a227", "label": "FOMC minutes (14:00 ET) — from the " + d + " meeting", "past": md < today})
-    t0 = dt.date.fromisoformat(today)
+        at = XT.et((dt.date.fromisoformat(d) + dt.timedelta(days=21)).isoformat(), "14:00")
+        if lo <= at <= hi:
+            ev.append({"at": at // 1_000_000, "badge": "MIN", "color": "#c9a227", "label": "FOMC minutes (14:00 ET) — from the " + d + " meeting", "past": at < now})
+    cal = XT.Calendar.xnys()
+    t0 = XT.moment(int(now))
     for mo in range(0, 3):
         y, mth = t0.year + (t0.month - 1 + mo) // 12, (t0.month - 1 + mo) % 12 + 1
-        ds = XT.monthly_expiration(y, mth)                # the third Friday, or the session before it on a holiday (exchange_time)
-        if today <= ds <= end:
-            ev.append({"date": ds, "badge": "OPEX", "color": "#8a93a0", "label": "monthly options expiration"})
+        at = _close_on_or_before(cal, XT.monthly_expiration(y, mth, cal))    # the third Friday, or the session before it on a holiday (exchange_time)
+        if at is not None and now <= at <= hi:
+            ev.append({"at": at // 1_000_000, "badge": "OPEX", "color": "#8a93a0", "label": "monthly options expiration", "past": False})
     return ev
+
+
+def _selftest():
+    """The macro moments by hand: a release at its published hour, a Sunday decision at its own moment, an expiration at the session's
+    close (the third Friday; the session before it when that Friday is a holiday), a month's last session, Russell's Friday; the lines
+    of a candle series hold exactly the moments inside its time."""
+    fails = []
+
+    def chk(name, cond, note=""):
+        print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
+        if not cond:
+            fails.append(name)
+    lo, hi = XT.et("2020-03-01", "00:00"), XT.et("2020-04-01", "00:00")
+    got = {(XT.wall(at), letter): label for at, _c_, letter, label in macro_moments(lo, hi)}
+    chk("the Sunday decision of 2020-03-15 is at its own moment, 14:00 that Sunday - in the gap before Monday's candles", ("2020-03-15 14:00", "F") in got, sorted(got))
+    chk("CPI 2020-03-11 at 08:30, jobs 2020-03-06 at 08:30", ("2020-03-11 08:30", "C") in got and ("2020-03-06 08:30", "J") in got, sorted(got))
+    chk("quad witching 2020-03-20 at the close (16:00); the month's last session 2020-03-31 at its close", ("2020-03-20 16:00", "W") in got and ("2020-03-31 16:00", "M") in got, sorted(got))
+    lo2, hi2 = XT.et("2019-04-01", "00:00"), XT.et("2019-07-01", "00:00")
+    got2 = {(XT.wall(at), letter) for at, _c_, letter, _l in macro_moments(lo2, hi2)}
+    chk("Good Friday 2019-04-19: the April expiration trades the session before, 04-18, at its close", ("2019-04-18 16:00", "X") in got2 and ("2019-04-19 16:00", "X") not in got2, sorted(got2))
+    chk("Russell 2019: the last Friday of June, 06-28, at the close", ("2019-06-28 16:00", "R") in got2, sorted(got2))
+    cands = [{"t": XT.et("2020-03-16", "09:30") // 1_000_000, "tEnd": XT.et("2020-03-16", "09:45") // 1_000_000}]
+    chk("a candle series' lines: only the moments inside its time (a quarter-hour of Monday holds no event)", macro_lines(cands) == [])
+    cands = [{"t": XT.et("2020-03-15", "00:00") // 1_000_000, "tEnd": XT.et("2020-03-16", "00:00") // 1_000_000}]
+    chk("...a stretch holding Sunday 14:00 holds the decision, as a moment (epoch ms)", [(e["letter"], XT.wall(e["at"] * 1_000_000)) for e in macro_lines(cands)] == [("F", "2020-03-15 14:00")], macro_lines(cands))
+    sch = macro_schedule(XT.et("2020-03-10", "12:00"))
+    chk("the schedule around a moment: the last week's rows past, the coming ones not; OpEx 03-20 at the close",
+        any(r["badge"] == "JOBS" and r["past"] and XT.wall(r["at"] * 1_000_000) == "2020-03-06 08:30" for r in sch)
+        and any(r["badge"] == "CPI" and not r["past"] and XT.wall(r["at"] * 1_000_000) == "2020-03-11 08:30" for r in sch)
+        and any(r["badge"] == "OPEX" and XT.wall(r["at"] * 1_000_000) == "2020-03-20 16:00" for r in sch), [(r["badge"], XT.wall(r["at"] * 1_000_000), r["past"]) for r in sch])
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(0 if _selftest() else 1)

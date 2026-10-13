@@ -1303,9 +1303,10 @@ WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the
 
 def series_candles(ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", own=None):
     """The candles an indicator is computed on over the moments [t0, t1) (nanoseconds; None: open): a group's line
-    (candles.group_candles), or a security's (its own-moves lens)."""
+    (group_line.candles), or a security's (its own-moves lens)."""
     if group is not None:
-        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, t0, t1, hold=group["hold"], base=group.get("from"))
+        import group_line as GL
+        return GL.candles(group["recipe"], group["hold"], res, t0, t1, eth)
     return _c.candles(ticker, res, t0, t1, eth, own=own)
 
 
@@ -1357,10 +1358,11 @@ def _kept_values(spec, ticker, res, eth, cands):
         ts.append(c["t"])
     if snap is None:
         snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
-    files = set()
-    for r in _c.store_records(ticker):
-        files |= r.files()
-    KP.put(key, {"key": key, "code": KP.CODE, "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+    if entry is None or entry["keep_at"] != at or len(entry["ts"]) != snap[1]:   # kept again only when the kept moment moved or more candles ended by it (an unchanged entry was written - and the kept folder swept - on every ask: a third of the suite's server time, 2026-10-13)
+        files = set()
+        for r in _c.store_records(ticker):
+            files |= r.files()
+        KP.put(key, {"key": key, "code": KP.CODE, "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
     return [by.get(c["t"]) for c in cands]
 

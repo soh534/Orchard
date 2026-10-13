@@ -632,7 +632,7 @@ def _group_of(q):
     import dataset_query
     r = _sel.decode((q.get("recipe") or [""])[0])
     return {"recipe": r, "tickers": _sel.members(r), "set": "full", "floor": dataset_query.FLOOR, "hold": _group_hold(q),
-            "born": _sel.born(r), "from": _sel.first_day(r), "chosen": _sel.chosen_on(r)}   # born: the moment it exists (ns); from: the session it is bought at the open of; chosen: the day its data ends with
+            "born": _sel.born(r), "bought": _sel.bought(r), "chosen": _sel.chosen(r)}   # moments (ns): born - it exists; bought - the start of the candle it is bought at the open of; chosen - the end of the last candle it is chosen from
 
 
 def _struct(q, kind, eth, res="sres", win="swin", b="sb"):
@@ -689,11 +689,11 @@ def _window(q):
 
 
 def _group_hold(q):
-    """A group's averaging on its series address (avg=): daily (rebalanced each day, the default address) or hold (bought on the
-    line's first day and held). Anything else is refused."""
-    avg = (q.get("avg") or ["daily"])[0]
-    if avg not in ("daily", "hold"):
-        raise ValueError("a group's average is daily or hold, not %r" % avg)
+    """A group's averaging on its series address (avg=): rebal (rebalanced at each candle of the size it was chosen from, the default
+    address) or hold (bought at the open of the candle after the one it was chosen from and held). Anything else is refused."""
+    avg = (q.get("avg") or ["rebal"])[0]
+    if avg not in ("rebal", "hold"):
+        raise ValueError("a group's average is rebal or hold, not %r" % avg)
     return avg == "hold"
 
 
@@ -1205,10 +1205,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "own": _cmv.own_meta(tk, own)}).encode(), code=200)
                     return
                 if group is not None:
-                    import dataset_query
+                    import group_line as _gl
                     g = _group_of(q)
-                    rows = _candles.group_candles(dataset_query._load(), g["tickers"], g["set"], g["floor"], res, t0, t1, hold=g["hold"], base=g["from"])   # its past, 100 on its first day's close (bought there when held)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "members": g["tickers"], "born": g["born"] // 1_000_000, "from": g["from"], "chosen": g["chosen"], "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
+                    rows = _gl.candles(g["recipe"], g["hold"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
@@ -1845,9 +1845,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             pass
                     cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
                     cf.write_text(json.dumps(cached))
-                import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + calendar math, computed here — the panel lists, computes nothing
-                past7 = (_dt.date.fromisoformat(today) - _dt.timedelta(days=7)).isoformat(); end = (_dt.date.fromisoformat(today) + _dt.timedelta(days=45)).isoformat()
-                body = json.dumps({**cached, "macro": _ev.macro_schedule(today, past7, end)}).encode()
+                import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
+                body = json.dumps({**cached, "macro": _ev.macro_schedule(XT.now_ns())}).encode()
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()

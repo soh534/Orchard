@@ -467,6 +467,29 @@ def window(cal, size, n, parts=EVERY_PART, pool=False, end=None, start=None, aro
     return back(cal, s0[1], before + 1, size, parts, pool), forward(cal, s0[0], n - before, size, parts, pool)
 
 
+def ended_by(cal, t, size, parts=EVERY_PART, pool=False):
+    """THE LAST SLOT OF A SIZE ENDED BY THE MOMENT t: (start, end) with end <= t, or None before the first - what a fact as of t is
+    chosen from (a candle is known once it has ended)."""
+    t = int(t)
+    s = slot_at(cal, t - 1, size, parts, pool)
+    if s is not None and s[1] <= t:
+        return s
+    anchor = s[0] if s is not None else t
+    st = back(cal, anchor, 1, size, parts, pool)
+    s2 = slot_at(cal, st, size, parts, pool)
+    return s2 if s2 is not None and s2[1] <= t else None
+
+
+def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
+    """THE FIRST SLOT OF A SIZE BEGINNING AT OR AFTER THE MOMENT t: (start, end), or None past the calendar - the first candle whose open
+    lies ahead of t (a slot under way at t has opened already)."""
+    t = int(t)
+    s = slot_at(cal, t, size, parts, pool)
+    if s is None or s[0] >= t:
+        return s
+    return slot_at(cal, s[1], size, parts, pool)
+
+
 def latest_traded(cal, now, parts=EVERY_PART):
     """THE LATEST MOMENT THE MARKET WAS TRADING, in the parts of the day shown, at or before `now`: now itself when it lies inside a shown
     part of a trading day, else the end of the last shown part before it (a Saturday: Friday's close with the session alone, Friday's
