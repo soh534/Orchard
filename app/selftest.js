@@ -2541,7 +2541,7 @@
       _dockOpen.rank = true; _dockKey = ""; paint();
       const iL = dates.length - 150;
       $("rankSlider").value = iL; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      await awaitFrame(() => rankStamp("asof") === paneLabel("rank", iL) && $("rankBody").querySelector(".rrow"), 15000);
+      await awaitFrame(() => rankStamp("asof") === paneLabel("rank", iL) && $("rankBody").querySelector(".rrow"), 60000);   // the rows for the scrubbed slot are served (a cold List at a new cursor on a busy server took longer than 15 s on the gate, 2026-10-13)
       const ranked = rankStamp("asof") === paneLabel("rank", iL), readout = $("rankAt").textContent === paneLabel("rank", iL), mapStayed = $("slider").value === sWas;
       click($("syncBtn")); paint();                                       // SYNC: every pane at the date set last - the List's
       const adopted = +$("slider").value === iL && +$("cmSlider").value === iL;
