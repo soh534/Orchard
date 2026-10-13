@@ -65,7 +65,7 @@ WORDS = {
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be: "number", "line" or "number|line"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
-LEVELS = ("rsi", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
+LEVELS = ("rsi", "crsi", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a level
 

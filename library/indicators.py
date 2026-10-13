@@ -175,6 +175,41 @@ class RSI:
         return self.last
 
 
+class CRSI:
+    """CONNORS RSI (Larry Connors, 2012): at each close the mean of three readings - Wilder's RSI of the close over
+    p1 candles, the RSI over p2 candles of the STREAK (consecutive closes up: +n, down: -n, an unchanged close: 0), and the PERCENT RANK
+    of the close's one-candle return among the `look` returns before it (the share of them below it, x 100). None until all three exist
+    (the rank needs `look` earlier returns); a null candle carries the last value. Connors' own parameters are 3, 2, 100."""
+    def __init__(self, p1=3, p2=2, look=100):
+        self.p1, self.p2, self.look = p1, p2, look
+        self.r1, self.r2, self.prev, self.streak, self.rets, self.last = RSI(p1), RSI(p2), None, 0, [], None
+
+    def copy(self):
+        o = CRSI(self.p1, self.p2, self.look)
+        o.r1, o.r2, o.prev, o.streak, o.rets, o.last = self.r1.copy(), self.r2.copy(), self.prev, self.streak, list(self.rets), self.last
+        return o
+
+    def step(self, v):
+        if v is None:
+            return self.last
+        a = self.r1.step(v)
+        if self.prev is None:
+            self.prev = v
+            return self.last
+        ch = v - self.prev
+        self.streak = (self.streak + 1 if self.streak > 0 else 1) if ch > 0 else ((self.streak - 1 if self.streak < 0 else -1) if ch < 0 else 0)
+        b = self.r2.step(float(self.streak))
+        ret = v / self.prev - 1.0
+        rank = 100.0 * sum(1 for x in self.rets if x < ret) / self.look if len(self.rets) >= self.look else None
+        self.rets.append(ret)
+        if len(self.rets) > self.look:
+            del self.rets[0]
+        self.prev = v
+        if a is not None and b is not None and rank is not None:
+            self.last = (a + b + rank) / 3.0
+        return self.last
+
+
 class WilderAvg:
     """Wilder's average over p values: None until p are in, then their mean, then (avg x (p-1) + x) / p. The ATR's and the ADX's
     smoothing (one definition)."""
@@ -1001,6 +1036,7 @@ REGISTRY = {
     "hull":  (lambda ps: HULL(int(ps[0])), "c", None),
     "kama":  (lambda ps: KAMA(int(ps[0])), "c", None),
     "rsi":   (lambda ps: RSI(int(ps[0])), "c", None),
+    "crsi":  (lambda ps: CRSI(int(ps[0]) if ps else 3, int(ps[1]) if len(ps) > 1 else 2, int(ps[2]) if len(ps) > 2 else 100), "c", None),   # Connors RSI: crsi (3, 2, 100) or crsi:p1,p2,look
     "atr":   (lambda ps: ATR(int(ps[0])), "bar", None),
     "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
     "rvwap": (lambda ps: RVWAP(), "bar", None),
@@ -1761,6 +1797,24 @@ def _selftest():
         and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_run("boll:3,2.5", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_run("boll:3", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
     v = _run("rsi:14", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
     v = _run("rsi:2", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
+    rise = [2.0 ** k for k in range(8)]                 # a steady doubling: every return exactly 1.0 (a 1 % rise in floating point ranks its own noise)
+    v = _run("crsi:2,2,3", bars(rise))
+    tape = [10.0, 11.0, 12.0, 11.0, 10.0, 10.0, 12.0, 13.0, 11.0, 14.0, 15.0, 15.5]
+    hand, r1, r2, prev, streak, rets = [], RSI(2), RSI(2), None, 0, []
+    for c in tape:                                           # Connors' three readings worked out beside the machine: Wilder's RSI of the close, the RSI of the streak, the rank of the return
+        a = r1.step(c)
+        if prev is None:
+            hand.append(None); prev = c; continue
+        streak = (streak + 1 if streak > 0 else 1) if c > prev else ((streak - 1 if streak < 0 else -1) if c < prev else 0)
+        b = r2.step(float(streak)); ret = c / prev - 1
+        rank = 100.0 * sum(1 for x in rets if x < ret) / 3 if len(rets) >= 3 else None
+        rets = (rets + [ret])[-3:]; prev = c
+        hand.append((a + b + rank) / 3 if a is not None and b is not None and rank is not None else (hand[-1] if hand else None))
+    w = _run("crsi:2,2,3", bars(tape))
+    chk("CONNORS RSI (3 readings averaged): a steady doubling reads 100 (close RSI) + 100 (streak RSI) + 0 (no earlier return below) over 3 = 66.67, none until `look` earlier returns exist; "
+        "an irregular tape equals the three readings worked out by hand; the bare spec is Connors' 3, 2, 100",
+        v[:4] == [None] * 4 and all(abs(x - 200.0 / 3) < 1e-9 for x in v[4:]) and all((x is None and y is None) or (x is not None and y is not None and abs(x - y) < 1e-9) for x, y in zip(w, hand))
+        and w[5] is not None and (REGISTRY["crsi"][0]([]).p1, REGISTRY["crsi"][0]([]).p2, REGISTRY["crsi"][0]([]).look) == (3, 2, 100), (v, w, hand))
     v = _run("atr:14", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)
     v = _run("macd:3,5,2", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
     v = _run("wma:3", bars([1, 2, 3, 4]));               chk("WMA(3): 14/6 then 20/6", v[:2] == [None, None] and abs(v[2] - 14 / 6) < 1e-12 and abs(v[3] - 20 / 6) < 1e-12, str(v))
