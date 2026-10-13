@@ -267,8 +267,9 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
         log("[%s %s] positions differ: ledger %s, broker %s - the close waits; the reconcile's rule decides (the view's lag allowed, halted the second round)" % (book.name, t, mine, theirs))
         return "positions differ - waiting"
     # 3. pick
+    end = day_end(t)                                                  # the moment t's candle is complete: the pick, the window and the next open are judged from it
     if st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
-        names = _broker_names(B.universe(book, t, names_of or picks.names_of), t)   # a rule list's names as of t, walk-forward (library/picks.py); the ledger keeps the broker's words
+        names = _broker_names(B.universe(book, end, names_of or picks.names_of), t)   # a rule list's names as of that moment, walk-forward (library/picks.py); the ledger keeps the broker's words
         was = set(st.names)
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = t
@@ -280,7 +281,7 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
     # 5. risk: first THE WINDOW (a cycle decides at t's end; once the next open has passed its orders are not sent - 2026-10-02),
     # then the veto
     try:
-        B.window(day_end(t), at)
+        B.window(end, at)
         orders = B.risk(book, st, orders, marks)
     except B.Late as ex:
         log("[%s %s] late: %s" % (book.name, t, ex))
@@ -291,7 +292,7 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
         log("[%s %s] HALT: %s" % (book.name, t, ex))
         return "halted"
     # 6. the ledger first, then the broker
-    L.append(root, book.name, {"t": t, "kind": "orders", "from": t, "at": at, "for": B.open_for(day_end(t)), "orders": [B.to_dict(o) for o in orders]})
+    L.append(root, book.name, {"t": t, "kind": "orders", "from": t, "at": at, "for": B.open_for(end), "orders": [B.to_dict(o) for o in orders]})
     try:
         broker.place(t, orders, at)
     except NotAcceptedYet as ex:                                  # NOT YET, NOT A FAILURE (2026-10-02, the 2026-09-30 halt): the orders stand in the ledger; the reconcile places them again next round
@@ -646,7 +647,7 @@ def rederive(book, st, root, t, brokers, at, n, log=say, data=ticker_data):
     from that close now, its pick first when one is due (the cycle never got there); a resize filled, the close the standing orders
     came from."""
     if st.status != "removed" and B.is_pick_date(book, n, st.picked_on):
-        names = _broker_names(B.universe(book, n, picks.names_of), n)
+        names = _broker_names(B.universe(book, XT.stamped(at), picks.names_of), n)   # as of the command's moment: the newest candle ended by it is n's
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = n
         log("[%s %s] picked %d names as of %s's close" % (book.name, t, len(names), n))

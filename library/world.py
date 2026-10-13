@@ -580,6 +580,9 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
             if not len(starts):
                 break                                                  # a stretch holding no slot's middle: an empty matrix, nothing read
             cols = candles.rows(m["t"], size, a, b, parts, False, flow)
+            on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds the slots whose middle lies in it - a candle begun past the last slot (its middle beyond b) is not one of them
+            if not on.all():
+                cols = {k: v[on] for k, v in cols.items()}
             lay(starts, cols["start"], cols, cube[i], fields)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)

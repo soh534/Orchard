@@ -4288,11 +4288,11 @@ function renderRankPanel(i, W) {
   const failed = (what, err) => { $("rankInfo").textContent = what + " failed: " + err; $("rankBody").innerHTML = ""; };
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
     const nm = univ === "watch" ? [..._permWatch].join(",") : "";
-    const k = "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W;
+    const k = "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + paneB("rank", i) + "|" + W + "|" + paneRes("rank");
     if (!(k in _rankSrv)) {
       if (!_rankSrvBusy[k]) {
         _rankSrvBusy[k] = true;
-        fetch("/setups?b=" + paneB("rank", i) + "&win=" + encodeURIComponent(W) + (nm ? "&names=" + encodeURIComponent(nm) : "")).then(r => r.json())
+        fetch("/setups?b=" + paneB("rank", i) + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : "")).then(r => r.json())   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
           .then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.error ? { error: d.error } : (d.rows || []); _rankSrvSeq++; render(); })
           .catch(() => { delete _rankSrvBusy[k]; });
       }

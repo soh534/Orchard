@@ -393,23 +393,39 @@ def ribbon_period(a, b):
 
 
 # ---------------------------------------------------------------- the screens (cross-sectional) ---------
-def setup_screen(U, i, W, names=None):
-    """The SETUP SCREEN (the browser's rank metric "setup"): names where the breakout detector is live at day i —
-    "broke" (act at next open) above "press" (actionable now, imminence-sorted). Two fixed evaluation scales
-    (6M span K=21, 3M span K=12), the window return and average $-volume over W. names = an explicit pool (the
-    watchlist) else the universe; rows [{t, name, tag, pr, span, ret, dvol}]."""
-    pool = [U["INSTR"][t] for t in names if t in U["INSTR"]] if names is not None else U["stocks"]
+SPANS = ((126, "6M"), (63, "3M"))                   # the breakout detector's two evaluation spans, in candles of whatever size the screen runs at (K = a sixth of the span)
+
+
+def columns(M, j, name=None):
+    """A matrix's row as the detectors' column lists over its slots 0..j: {o, c, h, l, v, vw}, None where there is no candle (the
+    matrix masked: outside the set too). `name` the id, else every name - {id: columns}."""
+    rows = [M.row[name]] if name is not None else list(range(M.n))
+    fields = {k: M.vals(f, 0, j + 1) for k, f in (("o", "o"), ("c", "c"), ("h", "h"), ("l", "l"), ("v", "v"), ("vw", "vw"))}
+    nn = lambda a: [None if x != x else float(x) for x in a.tolist()]
+    out = {M.ids[r]: {k: nn(a[r]) for k, a in fields.items()} for r in rows}
+    return out[name] if name is not None else out
+
+
+def setup_screen(M, j0, i, names=None):
+    """The SETUP SCREEN (the browser's rank metric "setup", on the world matrix 2026-10-13): the names where the breakout detector is
+    live at the matrix's candle i - "broke" (act at the next open) above "press" (actionable now, imminence-sorted) - over the two
+    evaluation spans (SPANS, candles back from i), the return and the mean $-volume per candle over the window beginning at candle j0
+    (from the candle before it). `names` an explicit pool (the watchlist's ids - the matrix built over them) else the matrix's names
+    priced at i (the set's members then). rows [{t, tag, pr, span, ret, dvol}]."""
+    cols = columns(M, i)
+    pool = [t for t in (names if names is not None else M.ids) if t in cols and cols[t]["c"][i] is not None]
     seen = set(); res = []
-    for s in pool:
-        if not s or s.get("px") is None or s.get("o") is None or s.get("vol") is None or s["px"][i] is None or s["t"] in seen:
+    for t in pool:
+        if t in seen:
             continue
-        seen.add(s["t"])
+        seen.add(t)
+        s = cols[t]
         hit = None
-        for span, lbl in ((126, "6M"), (63, "3M")):
+        for span, lbl in SPANS:
             a0 = max(0, i - span + 1)
             if i - a0 < 40:
                 break
-            r = setup_signals(s["o"], s["px"], s["h"], s["l"], s["vol"], a0, i)
+            r = setup_signals(s["o"], s["c"], s["h"], s["l"], s["v"], a0, i)
             if r["live"]["broke"]:
                 hit = {"tag": "BROKE · " + lbl + " · buy next open?", "pr": 0, "span": span}; break
             if r["live"]["press"] and hit is None:
@@ -417,21 +433,22 @@ def setup_screen(U, i, W, names=None):
                 hit = {"tag": "press · " + lbl + " · " + f"{d:.1f}" + " bar to break", "pr": 1 + min(3, max(0, d)) / 10, "span": span}
         if hit is None:
             continue
-        aW = max(0, i - W); dv = 0.0; nv = 0
-        for t in range(aW + 1, i + 1):
-            v = s["vol"][t]; c = s["px"][t]
+        aW = max(0, j0 - 1); dv = 0.0; nv = 0
+        for k in range(aW + 1, i + 1):
+            v = s["v"][k]; c = s["c"][k]
             if v is not None and c is not None:
-                dv += (s["vw"][t] if (s.get("vw") is not None and s["vw"][t] is not None) else c) * v; nv += 1
-        res.append({"t": s["t"], "name": s.get("name") or s["t"], "tag": hit["tag"], "pr": hit["pr"], "span": hit["span"],
-                    "ret": (s["px"][i] / s["px"][aW] - 1) if (s["px"][aW] is not None and s["px"][aW] > 0) else 0, "dvol": (dv / nv) if nv else 0})
+                dv += (s["vw"][k] if s["vw"][k] is not None else c) * v; nv += 1
+        res.append({"t": t, "tag": hit["tag"], "pr": hit["pr"], "span": hit["span"],
+                    "ret": (s["c"][i] / s["c"][aW] - 1) if (s["c"][aW] is not None and s["c"][aW] > 0) else 0, "dvol": (dv / nv) if nv else 0})
     return res
 
 
-def wall_cases(s, N):
-    """Every wall-signal firing of one name over its whole history (the wall-case die's deck): v1 confirmation
-    marks (centered on the absorption bar `abs`, hollow = breakout) and v2 reversal marks."""
-    w1 = wall_signals(s["o"], s["px"], s["h"], s["l"], s["vol"], 21, N - 1)
-    w2 = wall_signals2(s["o"], s["px"], s["h"], s["l"], s["vol"], 21, N - 1)
+def wall_cases(s):
+    """Every wall-signal firing of one name over its candles (`s` its columns {o, c, h, l, v}; the wall-case die's deck): v1
+    confirmation marks (centered on the absorption candle `abs`, hollow = breakout) and v2 reversal marks, each `t` a candle index."""
+    N = len(s["c"])
+    w1 = wall_signals(s["o"], s["c"], s["h"], s["l"], s["v"], 21, N - 1)
+    w2 = wall_signals2(s["o"], s["c"], s["h"], s["l"], s["v"], 21, N - 1)
     return {"v1": [{"t": m["abs"], "dir": m["dir"], "hollow": m.get("hollow", False), "ver": 1} for m in w1["marks"]],
             "v2": [{"t": m["abs"], "dir": m["dir"], "ver": 2} for m in w2["marks"]]}
 
@@ -488,6 +505,29 @@ def _selftest():
     rb = trend_ribbon(cl, hull, 0, 39)
     check("ribbon: all up from bar 11", [x["t"] for x in rb] == list(range(11, 40)) and all(x["up"] for x in rb))
     check("ribbon period = view/8, floor 5 (Math.round: 36 bars -> 5, 44 -> 6)", ribbon_period(0, 39) == 5 and ribbon_period(0, 35) == 5 and ribbon_period(0, 43) == 6 and _jsround(2.5) == 3)
+    # 6. THE SETUP SCREEN ON A MATRIX (2026-10-13): three names over 60 candles; the detector rigged to say "broke" for A, "press" (1.2 candles) for B, nothing for C;
+    #    C has no candle at the last one; the window begins at candle 50: the return from candle 49's close, the mean $-volume over 50..59 at the VWAP
+    import numpy as np
+    import world as _world
+    cube = np.full((3, 60, len(_world.FIELDS)), np.nan)
+    for r_, base in enumerate((10.0, 20.0, 30.0)):
+        for k in range(60):
+            cube[r_, k, _world.FIELDS.index("o")] = base; cube[r_, k, _world.FIELDS.index("h")] = base + 1; cube[r_, k, _world.FIELDS.index("l")] = base - 1
+            cube[r_, k, _world.FIELDS.index("c")] = base + k * 0.1; cube[r_, k, _world.FIELDS.index("v")] = 100.0 + k; cube[r_, k, _world.FIELDS.index("vw")] = base + k * 0.1 + 0.05
+    cube[2, 59, :] = np.nan
+    st = np.arange(60, dtype=np.int64) * 10 ** 9
+    M_ = _world.Matrix("rig", 0.0, "1s", (True, True, True), 0, 60 * 10 ** 9, ["A", "B", "C"], st, st + 10 ** 9, _world.FIELDS, cube, None, 0, np.ones((3, 60), dtype=bool), np.arange(60), False)
+    real = setup_signals
+    try:
+        globals()["setup_signals"] = lambda o, c, h, l, v, a, b: {"live": {"broke": o[0] == 10.0, "press": o[0] == 20.0, "dist": 1.2}}
+        rows = setup_screen(M_, 50, 59)
+    finally:
+        globals()["setup_signals"] = real
+    wantA = sum((10 + k * 0.1 + 0.05) * (100 + k) for k in range(50, 60)) / 10
+    check("the setup screen on a matrix: A broke (pr 0) above B pressing (pr 1.12), C unpriced at the last candle left out; A's return from candle 49's close and its mean $-volume at the VWAP over the window",
+          [(r["t"], r["pr"], r["span"]) for r in rows] == [("A", 0, 126), ("B", 1.12, 126)] and abs(rows[0]["ret"] - ((10 + 5.9) / (10 + 4.9) - 1)) < 1e-12 and abs(rows[0]["dvol"] - wantA) < 1e-9)
+    cs = columns(M_, 59, "C")
+    check("a row as the detectors' columns: C's last candle None, its first close 30.0", cs["c"][59] is None and cs["c"][0] == 30.0 and len(cs["v"]) == 60)
     print("FAILS" if fails else "ALL OK", fails)
     return not fails
 
