@@ -1502,7 +1502,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
         # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
-        # /backtest?strategy=netflow&W=21&a=0&b=2165 | strategy=signal&...&ticker&spec&col&exec&res&since&own&side
+        # /backtest?strategy=netflow&W=21&t0=<ms>&t1=<ms>&res=1D | strategy=signal&...&ticker&spec&col&exec&own&side
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
@@ -1514,13 +1514,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 ds = dataset_query._load()
-                cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
+                t0, t1 = _window(q)                                 # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
+                if not g1("res"):
+                    raise ValueError("the strategy pane runs at a candle size: res=<size>")
+                cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "t0": t0, "t1": t1,
                        "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
-                       "res": g1("res", "1D") or "1D",                                    # the chart's candle size
+                       "res": g1("res"),                                                   # the chart's candle size
                        "own": g1("own") or None}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
-                cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw slider values clamp HERE, and the cache key is the effective window
+                cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw window clamps HERE, and the cache key is the effective window
                 key = (ds["mtime"], json.dumps(cfg, sort_keys=True))
                 out = _BT_CACHE.get(key)
                 if out is None:
