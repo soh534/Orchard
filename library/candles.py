@@ -464,6 +464,9 @@ def uncovered(records, size, cal, k0, k1):
     return out
 
 
+KEYS_PIECE = 32_768                                   # moments the one cut is asked at once between two checks of the asking job
+
+
 def _keys(cal, start, end, size, parts, pool):
     """Each stored candle's place: (the candle of `size` it lies in - start, end - and whether it is kept). A stored candle that lies
     inside one part of its trading day is kept only when that part is; one spanning parts (a whole trading day) always. `pool`: a
@@ -474,9 +477,16 @@ def _keys(cal, start, end, size, parts, pool):
     in_ses = (start >= op[k]) & (end <= cl[k])
     keep = np.where(in_pre, parts[0], np.where(in_post, parts[2], np.where(in_ses, parts[1], True)))
     import derivations as _dv
-    _dv.check()                                        # the one cut over every candle read: the asking job checked before and after it
-    s, e = XT.span_many(cal, start, size)
-    _dv.check()
+    _dv.check()                                        # the one cut over every candle read: the asking job checked before it and between its pieces (2026-10-14: a warm two-year read of minutes spent 1.7 s inside one cut with no check - the contract's profile case on the gate's server)
+    if len(start) <= KEYS_PIECE:
+        s, e = XT.span_many(cal, start, size)
+    else:
+        ss, ee = [], []
+        for i in range(0, len(start), KEYS_PIECE):
+            s_i, e_i = XT.span_many(cal, start[i:i + KEYS_PIECE], size)
+            ss.append(s_i); ee.append(e_i)
+            _dv.check()
+        s, e = np.concatenate(ss), np.concatenate(ee)
     if pool:
         s = np.where(in_pre, pre[k], np.where(in_post, cl[k], s))
         e = np.where(in_pre, op[k], np.where(in_post, post[k], e))
@@ -700,7 +710,10 @@ def dicts(cols, cal=None, flow=False, dates=None):
     nn = lambda x: None if x != x else x
     dates = cal.dates
     out = []
+    import derivations as _dv
     for j in range(len(t_)):
+        if j % 8192 == 0:
+            _dv.check()                                    # a cancelled ask stops inside the dicts too (two years of minutes are 196,000 of them: 1.3 s with no check - the contract's profile case, 2026-10-14)
         d0, d1 = dates[ks[j]], dates[ke[j]]
         c = {"t": t_[j], "tEnd": te_[j], "key": t_[j], "date": d1, "dateStart": d0, "di": di.get(d1), "diStart": di.get(d0),
              "o": nn(o_[j]), "h": nn(h_[j]), "l": nn(l_[j]), "c": nn(c_[j]), "v": nn(v_[j]), "vw": nn(vw_[j]), "n": n_[j],
