@@ -288,7 +288,7 @@ class StoreRecord(Record):
                 b = max(b, k1)
             import derivations as _dv
             _dv.check()
-            PIECE = 128                                             # a long stretch is read in pieces with the asking job checked between them (a cold read of two years of minutes is one long syscall otherwise)
+            PIECE = 16                                              # a long stretch is read in pieces with the asking job checked between them - 16 trading days of minutes, a few hundred kilobytes: under the data worker's disk load a piece of 128 took a second, and the cancel contract allows one (a cold read of two years of minutes is one long syscall otherwise)
             if b - a + 1 > PIECE:
                 parts_ = []
                 for a2 in range(a, b + 1, PIECE):
