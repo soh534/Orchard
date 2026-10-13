@@ -565,20 +565,28 @@ def _js_num(x):
     return float(js_tofixed(x, 2))
 
 
-def base_record(tk):
-    """A name's own record: its FULL history (a security's own line is its whole series; universe membership
-    decides who enters a group computation, never one name's own moves - a member was read masked to its member days, any other
-    name whole). None if the dataset lacks it."""
-    return E.raw_rec(tk)
+OWN_KINDS = ("rspy", "rpair")
+_OWN = {}                                              # (dataset, ticker, lens, size, reach) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums)
 
 
-def own_rspy(U, base):
-    """index.html ownInst(base, "rspy"): B = SPY's cumulative index (from _dRet), scale(i) = B[first]/B[i],
-    every close × its scale (null stays null); anchored at the stock's FIRST bar."""
-    spy = U["spy"]["px"] if U.get("spy") else None
-    if spy is None:
-        return {"none": "no SPY series"}
-    px = base["px"]; N = len(px)
+def _nn(a):
+    """A matrix row as the lenses' list: None where there is no candle."""
+    return [None if x != x else float(x) for x in np.asarray(a, dtype=np.float64).tolist()]
+
+
+def _reach(cal, res):
+    """The moment a series at `res` reaches: the end of the slot under way at the clock (asked whole, filled so far - the world's live
+    row), else the clock."""
+    import exchange_time as XT
+    now = XT.now_ns()
+    s_ = XT.span(cal, now, res)
+    return now if s_ is None else max(now, int(s_[1]))
+
+
+def own_rspy(px, spy):
+    """÷SPY (index.html ownInst(base, "rspy")): B = SPY's cumulative index of candle returns (_d_ret), scale(i) = B[first] / B[i], every
+    close x its scale (None stays None); anchored at the stock's FIRST candle. px, spy: lists over the same candles."""
+    N = len(px)
     first = next((i for i, v in enumerate(px) if v is not None), -1)
     if first < 0:
         return {"none": "no prices"}
@@ -592,23 +600,21 @@ def own_rspy(U, base):
     return {"px": out, "first": first}
 
 
-def own_rpair(U, base, t):
-    """index.html _pairInst(base, t): the stock's OWN neighbourhood re-struck every bar — rolling running sums
-    against every other member (window [i-LENS_LOOK, i-1], market = the leave-self-out equal-weight mean),
-    Pearson correlation, weights = c2 where c2 >= PAIR_CUT (else 0), the correlation-weighted peer return when
-    >= LENS_MIN_PEERS co-movers, _pitFit, the anchored path. -> {px, first, betas, pair} or {none}."""
-    px = base["px"]; N = len(px)
+def own_rpair(px, PXk, ptk):
+    """÷pairwise (index.html _pairInst(base, t)): the stock's OWN neighbourhood re-struck every candle - rolling running sums against every
+    other member (window [i-LENS_LOOK, i-1] candles, market = the leave-self-out equal-weight mean), Pearson correlation, weights = c2 where
+    c2 >= PAIR_CUT (else 0), the correlation-weighted peer return when >= LENS_MIN_PEERS co-movers, _pitFit, the anchored path. px: the
+    stock's closes (a list over the candles); PXk: the peers' closes (M x N, NaN none - the set's members, masked); ptk their ids.
+    -> {px, first, betas, pair} or {none}."""
+    N = len(px)
     rs = _simple_rets(px)
-    peers = [s for s in U["stocks"] if s.get("px") and s["t"] != t]
-    M = len(peers)
+    M = PXk.shape[0]
     if M < 20:
         return {"none": "fewer than 20 candidate peers"}
-    ptk = [s["t"] for s in peers]
-    PXk = _px_matrix(peers)
     with np.errstate(invalid="ignore", divide="ignore"):
-        A, B = PXk[:, :-1], PXk[:, 1:]
-        ok = (A > 0) & (B > 0)
-        RK = np.full((M, N), np.nan); RK[:, 1:] = np.where(ok, B / A - 1, np.nan)
+        A, Bk = PXk[:, :-1], PXk[:, 1:]
+        ok = (A > 0) & (Bk > 0)
+        RK = np.full((M, N), np.nan); RK[:, 1:] = np.where(ok, Bk / A - 1, np.nan)
     valid = np.isfinite(RK)
     sm = _seqsum(np.where(valid, RK, 0.0), axis=0); cnt = valid.sum(axis=0)
     mkt = np.where(cnt > 0, sm / np.maximum(cnt, 1), 0.0); mkt[0] = 0.0
@@ -657,62 +663,82 @@ def own_rpair(U, base, t):
             "pair": {"cut": PAIR_CUT, "look": W, "first": first, "nAt": nAt, "betaAt": betaAt, "latest": latest}}
 
 
-OWN_KINDS = ("rspy", "rpair")
-_OWN = {}                                              # (universe, ticker, lens) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums)
-
-
-def own_series(U, tk, kind, progress=None):
-    """The closes-only own-moves path of tk under lens `kind` (rspy | rpair): {kind, t, px (full calendar, None
-    where undefined), first, betas, + the lens's metadata (rpair: pair)} — or {kind, t, none: <why>} when the
-    lens is UNDEFINED for the name (the browser then shows that reason; nothing is fabricated). Intraday has no
-    own-moves: the caller refuses it. Memoized per (universe, ticker, lens)."""
+def own_series(tk, kind, res, progress=None):
+    """THE OWN-MOVES PATH OF tk UNDER LENS `kind` (rspy | rpair) ON THE CANDLES OF `res` (2026-10-13, step 4c: one rule at every size -
+    the lens reads the chart's own candles over the kept history to the slot under way, its window LENS_LOOK a count of them):
+    {kind, t, res, starts, ends (the candles' moments, nanoseconds), px (per candle, None where undefined), vol (the stock's own volume
+    per candle, shares), first (the candle the path is anchored at), betas, + the lens's metadata (rpair: pair)} - or {kind, t, res,
+    none: <why>} when the lens is UNDEFINED for the name (the browser then shows that reason; nothing is fabricated) or when the peers'
+    candles at this size would not fit the matrix's budget. Memoized per (dataset, name, lens, size, reach)."""
+    import exchange_time as XT
+    import world as _world
     if kind not in OWN_KINDS:
         raise ValueError(f"unknown own-moves lens {kind!r} (rspy|rpair)")
-    key = f"{_u_key(U)}|{tk}|{kind}"
+    ds = dq._load(); mx = ds["matrix"]
+    if tk not in ds["by_t"]:
+        raise ValueError(f"{tk}: not in the dataset")
+    cal = XT.Calendar.xnys()
+    reach = _reach(cal, res)
+    key = (ds["mtime"], tk, kind, res, reach)
     hit = _OWN.get(key)
     if hit is not None:
         return hit
-    base = base_record(tk)
-    if base is None or not base.get("px"):
-        raise ValueError(f"{tk}: not in the dataset")
+    a = int(mx["starts"][0])
+    spy = dq.holder_of("SPY", ds)
+    ids = [tk] + ([spy] if spy and spy != tk else [])
+    M1 = _world.matrix("full", dq.FLOOR, res, a, reach, _c.SESSION, ids=ids)
+    px = _nn(M1.vals("c", 0, M1.m)[M1.row[tk]]) if tk in M1.row else []
+    base = {"kind": kind, "t": tk, "res": res, "starts": np.asarray(M1.starts, dtype=np.int64), "ends": np.asarray(M1.ends, dtype=np.int64),
+            "vol": M1.vals("v", 0, M1.m)[M1.row[tk]] if tk in M1.row else None}
     if kind == "rspy":
-        r = own_rspy(U, base)
+        r = own_rspy(px, _nn(M1.vals("c", 0, M1.m)[M1.row[spy]])) if (spy is not None and spy in M1.row) else {"none": "no SPY series"}
     else:
-        r = own_rpair(U, base, tk)
-    r["kind"] = kind; r["t"] = tk
+        _n, _m, nbytes, _view = _world.fit("sp500", dq.FLOOR, res, a, reach, _c.SESSION)
+        if nbytes > _world.KEPT_BUDGET // 2:
+            r = {"none": "the peers' candles of %s over the history would take %.1f GB - more than the matrix keeps" % (XT.words(res), nbytes / 1e9)}
+        else:
+            M2 = _world.matrix("sp500", dq.FLOOR, res, a, reach, _c.SESSION)         # the same stretch at the same size: the same slots as M1's
+            keep = [i for i, t_ in enumerate(M2.ids) if t_ != tk]
+            r = own_rpair(px, M2.vals("c", 0, M2.m)[keep], [M2.ids[i] for i in keep])
+    r.update(base)
+    if r.get("pair") is not None:
+        r["pair"]["first"] = int(base["starts"][r["pair"]["first"]]) // 1_000_000 if 0 <= r["pair"]["first"] < len(base["starts"]) else None   # the moment the series starts (epoch ms), for a person
     if len(_OWN) >= 32:
         _OWN.pop(next(iter(_OWN)))
     _OWN[key] = r
     return r
 
 
-def lens_universe():
-    """The ONE peer universe of the pairwise lens: strategy.universe() — the S&P members' survivorship-masked
-    records + SPY (the browser's `stocks` / INSTR / BENCH.SPY)."""
-    return E.universe()
-
-
-def own_candles(tk, kind, res, t0=None, t1=None, progress=None, U=None):
-    """candles.candles(tk, res, own=kind): the own path as CLOSES-ONLY candles through candles.closes_candles - its value each trading day
-    built at any size by the one reducer, carrying the stock's RAW session volume (a fact of the sessions the path rides on; o/h/l/vw
-    stay null: a residual has no truth inside a day - a record of one value a trading day builds no candle inside a day, so none comes
-    out there). An undefined lens (own_meta(...)['none']) serves NO candles."""
-    if U is None:
-        U = lens_universe()
-    r = own_series(U, tk, kind, progress)
+def own_candles(tk, kind, res, t0=None, t1=None, progress=None):
+    """candles.candles(tk, res, own=kind): the own path as CLOSES-ONLY candles of `res` over the moments [t0, t1) (nanoseconds; None open)
+    - the chart's own candles, each carrying the stock's RAW volume there (a fact of the candles the path rides on; o/h/l/vw stay null: a
+    residual has no truth inside its candle). An undefined lens (own_meta(...)['none']) serves NO candles."""
+    r = own_series(tk, kind, res, progress)
     px = r.get("px")
     if px is None:
         return []
-    base = base_record(r["t"])
-    return _c.closes_candles(U["dates"], [(i, v) for i, v in enumerate(px) if v is not None], res, t0, t1, vols=base.get("vol"))
+    starts, ends = r["starts"], r["ends"]
+    c = np.array([np.nan if v is None else v for v in px], dtype=np.float64)
+    mid = (starts + ends) // 2
+    keep = ~np.isnan(c)
+    if t0 is not None:
+        keep &= mid >= int(t0)
+    if t1 is not None:
+        keep &= mid < int(t1)
+    n = int(keep.sum())
+    nan = np.full(n, np.nan)
+    vol = np.asarray(r["vol"], dtype=np.float64)[keep] if r.get("vol") is not None else nan.copy()
+    return _c.dicts({"start": starts[keep], "end": ends[keep], "o": nan.copy(), "h": nan.copy(), "l": nan.copy(), "c": c[keep], "v": vol, "vw": nan.copy(), "n": np.zeros(n)})
 
 
-def own_meta(tk, kind, U=None):
-    """The lens's metadata for the header badge / crosshair (everything own_series returns but the path):
-    {kind, t, first, betas, none?, rpair: pair}."""
-    if U is None:
-        U = lens_universe()
-    return {k: v for k, v in own_series(U, tk, kind).items() if k != "px"}
+def own_meta(tk, kind, res):
+    """The lens's metadata for the header badge / crosshair (everything own_series returns but the path): {kind, t, res, first, betas,
+    none?, rpair: pair + starts (the candles' starts, epoch ms - the per-candle columns nAt / betaAt are keyed by them)}."""
+    r = own_series(tk, kind, res)
+    out = {k: v for k, v in r.items() if k not in ("px", "vol", "starts", "ends")}
+    if r.get("pair") is not None:
+        out["starts"] = (np.asarray(r["starts"]) // 1_000_000).tolist()
+    return out
 
 
 # ================================================================ rigs (python viz/comove.py) ============
@@ -955,58 +981,105 @@ def _selftest():
     chk("tree: three groups of 8 by construction (0-7 / 8-15 / 16-23) at the root",
         groups == [[f"N{k:02d}" for k in range(0, 8)], [f"N{k:02d}" for k in range(8, 16)], [f"N{k:02d}" for k in range(16, 24)]], str(groups))
 
-    # (3) rpair by construction: group 1 IDENTICAL (so S's eight co-movers carry equal weights and their weighted
-    # return IS the composite), S = 2 x that return -> beta 2, path flat; the series starts at bar 61: 30 sessions
-    # of neighbourhood (CLU_MIN_OVERLAP) then 30 fitted bars (LENS_MIN_FIT).
+    # (3) THE LENSES ON MATRICES (2026-10-13): the rig's prices laid as matrices of its base size and folded to a coarser one, handed to the
+    #     lens through the world's own doors (world.matrix / world.fit / the dataset's by_t and SPY holder, monkeypatched for the rig)
+    import exchange_time as _XT
+    import world as _world
+    cal_r = _XT.Calendar.xnys()
+    rig_days = _rig_dates(N)
+    day_sz = _XT.size_named(1, "day")
+
+    def rig_M(names, PX, size, with_v=False):                   # the rig's matrix at `size`: the base size's candles folded (last close, summed volume)
+        base_M = _rig_matrix(names, PX, rig_days)
+        if size == day_sz:
+            M_ = base_M
+        else:
+            sl = _XT.slots(cal_r, int(base_M.starts[0]), int(base_M.ends[-1]), size, _XT.EVERY_PART)
+            st_ = np.array([x for x, _e in sl], dtype=np.int64); en_ = np.array([e for _x, e in sl], dtype=np.int64)
+            cube = np.full((len(names), len(st_), len(_world.FIELDS)), np.nan)
+            w_of = np.searchsorted(st_, np.asarray(base_M.starts), side="right") - 1
+            for i_ in range(len(names)):
+                for k_, w_ in enumerate(w_of.tolist()):
+                    c_ = base_M._cube[i_, k_, _world.FIELDS.index("c")]
+                    if c_ == c_ and w_ >= 0:
+                        cube[i_, w_, _world.FIELDS.index("c")] = c_
+                        cube[i_, w_, _world.FIELDS.index("v")] = np.nansum([cube[i_, w_, _world.FIELDS.index("v")], 1.0])
+            M_ = _world.Matrix("rig", 0.0, size, tuple(_XT.EVERY_PART), int(st_[0]), int(en_[-1]), list(names), st_, en_, _world.FIELDS, cube, None, 0, np.ones((len(names), len(st_)), dtype=bool), np.arange(len(st_)), False)
+        return M_
+
+    class _RigWorld:
+        """The rig's universe behind the world's doors: `set_px` the members' prices (name -> list), `own_px` every name's own (members and SPY)."""
+
+        def __init__(self, set_px, own_px):
+            self.set_px, self.own_px = set_px, own_px
+            base_ = _rig_matrix(["_"], [[1.0] * N], rig_days)
+            self.ds = {"mtime": ("rig", id(self)), "matrix": {"starts": np.asarray(base_.starts), "ends": np.asarray(base_.ends), "size": day_sz}, "dates": list(rig_days),
+                       "by_t": {t_: {"t": t_} for t_ in own_px}, "recs": [{"t": t_} for t_ in own_px]}
+
+        def matrix(self, kind, floor, size, a, b, parts, ids=None, flow=False):
+            names_ = list(ids) if ids is not None else list(self.set_px)
+            src = self.own_px if ids is not None else self.set_px
+            return rig_M([n_ for n_ in names_ if n_ in src], [src[n_] for n_ in names_ if n_ in src], size)
+
+        def fit(self, kind, floor, size, a, b, parts, ids=None):
+            return len(self.set_px), N, 0, True
+
+        def __enter__(self):
+            self._real = (_world.matrix, _world.fit, dq._load, dq.holder_of)
+            _world.matrix, _world.fit, dq._load = self.matrix, self.fit, (lambda: self.ds)
+            dq.holder_of = lambda ticker, ds=None: "SPY" if "SPY" in self.own_px else None
+            _OWN.clear()
+            return self
+
+        def __exit__(self, *a):
+            _world.matrix, _world.fit, dq._load, dq.holder_of = self._real
+            _OWN.clear()
+    # rpair by construction: group 1 IDENTICAL (so S's eight co-movers carry equal weights and their weighted return IS the composite),
+    # S = 2 x that return -> beta 2, path flat; the series starts at candle 61: 30 candles of neighbourhood (CLU_MIN_OVERLAP) then 30
+    # fitted ones (LENS_MIN_FIT)
     ident = path(f1)
     PX5 = [ident] * 8 + PXl[8:]
     S5 = [100.0]
     for i in range(1, N):
         S5.append(S5[-1] * (1 + 2 * f1[i]))
-    U5 = _rig_universe(names + ["S"], PX5 + [S5])
-    real_raw = E.raw_rec; raw_of = {}
-    E.raw_rec = lambda tk_: raw_of.get(tk_)                       # a name's own record is its full one (strategy.raw_rec): here the rig universe's, case by case
-    raw_of.update(U5["INSTR"])
-    r5 = own_series(U5, "S", "rpair")
-    lat = [z["t"] for z in r5["pair"]["latest"]]
-    chk("÷pairwise of S: latest neighbourhood = exactly group 1 (8), sorted by corr desc, nAt = 8 on the last bar, 0 before bar 31",
-        sorted(lat) == [f"N{k:02d}" for k in range(8)] and r5["pair"]["nAt"][N - 1] == 8 and r5["pair"]["nAt"][30] == 0 and r5["pair"]["nAt"][31] == 8
-        and all(r5["pair"]["latest"][k]["c"] >= r5["pair"]["latest"][k + 1]["c"] for k in range(len(lat) - 1)), str(lat) + str(r5["pair"]["nAt"][28:34]))
-    flat5 = all(abs(v / r5["px"][r5["first"] - 1] - 1) < 1e-9 for v in r5["px"] if v is not None)
-    chk("÷pairwise of S: path flat within 1e-9, beta 2.00, first bar 61 (30 + 30 by construction)", flat5 and r5["betas"] == [2.0] and r5["first"] == 61, str((r5["betas"], r5["first"])))
+    set5 = dict(zip(names + ["S"], PX5 + [S5]))
+    with _RigWorld(set5, dict(set5)):
+        r5 = own_series("S", "rpair", day_sz)
+        lat = [z["t"] for z in r5["pair"]["latest"]]
+        chk("÷pairwise of S: latest neighbourhood = exactly group 1 (8), sorted by corr desc, nAt = 8 on the last candle, 0 before candle 31",
+            sorted(lat) == [f"N{k:02d}" for k in range(8)] and r5["pair"]["nAt"][N - 1] == 8 and r5["pair"]["nAt"][30] == 0 and r5["pair"]["nAt"][31] == 8
+            and all(r5["pair"]["latest"][k]["c"] >= r5["pair"]["latest"][k + 1]["c"] for k in range(len(lat) - 1)), str(lat) + str(r5["pair"]["nAt"][28:34]))
+        flat5 = all(abs(v / r5["px"][r5["first"] - 1] - 1) < 1e-9 for v in r5["px"] if v is not None)
+        chk("÷pairwise of S: path flat within 1e-9, beta 2.00, first candle 61 (30 + 30 by construction); the series' start a moment (that candle's)",
+            flat5 and r5["betas"] == [2.0] and r5["first"] == 61 and r5["pair"]["first"] == int(r5["starts"][61]) // 1_000_000, str((r5["betas"], r5["first"])))
+        m5 = own_meta("S", "rpair", day_sz)
+        chk("own_meta: the lens metadata without the path, the candles' starts beside the per-candle columns (nAt, betaAt), keyed by them",
+            "px" not in m5 and len(m5["starts"]) == len(m5["pair"]["nAt"]) == N and m5["starts"][0] == int(r5["starts"][0]) // 1_000_000)
     # peers FLAT (all constant prices) -> correlations 0 -> no co-mover ever -> undefined (never a fabricated series)
-    S = S5
-    U6 = _rig_universe(names + ["S"], [[100.0] * N] * 24 + [S])
-    raw_of.clear(); raw_of.update(U6["INSTR"])
-    r6 = own_series(U6, "S", "rpair")
-    chk("flat peers: ÷pairwise undefined (none), not a fabricated path", r6.get("px") is None and "no co-mover" in r6.get("none", ""))
-
-    # (4) rspy by construction: SPY = path(f1); X = f1 (IS the market) -> ÷SPY flat.
+    set6 = dict(zip(names + ["S"], [[100.0] * N] * 24 + [S5]))
+    with _RigWorld(set6, dict(set6)):
+        r6 = own_series("S", "rpair", day_sz)
+        chk("flat peers: ÷pairwise undefined (none), not a fabricated path", r6.get("px") is None and "no co-mover" in r6.get("none", ""))
+    # (4) rspy by construction: SPY = path(f1); X = f1 (IS the market) -> ÷SPY flat, at the base size and at weeks (computed on the week candles themselves)
     spy = path(f1)
-    secn = {f"Q{k}": "Q" for k in range(4)}
     Qs = [path(f1 + f2) for _ in range(4)]
     Xs = path(f1)
-    Xh = path(f1 + (4 / 11) * f2)
-    U7 = _rig_universe(["X", "XH"] + list(secn), [Xs, Xh] + Qs, sectors={"X": "Q", "XH": "Q", **secn}, spy=spy)
-    raw_of.clear(); raw_of.update(U7["INSTR"])
-    r7 = own_series(U7, "X", "rspy")
-    chk("÷SPY of a stock that IS SPY: flat at px[first] within 1e-12", all(abs(v / Xs[0] - 1) < 1e-12 for v in r7["px"] if v is not None) and r7["first"] == 0, str(r7.get("first")))
-    wk = own_candles("X", "rspy", "1W", U=U7)
-    chk("closes-only candles through the ONE resampler: 1W buckets the own path (c only, o/h/l/vw None), 5 sessions per full week, v = the week's RAW volume",
-        len(wk) > 10 and all(c["o"] is None and c["vw"] is None and c["c"] is not None for c in wk) and wk[1]["di"] - wk[1]["diStart"] == 4 and wk[1]["v"] is not None)
-    dy = own_candles("X", "rspy", "1D", U=U7)
-    chk("1D own candles: one per own bar, v = the day's raw volume, c = the own path", len(dy) == sum(1 for v in r7["px"] if v is not None) and all(c["c"] is not None for c in dy))
-    _OWN.clear()
-    chk("own_meta: the lens metadata without the path (kind/t/first, no px)", (lambda m: m["kind"] == "rspy" and m["t"] == "X" and m["first"] == 0 and "px" not in m)(own_meta("X", "rspy", U=U7)))
-    chk("own-moves at 5 minutes: none - a path of one value a trading day builds no candle inside a day (one rule at every size), never a fabrication",
-        own_candles("X", "rspy", "5m", U=U7) == [])
-    chk("an undefined lens serves NO candles (÷pairwise with fewer than 20 candidate peers)", own_candles("X", "rpair", "1D", U=U7) == [] and own_meta("X", "rpair", U=U7).get("none"))
-    try:
-        own_series(U7, "X", "rclu"); dead = False
-    except ValueError:
-        dead = True
-    chk("the retired lenses (÷cluster on the old grid, ÷all) are refused by name - no old code", dead and OWN_KINDS == ("rspy", "rpair"))
-    E.raw_rec = real_raw
+    set7 = dict([("X", Xs)] + [(f"Q{k}", Qs[k]) for k in range(4)])
+    with _RigWorld(set7, dict(set7, SPY=spy)):
+        r7 = own_series("X", "rspy", day_sz)
+        chk("÷SPY of a stock that IS SPY: flat at px[first] within 1e-12", all(abs(v / Xs[0] - 1) < 1e-12 for v in r7["px"] if v is not None) and r7["first"] == 0, str(r7.get("first")))
+        wk = own_candles("X", "rspy", "1W")
+        chk("ONE RULE AT EVERY SIZE: the lens at 1-week candles is computed on the week candles themselves - closes only (o/h/l/vw None), a full week carrying the five sessions' volume, flat at the first week's close (anchored at the series' first candle of that size)",
+            len(wk) > 10 and all(c["o"] is None and c["vw"] is None and c["c"] is not None for c in wk) and abs(wk[5]["v"] * 1e6 - 5.0) < 1e-9 and all(abs(c["c"] / wk[0]["c"] - 1) < 1e-12 for c in wk), str([(c["v"], c["c"]) for c in wk[:3]]))
+        dy = own_candles("X", "rspy", day_sz)
+        chk("own candles at the base size: one per candle with a path value, v = the candle's raw volume, c = the own path", len(dy) == sum(1 for v in r7["px"] if v is not None) and all(c["c"] is not None for c in dy))
+        chk("own_meta: the lens metadata without the path (kind/t/res/first, no px)", (lambda m: m["kind"] == "rspy" and m["t"] == "X" and m["first"] == 0 and "px" not in m)(own_meta("X", "rspy", day_sz)))
+        chk("an undefined lens serves NO candles (÷pairwise with fewer than 20 candidate peers)", own_candles("X", "rpair", day_sz) == [] and own_meta("X", "rpair", day_sz).get("none"))
+        try:
+            own_series("X", "rclu", day_sz); dead = False
+        except ValueError:
+            dead = True
+        chk("the retired lenses (÷cluster on the old grid, ÷all) are refused by name - no old code", dead and OWN_KINDS == ("rspy", "rpair"))
     # (7) the subsector map: a ticker in two groups is refused (the JS's SUBSEC_OF kept the LAST group silently)
     m = I.subsector_map({"a": ["X", "Y"], "b": ["Z"]})
     chk("subsector_map: unique tickers resolve to their group", m["X"][0] == "a" and m["Z"][0] == "b" and m["X"][1] == ["X", "Y"])
@@ -1043,7 +1116,8 @@ def _selftest():
     chk("events relation: r.0<->p.0 mutual, r.1's best is p.0 (a fragment), r.3<->p.5 mutual on the tie by id, p.9's best is r.3 (ended in it), r.2 matches nothing",
         mm == {"r.0": "p.0", "r.3": "p.5"} and bc.get("r.1") == "p.0" and bp.get("p.9") == "r.3" and "r.2" not in bc)
     # (8) same-shape rigs never share a memo: identical names/N, different prices -> different universe keys
-    chk("rig universes keyed by CONTENT (U2-with-S vs U5 vs U6 share names+N, differ in prices)", len({_u_key(_rig_universe(names + ["S"], PXl + [S])), _u_key(U5), _u_key(U6)}) == 3)
+    chk("rig universes keyed by CONTENT (three rigs sharing names+N, differing in prices)",
+        len({_u_key(_rig_universe(names + ["S"], PXl + [S5])), _u_key(_rig_universe(names + ["S"], PX5 + [S5])), _u_key(_rig_universe(names + ["S"], [[100.0] * N] * 24 + [S5]))}) == 3)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
@@ -1867,7 +1941,7 @@ if __name__ == "__main__":
         for w in (126, 504):
             t0 = time.time(); s = world_tree(Struct(U["kind"], U["floor"], dq.SIZE, "%dD" % w, int(dq._load()["matrix"]["ends"][-1]))); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
         for k in OWN_KINDS:
-            t0 = time.time(); r = own_series(U, "MSFT", k); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
+            t0 = time.time(); r = own_series("MSFT", k, dq.SIZE); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
             t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
         sys.exit(0)
     sys.exit(0 if _selftest() else 1)

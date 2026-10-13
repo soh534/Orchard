@@ -869,7 +869,8 @@
     const liveAsk = urls.some(u => u.indexOf("t1=") < 0);
     const shown = !!L && L.b === L.bv.n - 1 && !!L.bv.candles[L.bv.n - 1].forming;
     const lastSettled = L ? (() => { for (let k = L.bv.n - 2; k >= 0; k--) { if (L.bv.candles[k].date <= dates[dates.length - 1]) { return k; } } return -1; })() : -1;   // the newest candle of a settled day (the day under way may hold several candles already)
-    const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) == null && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;
+    const fakeT = L ? L.bv.candles[L.bv.n - 1].t : null;
+    const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) === (fakeT >= _life[1] ? null : dayOf(fakeT)) && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;   // the candle under way takes its day from its own moment (none past the kept life) - never the last settled day by a clamp; between a close and the next open the fake candle begins inside the last kept day and reads that day
     const said = /last candle under way \(the feed runs 15 minutes behind\)/.test(rangeL);   // the header's note on a candle under way (its end ahead of the clock)
     const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c.forming) && !P2.bv.candles.some(c => c.forming);
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
@@ -4232,7 +4233,7 @@
       const up = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] <= G[e - 1] && M[e] > G[e];
       const dn = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] >= G[e - 1] && M[e] < G[e];
       const done = R.filter(x => x.why !== "open" && Lc[x.b].date < today);
-      const entriesOk = R.filter(x => x.a >= 1 && Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.filter(x => x.b >= 1).every(x => dn(x.b - 1));   // a cross before the chart's first candle has no served value to hold it to (a run starts at the series' first candle)
+      const entriesOk = R.filter(x => x.a >= 2 && Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.filter(x => x.b >= 2).every(x => dn(x.b - 1));   // a cross is read from two served candles (the one before it and its own): an entry on the window's second candle crossed on its first, whose predecessor lies before the window - no served value to hold it to (a run starts at the series' first candle)
       const openAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.o])));
       let n = 0, bad = 0;
       for (const x of done.filter(x => x.a >= 0)) {               // entered on the chart: its members' own opens there

@@ -4,7 +4,7 @@
 # rebuild is done when this list is empty.
 # Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; day-api = the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time
 app/index.html                           day-list          25
-app/index.html                           day-word          65
+app/index.html                           day-word          62
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1
 app/serve.py                             day-api           10
@@ -33,7 +33,7 @@ library/candles.py                       day-api           50
 library/candles.py                       day-key            4
 library/candles.py                       day-list           4
 library/candles.py                       day-word          41
-library/comove.py                        day-key            2
+library/comove.py                        day-key            1
 library/dataset_meta.py                  day-api            2
 library/dataset_meta.py                  day-word           4
 library/dataset_query.py                 day-key            6

@@ -2267,6 +2267,7 @@ function barsViewFromCandles(cd) {
   return bv;
 }
 function bvLabels(bv) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { out[k] = bv.labelAt(k); } return out; }   // x-axis labels for plotPane, in bar space
+function bvOwnCol(bv, ownM, arr) { const by = new Map(); (ownM.starts || []).forEach((s0, i) => by.set(s0, arr[i])); const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = by.get(bv.candles[k].t); out[k] = v == null ? null : v; } return out; }   // a served per-candle column (the lens's, keyed by the candle's start) -> this bv's bar space
 function bvDayCol(bv, arr) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = arr[bv.dateIndexOf(k)]; out[k] = v == null ? null : v; } return out; }   // a full-calendar (day-indexed) served column -> this bv's bar space (a W/M bar reads the value at its LAST day)
 function pinSpanFor(bv) {                          // the pinned stretch of time on THIS bv's candles -> [a,b] (plotPane's shape) or null. ONE RULE AT EVERY SIZE (2026-10-11): the candles whose stretch [t, tEnd) overlaps the pinned candle's - a finer one's candles inside it, a coarser one's that holds it
   if (!_pin || !bv.n) { return null; }
@@ -3309,7 +3310,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   const ownM = bv.src && bv.src.own;                // an own-moves series: the served lens metadata rides into the crosshair — per-bar peer vintage / co-mover count + the beta fitted from its past (day-indexed on the server; mapped onto this bv's bars — presentation)
   if (ownM && ownM.pit && ownM.pit.vintOf) { priceOpts.pit = { vints: ownM.pit.vints, vintOf: bvDayCol(bv, ownM.pit.vintOf), betaAt: bvDayCol(bv, ownM.pit.betaAt) }; }
-  if (ownM && ownM.pair && ownM.pair.nAt) { priceOpts.pair = { cut: ownM.pair.cut, nAt: bvDayCol(bv, ownM.pair.nAt), betaAt: bvDayCol(bv, ownM.pair.betaAt) }; }
+  if (ownM && ownM.pair && ownM.pair.nAt) { priceOpts.pair = { cut: ownM.pair.cut, nAt: bvOwnCol(bv, ownM, ownM.pair.nAt), betaAt: bvOwnCol(bv, ownM, ownM.pair.betaAt) }; }   // the lens's per-candle columns, keyed by the candles' starts (the lens is computed on the chart's own candles, 2026-10-13)
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
   if ($("showVP").checked && hasVol && b >= 0) {    // THE PROFILE COLUMN: the server's bins for the visible candles (viz/profiles.py), drawn in the right-hand gutter; a ledger's dollar step is the client's pixel law
     const rq = profileRequest(t, bv, inst, a, b);
@@ -3879,7 +3880,7 @@ function ownBadgeHtml(t, own, e) {                 // the header's ÷ badge for 
       + " with THIS STOCK over the trailing " + p.look + " sessions ending the day before the bar — no chaining, so an unrelated name can never arrive via a mutual friend."
       + " Peers are WEIGHTED BY their correlation, so a name drifting across the cut contributes ~0 instead of jerking the line, and stronger evidence counts for more."
       + " Membership is re-struck EVERY BAR: hover any bar for the count in force there. A bar with fewer than " + LENS_MIN_PEERS + " co-movers is drawn as a GAP, never guessed."
-      + " Series starts " + dayLabel(p.first) + ". Today: " + (top || "none") + "."
+      + " Series starts " + (p.first == null ? "?" : nyLabel(p.first)) + ". Today: " + (top || "none") + "."
       + " — BOUNDS: the candidate universe is TODAY'S S&P 500 membership (survivorship, same as every other lens here), and the " + p.cut.toFixed(2)
       + " cut is a JUDGMENT inherited from the map's edge threshold — it decides what gets subtracted, so it is the first thing a sensitivity sweep should test.";
   } else {
