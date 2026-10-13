@@ -3927,9 +3927,9 @@
       const [bt, ch, cs] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b, "1D"))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + win + "&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + win).then(r => r.json())]);
       if (bt.error || ch.error || cs.error) { throw new Error(bt.error || ch.error || cs.error); }
       const C = cs.candles;                                                       // the chart's candles over the window: a rect's bar -> the candle's moment
-      const legs = bt.bt.legs.filter(x => x.inT > C[0].t && x.outT != null && x.outT < C[C.length - 1].t).map(x => x.inT + "|" + x.outT + "|" + x.inPrice.toFixed(6) + "|" + x.outPrice.toFixed(6));
-      const rects = ch.rects[cfg.spec].filter(x => x.a > 0 && x.b < C.length - 1).map(x => C[x.a].t + "|" + C[x.b].t + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6));
-      const same = legs.length > 3 && legs.join() === rects.join();   // trades begun inside the window and closed before its end (one held into the window is booked at its first day by the test)
+      const legs = bt.bt.legs.filter(x => x.inT > C[0].t && x.why !== "open").map(x => x.inT + "|" + x.outT + "|" + x.inPrice.toFixed(6) + "|" + x.outPrice.toFixed(6));   // THE CLOSED TRADES begun inside the window: an open trade is no fill - the test marks it at the window's last candle, the chart draws it to the last settled one, and the two ends part once the newest day is in the data (2026-10-14) - each side says "open" itself
+      const rects = ch.rects[cfg.spec].filter(x => x.a > 0 && x.why !== "open").map(x => C[x.a].t + "|" + C[x.b].t + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6));
+      const same = legs.length > 3 && legs.join() === rects.join();   // trades begun inside the window and closed (one held into the window is booked at its first day by the test)
       ok = listed && entered && specOk && same;
       note = "offered in the picker=" + listed + " · picked: the test runs it on AAPL with no fill/side box=" + entered + " · on daily candles, its spec stating next open both=" + specOk + " (" + (cfg ? cfg.res : "-") + ")" + " · the last 400 days: " + legs.length + " test trades, " + rects.length + " chart trades, the same entry/exit day and price=" + same;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
