@@ -33,6 +33,8 @@
   const savedView = localStorage.getItem(VIEWKEY);   // restored at the end — the test's clicks must not overwrite the user's saved layout
   if (window.__bootWindow) { await window.__bootWindow; }   // the boot's default window has landed: no step races its reply
   const dates = Array.from(_slots["1D"].starts, nyDate), _calT = { pre: _slots["1D"].starts, post: _slots["1D"].ends };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them (the page holds no list of days since step 4 - a test world is written by its dates); the sliders at 1-day candles count the same days
+  const thumb = (id, k) => { $(id).value = k; $(id).dispatchEvent(new Event("input", { bubbles: true })); };   // the rig's hand on a slider: a set or a restore is a move (the cursor is a moment; the thumb alone holds nothing)
+  const slotLabel = (kind, k) => { const S = paneSlots(kind); return S ? nyLabel(S.ends[Math.max(0, Math.min(S.n - 1, k))]) : ""; };   // a cursor set at the slider's notch k reads as the moment that slot ends (the cursor is a moment)
   const dayIx = ms => dayOf(ms);                   // a moment's kept trading day (a record's life is moments: first, last)
   const _dayIdx = new Map(dates.map((d, i) => [d, i])), _dayEndedBy = ms => slotEndedBy("1D", ms);   // the rig's date -> day index, and the last trading day ended by a moment (the page's own were deleted with its day grid)
 
@@ -127,7 +129,7 @@
   if ($("cmNode").value !== "zoom") { $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved "solid" node mode draws no atom dots, and the pane's landing check reads them (2026-09-08)
   if ($("clusterTile").value !== "members") { $("clusterTile").value = "members"; $("clusterTile").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: member tiles (2026-09-08)
   for (const id of ["cmPredict", "mapPredict"]) { if ($(id) && $(id).value !== "off") { $(id).value = "off"; $(id).dispatchEvent(new Event("input", { bubbles: true })); } }   // deterministic baseline: no prediction mode (2026-09-09)
-  _cmCurRestored = false; _cmCurInit = false;      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
+  _cur = { map: null, pane: null, rank: null };      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21D"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if (rankOn()) { setRank(false); }
@@ -419,7 +421,7 @@
       setView(days(dates.length - 165, dates.length - 40, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
-      await awaitFrame(() => rankStamp("asof") === paneLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed slot
+      await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed slot
       const row = $("rankBody").querySelector(".rrow");
       if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed)"); }
       const tkc = row.dataset.tk;
@@ -631,7 +633,7 @@
 
   await step("tile click: the bar size and the period stay", async () => {
     const keepTk = selectedTicker, keepSlider = $("slider").value; const keepView = { ...view };
-    $("slider").value = dates.length - 1;
+    thumb("slider", dates.length - 1);
     const set = days(dates.length - 21, dates.length - 1, "1D");
     setView(set, true);
     const before = JSON.stringify(view);
@@ -640,7 +642,7 @@
     const ok = $("stockInterval").value === set.res && JSON.stringify(view) === before && selectedTicker === ID.AAPL;
     log(ok, "tile click: the bar size and the period stay",
         ok ? "a 1-month window on daily bars: a stock click charts AAPL, 1D and the window kept" : `interval=${$("stockInterval").value} view=${JSON.stringify(view)} before=${before} tk=${selectedTicker}`);
-    $("slider").value = keepSlider; selectedTicker = keepTk; view = { ...keepView }; _viewSig = ""; _applyView(); _stockKey = ""; render(); paint();
+    thumb("slider", keepSlider); selectedTicker = keepTk; view = { ...keepView }; _viewSig = ""; _applyView(); _stockKey = ""; render(); paint();
   });
 
   // 14b2 — THE PANEL'S STATE IS SINGLE-OWNER: changing the window must never blank the panel, and must never
@@ -1069,7 +1071,7 @@
       const cur = +$("cmSlider").value, want = Math.max(0, cur - 5);
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input"));
       const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === paneLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === _calT.post[cur]) break; await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === _calT.post[cur]) break; await new Promise(r => setTimeout(r, 400)); }
       const v3 = { ...window.__worldVis };
       const linOk = v3.prevB === _calT.post[cur] && v3.continued >= 3;
       lawOk = lawOk && linOk;
@@ -1077,7 +1079,7 @@
       $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input"));
       {
         const t3 = Date.now();
-        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === paneLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === _calT.post[want]) break; await new Promise(r => setTimeout(r, 400)); }
+        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === _calT.post[want]) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
         const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; drawComoveView(); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
@@ -1263,7 +1265,7 @@
     try {
       if (!was.comove) { click($("dockComove")); paint(); }
       if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
-      $("cmPeriod").value = "252D"; $("cmPeriod").dispatchEvent(new Event("input"));
+      $("cmPeriod").value = "-252D"; $("cmPeriod").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "+21D"; $("cmColorWin").dispatchEvent(new Event("input"));
       drawComoveView();
       await until(() => winFit("-252D") && winFit("+21D"), 15000); drawComoveView();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
@@ -1273,8 +1275,8 @@
       cs.value = last; cs.dispatchEvent(new Event("input")); drawComoveView();
       const hi1 = +cs.value;
       cmStepBy(1); const hi2 = +cs.value;          // a step past the end stays
-      okP = +cs.min === 251 && +cs.max === last - 21 && pr.lo === 251 && pr.hi === last - 21 && lo1 === 251 && hi1 === last - 21 && hi2 === last - 21 && cs.title.indexOf(dates[251]) >= 0 && cs.title.indexOf(dates[last - 21]) >= 0;
-      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (last - 21) + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(dates[251]) >= 0 ? "names both dates" : "MISSING"));
+      okP = +cs.min === 251 && +cs.max === last - 21 && pr.lo === 251 && pr.hi === last - 21 && lo1 === 251 && hi1 === last - 21 && hi2 === last - 21 && cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0;   // the tooltip names the range's two moments
+      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (last - 21) + "; pr " + pr.lo + ".." + pr.hi + ", last " + last + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0 ? "names both moments" : "MISSING"));
       // frozen + since freeze: the structure no longer binds (min = the session after the freeze date), the return window is the freeze one (max = last)
       const c0 = +cs.value;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
@@ -1289,8 +1291,8 @@
       $("tileWindow").value = "-252D"; $("colorOffset").value = "+63D"; render(); paint();
       await until(() => winFit("-252D") && winFit("+63D"), 15000); render(); paint();   // the map's windows laid too
       const sl = $("slider"), mr = cursorRange("map");
-      sl.value = 0; render(); const mlo = +sl.value;
-      sl.value = last; render(); const mhi = +sl.value;
+      sl.value = 0; sl.dispatchEvent(new Event("input", { bubbles: true })); render(); const mlo = +sl.value;
+      sl.value = last; sl.dispatchEvent(new Event("input", { bubbles: true })); render(); const mhi = +sl.value;
       $("fwd").click(); const mhi2 = +sl.value;   // the map's own step button (the suite's step() is the step RUNNER)
       okM = mr.lo >= 251 && mr.hi === last - 63 && +sl.max === last - 63 && mlo === +sl.min && mhi === last - 63 && mhi2 === last - 63;
       notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (last - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
@@ -1300,11 +1302,11 @@
       $("cmPeriod").value = was.cmPeriod; $("cmPeriod").dispatchEvent(new Event("input")); $("cmColorWin").value = was.cmColorWin;
       $("sizeMetric").value = was.sizeMetric; $("tileWindow").value = was.tileWindow; $("colorOffset").value = was.colorOffset; $("mapGroup").value = was.mapGroup; $("mapGroup").dispatchEvent(new Event("input"));
       render();                                    // ranges back to the inherited windows before the cursors are put back
-      $("slider").value = was.slider; $("cmSlider").value = was.cmSlider; $("cmSlider").dispatchEvent(new Event("input"));
+      thumb("slider", was.slider); $("cmSlider").value = was.cmSlider; $("cmSlider").dispatchEvent(new Event("input"));
       if (!was.comove) { click($("dockComove")); paint(); }
       render();
     }
-    log(okP && okF && okM, "cursor bounds: each cursor's range is its consumer's windows, steps stop at the ends", notes.join(" · ") + " · " + Math.round((Date.now() - t0b) / 1000) + "s");
+    log(okP && okF && okM, "cursor bounds: each cursor's range is its consumer's windows, steps stop at the ends", "pane=" + okP + " frozen=" + okF + " map=" + okM + " · " + notes.join(" · ") + " · " + Math.round((Date.now() - t0b) / 1000) + "s");
   });
 
   // Freeze at the landed frame, step the pane's cursor back one step: the SAME tree stays adopted, every position is
@@ -1324,7 +1326,7 @@
       if (!(await landed(cur0, 400000))) { notes.push("the cursor's frame never landed"); }
       const treeKey0 = _cmw.key, snap = () => { const m2 = new Map(); for (const it of _cmw.lay.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; }, pos0 = snap(), csig0 = _cmwColor(_cmw.vis.ids).sig;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
-      const step2 = +$("cmStep").value || 5, cur1 = Math.max(0, cur0 - step2);
+      const cur1 = Math.max(0, cur0 - 5);
       $("cmSlider").value = cur1; $("cmSlider").dispatchEvent(new Event("input"));
       const t2 = Date.now(); let coloured = false;
       while (Date.now() - t2 < 400000) { drawComoveView(); const c2 = _cmwColor(_cmw.vis.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
@@ -1513,7 +1515,7 @@
     const contOk = notHeld.length ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
     const agree = !!ent && !ent.loading && !!ent.root && _mapTree.key === wm.key + "|" + uSet2;
     const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
-    const fW = winFit("-" + ($("cmWindow").value || "126D")), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
+    const fW = winFit($("cmWindow").value || "-126D"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
     const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === notHeld.length;
     // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
@@ -1586,7 +1588,7 @@
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
     let notes = [], okCtl = false, okOpt = false, okPin = false, okMem = false, okCol = false, okLeg = false, okRange = false, okSince = false, okGone = false, okBack = false;
-    const setCur = async k => { $("slider").value = k; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); await until(() => mapStamp("asof") === paneLabel("map", +$("slider").value) && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint(); };
+    const setCur = async k => { $("slider").value = k; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); await until(() => mapStamp("asof") === slotLabel("map", +$("slider").value) && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint(); };
     const member = () => { const m2 = new Map(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (!d2) { continue; } const top2 = d2.ancestors().find(a2 => a2.depth === 1), nm = top2 ? String(top2.data.name || "") : ""; if (d2.data.row) { m2.set(d2.data.row.s.t, nm); } else { for (const L of d2.leaves()) { if (L.data.row) { m2.set(L.data.row.s.t, nm); } } } } return m2; };
     const colSig = () => [...$("map").querySelectorAll("g.leaf rect")].slice(0, 400).map(r => r.getAttribute("fill")).join("");
     try {
@@ -1657,7 +1659,7 @@
       setRank(true); paint(); const logHid = $("sizeLog").parentElement.style.display === "none"; setRank(false); paint();
       okCtl = okCtl && logHid && $("sizeLog").parentElement.style.display !== "none";   // log exists only under "area"
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 8000);
+      const tSec = performance.now(); const secLanded = await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 60000); notes.push("sector frame landed=" + secLanded + " in " + Math.round(performance.now() - tSec) / 1000 + " s");   // a cold server's first sector frame (its territory scores) took longer than 8 s
       const sec = new Set([...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t));
       let top = topOf();
       const gics = top.map(c => GICS_ORDER.indexOf(c.data.name)); okSec = top.length >= 8 && nonDec(gics);   // sectors in GICS order
@@ -1718,7 +1720,7 @@
   // one weekly step the kept chains keep their names (unless the bearer left) and their relative slots, newborns wear ✦, and the
   // followed chain is outlined or reported lost.
   await step("cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", async () => {
-    const wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasCm = _dockOpen.comove, wasCU = $("cmUniverse").value, wasSt = $("step").value;
+    const wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasCm = _dockOpen.comove, wasCU = $("cmUniverse").value, wasRes = $("mapCurRes").value;
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
@@ -1726,6 +1728,9 @@
     try {
       $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      $("mapCurRes").value = "1W"; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); await until(() => _slots["1W"], 20000);   // the unit a press moves by: one week
+      for (let w8 = 0; w8 < 8; w8++) { click($("back")); }   // eight weeks back first: the frame stepped INTO must be one this page has not named yet (names are fixed at first arrival - a frame first seen at the live edge keeps its leaders' names), and from the live edge nothing lies ahead
+      paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 120000); paint();
       const wm = comoveWindow("map"), ent = mapTree().tree;   // the map's own adopted entry (it carries the prev it was matched against)
       const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = nd.atoms || []; } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
@@ -1736,9 +1741,9 @@
       okHover = /lineage since \d{4}-\d{2}-\d{2}/.test(hov);
       okLeg = /names: by continuity/.test($("legClu").textContent);
       const names0 = boxes.map(c => c.data.id + "=" + c.data.name).join();
-      $("step").value = wasSt === "1" ? "5" : "1"; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the cadence is not an input to a name
-      $("step").value = wasSt; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      $("mapCurRes").value = [...$("mapCurRes").options].find(o => o.value !== wasRes).value; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the scrub unit is not an input to a name (the moment stays)
+      $("mapCurRes").value = wasRes; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
       notes.push(boxes.length + " boxes named by the registry's own name=" + okFlat + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
       // CONTINUITY across one weekly step: the boxes matched to the previous frame keep their name and chain; under the continuity
       // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
@@ -1746,11 +1751,15 @@
       const slot0 = topOf().filter(c => c.data.own).map(c => c.data.chain);
       _follow = { nodeId: boxes[0].data.id, b: wm.b, name: boxes[0].data.name }; paint();
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
-      $("step").value = "5"; $("step").dispatchEvent(new Event("input", { bubbles: true })); click($("fwd")); paint();
-      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").k === wm.k + 5 && /^\d+ stocks/.test($("status").textContent), 120000); paint();
+      click($("fwd")); paint();                     // one week on
+      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").b > wm.b && /^\d+ stocks/.test($("status").textContent), 120000); paint();
       const ent2 = mapTree().tree, boxes2 = topOf().filter(c => c.data.own);
       const kept = boxes2.filter(c => chains0.has(c.data.chain));
-      const okCont = !!(ent2 && ent2.events) && kept.length > boxes2.length / 2 && kept.every(c => c.data.name === chains0.get(c.data.chain) || !own[c.data.id] || !own[c.data.id].includes(chains0.get(c.data.chain)));   // a kept chain keeps its name unless the bearer left (then the registry re-named it, by the rule)
+      const stayed = c => ((c.data.nd && c.data.nd.atoms) || []).includes(chains0.get(c.data.chain));   // the old bearer is still among the node's OWN atoms in THIS frame (the own name is the largest own atom; a bearer sunk into a child has left)
+      const reshaped = c => { const ev = cluEvent(c.data.nd, ent2); return !!(ev && (ev.split || ev.merged)); };   // a lineage reshaped this frame (a fragment born out of its predecessor, or predecessors merged) is named anew by the server's rule
+      const renamed = kept.filter(c => c.data.name !== chains0.get(c.data.chain) && stayed(c) && !reshaped(c));   // a kept lineage renamed while its bearer stayed and nothing reshaped it: the law broken
+      const okCont = !!(ent2 && ent2.events) && kept.length > boxes2.length / 2 && renamed.length === 0;
+      if (renamed.length) { notes.push("renamed with the bearer inside (frames b0=" + wm.b + " b1=" + comoveWindow("map").b + ", set " + $("mapUniverse").value + ", win " + wm.win + " " + wm.res + "): " + renamed.slice(0, 6).map(c => chains0.get(c.data.chain) + "->" + c.data.name + "@" + c.data.id + "[own " + ((c.data.nd && c.data.nd.atoms) || []).length + "]").join(" ")); }   // a kept chain keeps its name unless the bearer left (then the registry re-named it, by the rule)
       const slot1 = boxes2.map(c => c.data.chain).filter(ch => chains0.has(ch));
       const okSlots = slot1.join() === slot0.filter(ch => slot1.includes(ch)).join();   // the kept lineages sit in the same relative order
       const marks = boxes2.filter(c => c.data.mark).length, born = boxes2.filter(c => cluEvent(c.data.nd, ent2) && !cluEvent(c.data.nd, ent2).prev).length;
@@ -1775,7 +1784,7 @@
       $("cmUniverse").value = wasCU; $("cmUniverse").dispatchEvent(new Event("input"));
       $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
-      $("step").value = wasSt; $("step").dispatchEvent(new Event("input", { bubbles: true }));
+      $("mapCurRes").value = wasRes; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true }));
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     }
     log(okFlat && okTree && okPane && okHover && okLeg && okStep && okCont2, "cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", notes.join(" · ") + " · legend=" + okLeg);
@@ -1811,7 +1820,7 @@
       if (_dockOpen.map) { click($("dockMap")); }
       paint(); await new Promise(r => setTimeout(r, 400));
       const n0 = performance.getEntriesByType("resource").length;
-      $("slider").value = Math.max(0, sl - 47); render(); paint();   // a fresh cursor: every input of a shown treemap would be a new fetch
+      thumb("slider", Math.max(0, sl - 47)); render(); paint();   // a fresh cursor: every input of a shown treemap would be a new fetch
       await new Promise(r => setTimeout(r, 1500));
       const asked = performance.getEntriesByType("resource").slice(n0).map(e => e.name.replace(/^.*?:\/\/[^/]+/, "")).filter(u => /^\/(members|derive|gderive|world|wderive)\b/.test(u) && !/name=(rankrows|marketrows|offexrows)/.test(u));   // the List's own rows are the List's business, not the treemap's
       const bar = !!$("status")._jobPoll || /·\s*\d+s\b/.test($("status").textContent) || !!$("status").querySelector(".bar");
@@ -1820,7 +1829,7 @@
       ok = asked.length === 0 && !bar && reopened;
       note = "closed: " + asked.length + " treemap requests" + (asked.length ? " (" + asked.slice(0, 3).join(", ") + ")" : "") + ", bar=" + bar + " · reopened asks again=" + reopened;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("slider").value = sl; if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
+    finally { thumb("slider", sl); if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "a closed treemap asks for nothing: no metric, membership, score or tree request on a step", note);
   });
 
@@ -2239,7 +2248,7 @@
     try {
       selectedTicker = ID.AAPL; setView(days(dates.length - 385, dates.length - 260, "1D"), true); paint();
       const v0 = JSON.stringify(view);
-      $("slider").value = dates.length - 300;
+      thumb("slider", dates.length - 300);
       chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2), "suite"); paint(); const vg = JSON.stringify(view);
       chartAtCursor(ID.AAPL); paint(); const v1 = JSON.stringify(view), t1 = selectedTicker;
       $("slider").value = dates.length - 200; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
@@ -2259,7 +2268,7 @@
       ok = daily && still && dragged;
       note = "daily: the header, a stock, another after the date moved - the window the same=" + daily + " | 2-hour at " + dates[dates.length - 400] + ": " + h0 + ", after four clicks " + hs.join(" / ") + " =" + still + " | dragged to " + hd + ", a click: " + hd2 + " =" + dragged;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("slider").value = sliderWas; delete INSTR["\u2300rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    finally { thumb("slider", sliderWas); delete INSTR["\u2300rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, "a click charts the name, nothing else: the window stays through a basket's header, stock clicks and a moved treemap date; on a 2-hour chart in the past four clicks leave it in place and a dragged window stays through a click", note);
   });
 
@@ -2269,22 +2278,23 @@
     let ok = false, note = "";
     const slide = c => { $("slider").value = c; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); };
     try {
-      selectedTicker = ID.AAPL; setView(days(dates.length - 385, dates.length - 260, "1D"), true); paint();
+      selectedTicker = ID.AAPL; setView(days(dates.length - 385, dates.length - 260, "1D"), true); paint(); await settled();   // the window's candles drawn before its count is read
       const v0 = JSON.stringify(view), r0 = $("rankSlider").value, m0 = $("cmSlider").value, n0 = slots();
       const c1 = dates.length - 500; slide(c1);
       const own = JSON.stringify(view) === v0 && $("rankSlider").value === r0 && $("cmSlider").value === m0;   // the treemap's slider moved nothing else
       click($("syncBtn")); paint(); await settled();
       await until(() => atClose(c1), 15000); await settled();
       const placed = atClose(c1) && slots() === n0 && +$("rankSlider").value === c1 && +$("cmSlider").value === c1;
+      const placedWhy = "atClose=" + atClose(c1) + " slots " + slots() + "/" + n0 + " rank " + $("rankSlider").value + " cm " + $("cmSlider").value + " mid " + (drawnMidMs() ? nyLabel(drawnMidMs()) : "?") + " view " + nyLabel(view.a) + ".." + (view.b === "live" ? "live" : nyLabel(view.b));
       const vS = JSON.stringify(view); $("stepAmt").value = "21D"; click($("stepBack")); paint(); await until(() => JSON.stringify(view) !== vS, 15000); await settled();   // the step asks the server for the window: wait for it
       const T = chartMomentOf(), stepOwn = +$("slider").value === c1 && +$("rankSlider").value === c1;   // the chart's step moved no slider
       click($("syncBtn")); paint(); await until(() => +$("slider").value === _dayEndedBy(T), 15000);
       const c2 = _dayEndedBy(T), follows = c2 < c1 && +$("slider").value === c2 && +$("rankSlider").value === c2 && +$("cmSlider").value === c2;   // the panes at the last close at or before the chart's middle - the date set last
       ok = own && placed && stepOwn && follows;
-      note = "the slider to " + dates[c1] + ": the chart and the other sliders stay=" + own + " | sync: the chart's middle at its close (off by " + Math.round((drawnMidMs() - _calT.post[c1]) / 1000) + " s), the List and clustering there=" + placed
-        + " | the chart stepped back a month: the sliders stay=" + stepOwn + " | sync: every slider at " + dates[c2] + " (the chart's middle)=" + follows;
+      note = "the slider to " + dates[c1] + ": the chart and the other sliders stay=" + own + " | sync: the chart's middle at its close (off by " + Math.round((drawnMidMs() - _calT.post[c1]) / 1000) + " s), the List and clustering there=" + placed + " (" + placedWhy + ")"
+        + " | the chart stepped back a month: the sliders stay=" + stepOwn + " | sync: every slider at " + dates[c2] + " (the chart's middle)=" + follows + " (c2 " + c2 + " map " + $("slider").value + " rank " + $("rankSlider").value + " cm " + $("cmSlider").value + " T " + nyLabel(T) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("stepAmt").value = stepWas; $("slider").value = sliderWas; $("rankSlider").value = rankWas; $("cmSlider").value = cmWas; cmAtSync(); rankAtSync(); navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    finally { $("stepAmt").value = stepWas; thumb("slider", sliderWas); thumb("rankSlider", rankWas); thumb("cmSlider", cmWas); cmAtSync(); rankAtSync(); navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, "sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", note);
   });
 
@@ -2545,18 +2555,18 @@
       _dockOpen.rank = true; _dockKey = ""; paint();
       const iL = dates.length - 150;
       $("rankSlider").value = iL; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      await awaitFrame(() => rankStamp("asof") === paneLabel("rank", iL) && $("rankBody").querySelector(".rrow"), 60000);   // the rows for the scrubbed slot are served (a cold List at a new cursor on a busy server took longer than 15 s on the gate, 2026-10-13)
-      const ranked = rankStamp("asof") === paneLabel("rank", iL), readout = $("rankAt").textContent === paneLabel("rank", iL), mapStayed = $("slider").value === sWas;
+      await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iL) && $("rankBody").querySelector(".rrow"), 60000);   // the rows for the scrubbed slot are served (a cold List at a new cursor on a busy server took longer than 15 s on the gate, 2026-10-13)
+      const ranked = rankStamp("asof") === slotLabel("rank", iL), readout = $("rankAt").textContent === slotLabel("rank", iL), mapStayed = $("slider").value === sWas;
       click($("syncBtn")); paint();                                       // SYNC: every pane at the date set last - the List's
       const adopted = +$("slider").value === iL && +$("cmSlider").value === iL;
       $("slider").value = iL - 30; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const mirrored = +$("rankSlider").value === iL && $("rankAt").textContent.endsWith(paneLabel("rank", iL));   // a later treemap scrub leaves the List where it is (nothing mirrors)
+      const mirrored = +$("rankSlider").value === iL && $("rankAt").textContent.endsWith(slotLabel("rank", iL));   // a later treemap scrub leaves the List where it is (nothing mirrors)
       saveView(); const saved = JSON.parse(localStorage.getItem(VIEWKEY));
-      const carried = saved.rankAtEnd === false && +saved.rankSlider === iL;
+      const carried = !!saved.cur && saved.cur.rank === paneSlots("rank").ends[iL];   // the List's cursor saved as its moment
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
       note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " \u00b7 sync puts the panes at the List's date=" + adopted + " \u00b7 a later map scrub leaves the List=" + mirrored + " \u00b7 layout carries the scrubbed cursor=" + carried;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("slider").value = sWas; $("cmSlider").value = cWas; cmAtSync(); $("rankSlider").value = rWas; rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
+    finally { thumb("slider", sWas); thumb("cmSlider", cWas); cmAtSync(); thumb("rankSlider", rWas); rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
   });
 
@@ -4055,7 +4065,7 @@
         $("cmColorWin").value = "+5D"; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true }));
         const run = _predMeta.runs[_predMeta.runs.length - 1];
         const mid = Math.round((dates.indexOf(run.start_date) + dates.indexOf(run.through_date)) / 2);
-        $("cmSlider").value = mid; cmAtSync(); paint();
+        thumb("cmSlider", mid); cmAtSync(); paint();
         $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
         await until(() => paneFrameReady(), 180000); drawComoveView();
         const ch = _predChannel(_cmw, _cmwCo(), _cmw.uni, "predicted");
@@ -4076,7 +4086,7 @@
         $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
         $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
         $("colorOffset").value = "+5D"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
-        $("slider").value = mid; render(); paint();
+        thumb("slider", mid); render(); paint();
         await until(() => /^\d+ stocks/.test($("status").textContent) && $("mapPredict").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
         $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
         await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !$("status")._jobPoll && !_mapWaitSince, 180000); paint();
@@ -4147,7 +4157,7 @@
     const gWas = $("mapGroup").value, nWas = $("rankN").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, sliderWas = $("slider").value, sizeWas = $("sizeMetric").value;
     let ok = false, note = "";
     try {
-      _dockOpen.map = true; _dockKey = ""; $("slider").value = dates.length - 60;
+      _dockOpen.map = true; _dockKey = ""; thumb("slider", dates.length - 60);
       $("sizeMetric").value = "beta"; $("sizeMetric").dispatchEvent(new Event("input"));
       $("mapGroup").value = "rank"; $("mapGroup").dispatchEvent(new Event("input"));
       $("rankN").value = "20"; $("rankN").dispatchEvent(new Event("input"));
@@ -4160,8 +4170,8 @@
       // THE SEAM (2026-10-08): the boxes are the server's ranking AS OF the close; the map's other groupings size the same tiles by /derive over the
       // whole dataset - for a measure not in price units (beta) both must order the day's names the same, value for value
       const iC = dates.length - 60, wC = mapWin();   // the tiling window as the page names it (a signed size the server lays)
-      await until(() => !!deriveGet("beta", "sp500", iC, wC, "suite-seam"), 60000);
-      const dv = deriveGet("beta", "sp500", iC, wC, "suite-seam"), byDerive = (setMembers("sp500", _calT.post[iC]) || stocks).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
+      await until(() => !!deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), 60000);   // the derive as of the moment the day ends
+      const dv = deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), byDerive = (setMembers("sp500", _calT.post[iC]) || stocks).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
       const flat = B.flatMap(b => b.rows), seamOk = byDerive.length === flat.length && flat.every((r, k) => r.s.t === byDerive[k] || dv[r.s.t] === dv[byDerive[k]]) && flat.every(r => Math.abs(r.sz - dv[r.s.t]) < 1e-9);
       const ranked = vals.every((v, k) => k === 0 || Math.min(...vals[k - 1]) >= Math.max(...v));
       const named = B[0].name.startsWith("#1\u201320 ") && B[1].name.startsWith("#21\u201340 ");
@@ -4178,7 +4188,7 @@
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
       note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && inst.born) + ": " + charted;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("mapGroup").value = gWas; $("rankN").value = nWas; $("slider").value = sliderWas; $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
+    finally { $("mapGroup").value = gWas; $("rankN").value = nWas; thumb("slider", sliderWas); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
   });
 
@@ -4265,7 +4275,7 @@
     // says "group avg" — the browser holds only the group's identity, never a series.
     const viewWas = { ...view };                    // THE RIG READS 1-DAY CANDLES over the whole history (its past and its first day): the window set for the measurement, restored after
     setView({ a: null, b: "live", res: "1D", period: "max" }, true); paint();
-    const sliderWas = $("slider").value; $("slider").value = dates.length - 300;   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
+    const sliderWas = $("slider").value; thumb("slider", dates.length - 300);   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
     chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
     const gk = Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); });
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
@@ -4279,7 +4289,7 @@
     const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) / mean((b, p) => b.o / p.c) : null;   // REBALANCED, 100 AT ITS FIRST DAY'S OPEN (2026-10-11): its value there is the previous close's level x the mean of open / previous close - so its first close reads 100 x mean(close / previous close) / mean(open / previous close)
     const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].bought === _calT.pre[dates.length - 300 + 1]
       && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
-    $("slider").value = sliderWas;
+    thumb("slider", sliderWas);
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none";
     // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own
@@ -4378,7 +4388,7 @@
     try {
       $("sizeMetric").value = "align"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setRank(true); paint();
       await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10, 60000); paint();
-      const i = +$("slider").value, mem = (setMembers($("mapUniverse").value, _calT.post[i]) || stocks).map(s => s.t);
+      const i = paneT("map"), mem = (setMembers($("mapUniverse").value, i) || stocks).map(s => s.t);   // the cursor's moment
       const uniK = $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, pick = pre => { const key = Object.keys(_deriveCache).find(k2 => k2.startsWith(pre)); return key ? (_deriveCache[key] || {}) : {}; };   // the map's OWN served values for this cursor (its windows are the metric's business - a winFree metric like alignment carries its own): read the store by prefix, never re-derive the key
       const preS = "align|" + uniK + "|" + curKey(i) + "|", colW = $("colorOffset").value || "-21D", colR = $("colRes").value;   // the store is keyed by the cursor's moment; the colour read through the page's own accessor with the control's window and size (a prefix pick took the freeze step's since-freeze map at the same moment, two names short)
       await until(() => Object.keys(_deriveCache).some(k2 => k2.startsWith(preS)) && !!deriveGet($("colorMetric").value, uniK, i, colW, "color", "", colR), 60000); paint();   // the STORE says the values landed (the landing itself renders): the status text and the leaf count above were the previous measure's frame, kept while the alignment fetch was in flight - read that way the step saw an empty store ("valued 0", 2026-09-08)
@@ -4489,7 +4499,7 @@
     const mkOk = Math.abs(parseFloat(($("tlmarker") && $("tlmarker").style.left) || "-1") - v2 / (dates.length - 1) * 100) < 0.5;
     click($("syncBtn")); paint();
     const synced = +$("slider").value === v2 && +$("cmSlider").value === v2 && +$("rankSlider").value === v2;   // every pane at the date set last
-    const enabled = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod", "cmSlider", "syncBtn"].every(id => !$(id).disabled);
+    const enabled = ["slider", "tileWindow", "cmWindow", "cmPeriod", "cmSlider", "syncBtn"].every(id => !$(id).disabled);
     $("slider").value = sldWas; $("slider").dispatchEvent(new Event("input"));
     $("cmSlider").value = cmWas; $("cmSlider").dispatchEvent(new Event("input")); paint();
     log(own && mkOk && synced && enabled, "sync is a button: each slider its own, sync puts every pane at the date set last",
@@ -4637,7 +4647,7 @@
       const chartFolded = row2.offsetParent == null && $("stockTk").offsetParent != null && $("stockPeriod").offsetParent != null;
       const h1 = $("stockBody").getBoundingClientRect().height;   // the chart's panes get the room (each pane's share of it is its own)
       document.querySelector('.dfold[data-p="map"]').click(); paint();
-      const mapFolded = $("slider").offsetParent != null && $("step").offsetParent != null && $("sizeMetric").offsetParent == null && $("legend").offsetParent == null;
+      const mapFolded = $("slider").offsetParent != null && $("sizeMetric").offsetParent == null && $("legend").offsetParent == null;
       const m1 = $("map").getBoundingClientRect().height;
       await new Promise(r => setTimeout(r, 700));                  // let queueSave's 500ms debounce flush
       let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY))._paneFold; } catch (e) {}
