@@ -98,7 +98,9 @@ def _moments(strategy, names, door, source, cal, end=None):
         if not any(under < E.decision_time(cal, e, strategy.before_close) <= latest for sz in sizes for _s, e in XT.spans(cal, under, latest, sz, TL.SESSION)):
             bound = under
     out = set()
+    import derivations as _dv
     for n in strategy.reads(names):                               # the series it decides from: their candles' ends are its moments
+        _dv.check()                                               # the asking job's cancellation ends the schedule here (a run over many names reads each before any decision)
         for sz in sizes:
             s_ = door.series(n, sz)
             s_.extend(bound)

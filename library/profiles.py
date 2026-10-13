@@ -312,8 +312,13 @@ def _under(ticker, res, cands, i0, i1, eth, progress=None):
     one unit)."""
     parts, _pool = _c.parts_of_eth(eth)
     got = _c.under(ticker, res, cands[i0]["t"] * 1_000_000, cands[i1]["tEnd"] * 1_000_000, parts, progress)
-    nn = lambda a: [None if x != x else float(x) for x in a.tolist()]
-    return {"h": nn(got["h"]), "l": nn(got["l"]), "v": [None if x != x else x / 1e6 for x in got["v"].tolist()], "o": nn(got["o"]), "c": nn(got["c"]), "vw": nn(got["vw"])}
+    import derivations as _dv
+    out = {}
+    for f in ("h", "l", "v", "o", "c", "vw"):                   # one column at a time, the asking job checked between them (a million minutes make a long list)
+        _dv.check()
+        a = got[f].tolist()
+        out[f] = [None if x != x else x / 1e6 for x in a] if f == "v" else [None if x != x else float(x) for x in a]
+    return out
 
 
 def profile(src, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i0=None, i1=None,
@@ -345,6 +350,8 @@ def profile(src, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i
         k = _cols(days)
         return {"profile": compute_flow_ledger(k["h"], k["l"], k["v"], k["o"], k["c"], k["vw"], sb, dstep, LEDGER_MODE[src], 1e6)}
     bars = _under(ticker, res, cands, lo_i, hi_i, eth, progress)
+    import derivations as _dv
+    _dv.check()                                        # the asking job's cancellation ends it before the binning (one numeric pass over every candle read)
     if src == "walls":
         prof = compute_impact_profile(bars, nbins, inv)
     elif src == "vwapd":

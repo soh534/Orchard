@@ -34,6 +34,7 @@
   if (window.__bootWindow) { await window.__bootWindow; }   // the boot's default window has landed: no step races its reply
   const dates = Array.from(_slots["1D"].starts, nyDate), _calT = { pre: _slots["1D"].starts, post: _slots["1D"].ends };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them (the page holds no list of days since step 4 - a test world is written by its dates); the sliders at 1-day candles count the same days
   const thumb = (id, k) => { $(id).value = k; $(id).dispatchEvent(new Event("input", { bubbles: true })); };   // the rig's hand on a slider: a set or a restore is a move (the cursor is a moment; the thumb alone holds nothing)
+  const layerState = () => "layer{heavy " + _taskHeavyN + ", queued " + _taskQueue.length + " [" + _taskQueue.map(t => String(t.key).slice(0, 40)).join("|") + "], tasks [" + Object.keys(_tasks).map(k => k.slice(0, 40)).join("|") + "], candles loading " + Object.entries(_candleS.map).filter(([k2, e]) => e && e.loading).map(([k2]) => k2.slice(0, 50)).join("|") + ", drawn " + (_drawnWin ? (_drawnWin.pending ? "pending" : "ok n=" + (_drawnWin.bv && _drawnWin.bv.n)) : "none") + "}";   // the task layer as it stands, for a note
   const slotLabel = (kind, k) => { const S = paneSlots(kind); return S ? nyLabel(S.ends[Math.max(0, Math.min(S.n - 1, k))]) : ""; };   // a cursor set at the slider's notch k reads as the moment that slot ends (the cursor is a moment)
   const dayIx = ms => dayOf(ms);                   // a moment's kept trading day (a record's life is moments: first, last)
   const _dayIdx = new Map(dates.map((d, i) => [d, i])), _dayEndedBy = ms => slotEndedBy("1D", ms);   // the rig's date -> day index, and the last trading day ended by a moment (the page's own were deleted with its day grid)
@@ -275,7 +276,7 @@
     const dragHeld = range() === atWall;
     key("End"); paint(); await settled();            // leave the chart at the live edge for the remaining checks
     log(rightAnchored && stepHeld && dragHeld, "start is a wall: ◀ and drag can't pass it",
-        !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ")"
+        !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ") · " + layerState() + " · view " + JSON.stringify(view) + " · tk " + selectedTicker
         : !stepHeld ? "◀ stepped past the first bar" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
   });
 
@@ -423,7 +424,7 @@
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
       await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed slot
       const row = $("rankBody").querySelector(".rrow");
-      if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed)"); }
+      if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed) · " + layerState() + " · rankBusy [" + Object.keys(_rankSrvBusy).map(k => k.slice(0, 50)).join("|") + "] · rankInfo '" + $("rankInfo").textContent.slice(0, 80) + "'"); }
       const tkc = row.dataset.tk;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
       const kept = !INSTR[tkc] || (JSON.stringify(view) === v0 && selectedTicker === tkc);   // a market-universe row fetches its record first
@@ -2273,6 +2274,38 @@
   });
 
   // nothing else follows; pressing sync puts every pane at the date set last (a slider's close, or the chart's middle), the chart's length kept
+  // loudly"): every ask that computes stops within a second of its cancel - the one flag read at the lowest call (the accessor, the
+  // store read) and in every loop over data already in memory. A heavy endpoint asked fresh, cancelled after 300 ms, must answer
+  // {aborted} within 1000 ms of the cancel. A loop added without a check fails here.
+  await step("cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile", async () => {
+    const results = [];
+    const fresh = () => _life[0] + 400 * 86400e3 + Math.floor(Math.random() * 1200) * 86400e3;   // a moment the server has not answered for: nothing cached
+    const asks = [
+      ["world tree (15m)", b => `/world?set=sp500&win=5D&res=15m&b=${b}`],
+      ["beta derive (15m)", b => `/derive?name=beta&set=sp500&b=${b}&win=-21D&res=15m`],
+      ["ranking (15m)", b => `/ranking?set=sp500&as_of=${b}&measure=beta&window=21D&res=15m`],
+      ["net-flow backtest", b => `/backtest?strategy=netflow&W=21&t0=1500000000000&t1=${b}&res=1D`],
+      ["swing turn (1m) over the history", b => `/indicators?ticker=${encodeURIComponent(ID.NVDA)}&res=1m&ind=swturn:${2 + (b % 7)}&t0=${b}&t1=${b + 5 * 86400e3}`],   // a turn size never asked before: the run over the whole history is fresh
+      ["group line (15m)", b => `/candles?group=${encodeURIComponent("⌀ Energy")}&recipe=${b64url(JSON.stringify({ kind: "sector", set: "sp500", as_of: b, name: "Energy", res: "1D" }))}&res=15m&t0=${b}&t1=${b + 30 * 86400e3}`],
+      ["profile (1m) over two years", b => `/profile?ticker=${encodeURIComponent(ID.AAPL)}&res=1m&t0=${b - 700 * 86400e3}&t1=${b}&src=volume`],
+    ];
+    for (const [what, url] of asks.concat(asks)) {   // every ask twice: the first warms the process that serves it (a cold load is no loop), the second is the one judged
+      if (results.length === asks.length) { results.length = 0; }
+      const job = "cx" + _pageId + "-" + (++_jobN), b = fresh();
+      const t0 = performance.now(); let tCancel = 0, reply = null, err = null;
+      const p = fetch(url(b) + "&job=" + job).then(r => r.json()).then(d => { reply = d; }).catch(e => { err = String(e && e.message || e); });
+      await new Promise(r => setTimeout(r, 300));
+      tCancel = performance.now(); await fetch("/cancel?job=" + job).catch(() => {});
+      await Promise.race([p, new Promise(r => setTimeout(r, 8000))]);
+      const dt = Math.round(performance.now() - tCancel), done = reply != null || err != null;
+      const aborted = !!(reply && reply.aborted), finished = !!(reply && !reply.aborted && !reply.error);   // finished before the cancel landed: a quick ask, never a failure
+      const ok = done && dt <= 1000 && (aborted || finished || (reply && reply.error));
+      results.push({ what, ok, dt, how: aborted ? "aborted" : finished ? "finished first" : reply && reply.error ? "error: " + String(reply.error).slice(0, 50) : err ? "threw: " + err.slice(0, 40) : "no answer in 8 s" });
+    }
+    log(results.every(r => r.ok), "cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile",
+        results.map(r => r.what + ": " + r.how + " " + r.dt + " ms after the cancel" + (r.ok ? "" : " FAIL")).join(" · "));
+  });
+
   await step("sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", async () => {
     const sliderWas = $("slider").value, rankWas = $("rankSlider").value, cmWas = $("cmSlider").value, tkWas = selectedTicker, snap = viewSnap(), stepWas = $("stepAmt").value;
     let ok = false, note = "";

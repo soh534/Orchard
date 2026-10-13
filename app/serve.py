@@ -939,6 +939,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
+        """THE TASK SYSTEM (every input cancels the work it made pointless at once): every request is bound to the job
+        the page named (job=) for its whole life in this one place - every loop that costs time checks it (derivations.tick / check) -
+        and a cancelled one answers {"aborted": job}, which the page discards. A proxied request carries its job to the child, whose
+        own _get binds it there."""
+        import derivations as _dv
+        from urllib.parse import urlparse as _up, parse_qs as _pq
+        job = (_pq(_up(self.path).query).get("job") or [None])[0]
+        _dv.bind(job)
+        try:
+            self._get1()
+        except _dv.JobCancelled:
+            if not self._replied:
+                self._reply(json.dumps({"aborted": job}).encode(), code=200)
+        finally:
+            _dv.bind(None)
+
+    def _get1(self):
         # THE PROCESS SPLIT: heavy whole-universe computations go to the compute child (its own
         # interpreter, its own GIL) so a chart/candle request never waits out a treemap build.
         # /progress answers locally for
@@ -1111,7 +1128,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
             job = (q.get("job") or [None])[0]                          # client job id: report the cold slice's mask-build to /progress so the download bar fills during time-to-first-byte
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 body = dataset_query.slice_universe(kind, floor, progress=prog)
             except derivations.JobCancelled:              # superseded: said as such
@@ -1202,7 +1219,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             t0, t1 = _window(q)
             eth = (q.get("eth") or ["0"])[0]
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
             own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
             def newest(rows):                              # THE REPLY HOLDS THE NEWEST CANDLE (2026-10-12): the stretch asked reaches the latest traded moment, so its last candle is the newest the data has - a drag reaching it makes the window live
@@ -1279,7 +1296,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             i1 = (q.get("i1") or [None])[0]
             own = (q.get("own") or [None])[0]             # the series' own-moves lens (same address as /candles?own=): the indicators run over the OWN closes
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (CMF fine over daily-family candles) -> /progress fills a real bar
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 if not specs:
                     raise RuntimeError("no indicator specs (ind=)")
@@ -1319,7 +1336,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
             own = g1("own")                               # the series' own-moves lens (same address as /candles?own=): refused — volume-at-price is a raw-price fact and cannot sit on a residual axis
             job = g1("job")                               # progress for the trading days the store lacks, asked cold
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 if group is not None:
                     out = _prof.profile(src, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep)
@@ -1510,7 +1527,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
             import derivations                                          # (a local import: later routes in this method import it locally, which makes the name local to the whole method)
-            derivations.bind(job)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 ds = dataset_query._load()
@@ -1566,22 +1582,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     pass                         # fire-and-forget end to end: the client never waits on this
             self._reply(b'{"ok": true}', code=200)
             return
-        if self.path.startswith("/progress"):
+        if self.path.startswith("/progress"):      # ONE POLL FOR EVERY JOB (the task layer): /progress?jobs=a,b,c -> {"jobs": {job: {done, total, at} | null}} - ours answered here, the rest asked of each child once (one proxied ask per child, every job at once); the old /progress?job= form answers one
             from urllib.parse import urlparse, parse_qs
             import derivations
-            job = (parse_qs(urlparse(self.path).query).get("job") or [""])[0]
-            p = derivations.get_progress(job)
-            if not p:                            # not one of OURS (cold minute fetches run here) -> the job lives in exactly ONE child: ask each (2026-09-05: the world child names the clusters, and its bar was invisible - a six-minute hold with only the seconds ticking)
+            qq = parse_qs(urlparse(self.path).query)
+            one = (qq.get("job") or [""])[0]
+            jobs = [j for j in (qq.get("jobs") or [""])[0].split(",") if j] or ([one] if one else [])
+            out = {j: derivations.get_progress(j) for j in jobs}
+            missing = [j for j in jobs if not out[j]]
+            if missing:                            # not ours (cold minute fetches run here) -> a job lives in exactly ONE child: ask each for the rest, at once
                 import urllib.request
                 for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []):
                     try:
-                        pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read() or b"{}")
-                        if pj:
-                            p = pj
+                        pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(missing), timeout=2).read() or b"{}")
+                        for j, p in ((pj.get("jobs") or {}).items()):
+                            if p:
+                                out[j] = p
+                        missing = [j for j in missing if not out[j]]
+                        if not missing:
                             break
                     except Exception:
                         pass
-            self._reply(json.dumps(p or {}).encode(), code=200)
+            if one and not (qq.get("jobs") or [""])[0]:
+                self._reply(json.dumps(out.get(one) or {}).encode(), code=200)
+            else:
+                self._reply(json.dumps({"jobs": out}).encode(), code=200)
             return
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
@@ -1949,7 +1974,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
             eth = (q.get("eth") or ["0"])[0] == "1"
             job = (q.get("job") or [None])[0]                          # client job id: report the cold multi-month minute fetch to /progress so the off-exchange bar fills
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 import candles as _cndl
                 rows = _cndl.session_flow(tk, a, b, rth=not eth, progress=prog)   # THE SECURITY's flow (labels, splits) - the candle layer's one door

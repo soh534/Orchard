@@ -802,72 +802,101 @@ document.getElementById("colorMetric").value = "return";
 // server owns and caches the computation; latency is a data-availability problem, never a
 // reason to compute in the client.
 const _pageId = Math.random().toString(36).slice(2, 8);      // this page life's job-id namespace (see _startJobBar)
+// immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
+// feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
+// a store's slot ...); ONE task lives on a channel at a time. task(channel, key, url) sends the ask now with a job id the server binds
+// for the request's life (serve._get); a new key on the channel aborts the fetch in flight and tells the server to stop (/cancel: its
+// loop dies at its next check) before the new ask goes out - no settle hold, no grace. A reply {aborted} is the server's word that it
+// stopped: dropped, never kept.
+const _progWatch = new Map();                      // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
+let _progTimer = null;
+function progWatch(job, fn) { _progWatch.set(job, fn); if (!_progTimer) { _progTimer = setTimeout(_progPoll, 200); } }
+function progUnwatch(job) { _progWatch.delete(job); }
+function _progPoll() {
+  _progTimer = null;
+  if (!_progWatch.size) { return; }
+  const jobs = [..._progWatch.keys()];
+  fetch("/progress?jobs=" + encodeURIComponent(jobs.join(","))).then(r => r.json()).then(d => {
+    const all = (d && d.jobs) || {};
+    for (const j of jobs) { const fn = _progWatch.get(j); if (fn) { fn(all[j] || null); } }
+  }).catch(() => {}).finally(() => { if (_progWatch.size && !_progTimer) { _progTimer = setTimeout(_progPoll, 300); } });
+}
+const _tasks = {};                                 // channel -> { key, job, ctrl, promise, heavy, queued }
+const TASK_HEAVY = 5;                              // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
+const _taskQueue = [];                             // heavy tasks waiting for a connection, in the order asked
+let _taskN = 0, _taskHeavyN = 0;
+function _taskNext() {                             // a heavy task landed: the next queued one goes out
+  while (_taskHeavyN < TASK_HEAVY && _taskQueue.length) { const t = _taskQueue.pop(); if (t.queued) { t.queued = false; t.start(); } }
+}
+function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
+  const t = _tasks[channel]; if (!t) { return; }
+  delete _tasks[channel];
+  if (t.queued) { t.queued = false; t.settle({ aborted: true }); return; }
+  try { t.ctrl.abort(); } catch (x) {}
+  fetch("/cancel?job=" + t.job).catch(() => {});
+}
+function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
+  const o = opts || {}, old = _tasks[channel];
+  if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
+  if (old) { taskCancel(channel); }
+  const job = o.job || ("t" + _pageId + "-" + (++_taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
+  const me = { key, job, ctrl, heavy, queued: false };
+  let settle, fail;
+  me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
+  me.settle = settle;
+  me.start = () => {
+    if (heavy) { _taskHeavyN++; }
+    fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json())
+      .then(d => { if (_tasks[channel] === me) { delete _tasks[channel]; } settle((d && d.aborted) ? { aborted: true } : d); })
+      .catch(e => { if (_tasks[channel] === me) { delete _tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
+      .finally(() => { if (heavy) { _taskHeavyN--; _taskNext(); } });
+  };
+  _tasks[channel] = me;
+  if (heavy && _taskHeavyN >= TASK_HEAVY) { me.queued = true; _taskQueue.push(me); }   // a connection for it later; a cancel meanwhile means it never goes out
+  else { me.start(); }
+  return me;
+}
 const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {}, _deriveLaid = {};   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = {};
-const _deriveFlight = {}, _deriveSettle = {}, _deriveDefer = {};
+// (the derive channels' flight tracking and settle hold are gone
 function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S&P 500" : set === "sp500macro" ? "S&P 500 + macro" : String(set || "?"); }   // the universe's short name for every wait label
 function curKey(i) { return String(i).startsWith("live") ? String(i) : String(bOf(i)); }   // a cursor as a store's key: the moment its slot ends (a slot index means another moment at another size), or the live frame's stamp
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame). cw = the conjured crowd window (rscrowd only) — part of the key and the request
   const k = name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "");
   if (k in _deriveCache) { return _deriveCache[k]; }
   if (!_deriveBusy[k]) {
-    const ch = chan || name + "|" + set, old = _deriveFlight[ch];
-    if (old && old.k !== k) {                      // newest wins: the in-flight frame is stale
-      old.ctrl.abort();
-      fetch("/cancel?job=" + old.job).catch(() => {});   // fire-and-forget; the server's loop dies at its next progress tick
-      delete _deriveBusy[old.k];                   // a later revisit of that frame refetches cleanly
-      delete _deriveFlight[ch];
-      _deriveSettle[ch] = performance.now();       // the channel is mid-scrub: hold fetches until it SETTLES (the candle path's rule) — a drag costs ONE aborted fetch, then silence until release
-    }
-    if (_deriveSettle[ch] && performance.now() - _deriveSettle[ch] < 180) {   // cooling down: start nothing; re-enter after the settle window (the frame keeps the last picture meanwhile)
-      if (_deriveDefer[ch + "$k"] !== k) { _deriveSettle[ch] = performance.now(); _deriveDefer[ch + "$k"] = k; }   // the frame CHANGED again mid-cooldown: still dragging — the settle clock restarts (fetch once it SETTLES, not once per window)
-      if (!_deriveDefer[ch]) { _deriveDefer[ch] = setTimeout(() => { delete _deriveDefer[ch]; render(); }, 190); }
-      return null;
-    }
+    const ch = "derive:" + (chan || name + "|" + set);   // THE CHANNEL: the consumer this derive serves (size | color | price ...) - the task layer holds one ask on it and cancels the one in flight the instant a new key comes (no settle hold: the new ask goes out at once)
     const er = _deriveErr[ch];
-    if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render — and the chip meanwhile says "not answering" (see the fallback bar)
-    delete _deriveSettle[ch];
+    if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render - and the chip meanwhile says "not answering" (see the fallback bar)
     _deriveBusy[k] = true;
     const jb = _startJobBar($("status"), (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + ((String(i).startsWith("live") ? "now" : paneLabel("map", i)) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""));
-    const ctrl = new AbortController();
-    _deriveFlight[ch] = { k, job: jb.job, ctrl };
-    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&b=${bOf(i)}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}&job=${jb.job}`, { signal: ctrl.signal })   /* THE STRETCH: as of the cursor's trading day end; the window a signed size the server lays by the one cut, or since a moment */
-      .then(r => r.json()).then(d => {
+    task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${bOf(i)}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
+      .then(d => {
         delete _deriveBusy[k]; jb.stop();
-        if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
+        if (d && d.aborted) { return; }            // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
         delete _deriveErr[ch];                     // the server answered: the transport is healthy again
-        if (d.aborted) { return; }                 // superseded on the server: discard, never cache — the newer fetch owns the frame
         _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; if (String(i).startsWith("live") && d.laid) { _liveLast = d.laid; } render();
       })
       .catch(e => {
-        delete _deriveBusy[k]; jb.stop(); if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
-        if (!ctrl.signal.aborted) { _deriveErr[ch] = { at: performance.now(), msg: String(e && e.message || e) }; render(); }   // OUR supersession aborts are not failures; everything else is said out loud
+        delete _deriveBusy[k]; jb.stop();
+        _deriveErr[ch] = { at: performance.now(), msg: String(e && e.message || e) }; render();   // a transport failure, said out loud (our own aborts land as {aborted}, never here)
       });
   }
   return null;
 }
-const _basketRankCache = {}, _basketRankFlight = { k: null, ctrl: null };
-let _basketRankSettle = 0, _basketRankDefer = null;
+const _basketRankCache = {};
 function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): /ranking - the universe's names on the close with the measure, highest first, computed AS OF that close (library/selection.py) -> {names, vals: {t: value}} | {err, names: [], vals: {}} once landed, else null (the frame holds). A scrub asks once the cursor settles (deriveGet's rule)
   const k = [set, curKey(i), measure, w, cw || 0, res || "", cwres || ""].join("|"), hit = _basketRankCache[k];
   if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { return hit; }
-  if (_basketRankFlight.k === k) { return null; }
-  if (_basketRankFlight.ctrl) { _basketRankFlight.ctrl.abort(); _basketRankFlight.k = null; _basketRankFlight.ctrl = null; _basketRankSettle = performance.now(); }   // newest wins: a moved cursor supersedes the ranking in flight
-  if (performance.now() - _basketRankSettle < 180) {
-    if (!_basketRankDefer) { _basketRankDefer = setTimeout(() => { _basketRankDefer = null; render(); }, 190); }
-    return null;
-  }
-  const ctrl = new AbortController();
-  _basketRankFlight.k = k; _basketRankFlight.ctrl = ctrl;
-  fetch(`/ranking?set=${set}&as_of=${bOf(i)}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { signal: ctrl.signal })
-    .then(r => r.json()).then(d => {
-      if (_basketRankFlight.k === k) { _basketRankFlight.k = null; _basketRankFlight.ctrl = null; }
+  const ch = "ranking";                            // one ranking ask at a time: a moved cursor supersedes the one in flight at once
+  if (_tasks[ch] && _tasks[ch].key === k) { return null; }
+  task(ch, k, `/ranking?set=${set}&as_of=${bOf(i)}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`).promise
+    .then(d => {
+      if (d && d.aborted) { return; }              // superseded: not a failure, nothing kept
       _basketRankCache[k] = d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) };
       render();
     })
     .catch(e => {
-      if (ctrl.signal.aborted) { return; }       // superseded: not a failure
-      if (_basketRankFlight.k === k) { _basketRankFlight.k = null; _basketRankFlight.ctrl = null; }
       _basketRankCache[k] = { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {}, retryAt: performance.now() + 4000 };   // said, and asked again after 4 s
       render();
     });
@@ -902,7 +931,7 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
   return null;
 }
 const _rankSrv = {}, _rankSrvBusy = {};
-let _rankSrvSeq = 0, _rankWant = "", _rankFlight = null;   // _rankFlight {k, job, ctrl}: the ONE in-flight List computation. A NEW query supersedes it — abort + /cancel, same rule as the map's channels (only the latest state deserves compute). The old "keeps computing, caches for the revisit" policy let a scrub stack 8-second screens that starved every cheap fetch behind the worker's GIL ("size = return computes forever", found 2026-08-27). _rankWant: the query the List is showing / waiting for RIGHT NOW — only its bar paints
+let _rankSrvSeq = 0, _rankWant = "";   // the List's one query in flight lives on the task layer's "rank" channel
 function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
   const qs = Object.entries(params).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");   // "" is sent (names= = an EMPTY watchlist -> the server's empty pool, never the universe); only null/undefined are omitted
   const k = name + "?" + qs;
@@ -913,25 +942,16 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
     return d;
   }
   if (!_rankSrvBusy[k]) {
-    if (_rankFlight && _rankFlight.k !== k) {       // newest wins: the in-flight screen is stale — kill it in the browser AND on the server
-      _rankFlight.ctrl.abort();
-      fetch("/cancel?job=" + _rankFlight.job).catch(() => {});
-      delete _rankSrvBusy[_rankFlight.k];
-      _rankFlight = null;
-    }
     _rankSrvBusy[k] = true;
     const jb = _startJobBar($("rankInfo"), label || "a List query this code did not name (a bug)", () => _rankWant === k);
-    const ctrl = new AbortController();
-    _rankFlight = { k, job: jb.job, ctrl };
-    fetch(`/derive?name=${name}&${qs}&job=${jb.job}`, { signal: ctrl.signal }).then(r => r.json())
+    task("rank", k, `/derive?name=${name}&${qs}`, { job: jb.job }).promise   // THE List's one channel: a new query cancels the screen in flight at once, in the browser and on the server
       .then(d => {
-        delete _rankSrvBusy[k]; jb.stop(); if (_rankFlight && _rankFlight.k === k) { _rankFlight = null; }
-        if (d && d.aborted) { return; }             // superseded on the server: discard, never cache
+        delete _rankSrvBusy[k]; jb.stop();
+        if (d && d.aborted) { return; }             // superseded: discard, never cache
         _rankSrv[k] = d; _rankSrvSeq++; render();
       })
       .catch(e => {
-        delete _rankSrvBusy[k]; jb.stop(); if (_rankFlight && _rankFlight.k === k) { _rankFlight = null; }
-        if (ctrl.signal.aborted) { return; }        // our own supersession, not a server failure — no error state, no repaint
+        delete _rankSrvBusy[k]; jb.stop();
         _rankSrv[k] = { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }; _rankSrvSeq++; render();   // server down / non-JSON reply -> a visible error state through the same failed() path, never a silent "computing…" forever
       });
   }
@@ -1000,27 +1020,23 @@ let _mapWaitSince = 0;                              // when the current treemap 
 let _jobN = 0;
 function _startJobBar(host, label, live) {           // live (optional): () => bool — paint only while THIS job is the one the host is waiting for (the List: a scan the user has switched away from keeps computing server-side into its cache, but must not stomp the current selection's info line)
   const job = "j" + _pageId + "-" + (++_jobN), t0 = performance.now();   // page-unique prefix: a cancelled job id from ONE page life must never collide with a fresh page's counter (the reused-id kill: the server's cancel set outlived the page and murdered innocent reloads)
-  let stopped = false, myTimer = null;                                                // each poll owns its OWN timer — never touch a sibling's
+  let stopped = false;
   host._jobActive = (host._jobActive || 0) + 1;                                       // count of live polls on this host: the treemap fires size+color concurrently, and a fast size derive finishing must NOT kill the slow color derive's poll (the frozen-INDET bug). render() defers to the bar while any poll is live.
   host._jobPoll = true;
   host._jobLabels = host._jobLabels || {}; host._jobLabels[job] = label;   // every live job on this host is NAMED in the bar (2026-09-06: with specific names, two concurrent derives alternated their labels each tick - the bar now lists both, the frame's own law)
   const lbl = () => Object.values(host._jobLabels).join("  +  ") || label;
   const dropTick = () => { if (host._barTick && host._barOwner === job) { clearInterval(host._barTick); host._barTick = null; host._barOwner = null; } };   // this job's elapsed ticker (setBar's since-interval) must die WITH the job — an orphaned one repaints the stale bar over every later info line
-  const tick = () => {
+  progWatch(job, p => {                                                               // the one poller brings this job's progress
     if (stopped) { return; }
-    fetch("/progress?job=" + job).then(r => r.json()).then(p => {
-      if (stopped) { return; }
-      if (live && !live()) { dropTick(); return; }                                    // no longer the wanted job: stop painting (and stop ticking) over the current selection's line
-      if (p && p.total) { setBar(host, { label: lbl(), done: p.done, total: p.total }); }   // REAL fill from the server loop (this job's progress, every live job's name)
-      else { setBar(host, { label: lbl(), since: t0 }); }                                    // not reporting yet -> honest elapsed
-      host._barOwner = job;                                                           // whichever bar is up now, this job painted it (setBar cleared any earlier ticker)
-    }).catch(() => {}).finally(() => { if (!stopped) { myTimer = setTimeout(tick, 300); } });
-  };
-  myTimer = setTimeout(tick, 0);
+    if (live && !live()) { dropTick(); return; }                                    // no longer the wanted job: stop painting (and stop ticking) over the current selection's line
+    if (p && p.total) { setBar(host, { label: lbl(), done: p.done, total: p.total }); }   // REAL fill from the server loop (this job's progress, every live job's name)
+    else { setBar(host, { label: lbl(), since: t0 }); }                                    // not reporting yet -> honest elapsed
+    host._barOwner = job;                                                           // whichever bar is up now, this job painted it (setBar cleared any earlier ticker)
+  });
   return { job, stop() {
     if (stopped) { return; }
     stopped = true;
-    if (myTimer) { clearTimeout(myTimer); myTimer = null; }                           // clear ONLY this poll's timer
+    progUnwatch(job);
     if (host._jobLabels) { delete host._jobLabels[job]; }
     dropTick();
     host._jobActive = Math.max(0, (host._jobActive || 1) - 1);
@@ -1495,8 +1511,8 @@ function askWindow(ask, opts) {                    // A JUMP KEEPS THE CANDLE SI
   const q = { res: view.res, eth: ethSrv(), ticker: selectedTicker, ...ask };   /* the series: its newest candle is laid from ITS clock (the slot under way for a listing that is active, its last candle for one that has ended - candles.series_clock) */
   if (auto) { q.sizes = SIZES().join(","); q.max = AUTO_CANDLES; }
   const url = "/window?" + Object.entries(q).filter(([k, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
-  return fetch(url).then(r => r.json()).then(d => {
-    if (seq !== _askSeq) { return d; }
+  return task("window", url, url, { heavy: false }).promise.then(d => {   // the chart's one window ask, QUICK (never queued behind heavy ones); a newer one cancels it at once
+    if (seq !== _askSeq || (d && d.aborted)) { return d; }
     if (d.error) { $("status").textContent = "window: " + d.error; return d; }
     const p = { a: o.max ? null : d.a, b: d.b, period: "period" in o ? o.period : view.period };
     if (auto) { p.res = d.res; }
@@ -1591,7 +1607,7 @@ function lazyStore(urlOf, land, onLand, opts) {
   st.key = (...args) => urlOf(...args);           // THE ENTRY'S ADDRESS IS THE REQUEST IT MAKES (2026-10-05): two asks that would fetch different things never share an entry - a group average's members, universe and first day ride its request, not its name (two baskets named ⌀AAPL at two cursors had shared one entry: the earlier basket's SMAs drawn on the later one's line); absent trailing slots make the same request   // the entry's address: absent TRAILING slots do not change it (ensure(tk, res) and ensure(tk, res, undefined, undefined, undefined, undefined) name the same series — a slot only counts once something rides in it)
   const settle = (key, val, args) => {
     const old = st.map[key];
-    if (old && old._poll) { clearTimeout(old._poll); old._poll = null; }   // stop this key's progress poll
+    if (old && old._job) { progUnwatch(old._job); }                        // this key's progress watched no more
     if (val && typeof val === "object") { val._args = args; }               // the entry knows what it was asked for — a dependent request (indicators for THESE candles) mirrors it exactly
     st.map[key] = val; st.seq++; if (onLand) { onLand(...args); }
   };
@@ -1607,46 +1623,42 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (opts && opts.slot) { entry._slot = opts.slot(...args); }
     st.map[key] = entry;
     let url = urlOf(...args);
+    entry._job = "lz" + _pageId + "-" + (++_jobN);                     // every ask carries its job (the layer sends it; the server binds it for the request's life)
+    const channel = "store:" + key;                                    // each entry its own task (a render may want several stretches of one slot at once); the slot's sweep below cancels what the render no longer wants
     if (useProg) {
-      const job = "lz" + (++_jobN);
-      entry._job = job;
-      url += (url.includes("?") ? "&" : "?") + "job=" + job;
-      const tick = () => {
-        if (st.map[key] !== entry) { return; }                              // settled -> stop polling
-        fetch("/progress?job=" + job).then(r => r.json()).then(p => {
-          if (st.map[key] !== entry) { return; }
-          if (p && p.total && (!entry.prog || entry.prog.done !== p.done || entry.prog.at !== p.at)) {  // only re-render when done advances (or the moment a run has reached)
-            entry.prog = { done: p.done, total: p.total, at: p.at || null }; st.seq++; if (onLand) { onLand(...args); }
-          }
-        }).catch(() => {}).finally(() => { if (st.map[key] === entry) { entry._poll = setTimeout(tick, 300); } });
-      };
-      entry._poll = setTimeout(tick, 200);
+      progWatch(entry._job, p => {                                              // the one poller brings this entry's progress while it is in flight
+        if (st.map[key] !== entry) { progUnwatch(entry._job); return; }        // settled -> watched no more
+        if (p && p.total && (!entry.prog || entry.prog.done !== p.done || entry.prog.at !== p.at)) {  // only re-render when done advances (or the moment a run has reached)
+          entry.prog = { done: p.done, total: p.total, at: p.at || null }; st.seq++; if (onLand) { onLand(...args); }
+        }
+      });
     }
-    entry._ctrl = new AbortController();
-    const go = attempt => fetch(url, { signal: entry._ctrl.signal }).then(r => r.json())
-      .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })   // {aborted}: the server dropped it as superseded - forget it, a later ask refetches
-      .catch(e => { if (st.map[key] !== entry || e.name === "AbortError") { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
+    const go = attempt => {
+      const tk = task(channel, key, url, { job: entry._job });   // the ask as a task on its channel: the fetch and the server's job
+      entry._ctrl = tk.ctrl;
+      return tk.promise
+        .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
+        .catch(e => { if (st.map[key] !== entry) { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure)
+    };   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
     go(0);
     return entry;
   };
   st.want = (sl, key) => {
     st._want = st._want || {};
-    const A = st._want[sl] || (st._want[sl] = { keys: new Map(), timer: null });
-    A.keys.set(key, performance.now());
-    if (A.timer) { clearTimeout(A.timer); }
+    const A = st._want[sl] || (st._want[sl] = { keys: new Set(), timer: null });
+    A.keys.add(key);
+    if (A.timer) { return; }
     A.timer = setTimeout(() => {
       A.timer = null;
-      const now = performance.now();
-      for (const k2 of Object.keys(st.map)) { const e2 = st.map[k2]; if (e2 && e2.loading && e2._slot === sl && !(A.keys.has(k2) && now - A.keys.get(k2) < 1500)) { st.abandon(k2); } }
-      for (const [k2, t2] of A.keys) { if (now - t2 > 1500) { A.keys.delete(k2); } }
-    }, 400);
+      for (const k2 of Object.keys(st.map)) { const e2 = st.map[k2]; if (e2 && e2.loading && e2._slot === sl && !A.keys.has(k2)) { st.abandon(k2); } }
+      A.keys.clear();
+    }, 0);
   };
   st.abandon = key => {                              // forget an IN-FLIGHT entry: abort the fetch, stop its progress poll, delete it — a later ensure re-requests (anything the server already built stays cached ITS side, so the re-request resumes, never restarts)
     const e = st.map[key];
     if (!e || !e.loading) { return; }
-    if (e._poll) { clearTimeout(e._poll); e._poll = null; }
-    if (e._ctrl) { try { e._ctrl.abort(); } catch (x) {} }
-    if (e._job) { fetch("/cancel?job=" + e._job).catch(() => {}); }        // and the server stops at its next tick - the month fetch, the indicator walk, the backtest's day loop
+    if (e._job) { progUnwatch(e._job); }
+    taskCancel("store:" + key);                                            // the layer stops it: the fetch and the server's loop
     delete st.map[key]; st.seq++;
   };
   st.refresh = (...args) => {                        // re-fetch a LANDED entry in the background (new bars may exist server-side); the old value keeps rendering until the new one settles

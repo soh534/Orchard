@@ -576,9 +576,11 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         cube = np.full((len(recs), len(starts), len(fields)), np.nan)
         if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
             candles.live_ahead(names, size)
+        import derivations as _dv
         for i, m in enumerate(recs):
             if not len(starts):
                 break                                                  # a stretch holding no slot's middle: an empty matrix, nothing read
+            _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
             cols = candles.rows(m["t"], size, a, b, parts, False, flow)
             on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds the slots whose middle lies in it - a candle begun past the last slot (its middle beyond b) is not one of them
             if not on.all():

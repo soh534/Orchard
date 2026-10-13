@@ -257,6 +257,8 @@ class StoreRecord(Record):
         """The trading days k0..k1 it holds. `want` (calendar indexes): the days actually wanted - only a wanted day the archive lacks is
         asked for (2026-10-12: a 1-day read whose stretch merely spanned a security's life asked its whole life of minutes, since the
         days left after the market's record lay on both sides of the life and the finer record was asked across it)."""
+        import derivations as _dv
+        _dv.check()                                    # a store read on the way to an answer stops the instant the ask is cancelled
         import candle_store as cs
         out = set()
         for lab, scope, lo, hi in self._labels(k0, k1):
@@ -416,6 +418,7 @@ def cover(records, size, cal, k0, k1):
     parts = []
     seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
     for r in records:
+        __import__('derivations').check()               # each record read on the way to an answer: the asking job checked
         if not rest:
             break
         if not XT.nests(cal, r.size, size):
@@ -468,7 +471,10 @@ def _keys(cal, start, end, size, parts, pool):
     in_pre, in_post = end <= op[k], start >= cl[k]
     in_ses = (start >= op[k]) & (end <= cl[k])
     keep = np.where(in_pre, parts[0], np.where(in_post, parts[2], np.where(in_ses, parts[1], True)))
+    import derivations as _dv
+    _dv.check()                                        # the one cut over every candle read: the asking job checked before and after it
     s, e = XT.span_many(cal, start, size)
+    _dv.check()
     if pool:
         s = np.where(in_pre, pre[k], np.where(in_post, cl[k], s))
         e = np.where(in_pre, op[k], np.where(in_post, post[k], e))
@@ -545,6 +551,8 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
     security's records in the store - its names, its splits; the session under way is the store's own tail, the feed's reply added to
     the one format - 2026-10-13). Columns {start, end (nanoseconds), o h l c, v (shares), vw, n}; `flow`: also mfv, lit (shares) - the
     money-flow volume and the volume of the candle's own FLOW_SIZE candles with a range, NaN where it has none."""
+    import derivations as _dv
+    _dv.check()                                        # THE ONE ACCESSOR checks the asking job: every read on the way to an answer stops the instant the ask is cancelled
     cal = _cal()
     ds = dq._load()
     recs = store_records(sid, ds, cal, progress)
@@ -875,7 +883,8 @@ def _held(size, scope, a, b, progress=None):
         lk = _ASKING.setdefault((size, scope), threading.Lock())
     with lk:
         if ingest.candle_work(size, [(scope, a, b)], kinds=("missing",)):
-            prog = (lambda k, n, ph: progress(k, n)) if progress is not None else None
+            import derivations as _dv
+            prog = (lambda k, n, ph: progress(k, n)) if progress is not None else (lambda k, n, ph: _dv.tick(k, n))   # a cold ask reports to the asking job and stops with it
             ingest.sync_candles(size, [(scope, a, b)], progress=prog, budget=10 ** 9, kinds=("missing",))
 
 

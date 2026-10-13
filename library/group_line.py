@@ -249,7 +249,9 @@ def _rig_matrix(names, size, a, b, parts, candles_of):
     starts = np.array([s for s, _e in sl], dtype=np.int64)
     ends = np.array([e for _s, e in sl], dtype=np.int64)
     cube = np.full((len(names), len(starts), len(_world.FIELDS)), np.nan)
+    import derivations as _dv
     for i, nm in enumerate(names):
+        _dv.tick(i, len(names))                                   # the asking job's cancellation stops the build here
         got = candles_of(nm)
         for j, s in enumerate(starts.tolist()):
             if s in got:
