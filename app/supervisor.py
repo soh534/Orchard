@@ -439,6 +439,28 @@ def set_dev(arg):
     print("the dev server serves %s on port %d from the supervisor's next start (POST /restart, or the page's button)" % (dev, DEV_PORT))
 
 
+class _Ran:
+    def __init__(self, returncode, stdout, stderr):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def run_rig(cmd, cwd, env, timeout):
+    """A rig run to its end or its timeout: (returncode, stdout, stderr); at the timeout the process AND EVERY DESCENDANT are ended
+    (procs.kill_tree - the suite starts servers of its own) and the result is exit 124 with the output so far and a line saying so."""
+    import procs
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return _Ran(p.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        procs.kill_tree(p.pid)
+        try:
+            out, err = p.communicate(timeout=30)
+        except Exception:
+            out, err = "", ""
+        return _Ran(124, (out or "") + "\nFAIL the rig did not finish within %d s - its process tree was ended\n" % timeout, err or "")
+
+
 def quiet_wait(hold, timeout, step=10.0, sleep=time.sleep, clock=time.time):
     """Wait until the holder's answer says no pass is under way (busy false): the seconds it took, or None past `timeout`. `hold` asks
     the live server (moving the deadline each time); no server (None) counts as quiet."""
@@ -578,7 +600,7 @@ class Code:
                     else:
                         label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], env, 900
                     t1 = time.time()
-                    r = subprocess.run([str(a) for a in cmd], cwd=str(wt), capture_output=True, text=True, timeout=tmo, env=cenv, encoding="utf-8", errors="replace")
+                    r = run_rig([str(a) for a in cmd], str(wt), cenv, tmo)   # a rig past its timeout is ended with its whole process tree (the suite's servers included) and counted red
                     text = (r.stdout or "") + (r.stderr or "")
                     glog.write("%s -> exit %d (%.0fs)" % (label, r.returncode, time.time() - t1))
                     if label == "suite":
@@ -1233,6 +1255,14 @@ def _selftest():
     clock = [0.0]
     w = quiet_wait(lambda: answers.pop(0), 900, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0])
     forever = quiet_wait(lambda: {"busy": True}, 30, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0])
+    kid = subprocess.Popen([PY, "-c", "import subprocess, sys, time; g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)']); print(g.pid, flush=True); time.sleep(300)"],
+                           stdout=subprocess.PIPE, text=True)
+    gpid = int(kid.stdout.readline().strip())
+    r = run_rig([PY, "-c", "import time; time.sleep(300)"], str(ROOT), dict(os.environ), 1)
+    import procs as _procs
+    _procs.kill_tree(kid.pid)
+    chk("A TIMED-OUT RIG IS ENDED WITH ITS WHOLE PROCESS TREE: a rig past its timeout answers exit 124 and says so; a child that spawned a grandchild leaves neither alive after kill_tree",
+        r.returncode == 124 and "did not finish within 1 s" in r.stdout and not _procs.pid_alive(kid.pid) and not _procs.pid_alive(gpid))
     chk("THE GATE WAITS FOR QUIET: a pass under way is waited out (two busy answers, then quiet after 20 s); a server busy past the timeout answers None; no server counts as quiet",
         w == 20.0 and forever is None and quiet_wait(lambda: None, 30, sleep=lambda s_: None, clock=lambda: 5.0) == 0.0)
 

@@ -4,6 +4,9 @@ a checkout is at - each had two copies (the gateway's and the server's, the gate
   pid_alive(pid)       True while the process runs (Windows: an OpenProcess + a zero wait - WAIT_TIMEOUT means still running; never
                        os.kill, which TERMINATES on Windows)
   port_owners(port)    the pids LISTENING on a TCP port (netstat), [] when none or netstat cannot be asked
+  kill_tree(pid)       the process and every descendant ended (Windows: taskkill /T /F; elsewhere the process group) - a rig or a
+                       suite stopped at its timeout leaves no server of its own behind (2026-10-14: the gate's suite, killed at the
+                       cap, left its servers in the worktree folder, and the next gate could not make its worktree)
   head(root)           the checkout's HEAD commit, or None where git is not at hand
 
 Run: python procs.py"""
@@ -11,6 +14,32 @@ import ctypes
 import os
 import subprocess
 import sys
+
+
+def kill_tree(pid):
+    """End the process and every descendant; True when nothing of it is alive afterwards."""
+    import time
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=60)
+    else:
+        try:
+            os.killpg(os.getpgid(pid), 9)
+        except OSError:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+    for _ in range(50):
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not pid_alive(pid)
 
 
 def pid_alive(pid):
