@@ -250,19 +250,8 @@
     <button id="back" title="step back (←)">◁</button>
     <button id="play" title="play / pause">▶</button>
     <button id="fwd" title="step forward (→)">▷</button>
-    <input id="slider" type="range" min="0" value="0"><select id="mapCurRes" title="the cursor's candle size: this slider walks the candles of this size over the kept data (its numbers are as of the candle's end, its readout the candle's start); 1D = each trading day"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <input id="slider" type="range" min="0" value="0"><select id="mapCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <span id="date">—</span>
-  </div>
-  <div class="grp foldkeep">
-    <label>step</label>
-    <select id="step" title="how far the cursor moves per step: a count of its candles (the chart's arrows' rule; at 1D candles 21 = a month of trading days)">
-      <option value="1" selected>1 candle</option>
-      <option value="5">5 candles</option>
-      <option value="21">21 candles</option>
-      <option value="63">63 candles</option>
-      <option value="126">126 candles</option>
-      <option value="252">252 candles</option>
-    </select>
   </div>
   <div class="grp">
     <label>universe</label>
@@ -277,21 +266,9 @@
   </div>
   <div class="grp" id="tileWinGrp">
     <label id="tileWinLbl">tiling window</label>
-    <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed).">
-      <option value="today">today · LIVE</option>
-      <option value="-1D">−1 trading day</option>
-      <option value="-5D">−1 week (5 trading days)</option>
-      <option value="-21D" selected>−1 month (21 trading days)</option>
-      <option value="-63D">−3 months (63 trading days)</option>
-      <option value="-126D">−6 months (126 trading days)</option>
-      <option value="-252D">−1 year (252 trading days)</option>
-    </select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed)."></select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="tileCrowdLbl" style="display:none">crowd window</label>
-    <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Conjured only while the tiling metric consumes a crowd (no fixed 6-month definition — 126 is only this dropdown's default). The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie.">
-      <option value="63D">−3 months (63 trading days)</option>
-      <option value="126D" selected>−6 months (126 trading days)</option>
-      <option value="252D">−1 year (252 trading days)</option>
-    </select><select id="tileCrowdRes" title="the candles the tiling crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Conjured only while the tiling metric consumes a crowd (no fixed 6-month definition — 126 is only this dropdown's default). The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie."></select><select id="tileCrowdRes" title="the candles the tiling crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
   <div class="grp">
     <label>group</label>
@@ -310,12 +287,7 @@
   </div>
   <div class="grp" id="cmWinGrp">
     <label>clustering window</label>
-    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for the clusters / ego groupings. The clustering pane's period is its own separate control. No −1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie. (Renamed from 'co-move window'.)">
-      <option value="63D">−3 months (63 trading days)</option>
-      <option value="126D" selected>−6 months (126 trading days)</option>
-      <option value="252D">−1 year (252 trading days)</option>
-      <option value="504D">−2 years (504 trading days)</option>
-    </select><select id="cmWinRes" title="the candles the map's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for the clusters / ego groupings. The clustering pane's period is its own separate control. No −1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie. (Renamed from 'co-move window'.)"></select><select id="cmWinRes" title="the candles the map's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label title="FREEZE CLUSTERS on the treemap (the clustering pane's law): pin the map's STRUCTURE DATE at the current cursor - the tree stays exactly as it is while the cursor moves; sizes and colours follow the cursor. While frozen the colour window offers 'since <date>': the running return of holding each name since the freeze. Unchecking releases the structure date: the cursor's own tree is adopted again. Leaving the clusters grouping releases it too (nothing left to pin)."><input type="checkbox" id="mapFreeze"> freeze</label>
     <span id="mapFreezeLbl" class="muted" style="font-size:11px"></span><input type="hidden" id="mapFreezeAt">
   </div>
@@ -339,23 +311,15 @@
   </div>
   <div class="grp" id="egoWinGrp" style="display:none">
     <label>crowd window</label>
-    <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (the crowd window is a control, never a hidden constant — 126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions.">
-      <option value="63D">−3 months (63 trading days)</option>
-      <option value="126D" selected>−6 months (126 trading days)</option>
-      <option value="252D">−1 year (252 trading days)</option>
-    </select><select id="egoRes" title="the candles the ego crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (the crowd window is a control, never a hidden constant — 126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions."></select><select id="egoRes" title="the candles the ego crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select>
     <label id="colWinLbl">color window</label>
-    <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="-252D">−1 year (252 trading days)</option><option value="-126D">−6 months (126 trading days)</option><option value="-63D">−3 months (63 trading days)</option><option value="-21D" selected>−1 month (21 trading days)</option><option value="-5D">−1 week (5 trading days)</option><option value="-1D">−1 trading day</option><option value="+1D">+1 trading day</option><option value="+5D">+1 week (5 trading days)</option><option value="+21D">+1 month (21 trading days)</option><option value="+63D">+3 months (63 trading days)</option><option value="+126D">+6 months (126 trading days)</option><option value="+252D">+1 year (252 trading days)</option></select><select id="colRes" title="the candles the colour measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."></select><select id="colRes" title="the candles the colour measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="colCrowdLbl" style="display:none">crowd window</label>
-    <select id="colCrowdWin" style="display:none" title="the COLOR metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Independent of the tiling axis's crowd window (each axis conjures its own — past and prediction never share). No −1 month: peer correlations need 30 shared sessions.">
-      <option value="63D">−3 months (63 trading days)</option>
-      <option value="126D" selected>−6 months (126 trading days)</option>
-      <option value="252D">−1 year (252 trading days)</option>
-    </select><select id="colCrowdRes" title="the candles the colour crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="colCrowdWin" style="display:none" title="the COLOR metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Independent of the tiling axis's crowd window (each axis conjures its own — past and prediction never share). No −1 month: peer correlations need 30 shared sessions."></select><select id="colCrowdRes" title="the candles the colour crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
     <label><input type="checkbox" id="showPrice"> price</label>
   </div>
@@ -379,18 +343,9 @@
     <button id="cmPlay" title="play / pause THIS pane (each frame waits for its own clustering to land — server-paced, never a clock)">▶</button>
     <button id="cmFwd" title="step this pane forward">▷</button>
     <input type="range" id="cmSlider" min="0" max="0" value="0" style="width:190px" title="THIS PANE'S OWN CURSOR (the pane clustered a different era than the treemap and nothing said so). The pane's window ends HERE, exactly as the treemap's clustering ends at the treemap's cursor — every pane owns its clock. Scrubbing the treemap does not move this, and this does not move the treemap; 'sync windows' is the one switch that yokes both to the chart.">
-    <span id="cmAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="cmCurRes" title="the cursor's candle size: this slider walks the candles of this size over the kept data (its numbers are as of the candle's end, its readout the candle's start); 1D = each trading day"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <span id="cmAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="cmCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label title="FREEZE CLUSTERS: pin the pane's STRUCTURE DATE at the current cursor - the tree stays exactly as it is (members, positions) while the cursor moves and only the colours follow it: the forward test of a partition, the gain/loss progression of groups formed on that date. Unchecking releases the structure date to the cursor again (the cursor's own tree is adopted, from the cache if it was computed before). The header says 'clusters as of <date>' while frozen."><input type="checkbox" id="cmFreeze"> freeze clusters</label>
     <span id="cmFreezeLbl" class="muted" style="font-size:11px"></span><input type="hidden" id="cmFreezeAt">
-    <label>step</label>
-    <select id="cmStep" title="how far this pane's own cursor moves per step — its transport, not the treemap's: a count of its candles (at 1D candles 5 = a week of trading days)">
-      <option value="1">1 candle</option>
-      <option value="5" selected>5 candles</option>
-      <option value="21">21 candles</option>
-      <option value="63">63 candles</option>
-      <option value="126">126 candles</option>
-      <option value="252">252 candles</option>
-    </select>
   </div>
 <div class="grp">
     <label>universe</label>
@@ -417,16 +372,11 @@
   </div>
 <div class="grp">
     <label>clustering window</label>
-    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'clustering window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie.">
-      <option value="63D">3 months (63 trading days)</option>
-      <option value="126D" selected>6 months (126 trading days)</option>
-      <option value="252D">1 year (252 trading days)</option>
-      <option value="504D">2 years (504 trading days)</option>
-    </select><select id="cmRes" title="the candles this pane's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'clustering window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie."></select><select id="cmRes" title="the candles this pane's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
 <div class="grp">
     <span id="cmColWinLbl">return window</span>
-    <select id="cmColorWin" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the window after it (the lead-lag read at this pane's clock); the calendar's unit, laid by the server."><option value="-252D">-1 year</option><option value="-126D">-6 months</option><option value="-63D">-3 months</option><option value="-21D" selected>-1 month</option><option value="-5D">-1 week</option><option value="-1D">-1 day</option><option value="+1D">+1 day</option><option value="+5D">+1 week</option><option value="+21D">+1 month</option><option value="+63D">+3 months</option><option value="+126D">+6 months</option><option value="+252D">+1 year</option></select><select id="cmColorRes" title="the candles the pane's return window runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="cmColorWin" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the window after it (the lead-lag read at this pane's clock); the calendar's unit, laid by the server."></select><select id="cmColorRes" title="the candles the pane's return window runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <span id="cmPredictLbl" style="display:none">prediction</span>
     <select id="cmPredict" style="display:none" title="THE NET'S ANSWERS (the plan 'The film and the net'): the cluster's forward return path as the net answered it on the day at the cursor, read at this pane's + return window - the ledger written before each day was revealed (learn to X, replay from X). the net's answer: every circle wears the answer; surprise: the realised basket outcome minus the answer (what the net did not know); split: the same frame twice, the actual colours left, the net's right. Needs a + return window (the net answers forward) and a ledger on this machine (python library/deepnet.py --train / --replay)."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
@@ -439,7 +389,7 @@
 </div>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:4px 8px;font-size:11px;color:#9aa3ad">
-    <select id="rankWindow" style="font-size:11px" title="the List ranking's own window, trailing into the cursor — the List no longer borrows the map's window (window-ownership design)."><option value="-1D">−1 trading day</option><option value="-5D">−1 week (5 trading days)</option><option value="-21D" selected>−1 month (21 trading days)</option><option value="-63D">−3 months (63 trading days)</option><option value="-126D">−6 months (126 trading days)</option><option value="-252D">−1 year (252 trading days)</option></select><select id="rankRes" style="font-size:11px" title="the candles the List's measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select> <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the List's OWN window (the select on the left) trailing into the date slider's cursor — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
+    <select id="rankWindow" style="font-size:11px" title="the List ranking's own window, trailing into the cursor — the List no longer borrows the map's window (window-ownership design)."></select><select id="rankRes" style="font-size:11px" title="the candles the List's measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select> <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the List's OWN window (the select on the left) trailing into the date slider's cursor — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M/day on the cursor day). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
@@ -447,7 +397,7 @@
   </div>
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:0 8px 4px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
     <input type="range" id="rankSlider" min="0" max="0" value="0" style="flex:1 1 auto;min-width:0" title="THIS PANE'S OWN CURSOR (the List ranked as of the treemap's cursor and showed no date). The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
-    <span id="rankAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="rankCurRes" title="the cursor's candle size: this slider walks the candles of this size over the kept data (its numbers are as of the candle's end, its readout the candle's start); 1D = each trading day"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <span id="rankAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="rankCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
   <div id="rankBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
 </div>
@@ -737,7 +687,7 @@ function _checkDataStatus() {                        // the GEV July-22 lesson: 
     if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
     const loadedEnd = _life ? nyDate(_life[1] - 1) : null;
     if (loadedEnd && d.through && d.through !== "None" && String(d.through) > loadedEnd) {
-      const atEdge = +$("slider").value >= paneN("map") - 1, idle = Date.now() - _lastInputTs > 90e3;
+      const atEdge = _cur.map == null, idle = Date.now() - _lastInputTs > 90e3;
       if (atEdge && idle) { location.reload(); return; }
       const el = document.getElementById("dataStatus");
       if (el) { el.innerHTML = '<span style="color:#ffd24a">●</span> new session ' + d.through + ' — click to load'; el.style.cursor = "pointer"; el.onclick = () => location.reload(); }
@@ -991,7 +941,7 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
 let _liveStamp = 0, _liveLast = null;              // the moment a "today · LIVE" frame was asked at (the asks' key) and the last live reply's laid stretch: the frame is asked again once the feed may hold a newer candle (the reply's `again`, the feed's own candle length - the page keeps no clock of its own)
 function liveTick() { if (!mapLive()) { return; } if (!_liveLast || Date.now() - _liveLast.b >= _liveLast.again) { _liveStamp = Date.now(); render(); } }
 setInterval(liveTick, 15000);                      // no-op unless the today window is selected
-function bOf(i) { return String(i).startsWith("live") ? Date.now() : paneB("map", i); }   // the moment a treemap frame is asked as of: the cursor slot's end, or now for the session under way
+function bOf(i) { return String(i).startsWith("live") ? Date.now() : i; }   // the moment a treemap frame is asked as of: the cursor's moment, or now for the session under way
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
 // boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
@@ -1444,18 +1394,57 @@ function slotEndingFrom(res, ms) {                 // the first slot of a size e
 }
 const _nyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short", hourCycle: "h23" });   // the platform's own 'YYYY-MM-DD, HH:MM' in New York time
 function nyLabel(ms) { return _nyFmt.format(new Date(ms)).replace(", ", " "); }   // a moment as the chart labels a candle: 'YYYY-MM-DD HH:MM' in New York time
-const PANES = { map: { slider: "slider", res: "mapCurRes" }, pane: { slider: "cmSlider", res: "cmCurRes" }, rank: { slider: "rankSlider", res: "rankCurRes" } };   // each pane's cursor: its slider and its candle-size menu
+const PANES = { map: { slider: "slider", res: "mapCurRes" }, pane: { slider: "cmSlider", res: "cmCurRes" }, rank: { slider: "rankSlider", res: "rankCurRes" } };   // each pane's cursor: its slider and its "move by" menu
+let _cur = { map: null, pane: null, rank: null };
 function paneKindOf(sliderId) { return sliderId === "cmSlider" ? "pane" : sliderId === "rankSlider" ? "rank" : "map"; }
 function paneRes(kind) { return $(PANES[kind].res).value || "1D"; }
 function paneSlots(kind) { return slotsOf(paneRes(kind)); }
 function paneN(kind) { const S = paneSlots(kind); return S ? S.n : 0; }
-function paneCur(kind) { return Math.max(0, Math.min(paneN(kind) - 1, +$(PANES[kind].slider).value)); }   // the pane's cursor: a slot of its size, inside its list
-function paneB(kind, k) { const S = paneSlots(kind); return S ? S.ends[Math.max(0, Math.min(S.n - 1, k))] : null; }   // the moment the pane's cursor slot ends: what its numbers are as of
-function paneLabel(kind, k) { const S = paneSlots(kind); return S ? nyLabel(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // the cursor slot as a person reads it: the moment it starts (the chart's label rule)
+function paneRangeT(kind) { if (!paneSlots(kind)) { return null; } const r = cursorRange(kind); return { lo: r.loT, hi: r.hiT, r }; }   // the legal range in moments (cursorRange), with the slider's bounds beside
+function paneT(kind) {                             // THE PANE'S MOMENT, inside its legal range (null = the live edge: the range's newest moment)
+  const R = paneRangeT(kind);
+  if (!R) { return _cur[kind] == null ? (_life ? _life[1] : Date.now()) : _cur[kind]; }
+  const t = _cur[kind] == null ? R.hi : _cur[kind];
+  return Math.max(R.lo, Math.min(R.hi, t));
+}
+function paneSet(kind, t) { _cur[kind] = t; }     // set the moment (null = the live edge)
+function paneCur(kind) { return slotEndedBy(paneRes(kind), paneT(kind)); }   // the thumb: the last slot of the unit ended by the moment - a display of the moment, never its holder
+function thumbSet(kind) { const S = paneSlots(kind); if (S) { paneSet(kind, S.ends[Math.max(0, Math.min(S.n - 1, +$(PANES[kind].slider).value))]); } }   // the hand on the slider: the moment is the notch's slot end
+function paneStep(kind, dir) {                     // the moment to the end of the next (dir 1) / previous (dir -1) slot of the unit, inside the legal range
+  const S = paneSlots(kind), R = paneRangeT(kind); if (!S || !R) { return; }
+  const t = paneT(kind), k = slotEndedBy(paneRes(kind), t);
+  const n = Math.max(0, Math.min(S.n - 1, dir > 0 ? (S.ends[k] > t ? k : k + 1) : (S.ends[k] < t ? k : k - 1)));
+  let to = S.ends[n];                                     // the next slot's end ...
+  if (dir > 0 && to <= t) { to = R.hi; }                  // ... or, past the unit's last slot, the range's newest moment (the live edge)
+  if (dir < 0 && to >= t) { to = R.lo; }
+  to = Math.max(R.lo, Math.min(R.hi, to));
+  if (dir > 0 ? to <= t : to >= t) { return; }           // nothing ahead (or behind) within the range: the cursor stays - a step never moves against its direction
+  paneSet(kind, to);
+}
+function paneLabel(kind, t) { return nyLabel(t == null ? paneT(kind) : t); }   // a cursor's moment as a person reads it
 function dayLabel(k) { const S = _slots["1D"]; return S ? nyDate(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // a kept trading day by its index, as a person reads it - the Strategy pane's and the backtest's day grid until step 4c
 function dayMid(k) { const S = _slots["1D"]; return S ? (S.starts[Math.max(0, Math.min(S.n - 1, k))] + S.ends[Math.max(0, Math.min(S.n - 1, k))]) / 2 : Date.now(); }   // the middle of a kept trading day (a trade or event row lands there)
 function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots["1D"]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 let _sizeWords = {};                               // each of the chart's sizes as a person says it (/calendar words)
+const WINDOWS = ["1D", "5D", "21D", "63D", "126D", "252D", "504D", "1W", "1M", "3M", "6M", "12M"];
+const WINDOW_MENUS = { tileWindow: { live: true, d: "-21D" }, colorOffset: { forward: true, d: "-21D" }, cmWindow: { d: "-126D" }, cmPeriod: { d: "-126D" }, cmColorWin: { forward: true, d: "-21D" }, egoWin: { d: "-126D" }, tileCrowdWin: { d: "-126D" }, colCrowdWin: { d: "-126D" }, rankWindow: { d: "-21D" } };
+function fillWindows() {                           // every window menu from the one list: the value a signed size, the label the server's words once they land (the conjured since-freeze option stays)
+  for (const id in WINDOW_MENUS) {
+    const sel = $(id); if (!sel) { continue; }
+    const o = WINDOW_MENUS[id], was = sel.value;
+    const vals = (o.live ? ["today"] : []).concat(WINDOWS.map(w => "-" + w), o.forward ? WINDOWS.map(w => "+" + w) : []);
+    const keep = [...sel.options].filter(x => x.value === "freeze");
+    sel.innerHTML = "";
+    for (const v of vals) { const op = document.createElement("option"); op.value = v; op.textContent = v === "today" ? "today · LIVE" : (v[0] === "-" ? "−" : "+") + sizeWords(v.slice(1)); sel.appendChild(op); }
+    for (const k of keep) { sel.appendChild(k); }
+    sel.value = vals.includes(was) || was === "freeze" ? was : o.d;
+  }
+}
+function backSize(w) {                             // a window as the server's DEFINITION windows take it - the clustering's, a crowd's, the ego's, a recipe's: the size counted back from the moment; a window looking forward defines nothing
+  if (!w || w[0] !== "-") { throw new Error("a window that defines a set looks back from the cursor: " + w); }
+  return w.slice(1);
+}
+fillWindows();                                     // the menus filled at once (the markup's selects are empty); relabelled when the words land
 function slotMs(bv, k) {                           // THE MOMENTS SLOT k COVERS [start, end] (epoch ms): candle k, or before the first candle the cut's empty stretch k (k < 0, the reply's `empty`) - clamped to the slots there are
   const E = (bv.empty || []).length, kk = Math.max(-E, Math.min(bv.n - 1, k));
   if (kk >= 0) { const c = bv.candles[kk]; return [c.t, c.tEnd]; }
@@ -4141,8 +4130,8 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmSlider", "cmCurRes", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "showSpy", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider", "mapCurRes", "rankCurRes"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+  "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4160,9 +4149,7 @@ function saveView() {
   v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v._paneFold = _paneFold;                                     // and each pane's fold
-  v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
-  v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
-  v.sliderAtEnd = +$("slider").value >= cursorRange("map").hi;   // was the treemap cursor on its legal edge? -> follow new sessions on reload
+  v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
   v.bkt = { t0: _bkt.t0, t1: _bkt.t1 };                                     // the pane's window as moments (t1 null = through the newest candle: a new candle never strands it)
   v.chartView = viewSnap();
   v.lastSet = _lastSet;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
@@ -4176,9 +4163,6 @@ function loadView() {
   if (!v) { return; }
   if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
 
-  for (const el2 of [$("slider"), $("cmSlider"), $("rankSlider")]) {   // RANGE BOUNDS FIRST: an <input type=range> CLAMPS an assigned value to its current max, so a cursor restored before its slots are on the control would collapse to 0 (the pane cursor came back as 2018-01-02 instead of the saved 2022-05-16); a restored size's slots land after, and applyCursorRange bounds the control then
-    if (el2 && el2.type === "range") { el2.min = 0; el2.max = 2147483647; }
-  }
   if (v.cmFreeze && +v.cmFreezeAt > 0) { cmFreezeOption(true, nyDate(+v.cmFreezeAt - 1)); }   // a freeze is a moment (ms); a view saved with a date is not converted
   if (v.mapFreeze && +v.mapFreezeAt > 0) { mapFreezeOption(true, nyDate(+v.mapFreezeAt - 1)); }   // the map's conjured "since <freeze date>" colour option likewise   // the conjured "since <freeze date>" colour option must exist BEFORE the restore below, or a saved selection of it is dropped as a stale option
   for (const id of VIEW_IDS) {
@@ -4188,9 +4172,7 @@ function loadView() {
     else if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } }  // ignore stale options
     else { el.value = v[id]; }
   }
-  if (v.cmAtEnd === false && v.cmSlider != null) { _cmCurRestored = true; }
-  if (v.rankAtEnd === false && v.rankSlider != null) { _rankCurRestored = true; }   // a deliberately scrubbed-back List cursor survives the refresh; parked at the edge follows the live edge   // a DELIBERATELY scrubbed-back pane cursor survives the refresh; parked-at-the-edge (or an older save with no such flag) follows the live edge instead
-  if (v.sliderAtEnd !== false) { $("slider").value = 2147483647; }   // cursor was on the live edge when saved (or a pre-flag save) -> follow the newest slot (applyCursorRange bounds it) instead of restoring the old last slot's index; a deliberately scrubbed-back cursor (false) restores exactly
+  if (v.cur && typeof v.cur === "object") { _cur = { map: v.cur.map == null ? null : +v.cur.map, pane: v.cur.pane == null ? null : +v.cur.pane, rank: v.cur.rank == null ? null : +v.cur.rank }; }   // the cursors as moments; a view saved with slider indexes is not converted (the live edge)
   if (v.bkt && typeof v.bkt === "object") { _bkt = { t0: v.bkt.t0 == null ? null : +v.bkt.t0, t1: v.bkt.t1 == null ? null : +v.bkt.t1, res: "" }; }   // the window as moments; the handles are laid when the chart size's slots land (a view saved with indexes is not converted)
   if (Array.isArray(v.activeInds)) {
     activeInds = (v.activeInds || []).map(d => d.key === "swtrail" ? { ...d, key: "swbreak", stop: { kind: "trail", unit: d.unit || "pct", k: d.period } } : d);   // the break+trail chip became swing break with a trailing stop at the swing's own distance (2026-09-13): rewritten on load, nothing else kept
@@ -4286,8 +4268,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
 }
 let _rankKey = "";
 let _rankAsofI = 0;                                // the cursor date the current rank rows were computed for — stamped onto #rankBody in _rankShow so the selftest waits for THIS date, not a kept stale table
-let _rankCurInit = false, _rankCurRestored = false;
-function rankCursor() { return paneCur("rank"); }
+function rankCursor() { return paneT("rank"); }
 function rankAtSync() {                            // the List cursor's date readout is a frame fact: the date the rows are FOR, with an arrow to the cursor while they are still on their way
   const el2 = $("rankAt"); if (!el2) { return; }
   const want = paneLabel("rank", rankCursor()), shown = $("rankBody").getAttribute("data-asof") || "";
@@ -4298,7 +4279,7 @@ function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: rank re-renders on EVERY app render — recompute only when an input actually changed (a served
   // derivation landing bumps _rankSrvSeq, so loading states refresh into rows)
-  const _rk = [metric, dir, univ, i, W, $("rankRes").value, $("rankFind").value, paneRes("rank") + ":" + paneN("rank"), _permWatch.size, extras.length, (mapLive() ? "today" : "hist"), _rankSrvSeq].join("|");
+  const _rk = [metric, dir, univ, i, W, $("rankRes").value, $("rankFind").value, _permWatch.size, extras.length, (mapLive() ? "today" : "hist"), _rankSrvSeq].join("|");
   if (_rk === _rankKey) { return; }
   _rankKey = _rk;
   _rankAsofI = i;
@@ -4309,11 +4290,11 @@ function renderRankPanel(i, W) {
   const failed = (what, err) => { $("rankInfo").textContent = what + " failed: " + err; $("rankBody").innerHTML = ""; };
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
     const nm = univ === "watch" ? [..._permWatch].join(",") : "";
-    const k = "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + paneB("rank", i) + "|" + W + "|" + paneRes("rank");
+    const k = "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W + "|" + paneRes("rank");
     if (!(k in _rankSrv)) {
       if (!_rankSrvBusy[k]) {
         _rankSrvBusy[k] = true;
-        fetch("/setups?b=" + paneB("rank", i) + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : "")).then(r => r.json())   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
+        fetch("/setups?b=" + i + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : "")).then(r => r.json())   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
           .then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.error ? { error: d.error } : (d.rows || []); _rankSrvSeq++; render(); })
           .catch(() => { delete _rankSrvBusy[k]; });
       }
@@ -4323,19 +4304,19 @@ function renderRankPanel(i, W) {
     const srv = _rankSrv[k];
     if (srv.error) { failed("setup screen", srv.error); return; }
     const res = srv.map(r => ({ ...r, extra: !!(INSTR[r.t] && INSTR[r.t].extra) }));
-    const warn = i < paneN("rank") - 1 ? " · ⚠ HISTORICAL — the List's cursor is at " + paneLabel("rank", i) + ", not the newest candle" : "";
+    const warn = paneCur("rank") < cursorRange("rank").hi ? " · ⚠ HISTORICAL — the List's cursor is at " + paneLabel("rank", i) + ", not the newest candle" : "";
     _rankShow(res, "setup", "bottom", "setups live on " + paneLabel("rank", i) + " · " + (univ === "watch" ? "watchlist" : "S&P 500") + " · " + res.filter(r => r.pr === 0).length + " broke / " + res.filter(r => r.pr === 1).length + " pressing" + warn);
     return;
   }
   const tier = univ.startsWith("mkt-") ? univ.slice(4) : null;
   const wOnly = univ === "watch";
-  fitSizes("rankRes", "rankrows", "sp500", paneB("rank", i), W);
+  fitSizes("rankRes", "rankrows", "sp500", i, W);
   const poolQ = wOnly ? { names: [..._permWatch].join(",") } : { set: "sp500" };   // the served pool: the S&P (PIT, masked) or the watchlist by names (each name's own full history)
   const extraOf = t => !!(INSTR[t] && INSTR[t].extra);
   const hist = i < paneN("rank") - 1;
   if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: every name in THE dataset with a bar on both window ends, ≥$2 and ≥$2M/day on the cursor day (viz/derivations.marketrows; cap tiers = shares × price, CS/ADRC). RS-red-days / spikes / shifts / CMF / off-exchange / near-EMA need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
     const whatM = "ranking the " + (tier ? tier + " cap" : "whole US market") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-    const srv = rankSrvGet("marketrows", { b: paneB("rank", i), win: W, res: $("rankRes").value, tier }, whatM);
+    const srv = rankSrvGet("marketrows", { b: i, win: W, res: $("rankRes").value, tier }, whatM);
     if (!srv) { inFlight(whatM); return; }
     if (srv.error) { failed("whole-market rows", srv.error); return; }
     const rows = (metric === "impact" || metric === "depth") ? srv.rows.filter(r => r.dvol >= MINDV) : srv.rows;
@@ -4346,7 +4327,7 @@ function renderRankPanel(i, W) {
   if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
     if (univ === "market") { $("rankInfo").textContent = "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)"; $("rankBody").innerHTML = ""; return; }
     const whatO = "off-exchange 1-min flow · " + (tier ? tier + " cap" : wOnly ? "the watchlist" : "S&P 500") + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-    const srv = rankSrvGet("offexrows", tier ? { b: paneB("rank", i), win: W, res: $("rankRes").value, tier } : { ...poolQ, b: paneB("rank", i), win: W, res: $("rankRes").value }, whatO);
+    const srv = rankSrvGet("offexrows", tier ? { b: i, win: W, res: $("rankRes").value, tier } : { ...poolQ, b: i, win: W, res: $("rankRes").value }, whatO);
     if (!srv) { inFlight(whatO); return; }
     if (srv.error) { failed("off-exchange scan", srv.error); return; }
     const res = srv.rows.map(r => ({ ...r, extra: extraOf(r.t) }));
@@ -4358,7 +4339,7 @@ function renderRankPanel(i, W) {
   // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced (parity.js).
   // The browser only maps + sorts + displays them; sort/filter/display stays client (presentation).
   const whatL = "ranking " + (wOnly ? "the watchlist" : "S&P 500") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-  const srv = rankSrvGet("rankrows", { ...poolQ, b: paneB("rank", i), win: W, res: $("rankRes").value }, whatL);   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
+  const srv = rankSrvGet("rankrows", { ...poolQ, b: i, win: W, res: $("rankRes").value }, whatL);   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
   if (!srv) { inFlight(whatL); return; }
   if (srv.error) { failed("leaderboard", srv.error); return; }
   if (metric === "rsred" && srv.red < 3) {         // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly (the count is the server's, from the same SPY series the rows use).
@@ -4805,17 +4786,17 @@ function comoveWindow(kind) {
   // own cursor. THE STRUCTURE IS {win, res, b} (step 3): the window a size (the calendar's unit, laid by the server), its candle
   // size, and the moment it ends (the cursor slot's end, epoch ms - or the frozen moment); k is the cursor slot for the readouts alone.
   if (kind === "map") {
-    win = $("cmWindow").value || "126D"; res = $("cmWinRes").value || "1D";
+    win = backSize($("cmWindow").value || "-126D"); res = $("cmWinRes").value || "1D";
     const fz = mapFrozen();
-    k = fz ? fz.k : paneCur("map"); b = fz ? fz.b : paneB("map", k);
+    b = fz ? fz.b : paneT("map"); k = fz ? fz.k : paneCur("map");
     wlbl = fz ? "as of " + fz.date + " (" + sizeWords(win) + " of " + sizeWords(res) + " candles into it, FROZEN)"
-              : sizeWords(win) + " of " + sizeWords(res) + " candles into the cursor (" + paneLabel("map", k) + ")";
+              : sizeWords(win) + " of " + sizeWords(res) + " candles into the cursor (" + paneLabel("map", b) + ")";
   } else {
-    win = $("cmPeriod").value || "126D"; res = $("cmRes").value || "1D";
+    win = backSize($("cmPeriod").value || "-126D"); res = $("cmRes").value || "1D";
     const fz = cmFrozen();
-    k = fz ? fz.k : paneCur("pane"); b = fz ? fz.b : paneB("pane", k);   // THE PANE'S OWN CURSOR — its window ends here, the way the treemap's clustering ends at the treemap's cursor. No "|| latest" fallback: that masked an unset slider, so the readout said 2018 while the pane clustered 2026 — the exact silent mismatch this control exists to end.
+    b = fz ? fz.b : paneT("pane"); k = fz ? fz.k : paneCur("pane");   // THE PANE'S OWN CURSOR — its window ends here, the way the treemap's clustering ends at the treemap's cursor. No "|| latest" fallback: that masked an unset slider, so the readout said 2018 while the pane clustered 2026 — the exact silent mismatch this control exists to end.
     wlbl = fz ? "clusters as of " + fz.date + " (" + sizeWords(win) + " of " + sizeWords(res) + " candles into it, FROZEN)"
-              : "clusters over " + sizeWords(win) + " of " + sizeWords(res) + " candles into this pane's cursor (" + paneLabel("pane", k) + ")";
+              : "clusters over " + sizeWords(win) + " of " + sizeWords(res) + " candles into this pane's cursor (" + paneLabel("pane", b) + ")";
   }
   return { k, b, win, res, wlbl, key: "v5|" + win + "|" + res + "|" + b };   // version bump = recompute on upgrade (v5: a structure of moments and sizes)
 }
@@ -4861,7 +4842,7 @@ function mapFreezeOption(on, date) {               // the conjured colour option
 }
 function cmAtSync() {
   const el2 = $("cmAt"); if (!el2) { return; }
-  const want = paneLabel("pane", paneCur("pane"));
+  const want = paneLabel("pane");
   const shown = _cmvShown && _cmvShown.date;
   if (shown && shown !== want) { el2.textContent = shown + " \u2192 " + want; el2.style.color = "#e0a52e"; }
   else { el2.textContent = want; el2.style.color = ""; }
@@ -5281,8 +5262,8 @@ $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but
 let _curTouch = "slider";
 function tlMark() {
   const mk2 = document.getElementById("tlmarker");
-  const kind = paneKindOf(_curTouch), n = paneN(kind);
-  if (mk2 && n > 1) { mk2.style.left = (paneCur(kind) / (n - 1) * 100) + "%"; }
+  const kind = paneKindOf(_curTouch);
+  if (mk2 && _life) { mk2.style.left = ((paneT(kind) - _life[0]) / (_life[1] - _life[0]) * 100) + "%"; }
 }
 let _cmvScrub = false;                             // the paint being flushed came from a CONTINUOUS drag: skip the 380ms frame tween (the hand provides the motion; steps and play keep the glide - a semantic distinction, not a clock)
 let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
@@ -5306,7 +5287,7 @@ function _cursorQueue(o) {                         // rAF for vsync pacing PLUS 
 // "sync" puts every pane at the moment set last (_lastSet) - one rule, no branches. The chart marks that moment with its cursor line.
 let _lastSet = null;                               // { src: "slider" | "cmSlider" | "rankSlider" | "chart", t } - the moment set last (epoch ms), and by which pane
 function cursorMoment() {                          // the moment the chart's cursor line marks: the one set last (a slider's trading day end, or the chart's own middle)
-  return _lastSet ? _lastSet.t : paneB("map", paneCur("map"));
+  return _lastSet ? _lastSet.t : paneT("map");
 }
 function chartMomentOf() {                         // the moment the chart's window stands for: the start of its middle slot, or the newest candle's end when it ends there
   const W = _drawnWin;
@@ -5320,7 +5301,7 @@ function chartMoved() {
 }
 function syncCursor(srcId, opts) {                 // a pane's slider moved: that pane repaints, and its close is the moment set last. Mirrors nothing (sync is the button). opts.scrub marks a continuous drag (tween skipped)
   _curTouch = srcId;
-  _lastSet = { src: srcId, t: paneB(paneKindOf(srcId), paneCur(paneKindOf(srcId))) };   // a slider names a slot of its pane's size: the moment it ends
+  _lastSet = { src: srcId, t: paneT(paneKindOf(srcId)) };   // the pane's moment
   tlMark();
   const scrub = !!(opts && opts.scrub);
   if (srcId === "cmSlider") { _cursorQueue({ pane: true, save: true, scrub }); }
@@ -5331,7 +5312,7 @@ function syncCursor(srcId, opts) {                 // a pane's slider moved: tha
 function syncAll() {                               // THE SYNC BUTTON: every pane at the moment set last - each slider at the last close at or before it, the chart's middle on it (ending at the newest candle when that is nearer than half the window)
   if (!_lastSet || !_life || (_quiz && !_quiz.revealed)) { return; }
   const t = _lastSet.t;
-  for (const kind of ["map", "pane", "rank"]) { if (paneSlots(kind)) { $(PANES[kind].slider).value = slotEndedBy(paneRes(kind), t); } }   // each pane at the last slot of its size ended by the moment
+  for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); applyCursorRange(kind); }   // every pane at the moment itself, its thumb laid at once (a pane not on screen has no render to lay it)
   cmAtSync(); rankAtSync(); tlMark();
   if (selectedTicker && view.a != null) { askWindow({ around: t, n: _slotsShown() }, { auto: false }); }   // the chart's middle slot on the moment (live when that reaches the newest candle), its count of slots kept
   _stockKey = ""; _cursorQueue({ map: true, pane: true, rank: true, save: true });
@@ -5339,51 +5320,47 @@ function syncAll() {                               // THE SYNC BUTTON: every pan
 function cursorRange(kind) {
   const S = paneSlots(kind), res = paneRes(kind);
   if (!S) { return { lo: 0, hi: 0, text: "the slots of " + sizeWords(res) + " candles are on their way" }; }
-  const last = S.n - 1, back = [], fwd = [];
-  const fit = (w, what) => { const f = winFit(w); if (f) { if (f.lo != null) { back.push([Math.min(last, slotEndingFrom(res, f.lo)), what]); } if (f.hi != null) { fwd.push([slotEndedBy(res, f.hi), what]); } } };   // a window's reach as the server laid it (nothing until it lands): the first slot whose end honours a trailing window, the last slot whose end leaves room for a forward one
+  const last = S.n - 1, back = [], fwd = [];       // the bounds as MOMENTS: back = the earliest a cursor may stand (a trailing window laid from the life's first moment ends there), fwd = the latest (a forward window laid to the life's end starts there)
+  const fit = (w, what) => { const f = winFit(w); if (f) { if (f.lo != null) { back.push([f.lo, what]); } if (f.hi != null) { fwd.push([f.hi, what]); } } };   // a window's reach as the server laid it (nothing until it lands)
   if (kind === "map") {
     const sizeM = METRICS[$("sizeMetric").value] || {}, colorM = METRICS[$("colorMetric").value] || {}, live = mapLive(), g = $("mapGroup").value;
     if (!(sizeM.winFree && !live)) { if (!live) { fit(mapWin(), "the tiling window"); } }
     const fz = (g === "tree" || g === "flat") ? mapFrozen() : null, sinceF = !!(fz && $("colorOffset").value === "freeze"), co = sinceF ? "" : ($("colorOffset").value || "-21D");
-    if (sinceF) { back.push([Math.min(last, fz.k + 1), "since freeze"]); }   // the slot after the freeze at the earliest (the pane's law)
+    if (sinceF) { back.push([fz.b + 1, "since freeze"]); }   // after the freeze moment (the pane's law: the colour needs a candle ended since it)
     else if (!(colorM.winFree && co[0] !== "+")) { fit(co, "the colour window"); }
-    if ((g === "tree" || g === "flat") && !fz) { fit("-" + ($("cmWindow").value || "126D"), "the clustering window"); }   // frozen: the structure's window ends at the freeze, so it no longer bounds the cursor
-    if (g === "ego") { fit("-" + ($("egoWin").value || "126D"), "the ego crowd window"); }
-    if ($("sizeMetric").value === "rscrowd") { fit("-" + ($("tileCrowdWin").value || "126D"), "the tiling crowd window"); }
-    if ($("colorMetric").value === "rscrowd") { fit("-" + ($("colCrowdWin").value || "126D"), "the colour crowd window"); }
+    if ((g === "tree" || g === "flat") && !fz) { fit($("cmWindow").value || "-126D", "the clustering window"); }   // frozen: the structure's window ends at the freeze, so it no longer bounds the cursor
+    if (g === "ego") { fit($("egoWin").value || "-126D", "the ego crowd window"); }
+    if ($("sizeMetric").value === "rscrowd") { fit($("tileCrowdWin").value || "-126D", "the tiling crowd window"); }
+    if ($("colorMetric").value === "rscrowd") { fit($("colCrowdWin").value || "-126D", "the colour crowd window"); }
   } else if (kind === "rank") {
     fit(rankWin(), "the List window");
   } else {
     const fz = cmFrozen(), cw = $("cmColorWin").value;
-    if (!fz) { fit("-" + ($("cmPeriod").value || "126D"), "the clustering window"); }
-    if (fz && cw === "freeze") { back.push([Math.min(last, fz.k + 1), "since freeze"]); }
+    if (!fz) { fit($("cmPeriod").value || "-126D", "the clustering window"); }
+    if (fz && cw === "freeze") { back.push([fz.b + 1, "since freeze"]); }
     else { fit(cw || "-21D", "the return window"); }
   }
-  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), 0), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), last);
-  let lo = Math.min(last, nb), hi = Math.max(0, nf);
-  if (lo > hi) { lo = hi = Math.max(0, Math.min(last, hi)); }   // nothing legal (a window longer than the data; "since freeze" on the last slot): the range collapses to one slot rather than locking the control
+  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), _life[1]);
+  let loT = Math.min(nb, nf), hiT = nf;             // the range in moments (nothing legal: it collapses to the latest moment rather than locking the control)
+  if (loT > hiT) { loT = hiT; }
+  let lo = Math.min(last, slotEndingFrom(res, loT)), hi = Math.max(0, slotEndedBy(res, hiT));   // the slider's bounds: the unit's slots whose ends lie inside the range
+  if (lo > hi) { lo = hi = Math.max(0, Math.min(last, hi)); }
   const whyLo = back.filter(b2 => b2[0] === nb).map(b2 => b2[1]).join(" and "), whyHi = fwd.filter(f2 => f2[0] === nf).map(f2 => f2[1]).join(" and ");
-  const text = "from " + paneLabel(kind, lo) + (whyLo === "since freeze" ? " (the slot after the freeze)" : lo > 0 ? " (" + lo + " candles of history for " + whyLo + ")" : "") + " to " + paneLabel(kind, hi) + (hi < last ? " (" + (last - hi) + " candles after the cursor for " + whyHi + ")" : " (the newest candle)");
-  return { lo, hi, text };
+  const text = "from " + nyLabel(loT) + (whyLo === "since freeze" ? " (after the freeze)" : whyLo ? " (" + lo + " candles of history for " + whyLo + ")" : "") + " to " + nyLabel(hiT) + (whyHi ? " (" + (last - hi) + " candles after the cursor for " + whyHi + ")" : " (the newest moment)");
+  return { lo, hi, loT, hiT, text };
 }
-const _curResWas = {};                             // each pane's cursor size as its slider last stood in it: a size change keeps the cursor's MOMENT (the slot of the new size ended by it)
-function applyCursorRange(kind) {                  // the range input CARRIES its legal range: min/max are the bound, so every mover - the thumb, a step, play, the sync hand-off, a restore, a timeline click - is clamped by the control itself; the tooltip states the bound and its reason. -> the range, plus whether the value had to move
-  const el = $(PANES[kind].slider), res = paneRes(kind), S = paneSlots(kind);
-  if (!S) { return { lo: 0, hi: 0, text: "", moved: false, pending: true }; }   // the slots of this size are on their way: the control keeps its value until they land
+function applyCursorRange(kind) {                  // THE CURSOR'S LEGAL RANGE on its moment: a moment outside the range its windows allow is clamped to the bound; the slider is laid from the moment (its notches the unit's slots, its bounds the legal ones)
+  const el = $(PANES[kind].slider), S = paneSlots(kind);
+  if (!S) { return { lo: 0, hi: 0, text: "", moved: false, pending: true }; }   // the slots of this unit are on their way: the control keeps its value until they land
   if (el.dataset.doc == null) { el.dataset.doc = el.title; }
-  const was = _curResWas[kind];
-  if (was && was !== res && _slots[was]) {         // the cursor size changed: the slider's value was a slot of the old size - the same moment, as a slot of the new
-    const t = _slots[was].ends[Math.max(0, Math.min(_slots[was].n - 1, +el.value))];
-    el.min = 0; el.max = S.n - 1; el.value = slotEndedBy(res, t);
-  }
-  _curResWas[kind] = res;
-  const r = cursorRange(kind);
-  const v0 = +el.value;
+  const r = cursorRange(kind), was = _cur[kind], t = paneT(kind);
+  const moved = was != null && t !== was;
+  if (moved) { _cur[kind] = t; }
   el.min = r.lo; el.max = r.hi;
-  const v = Math.max(r.lo, Math.min(r.hi, v0));
-  if (+el.value !== v) { el.value = v; }
+  const k = Math.max(r.lo, Math.min(r.hi, slotEndedBy(paneRes(kind), t)));
+  if (+el.value !== k) { el.value = k; }
   el.title = "cursor " + r.text + "\n" + el.dataset.doc;
-  r.moved = v !== v0;
+  r.moved = moved;
   return r;
 }
 function mapWin() { const v = $("tileWindow").value; return v === "today" ? "today" : (v || "-21D"); }   // the TILING window: a signed size - the calendar's unit back from the cursor, laid by the server (the one cut); the page counts nothing
@@ -5827,16 +5804,16 @@ function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk
   return { dots, rings, edges, links, ids: [...ids].sort(), pref: [...pref].sort(), accounted, px, py, pr, prr, mode };
 }
 function _cmwColor(ids) {                          // the world colour channel for an id set: node-composite / atom return over the pane's signed window (a size the server lays, of cmColorRes candles) — the app's one diverging return encoding, banded √(the window's candles)
-  const fz = cmFrozen(), cur = paneCur("pane");
+  const fz = cmFrozen(), cur = paneT("pane");
   const sinceF = fz && $("cmColorWin").value === "freeze";
-  const wb2 = fz ? cur : (_cmw.k != null ? _cmw.k : cur);
+  const wb2 = fz ? cur : (_cmw.b != null ? _cmw.b : cur);
   const co = _cmwCo(), cres = $("cmColorRes").value || "1D";   // the colour's window: its signed size, or since the freeze (from the trading day after the freeze date to the cursor)
   const lens = "raw", lensLbl = "";
-  if (sinceF && cur <= fz.k) { return { vals: {}, sig: wb2 + "|since0", fill: () => "#3a3f47", label: "object return since " + fz.date + ": no candle after the freeze yet" }; }
+  if (sinceF && cur <= fz.b) { return { vals: {}, sig: wb2 + "|since0", fill: () => "#3a3f47", label: "object return since " + fz.date + ": no candle after the freeze yet" }; }
   if (!ids || !ids.length) { return { vals: {}, sig: wb2 + "|" + co + "|" + cres + "|" + lens, fill: () => "#3a3f47", label: "" }; }
   const pm = $("cmPredict") ? $("cmPredict").value : "off";
   if (pm === "predicted" || pm === "surprise") { return _predChannel(_cmw, co, _cmw.uni, pm); }   // THE NET'S ANSWERS as the picture's colour (split keeps the actual here and mirrors the answer)
-  const e2 = _cmwV.ensure(_cmw.win, _cmw.res, _cmw.b, paneB("pane", wb2), co, cres, ids.join(","), _cmw.uni, lens);
+  const e2 = _cmwV.ensure(_cmw.win, _cmw.res, _cmw.b, wb2, co, cres, ids.join(","), _cmw.uni, lens);
   if (e2.loading) { return { loading: true, sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "computing returns for " + ids.length + " objects" + lensLbl + "…" }; }
   if (e2.err) { return { sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "object returns: " + e2.err, vals: {}, fill: () => "#3a3f47" }; }
   const vals = e2.values || {};
@@ -5859,7 +5836,7 @@ function drawWorldView(el, W, H) {
   const st = worldEnsure();
   cmAtSync();
   { const wP = comoveWindow("pane");             // the greying of the pane's two size menus: the clustering window's and the return window's, by the server's two facts
-    fitSizes("cmRes", "cluster", cmUniverse(), wP.b, "-" + wP.win); fitSizes("cmColorRes", "return", cmUniverse(), paneB("pane", paneCur("pane")), _cmwCo()); }
+    fitSizes("cmRes", "cluster", cmUniverse(), wP.b, "-" + wP.win); fitSizes("cmColorRes", "return", cmUniverse(), paneT("pane"), _cmwCo()); }
   const svg = d3.select(el);
   const vis = (st === "ready" || (st === "stale" && _cmw.lay)) ? _cmwWalk(W, H) : null;   // the cut of the ADOPTED structure under the current camera (stale: the old structure is kept while the cursor's own tree is in flight)
   if (vis) { _cmw.vis = vis; if (vis.pref.length) { _cmwColor(vis.pref); } }   // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
@@ -5966,7 +5943,7 @@ function drawWorldView(el, W, H) {
   }
   window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _cmwCnt(_cmw.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: _cmw.lay.kind || "nested", atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(_cmw.tree.lineage || {}).length, prevB: _cmw.tree.prevB };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
   drawnAt(document.getElementById("comovemap"), W, H);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
-  _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: _cmw.wlbl, date: paneLabel("pane", cmFrozen() ? paneCur("pane") : _cmw.k) };   // frozen: the frame's moment is the colours' cursor (the structure's is in wlbl)
+  _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: _cmw.wlbl, date: paneLabel("pane", cmFrozen() ? paneT("pane") : _cmw.b) };   // frozen: the frame's moment is the colours' cursor (the structure's is in wlbl)
   _cmwPrevLay = { b: _cmw.b, items: _cmw.lay.items, kind: _cmw.lay.kind || "nested" };   // what the NEXT window inherits from: this painted frame's layout (the server matches against this window; the client only looks positions up)
   cmAtSync();
   hg.selectAll("*").remove();
@@ -6006,20 +5983,17 @@ function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, sp
 function _cmvHoldEnd() { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold.tick); } _cmvHold = null; }   // a complete frame landed: the wait is over
 function paneFrameReady() { return _worldGate(worldEnsure()).ready; }   // the gate in question form, for the play loop
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
-let _cmCurInit = false, _cmCurRestored = false;   // the co-move pane's cursor: parked at the live edge on the first frame, unless a saved view restored a deliberate one
 function render() {
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
-  { const cs = $("cmSlider");                                    // the co-move pane's own cursor: same calendar, its own position (parked at the live edge until it is moved)
-    if (!_cmCurInit) { _cmCurInit = true; cs.min = 0; cs.max = 2147483647; if (!_cmCurRestored) { cs.value = 2147483647; } }   // "0" is a TRUTHY string, so a plain falsy test never fired - park it explicitly, once (the legal range is applied right below, every render)
+  { // the co-move pane's own cursor: its own moment (the live edge until it is moved) every render)
     applyCursorRange("pane");                    // the pane cursor's legal range follows ITS windows (clustering window, return window, freeze)
     cmAtSync(); }                                              // ONE transcription of the readout rule (see cmAtSync)
-  const i = Math.max(mr.lo, Math.min(mr.hi, +$("slider").value));   // THE CURSOR - declared before anything reads it, inside its legal range
-  $("slider").value = i;
+  const i = paneT("map");                          // THE CURSOR: the treemap's moment, inside its legal range (mr)
   const sizeW = (liveWin || (METRICS[$("sizeMetric").value] || {}).winFree) ? "-1D" : mapWin(), stratW = +$("stratWindow").value, tileRes = $("tileRes").value, colRes = $("colRes").value, tileCwRes = $("tileCrowdRes").value, colCwRes = $("colCrowdRes").value;
   const _gv0 = $("mapGroup").value, _grpClu = _gv0 === "tree" || _gv0 === "flat";   // the groupings that READ THE TREE (cluster tree, all clusters): they share the clustering window, the freeze, the not-in-the-tree box
-  const _mfz = _grpClu ? mapFrozen() : null, _sinceF = !!(_mfz && $("colorOffset").value === "freeze"), _since0 = _sinceF && i - _mfz.k <= 0;
+  const _mfz = _grpClu ? mapFrozen() : null, _sinceF = !!(_mfz && $("colorOffset").value === "freeze"), _since0 = _sinceF && i <= _mfz.b;
   const _coSel = _sinceF ? "@" + paneSlots("map").starts[Math.min(paneN("map") - 1, _mfz.k + 1)] : ($("colorOffset").value || "-21D");   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window); since-freeze reads as a TRAILING window of (cursor - freeze) sessions
   const colorW = _coSel;   // the color channel's window WIDTH
   const co = String(_coSel)[0] === "+" ? _coSel : "";   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
@@ -6109,8 +6083,6 @@ function render() {
     ? `· pinned to <b>${tickerOf(selectedTicker)}</b>, strategy holds <span class="flink">${tickerOf(heldNow)}</span>` : "";
 
   if (dockPresent.rank && paneSlots("rank")) {
-    const rs = $("rankSlider");
-    if (!_rankCurInit) { _rankCurInit = true; rs.min = 0; rs.max = 2147483647; if (!_rankCurRestored) { rs.value = 2147483647; } }
     if (applyCursorRange("rank").moved) { rankAtSync(); }
     renderRankPanel(rankCursor(), rankWin());
   }
@@ -6137,14 +6109,14 @@ function render() {
   let _bandMark = null;                            // this frame's legBands EXTREME cohorts ({top:Set, bot:Set} of tickers — the top-20% and bottom-20% bands) — the tile highlight's one source, written by the readout
   let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
   const rankMode = $("mapGroup").value === "rank" && sizeKey !== "cmw" && !liveWin;   // RANKED BASKETS (2026-10-08): the boxes AND the tile sizes are the server's ranking as of the cursor's close - the very list a basket's recipe is cut from, so what a box holds is what its header charts. today · LIVE is no close yet: there the boxes are a view of the snapshot, never a recipe (their headers chart nothing, as before)
-  const rankR = rankMode && !expWait ? rankingGet(uset, i, sizeKey, sizeW, sizeKey === "rscrowd" ? $("tileCrowdWin").value : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "") : null;
+  const rankR = rankMode && !expWait ? rankingGet(uset, i, sizeKey, sizeW, sizeKey === "rscrowd" ? backSize($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "") : null;
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the universe's membership is landing: no values are asked for the wrong set */ }
   else if (liveWin) {                              // today · LIVE: the same measures as of NOW - the session under way is the store's own tail (the feed's reply in the one format), read by the matrix like any candle; asked again each minute (_liveStamp)
     const il = "live:" + _liveStamp;
-    _coShown = { want: _coSel, win: coW, live: true, laid: deriveLaid(colorKey, uset, il, coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
-    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, il, sizeW, "size", sizeKey === "rscrowd" ? $("tileCrowdWin").value : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
-          colorVals = deriveGet(colorKey, uset, il, coW, "color", colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "");
+    _coShown = { want: _coSel, win: coW, live: true, laid: deriveLaid(colorKey, uset, il, coW, colorKey === "rscrowd" ? backSize($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, il, sizeW, "size", sizeKey === "rscrowd" ? backSize($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
+          colorVals = deriveGet(colorKey, uset, il, coW, "color", colorKey === "rscrowd" ? backSize($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");
     if (showPrice) { priceVals = deriveGet("price", uset, il, sizeW, "price", "", tileRes); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
@@ -6160,12 +6132,12 @@ function render() {
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const wantCo = _coSel;
-    _coShown = { want: wantCo, win: coW, since: _sinceF ? _mfz.date : null, candles: _sinceF ? Math.max(0, i - _mfz.k) : null, laid: deriveLaid(colorKey, uset, i, coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
-    fitSizes("tileRes", sizeKey, uset, bOf(i), sizeW, sizeKey === "rscrowd" ? $("tileCrowdWin").value : ""); fitSizes("colRes", colorKey, uset, bOf(i), coW, colorKey === "rscrowd" ? $("colCrowdWin").value : "");   /* the greying of each window's size menu */
-    if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, bOf(i), "-" + $("tileCrowdWin").value); }
-    if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, bOf(i), "-" + $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
-    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? $("tileCrowdWin").value : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
-          colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? $("colCrowdWin").value : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
+    _coShown = { want: wantCo, win: coW, since: _sinceF ? _mfz.date : null, candles: _sinceF ? Math.max(0, paneCur("map") - _mfz.k) : null, laid: deriveLaid(colorKey, uset, i, coW, colorKey === "rscrowd" ? backSize($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
+    fitSizes("tileRes", sizeKey, uset, bOf(i), sizeW, sizeKey === "rscrowd" ? backSize($("tileCrowdWin").value) : ""); fitSizes("colRes", colorKey, uset, bOf(i), coW, colorKey === "rscrowd" ? backSize($("colCrowdWin").value) : "");   /* the greying of each window's size menu */
+    if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, bOf(i), $("tileCrowdWin").value); }
+    if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, bOf(i), $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? backSize($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
+          colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? backSize($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price", "", tileRes); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) {   // fetch in flight — say exactly which metric, at which date, over which window
@@ -6251,8 +6223,8 @@ function render() {
   if ($("mapGroup").value === "ego") {
     const ft = selectedTicker || _shownStock;
     const eset = _expActive ? uSet : "sp500";
-    fitSizes("egoRes", "rscrowd", eset, liveWin ? null : bOf(i), "-" + $("egoWin").value);
-    ego = ft ? egoGet(ft, eset, i, $("egoWin").value, $("egoRes").value) : null;   // SERVER-computed neighbourhood (same crowd engine as rscrowd), over the conjured crowd window
+    fitSizes("egoRes", "rscrowd", eset, liveWin ? null : bOf(i), $("egoWin").value);
+    ego = ft ? egoGet(ft, eset, i, backSize($("egoWin").value), $("egoRes").value) : null;   // SERVER-computed neighbourhood (same crowd engine as rscrowd), over the conjured crowd window
     if (ft && ego === null) {                       // fetch in flight -> keep the last frame; moving bar + elapsed
       mapLoading = true;
       if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
@@ -6370,7 +6342,7 @@ function render() {
       }
     }
   }
-  $("date").textContent = liveWin ? "today · LIVE" : ((_sl => (_sl && _sl.from && _sl.from !== nyDate(bOf(i) - 1)) ? _sl.from + " → " : "")(deriveLaid(sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? $("tileCrowdWin").value : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "")) + paneLabel("map", i));   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
+  $("date").textContent = liveWin ? "today · LIVE" : ((_sl => (_sl && _sl.from && _sl.from !== nyDate(bOf(i) - 1)) ? _sl.from + " → " : "")(deriveLaid(sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? backSize($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "")) + paneLabel("map", i));   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
   }
 
   // --- group by sector -> hierarchy -> treemap ---
@@ -6426,7 +6398,7 @@ function render() {
       const part = names.slice(k, k + n), rs = part.map(t => rowOf.get(t)).filter(Boolean);
       drawn += rs.length;
       out.push({ name: "#" + (k + 1) + "\u2013" + (k + part.length) + " " + (sizeM.label || sizeKey), rank: true, ord: out.length, children: rs.map(r => ({ value: r.area, row: r })),
-                 recipe: liveWin ? null : Object.assign({ kind: "rank", set: uset, as_of: bOf(i), measure: sizeKey, window: String(sizeW).replace(/^-/, ""), res: tileRes, lo: k + 1, hi: k + part.length }, sizeKey === "rscrowd" ? { cw: $("tileCrowdWin").value, cwres: tileCwRes } : {}) });
+                 recipe: liveWin ? null : Object.assign({ kind: "rank", set: uset, as_of: bOf(i), measure: sizeKey, window: backSize(sizeW), res: tileRes, lo: k + 1, hi: k + part.length }, sizeKey === "rscrowd" ? { cw: $("tileCrowdWin").value, cwres: tileCwRes } : {}) });
     }
     _mapRanked = { n, live: liveWin, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: out.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
     return out;
@@ -6738,7 +6710,7 @@ function render() {
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
   $("clusterTileGrp").style.display = (gmode === "tree" || gmode === "flat") ? "" : "none";
   _predShow();
-  if (_mapSub && mT && _mfz && i < _mfz.k && !$("status")._jobPoll) { $("status").textContent += " · IN-SAMPLE: frozen as of " + _mfz.date + ", cursor before it - the colours lie inside the clustering window, not a forward test"; }
+  if (_mapSub && mT && _mfz && i < _mfz.b && !$("status")._jobPoll) { $("status").textContent += " · IN-SAMPLE: frozen as of " + _mfz.date + ", cursor before it - the colours lie inside the clustering window, not a forward test"; }
 
   // leaves
   const leaf = svg.append("g").selectAll("g").data(solidTiles ? [] : root.leaves().filter(d => d.data && d.data.row && !underCollapsed(d))).join("g")   // a hierarchy with NO territories (ego mode before a stock is charted) leaves the ROOT as its own leaf, and the root carries no row; a leaf under a collapsed mass is drawn by its mass's tile instead
@@ -6942,26 +6914,26 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "mapCurRes", "rankCurRes", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
+["mapCurRes", "rankCurRes", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
-for (const cid of ["cmStep", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); cmAtSync(); queueSave(); }); }
+for (const cid of ["cmCurRes", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); cmAtSync(); queueSave(); }); }
 $("cmFreeze").addEventListener("input", () => {  // FREEZE: pin the structure date at the cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again - the cursor's own window is adopted by worldEnsure (cached, or computed with the hold note)
   const on = $("cmFreeze").checked;
-  $("cmFreezeAt").value = on ? String(paneB("pane", paneCur("pane"))) : "";   // the freeze is a moment: the cursor slot's end
+  $("cmFreezeAt").value = on ? String(paneT("pane")) : "";   // the freeze is a moment: the cursor slot's end
   cmFreezeOption(on, on ? nyDate(+$("cmFreezeAt").value - 1) : "");
   drawComoveView(); queueSave();
 });
 $("colorOffset").addEventListener("input", () => { const v2 = $("colorOffset").value; if (v2 !== "freeze") { _colorOffsetBefore = v2; } }, true);   // remember the colour window chosen by hand: unfreezing puts it back
 $("mapFreeze").addEventListener("input", () => {   // FREEZE: pin the map's structure date at its cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again
   const on = $("mapFreeze").checked;
-  $("mapFreezeAt").value = on ? String(paneB("map", paneCur("map"))) : "";   // the freeze is a moment: the cursor slot's end
+  $("mapFreezeAt").value = on ? String(paneT("map")) : "";   // the freeze is a moment: the cursor slot's end
   mapFreezeOption(on, on ? nyDate(+$("mapFreezeAt").value - 1) : "");
   _stockKey = ""; render(); queueSave();
 });
-$("cmSlider").addEventListener("input", () => { cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
-$("rankSlider").addEventListener("input", () => { rankAtSync(); syncCursor("rankSlider", { scrub: true }); });
-$("slider").addEventListener("input", () => syncCursor("slider", { scrub: true }));
+$("cmSlider").addEventListener("input", () => { thumbSet("pane"); cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
+$("rankSlider").addEventListener("input", () => { thumbSet("rank"); rankAtSync(); syncCursor("rankSlider", { scrub: true }); });
+$("slider").addEventListener("input", () => { thumbSet("map"); render(); syncCursor("slider", { scrub: true }); });
 $("syncBtn").addEventListener("click", e => { e.currentTarget.blur(); syncAll(); });
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor
 for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; render(); } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
@@ -6985,10 +6957,8 @@ $("play").addEventListener("click", () => {
   $("play").textContent = "⏸";
   const tick = () => {
     if (playing !== tok) { return; }
-    const v = +$("slider").value;
-    const hiMax = cursorRange("map").hi; if (v >= hiMax) { playing = null; $("play").textContent = "▶"; return; }   // play stops at the cursor's legal end (a forward window's room, or the last session)
-    const by = Math.max(1, +$("step").value || 1);   // play honors the STEP select, read per tick — changing it mid-playback takes effect on the next frame (it was hardcoded +1 day; invisible under the old metronome, obvious once frames actually show)
-    $("slider").value = Math.min(hiMax, v + by); render(); syncCursor("slider");
+    if (paneCur("map") >= cursorRange("map").hi) { playing = null; $("play").textContent = "▶"; return; }   // play stops at the cursor's legal end (a forward window's room, or the newest moment)
+    paneStep("map", 1); render(); syncCursor("slider");   // one unit of "move by" a frame
     const t0 = performance.now();
     const waiter = setInterval(() => {
       if (playing !== tok) { clearInterval(waiter); return; }
@@ -7005,14 +6975,11 @@ $("play").addEventListener("click", () => {
 });
 function step(dir) {
   if (playing) { playing = null; $("play").textContent = "▶"; }
-  const by = +$("step").value;
-  const mr = cursorRange("map"), v = Math.max(mr.lo, Math.min(mr.hi, +$("slider").value + dir * by));
-  $("slider").value = v; render(); syncCursor("slider");
+  paneStep("map", dir); render(); syncCursor("slider");
 }
 function cmStepBy(dir) {
   if (_cmPlaying) { _cmPlaying = null; $("cmPlay").textContent = "▶"; }
-  const by = +$("cmStep").value || 5;
-  { const pr = cursorRange("pane"); $("cmSlider").value = Math.max(pr.lo, Math.min(pr.hi, +$("cmSlider").value + dir * by)); }
+  paneStep("pane", dir);
   cmAtSync(); _cursorQueue({ pane: true, save: true }); syncCursor("cmSlider");
 }
 $("cmBack").addEventListener("click", () => cmStepBy(-1));
@@ -7023,9 +6990,8 @@ $("cmPlay").addEventListener("click", () => {      // SYNCHRONOUS FRAME, the pan
   $("cmPlay").textContent = "⏸";
   const tick = () => {
     if (_cmPlaying !== tok) { return; }
-    const v = +$("cmSlider").value;
-    const hiP = cursorRange("pane").hi; if (v >= hiP) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }   // play stops at the pane cursor's legal end
-    $("cmSlider").value = Math.min(hiP, v + (+$("cmStep").value || 5));
+    if (paneCur("pane") >= cursorRange("pane").hi) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }   // play stops at the pane cursor's legal end
+    paneStep("pane", 1);
     cmAtSync(); _cursorQueue({ pane: true }); syncCursor("cmSlider");   // pane paint via the coalescer (tween kept - play is discrete); the shared date follows while sync is on
     const t0 = performance.now();
     const waiter = setInterval(() => {
@@ -7309,7 +7275,7 @@ const tl = $("timeline");
 const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk);
 tl.addEventListener("click", e => {
   const r = tl.getBoundingClientRect();
-  $("slider").value = Math.max(0, slotBegunBy(paneRes("map"), _life[0] + (e.clientX - r.left) / r.width * (_life[1] - _life[0])));   // the timeline spans the life's moments: the slot of the cursor's size begun by the moment clicked
+  { const S = paneSlots("map"), t = _life[0] + (e.clientX - r.left) / r.width * (_life[1] - _life[0]); if (S) { paneSet("map", S.ends[Math.max(0, slotBegunBy(paneRes("map"), t))]); } }   // the timeline spans the life's moments: the cursor at the end of the unit's slot holding the moment clicked
   render(); syncCursor("slider");
 });
 window.addEventListener("resize", render);
@@ -7361,14 +7327,14 @@ async function boot() {
   _permWatch = new Set();
   INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; }
   for (const b of (bench.members || [])) { if (!INSTR[b.t]) { INSTR[b.t] = b; } }   // SPY / RSP: chartable + searchable identity records
-  fetch("/words?sizes=" + ["1D", "5D", "21D", "63D", "126D", "252D", "504D", "1W", "1M", "3M", "6M", "12M", ...[...$("stockInterval").options].map(o2 => o2.value)].join(",")).then(r => r.json()).then(j => {   // every size as a person says it (the server's words): the windows' and the chart's
+  fetch("/words?sizes=" + [...WINDOWS, ...[...$("stockInterval").options].map(o2 => o2.value)].join(",")).then(r => r.json()).then(j => {   // every size as a person says it (the server's words): the windows' and the chart's
     Object.assign(_sizeWords, j.words || {});
+    fillWindows();                                              // the window menus relabelled in the server's words (values kept)
     for (const o2 of $("indSres").options) { if (o2.value) { o2.textContent = sizeWords(o2.value); } }   // the source size menu says each size as the labels do
     render();
   }).catch(() => {});
   await slotsLoad("1D");                                          // THE TRADING DAYS' SLOTS: every pane's default cursor size, and the Strategy pane's day grid until step 4c
   if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window: the last six months the market traded, ending now (the suite waits for it)
-  $("slider").max = 2147483647; $("slider").value = 2147483647;   // the cursor parks at its newest slot (applyCursorRange bounds the control to the slots of its size)
   (D.drawdowns || []).forEach(ev => {                            // timeline drawdown ribbon: each episode's moments over the life's span
     const span = _life[1] - _life[0];
     const band = document.createElement("div");
@@ -7376,7 +7342,7 @@ async function boot() {
     band.style.left = ((ev.s - _life[0]) / span * 100) + "%";
     band.style.width = ((ev.t - ev.s) / span * 100) + "%";
     band.title = `${nyDate(ev.s)} → ${nyDate(ev.t - 1)}   ${(ev.dep * 100).toFixed(0)}%`;
-    band.addEventListener("click", e => { e.stopPropagation(); $("slider").value = slotEndedBy(paneRes("map"), ev.t); render(); });
+    band.addEventListener("click", e => { e.stopPropagation(); const S = paneSlots("map"); if (S) { paneSet("map", S.ends[slotEndedBy(paneRes("map"), ev.t)]); } render(); });
     tl.appendChild(band);
   });
   renderDataStatus(); _checkDataStatus(); setInterval(_checkDataStatus, 180000);
