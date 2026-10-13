@@ -192,7 +192,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
     except D.JobCancelled:
         stood = [r.dumps() for r in runs if r.prev is not None and r.halted is None]   # STOPPED BY ITS ASKS: kept as it stands at its last decision, so the same ask later continues from there
         if stood and len(stood) == len(runs):
-            put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": max(r.prev for r in runs), "files": set(source.files()), "runs": stood, "made": time.time()}, root)
+            put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": max(r.prev for r in runs) - 1, "files": set(source.files()), "runs": stood, "made": time.time()}, root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
         raise
     if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs):
         files = set(source.files()) | (set(entry["files"]) if entry is not None and runs is not None else set())
