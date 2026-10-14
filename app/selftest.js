@@ -58,7 +58,7 @@
   const groupLanded = async (key, ms) => (await until(() => !!(INSTR[key] && INSTR[key].members), ms || 60000)) ? INSTR[key].members : null;   // a group's members, once the server's reply carried them   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
   // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
   // as of a close; the server computes them and its reply carries them onto the group's record (INSTR[key].members, .born, .from - dates)
-  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: "21D", res: "1D", lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
+  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: 21, res: "1D", lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
   const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
   const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
@@ -120,7 +120,7 @@
   // 0 — deterministic baseline: a restored "today · LIVE" window boots to an EMPTY map until the
   // snapshot lands, and a restored SECTORS view makes every chart step assert against the wrong
   // pane. Start from 1M, sectors off; the saved view (whatever it was) is restored at the end.
-  $("tileWindow").value = "-21D"; $("tileWindow").dispatchEvent(new Event("change"));
+  $("tileWindow").value = "-21"; $("tileWindow").dispatchEvent(new Event("change"));
   if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
@@ -132,7 +132,7 @@
   for (const id of ["cmPredict", "mapPredict"]) { if ($(id) && $(id).value !== "off") { $(id).value = "off"; $(id).dispatchEvent(new Event("input", { bubbles: true })); } }   // deterministic baseline: no prediction mode (2026-09-09)
   _cur = { map: null, pane: null, rank: null };      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
-  $("colorOffset").value = "-21D"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
+  $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if (rankOn()) { setRank(false); }
   if (orderIs() !== "tree") { setOrder("tree"); }    // deterministic baseline: the clustering's own order   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
@@ -156,8 +156,8 @@
   // A code path only reachable by a control value the suite never sets is an UNTESTED code path.
   await step("positive color offset renders (lead-lag branch)", async () => {
     const was = $("colorOffset").value;
-    $("colorOffset").value = "+5D"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    const drew = await until(() => $("legAt").style.display !== "none" && /5 days forward/.test($("legAt").textContent), 10000);   // the legend says the window as the server words it
+    $("colorOffset").value = "+5"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    const drew = await until(() => $("legAt").style.display !== "none" && /5 candles forward/.test($("legAt").textContent), 10000);   // the legend says the window as the server words it
     const noBanner = !document.getElementById("bootErr");
     $("colorOffset").value = was; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
     log(drew && noBanner, "positive color offset renders (lead-lag branch)",
@@ -1266,10 +1266,11 @@
     try {
       if (!was.comove) { click($("dockComove")); paint(); }
       if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
-      $("cmPeriod").value = "-252D"; $("cmPeriod").dispatchEvent(new Event("input"));
-      $("cmColorWin").value = "+21D"; $("cmColorWin").dispatchEvent(new Event("input"));
+      $("cmPeriod").value = "-252"; $("cmPeriod").dispatchEvent(new Event("input"));
+      $("cmColorWin").value = "+21"; $("cmColorWin").dispatchEvent(new Event("input"));
       drawComoveView();
-      await until(() => winFit("-252D") && winFit("+21D"), 15000); drawComoveView();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
+      const laid1 = () => { const f1 = winFit("-252", $("cmRes").value || "1D"), f2 = winFit("+21", $("cmColorRes").value || "1D"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
+      await until(laid1, 15000); drawComoveView();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
       const cs = $("cmSlider"), pr = cursorRange("pane");
       cs.value = 0; cs.dispatchEvent(new Event("input")); drawComoveView();
       const lo1 = +cs.value;
@@ -1289,8 +1290,9 @@
       // map: 1y tiling window + a +3 months colour offset under the sector grouping
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
       $("sizeMetric").value = "return";        // a WINDOWED tiling metric: a point-in-time one (market cap, the default) consumes no tiling window, so that window cannot bind - the conjuring law, and the range law agrees
-      $("tileWindow").value = "-252D"; $("colorOffset").value = "+63D"; render(); paint();
-      await until(() => winFit("-252D") && winFit("+63D"), 15000); render(); paint();   // the map's windows laid too
+      $("tileWindow").value = "-252"; $("colorOffset").value = "+63"; render(); paint();
+      const laid2 = () => { const f1 = winFit("-252", $("tileRes").value || "1D"), f2 = winFit("+63", $("colRes").value || "1D"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
+      await until(laid2, 15000); render(); paint();   // the map's windows laid too, at their sizes
       const sl = $("slider"), mr = cursorRange("map");
       sl.value = 0; sl.dispatchEvent(new Event("input", { bubbles: true })); render(); const mlo = +sl.value;
       sl.value = last; sl.dispatchEvent(new Event("input", { bubbles: true })); render(); const mhi = +sl.value;
@@ -1516,7 +1518,7 @@
     const contOk = notHeld.length ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
     const agree = !!ent && !ent.loading && !!ent.root && _mapTree.key === wm.key + "|" + uSet2;
     const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
-    const fW = winFit($("cmWindow").value || "-126D"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
+    const fW = winFit($("cmWindow").value || "-126", $("cmWinRes").value || "1D"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
     const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === notHeld.length;
     // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
@@ -1618,7 +1620,7 @@
       await until(() => /since /.test($("legAt").textContent) && $("legAt").style.display !== "none", 60000); paint();
       okSince = new RegExp("since " + dates[cur0] + " \\(5 candles\\)").test($("legAt").textContent) && _mapTree.key === key0;
       notes.push("since freeze: range from " + dates[r2.lo] + "=" + okRange + " · legend '" + $("legAt").textContent.slice(0, 48) + "'=" + okSince);
-      $("colorOffset").value = "-21D"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true }));
+      $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true }));
       $("mapFreeze").click(); paint();                                     // REAL click: unfreeze
       okGone = ![...$("colorOffset").options].some(o => o.value === "freeze") && $("mapFreezeAt").value === "" && $("mapFreezeLbl").textContent === "";
       await until(() => mapCluGate() === "ready" && _mapTree.key !== key0 && /into the cursor/.test($("legClu").textContent), 180000); paint();
@@ -1626,7 +1628,7 @@
       notes.push("unfrozen: option gone=" + okGone + " · the cursor's own tree adopted=" + okBack);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
-      $("colorOffset").value = wasCO === "freeze" ? "-21D" : wasCO;
+      $("colorOffset").value = wasCO === "freeze" ? "-21" : wasCO;
       $("mapFreeze").checked = wasF; $("mapFreezeAt").value = wasFa; mapFreezeOption(wasF, wasFa);
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
       $("slider").value = wasS; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
@@ -1844,7 +1846,7 @@
       $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();   // solid: every circle wears a colour, so a grey structure is unmistakable
       await until(() => paneFrameReady(), 120000); drawComoveView();   // a complete frame first (the tree and its colours)
       d3.select($("comovemap")).selectAll("*").remove(); _cmvShown = null;   // the page's first frame: nothing painted, nothing held
-      const fresh = wasWin === "-126D" ? "-63D" : "-126D";                     // a colour key this page has not fetched: the tree is ready, the colours are in flight
+      const fresh = wasWin === "-126" ? "-63" : "-126";                     // a colour key this page has not fetched: the tree is ready, the colours are in flight
       $("cmColorWin").value = fresh; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); drawComoveView();
       const hdr0 = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;   // read SYNCHRONOUSLY: the hold is written by the paint itself
       const rings0 = $("comovemap").querySelectorAll("circle.wring").length;
@@ -1911,7 +1913,7 @@
     let ok = false, note = "";
     try {
       for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; } selectedTicker = null; _stockKey = "";   // the treemap showing, the chart closed, nothing pinned (a pin would chart again on the next render): the pick's no-chart note
-      if ($("tileWindow").value === "today") { $("tileWindow").value = "-21D"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
+      if ($("tileWindow").value === "today") { $("tileWindow").value = "-21"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
       _dockKey = ""; $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
       const bar0 = $("bar").clientHeight, h0 = $("map").clientHeight, w0 = $("map").clientWidth;
@@ -2281,9 +2283,9 @@
     const results = [];
     const fresh = () => _life[0] + 400 * 86400e3 + Math.floor(Math.random() * 1200) * 86400e3;   // a moment the server has not answered for: nothing cached
     const asks = [
-      ["world tree (15m)", b => `/world?set=sp500&win=5D&res=15m&b=${b}`],
-      ["beta derive (15m)", b => `/derive?name=beta&set=sp500&b=${b}&win=-21D&res=15m`],
-      ["ranking (15m)", b => `/ranking?set=sp500&as_of=${b}&measure=beta&window=21D&res=15m`],
+      ["world tree (15m)", b => `/world?set=sp500&win=5&res=15m&b=${b}`],
+      ["beta derive (15m)", b => `/derive?name=beta&set=sp500&b=${b}&win=-21&res=15m`],
+      ["ranking (15m)", b => `/ranking?set=sp500&as_of=${b}&measure=beta&window=21&res=15m`],
       ["net-flow backtest", b => `/backtest?strategy=netflow&W=21&t0=1500000000000&t1=${b}&res=1D`],
       ["swing turn (1m) over the history", b => `/indicators?ticker=${encodeURIComponent(ID.NVDA)}&res=1m&ind=swturn:${2 + (b % 7)}&t0=${b}&t1=${b + 5 * 86400e3}`],   // a turn size never asked before: the run over the whole history is fresh
       ["group line (15m)", b => `/candles?group=${encodeURIComponent("⌀ Energy")}&recipe=${b64url(JSON.stringify({ kind: "sector", set: "sp500", as_of: b, name: "Energy", res: "1D" }))}&res=15m&t0=${b}&t1=${b + 30 * 86400e3}`],
@@ -4106,7 +4108,7 @@
         if (!_dockOpen.comove) { click($("dockComove")); }
         $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("change", { bubbles: true }));
         $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true }));
-        $("cmColorWin").value = "+5D"; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true }));
+        $("cmColorWin").value = "+5"; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true }));
         const run = _predMeta.runs[_predMeta.runs.length - 1];
         const mid = Math.round((dates.indexOf(run.start_date) + dates.indexOf(run.through_date)) / 2);
         thumb("cmSlider", mid); cmAtSync(); paint();
@@ -4129,12 +4131,12 @@
         if (!_dockOpen.map) { click($("dockMap")); }
         $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
         $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
-        $("colorOffset").value = "+5D"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
+        $("colorOffset").value = "+5"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
         thumb("slider", mid); render(); paint();
         await until(() => /^\d+ stocks/.test($("status").textContent) && $("mapPredict").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
         $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
         await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !$("status")._jobPoll && !_mapWaitSince, 180000); paint();
-        const st = window.__solidTiles, pm = _predChannel(_mapTree, "+5D", "world", "predicted");
+        const st = window.__solidTiles, pm = _predChannel(_mapTree, "+5", "world", "predicted");
         const mapWorn = st ? st.fills.filter(f => f.fill === (pm.fill ? pm.fill(f.id) : "")).length : 0;
         $("mapPredict").value = "split"; $("mapPredict").dispatchEvent(new Event("input")); paint();
         await until(() => window.__mapMirror && window.__mapMirror.boxes > 0 && $("map2").querySelectorAll("g.solidbox").length === window.__mapMirror.boxes, 180000); paint();
@@ -4434,7 +4436,7 @@
       await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10, 60000); paint();
       const i = paneT("map"), mem = (setMembers($("mapUniverse").value, i) || stocks).map(s => s.t);   // the cursor's moment
       const uniK = $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, pick = pre => { const key = Object.keys(_deriveCache).find(k2 => k2.startsWith(pre)); return key ? (_deriveCache[key] || {}) : {}; };   // the map's OWN served values for this cursor (its windows are the metric's business - a winFree metric like alignment carries its own): read the store by prefix, never re-derive the key
-      const preS = "align|" + uniK + "|" + curKey(i) + "|", colW = $("colorOffset").value || "-21D", colR = $("colRes").value;   // the store is keyed by the cursor's moment; the colour read through the page's own accessor with the control's window and size (a prefix pick took the freeze step's since-freeze map at the same moment, two names short)
+      const preS = "align|" + uniK + "|" + curKey(i) + "|", colW = $("colorOffset").value || "-21", colR = $("colRes").value;   // the store is keyed by the cursor's moment; the colour read through the page's own accessor with the control's window and size (a prefix pick took the freeze step's since-freeze map at the same moment, two names short)
       await until(() => Object.keys(_deriveCache).some(k2 => k2.startsWith(preS)) && !!deriveGet($("colorMetric").value, uniK, i, colW, "color", "", colR), 60000); paint();   // the STORE says the values landed (the landing itself renders): the status text and the leaf count above were the previous measure's frame, kept while the alignment fetch was in flight - read that way the step saw an empty store ("valued 0", 2026-09-08)
       const sz = pick(preS), cl = deriveGet($("colorMetric").value, uniK, i, colW, "color", "", colR) || {};
       const has = (m, t) => { const v = m[t]; return v != null && (typeof v === "number" ? isFinite(v) : v.v != null); };
@@ -4524,8 +4526,8 @@
     const N = dates.length, i2 = N - 1, W2 = 21;
     const inMenu = [...$("colorMetric").options].some(o => o.value === "rsrsp") && [...$("colorMetric").options].some(o => o.value === "rscrowd");
     const pct = fmt("rscrowd", 0.1234) === "12.3%";
-    const cr = (await fetch(`/derive?name=rscrowd&set=sp500&b=${_calT.post[i2]}&win=-${W2}D&res=1D`).then(r => r.json())).values || {};
-    const rr = (await fetch(`/derive?name=rsrsp&set=sp500&b=${_calT.post[i2]}&win=-${W2}D&res=1D`).then(r => r.json())).values || {};
+    const cr = (await fetch(`/derive?name=rscrowd&set=sp500&b=${_calT.post[i2]}&win=-${W2}&res=1D`).then(r => r.json())).values || {};
+    const rr = (await fetch(`/derive?name=rsrsp&set=sp500&b=${_calT.post[i2]}&win=-${W2}&res=1D`).then(r => r.json())).values || {};
     const vals = Object.values(cr), nulls = vals.filter(v => v == null).length, fin = vals.every(v => v == null || (Number.isFinite(v) && v > -1));
     const rvals = Object.values(rr).filter(v => v != null), rfin = rvals.length > 100 && rvals.every(v => Number.isFinite(v) && v > -1);
     const ok = inMenu && pct && vals.length > 100 && nulls > 0 && fin && rfin;

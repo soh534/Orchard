@@ -151,13 +151,15 @@ def _reach_units(n, unit="1D"):
 
 
 def _reach_crowd(cal, a, b, res, parts, cw):
-    """The crowd's look-back `cw` (a size: n units) counted back from the start of the last candle, and the candle before it."""
-    n, unit = _size(cw or CROWD_WINDOW)
+    """The crowd's look-back `cw` = (a count of candles, their size - absent, the measure's) counted back from the start of the last candle,
+    and the candle before it."""
+    n, unit = cw if cw else (CROWD_WINDOW, res)
+    unit = unit or res
     last = XT.back(cal, int(b), 1, res, parts)                         # the last candle's start
-    return XT.back(cal, XT.back(cal, last, n, unit, parts), 1, res, parts)
+    return XT.back(cal, XT.back(cal, last, int(n), unit, parts), 1, res, parts)
 
 
-CROWD_WINDOW = "126D"
+CROWD_WINDOW = 126
 
 REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
     "return": _reach_one, "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
@@ -597,9 +599,8 @@ def _ego(M, j1, X, look):
         R[has] = eg["R"][idx[has]]
         validR = ~np.isnan(R)
         return {"R": R, "validR": validR, "S": eg["S"], "Cnt": eg["Cnt"], "hi": eg["hi"], "lo": eg["lo"], "over": C}   # S / Cnt: the leave-self-out market over the crowd matrix's own names
-    n, unit = _size(look or CROWD_WINDOW)
     last = int(M.starts[j1 - 1]) if 0 < j1 <= M.m else X.b
-    lo = M.slots(_units_back(X.cal, last, n, unit, X.parts), last)[0]
+    lo = M.slots(XT.back(X.cal, last, int(look or CROWD_WINDOW), M.size, X.parts), last)[0]   # the crowd window: a count of candles of the matrix's size back from the last candle's start
     hi = j1 - 2
     if lo < 1 or hi < lo:
         return None
@@ -639,7 +640,7 @@ def ego_neighbors(kind, floor, ticker, res, b, look=None, eth="0"):
     cal = _cal()
     parts, _pool = _c.parts_of_eth(eth)
     b = int(b)
-    a0 = _reach_crowd(cal, b, b, res, parts, look)
+    a0 = _reach_crowd(cal, b, b, res, parts, (int(look), res) if look else None)
     M = _world.matrix(kind, float(floor), res, a0, b, parts)
     j1 = M.slots(a0, b)[1]
     eg = _ego(M, j1, _Ctx(cal, kind, floor, res, parts, a0, b, M, look), look)
@@ -846,12 +847,13 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
     key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"])
+    cw_ = (int(cw), cwres or res) if cw else None                 # the crowd window: a count of candles of its own size
     if key in _cache:
         return _cache[key]
     if name not in _WHOLE and name not in _METRICS:
         raise ValueError(f"unknown derivation {name!r}")
     try:
-        M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw), b, parts)
+        M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw_), b, parts)
         j0, j1 = M.slots(a, b)
         if j1 <= j0:
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
@@ -1192,7 +1194,7 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
 
     j0, j1 = M.slots(110, 140)
     r, dv, px, cmf = _m_return(M, j0, j1, X), _m_dollarvol(M, j0, j1, X), _m_price(M, j0, j1, X), _m_cmf(M, j0, j1, X)
-    chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 0 and M.before(120) == 1 and M.slots(110, 135) == (1, 3), "the slots of a stretch are those begun at or after its start and ended by its end (a candle a measure stands on has ended); the slot before a moment the last ended by it")
+    chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 1 and M.before(120) == 1 and M.slots(110, 135) == (1, 4), "the slots of a stretch are those begun at or after its start and ended by its end, and the candle it ends in as it stands there (2026-10-14); the slot before a moment the last ended by it")
     chk(abs(r[0] - 0.3) < 1e-12 and np.isnan(r[1]), "return: A's last close over the close before the window, +30%; B unknown - a candle missing inside the window")
     chk(abs(dv[0] - 36.0) < 1e-9 and abs(dv[1] - 88.0) < 1e-9, "dollar volume: the sum of volume x close over the candles inside ($ millions), a missing candle skipped")
     chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")

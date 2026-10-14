@@ -339,6 +339,18 @@ def slots(cal, t0, t1, size, parts=EVERY_PART, pool=False):
     return out
 
 
+def begun_in(cal, t0, t1, size, parts=EVERY_PART, pool=False):
+    """THE SLOTS OF A SIZE BEGUN IN [t0, t1): [(start, end)] in order - the candles a measure's stretch holds (2026-10-14: a window is n
+    candles ending at a moment, the one holding that moment as it stands there), so the slot holding t1 is one of them whatever its
+    middle, and a slot begun before t0 is not."""
+    t0, t1 = int(t0), int(t1)
+    if t1 <= t0:
+        return []
+    s_end = slot_at(cal, t1 - 1, size, parts, pool)
+    reach = max(t1, s_end[1]) if s_end is not None else t1
+    return [(s, e) for s, e in slots(cal, t0, reach, size, parts, pool) if t0 <= s < t1]
+
+
 def count(cal, t0, t1, size, parts=EVERY_PART, pool=False):
     """HOW MANY SLOTS OF A SIZE LIE IN [t0, t1) (their middles in it) - slots() counted without listing them (the chart's automatic size
     reads it for every size of its menu over the window)."""
@@ -475,6 +487,25 @@ def stride(cal, t, k, size, parts=EVERY_PART, pool=False):
     return min(tgt[0] + off, tgt[1] - 1)
 
 
+def candles_back(cal, b, n, size, parts=EVERY_PART, pool=False):
+    """A WINDOW IS n CANDLES OF A SIZE ENDING AT A MOMENT (2026-10-14): the start of the stretch [a, b) holding the n candles of `size`
+    ending at b - the one holding b (as it stands there, when b lies inside it) and the n - 1 whole ones before. At a candle's end the n
+    whole candles ending there."""
+    n = max(1, int(n))
+    s = slot_at(cal, int(b) - 1, size, parts, pool)
+    if s is None:
+        return back(cal, int(b), n, size, parts, pool)
+    return back(cal, s[0], n - 1, size, parts, pool) if n > 1 else s[0]
+
+
+def candles_forward(cal, b, n, size, parts=EVERY_PART, pool=False):
+    """The end of the stretch [b, e) holding the next n whole candles of `size` beginning at or after b (a candle under way at b is not
+    one of them: it began before)."""
+    n = max(1, int(n))
+    s = begun_from(cal, int(b), size, parts, pool)
+    return forward(cal, s[0] if s is not None else int(b), n, size, parts, pool)
+
+
 def window(cal, size, n, parts=EVERY_PART, pool=False, end=None, start=None, around=None):
     """A WINDOW OF n SLOTS OF A SIZE: ending at `end`, starting at `start`, or around a moment (the slot holding it the middle one) -
     [a, b) moments, the one cut's slots walked out. Exactly one anchor."""
@@ -514,6 +545,22 @@ def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
     if s is None or s[0] >= t:
         return s
     return slot_at(cal, s[1], size, parts, pool)
+
+
+def shown_end(cal, ends, size, parts=EVERY_PART):
+    """THE MOMENT A CANDLE IS COMPLETE IN THE PARTS SHOWN (2026-10-14) - `ends` a candle's end, or an array of ends: a candle of fixed
+    length lies in one part and is complete at its own end; a candle made of trading days is complete when the last shown part of its
+    last day has ended (the session's close when the after-hours is not shown). Before that moment the candle stands as of the moment
+    asked; from it, the whole candle."""
+    import numpy as np
+    n, unit = size_of(size)
+    if unit.length is not None or parts[2]:
+        return ends
+    pre, op, cl, post = _day_arrays(cal)
+    e = np.asarray(ends, dtype=np.int64)
+    k = np.clip(np.searchsorted(pre, e - 1, side="right") - 1, 0, len(pre) - 1)
+    last = (cl if parts[1] else op)[k].astype(np.int64)
+    return last if np.ndim(e) else int(last)
 
 
 def latest_traded(cal, now, parts=EVERY_PART):
@@ -811,6 +858,31 @@ def _selftest():
         (wall(nw[0]), wall(nw[1])) == ("2026-10-05 00:00", "2026-10-17 00:00") and (wall(nq[0]), wall(nq[1])) == ("2026-10-12 09:45", "2026-10-12 10:45")
         and (wall(sat[0]), wall(sat[1])) == ("2026-10-05 00:00", "2026-10-10 00:00") and (wall(mid[0]), wall(mid[1])) == ("2026-10-09 00:00", "2026-10-10 00:00"),
         [(wall(x[0]), wall(x[1])) for x in (nw, nq, sat, mid)])
+    w3 = candles_back(cal, et("2026-10-14", "11:00"), 3, "1D", SESO)
+    w3b = candles_back(cal, et("2026-10-14", "00:00"), 3, "1D", SESO)
+    f2 = candles_forward(cal, et("2026-10-14", "11:00"), 2, "1D", SESO)
+    wk = candles_back(cal, et("2026-10-14", "11:00"), 2, "1W", SESO)
+    chk("A WINDOW IS n CANDLES OF A SIZE ENDING AT A MOMENT: three trading days ending Wednesday 11:00 begin Monday (the Wednesday candle as it stands at 11:00 and two whole "
+        "ones); at Wednesday 00:00 the three whole days Friday to Tuesday; two weeks ending Wednesday 11:00 begin the Monday before; the next two whole trading days from "
+        "Wednesday 11:00 end with Friday",
+        wall(w3) == "2026-10-12 00:00" and wall(w3b) == "2026-10-09 00:00" and wall(wk) == "2026-10-05 00:00" and wall(f2) == "2026-10-17 00:00", [wall(x) for x in (w3, w3b, wk, f2)])
+    b1 = begun_in(cal, et("2026-10-12", "00:00"), et("2026-10-13", "15:00"), "1W")
+    b3 = begun_in(cal, et("2026-09-28", "00:00"), et("2026-10-13", "15:00"), "1W")
+    b0 = begun_in(cal, et("2026-10-12", "00:00"), et("2026-10-12", "00:00"), "1W")
+    bm = begun_in(cal, et("2026-10-13", "14:50"), et("2026-10-13", "15:00"), "1m", SES)
+    bw = begun_in(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W")
+    chk("THE SLOTS BEGUN IN A STRETCH: from Monday 00:00 to Tuesday 15:00 the week under way is one (its middle still ahead); from 09-28 three weeks; an empty "
+        "stretch none; ten minutes 14:50 - 15:00 (the one begun at 15:00 not); over whole weeks the same slots as the middles give",
+        [(wall(s), wall(e)) for s, e in b1] == [("2026-10-12 00:00", "2026-10-17 00:00")] and len(b3) == 3 and b0 == [] and len(bm) == 10
+        and wall(bm[-1][0]) == "2026-10-13 14:59" and bw == slots(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W"),
+        (b1, len(b3), b0, len(bm)))
+    se = shown_end(cal, et("2026-10-10", "00:00"), "1D", SESO)
+    sw = shown_end(cal, et("2026-10-10", "00:00"), "1W", SESO)
+    sa = shown_end(cal, et("2026-10-10", "00:00"), "1D")
+    sm = shown_end(cal, et("2026-10-09", "15:45"), "15m", SESO)
+    chk("A CANDLE IS COMPLETE WHEN ITS SHOWN PARTS HAVE ENDED: Friday's day candle (ending Saturday 00:00) with the session alone shown is complete at Friday 16:00, "
+        "the week ending there the same; with every part shown at its own end; a quarter-hour at its own end",
+        wall(se) == "2026-10-09 16:00" and wall(sw) == "2026-10-09 16:00" and wall(sa) == "2026-10-10 00:00" and wall(sm) == "2026-10-09 15:45", [wall(x) for x in (se, sw, sa, sm)])
     s0 = et("2026-10-13", "10:50")
     chk("A STRIDE KEEPS ITS PLACE INSIDE THE SLOT: five trading days back from Tuesday 10:50 = the Tuesday before at 10:50, and five forward from there = the start; "
         "a month back = 09-13 10:50; two hours back inside the session = 15:50 the day before (the last hour cut short at the close); from 11:25, clipped to that hour's end; "

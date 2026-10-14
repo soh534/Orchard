@@ -87,6 +87,12 @@ class Record:
     def seen(self, k0, k1, held):
         raise NotImplementedError
 
+    def tail_reach(self, k):
+        """How far the record's tail has reached (epoch ns) when trading day k is its tail - the candle under way as the feed reports it (its
+        end ahead of the clock, its values the feed's own as of its reach): the one candle a stretch may hold past its end, when the end lies
+        at or past that reach. None otherwise; kept candles have no tail."""
+        return None
+
     def first(self):
         """The calendar index of the first trading day it holds (None: none)."""
         ks = self.held(0, bisect.bisect_right(_cal().dates, XT.today()) - 1)
@@ -226,7 +232,7 @@ class StoreRecord(Record):
             have = np.isin(ks, np.fromiter(held, dtype=np.int64, count=len(held))) if held else np.zeros(len(ks), dtype=bool)
             out[lo - k0:hi - k0 + 1] = np.where(have & (a != cs.NEVER), a - arc.FEED_DELAY, NEVER)
             tl = cs.tail_of(self.size, scope)
-            fk = self.cal.index(tl[0]) if (tl is not None and self.cal.has(tl[0])) else None
+            fk = self._tail_k(scope, tl)
             if fk is not None and lo <= fk <= hi and fk in held:      # the session under way: as far as the feed's reply reached
                 out[fk - k0] = tl[1]
             lost = have & (a == cs.NEVER) & (ks != (fk if fk is not None else -1))
@@ -234,6 +240,19 @@ class StoreRecord(Record):
                 k = int(ks[np.flatnonzero(lost)[0]])
                 raise ValueError("%s %s %s: a session held with no moment it was asked" % (self.sid, self.size, self.cal.dates[k]))
         return out
+
+    def _tail_k(self, scope, tl):
+        """The calendar index of the file's tail session (its header's), None without one."""
+        return self.cal.index(tl[0]) if (tl is not None and self.cal.has(tl[0])) else None
+
+    def tail_reach(self, k):
+        """The reach of this record's tail session (candle_store.tail_of) when trading day k is it, else None."""
+        import candle_store as cs
+        for _lab, scope, _lo, _hi in self._labels(k, k):
+            tl = cs.tail_of(self.size, scope)
+            if self._tail_k(scope, tl) == k:
+                return int(tl[1])
+        return None
 
     def _days(self, scope):
         """The calendar indexes of the sessions the store holds for `scope` - a size kept as whole-market replies: the market's - as first
@@ -345,6 +364,9 @@ class NamedRecord(Record):
             out |= r.held(lo, hi, want)
         return out
 
+    def tail_reach(self, k):
+        return next((rc for rc in (r.tail_reach(k) for r, _lo, _hi in self._parts(k, k)) if rc is not None), None)
+
     def read(self, k0, k1):
         parts = [r.read(lo, hi) for r, lo, hi in self._parts(k0, k1)]
         parts = [p for p in parts if len(p["start"])]
@@ -412,19 +434,23 @@ class Cover:
         self.cols, self.seen, self.k0 = cols, seen, k0
 
 
-def cover(records, size, cal, k0, k1):
+def cover(records, size, cal, k0, k1, t1=None, shown=EVERY_PART):
     """THE BEST STORED CANDLES FOR EACH TRADING DAY k0..k1: of the records whose candles lie inside candles of `size` (exchange_time.nests),
     for each day the largest that holds it (a week from its 1-day candles, today from its 1-minute ones while no 1-day candle of it is held).
-    `records` the largest first. A Cover: the columns {start, end, o h l c v vw n, fed}, in time order, and how far each day is seen."""
+    `records` the largest first. A Cover: the columns {start, end, o h l c v vw n, fed}, in time order, and how far each day is seen.
+    THE CANDLE HOLDING THE STRETCH'S END IS BUILT AS IT STANDS THERE (2026-10-14): with `t1`, a record serves the day holding t1 only with
+    candles that have ended by t1 - a record whose candle straddles t1 leaves that day to the next, down to the smallest, whose candles
+    ending after t1 are dropped (the candle as of the last whole one) - except the record's own tail, the feed's candle under way, when
+    t1 lies at or past its reach (before it the tail straddles t1 like any other). A candle has ended by t1 when it is complete in the
+    parts `shown` (exchange_time.shown_end: a day's candle at the session's close, the after-hours not shown)."""
     rest = set(range(k0, k1 + 1))
     parts = []
     seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
-    for r in records:
+    fit = [r for r in records if XT.nests(cal, r.size, size)]
+    for r in fit:
         __import__('derivations').check()               # each record read on the way to an answer: the asking job checked
         if not rest:
             break
-        if not XT.nests(cal, r.size, size):
-            continue
         a, b = min(rest), max(rest)
         hd = r.held(a, b, rest)
         have = hd & rest
@@ -437,7 +463,20 @@ def cover(records, size, cal, k0, k1):
         if not have:
             continue
         got = r.read(min(have), max(have))
-        parts.append(_take(got, np.isin(XT.days_of(cal, got["start"]), np.fromiter(have, dtype=np.int64))))
+        dk = XT.days_of(cal, got["start"])
+        on = np.isin(dk, np.fromiter(have, dtype=np.int64))
+        if t1 is not None:                              # THE CANDLE HOLDING THE STRETCH'S END IS BUILT AS IT STANDS THERE: a stored candle ending after the end is no part of it
+            strad = on & (XT.shown_end(cal, got["end"], r.size, shown) > int(t1))
+            for d in set(dk[strad].tolist()):
+                rc = r.tail_reach(d)
+                if rc is not None and rc <= int(t1):
+                    continue                            # the feed's candle under way, the end at or past its reach: its values the feed's own, kept
+                if r is not fit[-1]:
+                    have.discard(d)                     # this record's candle straddles the end: the day falls to the next record
+                    on &= dk != d
+                else:
+                    on &= ~((dk == d) & strad)        # the smallest record: the candle as of its last whole one
+        parts.append(_take(got, on))
         rest -= have
     parts = [p for p in parts if len(p["start"])]
     if not parts:
@@ -571,10 +610,10 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return _empty_rows(flow, ok=True)
-    out = reduce(cover(recs, size, cal, k0, k1), size, cal, t0, t1, parts, pool)
+    out = reduce(cover(recs, size, cal, k0, k1, t1, parts), size, cal, t0, t1, parts, pool)
     if flow:
         out = dict(out)
-        fl = cover(recs, FLOW_SIZE, cal, k0, k1).cols        # the candle's own FLOW_SIZE candles, whichever stored candles built its prices
+        fl = cover(recs, FLOW_SIZE, cal, k0, k1, t1, parts).cols   # the candle's own FLOW_SIZE candles, whichever stored candles built its prices
         fs, _fe, fkeep = _keys(cal, fl["start"], fl["end"], size, parts, pool)
         h_, l_, c_, v_ = fl["h"], fl["l"], fl["c"], fl["v"]
         fm = fkeep & ~(np.isnan(h_) | np.isnan(l_) | np.isnan(c_) | np.isnan(v_)) & (v_ > 0) & (h_ > l_)
@@ -1023,11 +1062,18 @@ def _accessor_selftest(chk):
         globals()["_held"] = lambda size, scope, a, b, progress=None: None
         w1 = candles("T", "1W", *wk)
         want_w = (50.0, max(63.0, max(r["h"] for r in fri)), min(40.0, min(r["l"] for r in fri)), fri[-1]["c"])
-        part = candles("T", "1W", XT.et(week[2], "12:00"), XT.et(week[2], "13:00"))
+        noon = XT.et(week[2], "12:00")
+        wedm = [r for r in days_t[2] if r["t"] * MS < noon]                     # Wednesday's minutes ended by noon
+        part = candles("T", "1W", wk[0], noon)
+        want_p = (50.0, max(60.0, 61.0, max(r["h"] for r in wedm)), min(40.0, 41.0, min(r["l"] for r in wedm)), wedm[-1]["c"])
         chk("a week from the largest stored candles that lie inside it: Monday to Thursday's day records and Friday's minutes - one candle, "
-            "Monday 00:00 to Saturday 00:00; asked from Wednesday noon it is the same whole week, never the part asked",
+            "Monday 00:00 to Saturday 00:00; ASKED TO WEDNESDAY NOON IT IS THE WEEK AS IT STANDS THERE (2026-10-14): Monday's and Tuesday's day records and "
+            "Wednesday's minutes to noon - the day record that straddles noon left to the minutes - the one candle's start and end its slot's",
             len(w1) == 1 and near(vals(w1[0])[:4], want_w) and abs(w1[0]["v"] - (sum(1_000_000.0 + i for i in range(4)) + sum(r["v"] for r in fri)) / 1e6) < 1e-9
-            and (w1[0]["t"], w1[0]["tEnd"]) == (stretch_of[0][0], stretch_of[4][1]) and part == w1)
+            and (w1[0]["t"], w1[0]["tEnd"]) == (stretch_of[0][0], stretch_of[4][1])
+            and len(part) == 1 and near(vals(part[0])[:4], want_p) and abs(part[0]["v"] - (1_000_000.0 + 1_000_001.0 + sum(r["v"] for r in wedm)) / 1e6) < 1e-9
+            and (part[0]["t"], part[0]["tEnd"]) == (stretch_of[0][0], stretch_of[4][1]),
+            (len(part), part and vals(part[0])[:4], want_p))
         q = candles("T", "15m", *XT.stretch(cal, week[0], week[0]))
         mon = days_t[0]
         chk("15-minute candles from the minutes, counted from the open: 26 in the session, each the reducer's rule over its 15 minutes (by hand)",
