@@ -444,8 +444,8 @@ class Matrix:
         a, b = int(a), int(b)
         j0 = int(np.searchsorted(self.starts, a, side="left"))
         j1 = int(np.searchsorted(self.ends, b, side="right"))
-        if j1 < self.m and self.starts[j1] < b and self.ends[j1] > XT.now_ns():
-            j1 += 1
+        if j1 < self.m and self.starts[j1] < b:
+            j1 += 1                                                             # the candle the stretch ends in, as it stands there (built cut at b: world.matrix splits a stretch at that candle's start)
         return j0, max(j0, j1)
 
     def before(self, t):
@@ -584,6 +584,11 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
     kept_end = int(mx["ends"][-1])
+    s_end = XT.slot_at(XT.Calendar.xnys(), b - 1, size, parts)
+    done = XT.shown_end(XT.Calendar.xnys(), s_end[1], size, parts) if s_end is not None else None   # when the candle holding b - 1 is complete in the parts shown (exchange_time.shown_end)
+    if s_end is not None and a < s_end[0] and s_end[0] < b < done:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
+        return Joined(matrix(kind, floor, size, a, s_end[0], parts, ids, flow), matrix(kind, floor, size, s_end[0], b, parts, ids, flow))
+    kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
         return Joined(matrix(kind, floor, size, a, kept_end, parts, ids, flow), matrix(kind, floor, size, kept_end, b, parts, ids, flow))
     key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"])
@@ -603,11 +608,11 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         recs = [ds["by_t"][t] for t in ids if t in ds["by_t"]]
         member1 = np.array([_own_full(ds, m)[k0:k1] for m in recs], dtype=bool).reshape(len(recs), k1 - k0)
     names = [m["t"] for m in recs]
-    if size == mx["size"] and not flow and b <= int(mx["ends"][-1]):   # the kept size over kept days: a view of the kept cube, nothing copied (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
+    if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= done):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
     else:
-        sl = XT.slots(cal, a, b, size, parts)
+        sl = XT.begun_in(cal, a, b, size, parts)                      # THE SLOTS BEGUN IN [a, b) (2026-10-14): the candle holding b among them, built as it stands there
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         fields = FIELDS + (("mfv", "lit") if flow else ())
@@ -617,10 +622,10 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         import derivations as _dv
         for i, m in enumerate(recs):
             if not len(starts):
-                break                                                  # a stretch holding no slot's middle: an empty matrix, nothing read
+                break                                                  # a stretch no slot begins in: an empty matrix, nothing read
             _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
             cols = candles.rows(m["t"], size, a, b, parts, False, flow)
-            on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds the slots whose middle lies in it - a candle begun past the last slot (its middle beyond b) is not one of them
+            on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
             if not on.all():
                 cols = {k: v[on] for k, v in cols.items()}
             lay(starts, cols["start"], cols, cube[i], fields)
@@ -838,8 +843,8 @@ def _rig_selftest():
     st4 = np.array([now - 40 * H, now - 30 * H, now - 20 * H, now - 10 * H], dtype=np.int64)
     settled = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[0]), int(st4[-1] + 10 * H), ["A"], st4, st4 + 10 * H, FIELDS, np.zeros((1, 4, len(FIELDS))), None, 0, np.ones((1, 4), dtype=bool), np.arange(4), False)
     under = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[0]), int(now + 5 * H), ["A"], st4, np.append(st4[:3] + 10 * H, now + 5 * H), FIELDS, np.zeros((1, 4, len(FIELDS))), None, 0, np.ones((1, 4), dtype=bool), np.arange(4), False)
-    chk("a stretch ending inside a settled candle leaves it out (begun at or after a, ended by b); the slot before a moment is the last ended by it",
-        settled.slots(int(st4[1]), int(now - 5 * H)) == (1, 3) and settled.slots(int(st4[1]), int(st4[3] + 10 * H)) == (1, 4) and settled.before(int(now - 5 * H)) == 2 and settled.before(int(st4[1])) == 0 and settled.before(int(st4[0])) == -1,
+    chk("A STRETCH ENDING INSIDE A CANDLE HOLDS IT AS IT STANDS THERE (2026-10-14: the matrix builds it cut at the end); the slot before a moment is the one holding it, or the last ended by it at a boundary",
+        settled.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and settled.slots(int(st4[1]), int(st4[3] + 10 * H)) == (1, 4) and settled.before(int(now - 5 * H)) == 3 and settled.before(int(st4[1])) == 0 and settled.before(int(st4[0])) == -1,
         (settled.slots(int(st4[1]), int(now - 5 * H)), settled.before(int(now - 5 * H))))
     chk("the candle under way at the clock is read as what it holds so far: a stretch ending inside it holds it, and it is the slot before a moment inside it",
         under.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and under.before(int(now - 5 * H)) == 3 and under.slots(int(st4[1]), int(st4[3])) == (1, 3),

@@ -663,7 +663,7 @@ def _struct(q, kind, eth, res="sres", win="swin", b="sb"):
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     if not g1(win) or not g1(b) or not g1(res):
         raise ValueError("a structure is a set at a size over a window ending at a moment: %s=<size>&%s=<size>&%s=<epoch ms>" % (res, win, b))
-    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), int(g1(b)) * 1_000_000, eth)
+    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), _moment(g1(b), eth), eth)
 
 
 def _laid(res, a, b, eth):
@@ -674,7 +674,17 @@ def _laid(res, a, b, eth):
     cal = _XT.Calendar.xnys()
     parts, pool = _candles.parts_of_eth(eth)
     import candles_archive as _arc
-    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": _XT.count(cal, a, b, res, parts, pool), "again": _arc.FEED_LEN // 1_000_000}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}   # again: how long (ms) before the feed may hold a newer candle - the page's cue to ask a live frame again
+    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": len(_XT.begun_in(cal, a, b, res, parts, pool)), "again": _arc.FEED_LEN // 1_000_000}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}   # again: how long (ms) before the feed may hold a newer candle - the page's cue to ask a live frame again
+
+
+def _moment(v, eth="0"):
+    """A MOMENT AS THE PAGE NAMES IT: epoch ms, or "live" - the latest moment the market was trading in the parts shown (`eth`; exchange_time.
+    latest_traded, the chart's live edge: never the clock itself, so before the open the newest candle is the last session's). -> ns."""
+    import exchange_time as _XT
+    import candles as _candles
+    if v == "live":
+        return _XT.latest_traded(_XT.Calendar.xnys(), _XT.now_ns(), _candles.parts_of_eth(eth)[0])
+    return int(v) * 1_000_000
 
 
 def _stretch(q, res, eth):
@@ -685,20 +695,19 @@ def _stretch(q, res, eth):
     import candles as _candles
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     if g1("b") in (None, ""):
-        raise ValueError("a measure is asked as of a moment: b=<epoch ms>")
-    b = int(g1("b")) * 1_000_000
+        raise ValueError("a measure is asked as of a moment: b=<epoch ms>, or b=live")
+    cal = _XT.Calendar.xnys()
+    parts, pool = _candles.parts_of_eth(eth)
+    b = _moment(g1("b"), eth)
     if g1("a") not in (None, ""):
         return int(g1("a")) * 1_000_000, b
     win = g1("win") or ""
-    if not win or win[0] not in "+-":
-        raise ValueError("the window is a signed size: win=-1M (the month before b) or win=+1M (the month after it)")
-    cal = _XT.Calendar.xnys()
-    parts, pool = _candles.parts_of_eth(eth)
-    n, _unit = _XT.size_of(win[1:])
-    size = "1" + win[1 + len(str(n)):]
+    if not win or win[0] not in "+-" or not win[1:].isdigit() or int(win[1:]) < 1:
+        raise ValueError("A WINDOW IS A COUNT OF CANDLES of the candle size (2026-10-14): win=-21 (the 21 candles ending at b, the one holding b as it stands there) or win=+21 (the next 21 whole candles) - got %r" % win)
+    n = int(win[1:])
     if win[0] == "-":
-        return _XT.back(cal, b, n, size, parts, pool), b
-    return b, _XT.forward(cal, b, n, size, parts, pool)
+        return _XT.candles_back(cal, b, n, res, parts, pool), b
+    return b, _XT.candles_forward(cal, b, n, res, parts, pool)
 
 
 def _window(q):
@@ -1133,14 +1142,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 kind = g1("set") or "sp500"
                 floor = float(g1("floor") or "50000000")
                 eth = g1("eth") or "0"
-                cw = g1("cw") or None
+                cw = (int(g1("cw")), g1("cwres") or None) if g1("cw") else None    # the crowd window: a count of candles of its own size (cwres; absent: the measure's)
                 cal = _XT.Calendar.xnys()
                 parts, pool = _candles.parts_of_eth(eth)
                 out = {}
                 for size in [x for x in (g1("sizes") or _dq.SIZE).split(",") if x]:
                     a, b = _stretch(q, size, eth)
-                    slots = _XT.count(cal, a, b, size, parts, pool)                   # the window's own candles of this size, by the cut
-                    n, m, nbytes, view = _world.fit(kind, floor, size, derivations._reach(name, cal, a, b, size, parts, cw), b, parts)
+                    slots = len(_XT.begun_in(cal, a, b, size, parts, pool))           # the window's own candles of this size: those begun in it
+                    n, m, nbytes, view = _world.fit(kind, floor, size, derivations._reach(name, cal, a, b, size, parts, (cw[0], cw[1] or size) if cw else None), b, parts)
                     why = None
                     if slots < 1:
                         why = "no candle of this size lies in the window"
@@ -1472,13 +1481,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 import world as _world
                 ds = _dq._load(); mx_ = ds["matrix"]
                 cal = _XT.Calendar.xnys()
-                hz = (q.get("hzn") or ["21D"])[0]                                   # the horizon: a size, the calendar's unit laid forward from the cut
-                n_, _u = _XT.size_of(hz)
+                hz = (q.get("hzn") or ["21"])[0]                                    # the horizon: a count of candles of the kept size, laid forward from the cut
+                if not hz.isdigit() or int(hz) < 1:
+                    raise ValueError("a quiz horizon is a count of candles: hzn=21")
+                n_ = int(hz)
                 parts, pool = _candles.parts_of_eth("0")
                 ms_ = lambda t_: int(t_) // 1_000_000
                 size = mx_["size"]
                 whole = lambda ids=None, kind="sp500": _world.matrix(kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
-                horizon = lambda cut_ns: _XT.forward(cal, cut_ns, n_, "1" + hz[len(str(n_)):], parts, pool)   # the moment the horizon ends
+                horizon = lambda cut_ns: _XT.candles_forward(cal, cut_ns, n_, size, parts, pool)   # the moment the horizon ends: the next n whole candles of the kept size
                 tk = (q.get("ticker") or [""])[0]
                 if tk:                                                              # score
                     cut_ns = int((q.get("cut") or ["0"])[0]) * 1_000_000
@@ -1651,7 +1662,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 cw = g("cw")
-                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
+                rk = _sel.ranking(g("set", "sp500"), _moment(g("as_of"), g("eth") or "0") // 1_000_000, g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
                 self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1772,12 +1783,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 wb_ = int(_np.searchsorted(mx_["ends"], S.b, side="right")) - 1
                 wa_ = int(_np.searchsorted(mx_["ends"], S.a, side="right"))
                 hw = g1("h") or ""
-                if not hw.startswith("+"):
-                    raise ValueError("the net answers forward: h=+<size> (the window after b)")
+                if not hw.startswith("+") or not hw[1:].isdigit():
+                    raise ValueError("the net answers forward: h=+<count> (the next whole candles of the structure's size after b)")
                 parts, pool = _candles.parts_of_eth(g1("eth") or "0")
                 cal = _XT.Calendar.xnys()
-                n_, _u = _XT.size_of(hw[1:])
-                e_ = _XT.forward(cal, S.b, n_, "1" + hw[1 + len(str(n_)):], parts, pool)
+                e_ = _XT.candles_forward(cal, S.b, int(hw[1:]), S.res, parts, pool)
                 h_ = max(1, _XT.count(cal, S.b, e_, "1D", parts, pool))
                 out = _dn.predict_values(U, wa_, wb_, h_, run=g1("run"))
                 self._reply(json.dumps(out).encode(), code=200)
@@ -1817,7 +1827,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
             import dataset_query as _dq
-            b = int((q.get("b") or ["0"])[0]) * 1_000_000       # as of this moment (epoch ms)
+            b = _moment((q.get("b") or ["0"])[0], (q.get("eth") or ["0"])[0])   # as of this moment (epoch ms, or live: the latest traded moment)
             res = (q.get("res") or [""])[0] or _dq.SIZE
             look = (q.get("look") or [""])[0] or None             # the map's crowd window (a size: the calendar's unit back from the last candle); absent = the default
             try:

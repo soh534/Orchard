@@ -58,9 +58,11 @@ def check(r):
         raise ValueError("ranks run 1 ..: %r" % r)
     if r["kind"] in ("rank", "cluster"):
         try:
-            XT.size_of(str(r["window"]))                                   # the window is a size: the calendar's unit counted back from the moment (a recipe saved with a count of days is refused: make it again)
+            if not str(r["window"]).isdigit() or int(r["window"]) < 1:        # the window is a count of candles of the recipe's size (2026-10-14; a recipe saved with a size is refused: make it again)
+                raise ValueError("count")
+            XT.size_of(str(r["res"]))                                      # make it again)
         except ValueError:
-            raise ValueError("a %s recipe's window is a size, the calendar's unit back from its moment (1M, 3M, 1W ..): %r" % (r["kind"], r["window"]))
+            raise ValueError("a %s recipe's window is a count of candles of its size (21, 126 ..) and its size a candle size: window %r, res %r" % (r["kind"], r["window"], r.get("res")))
     try:
         XT.size_of(str(r["res"]))
     except ValueError:
@@ -113,8 +115,7 @@ def ranking(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
     res = res or dq.SIZE
     b = chosen({"kind": "rank", "set": set_kind, "as_of": int(as_of), "measure": measure, "window": window, "res": res, "lo": 1, "hi": 1})
     with dq.as_of_moment(b) as ds:
-        n, _unit = XT.size_of(str(window))
-        a = XT.back(XT.Calendar.xnys(), b, n, "1" + str(window)[len(str(n)):])   # the recipe's window: the calendar's unit counted back from it, laid by the one cut
+        a = XT.candles_back(XT.Calendar.xnys(), b, int(window), res or dq.SIZE)   # the recipe's window: its count of candles of its size ending at the moment
         vals = dv.compute(measure, set_kind, dq.FLOOR, res, a, b, cw=cw, cwres=cwres)
         vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
         inside = _world.members_of(ds, set_kind, dq.FLOOR)[:, len(ds["ends"]) - 1]   # in the universe at the world's last kept candle (the membership is laid over the whole matrix's slots; a world as of a moment reaches its own last)
@@ -214,13 +215,13 @@ def _selftest():
             return out
         dv.compute = fake_compute
         E = lambda d: XT.stretch(cal_, d, d)[1] // 1_000_000                 # the end of a trading day, epoch ms: the moment its candle is known
-        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": "3D", "res": "1D", "lo": 1, "hi": 2}
+        R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": 3, "res": "1D", "lo": 1, "hi": 2}
         names = lambda *a: [t for t, _v in ranking(*a)]
         chk("a ranked basket as of a day's end: D (12 -> 18, +50%) then A (11 -> 14, +27%) - the next session's prices (A to 99, D to 1) and E's later listing never reach it",
-            members(R) == ["D", "A"] and names("sp500", E(dates[4]), "return", "3D") == ["D", "A", "B", "C"]
-            and abs(ranking("sp500", E(dates[4]), "return", "3D")[0][1] - 0.5) < 1e-9, ranking("sp500", E(dates[4]), "return", "3D"))
+            members(R) == ["D", "A"] and names("sp500", E(dates[4]), "return", 3) == ["D", "A", "B", "C"]
+            and abs(ranking("sp500", E(dates[4]), "return", 3)[0][1] - 0.5) < 1e-9, ranking("sp500", E(dates[4]), "return", 3))
         chk("...the same recipe a session later sees that session: C (8 -> 99) and A (12 -> 99) first, D (14 -> 1) last", members(dict(R, as_of=E(dates[5]))) == ["C", "A"]
-            and names("sp500", E(dates[5]), "return", "3D") == ["C", "A", "B", "D"], members(dict(R, as_of=E(dates[5]))))
+            and names("sp500", E(dates[5]), "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of=E(dates[5]))))
         S = {"kind": "sector", "set": "sp500", "as_of": E(dates[1]), "name": "Energy", "res": "1D"}
         chk("a sector as of a moment: the universe's members of that sector then (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E(dates[4]))) == ["B", "C", "E"], members(S))
         at_close = XT.et(dates[5], "16:00") // 1_000_000
@@ -242,7 +243,7 @@ def _selftest():
             bad_at = True
         chk("a recipe naming a date instead of a moment is refused", bad_at)
         bad = []
-        for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0), dict(R, window=21), dict(R, res="daily"), {"kind": "sector", "set": "sp500", "as_of": 1, "name": "x"}):
+        for r_ in ({"kind": "rank"}, {"kind": "basket"}, dict(R, lo=0), dict(R, window="21D"), dict(R, window=0), dict(R, res="daily"), {"kind": "sector", "set": "sp500", "as_of": 1, "name": "x"}):
             try:
                 check(r_)
                 bad.append(r_)

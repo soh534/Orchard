@@ -378,8 +378,9 @@ class Struct:
         self.kind, self.floor, self.res, self.win, self.b, self.eth = kind, float(floor), res, win, int(b), eth
         self.parts, _pool = _c.parts_of_eth(eth)
         cal = XT.Calendar.xnys()
-        n, unit = _size(win)
-        self.a = XT.back(cal, self.b, n, unit, self.parts)
+        if not str(win).lstrip("-").isdigit() or int(str(win).lstrip("-")) < 1:
+            raise ValueError("a clustering's window is a count of candles of its size (2026-10-14): %r" % (win,))
+        self.a = XT.candles_back(cal, self.b, int(str(win).lstrip("-")), res, self.parts)   # the window's n candles ending at b, the one holding b as it stands there
         self.hand = M is not None
         if M is None:
             import world as _world
@@ -456,7 +457,7 @@ def _rig_struct(U, wa, wb):
     if M is None:
         M = U["_rig_matrix"] = _rig_matrix([s["t"] for s in U["stocks"]], [s["px"] for s in U["stocks"]], U["dates"])
     facts = {s["t"]: {"sector": s.get("sector"), "shares": s.get("shares")} for s in U["stocks"]}
-    return Struct("rig", 0.0, "1D", "%dD" % (wb - wa + 1), int(M.ends[wb]), "0", M=M, facts=facts)
+    return Struct("rig", 0.0, "1D", wb - wa + 1, int(M.ends[wb]), "0", M=M, facts=facts)
 
 
 def _rig_matrix(names, PX, dates):
@@ -1959,7 +1960,7 @@ if __name__ == "__main__":
     if "--time" in sys.argv:                          # real-data timings: the tree over the last 126/504 sessions, the two lenses on MSFT
         U = E.universe(); N = len(U["dates"])
         for w in (126, 504):
-            t0 = time.time(); s = world_tree(Struct(U["kind"], U["floor"], dq.SIZE, "%dD" % w, int(dq._load()["matrix"]["ends"][-1]))); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
+            t0 = time.time(); s = world_tree(Struct(U["kind"], U["floor"], dq.SIZE, w, int(dq._load()["matrix"]["ends"][-1]))); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
         for k in OWN_KINDS:
             t0 = time.time(); r = own_series("MSFT", k, dq.SIZE); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
             t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
