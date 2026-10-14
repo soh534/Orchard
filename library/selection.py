@@ -115,7 +115,7 @@ def ranking(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
     res = res or dq.SIZE
     b = chosen({"kind": "rank", "set": set_kind, "as_of": int(as_of), "measure": measure, "window": window, "res": res, "lo": 1, "hi": 1})
     with dq.as_of_moment(b) as ds:
-        a = XT.candles_back(XT.Calendar.xnys(), b, int(window), res or dq.SIZE)   # the recipe's window: its count of candles of its size ending at the moment
+        a = XT.back(XT.Calendar.xnys(), b, int(window), res or dq.SIZE)   # the recipe's window: its count of candles of its size ending at the moment
         vals = dv.compute(measure, set_kind, dq.FLOOR, res, a, b, cw=cw, cwres=cwres)
         vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
         inside = _world.members_of(ds, set_kind, dq.FLOOR)[:, len(ds["ends"]) - 1]   # in the universe at the world's last kept candle (the membership is laid over the whole matrix's slots; a world as of a moment reaches its own last)

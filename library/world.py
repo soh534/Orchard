@@ -612,7 +612,7 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
     else:
-        sl = XT.begun_in(cal, a, b, size, parts)                      # THE SLOTS BEGUN IN [a, b) (2026-10-14): the candle holding b among them, built as it stands there
+        sl = XT.slots(cal, a, b, size, parts)                         # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         fields = FIELDS + (("mfv", "lit") if flow else ())

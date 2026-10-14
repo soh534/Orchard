@@ -175,10 +175,9 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
     starts, ends, _O, C, _names = _cells(P.ids, size, a, b, parts)
     if not len(starts):
         return _closes_only(none, none, np.zeros(0))
-    mid = (starts + ends) // 2
-    show = mid < (b if t1 is None else int(t1))                         # the candles whose middle lies in the window asked (an open start: every candle from the line's first)
+    show = starts < (b if t1 is None else int(t1))                      # the candles begun in the window asked - the one rule (2026-10-14): the candle holding its end as it stands there (an open start: every candle from the line's first)
     if t0 is not None:
-        show &= mid >= int(t0)
+        show &= starts >= int(t0)
     jj = np.searchsorted(ends_r, ends, side="right") - 1              # the last candle of the recipe's size ended by each candle's end
     q = jj + 1
     under = (q < m_r) & (q >= 0)
