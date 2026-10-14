@@ -562,7 +562,9 @@
 // parity.js still resolve them in the shared global scope; boot() at the bottom of this script assigns
 // them once the fetches land, then runs the data-dependent init + the first render.
 let D, stocks, extras, _permWatch, INSTR;
-let _life = null;                                  // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end - the stretch every pane's slider walks
+let _life = null;                                  // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end
+let _edge = null;
+function lifeEnd() { return _edge || (_life ? _life[1] : Date.now()); }   // the newest moment a cursor can stand at: the live edge (the kept data's end until it lands)
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
 // not posted by Polygon yet (a refresh keeps retrying), red = the last Polygon check errored.
@@ -897,7 +899,7 @@ const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {}, _deriveLaid = {};   
 const _deriveErr = {};
 // (the derive channels' flight tracking and settle hold are gone
 function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S&P 500" : set === "sp500macro" ? "S&P 500 + macro" : String(set || "?"); }   // the universe's short name for every wait label
-function curKey(i) { return String(i).startsWith("live") ? String(i) : String(bOf(i)); }   // a cursor as a store's key: the moment its slot ends (a slot index means another moment at another size), or the live frame's stamp
+function curKey(i) { return String(i); }   // a cursor as a store's key: its moment
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame). cw = the conjured crowd window (rscrowd only) — part of the key and the request
   const k = name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "");
   const ch = "derive:" + (chan || name + "|" + set);
@@ -908,13 +910,13 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
     if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render - and the chip meanwhile says "not answering" (see the fallback bar)
     _deriveBusy[k] = true;
     const jb = _startJobBar($("status"), (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + ((String(i).startsWith("live") ? "now" : paneLabel("map", i)) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""));
-    task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${bOf(i)}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
+    task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
       .then(d => {
         delete _deriveBusy[k]; jb.stop();
         if (d && d.aborted) { return; }            // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
         if (d && d.error) { _deriveErr[ch] = { at: performance.now(), msg: String(d.error) }; render(); return; }   // the server's refusal is no value: never cached, said on the pane's line (the layer recorded it), asked again after the backoff
         delete _deriveErr[ch];                     // the server answered: the transport is healthy again
-        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; if (String(i).startsWith("live") && d.laid) { _liveLast = d.laid; } render();
+        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; render();
       })
       .catch(e => {
         delete _deriveBusy[k]; jb.stop();
@@ -930,7 +932,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err); return hit; }
   taskTouch(ch);                            // one ranking ask at a time: a moved cursor supersedes the one in flight at once
   if (_tasks[ch] && _tasks[ch].key === k) { return null; }
-  task(ch, k, `/ranking?set=${set}&as_of=${bOf(i)}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`).promise
+  task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`).promise
     .then(d => {
       if (d && d.aborted) { return; }              // superseded: not a failure, nothing kept
       _basketRankCache[k] = d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) };
@@ -947,7 +949,7 @@ function deriveLaid(name, set, i, w, cw, res, cwres) { return _deriveLaid[name +
 const _fit = {};                                   // what the server says a (measure, set, cursor, window) needs at each size (/fit): {size: {ok, why, slots, bytes}} once landed, null while it lands
 function fitSizes(selId, name, set, b, win, cw) {   // greys the size select's options the server refuses for this window as of the moment b (ms) - no candle of the size inside it, or candles too heavy for the kept budget - each with its reason in the hover; asked once per (measure, set, moment, window)
   const el = $(selId);
-  if (!el || !win || win === "today" || !(b > 0)) { return; }
+  if (!el || !win || !(b > 0)) { return; }
   const sizes = [...el.options].map(o => o.value);
   const key = [name, set, b, win, cw || "", sizes.join(",")].join("|");
   if (!(key in _fit)) {
@@ -964,7 +966,7 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
   if (k in _egoSrvCache) { return _egoSrvCache[k]; }
   if (!_egoSrvBusy[k]) {
     _egoSrvBusy[k] = true;
-    fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&b=${bOf(i)}${look ? "&look=" + encodeURIComponent(look) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}`)
+    fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&b=${i}${look ? "&look=" + encodeURIComponent(look) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}`)
       .then(r => r.json()).then(d => { delete _egoSrvBusy[k]; _egoSrvCache[k] = d; render(); })
       .catch(() => { delete _egoSrvBusy[k]; });
   }
@@ -999,10 +1001,16 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
   return null;
 }
 
-let _liveStamp = 0, _liveLast = null;              // the moment a "today · LIVE" frame was asked at (the asks' key) and the last live reply's laid stretch: the frame is asked again once the feed may hold a newer candle (the reply's `again`, the feed's own candle length - the page keeps no clock of its own)
-function liveTick() { if (!mapLive()) { return; } if (!_liveLast || Date.now() - _liveLast.b >= _liveLast.again) { _liveStamp = Date.now(); render(); } }
-setInterval(liveTick, 15000);                      // no-op unless the today window is selected
-function bOf(i) { return String(i).startsWith("live") ? "live" : i; }   // the moment a treemap frame is asked as of: the cursor's moment, or now for the session under way
+function edgeTick() {                              // THE EDGE FOLLOWED: asked of the server; when it moves, a size whose last laid slot it has left is laid again (the new slot among them) and a cursor standing at the edge renders there
+  if (!_life) { return; }
+  fetch("/edge?eth=0").then(r => r.json()).then(d => {
+    if (!(d.t > 0) || d.t === _edge) { return; }
+    _edge = d.t;
+    for (const res of Object.keys(_slots)) { const S = _slots[res]; if (S.ends[S.n - 1] <= _edge) { slotsRelay(res); } }   // the edge left a size's last laid slot: laid again to the edge, swapped in whole when they land (a reader never meets a gap)
+    if (Object.values(_cur).some(t => t == null)) { render(); }
+  }).catch(() => {});
+}
+setInterval(edgeTick, 15000);
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
 // boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
@@ -1420,7 +1428,7 @@ const _slots = {}, _slotsBusy = {};                // res -> { starts, ends (Flo
 function slotsLoad(res) {                          // the slots of a size: a promise of them (asked once per size; the land repaints)
   if (_slots[res]) { return Promise.resolve(_slots[res]); }
   if (!_slotsBusy[res]) {
-    _slotsBusy[res] = fetch("/slots?res=" + encodeURIComponent(res) + "&a=" + _life[0] + "&b=" + _life[1] + "&eth=0").then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+    _slotsBusy[res] = fetch("/slots?res=" + encodeURIComponent(res) + "&a=" + _life[0] + "&b=" + lifeEnd() + "&eth=0").then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
       const all = new Float64Array(buf), n = all.length / 2;
       _slots[res] = { starts: all.subarray(0, n), ends: all.subarray(n), n };
       delete _slotsBusy[res];
@@ -1429,6 +1437,15 @@ function slotsLoad(res) {                          // the slots of a size: a pro
     }).catch(e => { delete _slotsBusy[res]; throw e; });
   }
   return _slotsBusy[res];
+}
+function slotsRelay(res) {                         // the slots of a size laid again to the live edge, the kept ones served until the new land
+  if (_slotsBusy[res]) { return; }
+  _slotsBusy[res] = fetch("/slots?res=" + encodeURIComponent(res) + "&a=" + _life[0] + "&b=" + lifeEnd() + "&eth=0").then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+    const all = new Float64Array(buf), n = all.length / 2;
+    _slots[res] = { starts: all.subarray(0, n), ends: all.subarray(n), n };
+    delete _slotsBusy[res];
+    _stockKey = ""; render();
+  }).catch(() => { delete _slotsBusy[res]; });
 }
 function slotsOf(res) { if (!_slots[res] && _life) { slotsLoad(res).catch(() => {}); } return _slots[res] || null; }   // the slots of a size, or null while they land
 function slotEndedBy(res, ms) {                    // the last slot of a size ended at or before a moment (a pane shows numbers as of a slot's end): 0 before any
@@ -1442,6 +1459,11 @@ function slotBegunBy(res, ms) {                    // the last slot of a size be
   let lo = 0, hi = S.n - 1, k = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (S.starts[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
   return k;
+}
+function slotHolding(res, ms) {                    // the slot of a size a moment stands in: the one begun before it and not yet ended (the candle under way at the edge), else the last ended by it (a slot's end is its own)
+  const S = _slots[res]; if (!S) { return 0; }
+  const k = slotBegunBy(res, ms);
+  return (k >= 0 && S.starts[k] < ms && ms < S.ends[k]) ? k : slotEndedBy(res, ms);
 }
 function slotEndingFrom(res, ms) {                 // the first slot of a size ending at or after a moment (the first cursor a trailing window laid from the life's start can honour)
   const S = _slots[res]; if (!S) { return 0; }
@@ -1460,13 +1482,13 @@ function paneN(kind) { const S = paneSlots(kind); return S ? S.n : 0; }
 function paneRangeT(kind) { if (!paneSlots(kind)) { return null; } const r = cursorRange(kind); return { lo: r.loT, hi: r.hiT, r }; }   // the legal range in moments (cursorRange), with the slider's bounds beside
 function paneT(kind) {                             // THE PANE'S MOMENT, inside its legal range (null = the live edge: the range's newest moment)
   const R = paneRangeT(kind);
-  if (!R) { return _cur[kind] == null ? (_life ? _life[1] : Date.now()) : _cur[kind]; }
+  if (!R) { return _cur[kind] == null ? lifeEnd() : _cur[kind]; }
   const t = _cur[kind] == null ? R.hi : _cur[kind];
   return Math.max(R.lo, Math.min(R.hi, t));
 }
 function paneSet(kind, t) { _cur[kind] = t; }     // set the moment (null = the live edge)
-function paneCur(kind) { return slotEndedBy(paneRes(kind), paneT(kind)); }   // the thumb: the last slot of the unit ended by the moment - a display of the moment, never its holder
-function thumbSet(kind) { const S = paneSlots(kind); if (S) { paneSet(kind, S.ends[Math.max(0, Math.min(S.n - 1, +$(PANES[kind].slider).value))]); } }   // the hand on the slider: the moment is the notch's slot end
+function paneCur(kind) { return slotHolding(paneRes(kind), paneT(kind)); }   // the thumb: the slot of the unit the moment stands in - a display of the moment, never its holder
+function thumbSet(kind) { const S = paneSlots(kind); if (S) { paneSet(kind, Math.min(lifeEnd(), S.ends[Math.max(0, Math.min(S.n - 1, +$(PANES[kind].slider).value))])); } }   // the hand on the slider: the moment is the notch's slot end - the live edge inside the slot under way
 function paneStep(kind, dir) {                     // the moment to the end of the next (dir 1) / previous (dir -1) slot of the unit, inside the legal range
   const S = paneSlots(kind), R = paneRangeT(kind); if (!S || !R) { return; }
   const t = paneT(kind), k = slotEndedBy(paneRes(kind), t);
@@ -1484,15 +1506,15 @@ function dayMid(k) { const S = _slots["1D"]; return S ? (S.starts[Math.max(0, Ma
 function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots["1D"]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 let _sizeWords = {};                               // each of the chart's sizes as a person says it (/calendar words)
 const WINDOWS = [1, 5, 21, 63, 126, 252, 504];
-const WINDOW_MENUS = { tileWindow: { live: true, d: "-21" }, colorOffset: { forward: true, d: "-21" }, cmWindow: { d: "-126" }, cmPeriod: { d: "-126" }, cmColorWin: { forward: true, d: "-21" }, egoWin: { d: "-126" }, tileCrowdWin: { d: "-126" }, colCrowdWin: { d: "-126" }, rankWindow: { d: "-21" } };
+const WINDOW_MENUS = { tileWindow: { d: "-21" }, colorOffset: { forward: true, d: "-21" }, cmWindow: { d: "-126" }, cmPeriod: { d: "-126" }, cmColorWin: { forward: true, d: "-21" }, egoWin: { d: "-126" }, tileCrowdWin: { d: "-126" }, colCrowdWin: { d: "-126" }, rankWindow: { d: "-21" } };
 function fillWindows() {                           // every window menu from the one list: the value a signed size, the label the server's words once they land (the conjured since-freeze option stays)
   for (const id in WINDOW_MENUS) {
     const sel = $(id); if (!sel) { continue; }
     const o = WINDOW_MENUS[id], was = sel.value;
-    const vals = (o.live ? ["today"] : []).concat(WINDOWS.map(w => "-" + w), o.forward ? WINDOWS.map(w => "+" + w) : []);
+    const vals = WINDOWS.map(w => "-" + w).concat(o.forward ? WINDOWS.map(w => "+" + w) : []);
     const keep = [...sel.options].filter(x => x.value === "freeze");
     sel.innerHTML = "";
-    for (const v of vals) { const op = document.createElement("option"); op.value = v; op.textContent = v === "today" ? "today · LIVE" : (v[0] === "-" ? "−" : "+") + v.slice(1) + " candles"; sel.appendChild(op); }
+    for (const v of vals) { const op = document.createElement("option"); op.value = v; op.textContent = (v[0] === "-" ? "−" : "+") + v.slice(1) + " candles"; sel.appendChild(op); }
     for (const k of keep) { sel.appendChild(k); }
     sel.value = vals.includes(was) || was === "freeze" ? was : o.d;
   }
@@ -4314,7 +4336,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
   const q = $("rankFind").value.trim().toUpperCase();
   if (q) { rows = rows.filter(r => (r.label || tickerOf(r.t)).toUpperCase().includes(q)); }   // a find over the rows, any case (the rows keep their tickers exactly)   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
   rows = rows.slice(0, 30);
-  $("rankInfo").textContent = info + (mapLive() ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "");
+  $("rankInfo").textContent = info;
   const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
                 : metric === "dvol" ? "$" + fmtNum(r.dvol) + "M"
                 : metric === "vol" ? fmtNum(r.volD) + "M"
@@ -4356,7 +4378,7 @@ function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: rank re-renders on EVERY app render — recompute only when an input actually changed (a served
   // derivation landing bumps _rankSrvSeq, so loading states refresh into rows)
-  const _rk = [metric, dir, univ, i, W, $("rankRes").value, $("rankFind").value, _permWatch.size, extras.length, (mapLive() ? "today" : "hist"), _rankSrvSeq].join("|");
+  const _rk = [metric, dir, univ, i, W, $("rankRes").value, $("rankFind").value, _permWatch.size, extras.length, _rankSrvSeq].join("|");
   if (_rk === _rankKey) { return; }
   _rankKey = _rk;
   _rankAsofI = i;
@@ -4778,7 +4800,7 @@ function _cmvHash(t) {                             // FNV-1a over the ticker -> 
 }
 let _mapSub = false;                               // treemap empirical subsectors: divide each GICS sector by the co-move clusters (the Finviz industry level, but measured from the tape; persisted)
 const _gsS = lazyStore(
-  (kind, sw, metric, j, w, set, res) => "/gderive?name=" + metric + "&kind=" + kind + "&" + structQ(sw) + "&b=" + bOf(j) + "&" + (String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)) + "&set=" + (set || "sp500") + (res ? "&res=" + encodeURIComponent(res) : ""),   // metric as its tiles) — /gderive per (partition = a structure {win, res, b} as structKey writes it, measure window, metric, size): comove.group_scores
+  (kind, sw, metric, j, w, set, res) => "/gderive?name=" + metric + "&kind=" + kind + "&" + structQ(sw) + "&b=" + j + "&" + (String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)) + "&set=" + (set || "sp500") + (res ? "&res=" + encodeURIComponent(res) : ""),   // metric as its tiles) — /gderive per (partition = a structure {win, res, b} as structKey writes it, measure window, metric, size): comove.group_scores
   d => ({ undef: !!d.undef, values: d.values || {} }),
   () => { _stockKey = ""; render(); });              // a landed score set is a frame input: repaint resolves the held frame
 function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
@@ -5342,7 +5364,7 @@ let _curTouch = "slider";
 function tlMark() {
   const mk2 = document.getElementById("tlmarker");
   const kind = paneKindOf(_curTouch);
-  if (mk2 && _life) { mk2.style.left = ((paneT(kind) - _life[0]) / (_life[1] - _life[0]) * 100) + "%"; }
+  if (mk2 && _life) { mk2.style.left = ((paneT(kind) - _life[0]) / (lifeEnd() - _life[0]) * 100) + "%"; }
 }
 let _cmvScrub = false;                             // the paint being flushed came from a CONTINUOUS drag: skip the 380ms frame tween (the hand provides the motion; steps and play keep the glide - a semantic distinction, not a clock)
 let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
@@ -5403,8 +5425,8 @@ function cursorRange(kind) {
   const fit = (w, what, r) => { const f = winFit(w, r); if (f) { if (f.lo != null) { back.push([f.lo, what]); } if (f.hi != null) { fwd.push([f.hi, what]); } } };   // a window's reach as the server laid it, at the window's own size (nothing until it lands)
   const sinceEnd = fzb => S.ends[Math.min(S.n - 1, slotEndingFrom(res, fzb + 1))];   // SINCE A FREEZE the cursor stands at the end of a candle ended after the freeze - the first such end is its bound (a moment inside the next candle would show it as it stands there: empty just past the freeze)
   if (kind === "map") {
-    const sizeM = METRICS[$("sizeMetric").value] || {}, colorM = METRICS[$("colorMetric").value] || {}, live = mapLive(), g = $("mapGroup").value;
-    if (!(sizeM.winFree && !live)) { if (!live) { fit(mapWin(), "the tiling window", $("tileRes").value || "1D"); } }
+    const sizeM = METRICS[$("sizeMetric").value] || {}, colorM = METRICS[$("colorMetric").value] || {}, g = $("mapGroup").value;
+    if (!sizeM.winFree) { fit(mapWin(), "the tiling window", $("tileRes").value || "1D"); }
     const fz = (g === "tree" || g === "flat") ? mapFrozen() : null, sinceF = !!(fz && $("colorOffset").value === "freeze"), co = sinceF ? "" : ($("colorOffset").value || "-21");
     if (sinceF) { back.push([sinceEnd(fz.b), "since freeze"]); }   // after the freeze moment (the pane's law: the colour needs a candle ended since it)
     else if (!(colorM.winFree && co[0] !== "+")) { fit(co, "the colour window", $("colRes").value || "1D"); }
@@ -5420,10 +5442,10 @@ function cursorRange(kind) {
     if (fz && cw === "freeze") { back.push([sinceEnd(fz.b), "since freeze"]); }
     else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D"); }
   }
-  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), _life[1]);
+  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), lifeEnd());
   let loT = Math.min(nb, nf), hiT = nf;             // the range in moments (nothing legal: it collapses to the latest moment rather than locking the control)
   if (loT > hiT) { loT = hiT; }
-  let lo = Math.min(last, slotEndingFrom(res, loT)), hi = Math.max(0, slotEndedBy(res, hiT));   // the slider's bounds: the unit's slots whose ends lie inside the range
+  let lo = Math.min(last, slotEndingFrom(res, loT)), hi = Math.max(0, slotHolding(res, hiT));   // the slider's bounds: the unit's slots whose ends lie inside the range, and the one the newest moment stands in
   if (lo > hi) { lo = hi = Math.max(0, Math.min(last, hi)); }
   const whyLo = back.filter(b2 => b2[0] === nb).map(b2 => b2[1]).join(" and "), whyHi = fwd.filter(f2 => f2[0] === nf).map(f2 => f2[1]).join(" and ");
   const text = "from " + nyLabel(loT) + (whyLo === "since freeze" ? " (after the freeze)" : whyLo ? " (" + lo + " candles of history for " + whyLo + ")" : "") + " to " + nyLabel(hiT) + (whyHi ? " (" + (last - hi) + " candles after the cursor for " + whyHi + ")" : " (the newest moment)");
@@ -5437,31 +5459,25 @@ function applyCursorRange(kind) {                  // THE CURSOR'S LEGAL RANGE o
   const moved = was != null && t !== was;
   if (moved) { _cur[kind] = t; }
   el.min = r.lo; el.max = r.hi;
-  const k = Math.max(r.lo, Math.min(r.hi, slotEndedBy(paneRes(kind), t)));
+  const k = Math.max(r.lo, Math.min(r.hi, slotHolding(paneRes(kind), t)));
   if (+el.value !== k) { el.value = k; }
   el.title = "cursor " + r.text + "\n" + el.dataset.doc;
   r.moved = moved;
   return r;
 }
-function mapWin() { const v = $("tileWindow").value; return v === "today" ? "today" : (v || "-21"); }   // the TILING window: a signed size - the calendar's unit back from the cursor, laid by the server (the one cut); the page counts nothing
-function mapLive() { return $("tileWindow").value === "today"; }
+function mapWin() { return $("tileWindow").value || "-21"; }   // the TILING window: a count of candles of the tile size back from the cursor, laid by the server
 function rankWin() { return $("rankWindow").value || "-21"; }   // the List's OWN trailing window (window-ownership design) — never the map's
-function winWords(w) { if (!w || w === "today") { return "today"; } if (w[0] === "@") { return "since " + nyDate(+w.slice(1)); } return w[0] === "+" ? w.slice(1) + " candles forward" : "over " + w.slice(1) + " candles"; }
+function winWords(w) { if (!w) { return ""; } if (w[0] === "@") { return "since " + nyDate(+w.slice(1)); } return w[0] === "+" ? w.slice(1) + " candles forward" : "over " + w.slice(1) + " candles"; }
 function nyDate(ms) { return new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" }); }   // a moment's trading day as a person reads it (the platform's New York date; en-CA writes YYYY-MM-DD)
-const _winFit = {};                                // a window's reach at the calendar's ends, laid by the server once per size: {back, fwd} in sessions (the cursor's legal range), null while it lands
-function winFit(w, res) {                          // -> the moments a cursor must stay between for a window of w candles of `res` (2026-10-14: a window is a count and a size): lo = the end of the window laid from the life's first moment (a trailing window: a cursor's slot must end at or after it), hi = the start of the window laid back from the life's end (a forward one: the cursor's slot must end at or before it); null until the server has laid the window
-  if (!w || w === "today" || w[0] === "@") { return { lo: null, hi: null }; }
-  const key = w + "@" + (res || "1D");
-  if (key in _winFit) { return _winFit[key]; }
+function winFit(w, res) {                          // -> the moments a cursor must stay between for a window of w candles of `res`, read off the server's slots of that size (2026-10-15: the page lays nothing, and asks nothing twice): lo = the end of the n-th slot from the life's start (a trailing window needs n candles before the cursor), hi = the start of the first of the last n whole slots (a forward window needs n whole candles after the cursor; whole = ended by the live edge); null while the slots land
+  if (!w || w[0] === "@") { return { lo: null, hi: null }; }
   const m = /^([+-])(\d+)$/.exec(w);
   if (!m) { throw new Error("a window is a count of candles: " + w); }
-  _winFit[key] = null;
-  const url = m[1] === "-" ? "/window?res=" + encodeURIComponent(res || "1D") + "&n=" + m[2] + "&start=" + _life[0] + "&eth=0" : "/window?res=" + encodeURIComponent(res || "1D") + "&n=" + m[2] + "&end=" + _life[1] + "&eth=0";
-  fetch(url).then(r => r.json()).then(d => {
-    _winFit[key] = m[1] === "-" ? { lo: d.end, hi: null } : { lo: null, hi: d.a };
-    render();
-  }).catch(() => { delete _winFit[key]; });
-  return null;
+  const S = slotsOf(res || "1D"); if (!S || !S.n) { return null; }
+  const n = +m[2];
+  if (m[1] === "-") { return { lo: S.ends[Math.min(S.n - 1, n - 1)], hi: null }; }
+  let W = S.n; while (W > 0 && S.ends[W - 1] > lifeEnd()) { W--; }
+  return { lo: null, hi: S.starts[Math.max(0, W - n)] };
 }
 // One universe of atoms (liquid stocks + ADRs + single-asset wrappers + the rates ladder — atoms by
 // necessity), ONE measured merge tree per clustering window (/world): RAW correlations at the root —
@@ -6066,13 +6082,12 @@ function paneFrameReady() { return _worldGate(worldEnsure()).ready; }   // the g
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 function render() {
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
-  const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
   { // the co-move pane's own cursor: its own moment (the live edge until it is moved) every render)
     applyCursorRange("pane");                    // the pane cursor's legal range follows ITS windows (clustering window, return window, freeze)
     cmAtSync(); }                                              // ONE transcription of the readout rule (see cmAtSync)
   const i = paneT("map");                          // THE CURSOR: the treemap's moment, inside its legal range (mr)
-  const sizeW = (liveWin || (METRICS[$("sizeMetric").value] || {}).winFree) ? "-1" : mapWin(), stratW = +$("stratWindow").value, tileRes = $("tileRes").value, colRes = $("colRes").value, tileCwRes = $("tileCrowdRes").value, colCwRes = $("colCrowdRes").value;
+  const sizeW = (METRICS[$("sizeMetric").value] || {}).winFree ? "-1" : mapWin(), stratW = +$("stratWindow").value, tileRes = $("tileRes").value, colRes = $("colRes").value, tileCwRes = $("tileCrowdRes").value, colCwRes = $("colCrowdRes").value;
   const _gv0 = $("mapGroup").value, _grpClu = _gv0 === "tree" || _gv0 === "flat";   // the groupings that READ THE TREE (cluster tree, all clusters): they share the clustering window, the freeze, the not-in-the-tree box
   const _mfz = _grpClu ? mapFrozen() : null, _sinceF = !!(_mfz && $("colorOffset").value === "freeze"), _since0 = _sinceF && i <= _mfz.b;
   const _coSel = _sinceF ? "@" + paneSlots("map").starts[Math.min(paneN("map") - 1, _mfz.k + 1)] : ($("colorOffset").value || "-21");   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window); since-freeze reads as a TRAILING window of (cursor - freeze) sessions
@@ -6090,7 +6105,7 @@ function render() {
   // absence replaces dimming. The tiling window hides for point-in-time tiling metrics (P/E · mktcap ·
   // price) UNLESS it is holding today·LIVE (an active mode must never sit invisible); the co-move window
   // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
-  $("tileWinGrp").style.display = (sizeM.winFree && !liveWin) ? "none" : "";
+  $("tileWinGrp").style.display = sizeM.winFree ? "none" : "";
   $("cmWinGrp").style.display = _grpClu ? "" : "none";   // the clustering window (and the freeze in it) exists while the grouping reads the tree
   $("orderGrp").style.display = (_gv0 === "sector" || _grpClu) ? "" : "none";
   if (!_grpClu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); queueSave(); }   // the freeze is consumed by the clusters: leaving the grouping releases it - no state behind a control that no longer exists
@@ -6190,34 +6205,16 @@ function render() {
   let _coShown = null;                             // the lead-lag frame: {want, used, at} — what offset was asked, what applied (0 past the live edge), and the session the color is FROM; the legend prints it
   let _bandMark = null;                            // this frame's legBands EXTREME cohorts ({top:Set, bot:Set} of tickers — the top-20% and bottom-20% bands) — the tile highlight's one source, written by the readout
   let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
-  const rankMode = $("mapGroup").value === "rank" && sizeKey !== "cmw" && !liveWin;   // RANKED BASKETS (2026-10-08): the boxes AND the tile sizes are the server's ranking as of the cursor's close - the very list a basket's recipe is cut from, so what a box holds is what its header charts. today · LIVE is no close yet: there the boxes are a view of the snapshot, never a recipe (their headers chart nothing, as before)
+  const rankMode = $("mapGroup").value === "rank" && sizeKey !== "cmw";   // RANKED BASKETS (2026-10-08): the boxes AND the tile sizes are the server's ranking as of the cursor's close - the very list a basket's recipe is cut from, so what a box holds is what its header charts. today · LIVE is no close yet: there the boxes are a view of the snapshot, never a recipe (their headers chart nothing, as before)
   const rankR = rankMode && !expWait ? rankingGet(uset, i, sizeKey, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "") : null;
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the universe's membership is landing: no values are asked for the wrong set */ }
-  else if (liveWin) {                              // today · LIVE: the same measures as of NOW - the session under way is the store's own tail (the feed's reply in the one format), read by the matrix like any candle; asked again each minute (_liveStamp)
-    const il = "live:" + _liveStamp;
-    _coShown = { want: _coSel, win: coW, live: true, laid: deriveLaid(colorKey, uset, il, coW, colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
-    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, il, sizeW, "size", sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
-          colorVals = deriveGet(colorKey, uset, il, coW, "color", colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");
-    if (showPrice) { priceVals = deriveGet("price", uset, il, sizeW, "price", "", tileRes); }
-    mapColorVals = colorVals;
-    if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
-    else {
-      for (const s of _uni) {
-        let sz = egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
-        const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's live P/E value for the label — never recomputed on the client
-        if (sizeKey === "pe" && !rankMode) { sz = sz ? sz.v : null; }
-        if (colorKey === "pe") { cl = cl ? cl.c : null; }
-        if (sz == null || (cl == null && !rankMode) || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;   // the same law as the historical frame: equal tiles draw every valued name; area drops a non-positive unsigned value unless zero is declared real
-        rows.push({ s, sz, cl, peV });
-      }
-    }
-  } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
+  else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const wantCo = _coSel;
     _coShown = { want: wantCo, win: coW, since: _sinceF ? _mfz.date : null, candles: _sinceF ? Math.max(0, paneCur("map") - _mfz.k) : null, laid: deriveLaid(colorKey, uset, i, coW, colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "") };
-    fitSizes("tileRes", sizeKey, uset, bOf(i), sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : ""); fitSizes("colRes", colorKey, uset, bOf(i), coW, colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "");   /* the greying of each window's size menu */
-    if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, bOf(i), $("tileCrowdWin").value); }
-    if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, bOf(i), $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
+    fitSizes("tileRes", sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : ""); fitSizes("colRes", colorKey, uset, i, coW, colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "");   /* the greying of each window's size menu */
+    if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, i, $("tileCrowdWin").value); }
+    if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, i, $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
     const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
           colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price", "", tileRes); }
@@ -6252,10 +6249,10 @@ function render() {
   // frames stay legacy (the snapshot serves no composites). "other" is a container, never scored.
   const _gm2 = $("mapGroup").value;
   let gsKinds = [], gsTile = null, gsColor = null, gsUndef = false, gsErr = false;
-  if (_dockOpen.map && !liveWin && _gm2 !== "none" && _gm2 !== "ego" && _gm2 !== "rank" && !expWait) {   // ranked baskets: the members' mean colours a box (no served composite)   // the treemap's territory scores are computed ONLY while the treemap is shown (2026-09-02: a closed map was still scoring its territories and clustering its window on the server — and with _mapSub now dock-gated, cw2 would be null here)
+  if (_dockOpen.map && _gm2 !== "none" && _gm2 !== "ego" && _gm2 !== "rank" && !expWait) {   // ranked baskets: the members' mean colours a box (no served composite)   // the treemap's territory scores are computed ONLY while the treemap is shown (2026-09-02: a closed map was still scoring its territories and clustering its window on the server — and with _mapSub now dock-gated, cw2 would be null here)
     const cw2 = _mapSub ? comoveWindow("map") : null;
     if (cw2) { fitSizes("cmWinRes", "cluster", uSet, cw2.b, "-" + cw2.win); }   // the greying of the map's clustering size menu
-    gsKinds = _gm2 === "sector" ? [["sector", structKey({ win: String(sizeW).slice(1), res: tileRes, b: bOf(i) })]] : _gm2 === "flat" ? [["own", structKey(cw2)]] : [["tree", structKey(cw2)]];   // all clusters: every circle scored over its OWN atoms - what the box draws is what is scored   // one kind per grouping: GICS sectors (the set's names over the tiling window), or EVERY node of the tree keyed by its id (the same score law at every depth)
+    gsKinds = _gm2 === "sector" ? [["sector", structKey({ win: String(sizeW).slice(1), res: tileRes, b: i })]] : _gm2 === "flat" ? [["own", structKey(cw2)]] : [["tree", structKey(cw2)]];   // all clusters: every circle scored over its OWN atoms - what the box draws is what is scored   // one kind per grouping: GICS sectors (the set's names over the tiling window), or EVERY node of the tree keyed by its id (the same score law at every depth)
     gsTile = {}; gsColor = {};
     let busy = false;
     for (const [gk, sw] of gsKinds) {
@@ -6288,13 +6285,10 @@ function render() {
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
     const _de = _deriveErr.size || _deriveErr.color;               // a transport failure must never wear the "computing" costume — say it (retries run ~every 4s)
-    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching the session under way" : (mapWhys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince });
+    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : (mapWhys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
-    _frameLine = { text: liveWin
-      ? (!rows.length ? "today · LIVE: nothing valued yet - the session under way is being asked"
-         : `${rows.length} stocks · today LIVE (15-min delayed) · as of ${(_coShown && _coShown.laid) ? new Date(_coShown.laid.b).toLocaleTimeString() : "…"}`)
-      : `${rows.length} stocks` + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : ""), live: liveWin };
+    _frameLine = { text: `${rows.length} stocks` + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : "") };
     sayFrameLine();                                 // the frame's line, with the last pick's note riding it (a pick that only pointed says the chart stayed closed and why)
   }
 
@@ -6305,7 +6299,7 @@ function render() {
   if ($("mapGroup").value === "ego") {
     const ft = selectedTicker || _shownStock;
     const eset = _expActive ? uSet : "sp500";
-    fitSizes("egoRes", "rscrowd", eset, liveWin ? null : bOf(i), $("egoWin").value);
+    fitSizes("egoRes", "rscrowd", eset, i, $("egoWin").value);
     ego = ft ? egoGet(ft, eset, i, backCount($("egoWin").value), $("egoRes").value) : null;   // SERVER-computed neighbourhood (same crowd engine as rscrowd), over the conjured crowd window
     if (ft && ego === null) {                       // fetch in flight -> keep the last frame; moving bar + elapsed
       mapLoading = true;
@@ -6371,13 +6365,12 @@ function render() {
     const el = $("legAt");
     if (!c || !c.want) { el.style.display = "none"; }
     else { el.style.display = "";
-      el.textContent = c.live ? "color ← " + winWords(c.win) + " as of now" :
-        c.since ? "color ← since " + c.since + (c.candles ? " (" + c.candles + " candle" + (c.candles === 1 ? "" : "s") + ")" : " (0 candles: nothing has happened yet, every return 0%)") :
+      el.textContent = c.since ? "color ← since " + c.since + (c.candles ? " (" + c.candles + " candle" + (c.candles === 1 ? "" : "s") + ")" : " (0 candles: nothing has happened yet, every return 0%)") :
         (c.win && String(c.win)[0] === "+") ? "color " + winWords(c.win) + (c.laid ? " → " + c.laid.to : "") :
                  "color ← its own window " + winWords(c.win);
       el.style.color = "#e0a52e"; } }
   const spyRet = (colorKey === "return" && !expWait && !_since0)   // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market) — SERVED beside the return metric's own reply (/derive · /derivelive carry `spy`), null until it lands
-    ? deriveSpy("return", uset, liveWin ? "live:" + _liveStamp : i, coW, colRes)   // the SPY anchor rides the color channel: over the forward gap, or the color's own trailing window
+    ? deriveSpy("return", uset, i, coW, colRes)   // the SPY anchor rides the color channel: over the forward gap, or the color's own trailing window
     : null;
   $("legSpy").style.display = spyRet == null ? "none" : "";
   if (spyRet != null) {
@@ -6424,7 +6417,7 @@ function render() {
       }
     }
   }
-  $("date").textContent = liveWin ? "today · LIVE" : ((_sl => (_sl && _sl.from && _sl.from !== nyDate(bOf(i) - 1)) ? _sl.from + " → " : "")(deriveLaid(sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "")) + paneLabel("map", i));   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
+  $("date").textContent = ((_sl => (_sl && _sl.from && _sl.from !== nyDate(i - 1)) ? _sl.from + " → " : "")(deriveLaid(sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "")) + paneLabel("map", i));   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
   }
 
   // --- group by sector -> hierarchy -> treemap ---
@@ -6474,15 +6467,15 @@ function render() {
   _mapRanked = null;
   const rankTop = () => {
     const n = Math.max(2, Math.round(+$("rankN").value) || 20), out = [];
-    const names = rankR ? rankR.names : liveWin ? [...rows].sort((a, b) => b.sz - a.sz).map(r => r.s.t) : [];   // today · LIVE: the snapshot's values, highest first - a view, no basket is chosen until a close
+    const names = rankR ? rankR.names : [];   // today · LIVE: the snapshot's values, highest first - a view, no basket is chosen until a close
     let drawn = 0;
     for (let k = 0; k < names.length; k += n) {
       const part = names.slice(k, k + n), rs = part.map(t => rowOf.get(t)).filter(Boolean);
       drawn += rs.length;
       out.push({ name: "#" + (k + 1) + "\u2013" + (k + part.length) + " " + (sizeM.label || sizeKey), rank: true, ord: out.length, children: rs.map(r => ({ value: r.area, row: r })),
-                 recipe: liveWin ? null : Object.assign({ kind: "rank", set: uset, as_of: bOf(i), measure: sizeKey, window: backCount(sizeW), res: tileRes, lo: k + 1, hi: k + part.length }, sizeKey === "rscrowd" ? { cw: $("tileCrowdWin").value, cwres: tileCwRes } : {}) });
+                 recipe: Object.assign({ kind: "rank", set: uset, as_of: i, measure: sizeKey, window: backCount(sizeW), res: tileRes, lo: k + 1, hi: k + part.length }, sizeKey === "rscrowd" ? { cw: $("tileCrowdWin").value, cwres: tileCwRes } : {}) });
     }
-    _mapRanked = { n, live: liveWin, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: out.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
+    _mapRanked = { n, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: out.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
     return out;
   };
   const withContainers = kids => {                 // the two CONTAINERS, after the groups: "other" (the root's own atoms - joined no mass) and "not in the tree" (the day's names the window never held); not instruments: never scored, never charted, labelled with their fact
@@ -6507,7 +6500,7 @@ function render() {
       ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
     : (gmode === "tree" && mT) ? treeTop()
     : (gmode === "flat" && mT) ? flatTop()          // ALL CLUSTERS: every circle a peer box of its own atoms
-      : [...bySector].map(([name, rs]) => ({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(r => ({ value: r.area, row: r })), recipe: { kind: "sector", set: uset, as_of: bOf(i), name, res: paneRes("map") } })) };   // sectors in GICS order (their own order), alphabetical on request   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
+      : [...bySector].map(([name, rs]) => ({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(r => ({ value: r.area, row: r })), recipe: { kind: "sector", set: uset, as_of: i, name, res: paneRes("map") } })) };   // sectors in GICS order (their own order), alphabetical on request   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
   // INSTRUMENT AREAS (the law, both depths): at each sibling level the SCORED territories divide their
   // COLLECTIVE area budget by min-max-remapped score — the same remap law the tiles live under — the
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
@@ -6912,10 +6905,9 @@ function render() {
   if (!mapLoading) {   // a RESOLVED treemap frame drew (not the kept-last-frame path): stamp it so the selftest can wait for THIS frame — right date/group/focus/live-ness — instead of a stale kept one, and so a STUCK redraw is caught (the counter never advances) rather than silently passing on the old picture
     const mel = $("map");
     if (mel) {
-      mel.setAttribute("data-asof", liveWin ? "live" : paneLabel("map", i));
+      mel.setAttribute("data-asof", paneLabel("map", i));
       mel.setAttribute("data-group", $("mapGroup").value);
       mel.setAttribute("data-focus", $("mapGroup").value === "ego" ? (selectedTicker || _shownStock || "") : "");
-      mel.setAttribute("data-live", liveWin ? "1" : "0");
       mel.setAttribute("data-rows", rows.length);
       window.__frameRows = rows.map(r => r.s.t);   // frame fact: the names this frame has a value for (the served names less the valueless - "null never draws"); the suite's world step reads it
       mel.setAttribute("data-size", sizeKey);
@@ -7268,10 +7260,10 @@ function chartMayOpen() {
 }
 function _viewShowing() { return _dockOpen.map ? "treemap" : "clustering pane"; }
 let _pickNote = null;                              // the last pick's note {text, at}: said by render in the status line for a few seconds (a bare status write died at the next render - the suite caught it 2026-09-06; the pane's find note and the IN-SAMPLE note live the same way)
-let _frameLine = { text: "", live: false };        // THE FRAME'S OWN LINE (2026-09-28): what the treemap's render said about the frame, kept apart from the pick's note so both can be said again without a redraw - a pick that changes nothing on the map (a search for a name already showing) got no redraw, so its note was never said (the suite's status-line step, red since the map's frame was memoized)
+let _frameLine = { text: "" };        // THE FRAME'S OWN LINE (2026-09-28): what the treemap's render said about the frame, kept apart from the pick's note so both can be said again without a redraw - a pick that changes nothing on the map (a search for a name already showing) got no redraw, so its note was never said (the suite's status-line step, red since the map's frame was memoized)
 function sayFrameLine() {                          // the status = the frame's line + the last pick's note for 8 s (not on the live line: the snapshot's own line stands, by design); every writer of the frame's line and every pick says it through here
   if ($("status")._jobPoll) { return; }            // a server-compute bar owns the status
-  $("status").textContent = _frameLine.text + ((_pickNote && performance.now() - _pickNote.at < 8000 && !_frameLine.live) ? " · " + _pickNote.text : "");
+  $("status").textContent = _frameLine.text + ((_pickNote && performance.now() - _pickNote.at < 8000 ) ? " · " + _pickNote.text : "");
 }
 new MutationObserver(() => { const s = $("status"), t = s.textContent; if (s.title !== t) { s.title = t; } }).observe($("status"), { childList: true, characterData: true, subtree: true });   // the status is one line: whatever the frame says, in full, is on hover
 function pickName(tk, where) {                     // ONE pick for the search and the watchlist chip: chart it where the law allows, else only POINT at it (the tile pulses, the box named by it flashes, the pane zooms) and SAY the chart stayed closed. `where` = the search's note on a name with no tile ("not on the map at this date", ...)
@@ -7359,7 +7351,7 @@ const tl = $("timeline");
 const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk);
 tl.addEventListener("click", e => {
   const r = tl.getBoundingClientRect();
-  { const S = paneSlots("map"), t = _life[0] + (e.clientX - r.left) / r.width * (_life[1] - _life[0]); if (S) { paneSet("map", S.ends[Math.max(0, slotBegunBy(paneRes("map"), t))]); } }   // the timeline spans the life's moments: the cursor at the end of the unit's slot holding the moment clicked
+  { const S = paneSlots("map"), t = _life[0] + (e.clientX - r.left) / r.width * (lifeEnd() - _life[0]); if (S) { paneSet("map", S.ends[Math.max(0, slotBegunBy(paneRes("map"), t))]); } }   // the timeline spans the life's moments: the cursor at the end of the unit's slot holding the moment clicked
   render(); syncCursor("slider");
 });
 window.addEventListener("resize", render);
@@ -7404,7 +7396,8 @@ async function boot() {
     tick(); setInterval(tick, 5000);
     throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
   }
-  _life = uni.life;                                               // THE KEPT DATA'S LIFE [a, b) in ms: every pane's slider walks the slots of its size over it
+  _life = uni.life;                                               // THE KEPT DATA'S LIFE [a, b) in ms
+  edgeTick();                                                     // and the live edge, followed from here on
   stocks = uni.members;
   extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked
   D = { stocks, extras, drawdowns: (dd && dd.drawdowns) || [], watch: [] };
@@ -7420,7 +7413,7 @@ async function boot() {
   await slotsLoad("1D");                                          // THE TRADING DAYS' SLOTS: every pane's default cursor size, and the Strategy pane's day grid until step 4c
   if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window: the last six months the market traded, ending now (the suite waits for it)
   (D.drawdowns || []).forEach(ev => {                            // timeline drawdown ribbon: each episode's moments over the life's span
-    const span = _life[1] - _life[0];
+    const span = lifeEnd() - _life[0];
     const band = document.createElement("div");
     band.className = "ddband";
     band.style.left = ((ev.s - _life[0]) / span * 100) + "%";
