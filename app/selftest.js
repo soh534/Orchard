@@ -438,7 +438,7 @@
       pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 500, clientY: rc.top + 60 }));
       window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
       window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
-      paint(); await new Promise(r => setTimeout(r, 400)); paint();
+      paint(); await until(() => { paint(); const e = lastDrawnMs(); return e != null && e > _calT.post[iPast]; }, 20000); paint();   // the dragged window's candles land from the server (a fixed 400 ms lost this race once on the gate's loaded machine: the live server rebuilding its world after a promotion, 2026-10-14)
       const endT = lastDrawnMs();
       const fwdOk = view.b !== "live" && endT != null && endT > _calT.post[iPast] && endT <= _calT.post[Math.min(dates.length - 1, iPast + 60)];   // walked forward, still in the past - not today
       ok = kept && stayed && placed && fwdOk;
