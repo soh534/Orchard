@@ -1407,8 +1407,8 @@ let _quiz = null, _quizScore = { n: 0, w: 0 };     // chart quiz: {t, cut, hzn, 
 //   mid: the window's middle in T, or "live" (it ends at the newest candle)
 //   len: its length in sessions (2h = 0.31, 1D = 1, 6M = 126), or "max" (the whole history)
 //   res: the candle size, or "auto" (the smallest candles that put at most AUTO_CANDLES on screen)
-// ONE RULE AT EVERY SIZE (2026-10-11, step 7): a candle is drawn when its own middle lies in the window; every gesture (a drag, a zoom, the
-// arrows, a selection) moves the window itself, and what is drawn follows.
+// the window's end cuts is drawn as it stands at that end, live or past, the same candle the measures stand on; every gesture (a drag, a zoom,
+// the arrows, a selection) moves the window itself, and what is drawn follows.
 const DEFAULT_PERIOD = "6M";
 const AUTO_CANDLES = 300;                          // the automatic size: the smallest candles that put at most this many on screen
 let view = { a: null, b: "live", res: "1D", period: "max", boot: true };
@@ -1526,9 +1526,9 @@ function eventAt(bv, ms) {
   const on = k >= 0 && ms < bv.candles[k].tEnd ? k : Math.min(bv.n - 1, k + 1);
   return { t, on };
 }
-function _barAt(bv, ms) {                          // the first candle whose middle is at or after the moment (bv.n when none)
+function _barAt(bv, ms) {                          // the first candle begun at or after the moment (bv.n when none)
   let lo = 0, hi = bv.n;
-  while (lo < hi) { const m = (lo + hi) >> 1; const c = bv.candles[m]; if ((c.t + c.tEnd) / 2 < ms) { lo = m + 1; } else { hi = m; } }
+  while (lo < hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t < ms) { lo = m + 1; } else { hi = m; } }
   return lo;
 }
 function winMs() {                                 // THE WINDOW [a, b) in moments for what the page works out itself: b "live" reads as now
@@ -3165,12 +3165,12 @@ function seriesAt(t, res, lens) {                  // the candles to draw for a 
   const bv = barsViewFromCandles(src);
   return Object.assign({ src, bv, pending: src !== st }, barsInWindow(bv));
 }
-function _slotFrom(bv, ms) {                      // the first slot (an empty one before the first candle, or a candle) whose middle is at or after the moment - from -E to bv.n (none)
+function _slotFrom(bv, ms) {                      // the first slot (an empty one before the first candle, or a candle) begun at or after the moment - from -E to bv.n (none)
   const E = (bv.empty || []).length;
-  for (let k = -E; k < 0; k++) { const [s0, e0] = slotMs(bv, k); if ((s0 + e0) / 2 >= ms) { return k; } }
+  for (let k = -E; k < 0; k++) { const [s0] = slotMs(bv, k); if (s0 >= ms) { return k; } }
   return _barAt(bv, ms);
 }
-function barsInWindow(bv) {                        // the slots whose middle lies in the window [a, b): the cut's empty slots before the first candle (rawVa < 0) and the candles; a live window ends with the newest candle
+function barsInWindow(bv) {                        // the slots begun in the window [a, b) - the one rule (2026-10-14): the candle holding b drawn as it stands there; the cut's empty slots before the first candle (rawVa < 0) and the candles; a live window ends with the newest candle
   if (!bv.n) { return { rawVa: 0, va: 0, vb: -1 }; }
   const live = view.b === "live" && !(_quiz && !_quiz.revealed);
   const a = view.a == null ? bv.candles[0].t : view.a, bMs = live ? bv.candles[bv.n - 1].tEnd : view.b;

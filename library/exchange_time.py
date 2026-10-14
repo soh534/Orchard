@@ -296,8 +296,8 @@ def _groups(cal, unit, n):
 # ---------------------------------------------------------------- the slots of a size: the cut's candles counted and walked -------------------
 # cut; a drag keeps the candles on screen). A SLOT is a candle the cut lays, whether or not anything traded in it: a fixed length inside a
 # part of the trading day (a pooled part one slot a day), or a stretch of whole trading days. Nothing here averages or guesses - a window
-# of n slots is walked out slot by slot, and how many slots a stretch holds is counted exactly. A SLOT IS IN A STRETCH WHEN ITS MIDDLE
-# LIES IN IT - the one rule the chart draws by (2026-10-09) - and a window laid here is whole slots: both ends on slot boundaries.
+# of n slots is walked out slot by slot, and how many slots a stretch holds is counted exactly. A SLOT IS IN A STRETCH WHEN IT BEGINS
+# measures stand on it, live or past) - a window laid here begins on a slot boundary and ends at the moment asked.
 EVERY_PART = (True, True, True)
 
 
@@ -323,37 +323,27 @@ def _day_slots(cal, k, size, parts, pool):
 
 
 def slots(cal, t0, t1, size, parts=EVERY_PART, pool=False):
-    """THE SLOTS OF A SIZE IN [t0, t1) - those whose middle lies in it: [(start, end)] in order - the cut's candles over the parts shown
-    (a size made of trading days spans every part)."""
+    """THE SLOTS OF A SIZE IN [t0, t1) - those begun in it: [(start, end)] in order - the cut's candles over the parts shown (a size made
+    of trading days spans every part). The slot holding t1 is one of them whatever its middle; a slot begun before t0 is not."""
     import numpy as np
     n, unit = size_of(size)
     pre, _op, _cl, post = _day_arrays(cal)
     t0, t1 = int(t0), int(t1)
     if unit.length is None:
-        return [(s, e) for s, e in spans(cal, t0, t1, size) if t0 <= (s + e) // 2 < t1]
+        return [(s, e) for s, e in spans(cal, t0, t1, size) if t0 <= s < t1]
     k0 = max(0, int(np.searchsorted(post, t0, side="right")))
     k1 = min(len(pre), int(np.searchsorted(pre, t1, side="left")))
     out = []
     for k in range(k0, k1):
-        out.extend((s, e) for s, e in _day_slots(cal, k, size, parts, pool) if t0 <= (s + e) // 2 < t1)
+        out.extend((s, e) for s, e in _day_slots(cal, k, size, parts, pool) if t0 <= s < t1)
     return out
 
 
-def begun_in(cal, t0, t1, size, parts=EVERY_PART, pool=False):
-    """THE SLOTS OF A SIZE BEGUN IN [t0, t1): [(start, end)] in order - the candles a measure's stretch holds (2026-10-14: a window is n
-    candles ending at a moment, the one holding that moment as it stands there), so the slot holding t1 is one of them whatever its
-    middle, and a slot begun before t0 is not."""
-    t0, t1 = int(t0), int(t1)
-    if t1 <= t0:
-        return []
-    s_end = slot_at(cal, t1 - 1, size, parts, pool)
-    reach = max(t1, s_end[1]) if s_end is not None else t1
-    return [(s, e) for s, e in slots(cal, t0, reach, size, parts, pool) if t0 <= s < t1]
 
 
 def count(cal, t0, t1, size, parts=EVERY_PART, pool=False):
-    """HOW MANY SLOTS OF A SIZE LIE IN [t0, t1) (their middles in it) - slots() counted without listing them (the chart's automatic size
-    reads it for every size of its menu over the window)."""
+    """HOW MANY SLOTS OF A SIZE LIE IN [t0, t1) (begun in it) - slots() counted without listing them (the chart's automatic size reads it
+    for every size of its menu over the window; a derive reply says how many candles its stretch holds)."""
     import numpy as np
     n, unit = size_of(size)
     pre, op, cl, post = _day_arrays(cal)
@@ -373,21 +363,16 @@ def count(cal, t0, t1, size, parts=EVERY_PART, pool=False):
             a, b = A[k0:k1].astype(np.int64), B[k0:k1].astype(np.int64)
             ok = b > a
             if pool and j != 1:
-                m = (a + b) // 2
-                total += int((ok & (m >= t0) & (m < t1)).sum())
+                total += int((ok & (a >= t0) & (a < t1)).sum())      # a pooled part: one slot, begun at the part's start
                 continue
             J = -((-(b - a)) // w)                                   # slots in the part, the last cut short by its end
-            jlo = np.maximum(0, -((-(t0 - a - w // 2)) // w))        # the first full slot whose middle a + j w + w / 2 is at or after t0
-            jhi = np.minimum(J - 2, (t1 - 1 - a - w // 2) // w)      # the last full slot whose middle is before t1
-            full = np.clip(jhi - jlo + 1, 0, None)
-            s_last = a + (J - 1) * w
-            m_last = (s_last + b) // 2
-            last = (m_last >= t0) & (m_last < t1)
-            total += int(np.where(ok, full + last, 0).sum())
+            jlo = np.maximum(0, -((-(t0 - a)) // w))                 # the first slot begun at or after t0 (slot j begins at a + j w)
+            jhi = np.minimum(J - 1, (t1 - 1 - a) // w)               # the last slot begun before t1
+            total += int(np.where(ok, np.clip(jhi - jlo + 1, 0, None), 0).sum())
         return total
     number, first, last = _groups(cal, unit, n)
-    mids = (pre[first].astype(np.int64) + post[last].astype(np.int64)) // 2
-    return int(np.searchsorted(mids, t1, side="left") - np.searchsorted(mids, t0, side="left"))
+    starts = pre[first].astype(np.int64)
+    return int(np.searchsorted(starts, t1, side="left") - np.searchsorted(starts, t0, side="left"))
 
 
 def slot_at(cal, t, size, parts=EVERY_PART, pool=False):
@@ -412,22 +397,23 @@ def slot_at(cal, t, size, parts=EVERY_PART, pool=False):
 
 
 def back(cal, end, n, size, parts=EVERY_PART, pool=False):
-    """THE START OF THE n-TH SLOT COUNTED BACK from `end` - the slots whose middle lies before it, the last of them the first counted:
-    the start of a window of n whole slots ending by `end`. Before the calendar's first slot: that slot's start."""
+    """THE START OF THE n-TH SLOT COUNTED BACK from `end` - the slots begun before it, the last of them the first counted: the start of
+    the n candles ending at `end` - the one holding it (as it stands there) and n - 1 whole ones before; at a slot boundary the n whole
+    slots ended by it. Before the calendar's first slot: that slot's start."""
     import numpy as np
     end = int(end)
     nn, unit = size_of(size)
     pre, _op, _cl, post = _day_arrays(cal)
     if unit.length is None:
         number, first, last = _groups(cal, unit, nn)
-        mids = (pre[first].astype(np.int64) + post[last].astype(np.int64)) // 2
-        g = int(np.searchsorted(mids, end, side="left")) - 1       # the last slot whose middle lies before `end`
+        starts = pre[first].astype(np.int64)
+        g = int(np.searchsorted(starts, end, side="left")) - 1     # the last slot begun before `end`
         if g < 0:
             return int(pre[0])
         return int(pre[first[max(0, g - n + 1)]])
     k, need = min(len(pre) - 1, int(np.searchsorted(pre, end, side="left")) - 1), n
     while k >= 0:
-        day = [s for s, e in _day_slots(cal, k, size, parts, pool) if (s + e) // 2 < end]
+        day = [s for s, _e in _day_slots(cal, k, size, parts, pool) if s < end]
         if len(day) >= need:
             return day[len(day) - need]
         need -= len(day)
@@ -437,22 +423,23 @@ def back(cal, end, n, size, parts=EVERY_PART, pool=False):
 
 
 def forward(cal, start, n, size, parts=EVERY_PART, pool=False):
-    """THE END OF THE n-TH SLOT COUNTED FORWARD from `start` - the slots whose middle lies at or after it, the first of them the first
-    counted: the end of a window of n whole slots starting by `start`. Past the calendar's last slot: that slot's end."""
+    """THE END OF THE n-TH SLOT COUNTED FORWARD from `start` - the slots begun at or after it, the first of them the first counted: the
+    end of the next n whole candles from `start` (a candle under way at `start` began before it: not one of them). Past the calendar's
+    last slot: that slot's end."""
     import numpy as np
     start = int(start)
     nn, unit = size_of(size)
     pre, _op, _cl, post = _day_arrays(cal)
     if unit.length is None:
         number, first, last = _groups(cal, unit, nn)
-        mids = (pre[first].astype(np.int64) + post[last].astype(np.int64)) // 2
-        g = int(np.searchsorted(mids, start, side="left"))         # the first slot whose middle lies at or after `start`
+        starts = pre[first].astype(np.int64)
+        g = int(np.searchsorted(starts, start, side="left"))       # the first slot begun at or after `start`
         if g >= len(first):
             return int(post[-1])
         return int(post[last[min(len(first) - 1, g + n - 1)]])
     k, need = int(np.searchsorted(post, start, side="right")), n
     while k < len(pre):
-        day = [e for s, e in _day_slots(cal, k, size, parts, pool) if (s + e) // 2 >= start]
+        day = [e for s, e in _day_slots(cal, k, size, parts, pool) if s >= start]
         if len(day) >= need:
             return day[need - 1]
         need -= len(day)
@@ -477,42 +464,26 @@ def stride(cal, t, k, size, parts=EVERY_PART, pool=False):
         off = s[1] - s[0]
     if k == 0:
         return t
-    mid = (s[0] + s[1]) // 2
     if k < 0:
-        tgt = slot_at(cal, back(cal, mid + 1, 1 - k, size, parts, pool), size, parts, pool)   # s counts as the first slot back
+        tgt = slot_at(cal, back(cal, s[1], 1 - k, size, parts, pool), size, parts, pool)      # s counts as the first slot back (begun before its own end)
     else:
-        tgt = slot_at(cal, forward(cal, mid, k + 1, size, parts, pool) - 1, size, parts, pool)   # s counts as the first slot forward
+        tgt = slot_at(cal, forward(cal, s[0], k + 1, size, parts, pool) - 1, size, parts, pool)   # s counts as the first slot forward (begun at its own start)
     if tgt is None:
         return t
     return min(tgt[0] + off, tgt[1] - 1)
 
 
-def candles_back(cal, b, n, size, parts=EVERY_PART, pool=False):
-    """A WINDOW IS n CANDLES OF A SIZE ENDING AT A MOMENT (2026-10-14): the start of the stretch [a, b) holding the n candles of `size`
-    ending at b - the one holding b (as it stands there, when b lies inside it) and the n - 1 whole ones before. At a candle's end the n
-    whole candles ending there."""
-    n = max(1, int(n))
-    s = slot_at(cal, int(b) - 1, size, parts, pool)
-    if s is None:
-        return back(cal, int(b), n, size, parts, pool)
-    return back(cal, s[0], n - 1, size, parts, pool) if n > 1 else s[0]
 
 
-def candles_forward(cal, b, n, size, parts=EVERY_PART, pool=False):
-    """The end of the stretch [b, e) holding the next n whole candles of `size` beginning at or after b (a candle under way at b is not
-    one of them: it began before)."""
-    n = max(1, int(n))
-    s = begun_from(cal, int(b), size, parts, pool)
-    return forward(cal, s[0] if s is not None else int(b), n, size, parts, pool)
 
 
 def window(cal, size, n, parts=EVERY_PART, pool=False, end=None, start=None, around=None):
-    """A WINDOW OF n SLOTS OF A SIZE: ending at `end`, starting at `start`, or around a moment (the slot holding it the middle one) -
-    [a, b) moments, the one cut's slots walked out. Exactly one anchor."""
+    """A WINDOW OF n SLOTS OF A SIZE: ending at `end` (the slot holding it as it stands there and n - 1 whole ones: [a, end)), starting at
+    `start` (the next n whole slots), or around a moment (the slot holding it the middle one) - [a, b) moments, the one cut's slots walked
+    out. Exactly one anchor."""
     n = max(1, int(n))
     if end is not None:
-        a = back(cal, end, n, size, parts, pool)
-        return a, forward(cal, a, n, size, parts, pool)              # whole slots: the end is the last counted slot's own
+        return back(cal, end, n, size, parts, pool), int(end)
     if start is not None:
         b = forward(cal, start, n, size, parts, pool)
         return back(cal, b, n, size, parts, pool), b
@@ -828,12 +799,12 @@ def _selftest():
     SES = (False, True, False)
     sun = et("2026-10-11", "12:00")                                                            # a Sunday noon
     chk("two hours back from a Sunday noon, the session shown: Friday 14:30 - the last two hour slots the market traded; one week back: Monday 10-05 00:00; "
-        "one trading day back: Friday 10-09 00:00; twelve months back: 2025-10-01 (October's middle is still ahead of that Sunday: not one of them)",
+        "one trading day back: Friday 10-09 00:00; twelve months back: 2025-11-03 (October began before that Sunday: it is one of them, as it stands)",
         wall(back(cal, sun, 2, "1h", SES)) == "2026-10-09 14:30" and wall(back(cal, sun, 1, "1W")) == "2026-10-05 00:00"
-        and wall(back(cal, sun, 1, "1D")) == "2026-10-09 00:00" and wall(back(cal, sun, 12, "1M")) == "2025-10-01 00:00",
+        and wall(back(cal, sun, 1, "1D")) == "2026-10-09 00:00" and wall(back(cal, sun, 12, "1M")) == "2025-11-03 00:00",
         [wall(back(cal, sun, 2, "1h", SES)), wall(back(cal, sun, 1, "1W")), wall(back(cal, sun, 1, "1D")), wall(back(cal, sun, 12, "1M"))])
-    chk("forward from Friday's close, the session shown: one hour slot ends Monday 10:30 (counted from the open); from Thursday 10-08 noon two days end Saturday 00:00",
-        wall(forward(cal, et("2026-10-09", "16:00"), 1, "1h", SES)) == "2026-10-12 10:30" and wall(forward(cal, et("2026-10-08", "12:00"), 2, "1D")) == "2026-10-10 00:00",
+    chk("forward from Friday's close, the session shown: one hour slot ends Monday 10:30 (counted from the open); from Thursday 10-08 noon the next two whole days are Friday and Monday, ending Tuesday 00:00",
+        wall(forward(cal, et("2026-10-09", "16:00"), 1, "1h", SES)) == "2026-10-12 10:30" and wall(forward(cal, et("2026-10-08", "12:00"), 2, "1D")) == "2026-10-13 00:00",
         [wall(forward(cal, et("2026-10-09", "16:00"), 1, "1h", SES)), wall(forward(cal, et("2026-10-08", "12:00"), 2, "1D"))])
     w5 = window(cal, "15m", 5, SES, around=et("2026-10-07", "12:05"))
     chk("five quarter-hours around 12:05: the slot 12:00 - 12:15 the middle - 11:30 to 12:45", (wall(w5[0]), wall(w5[1])) == ("2026-10-07 11:30", "2026-10-07 12:45"), w5)
@@ -858,23 +829,24 @@ def _selftest():
         (wall(nw[0]), wall(nw[1])) == ("2026-10-05 00:00", "2026-10-17 00:00") and (wall(nq[0]), wall(nq[1])) == ("2026-10-12 09:45", "2026-10-12 10:45")
         and (wall(sat[0]), wall(sat[1])) == ("2026-10-05 00:00", "2026-10-10 00:00") and (wall(mid[0]), wall(mid[1])) == ("2026-10-09 00:00", "2026-10-10 00:00"),
         [(wall(x[0]), wall(x[1])) for x in (nw, nq, sat, mid)])
-    w3 = candles_back(cal, et("2026-10-14", "11:00"), 3, "1D", SESO)
-    w3b = candles_back(cal, et("2026-10-14", "00:00"), 3, "1D", SESO)
-    f2 = candles_forward(cal, et("2026-10-14", "11:00"), 2, "1D", SESO)
-    wk = candles_back(cal, et("2026-10-14", "11:00"), 2, "1W", SESO)
+    w3 = back(cal, et("2026-10-14", "11:00"), 3, "1D", SESO)
+    w3b = back(cal, et("2026-10-14", "00:00"), 3, "1D", SESO)
+    f2 = forward(cal, et("2026-10-14", "11:00"), 2, "1D", SESO)
+    wk = back(cal, et("2026-10-14", "11:00"), 2, "1W", SESO)
     chk("A WINDOW IS n CANDLES OF A SIZE ENDING AT A MOMENT: three trading days ending Wednesday 11:00 begin Monday (the Wednesday candle as it stands at 11:00 and two whole "
         "ones); at Wednesday 00:00 the three whole days Friday to Tuesday; two weeks ending Wednesday 11:00 begin the Monday before; the next two whole trading days from "
         "Wednesday 11:00 end with Friday",
         wall(w3) == "2026-10-12 00:00" and wall(w3b) == "2026-10-09 00:00" and wall(wk) == "2026-10-05 00:00" and wall(f2) == "2026-10-17 00:00", [wall(x) for x in (w3, w3b, wk, f2)])
-    b1 = begun_in(cal, et("2026-10-12", "00:00"), et("2026-10-13", "15:00"), "1W")
-    b3 = begun_in(cal, et("2026-09-28", "00:00"), et("2026-10-13", "15:00"), "1W")
-    b0 = begun_in(cal, et("2026-10-12", "00:00"), et("2026-10-12", "00:00"), "1W")
-    bm = begun_in(cal, et("2026-10-13", "14:50"), et("2026-10-13", "15:00"), "1m", SES)
-    bw = begun_in(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W")
-    chk("THE SLOTS BEGUN IN A STRETCH: from Monday 00:00 to Tuesday 15:00 the week under way is one (its middle still ahead); from 09-28 three weeks; an empty "
-        "stretch none; ten minutes 14:50 - 15:00 (the one begun at 15:00 not); over whole weeks the same slots as the middles give",
+    b1 = slots(cal, et("2026-10-12", "00:00"), et("2026-10-13", "15:00"), "1W")
+    b3 = slots(cal, et("2026-09-28", "00:00"), et("2026-10-13", "15:00"), "1W")
+    b0 = slots(cal, et("2026-10-12", "00:00"), et("2026-10-12", "00:00"), "1W")
+    bm = slots(cal, et("2026-10-13", "14:50"), et("2026-10-13", "15:00"), "1m", SES)
+    bw = slots(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W")
+    chk("A SLOT IS IN A STRETCH WHEN IT BEGINS IN IT: from Monday 00:00 to Tuesday 15:00 the week under way is the one slot (its middle still ahead); from 09-28 three "
+        "weeks; an empty stretch none; ten minutes 14:50 - 15:00 (the one begun at 15:00 not); four whole weeks from 09-14 to 10-10, counted the same",
         [(wall(s), wall(e)) for s, e in b1] == [("2026-10-12 00:00", "2026-10-17 00:00")] and len(b3) == 3 and b0 == [] and len(bm) == 10
-        and wall(bm[-1][0]) == "2026-10-13 14:59" and bw == slots(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W"),
+        and wall(bm[-1][0]) == "2026-10-13 14:59" and len(bw) == 4 and count(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W") == 4
+        and count(cal, et("2026-09-28", "00:00"), et("2026-10-13", "15:00"), "1W") == 3 and count(cal, et("2026-10-13", "14:50"), et("2026-10-13", "15:00"), "1m", SES) == 10,
         (b1, len(b3), b0, len(bm)))
     se = shown_end(cal, et("2026-10-10", "00:00"), "1D", SESO)
     sw = shown_end(cal, et("2026-10-10", "00:00"), "1W", SESO)
@@ -896,13 +868,13 @@ def _selftest():
         stretches(cal, [("2024-03-04", "2024-03-04"), ("2024-03-02", "2024-03-03"), ("2024-03-28", "2024-04-02")])
         == [stretch(cal, "2024-03-04", "2024-03-04"), stretch(cal, "2024-03-02", "2024-03-03"), stretch(cal, "2024-03-28", "2024-04-02")])
     cut_ = window(cal, "1M", 3, end=et("2026-10-05", "00:00"))
-    chk("THE WINDOW IS WHOLE SLOTS, CHOSEN BY THEIR MIDDLES: three months ending at Monday 10-05 00:00 are July, August, September - October's middle lies "
-        "past that end, so it is not one and the window ends at October 1st (the page draws a candle when its middle lies in the window)",
-        (wall(cut_[0]), wall(cut_[1])) == ("2026-07-01 00:00", "2026-10-01 00:00"), cut_)
+    chk("A WINDOW ENDING AT A MOMENT HOLDS THE CANDLE THE MOMENT IS IN (2026-10-14): three months ending at Monday 10-05 00:00 are August, September and "
+        "October as it stands on that Monday - the window begins with August's first session and ends at the moment asked",
+        (wall(cut_[0]), wall(cut_[1])) == ("2026-08-03 00:00", "2026-10-05 00:00"), cut_)
     s7 = window(cal, "1D", 3, start=et("2026-10-07", "12:01"))
     s8 = window(cal, "1D", 3, start=et("2026-10-07", "12:00"))
-    chk("three trading days starting a minute past Wednesday noon: Wednesday's middle has passed - Thursday, Friday, Monday, whole; starting at noon exactly, Wednesday's middle is at the start and counts",
-        (wall(s7[0]), wall(s7[1])) == ("2026-10-08 00:00", "2026-10-13 00:00") and (wall(s8[0]), wall(s8[1])) == ("2026-10-07 00:00", "2026-10-10 00:00"), (s7, s8))
+    chk("three trading days starting from Wednesday noon, or a minute past it: Wednesday began before either - Thursday, Friday, Monday, whole, ending Tuesday 00:00",
+        (wall(s7[0]), wall(s7[1])) == ("2026-10-08 00:00", "2026-10-13 00:00") and (wall(s8[0]), wall(s8[1])) == ("2026-10-08 00:00", "2026-10-13 00:00"), (s7, s8))
     import random as _rnd
     rg = _rnd.Random(3)
     bad = []
@@ -920,7 +892,7 @@ def _selftest():
     chk("counted = listed, and walking back / forward over the listed slots lands on their ends: 60 random stretches x 7 sizes x 3 part settings", not bad, bad[:4])
     menu = ["1D", "1W", "1h", "15m"]
     chosen, counts_ = pick(cal, et("2026-09-11", "00:00"), et("2026-10-10", "00:00"), menu, 300, SES)
-    chk("the automatic size over a month of sessions: the hour (147 slots - the most under 300); the quarter-hour has 546; four weeks (the one whose middle lies before the stretch is not in it)",
+    chk("the automatic size over a month of sessions: the hour (147 slots - the most under 300); the quarter-hour has 546; four weeks (the one begun before the stretch is not in it)",
         chosen == menu[2] and [counts_[m] for m in menu] == [21, 4, 147, 546], counts_)
     chk("a moment as the ledger stamps it: the close of 2026-03-06 is 20260306-16:00:00 (EST), of 2026-03-09 20260309-16:00:00 (EDT); a Polygon minute the same form",
         stamp(moment(cal.close("2026-03-06"))) == "20260306-16:00:00" and stamp(moment(cal.close("2026-03-09"))) == "20260309-16:00:00" and stamp(a2) == "20260309-10:00:00"

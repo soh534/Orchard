@@ -380,7 +380,7 @@ class Struct:
         cal = XT.Calendar.xnys()
         if not str(win).lstrip("-").isdigit() or int(str(win).lstrip("-")) < 1:
             raise ValueError("a clustering's window is a count of candles of its size (2026-10-14): %r" % (win,))
-        self.a = XT.candles_back(cal, self.b, int(str(win).lstrip("-")), res, self.parts)   # the window's n candles ending at b, the one holding b as it stands there
+        self.a = XT.back(cal, self.b, int(str(win).lstrip("-")), res, self.parts)   # the window's n candles ending at b, the one holding b as it stands there
         self.hand = M is not None
         if M is None:
             import world as _world
@@ -720,12 +720,11 @@ def own_candles(tk, kind, res, t0=None, t1=None, progress=None):
         return []
     starts, ends = r["starts"], r["ends"]
     c = np.array([np.nan if v is None else v for v in px], dtype=np.float64)
-    mid = (starts + ends) // 2
-    keep = ~np.isnan(c)
+    keep = ~np.isnan(c)                                                 # the candles begun in [t0, t1) - the one rule (2026-10-14)
     if t0 is not None:
-        keep &= mid >= int(t0)
+        keep &= starts >= int(t0)
     if t1 is not None:
-        keep &= mid < int(t1)
+        keep &= starts < int(t1)
     n = int(keep.sum())
     nan = np.full(n, np.nan)
     vol = np.asarray(r["vol"], dtype=np.float64)[keep] if r.get("vol") is not None else nan.copy()

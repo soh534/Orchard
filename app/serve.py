@@ -674,7 +674,7 @@ def _laid(res, a, b, eth):
     cal = _XT.Calendar.xnys()
     parts, pool = _candles.parts_of_eth(eth)
     import candles_archive as _arc
-    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": len(_XT.begun_in(cal, a, b, res, parts, pool)), "again": _arc.FEED_LEN // 1_000_000}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}   # again: how long (ms) before the feed may hold a newer candle - the page's cue to ask a live frame again
+    return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": _XT.count(cal, a, b, res, parts, pool), "again": _arc.FEED_LEN // 1_000_000}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}   # again: how long (ms) before the feed may hold a newer candle - the page's cue to ask a live frame again
 
 
 def _moment(v, eth="0"):
@@ -706,8 +706,8 @@ def _stretch(q, res, eth):
         raise ValueError("A WINDOW IS A COUNT OF CANDLES of the candle size (2026-10-14): win=-21 (the 21 candles ending at b, the one holding b as it stands there) or win=+21 (the next 21 whole candles) - got %r" % win)
     n = int(win[1:])
     if win[0] == "-":
-        return _XT.candles_back(cal, b, n, res, parts, pool), b
-    return b, _XT.candles_forward(cal, b, n, res, parts, pool)
+        return _XT.back(cal, b, n, res, parts, pool), b
+    return b, _XT.forward(cal, b, n, res, parts, pool)
 
 
 def _window(q):
@@ -1107,10 +1107,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         anchor["end"] = _XT.stride(cal, anchor["end"], sh, g1("shift_size", res), parts, pool)
                     if anchor.get("end", 0) is not None:
                         a, b = _XT.window(cal, res, n, parts, pool, **anchor)
-                    b_out = anchor["end"] if anchor.get("end") is not None else b   # AN ASK THAT NAMES ITS END KEEPS IT AS THE WINDOW'S END (the slots drawn are those whose middles lie in it - the same set the laying chose); one laid from its start or its middle ends with its last slot
+                    b_out = anchor["end"] if anchor.get("end") is not None else b   # AN ASK THAT NAMES ITS END KEEPS IT AS THE WINDOW'S END (the slots drawn are those begun in it, the one holding the end as it stands there); one laid from its start or its middle ends with its last slot
                     nw = _XT.slot_at(cal, now - 1, res, parts, pool)       # THE NEWEST SLOT of the size: the one holding the latest traded moment
                     live = b_out > (nw[0] if nw else now - 1)              # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag to the newest candle makes it): its end lies in that slot or after it - through the newest candle, refreshed as it forms; judged on the window, never on how it was asked
-                    if live and nw and not (g1("end") == "live" and not sh):   # A LIVE WINDOW IS n SLOTS THROUGH THE NEWEST SLOT (a stride forward returning to live was laid by middles before the strided moment - the slot under way left out - then drawn through it: n + 1 on screen)
+                    if live and nw and not (g1("end") == "live" and not sh):   # A LIVE WINDOW IS n SLOTS THROUGH THE NEWEST SLOT (its end the newest slot's own end, so a stride back and forward lands on the same n)
                         a, b = _XT.back(cal, nw[1], n, res, parts, pool), nw[1]
                 counts = None
                 szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
@@ -1148,7 +1148,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 out = {}
                 for size in [x for x in (g1("sizes") or _dq.SIZE).split(",") if x]:
                     a, b = _stretch(q, size, eth)
-                    slots = len(_XT.begun_in(cal, a, b, size, parts, pool))           # the window's own candles of this size: those begun in it
+                    slots = _XT.count(cal, a, b, size, parts, pool)                   # the window's own candles of this size: those begun in it
                     n, m, nbytes, view = _world.fit(kind, floor, size, derivations._reach(name, cal, a, b, size, parts, (cw[0], cw[1] or size) if cw else None), b, parts)
                     why = None
                     if slots < 1:
@@ -1489,7 +1489,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ms_ = lambda t_: int(t_) // 1_000_000
                 size = mx_["size"]
                 whole = lambda ids=None, kind="sp500": _world.matrix(kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
-                horizon = lambda cut_ns: _XT.candles_forward(cal, cut_ns, n_, size, parts, pool)   # the moment the horizon ends: the next n whole candles of the kept size
+                horizon = lambda cut_ns: _XT.forward(cal, cut_ns, n_, size, parts, pool)   # the moment the horizon ends: the next n whole candles of the kept size
                 tk = (q.get("ticker") or [""])[0]
                 if tk:                                                              # score
                     cut_ns = int((q.get("cut") or ["0"])[0]) * 1_000_000
@@ -1787,7 +1787,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     raise ValueError("the net answers forward: h=+<count> (the next whole candles of the structure's size after b)")
                 parts, pool = _candles.parts_of_eth(g1("eth") or "0")
                 cal = _XT.Calendar.xnys()
-                e_ = _XT.candles_forward(cal, S.b, int(hw[1:]), S.res, parts, pool)
+                e_ = _XT.forward(cal, S.b, int(hw[1:]), S.res, parts, pool)
                 h_ = max(1, _XT.count(cal, S.b, e_, "1D", parts, pool))
                 out = _dn.predict_values(U, wa_, wb_, h_, run=g1("run"))
                 self._reply(json.dumps(out).encode(), code=200)
