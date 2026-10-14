@@ -803,7 +803,10 @@ def _selftest():
     dd = drawdown_tracks(Gd, eqd, 0, 5)
     chk("the 1-trading-day horizon: a drawdown within one calendar unit back - at candle 4 (0.9 after 1.2 the candle before) 25%, the peak and trough the candles' starts (ms)",
         dd["1d"]["val"][4] is not None and abs(dd["1d"]["val"][4] - 0.25) < 1e-9 and dd["1d"]["pk"][4] == int(st_[3]) // 1_000_000 and dd["1d"]["tr"][4] == int(st_[4]) // 1_000_000, str(dd["1d"]))
-    chk("a horizon of a month over six candles never lies whole inside the window: no value", all(v is None for v in dd["1mo"]["val"]), str(dd["1mo"]["val"]))
+    m = dd["1mo"]["val"]
+    chk("a horizon of a month over six candles from a month's first session (the one rule, 2026-10-14: a month back from a candle is the month holding it as it stands): at the first candle "
+        "the horizon is the month before - outside the window, no value; from the second the month lies inside the window from its first session - the running worst drawdown over it, 25% from candle 4",
+        m[0] is None and m[1] == 0.0 and abs(m[2] - 1 / 11) < 1e-9 and abs(m[3] - 1 / 11) < 1e-9 and abs(m[4] - 0.25) < 1e-9 and abs(m[5] - 0.25) < 1e-9, str(m))
     import netflow_strategy as NF
     real_mem = NF.membership
     try:
