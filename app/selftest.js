@@ -436,15 +436,18 @@
       const placed = atClose(iPast);
       setView(days(iPast, iPast, "5m"), true); paint();
       await until(() => { const W = drawn(); return !!W && W.b >= 0; }, 30000);
-      const pc = $("priceChart"), rc = pc.getBoundingClientRect();
-      pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 500, clientY: rc.top + 60 }));
-      window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
+      const pc = $("priceChart"), rc = pc.getBoundingClientRect(), div = +pc.dataset.vpdiv || 0, area = div || rc.width;   // the candle area ends at the profile column's divider (a press there pans nothing, by design)
+      const x0 = Math.round(area * 0.8), x1 = Math.max(60, x0 - 300);   // pressed inside the candle area by construction, dragged left (= forward)
+      pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + x0, clientY: rc.top + 60 }));
+      const panned = !!_panS;
+      window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + x1, clientY: rc.top + 60 }));
       window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
       paint(); await until(() => { paint(); const e = lastDrawnMs(); return e != null && e > _calT.post[iPast]; }, 20000); paint();   // the dragged window's candles land from the server (a fixed 400 ms lost this race once on the gate's loaded machine: the live server rebuilding its world after a promotion, 2026-10-14)
       const endT = lastDrawnMs();
+      const dragAt = "pressed at " + x0 + " of " + Math.round(rc.width) + "px (profile divider " + div + "), a pan began=" + panned;
       const fwdOk = view.b !== "live" && endT != null && endT > _calT.post[iPast] && endT <= _calT.post[Math.min(dates.length - 1, iPast + 60)];   // walked forward, still in the past - not today
       ok = kept && stayed && placed && fwdOk;
-      note = "row " + tkc + " charted, the window the same=" + kept + " | the List's slider leaves the chart=" + stayed + " | sync puts the chart's middle at " + dates[iPast] + "'s close (off by " + Math.round((drawnMidMs() - _calT.post[iPast]) / 1000) + " s) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at " + (endT == null ? "none" : new Date(endT).toISOString()) + " (" + view.b + ") =" + fwdOk;
+      note = "row " + tkc + " charted, the window the same=" + kept + " | the List's slider leaves the chart=" + stayed + " | sync puts the chart's middle at " + dates[iPast] + "'s close (off by " + Math.round((drawnMidMs() - _calT.post[iPast]) / 1000) + " s) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at " + (endT == null ? "none" : new Date(endT).toISOString()) + " (" + view.b + "; " + dragAt + ") =" + fwdOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
@@ -3814,6 +3817,31 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("volOffex").checked = was; $("volOffex").dispatchEvent(new Event("change")); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
+  });
+
+  // a click on its legend entry turns it on and the request appears
+  await step("volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears", async () => {
+    const NAME = "volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears";
+    const was = $("volEffort").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    const reqs = () => Object.keys(_indS.map).filter(k => (k.includes("effort:") || k.includes("effpct:")) && k.includes("AAPL")).length;
+    const leg = () => [...$("volChart").querySelectorAll("text")].find(t => /^[☐☑] effort/.test(t.textContent));
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
+      for (const k of Object.keys(_indS.map)) { if ((k.includes("effort:") || k.includes("effpct:")) && k.includes("AAPL")) { delete _indS.map[k]; } }
+      $("volEffort").checked = false; $("volEffort").dispatchEvent(new Event("change")); paint();
+      await settled(); paint();                                              // AAPL's chart drawn, its volume pane with it
+      await until(() => !!leg(), 15000); paint();
+      if (!leg()) { throw new Error("no effort entry on the volume legend: " + [...$("volChart").querySelectorAll("text")].map(t => (t.childNodes[0] && t.childNodes[0].nodeValue) || "").filter(Boolean).slice(0, 6).join(" | ")); }
+      const offReqs = reqs(), legOff = leg() ? leg().textContent : "";
+      leg().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+      await until(() => reqs() >= 1 && !!leg() && /^☑/.test(leg().textContent), 15000);
+      const onReqs = reqs(), legOn = leg() ? leg().textContent : "";
+      ok = offReqs === 0 && /^☐ effort/.test(legOff) && $("volEffort").checked && onReqs >= 1 && /^☑ effort/.test(legOn);
+      note = "off: " + offReqs + " effort requests, legend '" + legOff + "' · after the legend click: " + onReqs + " request(s), legend '" + legOn + "'";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("volEffort").checked = was; $("volEffort").dispatchEvent(new Event("change")); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, NAME, note);
   });
 
   await step("signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", async () => {
