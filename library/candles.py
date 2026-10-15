@@ -793,6 +793,16 @@ def known_index(src, dst):
     return out
 
 
+def dollars_of(bar, where=""):
+    """A CANDLE'S DOLLAR VOLUME (2026-10-15, one place): its volume (millions of shares, the dataset's unit) at its own VWAP, in millions of
+    dollars; None for a candle with no trades. The VWAP's law is vwap_of's."""
+    v = bar.get("v")
+    if v is None or v != v:
+        return None
+    px = vwap_of(bar.get("vw"), v, where)
+    return None if px is None else v * px
+
+
 def vwap_of(vw, v, where=""):
     """A CANDLE'S VWAP IS ITS TRADES' OR NOTHING (one place, 2026-10-03): the value when the candle has one; None
     for a candle with no trades (it is passed over); a candle that traded and has no VWAP breaks the data's own law - raised, never

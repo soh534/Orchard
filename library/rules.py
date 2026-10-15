@@ -20,8 +20,12 @@ THE VOCABULARY - each indicator family's own words (WORDS), the one list the edi
               down-swing (the reverse) - none before the first turn is confirmed
   macd        when: the line crosses above / below the signal, above / below zero; while: the line above / below the signal, above /
               below zero
-  price line  (sma, ema, kama, vwema, wma, hull) when: the price crosses above / below it, it crosses above / below another price
-              line; while: the price above / below it, it above / below another price line
+  the chart's own lines (2026-10-15: price, volume, dollar volume ready without adding anything - close, volume, dollars)
+              when: crosses above / below a number; while: above / below a number - a number alone: the line a rule compares them with is
+              the added one, which names them as its source
+  price line  (sma, ema, kama, vwema, wma, hull - an average, in its source's units: the price, or the line it is of, sma:20(dollars))
+              when: its source crosses above / below it, it crosses above / below a number or another line measuring the same; while:
+              its source above / below it, it above / below a number or another line measuring the same
   level       (rsi, adx, chop, cmf, atr, range %, $ volume, beta, wiggle, a ratio of two indicators) when: crosses above / below a
               number or another line of its kind; while: above / below a number or another line of its kind
   A LINE AGAINST ANOTHER LINE (2026-10-09): two
@@ -57,14 +61,17 @@ WORDS = {
              "while": {"above_signal": ("line is above the signal", None), "below_signal": ("line is below the signal", None),
                        "above_zero": ("line is above zero", None), "below_zero": ("line is below zero", None)}},
     "price_line": {"when": {"price_cross_up": ("the price crosses above it", None), "price_cross_down": ("the price crosses below it", None),
-                            "cross_up": ("crosses above", "line"), "cross_down": ("crosses below", "line")},
+                            "cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
                    "while": {"price_above": ("the price is above it", None), "price_below": ("the price is below it", None),
-                             "above": ("is above", "line"), "below": ("is below", "line")}},
+                             "above": ("is above", "number|line"), "below": ("is below", "number|line")}},   # "the price" is its source: the page names an average's own (the volume, ATR 14)
+    "base": {"when": {"cross_up": ("crosses above", "number"), "cross_down": ("crosses below", "number")},
+             "while": {"above": ("is above", "number"), "below": ("is below", "number")}},
     "level": {"when": {"cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
               "while": {"above": ("is above", "number|line"), "below": ("is below", "number|line")}},
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be: "number", "line" or "number|line"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
+BASE_LINES = {"close": ("price", True), "volume": ("volume", True), "dollars": ("dollars", False)}   # the chart's own lines: what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
 LEVELS = ("rsi", "crsi", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a level
@@ -79,6 +86,8 @@ def family(spec):
     if RATIO_SEP in spec:
         return "level"
     name = _ind.spec_name(spec) or ""
+    if name in BASE_LINES and _ind.split_of(_ind.split_source(spec)[0])[1] is None and spec.split("~")[0] == name:
+        return "base"
     if name.startswith("swings"):
         return "swings"
     if name == "macd":
@@ -98,12 +107,19 @@ def measures(spec, chart=None):
     whichever that is)."""
     import indicators as _ind
     f = family(spec)
-    if f not in ("price_line", "level") or RATIO_SEP in spec:
+    if f not in ("price_line", "level", "base") or RATIO_SEP in spec:
         return None
     base, tk, _res = _ind.split_source(spec)
     sec = tk or chart
-    if f == "price_line":
-        return ("price", sec)
+    if f == "base":
+        what, own = BASE_LINES[_ind.spec_name(base)]
+        return (what, sec) if own else (what,)
+    src_line = _ind.split_of(_ind.split_deriv(base)[0])[1]
+    if f == "price_line":                                       # an average measures what its source measures (2026-10-15): the price, or the line it is of
+        if src_line is None:
+            return ("price", sec)
+        m_ = _ind._OPERAND.match(src_line.strip())
+        return None if m_.group(2) else measures(m_.group(1), sec)
     name = _ind.spec_name(base)
     return (name, sec) if name in PRICED_LEVELS else (name,)
 
@@ -112,7 +128,7 @@ def comparable(a, b, chart=None):
     """May a rule compare line `a` with line `b` (crosses above, above ...)? Two different lines that measure the same thing (measures).
     With the chart not known, a line with no source may be any security's: only the chart's engine (rule_strategy.facts with the chart)
     can refuse it."""
-    if a == b:
+    if a == b or family(a) == "base" or family(b) == "base":      # the chart's own lines compare with a number; the added line names them as its source
         return False
     ma, mb = measures(a, chart), measures(b, chart)
     if ma is None or mb is None or ma[0] != mb[0]:
@@ -226,9 +242,9 @@ def _selftest():
     v = vocabulary("macd:12,26,9")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
         v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line is above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
-    chk("no family says rising / falling; a price line speaks of the price and of another line; a level of a number or another line; swings have their two states",
+    chk("no family says rising / falling; a price line speaks of its source (the price) and of a number or another line (2026-10-15: a number too - a dollar-volume floor); a level of a number or another line; swings have their two states",
         not any(w in ("rising", "falling", "hist_rising", "hist_falling") for f_ in WORDS.values() for part_ in f_.values() for w in part_)
-        and vocabulary("sma:200")["while"] == [["price_above", "the price is above it", None], ["price_below", "the price is below it", None], ["above", "is above", "line"], ["below", "is below", "line"]]
+        and vocabulary("sma:200")["while"] == [["price_above", "the price is above it", None], ["price_below", "the price is below it", None], ["above", "is above", "number|line"], ["below", "is below", "number|line"]]
         and [w[0] for w in vocabulary("sma:200")["when"]] == ["price_cross_up", "price_cross_down", "cross_up", "cross_down"]
         and vocabulary("rsi:14")["when"] == [["cross_up", "crosses above", "number|line"], ["cross_down", "crosses below", "number|line"]]
         and [w[0] for w in vocabulary(SW)["while"]] == ["up_swing", "down_swing"])
@@ -246,15 +262,39 @@ def _selftest():
     loud2 = []
     for rr, ch in (({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"src": "rsi:14"}}}], "sell": [dn]}, A),
                    ({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"src": "ema:20" + S1}}}], "sell": [dn]}, A),
-                   ({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"num": 100}}}], "sell": [dn]}, A),
                    ({"buy": [{"when": {"src": "ema:50", "what": "cross_up"}}], "sell": [dn]}, A),
                    ({"buy": [{"when": {"src": "rsi:14", "what": "cross_up", "obj": {"src": "rsi:28", "num": 3}}}], "sell": [dn]}, A)):
         try:
             check(rr, ch)
         except ValueError as e:
             loud2.append(str(e))
-    chk("loud: a price line against a level; against another security's price; a price line's cross given a number; given nothing; an object with both a line and a number - each an error naming why",
-        len(loud2) == 5 and "do not measure the same thing" in loud2[0] and "do not measure the same thing" in loud2[1] and "a line it is comparable with" in loud2[2], loud2)
+    chk("loud: a price line against a level; against another security's price; a price line's cross given nothing; an object with both a line and a number - each an error naming why",
+        len(loud2) == 4 and "do not measure the same thing" in loud2[0] and "do not measure the same thing" in loud2[1], loud2)
+    # THE CHART'S OWN LINES AND AN AVERAGE OF A LINE (2026-10-15)
+    fam = [family(x) for x in ("close", "volume", "dollars", "sma:20(volume)", "sma:20(atr:14)", "rsi:14(volume)", "volume~sQQQ")]
+    ms = [measures(x, A) for x in ("close", "volume", "dollars", "sma:20(volume)", "sma:20(dollars)", "sma:20(atr:14)", "ema:9(sma:20(volume))", "sma:9(macd:12,26,9:hist)", "rsi:14(volume)")]
+    chk("the chart's own lines (price, volume, dollar volume) are a family of their own; an average of a line is a price line, an RSI of volume a level; what "
+        "each measures - an average measures its source (volume on its security, dollars on any, ATR on its security, nested through), a MACD line nothing, an RSI is RSI",
+        fam == ["base", "base", "base", "price_line", "price_line", "level", "base"]
+        and ms == [("price", A), ("volume", A), ("dollars",), ("volume", A), ("dollars",), ("atr", A), ("volume", A), None, ("rsi",)], (fam, ms))
+    base_ok, base_bad = [], []
+    for rr in ({"buy": [{"when": {"src": "dollars", "what": "cross_up", "obj": {"num": 50}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"num": 50}}]}], "sell": [dn]},
+               {"buy": [{"when": {"src": "sma:20(volume)", "what": "price_cross_up"}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"src": "sma:50(dollars)"}}]}], "sell": [dn]}):
+        try:
+            base_ok.append(check(rr, A) is rr)
+        except ValueError as e:
+            base_ok.append(str(e))
+    for rr in ({"buy": [{"when": {"src": "close", "what": "cross_up", "obj": {"src": "sma:20"}}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "close"}}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "sma:20(volume)", "what": "cross_up", "obj": {"src": "sma:20"}}}], "sell": [dn]}):
+        try:
+            check(rr, A)
+        except ValueError as e:
+            base_bad.append(str(e))
+    chk("rules on the new lines: dollar volume crossing above $50M while its SMA 20 is above $50M (a floor); the volume crossing above its SMA 20 while SMA 20 of "
+        "dollar volume is above SMA 50 of dollar volume - accepted. Refused by name: price against an added line (the added line names price as its source), "
+        "an added line against price itself, an average of volume against an average of price",
+        base_ok == [True, True] and len(base_bad) == 3, (base_ok, base_bad))
     good = {"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal"}, "while": [{"src": "sma:200", "what": "price_above"}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}, "not": True}]},
                     {"while": [{"src": SW, "what": "up_swing"}, {"src": "ema:20", "what": "price_above"}]}],
             "sell": [{"when": {"src": "rsi:14", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"fact": "lost", "not": True}]})]}

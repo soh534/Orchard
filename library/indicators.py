@@ -418,11 +418,9 @@ class DVOL:
         o = DVOL(self.n); o.q, o.sm = list(self.q), self.sm; return o
 
     def step(self, bar):
-        v = bar.get("v")
-        if v is not None:
-            px = _c.vwap_of(bar.get("vw"), v, "$ volume")
-            if px is not None:
-                d = v * px; self.q.append(d); self.sm += d
+        d = _c.dollars_of(bar, "$ volume")                  # the candle's dollar volume (candles.dollars_of: the one definition)
+        if d is not None:
+            self.q.append(d); self.sm += d
         while len(self.q) > self.n:
             self.sm -= self.q.pop(0)
         return (self.sm / len(self.q)) if len(self.q) >= 5 else None
@@ -1025,6 +1023,41 @@ BENCH_NEEDS = {"beta": ("spy", None), "rspy": ("spy", None), "rbeta": ("spy", No
 
 
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
+class VOLUME:
+    """THE CANDLE'S VOLUME, in millions of shares (the dataset's unit): the chart's own volume as a line (a rule reads it,
+    an indicator takes it as its source); None for a candle with no volume."""
+    def copy(self):
+        return VOLUME()
+
+    def step(self, bar):
+        v = bar.get("v")
+        return None if v is None or v != v else v
+
+
+class DOLLARS:
+    """THE CANDLE'S DOLLAR VOLUME, in millions of dollars (candles.dollars_of): the chart's own dollar volume as a line."""
+    def copy(self):
+        return DOLLARS()
+
+    def step(self, bar):
+        return _c.dollars_of(bar, "dollar volume")
+
+
+class OF_LINE:
+    """AN INDICATOR OF ANOTHER LINE (SMA 20 of ATR 14, of volume, of dollar volume): the source line's machine fed the
+    closed candle, its value fed to the indicator's machine in the same step - so the value at a candle is what was known at its close,
+    whatever the line measures (built by machine(), the one builder)."""
+    def __init__(self, outer, inner, inner_kind, col):
+        self.outer, self.inner, self.inner_kind, self.col = outer, inner, inner_kind, col
+
+    def copy(self):
+        return OF_LINE(self.outer.copy(), self.inner.copy(), self.inner_kind, self.col)
+
+    def step(self, bar):
+        v = _feed(self.inner, self.inner_kind, bar)
+        return self.outer.step(v.get(self.col) if isinstance(v, dict) else v)
+
+
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
     "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
@@ -1053,6 +1086,8 @@ REGISTRY = {
     "effpct": (lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
     "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
     "close": (lambda ps: CLOSE(), "c", None),
+    "volume": (lambda ps: VOLUME(), "bar", None),           # the chart's own volume as a line
+    "dollars": (lambda ps: DOLLARS(), "bar", None),         # the chart's own dollar volume as a line
     "kalman": (lambda ps: KALMAN(int(ps[0])), "c", None),
     "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
     "vwema": (lambda ps: VWEMA(int(ps[0])), "bar", None),
@@ -1135,12 +1170,58 @@ def window_gains(bars, spy, from_open=False):
 FIGURES = {"gain"}   # window figures: ONE set of numbers over the visible bars, served in meta (no column) - gain:b = first close -> last close, gain:1b = the first bar's open -> the last close
 
 
+def split_of(spec):
+    """AN INDICATOR OF ANOTHER LINE: 'sma:20(atr:14)' -> ('sma:20', 'atr:14'); 'sma:9(macd:12,26,9:hist)' -> ('sma:9', 'macd:12,26,9:hist');
+    a spec with no source line -> (spec, None). The source line is everything between the first '(' and the last ')' - a spec itself, which
+    may have its own (ema:9(sma:20(volume))), and a column after it when its indicator draws several lines (the ratio's notation)."""
+    i = spec.find("(")
+    if i < 0:
+        return spec, None
+    if not spec.endswith(")"):
+        raise ValueError("bad source line in %r: an indicator of a line is name:params(line)" % spec)
+    return spec[:i], spec[i + 1:-1]
+
+
+def machine(spec):
+    """THE MACHINE OF A SPEC (2026-10-15, the one builder - every reader that feeds candles makes its machine here): (machine, what it is
+    fed - 'c' the candle's close or 'bar' the candle, its columns or None). An indicator of another line is the line's machine feeding the
+    indicator's (OF_LINE): only an indicator that reads one series takes a source line, and the line must have its own candle-by-candle
+    machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise."""
+    outer, inner = split_of(spec)
+    name, ps = parse_spec(outer)
+    if name not in REGISTRY:
+        raise ValueError("%s has no candle-by-candle machine" % outer)
+    ctor, kind, fan = REGISTRY[name]
+    fan = fan(ps) if callable(fan) else fan
+    if inner is None:
+        return ctor(ps), kind, fan
+    if kind != "c":
+        raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % outer)
+    m_ = _OPERAND.match(inner.strip())
+    line, col = m_.group(1), m_.group(2)
+    if "~" in line:
+        raise ValueError("a source line lives where its indicator does: %r carries a source of its own" % inner)
+    lname = spec_name(line)
+    if lname not in REGISTRY:
+        raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % line)
+    if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
+        raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % line)
+    im, ikind, ifan = machine(line)
+    if ifan and col not in ifan:
+        raise ValueError("%s draws several lines (%s): name one, as %s:%s" % (line, ", ".join(ifan), line, ifan[0]))
+    if not ifan and col is not None:
+        raise ValueError("%s draws one line, not %r" % (line, col))
+    return OF_LINE(ctor(ps), im, ikind, col), "bar", fan
+
+
 def parse_spec(spec):
-    """'ema:20' -> ('ema', [20]); 'rvwap' -> ('rvwap', []). AN INDICATOR IS FED HOW MANY CANDLES, AND OF WHAT SIZE: a
+    """'ema:20' -> ('ema', [20]); 'rvwap' -> ('rvwap', []); an indicator of another line - its own name and parameters
+    ('sma:20(atr:14)' -> ('sma', [20]); machine() builds it with its source). AN INDICATOR IS FED HOW MANY CANDLES, AND OF WHAT SIZE: a
     period is a count of candles of the size the indicator is computed on - the chart's, or its source's (~s); there is no unit (the
     'days' unit and its partial-session landing are gone: a day is one candle size among the others). Loud on anything else - a
     silently-ignored spec is a lie."""
     spec, _k = split_deriv(spec)
+    spec = split_of(spec)[0]
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in FIGURES):
         raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(FIGURES)})")
@@ -1153,9 +1234,7 @@ def _feed(machine, kind, bar):
 
 def _run(spec, bars):
     """Run one indicator over a bar list -> list of values (or dicts for fan-out), aligned to bars."""
-    name, ps = parse_spec(spec)
-    ctor, kind, _fan = REGISTRY[name]
-    m = ctor(ps)
+    m, kind, _fan = machine(spec)
     return [_feed(m, kind, b) for b in bars]
 
 
@@ -1369,8 +1448,7 @@ def _kept_values(spec, ticker, res, eth, cands):
     import pickle
     import candle_store as cs
     import kept as KP
-    name, ps = parse_spec(spec)
-    ctor, kind, _fan = REGISTRY[name]
+    m0, kind, _fan = machine(spec)                                # the one builder: an indicator of another line comes with its source
     cal = _c._cal()
     latest = XT.inst(XT.now())
     key = ("indicator", ticker, res, eth, spec)
@@ -1384,7 +1462,7 @@ def _kept_values(spec, ticker, res, eth, cands):
         last = ts[-1] if ts else None
         tail = [c for c in series_candles(ticker, None, res, since, None, eth, None) if last is None or c["t"] > last]
     else:
-        m, ts, vals = ctor(ps), [], []
+        m, ts, vals = m0, [], []
         tail = series_candles(ticker, None, res, None, None, eth, None)
     snap = None
     for c in tail:
@@ -2006,6 +2084,29 @@ def _selftest():
     want_z = [12.0, 13.0, 14.0, 15.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, None, None, None, 20.0, 21.0, 22.0, None]
     chk("the zigzag from a larger candle is straight legs: from the chart's first candle (the value the leg had there) to the turn at 16 on the candle its source candle completed, straight down to the turn at 10, nothing across the gap, the next leg 20 -> 22 straight; a held line stays held",
         [None if v is None else round(v, 9) for v in got_z] == want_z and _place_on({"cols": {"sw:2:ph": [1, 2, 3, 4]}}, "sw:2", "x", [None, 0, 0, 1], 4)["cols"]["x:ph"] == [None, 1, 1, 2], got_z)
+    # AN INDICATOR OF ANOTHER LINE (2026-10-15): by hand on five candles
+    bars5 = [{"o": 10, "h": 11 + i, "l": 9 - i, "c": 10 + i, "v": 1.0 + i, "vw": 10.0 + i} for i in range(5)]
+    vol3 = _run("sma:3(volume)", bars5)
+    dol2 = _run("sma:2(dollars)", bars5)
+    atr_col = _run("atr:2", bars5)
+    sm_atr = _run("sma:2(atr:2)", bars5)
+    by_hand = SMA(2); want_sa = [by_hand.step(x) for x in atr_col]
+    nest = _run("ema:2(sma:2(volume))", bars5)
+    e_hand = EMA(2); want_nest = [e_hand.step(x) for x in _run("sma:2(volume)", bars5)]
+    mh = _run("sma:2(macd:2,3,2:hist)", bars5)
+    mcol = [x.get("hist") if isinstance(x, dict) else None for x in _run("macd:2,3,2", bars5)]
+    m_hand = SMA(2); want_mh = [m_hand.step(x) for x in mcol]
+    chk("AN INDICATOR OF ANOTHER LINE: SMA 3 of volume (1, 2, 3, 4, 5 M shares) is none, none, 2, 3, 4; SMA 2 of dollar volume (each candle's volume at its "
+        "VWAP: 10, 22, 36, 52, 70) is none, 16, 29, 44, 61; SMA 2 of ATR 2 equals SMA 2 run over ATR 2's own values; EMA 2 of SMA 2 of volume nests; SMA 2 of "
+        "MACD's histogram reads that one line - each the source's machine feeding the indicator's, one candle at a time",
+        vol3 == [None, None, 2.0, 3.0, 4.0] and dol2 == [None, 16.0, 29.0, 44.0, 61.0] and sm_atr == want_sa and nest == want_nest and mh == want_mh
+        and parse_spec("sma:20(atr:14)") == ("sma", [20]) and split_of("ema:9(sma:20(volume))") == ("ema:9", "sma:20(volume)"),
+        (vol3, dol2, sm_atr, want_sa, nest, want_nest))
+    refusals = [_raises(lambda: machine("atr:14(volume)")), _raises(lambda: machine("sma:20(cmffine:20)")), _raises(lambda: machine("sma:20(beta:252)")),
+                _raises(lambda: machine("sma:20(macd:12,26,9)")), _raises(lambda: machine("sma:20(atr:14:line)")), _raises(lambda: machine("sma:20(atr:14~sSPY)")),
+                _raises(lambda: machine("sma:20(consol:20)"))]
+    chk("REFUSED BY NAME: ATR of a line (it reads whole candles); a source that reads the money flow, a benchmark or the window; MACD with no line named; "
+        "ATR with a line it does not draw; a source line with a source of its own; a line with no candle-by-candle machine", all(refusals), refusals)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
