@@ -2157,7 +2157,7 @@
     let ok = false, note = "";
     try {
       const groups = [...$("indType").querySelectorAll("optgroup")].map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
-      const grouped = groups.startsWith("indicators:") && groups.endsWith("strategies:3") && !document.getElementById("stratType");
+      const grouped = /^indicators:\d+ strategies:3( saved:[1-9]\d*)?$/.test(groups) && !document.getElementById("stratType");   // indicators, strategies, and the saved ones when there are any (2026-10-15)
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
       const ind = before("indType", "indInput") && before("indPeriod", "indOn") && before("indOn", "indSres") && before("indSres", "indAdd") && $("indInput").style.display !== "none" && $("indOn").style.display !== "none";
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
@@ -3909,6 +3909,51 @@
       note = "price, volume, dollar volume and the average offered=" + offered + " | dollar volume speaks moments and states against a number=" + asMoment + " | a number alone, in $M=" + numOnly + " | the average names its source=" + named + " | its objects a number, never price=" + objOk + " (" + objs.join(",") + ") | every line says its candles (dollar volume picked at 1 day, the average as the chart)=" + sizedOk + " | SPY's average says SPY by its ticker=" + spyNamed + " (" + spyText.join(" / ") + ") | the engine ran it: " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, NAME, note);
+  });
+
+  // chart it brings the indicators its rows read - reusing one the chart already has - and its lines rebuild exactly; the badge says its
+  // name, an edit marks it edited until saved again; a taken name reads "replace"; delete removes it and the chip stays, unnamed
+  await step("saved strategies: saved by name from the editor and listed in name order; added to a chart it reuses the indicators there, rebuilds its lines exactly, says its name, is marked edited until saved again; a taken name reads replace; delete removes it", async () => {
+    const NAME = "saved strategies: saved by name from the editor and listed in name order; added to a chart it reuses the indicators there, rebuilds its lines exactly, says its name, is marked edited until saved again; a taken name reads replace; delete removes it";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, nm1 = "suite zz saved", nm0 = "suite aa saved";
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      await until(() => _life != null, 15000);
+      const r2 = { key: "rsi", id: _indSeq++, color: "#ffb454", period: 2, sres: "1D" }, s200 = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 200, sres: "1D" };
+      const d = { key: "rule", id: _indSeq++, color: "#ff4dd2", exec: { entry: "next_open", exit: "next_open" },
+        rule: { buy: [{ when: null, while: [{ chip: r2.id, what: "below", obj: { num: 5 }, not: false }, { chip: s200.id, what: "price_above", obj: null, not: false }, { chip: "close", res: "1D", what: "above", obj: { num: 5 }, not: false }] }],
+                sell: [{ when: null, while: [{ chip: r2.id, what: "above", obj: { num: 70 }, not: false }] }] } };
+      activeInds.push(r2, s200, d); renderChips(); _ruleEdId = d.id; ruleEdRender();
+      const ed = $("ruleEd"), box = () => ed.querySelector('[data-f="savename"]'), btn = act => ed.querySelector('button[data-act="' + act + '"]');
+      const type = v => { box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); };
+      type(nm1); btn("save").click(); await until(() => nm1 in _savedStrats && d.saved === nm1, 15000);
+      const sr0 = canon(ruleServer(d, 0, 10)), firstSaved = d.saved === nm1;
+      type(nm0); const freshSays = btn("save").textContent === "save"; btn("save").click(); await until(() => nm0 in _savedStrats && d.saved === nm0, 15000);
+      type(nm1); const takenSays = btn("save").textContent === "replace";
+      const group = [...$("indType").querySelectorAll('optgroup[label="saved"] option')].map(o => o.textContent);
+      const ordered = group.join("|") === Object.keys(_savedStrats).join("|") && group.indexOf(nm0) >= 0 && group.indexOf(nm0) < group.indexOf(nm1);
+      activeInds.splice(activeInds.indexOf(d), 1); activeInds.splice(activeInds.indexOf(s200), 1); _ruleEdId = null; ruleEdRender(); renderChips();   // the chart keeps RSI 2; SMA 200 gone
+      $("indType").value = "saved:" + nm1; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d2 = activeInds[activeInds.length - 1];
+      const nRsi = activeInds.filter(x => x.key !== "rule" && indSpec(x, 0, 10) === indSpec(r2, 0, 10)).length, nSma = activeInds.filter(x => x.key !== "rule" && indSpec(x, 0, 10) === "sma:200~s/1D").length;
+      const rebuilt = d2.key === "rule" && d2.saved === nm1 && canon(ruleServer(d2, 0, 10)) === sr0 && nRsi === 1 && nSma === 1;
+      const named = indLabel(d2).startsWith("strategy · " + nm1) && !savedEdited(d2);
+      d2.rule.buy[0].while[0].obj.num = 4; renderChips();
+      const edited = savedEdited(d2) && indLabel(d2).startsWith("strategy · " + nm1 + " · edited");
+      _ruleEdId = d2.id; ruleEdRender(); btn("save").click(); await until(() => !savedEdited(d2) && _savedStrats[nm1] && _savedStrats[nm1].rule.buy[0].while[0].obj.num === 4, 15000);
+      const savedAgain = !savedEdited(d2);
+      btn("delsaved").click(); await until(() => !(nm1 in _savedStrats), 15000);
+      const deleted = !(nm1 in _savedStrats) && activeInds.includes(d2) && !d2.saved && ![...$("indType").options].some(o => o.value === "saved:" + nm1);
+      ok = firstSaved && freshSays && takenSays && ordered && rebuilt && named && edited && savedAgain && deleted;
+      note = "saved=" + firstSaved + " | a new name says save=" + freshSays + ", a taken one replace=" + takenSays + " | listed in name order=" + ordered + " (" + group.join(", ") + ") | added: the lines rebuilt exactly, RSI 2 reused (" + nRsi + "), SMA 200 brought back (" + nSma + ")=" + rebuilt + " | its badge says its name=" + named + " (" + indLabel(d2).slice(0, 60) + ") | an edit marks it edited=" + edited + " | saved again=" + savedAgain + " | deleted, the chip stays unnamed=" + deleted;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      for (const n of [nm0, nm1]) { if (n in _savedStrats) { await fetch("/saved?do=delete&name=" + encodeURIComponent(n), { method: "POST" }).catch(() => {}); } }
+      await savedLoad();
+      activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); renderChips(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; _stockKey = ""; render();
+    }
     log(ok, NAME, note);
   });
 
