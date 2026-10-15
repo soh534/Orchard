@@ -2898,7 +2898,7 @@
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres);   // the first swings indicator a rule can read - the step's own, or one a restored layout holds (one on another source is not)
       const words = await until(() => [sw0, sw, q].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);   // the words are the server's: asked when the editor opens
-      const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: at the moment " + indLabel(sw0) + " turns up   \u00b7   sell: at the moment " + indLabel(sw0) + " turns down";
+      const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: at the moment " + ruleLabel(sw0) + " turns up   \u00b7   sell: at the moment " + ruleLabel(sw0) + " turns down";
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
       const set = (p2, f, v) => { const e2 = el(p2, f); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
@@ -2921,7 +2921,7 @@
       const equal = A.length > 50 && A.map(k).join() === B.map(k).join();
       const hotOk = H.length > 0 && H.length < A.length && H.every(x => ratio[x.a - 2] > 1.6) && A.filter(y => !H.some(x => x.a === y.a)).every(y => !(ratio[y.a - 2] > 1.6));   // THE LAW (2026-09-30): the condition is read at the close before the event's candle; the entry is the candle after the event - two candles after the reading
       const notOk = Nn.length > 0 && Nn.every(x => ratio[x.a - 2] != null && !(ratio[x.a - 2] > 1.6));
-      const orOk = O.length >= H.length && orText.includes("  |  at the moment " + indLabel(sw) + " breaks up, if the last trade lost");
+      const orOk = O.length >= H.length && orText.includes("  |  at the moment " + ruleLabel(sw) + " breaks up, if the last trade lost");
       activeInds.splice(activeInds.indexOf(q), 1); renderChips();
       const gone = indSpec(d, 0, 10) === null && ruleText(d).includes("(removed)") && !indRequests(0, 10).some(x => x.d === d) && ed.querySelector(".rtext").classList.contains("rbad");
       ok = selectable && opened && unchosen && numBox && /^rule:[A-Za-z0-9_-]+~xnext_open\/resting$/.test(plainSpec) && equal && hotOk && notOk && orOk && gone && hotText.includes(" above 1.6");
@@ -2932,7 +2932,7 @@
   });
 
   // THE INDICATORS' OWN WORDS (2026-10-05): a MACD cross with the price above a moving average, built through the editor's controls, held to the chart's own served MACD, SMA and closes.
-  await step("strategy chip, the indicators' own words: buy when MACD's line crosses above its signal while the price is above SMA 20, sell when it crosses below, at the next open - every entry is the open after a candle where the served MACD line went from at or below its signal to above it with the close before above the served SMA 20, every such candle has its entry, every exit follows a cross below; a moving average offers the price's words and another line's, never a number; a beta (it reads a benchmark) is greyed with the engine's reason", async () => {
+  await step("strategy chip, the indicators' own words: buy when MACD's line crosses above its signal while the price is above SMA 20, sell when it crosses below, at the next open - every entry is the open after a candle where the served MACD line went from at or below its signal to above it with the close before above the served SMA 20, every such candle has its entry, every exit follows a cross below; a moving average offers the price's words, another line's and a number; a beta (it reads a benchmark) is greyed with the engine's reason", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let ok = false, note = "";
     try {
@@ -2962,7 +2962,7 @@
       set("buy.0.while.0", "what", "price_above");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d);
-      const textOk = text === "buy: at the moment " + indLabel(mc) + " line crosses above the signal, if the price is above " + indLabel(s20) + "   \u00b7   sell: at the moment " + indLabel(mc) + " line crosses below the signal";
+      const textOk = text === "buy: at the moment " + ruleLabel(mc) + " line crosses above the signal, if the price is above " + ruleLabel(s20) + "   \u00b7   sell: at the moment " + ruleLabel(mc) + " line crosses below the signal";
       const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10);
       const [r, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -2978,7 +2978,7 @@
       note = "words asked=" + words + " | opens as the turn or empty=" + empty + " | a beta greyed with the engine's reason=" + greyed + " | SMA 20's conditions: " + whats + " =" + priceOnly + " | text=" + textOk + " (" + text + ") | VOO: " + R.length + " trades; entries = the " + want.length + " candles with an up-cross and the close before above SMA 20: " + insOk + " | every exit after a down-cross: " + outsOk + (insOk ? "" : " | entries " + ins.slice(0, 6) + " want " + want.slice(0, 6));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
-    log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words and another line's, never a number; a beta (it reads a benchmark) is greyed with the engine's reason", note);
+    log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words, another line's and a number; a beta (it reads a benchmark) is greyed with the engine's reason", note);
   });
 
   await step("a line against another line: EMA 50 crossing above / below SMA 200, built in the editor - its line menu offers only the lines that measure the same (this chart's price lines at any candle size: SMA 200, its weekly EMA 20 - never RSI 14 or SPY's EMA 50); every entry is the open after the served EMA 50 went from at or below the served SMA 200 to above it, every exit after the reverse; switched to the weekly EMA 20, the same against the served weekly line; RSI 14 offers a number and says no line on the chart measures the same", async () => {
@@ -3009,7 +3009,7 @@
       set("buy.0.when", "obj", String(s200.id));
       set("sell.0.while.0", "chip", String(e50.id)); set("sell.0.while.0", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
-      const text = ruleText(d), textOk = text === "buy: at the moment " + indLabel(e50) + " crosses above " + indLabel(s200) + "   \u00b7   sell: at the moment " + indLabel(e50) + " crosses below " + indLabel(s200);
+      const text = ruleText(d), textOk = text === "buy: at the moment " + ruleLabel(e50) + " crosses above " + ruleLabel(s200) + "   \u00b7   sell: at the moment " + ruleLabel(e50) + " crosses below " + ruleLabel(s200);
       const cj = await fetch("/candles?ticker=" + encodeURIComponent(tk0) + "&res=1D").then(x => x.json());
       const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle
       const judge = async other => {                 // the rule's trades against the served lines: entries the open after an up-cross, exits after a down-cross
@@ -3426,7 +3426,7 @@
       const toggle = (p2, v) => { const e2 = onBox(p2); e2.checked = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
       const spec0 = indSpec(full, 0, 10), rows = ["buy.0", "buy.0.while.0", "sell.0", "sell.1", "sell.1.while.0"], ticked = rows.every(p2 => onBox(p2) && onBox(p2).checked);
       toggle("buy.0.while.0", false);
-      const condOff = indSpec(full, 0, 10) === indSpec(noCond, 0, 10) && onBox("buy.0.while.0").closest(".rline").classList.contains("roff") && !ruleText(full).split("sell:")[0].includes(indLabel(s20));
+      const condOff = indSpec(full, 0, 10) === indSpec(noCond, 0, 10) && onBox("buy.0.while.0").closest(".rline").classList.contains("roff") && !ruleText(full).split("sell:")[0].includes(ruleLabel(s20));
       toggle("buy.0.while.0", true);
       const back = indSpec(full, 0, 10) === spec0;
       toggle("sell.1", false);
@@ -3526,7 +3526,7 @@
       set("sell.0.while.0", "chip", String(sw.id)); set("sell.0.while.0", "what", "down_swing");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d), turn = "swturnwig:2~xnext_open/next_open";
-      const textOk = text === "buy: whenever " + indLabel(sw) + " is in an up-swing   \u00b7   sell: whenever " + indLabel(sw) + " is in a down-swing";
+      const textOk = text === "buy: whenever " + ruleLabel(sw) + " is in an up-swing   \u00b7   sell: whenever " + ruleLabel(sw) + " is in a down-swing";
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, turn].map(encodeURIComponent).join(",")).then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6);
@@ -3878,6 +3878,8 @@
       const subj = [...el("buy.0.while.0", "chip").options].filter(o => !o.disabled).map(o => o.value);
       const offered = ["close", "volume", "dollars", String(sd.id)].every(v => subj.includes(v));
       set("buy.0.while.0", "chip", "dollars");
+      const resSel = el("buy.0.while.0", "res"), asChart = !!resSel && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";   // the chart's own line comes with the add row's candles picker, "as the chart" chosen first
+      set("buy.0.while.0", "res", "1D");
       const grp = (p2, lbl) => [...el(p2, "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')].map(o => o.value);
       const asMoment = grp("buy.0.while.0", "the moment it").join() === "cross_up,cross_down" && grp("buy.0.while.0", "while it").join() === "above,below";
       set("buy.0.while.0", "what", "above");
@@ -3901,8 +3903,10 @@
       const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
       const err = r.error || ((r.meta || {})[spec] || {}).error || null, R = (r.rects || {})[spec] || [];
       const runs = !!spec && !err && R.length >= 1;
-      ok = offered && asMoment && numOnly && named && objOk && spyNamed && runs;
-      note = "price, volume, dollar volume and the average offered=" + offered + " | dollar volume speaks moments and states against a number=" + asMoment + " | a number alone, in $M=" + numOnly + " | the average names its source=" + named + " | its objects a number, never price=" + objOk + " (" + objs.join(",") + ") | SPY's average says SPY by its ticker=" + spyNamed + " (" + spyText.join(" / ") + ") | the engine ran it: " + (err || R.length + " trades");
+      const sr = JSON.stringify(ruleServer(d, 0, 10)), txt = ruleText(d);
+      const sizedOk = asChart && sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume \u00b7 " + sizeWords("1D") + " is above 50") && txt.includes(indLabel(sd) + " \u00b7 as the chart");
+      ok = offered && asMoment && numOnly && named && objOk && spyNamed && sizedOk && runs;
+      note = "price, volume, dollar volume and the average offered=" + offered + " | dollar volume speaks moments and states against a number=" + asMoment + " | a number alone, in $M=" + numOnly + " | the average names its source=" + named + " | its objects a number, never price=" + objOk + " (" + objs.join(",") + ") | every line says its candles (dollar volume picked at 1 day, the average as the chart)=" + sizedOk + " | SPY's average says SPY by its ticker=" + spyNamed + " (" + spyText.join(" / ") + ") | the engine ran it: " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
