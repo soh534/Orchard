@@ -1010,7 +1010,7 @@ function edgeTick() {                              // THE EDGE FOLLOWED: asked o
     if (!(d.t > 0)) { return; }
     const moved = d.t !== _edge;
     _edge = d.t;
-    for (const res of Object.keys(_slots)) { const S = _slots[res]; if (S.ends[S.n - 1] <= _edge) { slotsRelay(res); } }   // a size whose last laid slot the edge has left (laid before the edge was known, or the edge moved on): laid again to the edge, swapped in whole when they land (a reader never meets a gap)
+    for (const res of Object.keys(_slots)) { const S = _slots[res]; if (S.ends[S.n - 1] < _edge) { slotsRelay(res); } }   // a size whose last laid slot the edge has passed (a slot begins at the edge only once the edge is past it - at a slot's very end nothing new has begun) (laid before the edge was known, or the edge moved on): laid again to the edge, swapped in whole when they land (a reader never meets a gap)
     if (moved && Object.values(_cur).some(t => t == null)) { render(); }
   }).catch(() => {});
 }
@@ -1436,7 +1436,7 @@ function slotsLoad(res) {                          // the slots of a size: a pro
       const all = new Float64Array(buf), n = all.length / 2;
       _slots[res] = { starts: all.subarray(0, n), ends: all.subarray(n), n };
       delete _slotsBusy[res];
-      if (n && _edge != null && all[2 * n - 1] <= _edge) { slotsRelay(res); }   // laid before the edge was known (or the edge moved meanwhile): laid again to it, served meanwhile
+      if (n && _edge != null && all[2 * n - 1] < _edge) { slotsRelay(res); }   // laid before the edge was known (or the edge moved meanwhile): laid again to it, served meanwhile
       _stockKey = ""; render();
       return _slots[res];
     }).catch(e => { delete _slotsBusy[res]; throw e; });
@@ -1833,6 +1833,11 @@ const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-"
 const CHART_LINES = [{ id: "close", key: "line", spec: "close", label: "price" }, { id: "volume", key: "line", spec: "volume", label: "volume" }, { id: "dollars", key: "line", spec: "dollars", label: "dollar volume" }];
 let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
 fetch("/machines").then(r => r.json()).then(m => { _machines = m || {}; srcCtl(); }).catch(() => {});
+function ruleLabel(x, res) {
+  if (!x) { return "(removed)"; }
+  if (x.key === "line") { return x.label + " \u00b7 " + (res ? sizeWords(res) : "as the chart"); }
+  return indLabel(x) + (!SRC_NOT.includes(x.key) && !x.sres ? " \u00b7 as the chart" : "");
+}
 function lineById(id) { return CHART_LINES.find(x => x.id === id) || activeInds.find(y => y.id === id) || null; }   // a rule's subject: one of the chart's own lines or an indicator on it
 function sourceWords(x, t) { const of = x ? indOfLabel(x) : null; return of ? t.replace("the price", "the " + of) : x && x.on ? t.replace("the price", tickerOf(x.on) + "'s price") : t; }   // an average's words name its source: the price, the volume, ATR 14; a line on another ticker is compared with that ticker's own price
 const _vocab = {}, _vocabAsked = new Set();         // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
@@ -1884,7 +1889,7 @@ function ruleServer(d, a, b) {                       // the chip's rule as the e
   const C = {}; for (const r of ruleChips(a, b)) { C[r.x.id] = r; }
   const src = id => C[id] && !C[id].why ? C[id].spec : null;
   const clause = c => {
-    const s = src(c.chip); if (!s || !c.what) { return null; }
+    const own = CHART_LINES.find(x => x.id === c.chip), s = own ? own.spec + (c.res ? "~s/" + c.res : "") : src(c.chip); if (!s || !c.what) { return null; }   // the chart's own line on its candles: a set size, or the chart's
     const o = { src: s, what: c.what };
     if (c.obj && "chip" in c.obj) { const s2 = src(c.obj.chip); if (!s2) { return null; } o.obj = { src: s2 }; }   // another line: its spec (the server judges it comparable)
     else if (c.obj) { if (c.obj.num == null || !isFinite(c.obj.num)) { return null; } o.obj = { num: +c.obj.num }; }
@@ -1918,14 +1923,14 @@ function ruleMoment(ln) { return ln.when && !ln.when.off ? ln.when : null; }   /
 function ruleLineOff(ln) { return !!ln.off || ((!!ln.when || ln.while.length > 0) && !ruleMoment(ln) && ln.while.every(c => c.off)); }   // switched off, or every row of it switched off
 function ruleVocabOf(id) { const x = lineById(id); return x ? ruleVocab(indSpec(x, 0, 10)) : null; }
 function ruleWords(c, part) {                        // one row in words: its indicator's name and the engine's words for it
-  const nm = id => { const x = lineById(id); return x ? indLabel(x) : "(removed)"; };
+  const nm = id => ruleLabel(lineById(id));
   if (c.chip == null) { return "(choose)"; }
   const x = lineById(c.chip), v = x ? ruleVocab(indSpec(x, 0, 10)) : null;
   const w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
   const ob = !c.obj ? "" : "chip" in c.obj ? " " + (c.obj.chip == null ? "(a line)" : nm(c.obj.chip)) : " " + (c.obj.num == null ? "(a number)" : c.obj.num);
-  const t2 = sourceWords(x, t);
-  return (/\bit\b/.test(t2) ? t2.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t2) + ob;
+  const t2 = sourceWords(x, t), subj = ruleLabel(x, c.res);
+  return (/\bit\b/.test(t2) ? t2.replace(/\bit\b/, subj) : subj + " " + t2) + ob;
 }
 function ruleLineWords(ln) {
   const m = ruleMoment(ln), swing = !!m && ruleFamily(m.chip) === "swings";
@@ -1950,7 +1955,7 @@ function ruleEdRender() {
   const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
-  const chipOpts = (moment, id) => C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, indLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
+  const chipOpts = (moment, id) => C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, (r.x.key === "line" ? r.x.label : ruleLabel(r.x)) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
     + (id != null && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
   const wordSel = (ln, c, p, moment) => {            // the word, in its two groups: the moment it... (one per line - greyed on another row while the line has its moment) and while it...
     const r = C.find(r_ => r_.x.id === c.chip);
@@ -1969,7 +1974,7 @@ function ruleEdRender() {
     const same = r2 => !r2.why && r2.v && r2.v.measures && r2.x.key !== "line" && r2.x.id !== c.chip && r2.spec !== r.spec && JSON.stringify(r2.v.measures) === JSON.stringify(r.v.measures);   // comparable: another line measuring the same thing (rules.comparable)
     const lines = r && r.v && r.v.measures ? C.filter(same) : [], cur = "chip" in c.obj ? c.obj.chip : "num";
     const none = lines.length ? "" : opt("", "(no line on the chart measures the same - add one)", null, true);
-    const pick = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + lines.map(r2 => opt(r2.x.id, indLabel(r2.x), cur, false)).join("") + none
+    const pick = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + lines.map(r2 => opt(r2.x.id, ruleLabel(r2.x), cur, false)).join("") + none
       + (cur != null && cur !== "num" && !lines.some(r2 => r2.x.id === cur) ? opt(cur, "(removed)", cur, true) : ""));
     return pick + ("chip" in c.obj ? "" : num);
   };
@@ -1980,6 +1985,7 @@ function ruleEdRender() {
       + `<label${moment ? ' title="a moment cannot be negated"' : ""}><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}${moment ? " disabled" : ""}> not</label>`;
     h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip)
       + (moment ? "" : opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing)));
+    if (!c.fact && CHART_LINES.some(x => x.id === c.chip)) { h += sel(p, "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, c.res || "", false)).join("")); }
     if (c.fact === "delay") { h += sel(p, "op", opt("<=", "at most", c.op, false) + opt(">=", "at least", c.op, false)) + `<input type="number" step="1" min="0" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>`; }
     else if (c.fact) { h += sel(p, "what", opt("lost", "lost", c.fact, false) + opt("paid", "paid", c.fact, false)); }
     else if (c.chip != null) { h += wordSel(ln, c, p, moment) + objHtml(c, p, moment ? "when" : "while"); }
@@ -3717,6 +3723,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     }
     else if (f === "num") { c.obj = { num: v === "" ? null : +v }; }
     else if (f === "obj") { c.obj = v === "num" ? { num: null } : { chip: v === "" ? null : +v }; }   // a number, or the line the word compares it with
+    else if (f === "res") { if (v) { c.res = v; } else { delete c.res; } }   // the chart's own line's candles: a set size, or the chart's
     else if (f === "not") { c.not = v; }
     else if (f === "op") { c.op = v; }
     else if (f === "r") { c.r = v === "" ? null : +v; }
