@@ -878,8 +878,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             self._replied = False
             n = int(self.headers.get("Content-Length") or 0)
-            if n:
-                self.rfile.read(n)                       # a kept connection: the request's body is read before the reply, or it would be taken for the next request
+            self._body = self.rfile.read(n) if n else b""   # a kept connection: the request's body is read before the reply, or it would be taken for the next request; a saved strategy's recipe rides in it
             self._post()
         except _ClientGone as gone:
             self._why_close = "the browser went away mid-request: %s" % gone
@@ -926,6 +925,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             name = (q.get("name") or [""])[0].strip(); cmd = (q.get("cmd") or [""])[0].strip()
             try:
                 self._reply(json.dumps(_books_cmd(name, cmd)).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
+        if self.path.startswith("/saved"):
+            from urllib.parse import urlparse, parse_qs
+            import saved_strategies as _ss
+            q = parse_qs(urlparse(self.path).query)
+            do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
+            try:
+                if do == "save":
+                    got = _ss.save(name, json.loads(self._body.decode("utf-8") or "null"))
+                elif do == "delete":
+                    got = _ss.delete(name)
+                else:
+                    raise ValueError("/saved?do=save or do=delete, with a name")
+                self._reply(json.dumps({"strategies": got}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
@@ -1527,6 +1542,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
+        if self.path.startswith("/saved"):                # the saved strategies, in name order (library/saved_strategies.py)
+            import saved_strategies as _ss
+            try:
+                self._reply(json.dumps({"strategies": _ss.every()}).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
         if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, source: whether it can be another indicator's source line}}
             import indicators as _ind

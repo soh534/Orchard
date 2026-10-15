@@ -1833,6 +1833,7 @@ const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-"
 const CHART_LINES = [{ id: "close", key: "line", spec: "close", label: "price" }, { id: "volume", key: "line", spec: "volume", label: "volume" }, { id: "dollars", key: "line", spec: "dollars", label: "dollar volume" }];
 let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
 fetch("/machines").then(r => r.json()).then(m => { _machines = m || {}; srcCtl(); }).catch(() => {});
+savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
 function ruleLabel(x, res) {
   if (!x) { return "(removed)"; }
   if (x.key === "line") { return x.label + " \u00b7 " + (res ? sizeWords(res) : "as the chart"); }
@@ -1840,6 +1841,87 @@ function ruleLabel(x, res) {
 }
 function lineById(id) { return CHART_LINES.find(x => x.id === id) || activeInds.find(y => y.id === id) || null; }   // a rule's subject: one of the chart's own lines or an indicator on it
 function sourceWords(x, t) { const of = x ? indOfLabel(x) : null; return of ? t.replace("the price", "the " + of) : x && x.on ? t.replace("the price", tickerOf(x.on) + "'s price") : t; }   // an average's words name its source: the price, the volume, ATR 14; a line on another ticker is compared with that ticker's own price
+let _savedStrats = {};
+const _saveName = {}, _saveSay = {};                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
+const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
+function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); if (_life) { renderChips(); } } }).catch(() => {}); }
+function fillSaved() {                               // THE DROPDOWN'S "saved" GROUP: the saved strategies in name order
+  const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats); let g = sel.querySelector('optgroup[label="saved"]');
+  if (!names.length) { if (g) { g.remove(); } return; }   // there only when something is saved
+  if (!g) { g = document.createElement("optgroup"); g.label = "saved"; sel.appendChild(g); }
+  g.innerHTML = "";
+  for (const n of names) { const o = document.createElement("option"); o.value = "saved:" + n; o.textContent = n; g.appendChild(o); }
+  if ([...sel.options].some(o => o.value === was)) { sel.value = was; }
+}
+function canon(v) { return JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(k2 => [k2, x[k2]])) : x); }   // one text for one value, whatever order its keys came in
+function recipeOf(d) {                               // A STRATEGY CHIP AS A RECIPE (2026-10-15): its lines with every row naming its line by what it computes (the chart's own line on its candles, or an indicator's spec), its execution, costs, where it lives, and the indicators its rows read - each beside its spec, the chips it is built from first
+  const byId = id => activeInds.find(y => y.id === id) || null, inds = [], seen = new Set();
+  const want = x => {
+    if (!x || seen.has(x.id)) { return; }
+    seen.add(x.id);
+    const def = { ...x }, refs = {}; delete def.id;
+    for (const f of CHIP_REFS) { if (typeof x[f] === "number") { const y = byId(x[f]); want(y); refs[f] = y ? indSpec(y, 0, 10) : null; delete def[f]; } }
+    if (Object.keys(refs).length) { def.refs = refs; }
+    inds.push({ spec: indSpec(x, 0, 10), def });
+  };
+  const specOf = id => { const own = CHART_LINES.find(l => l.id === id); if (own) { return own.spec; } const x = byId(id); want(x); return x ? indSpec(x, 0, 10) : null; };
+  const row = c => {
+    if (!c) { return null; }
+    if (c.fact) { return { ...c }; }
+    const own = CHART_LINES.find(l => l.id === c.chip), o = { src: c.chip == null ? null : own ? own.spec + (c.res ? "~s/" + c.res : "") : specOf(c.chip), what: c.what || null, obj: null };
+    if (c.obj) { o.obj = "chip" in c.obj ? { src: c.obj.chip == null ? null : specOf(c.obj.chip) } : { num: c.obj.num == null ? null : c.obj.num }; }
+    if (c.not) { o.not = true; }
+    if (c.off) { o.off = true; }
+    return o;
+  };
+  const line = ln => { const o = { when: row(ln.when), while: (ln.while || []).map(row) }; if (ln.off) { o.off = true; } return o; };
+  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, exec: d.exec ? { ...d.exec } : null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, indicators: inds };
+}
+function recipeKey(R) { return canon({ rule: R.rule, exec: R.exec || null, costs: R.costs || null, on: R.on || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
+function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null; return !!R && recipeKey(recipeOf(d)) !== recipeKey(R); }   // derived each time: the chip against its saved recipe
+function addSaved(name) {                            // A SAVED STRATEGY ADDED (2026-10-15): each indicator its rows read - the one on the chart that computes the same line, else added from the recipe - then its lines on those
+  const R = _savedStrats[name]; if (!R) { return null; }
+  const idOf = spec => { const x = spec == null ? null : activeInds.find(y => y.key !== "rule" && indSpec(y, 0, 10) === spec); return x ? x.id : null; };
+  for (const it of R.indicators || []) {
+    if (idOf(it.spec) != null) { continue; }
+    const def = { ...it.def }, refs = def.refs || {}; delete def.refs;
+    for (const [f, s] of Object.entries(refs)) { def[f] = idOf(s); }
+    activeInds.push({ ...def, id: _indSeq++ });
+  }
+  const chipOf = s => { if (s == null) { return { chip: null }; } const own = CHART_LINES.find(l => s === l.spec || s.startsWith(l.spec + "~s/")); return own ? (s === own.spec ? { chip: own.id } : { chip: own.id, res: s.slice(own.spec.length + 3) }) : { chip: idOf(s) }; };
+  const row = (c, part) => {
+    if (!c) { return null; }
+    if (c.fact) { return { ...c }; }
+    const o = { ...chipOf(c.src), what: c.what, obj: c.obj == null ? null : "src" in c.obj ? { chip: idOf(c.obj.src) } : { num: c.obj.num } };
+    if (part === "while") { o.not = !!c.not; }
+    if (c.off) { o.off = true; }
+    return o;
+  };
+  const line = ln => { const o = { when: row(ln.when, "when"), while: (ln.while || []).map(c => row(c, "while")) }; if (ln.off) { o.off = true; } return o; };
+  const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: R.rule.buy.map(line), sell: R.rule.sell.map(line) }, saved: name };
+  if (R.exec) { d.exec = { ...R.exec }; }
+  if (R.costs) { d.costs = { ...R.costs }; }
+  if (R.on) { d.on = R.on; }
+  activeInds.push(d);
+  return d;
+}
+function savedHtml(d, esc) {
+  const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved;
+  return `<div class="rsave" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:6px">`
+    + `<div><input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"> <button data-act="save">${taken ? "replace" : "save"}</button></div>`
+    + `<button data-act="delsaved"${nm.trim() in _savedStrats ? "" : " disabled"}>delete</button>`
+    + (_saveSay[d.id] ? `<span class="rword">${esc(_saveSay[d.id])}</span>` : "") + `</div>`;
+}
+async function savedDo(d, act) {                     // save or delete the name in the box: the server's answer is the whole list
+  const nm = (_saveName[d.id] != null ? _saveName[d.id] : (d.saved || "")).trim();
+  const r = await fetch("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(recipeOf(d)) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
+  if (r.error) { _saveSay[d.id] = r.error; ruleEdRender(); return; }
+  _savedStrats = r.strategies || {};
+  if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
+  else { for (const x of activeInds) { if (x.key === "rule" && x.saved === nm) { delete x.saved; } } _saveSay[d.id] = "deleted " + nm; }
+  delete _saveName[d.id];
+  fillSaved(); ruleEdChanged();
+}
 const _vocab = {}, _vocabAsked = new Set();         // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
   if (!spec) { return null; }
@@ -2001,6 +2083,7 @@ function ruleEdRender() {
   box.innerHTML = head + secHtml("buy", "BUY") + secHtml("sell", "SELL")
     + ruleExecHtml(d, esc)
     + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : ["buy", "sell"].some(k => d.rule[k].length && d.rule[k].every(ruleLineOff)) ? "   \u2190 every " + ["buy", "sell"].filter(k => d.rule[k].length && d.rule[k].every(ruleLineOff)).join(" and every ") + " line is switched off: nothing is asked of the server" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`;
+  box.insertAdjacentHTML("beforeend", savedHtml(d, esc));   // save / replace / delete, bottom right
   box.style.display = "";
   rulePanelAsk(d);                                   // the server's answer for these lines and choices (once per change)
 }
@@ -3045,7 +3128,7 @@ function indLabelOwn(d) {
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + costLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
-  if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d) + (ruleOld(d) ? "" : !d.exec ? " \u00b7 made before chips stated their entry and exits - remove it and add it again" : d.exec.entry && d.exec.exit ? " \u00b7 " + EXEC_WORDS.entry[d.exec.entry] + " \u00b7 " + EXEC_WORDS.exit[d.exec.exit] + (d.exec.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.exec.unclear] : "") : " \u00b7 choose its entry and exits"); }
+  if (d.key === "rule") { return "strategy \u00b7 " + (d.saved ? d.saved + (savedEdited(d) ? " \u00b7 edited" : "") : ruleText(d)) + (ruleOld(d) ? "" : !d.exec ? " \u00b7 made before chips stated their entry and exits - remove it and add it again" : d.exec.entry && d.exec.exit ? " \u00b7 " + EXEC_WORDS.entry[d.exec.entry] + " \u00b7 " + EXEC_WORDS.exit[d.exec.exit] + (d.exec.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.exec.unclear] : "") : " \u00b7 choose its entry and exits"); }
   if (d.key === "rangepct") { return "range % " + d.period; }
   if (d.key === "dvol") { return "$ volume " + d.period; }
   if (d.key === "beta") { return "beta " + d.period; }
@@ -3582,7 +3665,7 @@ const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as 
 const SRES_NOT = ["rule"];
 const SRC_NOT = ["ratio", "deriv", "sweff"];   // what reads other chips has no source of its own; a strategy has (2026-10-06): on QQQ / SPY, at a set candle size - the buy / sell rules too, each word reading its own indicator's source
 function srcCtl() {
-  const on = !SRC_NOT.includes(addType()), sres = on && !SRES_NOT.includes(addType());
+  const on = !SRC_NOT.includes(addType()) && !addType().startsWith("saved:"), sres = on && !SRES_NOT.includes(addType());   // a saved strategy lives where it was saved
   for (const id of ["indOnLbl", "indOn"]) { $(id).style.display = on ? "" : "none"; }
   for (const id of ["indSresLbl", "indSres"]) { $(id).style.display = sres ? "" : "none"; }
   fillSrcLines();
@@ -3631,6 +3714,7 @@ function swSrcCtl() {
 }
 $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indAdd").addEventListener("click", async () => {
+  if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); renderChips(); _stockKey = ""; render(); queueSave(); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
   if ((addType() === "swings" || addType() === "swbreak" || addType() === "swturn") && !$("indInput").value) { $("indDecides").style.display = ""; $("indDecides").textContent = "choose what the swings read first"; $("indDecides").style.color = "#ff4dd2"; return; }
@@ -3730,11 +3814,20 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
   }
   ruleEdChanged();
 });
+$("ruleEd").addEventListener("input", e => {         // the name box as typed: the button says replace when the name is another saved strategy's, delete only for a saved name
+  if (e.target.dataset.f !== "savename") { return; }
+  const d = activeInds.find(x => x.id === _ruleEdId); if (!d) { return; }
+  _saveName[d.id] = e.target.value;
+  const nm = e.target.value.trim(), b = $("ruleEd").querySelector('button[data-act="save"]'), del = $("ruleEd").querySelector('button[data-act="delsaved"]');
+  if (b) { b.textContent = nm in _savedStrats && nm !== d.saved ? "replace" : "save"; }
+  if (del) { del.disabled = !(nm in _savedStrats); }
+});
 $("ruleEd").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) { return; }
   const d = activeInds.find(x => x.id === _ruleEdId), act = b.dataset.act, p = b.dataset.p;
   if (act === "close") { _ruleEdId = null; ruleEdRender(); return; }
   if (!d) { return; }
+  if (act === "save" || act === "delsaved") { savedDo(d, act); return; }   // the name in the box: saved (replacing one of that name), or deleted
   if (act === "addl") { d.rule[p].push({ when: null, while: [{ chip: null, what: null, obj: null, not: false }] }); }   // a new line comes with a row to fill
   else if (act === "dell") { const [arr, i] = ruleEdAt(d, p); arr.splice(i, 1); }
   else if (act === "addc") { const [arr, i] = ruleEdAt(d, p); arr[i].while.push({ chip: null, what: null, obj: null, not: false }); }
