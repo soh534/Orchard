@@ -173,13 +173,11 @@ class ValueWords:
             raise ValueError("%r reads a benchmark beside the stock - not written for the engine yet (the door carries the stock alone)" % src)
         if name not in I.REGISTRY:
             raise ValueError("no indicator %r" % name)
-        ctor, self.kind, fan = I.REGISTRY[name]
-        keys = (fan(ps) if callable(fan) else fan) if fan else None
+        self.m, self.kind, keys = I.machine(src)                           # the one builder: an indicator of another line comes with its source's machine
         if keys and col not in keys:
             raise ValueError("%r has several columns (%s): name one" % (src, ", ".join(keys)))
         if not keys and col is not None:
             raise ValueError("%r has one column, not %r" % (src, col))
-        self.m = ctor(ps)
 
     def step(self, c):
         if self.sides is not None:
@@ -269,11 +267,27 @@ class Sourced:
             else:
                 self.value = self.m.step(c)
 
+def _source_line(spec):
+    """THE LINE AN AVERAGE IS OF, as a value key (2026-10-15): sma:20(atr:14) -> ('atr:14', None), sma:9(macd:12,26,9:hist) -> ('macd:12,26,9',
+    'hist'), on the average's own source (~s); None for an average of the candles' close - its words read the price."""
+    base, tk, res = I.split_source(spec)
+    inner = I.split_of(I.split_deriv(base)[0])[1]
+    if inner is None:
+        return None
+    m_ = I._OPERAND.match(inner.strip())
+    return (m_.group(1) + (("~s" + (tk or "") + ("/" + res if res else "")) if (tk or res) else ""), m_.group(2))
+
+
 def _value_keys(c):
     """The values a clause reads: [(spec, column)] - MACD's line and signal, any other indicator's one and the line its word compares it
     with (a swings indicator's state is its structure's, SwingWords.side)."""
     f = RL.family(c["src"])
-    return [(c["src"], col) for col in ("line", "sig")] if f == "macd" else [(s_, None) for s_ in _reads(c)] if f in ("price_line", "level") else []
+    if f == "macd":
+        return [(c["src"], col) for col in ("line", "sig")]
+    if f not in ("price_line", "level", "base"):
+        return []
+    sl = _source_line(c["src"]) if f == "price_line" else None
+    return [(s_, None) for s_ in _reads(c)] + ([sl] if sl else [])          # an average of a line: that line too, its words read it
 
 
 def _clauses(rule):
@@ -470,7 +484,7 @@ class Rule(CS.CandleStrategy):
             X, o = (c["src"], None), c.get("obj") or {}
             Y = (o["src"], None) if "src" in o else o.get("num")                # the object: another line (comparable - rules.check) or a level's number
             if w.startswith("price_"):
-                P = ("price@", c["src"]) if self._ext(c["src"]) else "price"     # a line read through Sourced is compared with its source's own price
+                P = _source_line(c["src"]) or (("price@", c["src"]) if self._ext(c["src"]) else "price")   # its source: the line it is of, read as any line is; else the price (a line read through Sourced: its source's own price)
                 form = {"price_cross_up": ("xup", P, X), "price_cross_down": ("xdn", P, X), "price_above": ("gt", P, X), "price_below": ("lt", P, X)}[w]
             else:
                 form = {"cross_up": ("xup", X, Y), "cross_down": ("xdn", X, Y), "above": ("gt", X, Y), "below": ("lt", X, Y)}[w]
@@ -1041,6 +1055,57 @@ def _selftest():
     run_rule("T", rb, Feed({"T": [(DAY, [day_a]), (FINE, full_b)]}), cal, execution=E.Execution("next_open", "next_open"), res="5m", end=_rig_end(cal, ub[1]))
     chk("THE FEED IS ASKED ONLY WHERE A DECISION CAN FALL INSIDE THE SESSION UNDER WAY: the trading-day rule (its next decision is day B's midnight) never reads day B - over hundreds of names the Strategy pane would ask each one's feed; the 5-minute rule reads it",
         n_first == 0 and len(asked) > 0, (n_first, len(asked)))
+    # AN INDICATOR OF ANOTHER LINE THROUGH THE DOOR (2026-10-15): the chart's column and the engine agree; the future cannot reach a decision
+    vv = [100, 100, 100, 500, 500, 500, 100, 100, 100, 100]
+    cands_v = [dict(c_, v=v_) for c_, v_ in zip(cands, vv)]
+    src_v = tape_of({"T": cands_v})
+    door_rows = lambda world: TL.Door(TL.Clock(XT.stretch(cal, days[-1], days[-1])[1]), world, cal).candles("T", DAY, None)   # the candles as the chart reads them (the accessor's units: millions of shares, millions of dollars)
+    rows_v = door_rows(src_v)
+
+    def fills_on(world, rule):
+        r = run_rule("T", rule, world, cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, days[-1]))[0]
+        return [(b, a, round(px, 4)) for b, a, px, _w in r["fills"]]
+
+    def by_column(col, n_, above, below):
+        out, held = [], False
+        for k in range(n_ - 1):
+            v_ = col[k]
+            if v_ is None:
+                continue
+            if not held and above(k):
+                out.append((k + 1, "in")); held = True
+            elif held and below(k):
+                out.append((k + 1, "out")); held = False
+        return out
+    N_ = 0.02                                                    # millions of dollars
+    floor_rule = {"buy": [{"while": [W("sma:2(dollars)", "above", {"num": N_})]}], "sell": [{"while": [W("sma:2(dollars)", "below", {"num": N_})]}]}
+    col_d = I._run("sma:2(dollars)", rows_v)
+    got_floor = [(b, a) for b, a, _px in fills_on(src_v, floor_rule)]
+    want_floor = by_column(col_d, len(rows_v), lambda k: col_d[k] > N_, lambda k: col_d[k] < N_)
+    vol_rule = {"buy": [{"when": W("sma:2(volume)", "price_cross_up")}], "sell": [{"when": W("sma:2(volume)", "price_cross_down")}]}
+    col_s, col_v = I._run("sma:2(volume)", rows_v), I._run("volume", rows_v)
+    xup = lambda k: k >= 1 and None not in (col_s[k], col_s[k - 1]) and col_v[k - 1] <= col_s[k - 1] and col_v[k] > col_s[k]
+    xdn = lambda k: k >= 1 and None not in (col_s[k], col_s[k - 1]) and col_v[k - 1] >= col_s[k - 1] and col_v[k] < col_s[k]
+    got_vol = [(b, a) for b, a, _px in fills_on(src_v, vol_rule)]
+    want_vol = by_column(col_s, len(rows_v), xup, xdn)
+    chk("THE SEAM: a dollar-volume floor (SMA 2 of dollar volume above $0.02M) and 'the volume crosses above / below its SMA 2' trade on the engine exactly "
+        "where the chart's own columns say, candle for candle - the engine feeding each line's machine through the door, the chart computing the column",
+        got_floor == want_floor and len(want_floor) >= 2 and got_vol == want_vol and len(want_vol) >= 1, (got_floor, want_floor, got_vol, want_vol))
+    base_rule = {"buy": [{"when": W("volume", "cross_up", {"num": 0.0003})}], "sell": [{"when": W("volume", "cross_down", {"num": 0.0003})}]}
+    got_base = [(b, a) for b, a, _px in fills_on(src_v, base_rule)]
+    chk("the chart's own volume as a line, against a number (millions of shares): it crosses above 300 shares at day 3's close (bought at day 4's open) and below at day 6's (sold at day 7's)",
+        got_base == [(4, "in"), (7, "out")], got_base)
+    K_ = 5
+    poison = [dict(c_, o=c_["o"] * 3, h=c_["h"] * 3, l=c_["l"] * 0.2, c=c_["c"] * 2, vw=c_["c"] * 2, v=c_["v"] * 40) if i_ > K_ else c_ for i_, c_ in enumerate(cands_v)]
+    src_p = tape_of({"T": poison})
+    clean_f, pois_f = fills_on(src_v, vol_rule), fills_on(src_p, vol_rule)
+    clean_d, pois_d = fills_on(src_v, floor_rule), fills_on(src_p, floor_rule)
+    upto = lambda fs: [f_ for f_ in fs if f_[0] <= K_]
+    side_next = lambda fs: [(b, a) for b, a, _px in fs if b == K_ + 1]
+    chk("THE FUTURE CANNOT REACH A DECISION: every candle after day 5 rewritten (prices tripled, volume x40) - the fills through day 5 and the side decided "
+        "at day 5's close are the same, for an average of volume and for a dollar-volume floor",
+        upto(clean_f) == upto(pois_f) and side_next(clean_f) == side_next(pois_f) and upto(clean_d) == upto(pois_d) and side_next(clean_d) == side_next(pois_d)
+        and len(upto(clean_f)) + len(upto(clean_d)) >= 2, (clean_f, pois_f, clean_d, pois_d))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

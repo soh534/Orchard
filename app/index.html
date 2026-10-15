@@ -1830,6 +1830,11 @@ const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = ne
 // the word moves a row between them; a row and the moment carry `off` (switched off), a line `off`
 // THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const CHART_LINES = [{ id: "close", key: "line", spec: "close", label: "price" }, { id: "volume", key: "line", spec: "volume", label: "volume" }, { id: "dollars", key: "line", spec: "dollars", label: "dollar volume" }];
+let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
+fetch("/machines").then(r => r.json()).then(m => { _machines = m || {}; srcCtl(); }).catch(() => {});
+function lineById(id) { return CHART_LINES.find(x => x.id === id) || activeInds.find(y => y.id === id) || null; }   // a rule's subject: one of the chart's own lines or an indicator on it
+function sourceWords(x, t) { const of = x ? indOfLabel(x) : null; return of ? t.replace("the price", "the " + of) : x && x.on ? t.replace("the price", x.on + "'s price") : t; }   // an average's words name its source: the price, the volume, ATR 14; a line on another ticker is compared with that ticker's own price
 const _vocab = {}, _vocabAsked = new Set();         // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
   if (!spec) { return null; }
@@ -1842,9 +1847,9 @@ function ruleVocab(spec) {                           // asked with the chart's s
 }
 function ruleOld(d) { return !!d.rule && ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln)); }   // written before the vocabulary: not converted (no scaffolding) - remove it and add it again
 function ruleChips(a, b) {                           // the indicators on the chart as a rule reads them: {x, spec, why} - why = the chart's reason it cannot be chosen (the engine's own come with its words)
-  return activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; });   // an indicator on another source reads there, as known at each of the rule's closes (2026-10-06)
+  return CHART_LINES.map(x => ({ x, spec: x.spec, why: null })).concat(activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; }));   // an indicator on another source reads there, as known at each of the rule's closes (2026-10-06)
 }
-function ruleFamily(id) { const x = activeInds.find(y => y.id === id), v = x ? ruleVocab(indSpec(x, 0, 10)) : null; return v && v.family ? v.family : null; }
+function ruleFamily(id) { const x = lineById(id), v = x ? ruleVocab(indSpec(x, 0, 10)) : null; return v && v.family ? v.family : null; }
 function ruleExecSuffix(d) {                         // THE CHIP'S EXECUTION (2026-10-03): "" for a chip made before chips stated one (the server says to add it again), null while the entry or the exits are not chosen
   if (!d.exec) { return ""; }
   return d.exec.entry && d.exec.exit ? "~x" + [d.exec.entry, d.exec.exit, d.exec.unclear].filter(Boolean).join("/") : null;
@@ -1911,15 +1916,15 @@ function ruleServer(d, a, b) {                       // the chip's rule as the e
 }
 function ruleMoment(ln) { return ln.when && !ln.when.off ? ln.when : null; }   // the line's moment row, when it is on
 function ruleLineOff(ln) { return !!ln.off || ((!!ln.when || ln.while.length > 0) && !ruleMoment(ln) && ln.while.every(c => c.off)); }   // switched off, or every row of it switched off
-function ruleVocabOf(id) { const x = activeInds.find(y => y.id === id); return x ? ruleVocab(indSpec(x, 0, 10)) : null; }
+function ruleVocabOf(id) { const x = lineById(id); return x ? ruleVocab(indSpec(x, 0, 10)) : null; }
 function ruleWords(c, part) {                        // one row in words: its indicator's name and the engine's words for it
-  const nm = id => { const x = activeInds.find(y => y.id === id); return x ? indLabel(x) : "(removed)"; };
+  const nm = id => { const x = lineById(id); return x ? indLabel(x) : "(removed)"; };
   if (c.chip == null) { return "(choose)"; }
-  const x = activeInds.find(y => y.id === c.chip), v = x ? ruleVocab(indSpec(x, 0, 10)) : null;
+  const x = lineById(c.chip), v = x ? ruleVocab(indSpec(x, 0, 10)) : null;
   const w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
   const ob = !c.obj ? "" : "chip" in c.obj ? " " + (c.obj.chip == null ? "(a line)" : nm(c.obj.chip)) : " " + (c.obj.num == null ? "(a number)" : c.obj.num);
-  const t2 = x && x.on ? t.replace("the price", x.on + "'s price") : t;   // a line on another ticker is compared with that ticker's own price
+  const t2 = sourceWords(x, t);
   return (/\bit\b/.test(t2) ? t2.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t2) + ob;
 }
 function ruleLineWords(ln) {
@@ -1952,15 +1957,16 @@ function ruleEdRender() {
     if (!r || r.why) { return sel(p, "what", opt("", "choose ...", "", false)); }
     const taken = !moment && !!ln.when, known = r.v.when.concat(r.v.while).some(w => w[0] === c.what);
     return sel(p, "what", (known ? "" : opt("", "choose ...", "", false))
-      + `<optgroup label="the moment it\u2026 (one per line)">` + r.v.when.map(w => opt(w[0], w[1] + (taken ? "  (this line has its moment)" : ""), c.what, taken)).join("") + `</optgroup>`
-      + `<optgroup label="while it\u2026">` + r.v.while.map(w => opt(w[0], w[1], c.what, false)).join("") + `</optgroup>`);
+      + `<optgroup label="the moment it\u2026 (one per line)">` + r.v.when.map(w => opt(w[0], sourceWords(r.x, w[1]) + (taken ? "  (this line has its moment)" : ""), c.what, taken)).join("") + `</optgroup>`
+      + `<optgroup label="while it\u2026">` + r.v.while.map(w => opt(w[0], sourceWords(r.x, w[1]), c.what, false)).join("") + `</optgroup>`);
   };
   const objHtml = (c, p, part) => {                 // the object a word takes: a level's number, or another line on the chart that measures the same (its words say which: "number", "line", "number|line")
     if (!c.obj) { return ""; }
     const r = C.find(r_ => r_.x.id === c.chip), w = r && !r.why ? r.v[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : ["number"];
-    const num = `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">`;
+    const unit = r && r.v && r.v.measures ? ({ volume: "M shares", dollars: "$M" })[r.v.measures[0]] : null;   // the dataset's units: volume in millions of shares, dollar volume in millions of dollars
+    const num = `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">` + (unit ? `<span class="rword">${unit}</span>` : "");
     if (!kinds.includes("line")) { return num; }
-    const same = r2 => !r2.why && r2.v && r2.v.measures && r2.x.id !== c.chip && r2.spec !== r.spec && JSON.stringify(r2.v.measures) === JSON.stringify(r.v.measures);   // comparable: another line measuring the same thing (rules.comparable)
+    const same = r2 => !r2.why && r2.v && r2.v.measures && r2.x.key !== "line" && r2.x.id !== c.chip && r2.spec !== r.spec && JSON.stringify(r2.v.measures) === JSON.stringify(r.v.measures);   // comparable: another line measuring the same thing (rules.comparable)
     const lines = r && r.v && r.v.measures ? C.filter(same) : [], cur = "chip" in c.obj ? c.obj.chip : "num";
     const none = lines.length ? "" : opt("", "(no line on the chart measures the same - add one)", null, true);
     const pick = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + lines.map(r2 => opt(r2.x.id, indLabel(r2.x), cur, false)).join("") + none
@@ -2004,7 +2010,7 @@ function ruleNewClause(v, part, not) {               // the row for what was jus
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
   if (v === "fact:last") { return { fact: "lost", not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
-  const id = +v, voc = ruleVocabOf(id), w = voc && voc[part] ? voc[part][0] : null;
+  const id = CHART_LINES.some(x => x.id === v) ? v : +v, voc = ruleVocabOf(id), w = voc && voc[part] ? voc[part][0] : null;   // one of the chart's own lines keeps its name; an indicator its number
   const c = { chip: id, what: w ? w[0] : null, obj: null };
   c.obj = ruleNewObj(c, part);
   if (part === "while") { c.not = not; }
@@ -2029,12 +2035,27 @@ function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOU
   if (meta.stopped) { lines.push({ name: meta.stopped + (meta.stopped > 1 ? " trades" : " trade") + " held a member that stopped trading - counted at its last close", arr: [], color: d.color, quiet: false }); }   // a cluster's trade (library/basket_strategy.py)
   return false;
 }
-function indSpec(d, a, b) {                          // a chip's spec: its own, and its source when it lives on another (~s: QQQ / SPY, a set candle size - the server computes it there and reads it at the chart's candles)
-  const s = indSpecOwn(d, a, b);
+function indSpec(d, a, b) {                          // a chip's spec: its own, the line it is of, and its source when it lives on another (~s: QQQ / SPY, a set candle size - the server computes it there and reads it at the chart's candles)
+  const s = indSpecLine(d, a, b);
   return s && (d.on || d.sres) ? s + "~s" + (d.on || "") + (d.sres ? "/" + d.sres : "") : s;
+}
+function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WHERE IT LIVES (2026-10-15): its own, and the line it is of - name:params(line) - the chart's volume or dollar volume, or another chip's own spec (its column after it); null when that chip is gone
+  const s = indSpecOwn(d, a, b);
+  if (!s || (!d.of && d.ofId == null)) { return s; }
+  if (d.of) { return s + "(" + d.of + ")"; }
+  const x = activeInds.find(y => y.id === d.ofId), inner = x ? indSpecLine(x, a, b) : null;
+  return inner ? s + "(" + inner + (d.ofCol ? ":" + d.ofCol : "") + ")" : null;
+}
+function indOfLabel(d) { if (d.of) { return d.of === "dollars" ? "dollar volume" : "volume"; } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
+function homeOf(d) {                                 // WHERE A CHIP DRAWS (2026-10-15): an indicator of a line where that line lives - "price", "vol" (the volume pane), or the id of the pane chip it sits on
+  if (IND_SERVER[d.key] !== "overlay") { return d.id; }
+  if (d.of) { return "vol"; }
+  if (d.ofId != null) { const x = activeInds.find(y => y.id === d.ofId); return x ? homeOf(x) : "price"; }
+  return "price";
 }
 function daysMade(d) { return d.unit === "d" || d.lateUnit === "d"; }   // made with a period counted in days (before 2026-10-08): not converted - its label says to remove it and add it again
 function indSpecOwn(d, a, b) {
+  if (d.key === "line") { return d.spec; }      // the chart's own lines: close, volume, dollars
   if (daysMade(d)) { return null; }
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)); }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
@@ -2137,6 +2158,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   }
   reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
+  const volLines = [], toPane = [];                  // AN INDICATOR OF A LINE DRAWS WHERE THAT LINE LIVES (2026-10-15): on the volume pane, or on the pane of the indicator it is of
   const landed = new Map();                           // strategy chip id -> "ok" | "refused": the runs this layer holds (a chip absent from it is still being worked out)
   let rangePane = null, dvolPane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
@@ -2242,7 +2264,13 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       bands.push({ up, lo, color: d.color, src: "chip" + d.id });
       continue;
     }
-    if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
+    if (r.kind === "overlay") {
+      const ln = { name, arr: C[r.spec] || [], color: d.color, w: 1.2 }, h = homeOf(d);
+      if (h === "vol") { volLines.push((d.of === "dollars") === $("volDollar").checked ? ln : { ...ln, arr: [], name: name + " - drawn while the volume pane shows " + (d.of === "dollars" ? "dollars" : "shares") }); }   // the volume pane shows one unit at a time
+      else if (h !== "price") { toPane.push({ id: h, ln }); }
+      else { lines.push(ln); }
+      continue;
+    }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
     else if (d.key === "sweff") {
       const raw = C[r.spec + ":eff"] || [], last0 = ((src(r).meta || {})[r.spec] || {}).effLast, abs = !!d.abs;
@@ -2314,7 +2342,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
   route();
-  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands, bench, landed };
+  for (const t of toPane) { const P = panes.find(p2 => p2.d && p2.d.id === t.id); if (P && P.opts && P.opts.lines) { P.opts.lines.push(t.ln); } }   // onto the pane of the indicator it is of
+  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, volLines, bands, bench, landed };
   _indHeld.set(_indSeriesKey(A), { specs: holdReqs.map(r => r.spec).join(","), layer });   // landed: this is what holds for this series while the next window loads
   while (_indHeld.size > 12) { _indHeld.delete(_indHeld.keys().next().value); }
   return layer;
@@ -2980,11 +3009,12 @@ function swBBLbl(d) { return d.bb ? " \u00b7 outside Bollinger " + d.bb.n + "\u0
 function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + " candles" : ""; }
 function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
 function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a person says it - the server's words (/calendar words: exchange_time.words)
-function indLabel(d) {                            // chip + pane label: its own, and where it lives when that is another source
-  const s = indLabelOwn(d) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
+function indLabel(d) {                            // chip + pane label: its own, the line it is of, and where it lives when that is another source
+  const s = indLabelOwn(d) + (indOfLabel(d) ? " of " + indOfLabel(d) : "") + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s;
 }
 function indLabelOwn(d) {
+  if (d.key === "line") { return d.label; }      // the chart's own lines: price, volume, dollar volume
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
   if (d.key === "rvwap") { return "range VWAP"; }
@@ -3430,7 +3460,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const va = volArr(inst.vol, inst.vw, px);
   const onExch = V.offexFrac ? va.map((v, i) => (v != null && V.offexFrac[i] != null) ? v * (1 - V.offexFrac[i]) : null) : null;   // on-exchange (lit) portion; the amber cap is the rest
   const offexNote = V.offexNote || null, offexProg = V.offexProg || null;
-  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro, rGutter: priceOpts.rGutter }) : null;
+  _svx = hasVol ? plotPane($("volChart"), a, b, { lines: (ind && ind.volLines) || [], bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro, rGutter: priceOpts.rGutter }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
   // INDEX COMPANION PANES (SPY / QQQ): the index's OWN candles at the same resolution and window (the same
   // series address with the ticker swapped), aligned bar-for-bar to the stock's bars by the server's bucket
@@ -3533,6 +3563,7 @@ function _normCmfColors() {
   if (conv && fine) { conv.color = "#7ad1ff"; fine.color = "#ffb454"; }   // conventional = blue, fine = amber
 }
 function renderChips() {
+  fillSrcLines();                                   // the source list follows the chips on the chart
   _normCmfColors();
   $("indChips").innerHTML = activeInds.map((d, idx) =>
     `<span class="chip${d.hide ? " off" : ""}${STRATEGY_KEYS.includes(d.key) ? " strat" : ""}" data-idx="${idx}" title="${d.hide ? "hidden — click to show" : "click to hide (keeps the chip; ✕ removes)"}" style="border-color:${d.color};color:${d.color}">${d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d)}${d.key === "rule" ? `<span class="ce" data-idx="${idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
@@ -3548,6 +3579,23 @@ function srcCtl() {
   const on = !SRC_NOT.includes(addType()), sres = on && !SRES_NOT.includes(addType());
   for (const id of ["indOnLbl", "indOn"]) { $(id).style.display = on ? "" : "none"; }
   for (const id of ["indSresLbl", "indSres"]) { $(id).style.display = sres ? "" : "none"; }
+  fillSrcLines();
+}
+function fillSrcLines() {
+  const el = $("indOn"), was = el.value;
+  for (const o of [...el.options]) { if (o.value.startsWith("line:") || o.value.startsWith("chip:")) { o.remove(); } }
+  const m = _machines[addType()];
+  if (m && m.reads === "c") {
+    const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); };
+    add("line:volume", "volume"); add("line:dollars", "dollar volume");
+    for (const x of activeInds) {
+      const nm = ((indSpecOwn(x, 0, 10) || "").match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm];
+      if (!mx || !mx.source || x.key === "hull" || IND_WINDOWED.has(x.key) || STRATEGY_KEYS.includes(x.key)) { continue; }   // a line with its own candle-by-candle machine; Hull's length follows the view
+      if (mx.lines) { for (const col of mx.lines) { add("chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col); } }
+      else { add("chip:" + x.id, indLabel(x)); }
+    }
+  }
+  if ([...el.options].some(o => o.value === was)) { el.value = was; }
 }
 function ratioCtl() {
   const on = addType() === "ratio";
@@ -3598,8 +3646,11 @@ $("indAdd").addEventListener("click", async () => {
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
   if (!SRC_NOT.includes(key)) {
-    if ($("indOn").value) { d.on = $("indOn").value; const bp = BENCH_PANES.find(x => x.tk === d.on); if (bp) { $(bp.box).checked = true; } }   // its pane turns on with it
-    if ($("indSres").value && !SRES_NOT.includes(key)) { d.sres = $("indSres").value; }
+    const sv = $("indOn").value;
+    if (sv.startsWith("line:")) { d.of = sv.slice(5); $("volDollar").checked = d.of === "dollars"; }   // AN INDICATOR OF THE CHART'S VOLUME OR DOLLAR VOLUME (2026-10-15): drawn on the volume pane, which turns to its unit
+    else if (sv.startsWith("chip:")) { const [, id, col] = sv.split(":"), sx = activeInds.find(y => y.id === +id); d.ofId = +id; if (col) { d.ofCol = col; } if (sx && sx.on) { d.on = sx.on; } if (sx && sx.sres) { d.sres = sx.sres; } }   // AN INDICATOR OF ANOTHER: it lives where its source lives
+    else if (sv) { d.on = sv; const bp = BENCH_PANES.find(x => x.tk === d.on); if (bp) { $(bp.box).checked = true; } }   // its pane turns on with it
+    if ($("indSres").value && !SRES_NOT.includes(key) && d.ofId == null) { d.sres = $("indSres").value; }
   }
   if (STRATEGY_KEYS.includes(key) && $("indCosts").checked) {
     d.costs = { ps: Math.max(0, +$("indCostPS").value || 0), min: Math.max(0, +$("indCostMin").value || 0), sh: Math.max(1, Math.round(+$("indCostSh").value || 100)), slip: Math.max(0, (+$("indCostSlip").value || 0)) / 100 };

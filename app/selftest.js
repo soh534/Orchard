@@ -3000,9 +3000,11 @@
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
       set("buy.0.while.0", "chip", String(e50.id)); set("buy.0.while.0", "what", "cross_up");
-      const offIds = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled).map(o => +o.value), offered = offIds.join();
+      const offAll = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled).map(o => o.value);
+      const takesNum = offAll.includes("num");
+      const offIds = offAll.filter(v => v !== "num").map(v => +v), offered = offAll.join();
       const PL = ["sma", "ema", "kama", "vwema", "wma", "hull"];   // the chart may hold other indicators (a restored layout): every one offered must be this chart's price line
-      const offeredOk = offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && !offIds.includes(e50.id)
+      const offeredOk = takesNum && offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && !offIds.includes(e50.id)
         && offIds.every(id => { const x = activeInds.find(y => y.id === id); return !!x && PL.includes(x.key) && (!x.on || x.on === tk0); });
       set("buy.0.when", "obj", String(s200.id));
       set("sell.0.while.0", "chip", String(e50.id)); set("sell.0.while.0", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
@@ -3817,6 +3819,86 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("volOffex").checked = was; $("volOffex").dispatchEvent(new Event("change")); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
+  });
+
+  // pane, SMA 20 of dollar volume on the volume pane - and the served values those of the source's own column, by hand
+  await step("an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand", async () => {
+    const NAME = "an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand";
+    const n0 = activeInds.length, typeWas = $("indType").value, dlWas = $("volDollar").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; paint(); await settled();
+      await until(() => Object.keys(_machines).length > 0, 15000);
+      const pick = type => { $("indType").value = type; $("indType").dispatchEvent(new Event("change")); };
+      const add = (type, period, on) => { pick(type); $("indPeriod").value = period; $("indOn").value = on; $("indAdd").click(); return activeInds[activeInds.length - 1]; };
+      const atr = add("atr", 14, "");
+      pick("atr"); const atrLines = [...$("indOn").options].filter(o => /^(line|chip):/.test(o.value)).length;   // ATR reads whole candles: no line to be fed
+      pick("sma"); const offers = [...$("indOn").options].map(o => o.value);
+      const listOk = atrLines === 0 && offers.includes("line:volume") && offers.includes("line:dollars") && offers.includes("chip:" + atr.id);
+      const sa = add("sma", 20, "chip:" + atr.id), sd = add("sma", 20, "line:dollars");
+      const specA = indSpec(sa, 0, 10), specD = indSpec(sd, 0, 10), atrS = indSpec(atr, 0, 10);
+      const labelsOk = indLabel(sa) === indLabelOwn(sa) + " of " + indLabelOwn(atr) && indLabel(sd) === indLabelOwn(sd) + " of dollar volume" && specA === "sma:20(" + atrS + ")" && specD === "sma:20(dollars)";
+      paint();
+      const texts = el => [...el.querySelectorAll("text")].map(x => (x.childNodes[0] && x.childNodes[0].nodeValue) || "");
+      const onPane = await until(() => { paint(); return texts($("volChart")).some(x => x.startsWith(indLabel(sd))) && [...document.querySelectorAll("svg")].some(g => g.id !== "priceChart" && texts(g).some(x => x.startsWith(indLabel(sa)))); }, 30000);
+      const notOnPrice = !texts($("priceChart")).some(x => x.startsWith(indLabel(sa)) || x.startsWith(indLabel(sd)));
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + [specA, atrS, specD, "dollars"].map(encodeURIComponent).join(",")).then(x => x.json());
+      const mean20 = (col, i) => { const w = col.slice(i - 19, i + 1); return w.length === 20 && w.every(v => v != null) ? w.reduce((x, y) => x + y, 0) / 20 : null; };
+      const N = r.cols[specA].length, i = N - 2;
+      const near = (x, y) => x != null && y != null && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
+      const valsOk = near(r.cols[specA][i], mean20(r.cols[atrS], i)) && near(r.cols[specD][i], mean20(r.cols["dollars"], i));
+      ok = listOk && labelsOk && onPane && notOnPrice && valsOk && $("volDollar").checked;
+      note = "the source list: ATR offers no line=" + (atrLines === 0) + ", SMA offers volume, dollar volume and ATR=" + listOk + " | labels and specs=" + labelsOk + " (" + indLabel(sa) + ", " + specA + "; " + indLabel(sd) + ", " + specD + ") | drawn where their line lives=" + onPane + ", not on price=" + notOnPrice + " | values = the source's column averaged by hand=" + valsOk + " | the volume pane turned to dollars=" + $("volDollar").checked;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); renderChips(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("volDollar").checked = dlWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, NAME, note);
+  });
+
+  // nothing added first; the chart's own line takes a number (in its unit); an average of dollar volume says "the dollar volume" and takes a number
+  // or another dollar-volume line, never price; the engine runs the rule
+  await step("the chart's own lines in every rule row: price, volume, dollar volume offered as a moment and as a condition; a dollar-volume floor in $M; an average of dollar volume names its source; the engine runs it", async () => {
+    const NAME = "the chart's own lines in every rule row: price, volume, dollar volume offered as a moment and as a condition; a dollar-volume floor in $M; an average of dollar volume names its source; the engine runs it";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      const sd = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20, of: "dollars" }, sp = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 50 };
+      activeInds.push(sd, sp); renderChips();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+      await until(() => ["close", "volume", "dollars"].every(x => ruleVocab(x) !== undefined) && [sd, sp].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the editor holds: " + [...ed.querySelectorAll("[data-p]")].map(x => x.dataset.p + "/" + x.dataset.f).join(" ")); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const subj = [...el("buy.0.while.0", "chip").options].filter(o => !o.disabled).map(o => o.value);
+      const offered = ["close", "volume", "dollars", String(sd.id)].every(v => subj.includes(v));
+      set("buy.0.while.0", "chip", "dollars");
+      const grp = (p2, lbl) => [...el(p2, "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')].map(o => o.value);
+      const asMoment = grp("buy.0.while.0", "the moment it").join() === "cross_up,cross_down" && grp("buy.0.while.0", "while it").join() === "above,below";
+      set("buy.0.while.0", "what", "above");
+      const numOnly = !!el("buy.0.while.0", "num") && !el("buy.0.while.0", "obj") && el("buy.0.while.0", "num").parentElement.textContent.includes("$M");
+      set("buy.0.while.0", "num", "50");
+      set("sell.0.while.0", "chip", String(sd.id));
+      const wtext = [...el("sell.0.while.0", "what").options].map(o => o.textContent);
+      const named = wtext.some(x => x.startsWith("the dollar volume crosses above it")) && !wtext.some(x => x.includes("the price"));
+      set("sell.0.while.0", "what", "below");
+      const objs = [...el("sell.0.while.0", "obj").options].map(o => o.value);
+      const objOk = objs.includes("num") && !objs.includes("close") && !objs.includes(String(sp.id));   // a number or another dollar-volume line - never price, never an average of price
+      set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "50");
+      set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
+      const spec = indSpec(d, 0, 10);
+      const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
+      const err = r.error || ((r.meta || {})[spec] || {}).error || null, R = (r.rects || {})[spec] || [];
+      const runs = !!spec && !err && R.length >= 1;
+      ok = offered && asMoment && numOnly && named && objOk && runs;
+      note = "price, volume, dollar volume and the average offered=" + offered + " | dollar volume speaks moments and states against a number=" + asMoment + " | a number alone, in $M=" + numOnly + " | the average names its source=" + named + " | its objects a number, never price=" + objOk + " (" + objs.join(",") + ") | the engine ran it: " + (err || R.length + " trades");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, NAME, note);
   });
 
   // a click on its legend entry turns it on and the request appears
