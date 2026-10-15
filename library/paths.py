@@ -26,7 +26,7 @@ MACRO = DATA / "macro.json"        # the macro lines' series
 CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)
 SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
 WATCHLIST = DATA / "watchlist.txt"        # every watched name (watchlist.py)
-STRATEGIES = (STATE / "strategies.json") if os.environ.get("ORCHARD_STATE") else DATA / "strategies.json"   # YOUR SAVED STRATEGIES (saved_strategies.py, 2026-10-15): in git beside the watchlist; an instance whose state is relocated (a dev or verify server) keeps its own in its state - its saves never reach the machine's
+STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (LOCAL.parent / "library" / "data" / "strategies.json")).resolve()
 
 
 def books_dir(state=None):

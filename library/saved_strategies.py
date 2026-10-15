@@ -3,8 +3,8 @@ saved strategy is a recipe that rebuilds itself on any chart: its buy and sell l
 an indicator's, or the chart's own line on its candles - close~s/1D), its execution and costs, where it lives (on), and the indicators its
 rows read as the page defines them (each beside its spec - the one identity: adding the recipe reuses a chip on the chart that computes the
 same line). A name is one strategy: saving under a name replaces it. The file is written whole (fileio) and reaches GitHub when it is
-committed, as the watchlist does. An instance whose state is relocated (a dev or verify server: ORCHARD_STATE) keeps its own file in its
-state (paths.STRATEGIES) - its saves never reach the machine's.
+committed, as the watchlist does. One list for the machine: the live and the dev server read and write the live
+checkout's file; a test server (the suite's, the gate's) is given a throwaway copy of it (paths.STRATEGIES).
 
   every(path=None)               {name: recipe}, in name order
   save(name, recipe, path=None)  -> all

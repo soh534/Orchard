@@ -117,6 +117,9 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
     env.setdefault("ORCHARD_STATE", str(paths.verify_state(ROOT)))
     env["PYTHONIOENCODING"] = "utf-8"
     Path(env["ORCHARD_STATE"]).mkdir(parents=True, exist_ok=True)
+    strat = Path(env["ORCHARD_STATE"]) / "strategies.json"   # THE TEST SERVER'S OWN SAVED STRATEGIES (2026-10-16): a throwaway copy of the machine's list - a test save never reaches it
+    strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
+    env["ORCHARD_STRATEGIES"] = str(strat)
     slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
     srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
