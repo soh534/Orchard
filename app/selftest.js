@@ -3990,6 +3990,31 @@
     log(ok, NAME, note);
   });
 
+  // by hand from the chart's candles; a rule reads it against a number
+  await step("IBS through the add row: drawn in its own pane, its values (close - low) / (high - low) of the chart's own candles by hand, none where a candle has no range; a rule reads it against a number", async () => {
+    const NAME = "IBS through the add row: drawn in its own pane, its values (close - low) / (high - low) of the chart's own candles by hand, none where a candle has no range; a rule reads it against a number";
+    const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; paint(); await settled();
+      $("indType").value = "ibs"; $("indType").dispatchEvent(new Event("change")); $("indOn").value = ""; $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], spec = indSpec(d, 0, 10);
+      const noParam = $("indPeriod").style.display === "none";
+      const texts = el => [...el.querySelectorAll("text")].map(x => (x.childNodes[0] && x.childNodes[0].nodeValue) || "");
+      const drawn = await until(() => { paint(); return [...document.querySelectorAll("svg")].some(g => g.id !== "priceChart" && texts(g).some(x => x.startsWith(indLabel(d)))); }, 30000);
+      const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&t0=" + (_life[1] - 300 * 86400000);
+      const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
+      const col = r.cols[spec], cs = cj.candles, hand = cs.map(c => (c.h != null && c.l != null && c.h > c.l) ? (c.c - c.l) / (c.h - c.l) : null);
+      const valsOk = col.length === cs.length && col.every((v, i) => (v == null && hand[i] == null) || (v != null && hand[i] != null && Math.abs(v - hand[i]) < 1e-9)) && col.some(v => v != null);
+      const v = await fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(ID.AAPL)).then(x => x.json());
+      const words = v.words || v, level = words.family === "level" && (words.when || []).some(w => w[0] === "cross_up" && /number/.test(w[2] || ""));
+      ok = spec === "ibs" && noParam && drawn && valsOk && level;
+      note = "spec " + spec + ", no parameter box=" + noParam + " | drawn in its own pane=" + drawn + " | served = (close - low) / (high - low) of the chart's candles=" + valsOk + " | a level against a number=" + level;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); renderChips(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, NAME, note);
+  });
+
   // a click on its legend entry turns it on and the request appears
   await step("volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears", async () => {
     const NAME = "volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears";

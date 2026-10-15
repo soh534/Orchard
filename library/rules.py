@@ -28,7 +28,7 @@ THE VOCABULARY - each indicator family's own words (WORDS), the one list the edi
   price line  (sma, ema, kama, vwema, wma, hull - an average, in its source's units: the price, or the line it is of, sma:20(dollars))
               when: its source crosses above / below it, it crosses above / below a number or another line measuring the same; while:
               its source above / below it, it above / below a number or another line measuring the same
-  level       (rsi, adx, chop, cmf, atr, range %, $ volume, beta, wiggle, a ratio of two indicators) when: crosses above / below a
+  level       (rsi, connors rsi, ibs, adx, chop, cmf, atr, range %, $ volume, beta, wiggle, a ratio of two indicators) when: crosses above / below a
               number or another line of its kind; while: above / below a number or another line of its kind
   A LINE AGAINST ANOTHER LINE (2026-10-09): two
   lines are COMPARABLE when they measure the same thing (measures) - price lines of the same security (the chart's own, or the same
@@ -74,7 +74,7 @@ WORDS = {
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be: "number", "line" or "number|line"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
 BASE_LINES = {"close": ("price", True), "volume": ("volume", True), "dollars": ("dollars", False)}   # the chart's own lines: what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
-LEVELS = ("rsi", "crsi", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
+LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a level
 
