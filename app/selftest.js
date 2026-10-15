@@ -510,7 +510,7 @@
     let note = "";
     try {
       await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.ends[S0.n - 1] >= _edge; }, 30000);   // the edge known and the unit's slots laid to it (the slot under way among them)
-      const R = cursorRange("map");
+      applyCursorRange("map"); const R = cursorRange("map");   // the slider's bounds at the edge's slot before the hand lands there (a value past the old max would clamp)
       $("slider").value = R.hi; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
       await until(() => paneT("map") === _edge && mapStamp("asof") === paneLabel("map", _edge) && +(mapStamp("rows") || 0) > 10, 120000); paint();
       const atEdge = paneT("map") === _edge, said = mapStamp("asof") === paneLabel("map", _edge), tiles = +(mapStamp("rows") || 0);

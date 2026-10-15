@@ -367,7 +367,7 @@ class _Series:
             k0, k1 = C.days_for(self.cal, self.size, self.to, end)
             if k1 >= k0:
                 self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
-                cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, end, SESSION)
+                cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, end)
                 self._seen[k0:k1 + 1] = cov.seen
                 got = C.reduce(cov, self.size, self.cal, self.to, end, SESSION)
                 got = {f: v[(got["start"] >= self.to) & (got["start"] < end)] for f, v in got.items()}
@@ -466,7 +466,7 @@ class Door:
         k0, k1 = C.days_for(self._cal, size, sp[0], now)
         if k1 < k0:
             return None
-        got = C.reduce(C.cover(recs, size, self._cal, k0, k1, now, SESSION), size, self._cal, sp[0], now, SESSION)
+        got = C.reduce(C.cover(recs, size, self._cal, k0, k1, now), size, self._cal, sp[0], now, SESSION)
         i = np.flatnonzero(got["start"] == sp[0])
         if not len(i):
             return None
