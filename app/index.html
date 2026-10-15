@@ -449,6 +449,7 @@
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show SPY (the S&amp;P 500) in its own pane above the stock, as the QQQ pane shows QQQ: same dates, its own price scale; an indicator added 'on SPY' draws there"><input type="checkbox" id="showSpy"> SPY</label>
     <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
+    <label style="display:none"><input type="checkbox" id="volEffort"> effort</label>   <!-- the effort highlight (heavy volume against its own recent median, record volume rimmed gold): OFF by default (its two server passes over the history cost every chart), toggled from the volume pane's legend -->
     <label style="display:none"><input type="checkbox" id="volOffex"> off-exchange</label>   <!-- the off-exchange split: OFF by default, toggled from the volume pane's legend; input kept here for state + persistence -->
     <span class="hgrp"><span class="glbl">profile</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range, out of the finest candles stored under the visible ones; gold = POC, shaded = 70% value area. FOLLOWS the volume pane's ☑ $vol toggle: in dollar mode each level holds turnover (shares × that level's price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded."><input type="checkbox" id="showVP"> on</label>
@@ -2082,8 +2083,10 @@ function indRequests(a, b) {                          // the visible chips the s
   }
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
   const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (daily family: the minute months for the visible days, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
-  out.push({ d: null, spec: "effort:20," + dl, kind: "vol", windowed: false });
-  out.push({ d: null, spec: "effpct:250," + dl, kind: "vol", windowed: false });
+  if ($("volEffort").checked) {
+    out.push({ d: null, spec: "effort:20," + dl, kind: "vol", windowed: false });
+    out.push({ d: null, spec: "effpct:250," + dl, kind: "vol", windowed: false });
+  }
   if ($("volOffex").checked) { out.push({ d: null, spec: "offex:20", kind: "flow", windowed: true }); }
   if ($("showEarn").checked) { out.push({ d: null, spec: "earn", kind: "events", windowed: false }); }    // earnings markers + EPS bars, landed on these candles by the server (viz/events.py)
   if ($("showMacro").checked) { out.push({ d: null, spec: "macro", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
@@ -2847,7 +2850,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (nb.width > 0) { svg.insert("rect", () => nt.node()).attr("x", nb.x - 4).attr("y", nb.y - 2).attr("width", nb.width + 8).attr("height", nb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.9); }
   }
   let lx = pl + 4;
-  for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color, volToggle: svgEl.id === "volChart" }] : []).concat((bars && svgEl.id === "volChart") ? [{ name: "off-exchange", color: "#e0a52e", offexToggle: true }] : []).concat(opts.histName ? [{ name: opts.histName, color: "#8fae9d", impactToggle: opts.histToggle }] : [])) {
+  for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color, volToggle: svgEl.id === "volChart" }] : []).concat((bars && svgEl.id === "volChart") ? [{ name: "effort", color: "#ffd24a", toggle: { on: $("volEffort").checked, tip: "click to highlight heavy volume - each candle against the median of its prior 20, record volume rimmed gold (two server passes over the history: off by default)", click: () => { const cb = $("volEffort"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); } } }, { name: "off-exchange", color: "#e0a52e", offexToggle: true }] : []).concat(opts.histName ? [{ name: opts.histName, color: "#8fae9d", impactToggle: opts.histToggle }] : [])) {
     if (L.quiet) { continue; }                      // the spectrum's family lines: drawn, but represented by their one labeled entry
     let nm = L.name, col = L.color;
     if (L.volToggle) { const on = $("volDollar").checked; nm = (on ? "☑ " : "☐ ") + nm; col = on ? "#22d3ee" : "#9aa3ad"; }   // the $vol toggle lives ON the volume pane: click the legend to switch share <-> dollar volume (turnover)
@@ -3866,6 +3869,7 @@ $("indChips").addEventListener("click", e => {
   renderChips(); _stockKey = ""; render();
 });
 $("volDollar").addEventListener("change", () => { _stockKey = ""; render(); });   // volume pane: shares <-> dollar volume (turnover)
+$("volEffort").addEventListener("change", () => { _stockKey = ""; render(); queueSave(); });   // volume pane: the effort highlight on / off
 $("volOffex").addEventListener("change", () => { _stockKey = ""; render(); queueSave(); });   // volume pane: the off-exchange split on / off
 $("ethMode").addEventListener("change", () => { _stockKey = ""; render(); });   // extended hours: rebuild from the other bar set (the /candles eth param keys the fetch)
 $("groupAvg").addEventListener("change", () => { _stockKey = ""; render(); queueSave(); $("status").textContent = "group average: " + ($("groupAvg").value === "hold" ? "bought and held from the open of the candle after the one it was chosen from" : "rebalanced at each candle of the size it was chosen from"); });
@@ -4232,7 +4236,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
