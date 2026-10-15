@@ -3957,6 +3957,39 @@
     log(ok, NAME, note);
   });
 
+  // least 5 candles of 1 day" - and every closed trade the engine makes is sold at the open after its fifth close
+  await step("the position held: greyed in a buy line; a sell line held at least 5 candles of 1 day sells every trade at the open after its fifth close", async () => {
+    const NAME = "the position held: greyed in a buy line; a sell line held at least 5 candles of 1 day sells every trade at the open after its fifth close";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; ruleEdRender();
+      await until(() => ruleVocab("close") !== undefined, 15000); ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const heldOpt = p2 => [...el(p2, "chip").options].find(o => o.value === "fact:held");
+      const greyedInBuy = !!heldOpt("buy.0.while.0") && heldOpt("buy.0.while.0").disabled && /nothing is held/.test(heldOpt("buy.0.while.0").textContent) && !heldOpt("sell.0.while.0").disabled;
+      set("buy.0.while.0", "chip", "close"); set("buy.0.while.0", "res", "1D"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "num", "0");
+      set("sell.0.while.0", "chip", "fact:held"); set("sell.0.while.0", "op", ">="); set("sell.0.while.0", "r", "5"); set("sell.0.while.0", "res", "1D");
+      set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
+      const text = ruleText(d), said = text.includes("the position has been held at least 5 candles \u00b7 " + sizeWords("1D"));
+      const spec = indSpec(d, 0, 10);
+      const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&t0=" + (_life[1] - 200 * 86400000) + "&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
+      const err = r.error || ((r.meta || {})[spec] || {}).error || null, R0 = ((r.rects || {})[spec] || []).filter(x => x.why !== "open"), R = R0.filter(x => x.a > 0);   // closed trades bought inside the window (one bought before it is drawn from the window's first candle)
+      const fifth = R.length >= 3 && R.every(x => x.b - x.a === 5);
+      ok = greyedInBuy && said && !err && fifth;
+      note = "greyed in a buy line with its reason=" + greyedInBuy + " | the rule says it=" + said + " | " + (err || R.length + " closed trades, each sold the open after its fifth close=" + fifth + " (" + R.slice(0, 4).map(x => x.b - x.a).join(",") + "; the first drawn from candle " + (R0[0] ? R0[0].a : "-") + ")");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, NAME, note);
+  });
+
   // a click on its legend entry turns it on and the request appears
   await step("volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears", async () => {
     const NAME = "volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears";

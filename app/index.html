@@ -1988,6 +1988,7 @@ function ruleServer(d, a, b) {                       // the chip's rule as the e
       for (const c of ln.while.filter(x => !x.off)) {
         let sc;
         if (c.fact === "delay") { if (!swing) { continue; } if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "delay", op: c.op, r: +c.r }; }   // the moment's delay goes with its swing moment: off with it
+        else if (c.fact === "held") { if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "held", op: c.op, r: +c.r }; if (c.res) { sc.res = c.res; } }   // the position held: its count on its candles
         else if (c.fact) { sc = { fact: c.fact }; }
         else { sc = clause(c); if (!sc) { return null; } }
         if (c.not) { sc.not = true; }
@@ -2016,7 +2017,7 @@ function ruleWords(c, part) {                        // one row in words: its in
 }
 function ruleLineWords(ln) {
   const m = ruleMoment(ln), swing = !!m && ruleFamily(m.chip) === "swings";
-  const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : c.fact ? "the last trade " + c.fact : ruleWords(c, "while"));
+  const cond = c => (c.not ? "not " : "") + (c.fact === "held" ? "the position has been held " + (c.op === "<=" ? "at most " : "at least ") + (c.r == null ? "?" : c.r) + " candles \u00b7 " + (c.res ? sizeWords(c.res) : "as the chart") : c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : c.fact ? "the last trade " + c.fact : ruleWords(c, "while"));
   const cs = ln.while.filter(c => !c.off && (c.fact !== "delay" || swing));
   if (m) { return "at the moment " + ruleWords(m, "when") + (cs.length ? ", if " + cs.map(cond).join(" and ") : ""); }
   return cs.length ? "whenever " + cs.map(cond).join(" and ") : "(an empty line)";
@@ -2061,14 +2062,15 @@ function ruleEdRender() {
     return pick + ("chip" in c.obj ? "" : num);
   };
   const rowHtml = (ln, c, p, moment) => {            // ONE ROW, the same for a moment and a condition
-    const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : c.fact ? "fact:last" : null;
+    const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : c.fact === "held" ? "fact:held" : c.fact ? "fact:last" : null, buyRow = p.startsWith("buy.");
     const dim = c.off || (c.fact === "delay" && !swing);   // the moment's delay greys with its swing moment
     let h = `<div class="rline${dim ? " roff" : ""}"><input type="checkbox" data-p="${p}" data-f="on"${c.off ? "" : " checked"} title="this row is part of its line - untick to run the line without it (it stays, greyed)">`
       + `<label${moment ? ' title="a moment cannot be negated"' : ""}><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}${moment ? " disabled" : ""}> not</label>`;
     h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip)
-      + (moment ? "" : opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing)));
+      + (moment ? "" : opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing) + opt("fact:held", "the position held" + (buyRow ? "  (a buy is decided while nothing is held)" : ""), cur, buyRow)));
     if (!c.fact && CHART_LINES.some(x => x.id === c.chip)) { h += sel(p, "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, c.res || "", false)).join("")); }
     if (c.fact === "delay") { h += sel(p, "op", opt("<=", "at most", c.op, false) + opt(">=", "at least", c.op, false)) + `<input type="number" step="1" min="0" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>`; }
+    else if (c.fact === "held") { h += sel(p, "op", opt(">=", "at least", c.op, false) + opt("<=", "at most", c.op, false)) + `<input type="number" step="1" min="1" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>` + sel(p, "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, c.res || "", false)).join("")); }   // THE POSITION HELD (2026-10-15): at least / at most N candles, on named candles
     else if (c.fact) { h += sel(p, "what", opt("lost", "lost", c.fact, false) + opt("paid", "paid", c.fact, false)); }
     else if (c.chip != null) { h += wordSel(ln, c, p, moment) + objHtml(c, p, moment ? "when" : "while"); }
     return h + `<button data-act="delc" data-p="${p}" title="remove this row">\u2715</button></div>`;
@@ -2099,6 +2101,7 @@ function ruleNewClause(v, part, not) {               // the row for what was jus
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
   if (v === "fact:last") { return { fact: "lost", not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
+  if (v === "fact:held") { return { fact: "held", op: ">=", r: null, not }; }   // the position held: at least N candles, the chart's until named
   const id = CHART_LINES.some(x => x.id === v) ? v : +v, voc = ruleVocabOf(id), w = voc && voc[part] ? voc[part][0] : null;   // one of the chart's own lines keeps its name; an indicator its number
   const c = { chip: id, what: w ? w[0] : null, obj: null };
   c.obj = ruleNewObj(c, part);
