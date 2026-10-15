@@ -518,22 +518,6 @@ def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
     return slot_at(cal, s[1], size, parts, pool)
 
 
-def shown_end(cal, ends, size, parts=EVERY_PART):
-    """THE MOMENT A CANDLE IS COMPLETE IN THE PARTS SHOWN (2026-10-14) - `ends` a candle's end, or an array of ends: a candle of fixed
-    length lies in one part and is complete at its own end; a candle made of trading days is complete when the last shown part of its
-    last day has ended (the session's close when the after-hours is not shown). Before that moment the candle stands as of the moment
-    asked; from it, the whole candle."""
-    import numpy as np
-    n, unit = size_of(size)
-    if unit.length is not None or parts[2]:
-        return ends
-    pre, op, cl, post = _day_arrays(cal)
-    e = np.asarray(ends, dtype=np.int64)
-    k = np.clip(np.searchsorted(pre, e - 1, side="right") - 1, 0, len(pre) - 1)
-    last = (cl if parts[1] else op)[k].astype(np.int64)
-    return last if np.ndim(e) else int(last)
-
-
 def latest_traded(cal, now, parts=EVERY_PART):
     """THE LATEST MOMENT THE MARKET WAS TRADING, in the parts of the day shown, at or before `now`: now itself when it lies inside a shown
     part of a trading day, else the end of the last shown part before it (a Saturday: Friday's close with the session alone, Friday's
@@ -848,13 +832,6 @@ def _selftest():
         and wall(bm[-1][0]) == "2026-10-13 14:59" and len(bw) == 4 and count(cal, et("2026-09-14", "00:00"), et("2026-10-10", "00:00"), "1W") == 4
         and count(cal, et("2026-09-28", "00:00"), et("2026-10-13", "15:00"), "1W") == 3 and count(cal, et("2026-10-13", "14:50"), et("2026-10-13", "15:00"), "1m", SES) == 10,
         (b1, len(b3), b0, len(bm)))
-    se = shown_end(cal, et("2026-10-10", "00:00"), "1D", SESO)
-    sw = shown_end(cal, et("2026-10-10", "00:00"), "1W", SESO)
-    sa = shown_end(cal, et("2026-10-10", "00:00"), "1D")
-    sm = shown_end(cal, et("2026-10-09", "15:45"), "15m", SESO)
-    chk("A CANDLE IS COMPLETE WHEN ITS SHOWN PARTS HAVE ENDED: Friday's day candle (ending Saturday 00:00) with the session alone shown is complete at Friday 16:00, "
-        "the week ending there the same; with every part shown at its own end; a quarter-hour at its own end",
-        wall(se) == "2026-10-09 16:00" and wall(sw) == "2026-10-09 16:00" and wall(sa) == "2026-10-10 00:00" and wall(sm) == "2026-10-09 15:45", [wall(x) for x in (se, sw, sa, sm)])
     s0 = et("2026-10-13", "10:50")
     chk("A STRIDE KEEPS ITS PLACE INSIDE THE SLOT: five trading days back from Tuesday 10:50 = the Tuesday before at 10:50, and five forward from there = the start; "
         "a month back = 09-13 10:50; two hours back inside the session = 15:50 the day before (the last hour cut short at the close); from 11:25, clipped to that hour's end; "
