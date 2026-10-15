@@ -1001,16 +1001,18 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
   return null;
 }
 
+let _edgeAgain = 60000;                            // how long before the feed may hold a newer candle (the server's reply): the edge is asked at the feed's own cadence, never faster
 function edgeTick() {                              // THE EDGE FOLLOWED: asked of the server; when it moves, a size whose last laid slot it has left is laid again (the new slot among them) and a cursor standing at the edge renders there
   if (!_life) { return; }
   fetch("/edge?eth=0").then(r => r.json()).then(d => {
+    if (d.again > 0) { _edgeAgain = d.again; }
     if (!(d.t > 0) || d.t === _edge) { return; }
     _edge = d.t;
     for (const res of Object.keys(_slots)) { const S = _slots[res]; if (S.ends[S.n - 1] <= _edge) { slotsRelay(res); } }   // the edge left a size's last laid slot: laid again to the edge, swapped in whole when they land (a reader never meets a gap)
     if (Object.values(_cur).some(t => t == null)) { render(); }
   }).catch(() => {});
 }
-setInterval(edgeTick, 15000);
+(function edgeLoop() { edgeTick(); setTimeout(edgeLoop, _edgeAgain); })();
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
 // boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
@@ -1486,7 +1488,7 @@ function paneT(kind) {                             // THE PANE'S MOMENT, inside 
   const t = _cur[kind] == null ? R.hi : _cur[kind];
   return Math.max(R.lo, Math.min(R.hi, t));
 }
-function paneSet(kind, t) { _cur[kind] = t; }     // set the moment (null = the live edge)
+function paneSet(kind, t) { _cur[kind] = (t == null || t >= lifeEnd()) ? null : t; }
 function paneCur(kind) { return slotHolding(paneRes(kind), paneT(kind)); }   // the thumb: the slot of the unit the moment stands in - a display of the moment, never its holder
 function thumbSet(kind) { const S = paneSlots(kind); if (S) { paneSet(kind, Math.min(lifeEnd(), S.ends[Math.max(0, Math.min(S.n - 1, +$(PANES[kind].slider).value))])); } }   // the hand on the slider: the moment is the notch's slot end - the live edge inside the slot under way
 function paneStep(kind, dir) {                     // the moment to the end of the next (dir 1) / previous (dir -1) slot of the unit, inside the legal range
@@ -7397,7 +7399,7 @@ async function boot() {
     throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
   }
   _life = uni.life;                                               // THE KEPT DATA'S LIFE [a, b) in ms
-  edgeTick();                                                     // and the live edge, followed from here on
+  edgeTick();                                                     // and the live edge now (the loop follows it at the feed's cadence)
   stocks = uni.members;
   extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked
   D = { stocks, extras, drawdowns: (dd && dd.drawdowns) || [], watch: [] };

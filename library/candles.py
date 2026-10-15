@@ -434,15 +434,15 @@ class Cover:
         self.cols, self.seen, self.k0 = cols, seen, k0
 
 
-def cover(records, size, cal, k0, k1, t1=None, shown=EVERY_PART):
+def cover(records, size, cal, k0, k1, t1=None):
     """THE BEST STORED CANDLES FOR EACH TRADING DAY k0..k1: of the records whose candles lie inside candles of `size` (exchange_time.nests),
     for each day the largest that holds it (a week from its 1-day candles, today from its 1-minute ones while no 1-day candle of it is held).
     `records` the largest first. A Cover: the columns {start, end, o h l c v vw n, fed}, in time order, and how far each day is seen.
     THE CANDLE HOLDING THE STRETCH'S END IS BUILT AS IT STANDS THERE (2026-10-14): with `t1`, a record serves the day holding t1 only with
     candles that have ended by t1 - a record whose candle straddles t1 leaves that day to the next, down to the smallest, whose candles
     ending after t1 are dropped (the candle as of the last whole one) - except the record's own tail, the feed's candle under way, when
-    t1 lies at or past its reach (before it the tail straddles t1 like any other). A candle has ended by t1 when it is complete in the
-    parts `shown` (exchange_time.shown_end: a day's candle at the session's close, the after-hours not shown)."""
+    t1 lies at or past its reach (before it the tail straddles t1 like any other). A candle has ended by t1 when its end has passed - one
+    rule, whatever parts are shown (2026-10-15: a shortcut that called a candle complete at its last shown part's end is deleted)."""
     rest = set(range(k0, k1 + 1))
     parts = []
     seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
@@ -466,7 +466,7 @@ def cover(records, size, cal, k0, k1, t1=None, shown=EVERY_PART):
         dk = XT.days_of(cal, got["start"])
         on = np.isin(dk, np.fromiter(have, dtype=np.int64))
         if t1 is not None:                              # THE CANDLE HOLDING THE STRETCH'S END IS BUILT AS IT STANDS THERE: a stored candle ending after the end is no part of it
-            strad = on & (XT.shown_end(cal, got["end"], r.size, shown) > int(t1))
+            strad = on & (got["end"] > int(t1))
             for d in set(dk[strad].tolist()):
                 rc = r.tail_reach(d)
                 if rc is not None and rc <= int(t1):
@@ -610,10 +610,10 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return _empty_rows(flow, ok=True)
-    out = reduce(cover(recs, size, cal, k0, k1, t1, parts), size, cal, t0, t1, parts, pool)
+    out = reduce(cover(recs, size, cal, k0, k1, t1), size, cal, t0, t1, parts, pool)
     if flow:
         out = dict(out)
-        fl = cover(recs, FLOW_SIZE, cal, k0, k1, t1, parts).cols   # the candle's own FLOW_SIZE candles, whichever stored candles built its prices
+        fl = cover(recs, FLOW_SIZE, cal, k0, k1, t1).cols    # the candle's own FLOW_SIZE candles, whichever stored candles built its prices
         fs, _fe, fkeep = _keys(cal, fl["start"], fl["end"], size, parts, pool)
         h_, l_, c_, v_ = fl["h"], fl["l"], fl["c"], fl["v"]
         fm = fkeep & ~(np.isnan(h_) | np.isnan(l_) | np.isnan(c_) | np.isnan(v_)) & (v_ > 0) & (h_ > l_)
