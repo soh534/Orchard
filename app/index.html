@@ -1834,7 +1834,7 @@ const CHART_LINES = [{ id: "close", key: "line", spec: "close", label: "price" }
 let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
 fetch("/machines").then(r => r.json()).then(m => { _machines = m || {}; srcCtl(); }).catch(() => {});
 function lineById(id) { return CHART_LINES.find(x => x.id === id) || activeInds.find(y => y.id === id) || null; }   // a rule's subject: one of the chart's own lines or an indicator on it
-function sourceWords(x, t) { const of = x ? indOfLabel(x) : null; return of ? t.replace("the price", "the " + of) : x && x.on ? t.replace("the price", x.on + "'s price") : t; }   // an average's words name its source: the price, the volume, ATR 14; a line on another ticker is compared with that ticker's own price
+function sourceWords(x, t) { const of = x ? indOfLabel(x) : null; return of ? t.replace("the price", "the " + of) : x && x.on ? t.replace("the price", tickerOf(x.on) + "'s price") : t; }   // an average's words name its source: the price, the volume, ATR 14; a line on another ticker is compared with that ticker's own price
 const _vocab = {}, _vocabAsked = new Set();         // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
   if (!spec) { return null; }

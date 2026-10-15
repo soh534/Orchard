@@ -3863,10 +3863,11 @@
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
       const sd = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20, of: "dollars" }, sp = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 50 };
-      activeInds.push(sd, sp); renderChips();
+      const ss = { key: "sma", id: _indSeq++, color: "#5dd56f", period: 200, on: ID.SPY };   // an average on SPY: its words name SPY by its ticker, never its security id
+      activeInds.push(sd, sp, ss); renderChips();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
-      await until(() => ["close", "volume", "dollars"].every(x => ruleVocab(x) !== undefined) && [sd, sp].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      await until(() => ["close", "volume", "dollars"].every(x => ruleVocab(x) !== undefined) && [sd, sp, ss].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
       ruleEdRender();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
@@ -3889,13 +3890,19 @@
       const objs = [...el("sell.0.while.0", "obj").options].map(o => o.value);
       const objOk = objs.includes("num") && !objs.includes("close") && !objs.includes(String(sp.id));   // a number or another dollar-volume line - never price, never an average of price
       set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "50");
+      click("addc", "buy.0");
+      const rowP = [...ed.querySelectorAll('[data-f="chip"]')].map(x => x.dataset.p).filter(p2 => /^buy\.0\.while\.\d+$/.test(p2)).pop();
+      set(rowP, "chip", String(ss.id));
+      const spyText = [...el(rowP, "what").options].map(o => o.textContent);
+      const spyNamed = spyText.some(x => x.startsWith(tickerOf(ID.SPY) + "'s price is above it")) && !spyText.some(x => x.includes("@"));
+      click("delc", rowP);
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10);
       const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
       const err = r.error || ((r.meta || {})[spec] || {}).error || null, R = (r.rects || {})[spec] || [];
       const runs = !!spec && !err && R.length >= 1;
-      ok = offered && asMoment && numOnly && named && objOk && runs;
-      note = "price, volume, dollar volume and the average offered=" + offered + " | dollar volume speaks moments and states against a number=" + asMoment + " | a number alone, in $M=" + numOnly + " | the average names its source=" + named + " | its objects a number, never price=" + objOk + " (" + objs.join(",") + ") | the engine ran it: " + (err || R.length + " trades");
+      ok = offered && asMoment && numOnly && named && objOk && spyNamed && runs;
+      note = "price, volume, dollar volume and the average offered=" + offered + " | dollar volume speaks moments and states against a number=" + asMoment + " | a number alone, in $M=" + numOnly + " | the average names its source=" + named + " | its objects a number, never price=" + objOk + " (" + objs.join(",") + ") | SPY's average says SPY by its ticker=" + spyNamed + " (" + spyText.join(" / ") + ") | the engine ran it: " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
