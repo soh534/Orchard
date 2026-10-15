@@ -205,7 +205,8 @@ def word_res(src, chart_res):
 
 def read_sizes(rule, chart_res):
     """Every candle size the rule's words read, the finer first - the chart's when it reads none."""
-    return CS.finer_first(XT.Calendar.xnys(), {word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)} or {chart_res})
+    held = {c.get("res") or chart_res for part in ("buy", "sell") for ln in rule[part] for c in ln.get("while") or [] if c.get("fact") == "held"}   # a held row's candles: their closes are where it can turn true
+    return CS.finer_first(XT.Calendar.xnys(), ({word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)} | held) or {chart_res})
 
 
 def decision_res(rule, chart_res):
@@ -366,7 +367,8 @@ class Rule(CS.CandleStrategy):
         self._read = read_sizes(rule, chart_res)
         self.swing_src, self.value_src = _sources(rule)
         self._sizes = {part: [{word_res(s_, chart_res) for c in ([ln["when"]] if ln.get("when") is not None else []) + [c for c in ln.get("while") or [] if "src" in c] for s_ in _reads(c)}
-                              for ln in rule[part]] for part in ("buy", "sell")}   # each line's words' candle sizes: the closes it is read at
+                              | {c.get("res") or chart_res for c in ln.get("while") or [] if c.get("fact") == "held"}
+                              for ln in rule[part]] for part in ("buy", "sell")}   # each line's words' candle sizes, and the candles a held row counts: the closes it is read at
 
     def _ext(self, src):
         return _external(src, self.size, self.cres)
@@ -388,13 +390,14 @@ class Rule(CS.CandleStrategy):
         self._door = None
         self._hist = {k: [] for k in self.value_src}                # each value at the last three closes, the newest last
         self._chist = []                                            # the closes, likewise
+        self._steps = []                                            # the moments of those closes
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
         self._ev = {}
         self._i = -1
         self._bars = []
         self.cols = {"date": [], "t": [], "t_end": [], "pos": []}
         self.fl = []                                                # the fills in the chart's words: (bar, in | out, price, why)
-        return {"inpos": False, "entry_px": None, "last": None, "nf": 0, "pending": False, "exit_pending": False}
+        return {"inpos": False, "entry_px": None, "entry_t": None, "last": None, "nf": 0, "pending": False, "exit_pending": False}
 
     # ---- the words, one candle at a time
     def _step(self, c):
@@ -412,6 +415,8 @@ class Rule(CS.CandleStrategy):
         self._advance_sources(self._t_last if self._t_last is not None else c["t"], c["t_end"])
         self._chist.append(c.get("c"))
         del self._chist[:-3]
+        self._steps.append(c["t_end"])
+        del self._steps[:-3]                                    # the moments of the last closes: a held row counts to the one it is read at
         self._ev = ev
         self._t_step = c["t_end"]
         self._t_last = c["t_end"]
@@ -497,6 +502,20 @@ class Rule(CS.CandleStrategy):
             return None
         return bool((a1 <= b1 and a0 > b0) if op == "xup" else (a1 >= b1 and a0 < b0))
 
+    def _held(self, entry_t, at, res):
+        """HOW MANY CANDLES OF `res` (the chart's when none) HAVE CLOSED SINCE THE BUY FILLED at `entry_t`, as of the moment `at`: the candle
+        the fill lies in and each one after it, once its end has passed by `at` - counted by the calendar; None while nothing is held."""
+        import candles as _cn
+        if entry_t is None or at is None:
+            return None
+        size, cal = res or self.cres, XT.Calendar.xnys()
+        s0 = XT.slot_at(cal, int(entry_t), size, _cn.SESSION)
+        if s0 is None:
+            return None
+        n = XT.count(cal, s0[0], int(at), size, _cn.SESSION)
+        last = XT.slot_at(cal, int(at) - 1, size, _cn.SESSION)
+        return n - 1 if (last is not None and last[1] > int(at)) else n   # the candle under way at `at` has not closed
+
     def _holds(self, c, t, efacts, st):
         """One condition read at the close `t` closes before the last. Unknown = not satisfied, negated or not."""
         if "fact" in c:
@@ -505,6 +524,11 @@ class Rule(CS.CandleStrategy):
                 if f is None:
                     return False
                 v = RL.OPS[c["op"]](f, c["r"])
+            elif c["fact"] == "held":                                  # THE POSITION HELD (2026-10-15): the closes of its candles since the buy filled
+                n = self._held(st.get("entry_t"), self._steps[-1 - t] if len(self._steps) > t else None, c.get("res"))
+                if n is None:
+                    return False
+                v = RL.OPS[c["op"]](n, c["r"])
             else:
                 v = st["last"] is not None and ((st["last"] <= 0) if c["fact"] == "lost" else (st["last"] > 0))
         else:
@@ -574,10 +598,10 @@ class Rule(CS.CandleStrategy):
         px = f["price"]
         if f["side"] == "BUY":
             self.fl.append((i, "in", px, "entry"))
-            st.update(inpos=True, entry_px=px)
+            st.update(inpos=True, entry_px=px, entry_t=f.get("t"))   # the buy's moment: what a held row counts from
         else:
             self.fl.append((i, "out", px, "signal"))
-            st.update(inpos=False, last=(px / st["entry_px"] - 1) if st["entry_px"] else None, entry_px=None)
+            st.update(inpos=False, last=(px / st["entry_px"] - 1) if st["entry_px"] else None, entry_px=None, entry_t=None)
 
     # ---- the decision
     def decide(self, door, book, state):
@@ -1106,6 +1130,12 @@ def _selftest():
         "at day 5's close are the same, for an average of volume and for a dollar-volume floor",
         upto(clean_f) == upto(pois_f) and side_next(clean_f) == side_next(pois_f) and upto(clean_d) == upto(pois_d) and side_next(clean_d) == side_next(pois_d)
         and len(upto(clean_f)) + len(upto(clean_d)) >= 2, (clean_f, pois_f, clean_d, pois_d))
+    # THE POSITION HELD (2026-10-15): bought whenever the close is above 0, sold once held 3 candles - each trade the 3 closes after its buy
+    held_rule = {"buy": [{"while": [W("close", "above", {"num": 0})]}], "sell": [{"while": [{"fact": "held", "op": ">=", "r": 3, "res": DAY}]}]}
+    hf = [(b, a) for b, a, _px in fills_on(src_v, held_rule)]
+    pairs_ = list(zip(hf[0::2], hf[1::2]))
+    chk("THE POSITION HELD: bought at day 1's open, held at least 3 candles of 1 day - its closes on days 1, 2, 3 - sold at day 4's open, bought again at day 5's, "
+        "sold at day 8's: every trade sold the open after its third close", hf[:4] == [(1, "in"), (4, "out"), (5, "in"), (8, "out")] and all(o[0] - i[0] == 3 for i, o in pairs_), hf)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

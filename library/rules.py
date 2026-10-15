@@ -13,6 +13,8 @@ they hold".
   cond   = clause + {"not": bool}
          | {"fact": "lost" | "paid", "not": bool}                    the strategy's own last closed trade
          | {"fact": "delay", "op": "<=" | ">=", "r": n, "not": bool} the swing event's delay in candles (a line whose when is a swing event)
+         | {"fact": "held", "op": "<=" | ">=", "r": n, "res": size?, "not": bool} the position held: the closes of candles of `res` (the
+                                                                     chart's when none) since the buy filled - a sell line's (2026-10-15)
 
 THE VOCABULARY - each indicator family's own words (WORDS), the one list the editor offers and the engine runs (rule_strategy):
   swings      when: turns up, turns down, breaks up, breaks down - the swing structure's events, at their price levels (they can rest);
@@ -167,6 +169,18 @@ def _clause_ok(c, part, negatable, chart=None):
     return None
 
 
+def _size_ok(res):
+    """A row's candles: none (the chart's) or a candle size the calendar knows."""
+    if res is None:
+        return True
+    import exchange_time as XT
+    try:
+        XT.size_of(str(res))
+        return True
+    except ValueError:
+        return False
+
+
 def check(rule, chart=None):
     """Loud on anything the language does not say - a silently ignored condition is a lie. `chart` = the chart's security, when known
     (two lines compared: comparable)."""
@@ -193,10 +207,12 @@ def check(rule, chart=None):
                         ok = not (set(c) - {"fact", "not"})
                     elif c["fact"] == "delay":
                         ok = swing_when and c.get("op") in ("<=", ">=") and isinstance(c.get("r"), (int, float)) and not (set(c) - {"fact", "op", "r", "not"})
+                    elif c["fact"] == "held":               # THE POSITION HELD (2026-10-15): a sell line's - a buy is decided while nothing is held
+                        ok = part == "sell" and c.get("op") in ("<=", ">=") and isinstance(c.get("r"), (int, float)) and not isinstance(c.get("r"), bool) and _size_ok(c.get("res")) and not (set(c) - {"fact", "op", "r", "res", "not"})
                     else:
                         ok = False
                     if not ok:
-                        raise ValueError("bad fact %r (the last trade lost / paid; the delay only on a line whose when is a swing event)" % (c,))
+                        raise ValueError("bad fact %r (the last trade lost / paid; the delay only on a line whose when is a swing event; the position held only on a sell line, at least / at most a number of candles)" % (c,))
                 else:
                     bad = _clause_ok(c, "while", True, chart)
                     if bad:
@@ -319,6 +335,18 @@ def _selftest():
             bad.append(str(e))
     chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing a line it is not comparable with; MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution inside the rule; rising (not a word) - each an error",
         len(bad) == 12 and "before the rules' vocabulary" in bad[9], bad)
+    held_ok = {"buy": [{"when": {"src": "rsi:2~s/1D", "what": "cross_down", "obj": {"num": 5}}}],
+               "sell": [{"while": [{"fact": "held", "op": ">=", "r": 10, "res": "1D"}]}, {"while": [{"fact": "held", "op": "<=", "r": 3}, {"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}]}]}
+    held_bad = []
+    for rr in ({"buy": [{"while": [{"fact": "held", "op": ">=", "r": 2}]}], "sell": [{"while": [{"fact": "held", "op": ">=", "r": 2}]}]},
+               {"buy": held_ok["buy"], "sell": [{"while": [{"fact": "held", "op": "=", "r": 2}]}]},
+               {"buy": held_ok["buy"], "sell": [{"while": [{"fact": "held", "op": ">=", "r": 2, "res": "1parsec"}]}]}):
+        try:
+            check(rr)
+        except ValueError as e:
+            held_bad.append(str(e))
+    chk("THE POSITION HELD: a sell line held at least 10 candles of 1 day, or at most 3 of the chart's beside a level - accepted; refused in a buy line, "
+        "with an unknown comparison, with candles of no size", check(held_ok) is held_ok and len(held_bad) == 3 and all("the position held only on a sell line" in b for b in held_bad), held_bad)
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
