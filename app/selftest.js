@@ -32,7 +32,8 @@
   window.__forceSync = true;                        // tests draw the stock chart SYNCHRONOUSLY: rAF is FROZEN in a hidden/headless tab, so the rAF-scheduled chart draw never lands and every chart check would stall. Real users never set this; teardown restores it to false.
   const savedView = localStorage.getItem(VIEWKEY);   // restored at the end — the test's clicks must not overwrite the user's saved layout
   if (window.__bootWindow) { await window.__bootWindow; }   // the boot's default window has landed: no step races its reply
-  const dates = Array.from(_slots["1D"].starts, nyDate), _calT = { pre: _slots["1D"].starts, post: _slots["1D"].ends };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them (the page holds no list of days since step 4 - a test world is written by its dates); the sliders at 1-day candles count the same days
+  const _KD = (() => { const S = _slots["1D"]; let n = S.n; while (n > 0 && S.ends[n - 1] > _life[1]) { n--; } return n; })();   // the kept trading days: the 1-day slots ended by the kept data's end - the slots themselves reach the live edge (2026-10-15), whose day is no kept day
+  const dates = Array.from(_slots["1D"].starts.subarray(0, _KD), nyDate), _calT = { pre: _slots["1D"].starts.subarray(0, _KD), post: _slots["1D"].ends.subarray(0, _KD) };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them
   const thumb = (id, k) => { $(id).value = k; $(id).dispatchEvent(new Event("input", { bubbles: true })); };   // the rig's hand on a slider: a set or a restore is a move (the cursor is a moment; the thumb alone holds nothing)
   const layerState = () => "layer{heavy " + _taskHeavyN + ", queued " + _taskQueue.length + " [" + _taskQueue.map(t => String(t.key).slice(0, 40)).join("|") + "], tasks [" + Object.keys(_tasks).map(k => k.slice(0, 40)).join("|") + "], candles loading " + Object.entries(_candleS.map).filter(([k2, e]) => e && e.loading).map(([k2]) => k2.slice(0, 50)).join("|") + ", drawn " + (_drawnWin ? (_drawnWin.pending ? "pending" : "ok n=" + (_drawnWin.bv && _drawnWin.bv.n)) : "none") + "}";   // the task layer as it stands, for a note
   const slotLabel = (kind, k) => { const S = paneSlots(kind); return S ? nyLabel(S.ends[Math.max(0, Math.min(S.n - 1, k))]) : ""; };   // a cursor set at the slider's notch k reads as the moment that slot ends (the cursor is a moment)
@@ -146,7 +147,7 @@
   // paint() each try). Every downstream chart check depends on tiles existing here, so this is the gate.
   await step("boot: data + treemap tiles", async () => {
     if ($("mapUniverse").value !== "sp500") { $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); }   // the suite tests the S&P default deterministically — a persisted "expanded" view would spend the boot budget on the ~100MB cold slice (the saved view is restored at the end)
-    const ok = await until(() => dates.length > 1000 && document.querySelectorAll("#map rect").length > 10, 15000);
+    const ok = await until(() => dates.length > 1000 && document.querySelectorAll("#map rect").length > 10, 60000);   // the first frame stands at the live edge: it waits for the feed's whole-market reply and the store's tails once (2026-10-15)
     log(ok, "boot: data + treemap tiles", dates.length + " dates, " + document.querySelectorAll("#map rect").length + " tiles");
   });
 
@@ -399,6 +400,7 @@
     $("rankUniv").value = "sp"; $("rankUniv").dispatchEvent(new Event("change"));
     const SERVER = ["ret", "rsred", "dvol", "dsurge", "dshift", "vol", "vsurge", "vshift", "cmf", "impact", "depth"];   // piece-5a server rows (one shared /derive, fast): must land to the STAMP — the OLD "rows OR any text" passed on the previous metric's kept rows AND on a "computing…" placeholder, so a metric returning nothing passed
     const bad = [];
+    await awaitFrame(() => rankStamp("metric") === $("rankMetric").value, 60000);   // the List's first frame stands at the live edge: it waits once for the feed's whole-market reply and the store's tails, like boot (2026-10-15); every metric after it has the 12 s a warm frame needs
     for (const opt of [...$("rankMetric").options].map(o => o.value)) {
       $("rankMetric").value = opt; $("rankMetric").dispatchEvent(new Event("change"));
       if (SERVER.includes(opt)) {
@@ -503,24 +505,25 @@
            : "status " + r.code + " — a reply branch is not flushing (send_response without end_headers?)");
   });
 
-  // 13 — today · LIVE window: the whole-market snapshot arrives and the map recolors from it (server
-  // computes the live metrics via /derivelive). MARKET-STATE-AWARE: a closed market or an unreachable
-  // feed is NOT a bug — this check SKIPS then (never false-fails); the live-metric LOGIC + the
-  // open/closed contract are covered deterministically by derivations.py's rigged self-test.
-  await step("today · LIVE snapshot map", async () => {
-    const prev = $("tileWindow").value;
-    $("tileWindow").value = "today"; $("tileWindow").dispatchEvent(new Event("change")); paint();
-    await until(() => {
-      const s = $("status").textContent;
-      return (mapStamp("live") === "1" && +(mapStamp("rows") || 0) > 10)   // a RESOLVED live frame drew — tiles are live-derived (data-live=1), NOT the kept 21-day frame whose rect count the status label used to lead
-          || /unreachable|needs completed sessions/.test(s);               // feed down / metric has no live data
-    }, 45000);
-    const s = $("status").textContent;
-    const rendered = mapStamp("live") === "1" && +(mapStamp("rows") || 0) > 10;               // stamp, not #map rect count — stale historical tiles carry data-live="0"
-    const unavailable = /fetching today|unreachable|needs completed sessions/.test(s);        // snapshot not landed / market closed
-    log(rendered || unavailable, "today · LIVE snapshot map",                                 // fail ONLY if neither rendered nor a recognized unavailable state
-        rendered ? "live frame · " + mapStamp("rows") + " tiles · " + s.slice(0, 55) : "SKIPPED — live feed unavailable / market closed (logic covered by derivations.py rigged test) · " + s.slice(0, 40));
-    $("tileWindow").value = prev; $("tileWindow").dispatchEvent(new Event("change")); paint();
+  // is valued there (during a session the candle under way as it stands, otherwise the last session's); one step back is the end of the
+  // last whole candle. No "today" option: live is the cursor at its newest, with whatever windows are set.
+  await step("the cursor at its right end stands at the live edge: the header says the latest traded moment, the tiles are valued there, one step back is the last whole candle's end", async () => {
+    const was = $("slider").value, NAME = "the cursor at its right end stands at the live edge: the header says the latest traded moment, the tiles are valued there, one step back is the last whole candle's end";
+    let note = "";
+    try {
+      await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.ends[S0.n - 1] >= _edge; }, 30000);   // the edge known and the unit's slots laid to it (the slot under way among them)
+      const R = cursorRange("map");
+      $("slider").value = R.hi; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      const S1 = paneSlots("map"); note = "after the hand: cur=" + _cur.map + " paneT=" + nyLabel(paneT("map")) + " R.hi=" + R.hi + " slider=" + $("slider").value + "/" + $("slider").max + " S.n=" + S1.n + " lastEnd=" + nyLabel(S1.ends[S1.n - 1]) + " lifeEnd=" + nyLabel(lifeEnd()) + " hiT=" + nyLabel(R.hiT) + " · ";
+      await until(() => paneT("map") === _edge && mapStamp("asof") === paneLabel("map", _edge) && +(mapStamp("rows") || 0) > 10, 120000); paint();
+      const atEdge = paneT("map") === _edge, said = mapStamp("asof") === paneLabel("map", _edge), tiles = +(mapStamp("rows") || 0);
+      const S = paneSlots("map"), k = slotEndedBy(paneRes("map"), _edge - 1), want = S.ends[k];
+      click($("back")); paint();
+      const back1 = paneT("map");
+      note += "edge " + nyLabel(_edge) + " · header " + mapStamp("asof") + " · " + tiles + " tiles · one step back " + nyLabel(back1) + " (want " + nyLabel(want) + ")";
+      log(atEdge && said && tiles > 10 && back1 === want, NAME, note);
+    } catch (e) { log(false, NAME, "THREW: " + (e && e.message || e) + " · " + note); }
+    finally { $("slider").value = was; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); }
   });
 
   // 14 — sector rotation view: 12 stacked panes (SPY + 11 ETFs) with volumes, then back to the stock chart
@@ -882,7 +885,7 @@
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
         (liveAsk ? "asked with no end" : "EVERY ASK BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
         + (shown ? " · drawn at the right edge" : " · NOT DRAWN at the live edge")
-        + (dayBlind ? " · it belongs to no settled day" : " · IT CARRIES A SETTLED DAY'S INDEX")
+        + (dayBlind ? " · it belongs to no settled day" : " · IT CARRIES A SETTLED DAY'S INDEX (n-1 di " + (L && L.bv.dateIndexOf(L.bv.n - 1)) + ", fakeT " + (fakeT && nyLabel(fakeT)) + ", life end " + nyLabel(_life[1]) + ", lastSettled " + lastSettled + " di " + (L && lastSettled >= 0 ? L.bv.dateIndexOf(lastSettled) : "-") + ", last two " + (L ? L.bv.candles.slice(-3).map(c => c.date + "/" + c.di + (c.forming ? "F" : "")).join(" ") : "-") + ")")
         + (said ? " · the range says the last candle is under way" : " · the range is SILENT: \"" + rangeL.slice(-60) + "\"")
         + (pastBlind ? " · a window in the past never sees it" : " · A WINDOW IN THE PAST SHOWED IT"));
   });
@@ -1263,6 +1266,7 @@
     const was = { comove: _dockOpen.comove, cmPeriod: $("cmPeriod").value, cmColorWin: $("cmColorWin").value, cmSlider: $("cmSlider").value, slider: $("slider").value, tileWindow: $("tileWindow").value, colorOffset: $("colorOffset").value, mapGroup: $("mapGroup").value, sizeMetric: $("sizeMetric").value, freeze: $("cmFreeze").checked, freezeAt: $("cmFreezeAt").value };
     let notes = [], okP = false, okF = false, okM = false;
     const t0b = Date.now(), last = dates.length - 1;
+    const lastWhole = () => { const S = paneSlots("pane"); let w = S.n; while (w > 0 && S.ends[w - 1] > _edge) { w--; } return w - 1; };   // the last slot whole by the live edge (one rule: a candle is known at its end) - a forward window's room is counted back from it, never from the kept data's last day
     try {
       if (!was.comove) { click($("dockComove")); paint(); }
       if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
@@ -1277,15 +1281,16 @@
       cs.value = last; cs.dispatchEvent(new Event("input")); drawComoveView();
       const hi1 = +cs.value;
       cmStepBy(1); const hi2 = +cs.value;          // a step past the end stays
-      okP = +cs.min === 251 && +cs.max === last - 21 && pr.lo === 251 && pr.hi === last - 21 && lo1 === 251 && hi1 === last - 21 && hi2 === last - 21 && cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0;   // the tooltip names the range's two moments
-      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (last - 21) + "; pr " + pr.lo + ".." + pr.hi + ", last " + last + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0 ? "names both moments" : "MISSING"));
+      const LW = lastWhole(); okP = +cs.min === 251 && +cs.max === LW - 21 && pr.lo === 251 && pr.hi === LW - 21 && lo1 === 251 && hi1 === LW - 21 && hi2 === LW - 21 && cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0;   // the tooltip names the range's two moments
+      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (lastWhole() - 21) + "; pr " + pr.lo + ".." + pr.hi + ", last " + last + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0 ? "names both moments" : "MISSING"));
       // frozen + since freeze: the structure no longer binds (min = the session after the freeze date), the return window is the freeze one (max = last)
       const c0 = +cs.value;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); drawComoveView();
       const fr = cursorRange("pane");
-      okF = fr.lo === c0 + 1 && fr.hi === last && +cs.min === c0 + 1 && +cs.max === last && +cs.value === c0 + 1;
-      notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + last + "), cursor " + cs.value);
+      const edgeK = slotHolding(paneRes("pane"), _edge);   // the newest notch: the slot the live edge stands in (the candle under way during a session, the last whole one after the close)
+      okF = fr.lo === c0 + 1 && fr.hi === edgeK && +cs.min === c0 + 1 && +cs.max === edgeK && +cs.value === c0 + 1;
+      notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + edgeK + "), cursor " + cs.value);
       $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input"));
       // map: 1y tiling window + a +3 months colour offset under the sector grouping
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
@@ -1297,8 +1302,8 @@
       sl.value = 0; sl.dispatchEvent(new Event("input", { bubbles: true })); render(); const mlo = +sl.value;
       sl.value = last; sl.dispatchEvent(new Event("input", { bubbles: true })); render(); const mhi = +sl.value;
       $("fwd").click(); const mhi2 = +sl.value;   // the map's own step button (the suite's step() is the step RUNNER)
-      okM = mr.lo >= 251 && mr.hi === last - 63 && +sl.max === last - 63 && mlo === +sl.min && mhi === last - 63 && mhi2 === last - 63;
-      notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (last - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
+      const LW2 = lastWhole(); okM = mr.lo >= 251 && mr.hi === LW2 - 63 && +sl.max === LW2 - 63 && mlo === +sl.min && mhi === LW2 - 63 && mhi2 === LW2 - 63;
+      notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (lastWhole() - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
       $("cmFreeze").checked = was.freeze; $("cmFreezeAt").value = was.freezeAt; cmFreezeOption(was.freeze, was.freeze ? nyDate(+was.freezeAt - 1) : "");
@@ -1913,7 +1918,6 @@
     let ok = false, note = "";
     try {
       for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; } selectedTicker = null; _stockKey = "";   // the treemap showing, the chart closed, nothing pinned (a pin would chart again on the next render): the pick's no-chart note
-      if ($("tileWindow").value === "today") { $("tileWindow").value = "-21"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
       _dockKey = ""; $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
       const bar0 = $("bar").clientHeight, h0 = $("map").clientHeight, w0 = $("map").clientWidth;
@@ -3454,8 +3458,11 @@
         const fixed = await settle(() => vb().height === pc.clientHeight && vb().width === pc.clientWidth, 3000);
         return { openH, drawnOpen, closedH: pc.clientHeight, drawnClosed: vb().height, fixed };
       };
+      const curWas = { ..._cur }; for (const k of Object.keys(_cur)) { if (_cur[k] == null) { _cur[k] = _life[1]; } }   // every cursor off the live edge: a cursor standing there renders the page as the edge moves (each minute of a session), and the control must see no drawing but its own (2026-10-15)
+      _stockKey = ""; render(); await settled(); await new Promise(r => setTimeout(r, 2000));   // the panes' frames at the parked cursors land and render before the control begins
       _dockDragging = true;
       const c = await run();
+      Object.assign(_cur, curWas);
       _dockDragging = false; _stockKey = ""; render(); await new Promise(r => setTimeout(r, 400));
       const f = await run();
       const control = c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen;

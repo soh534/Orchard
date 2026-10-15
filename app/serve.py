@@ -663,7 +663,7 @@ def _struct(q, kind, eth, res="sres", win="swin", b="sb"):
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     if not g1(win) or not g1(b) or not g1(res):
         raise ValueError("a structure is a set at a size over a window ending at a moment: %s=<size>&%s=<size>&%s=<epoch ms>" % (res, win, b))
-    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), _moment(g1(b), eth), eth)
+    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), int(g1(b)) * 1_000_000, eth)
 
 
 def _laid(res, a, b, eth):
@@ -677,16 +677,6 @@ def _laid(res, a, b, eth):
     return {"laid": {"a": a // 1_000_000, "b": b // 1_000_000, "slots": _XT.count(cal, a, b, res, parts, pool), "again": _arc.FEED_LEN // 1_000_000}, "from": _XT.wall(a)[:10], "to": _XT.wall(b - 1)[:10]}   # again: how long (ms) before the feed may hold a newer candle - the page's cue to ask a live frame again
 
 
-def _moment(v, eth="0"):
-    """A MOMENT AS THE PAGE NAMES IT: epoch ms, or "live" - the latest moment the market was trading in the parts shown (`eth`; exchange_time.
-    latest_traded, the chart's live edge: never the clock itself, so before the open the newest candle is the last session's). -> ns."""
-    import exchange_time as _XT
-    import candles as _candles
-    if v == "live":
-        return _XT.latest_traded(_XT.Calendar.xnys(), _XT.now_ns(), _candles.parts_of_eth(eth)[0])
-    return int(v) * 1_000_000
-
-
 def _stretch(q, res, eth):
     """THE STRETCH A MEASURE IS ASKED OVER (the world program's step 2, 2026-10-13): /derive?b=<epoch ms>&win=<signed size>, or &a=<epoch
     ms>&b=<epoch ms>. `win` is the calendar's own unit laid by the one cut from b: "-1M" the month before b (the stretch [a, b), judged as
@@ -695,10 +685,10 @@ def _stretch(q, res, eth):
     import candles as _candles
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     if g1("b") in (None, ""):
-        raise ValueError("a measure is asked as of a moment: b=<epoch ms>, or b=live")
+        raise ValueError("a measure is asked as of a moment: b=<epoch ms>")
     cal = _XT.Calendar.xnys()
     parts, pool = _candles.parts_of_eth(eth)
-    b = _moment(g1("b"), eth)
+    b = int(g1("b")) * 1_000_000
     if g1("a") not in (None, ""):
         return int(g1("a")) * 1_000_000, b
     win = g1("win") or ""
@@ -1011,6 +1001,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
+        if self.path.startswith("/edge"):
+            from urllib.parse import urlparse, parse_qs
+            import exchange_time as _XT
+            import candles as _candles
+            import candles_archive as _arc
+            q = parse_qs(urlparse(self.path).query)
+            parts, _pool = _candles.parts_of_eth((q.get("eth") or ["0"])[0])
+            t = _XT.latest_traded(_XT.Calendar.xnys(), _XT.now_ns(), parts)
+            self._reply(json.dumps({"t": t // 1_000_000, "again": _arc.FEED_LEN // 1_000_000}).encode(), code=200)
+            return
         if self.path.startswith("/slots"):                  # THE SLOTS OF A SIZE OVER A STRETCH (the world program's step 4, 2026-10-13): every candle the one cut lays over [a, b) - a pane's slider walks them, its cursor one of them; binary: n starts then n ends, float64 epoch ms (exchange_time.slots is the bottom layer; the page lays nothing)
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
@@ -1662,7 +1662,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 cw = g("cw")
-                rk = _sel.ranking(g("set", "sp500"), _moment(g("as_of"), g("eth") or "0") // 1_000_000, g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
+                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
                 self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1827,7 +1827,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
             import dataset_query as _dq
-            b = _moment((q.get("b") or ["0"])[0], (q.get("eth") or ["0"])[0])   # as of this moment (epoch ms, or live: the latest traded moment)
+            b = int((q.get("b") or ["0"])[0]) * 1_000_000       # as of this moment (epoch ms)
             res = (q.get("res") or [""])[0] or _dq.SIZE
             look = (q.get("look") or [""])[0] or None             # the map's crowd window (a size: the calendar's unit back from the last candle); absent = the default
             try:
