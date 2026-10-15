@@ -1023,6 +1023,19 @@ BENCH_NEEDS = {"beta": ("spy", None), "rspy": ("spy", None), "rbeta": ("spy", No
 
 
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
+class IBS:
+    """INTERNAL BAR STRENGTH: where the candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1
+    at its high. A candle with no range (high = low) or a missing part has none: unknown, never 0 or 0.5."""
+    def copy(self):
+        return IBS()
+
+    def step(self, bar):
+        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
+        if h is None or l is None or c is None or h != h or l != l or c != c or h <= l:
+            return None
+        return (c - l) / (h - l)
+
+
 class VOLUME:
     """THE CANDLE'S VOLUME, in millions of shares (the dataset's unit): the chart's own volume as a line (a rule reads it,
     an indicator takes it as its source); None for a candle with no volume."""
@@ -1087,6 +1100,7 @@ REGISTRY = {
     "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
     "close": (lambda ps: CLOSE(), "c", None),
     "volume": (lambda ps: VOLUME(), "bar", None),           # the chart's own volume as a line
+    "ibs": (lambda ps: IBS(), "bar", None),                 # internal bar strength: where each candle closed in its range
     "dollars": (lambda ps: DOLLARS(), "bar", None),         # the chart's own dollar volume as a line
     "kalman": (lambda ps: KALMAN(int(ps[0])), "c", None),
     "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
@@ -2084,6 +2098,10 @@ def _selftest():
     want_z = [12.0, 13.0, 14.0, 15.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, None, None, None, 20.0, 21.0, 22.0, None]
     chk("the zigzag from a larger candle is straight legs: from the chart's first candle (the value the leg had there) to the turn at 16 on the candle its source candle completed, straight down to the turn at 10, nothing across the gap, the next leg 20 -> 22 straight; a held line stays held",
         [None if v is None else round(v, 9) for v in got_z] == want_z and _place_on({"cols": {"sw:2:ph": [1, 2, 3, 4]}}, "sw:2", "x", [None, 0, 0, 1], 4)["cols"]["x:ph"] == [None, 1, 1, 2], got_z)
+    # IBS (2026-10-15): by hand
+    ib = _run("ibs", [{"h": 10, "l": 8, "c": 8.4}, {"h": 10, "l": 8, "c": 10}, {"h": 9, "l": 9, "c": 9}, {"h": 12, "l": 10, "c": 11}, {"h": None, "l": 1, "c": 1}])
+    chk("IBS: where each candle closed in its own range - 0.2 (8.4 in 8..10), 1 (at its high), none for a candle with no range or a missing high, 0.5 in the middle",
+        [None if v is None else round(v, 12) for v in ib] == [0.2, 1.0, None, 0.5, None] and machine("ibs")[1] == "bar" and _raises(lambda: machine("sma:3(ibs)")) is False, ib)
     # AN INDICATOR OF ANOTHER LINE (2026-10-15): by hand on five candles
     bars5 = [{"o": 10, "h": 11 + i, "l": 9 - i, "c": 10 + i, "v": 1.0 + i, "vw": 10.0 + i} for i in range(5)]
     vol3 = _run("sma:3(volume)", bars5)
