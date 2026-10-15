@@ -16,7 +16,7 @@ moment (born - never stamped at a close), and it is bought at the open of the fi
   sector   {"kind": "sector", "set", "as_of", "name", "res"}  - the universe's members at the moment whose sector is `name`
   The universe is `set` with the dataset's one dollar-volume floor (dataset_query.FLOOR) - nobody chooses it, so no recipe names it.
 
-  members(recipe) -> [ids]      chosen(recipe) -> the moment it is chosen at (nanoseconds): the candles as they stand there
+  members(recipe) -> [ids]      chosen(recipe) -> the end of the last candle of its size ended by its moment (nanoseconds)
   born(recipe) -> the moment it exists (nanoseconds: its recipe's)      bought(recipe) -> the start of the candle it is bought at the open of
   ranking(set, as_of, measure, window, cw, res, cwres) -> [(name, value)] for every name with the measure at the moment, highest first
   (the treemap's ranked baskets are cut from this one list, its tiles sized by these values)
@@ -73,11 +73,13 @@ def check(r):
 
 
 def chosen(recipe):
-    """THE MOMENT A RECIPE IS CHOSEN AT (nanoseconds) - its own: the candles it is chosen from are the candles of its size as they stand at
-    that moment (the one rule, 2026-10-15: the candle holding the moment built as it stands there, as every pane shows it; before it, the
-    recipe was chosen to the last candle ended by its moment, so a List at the live edge read a session behind its tiles)."""
+    """THE END OF THE LAST CANDLE OF THE RECIPE'S SIZE ENDED BY ITS MOMENT (nanoseconds): the moment its data ends - what it is chosen
+    from. Refused when none has ended by then."""
     r = check(recipe)
-    return int(r["as_of"]) * 1_000_000
+    got = XT.ended_by(XT.Calendar.xnys(), int(r["as_of"]) * 1_000_000, str(r["res"]), _c.SESSION)
+    if got is None:
+        raise ValueError("no candle of %s had ended by %s" % (XT.words(str(r["res"])), XT.wall(int(r["as_of"]) * 1_000_000)))
+    return int(got[1])
 
 
 def bought(recipe):
@@ -223,8 +225,8 @@ def _selftest():
         S = {"kind": "sector", "set": "sp500", "as_of": E(dates[1]), "name": "Energy", "res": "1D"}
         chk("a sector as of a moment: the universe's members of that sector then (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E(dates[4]))) == ["B", "C", "E"], members(S))
         at_close = XT.et(dates[5], "16:00") // 1_000_000
-        chk("CHOSEN AT ITS OWN MOMENT (2026-10-15): at 2025-01-10's close, inside its candle, the recipe is chosen there - from the candle as it stands; at a candle's end, there; past the data, at the moment named",
-            chosen(dict(R, as_of=at_close)) == at_close * 1_000_000 and chosen(dict(R, as_of=E(dates[5]))) == E(dates[5]) * 1_000_000 and chosen(dict(R, as_of=E("2025-01-14"))) == E("2025-01-14") * 1_000_000,
+        chk("CHOSEN FROM WHAT HAD ENDED: at 2025-01-10's close its candle has not ended - chosen to 2025-01-08's end; from its own end on, to 2025-01-10's (a moment past the data names its last candle)",
+            chosen(dict(R, as_of=at_close)) == int(ends[4]) and chosen(dict(R, as_of=E(dates[5]))) == int(ends[5]) and chosen(dict(R, as_of=E("2025-01-14"))) == XT.stretch(cal_, "2025-01-14", "2025-01-14")[1],
             (XT.wall(chosen(dict(R, as_of=at_close))), XT.wall(chosen(dict(R, as_of=E(dates[5]))))))
         chk("born: the group exists from the moment it is chosen - its recipe's, never the close of a date",
             born(dict(R, as_of=at_close)) == at_close * 1_000_000 and born(dict(R, as_of=E(dates[4]))) == E(dates[4]) * 1_000_000)
@@ -232,8 +234,8 @@ def _selftest():
             bought(dict(R, as_of=E(dates[1]))) == int(starts[2]) and bought(dict(R, as_of=at_close)) == XT.stretch(cal_, "2025-01-13", "2025-01-13")[0],
             (XT.wall(bought(dict(R, as_of=E(dates[1])))), XT.wall(bought(dict(R, as_of=at_close)))))
         R15 = dict(R, res="15m", as_of=XT.et(dates[2], "10:07") // 1_000_000)
-        chk("at another size the same rule: a recipe of quarter-hour candles at 10:07 is chosen there (the 10:00 candle as it stands) and bought at the open of the one beginning 10:15",
-            chosen(R15) == XT.et(dates[2], "10:07") and bought(R15) == XT.et(dates[2], "10:15"), (XT.wall(chosen(R15)), XT.wall(bought(R15))))
+        chk("at another size the same rule: a recipe of quarter-hour candles at 10:07 is chosen to the candle ended at 10:00 and bought at the open of the one beginning 10:15",
+            chosen(R15) == XT.et(dates[2], "10:00") and bought(R15) == XT.et(dates[2], "10:15"), (XT.wall(chosen(R15)), XT.wall(bought(R15))))
         bad_at = False
         try:
             check(dict(R, as_of="2025-01-06"))
