@@ -585,8 +585,7 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
     a, b = int(a), int(b)
     kept_end = int(mx["ends"][-1])
     s_end = XT.slot_at(XT.Calendar.xnys(), b - 1, size, parts)
-    done = XT.shown_end(XT.Calendar.xnys(), s_end[1], size, parts) if s_end is not None else None   # when the candle holding b - 1 is complete in the parts shown (exchange_time.shown_end)
-    if s_end is not None and a < s_end[0] and s_end[0] < b < done:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
+    if s_end is not None and a < s_end[0] and s_end[0] < b < s_end[1]:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
         return Joined(matrix(kind, floor, size, a, s_end[0], parts, ids, flow), matrix(kind, floor, size, s_end[0], b, parts, ids, flow))
     kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
@@ -608,7 +607,7 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
         recs = [ds["by_t"][t] for t in ids if t in ds["by_t"]]
         member1 = np.array([_own_full(ds, m)[k0:k1] for m in recs], dtype=bool).reshape(len(recs), k1 - k0)
     names = [m["t"] for m in recs]
-    if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= done):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
+    if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
     else:
