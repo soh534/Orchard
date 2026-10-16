@@ -152,16 +152,12 @@ def _record(f, mx):
     return m
 
 
-def _cells(ds, m, name):
-    """A record's cells of the dataset field `name` over its window [first..last] - the matrix's column (NaN none), the one accessor's
-    numbers: real units, every known split applied."""
-    mx = ds["matrix"]
-    if mx is None or m.get("row") is None:
-        raise RuntimeError("the world matrix is not built yet: no cells to read")
-    return mx["cube"][m["row"], m["first"]:m["last"] + 1, _world.FIELDS.index(FIELD[name])]
-
-
-PRICE_FIELDS = ("px", "o", "h", "l", "vw")
+def identity_of(facts):
+    """THE WORLD AS FACTS ALONE MAKE IT (2026-10-16): each security's record by its id (_record, no cells) - what a read of a security's
+    candles needs from the world (its tickers over time, its splits). The matrix build reads the store through the facts it is building
+    (world.build_matrix): a security listed since the loaded world was built (ACHP, first traded 2026-10-14) is unknown to that world, and
+    every build read through it failed for two days."""
+    return {"by_t": {f["t"]: _record(f, None) for f in facts["securities"]}}
 
 
 def _cut(full, t):

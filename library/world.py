@@ -347,8 +347,10 @@ def build_matrix(size="1D", set_name=SET, ids=None, t0=None, t1=None, parts=EVER
     span when open), each read through the one accessor and laid on the slots of the one cut; written as the cube and its json, atomically,
     the json last (a loader pairs them by the json's shape and the facts it names)."""
     import candles
+    import dataset_query as dq
     cal = XT.Calendar.xnys()
     facts = load_facts()
+    ident = dq.identity_of(facts)                                              # read through the facts it builds, never the world now loaded (2026-10-16: a security listed since was unknown to it)
     secs = facts["securities"] if ids is None else [f for f in facts["securities"] if f["t"] in set(ids)]
     a = facts["span"][0] if t0 is None else int(t0)
     b = facts["span"][1] if t1 is None else int(t1)
@@ -362,7 +364,7 @@ def build_matrix(size="1D", set_name=SET, ids=None, t0=None, t1=None, parts=EVER
     last = np.full(n, -1, dtype=np.int64)
     t_start = time.time()
     for i, f in enumerate(secs):
-        cols = candles.rows(f["t"], size, a, b, parts, False, False)
+        cols = candles.rows(f["t"], size, a, b, parts, False, False, world=ident)
         fl = lay(slot_starts, cols["start"], cols, cube[i])
         if fl is not None:
             first[i], last[i] = fl
@@ -830,6 +832,21 @@ def _rig_selftest():
             and f3["built"] == "2024-03-05T00:00:02" and m3["built"] == "2024-03-05T00:00:02" and gone == [facts_file("2024-03-05T00:00:01").name] and facts_file("2024-03-05T00:00:02").exists(),
             (f1["built"], f2["built"], f3["built"], v1 == v2, gone))
         del m1, m2, m3
+        import candles as _cn                                                  # THE BUILD READS BY THE FACTS IT BUILDS (2026-10-16): a security the loaded world never knew
+        seen, rows_was = [], _cn.rows
+        def _rows(sid, size, t0=None, t1=None, parts=None, pool=False, flow=False, progress=None, world=None):
+            seen.append((sid, world is not None and sid in world["by_t"]))
+            return {"start": np.empty(0, dtype=np.int64)}
+        f_new = {"built": "2024-03-05T00:00:03", "through": "2024-03-04", "span": [int(ss[0]), int(slots[-1][1])], "coverage": {},
+                 "securities": [{"t": t_, "stretches": [[t_.split("@")[0], int(ss[0]), int(slots[-1][1])]], "split_moments": [], "earn": []} for t_ in ("A", "NEW@2024-03-07")]}
+        facts_path().write_text(json.dumps(f_new)); facts_file(f_new["built"]).write_text(json.dumps(f_new))
+        _cn.rows = _rows
+        try:
+            build_matrix("1D", SET, log=lambda *_: None)
+        finally:
+            _cn.rows = rows_was
+        chk("THE BUILD READS BY THE FACTS IT BUILDS: a security the loaded world never knew (listed since it was built) is read with the new facts' records - every security asked, each known to the records it was read by",
+            [s_ for s_, _k in seen] == ["A", "NEW@2024-03-07"] and all(k_ for _s, k_ in seen), seen)
     finally:
         g["WORLD"] = world_was
     try:

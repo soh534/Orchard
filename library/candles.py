@@ -596,16 +596,18 @@ def days_for(cal, size, t0=None, t1=None):
     return k0, min(k1, bisect.bisect_right(cal.dates, XT.today()) - 1)
 
 
-def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, progress=None):
+def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, progress=None, world=None):
     """THE ONE ACCESSOR (2026-10-11: a candle is one concept at every size): a security's candles of `size` overlapping the
     moments [t0, t1) (nanoseconds; None = open), each built whole by the one reducer from the best stored candles for its days (cover: the
     security's records in the store - its names, its splits; the session under way is the store's own tail, the feed's reply added to
     the one format - 2026-10-13). Columns {start, end (nanoseconds), o h l c, v (shares), vw, n}; `flow`: also mfv, lit (shares) - the
-    money-flow volume and the volume of the candle's own FLOW_SIZE candles with a range, NaN where it has none."""
+    money-flow volume and the volume of the candle's own FLOW_SIZE candles with a range, NaN where it has none. `world`: whose records
+    say the security's tickers and splits - the loaded world (every reader), or the facts a build is making (dataset_query.identity_of,
+    world.build_matrix)."""
     import derivations as _dv
     _dv.check()                                        # THE ONE ACCESSOR checks the asking job: every read on the way to an answer stops the instant the ask is cancelled
     cal = _cal()
-    ds = dq._load()
+    ds = dq._load() if world is None else world
     recs = store_records(sid, ds, cal, progress)
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:

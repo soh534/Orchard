@@ -2095,8 +2095,9 @@ function ruleEdRender() {
     const own = refSpec(c), M = meas ? JSON.stringify(meas) : null;
     const same = r2 => !r2.why && r2.v && (r2.spec === own || (M != null && !!r2.v.measures && JSON.stringify(r2.v.measures) === M));   // comparable (rules.comparable): the row's own line, or another measuring the same thing
     const lines = C.filter(same), cur = "chip" in c.obj ? c.obj.chip : "num";
+    const candleOk = !!meas && CANDLE_PARTS.some(([q]) => { const v = ruleVocab(q); return !!(v && v.measures) && v.measures[0] === meas[0]; });   // the candle only where one of its parts measures what the row's line does (a price, shares, dollars - the server's measures; RSI none)
     const pct = kinds.includes("pct") ? `<input type="number" step="any" min="0" placeholder="%" data-p="${p}" data-f="obj.pct" value="${c.obj.pct == null ? "" : esc(c.obj.pct)}" style="width:56px"><span class="rword">% than</span>` : "";
-    const pick = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + opt("candle", "candle", cur, false) + lines.map(r2 => opt(r2.x.id, ruleLabel(r2.x), cur, false)).join("")
+    const pick = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + (candleOk || cur === "candle" ? opt("candle", "candle", cur, false) : "") + lines.map(r2 => opt(r2.x.id, ruleLabel(r2.x), cur, false)).join("")
       + (cur != null && cur !== "num" && cur !== "candle" && !lines.some(r2 => r2.x.id === cur) ? opt(cur, "(removed)", cur, true) : ""));
     if (!("chip" in c.obj)) { return pick + num; }
     return pct + pick + (c.obj.chip === "candle" ? candleCtl(c.obj, p, "obj.", meas) : "") + (c.obj.chip != null ? spanCtl(c.obj, p, "obj.") : "");
