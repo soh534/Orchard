@@ -9,8 +9,12 @@ them. Nothing here prices a fill.
   machine from indicators.REGISTRY fed each candle as it closes - a machine reads its bars in order, so a value is what was known at that
   close; MACD's line and signal; an indicator that reads a benchmark beside the stock is refused by name until the door carries one); a
   swings indicator's STATE (the swing its structure is in: up from the close that confirms an up-turn to the close that confirms the next
-  down-turn, down the reverse, none before its first turn); the close. Each value's last three closes are kept: a cross read at the close
-  before an event compares it with the close before that. A value not known yet makes a word neither true nor false: it satisfies nothing, negated or not.
+  down-turn, down the reverse, none before its first turn). EACH LINE AT ITS OWN CANDLES (2026-10-16): every value is kept
+  candle by candle at the line's own candles - one per candle of the rule's own size, one per candle a line on another source or size is
+  fed (Sourced) - and the decision steps mark where each line stood; a row reads its line at an OFFSET (-k: the k-th of its own candles
+  before the one it stands at) and over its LAST n, so "1 back" of a 1-day line read in a 15-minute rule is the trading day before. A cross
+  read at the close before an event compares it with the close before that. A value not known yet makes a word neither true nor false: it
+  satisfies nothing, negated or not.
   A LINE AGAINST ANOTHER LINE (2026-10-09): a word's object may be another line comparable with it (rules.comparable, judged
   against the chart's security) - read as any value is, at its own candles (another size or source through Sourced), so EMA 50 daily
   crosses above SMA 200 daily when it was at or below it at the last close and above it at this one; the rule checks at the finest of the
@@ -40,6 +44,7 @@ them. Nothing here prices a fill.
   Rule(name, rule, execution, chart_res)             the strategy; run_rule(...) one run
 
 Run: python rule_strategy.py"""
+import collections
 import copy as _copy
 import sys
 
@@ -241,54 +246,55 @@ class Sourced:
     own reader (SwingWords / ValueWords on the base spec) fed that source's candles - another ticker's, at a set candle size or the
     rule's - through the door, each once it has ended by the moment the rule steps (candle_strategy.Closed, the one reading of a series:
     a candle once it has ended, never one not over): the one rule the chart draws by (candles.known_index), so the rule reads what the
-    chart shows there. A source is read from its first trading day (an indicator reads as much as it needs). The source's own
-    close rides along: "the price" of a price line on SPY is SPY's."""
+    chart shows there. A source is read from its first trading day (an indicator reads as much as it needs). advance() gives the
+    values of the candles it fed, one per candle: the line's own candles (Rule keeps them)."""
 
     def __init__(self, spec, col=None, rule_res=None):
         base, tk, sres = I.split_source(spec)
         self.tk, self.sres = tk, sres or rule_res
         self.swing = RL.family(base) == "swings"
         self.m = SwingWords(base) if self.swing else ValueWords(base, col)
-        self.feed, self.value, self.close, self.side, self.ev = None, None, None, None, {}
+        self.feed, self.side, self.ev = None, None, {}
 
     def advance(self, door, name, t, t_end):
-        """Feed the source's candles ended by `t_end` (the moment the rule steps); the swing events of those that ended after `t` (its
-        last step - on its first, its own candle's start) are this step's - what ended before is history: on a rule's first candle (a
-        chart that begins after its source) the source's past is stepped through, never read as an event now."""
+        """Feed the source's candles ended by `t_end` (the moment the rule steps): a value line's value at each of them, in order (its own
+        candles); the swing events of those that ended after `t` (its last step - on its first, its own candle's start) are this step's -
+        what ended before is history: on a rule's first candle (a chart that begins after its source) the source's past is stepped
+        through, never read as an event now."""
         if self.feed is None:
             self.feed = CS.Closed(self.tk or name, self.sres)
         self.ev = {}
+        vals = []
         for c in self.feed.upto(door, t_end):
-            self.close = c.get("c")
             if self.swing:
                 e = self.m.step(c)
                 if c["t_end"] > t:
                     self.ev.update(e)
                 self.side = self.m.side
             else:
-                self.value = self.m.step(c)
-
-def _source_line(spec):
-    """THE LINE AN AVERAGE IS OF, as a value key (2026-10-15): sma:20(atr:14) -> ('atr:14', None), sma:9(macd:12,26,9:hist) -> ('macd:12,26,9',
-    'hist'), on the average's own source (~s); None for an average of the candles' close - its words read the price."""
-    base, tk, res = I.split_source(spec)
-    inner = I.split_of(I.split_deriv(base)[0])[1]
-    if inner is None:
-        return None
-    m_ = I._OPERAND.match(inner.strip())
-    return (m_.group(1) + (("~s" + (tk or "") + ("/" + res if res else "")) if (tk or res) else ""), m_.group(2))
-
+                vals.append(self.m.step(c))
+        return vals
 
 def _value_keys(c):
-    """The values a clause reads: [(spec, column)] - MACD's line and signal, any other indicator's one and the line its word compares it
-    with (a swings indicator's state is its structure's, SwingWords.side)."""
+    """The values a clause reads: [(spec, column)] - MACD's line and signal, any other line's own and the line its word compares it with
+    (a swings indicator's state is its structure's, SwingWords.side)."""
     f = RL.family(c["src"])
     if f == "macd":
         return [(c["src"], col) for col in ("line", "sig")]
-    if f not in ("price_line", "level", "base"):
+    if f != "line":
         return []
-    sl = _source_line(c["src"]) if f == "price_line" else None
-    return [(s_, None) for s_ in _reads(c)] + ([sl] if sl else [])          # an average of a line: that line too, its words read it
+    return [(s_, None) for s_ in _reads(c)]
+
+
+def _spans(rule):
+    """Every line a rule's rows read with its offset and last: [(offset, last)]."""
+    out = []
+    for c in _clauses(rule):
+        out.append((c.get("offset", 0), c.get("last", 1)))
+        o = c.get("obj") or {}
+        if "src" in o:
+            out.append((o.get("offset", 0), o.get("last", 1)))
+    return out
 
 
 def _clauses(rule):
@@ -366,6 +372,7 @@ class Rule(CS.CandleStrategy):
         self.rule, self.cres = rule, chart_res
         self._read = read_sizes(rule, chart_res)
         self.swing_src, self.value_src = _sources(rule)
+        self._keep = max([1 - off + last for off, last in _spans(rule)] or [2]) + 2   # each line's own candles kept: the deepest a row reads, from two steps back (a cross at the close before an event)
         self._sizes = {part: [{word_res(s_, chart_res) for c in ([ln["when"]] if ln.get("when") is not None else []) + [c for c in ln.get("while") or [] if "src" in c] for s_ in _reads(c)}
                               | {c.get("res") or chart_res for c in ln.get("while") or [] if c.get("fact") == "held"}
                               for ln in rule[part]] for part in ("buy", "sell")}   # each line's words' candle sizes, and the candles a held row counts: the closes it is read at
@@ -383,13 +390,12 @@ class Rule(CS.CandleStrategy):
         self._val = {k: ValueWords(*k) for k in self.value_src if not self._ext(k[0])}
         self._xw = {(s, None): Sourced(s, None, self.cres) for s in self.swing_src if self._ext(s)}   # a word without a source reads the chart's size
         self._xw.update({k: Sourced(k[0], k[1], self.cres) for k in self.value_src if self._ext(k[0])})
-        self._phist = {k[0]: [] for k in self._xw}                  # each source's own close at the last three closes, likewise
         self._t_step = None                                         # the moment of the step just taken: which lines are read at it (_due)
         self._partial_step = False                                  # the step is a decision before a close, on the candle so far
         self._t_last = None                                         # the moment of the last step: a source's events after it are this step's
         self._door = None
-        self._hist = {k: [] for k in self.value_src}                # each value at the last three closes, the newest last
-        self._chist = []                                            # the closes, likewise
+        self._own = {k: {"v": collections.deque(maxlen=self._keep), "n": 0} for k in self.value_src}   # each line's values at its own candles, the newest last, and how many it has had
+        self._at_step = {k: collections.deque(maxlen=3) for k in self.value_src}   # how many each had at the last three steps: where each step stood in its own candles
         self._steps = []                                            # the moments of those closes
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
         self._ev = {}
@@ -409,12 +415,9 @@ class Rule(CS.CandleStrategy):
             h.append(w.side)
             del h[:-3]
         for k, v in self._val.items():
-            h = self._hist[k]
-            h.append(v.step(c))
-            del h[:-3]
+            self._push(k, v.step(c))
         self._advance_sources(self._t_last if self._t_last is not None else c["t"], c["t_end"])
-        self._chist.append(c.get("c"))
-        del self._chist[:-3]
+        self._mark()
         self._steps.append(c["t_end"])
         del self._steps[:-3]                                    # the moments of the last closes: a held row counts to the one it is read at
         self._ev = ev
@@ -430,48 +433,63 @@ class Rule(CS.CandleStrategy):
             h = self._shist[s]
             h.append(h[-1] if h else w.side)
             del h[:-3]
-        for k in self._val:
-            h = self._hist[k]
-            h.append(h[-1] if h else None)
-            del h[:-3]
         ev = {}
-        self._advance_sources(self._t_last if self._t_last is not None else now, now, ev)
-        self._chist.append(self._chist[-1] if self._chist else None)
-        del self._chist[:-3]
+        self._advance_sources(self._t_last if self._t_last is not None else now, now, ev)   # its own lines had no candle: they stand where they stood
+        self._mark()
         self._ev = ev
         self._t_step = now
         self._t_last = now
         return {"i": self._i, "date": XT.wall(now - 1)[:10], "t": now, "t_end": now, "t_close": XT.price_end(self._cal, now)}
 
     def _advance_sources(self, t, t_end, ev=None):
-        """Every indicator on another source fed what ended by t_end; its value appended to its history; its swing events since t."""
+        """Every indicator on another source fed what ended by t_end: a value line's value at each candle it fed kept at its own candles;
+        a swings indicator's state appended to its history, its events since t."""
         ev = self._ev_now if ev is None else ev
-        closes = {}
         for k, x in self._xw.items():                               # an indicator on another source: what it completed by this step
-            x.advance(self._door, self.name, t, t_end)
-            closes[k[0]] = x.close
-            h = self._shist[k[0]] if x.swing else self._hist[k]
-            h.append(x.side if x.swing else x.value)
-            del h[:-3]
+            vals = x.advance(self._door, self.name, t, t_end)
             if x.swing:
+                h = self._shist[k[0]]
+                h.append(x.side)
+                del h[:-3]
                 ev[k[0]] = dict(x.ev)
-        for s_, cl_ in closes.items():
-            h = self._phist[s_]
-            h.append(cl_)
-            del h[:-3]
+            else:
+                for v in vals:
+                    self._push(k, v)
+
+    def _push(self, k, v):
+        """A line's value at a candle of its own."""
+        o = self._own[k]
+        o["v"].append(v)
+        o["n"] += 1
+
+    def _mark(self):
+        """The step taken: where each line stands in its own candles."""
+        for k, o in self._own.items():
+            self._at_step[k].append(o["n"])
 
     def _words(self):
-        return (self._sw, self._val, self._xw, self._hist, self._chist, self._phist, self._shist, self._ev, self._i, self._t_step, self._t_last)
+        return (self._sw, self._val, self._xw, self._own, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last)
 
     def _set_words(self, w):
-        self._sw, self._val, self._xw, self._hist, self._chist, self._phist, self._shist, self._ev, self._i, self._t_step, self._t_last = w
+        self._sw, self._val, self._xw, self._own, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last = w
 
-    def _at(self, x, back):
-        """A value `back` closes before the last (0 = the last): a number is itself, "price" the close, (spec, column) the indicator's."""
-        if _num(x):
-            return x
-        h = self._chist if x == "price" else self._phist[x[1]] if x[0] == "price@" else self._hist[x]
-        return h[-1 - back] if len(h) > back else None
+    def _vals(self, k, back, off=0, last=1):
+        """A line's values as the step `back` steps before the last (0 = the last) stood: its candle at `off` (0 the one it stood at, -1 the
+        one of its own before it) and the last - 1 before that, oldest first; None when one of them is not known."""
+        at = self._at_step[k]
+        if len(at) <= back:
+            return None
+        o = self._own[k]
+        first, top = o["n"] - len(o["v"]), at[-1 - back] - 1 + off
+        out = []
+        for j in range(top - last + 1, top + 1):
+            if j < 0 or j < first:
+                return None
+            v = o["v"][j - first]
+            if v is None or v != v:
+                return None
+            out.append(v)
+        return out
 
     def _says(self, c, t):
         """A clause's word at the close `t` closes before the last: True, False, or None when a value it reads is not known yet - Python's
@@ -481,26 +499,37 @@ class Rule(CS.CandleStrategy):
             h = self._shist[c["src"]]
             side = h[-1 - t] if len(h) > t else None
             return None if side is None else bool(side > 0 if w == "up_swing" else side < 0)
-        if f == "macd":
+        off, last = c.get("offset", 0), c.get("last", 1)
+        if f == "macd":                                             # each of its candles' line against that candle's signal (or zero)
             L, G = (c["src"], "line"), (c["src"], "sig")
-            form = {"cross_up_signal": ("xup", L, G), "cross_down_signal": ("xdn", L, G), "cross_up_zero": ("xup", L, 0.0), "cross_down_zero": ("xdn", L, 0.0),
-                    "above_signal": ("gt", L, G), "below_signal": ("lt", L, G), "above_zero": ("gt", L, 0.0), "below_zero": ("lt", L, 0.0)}[w]
+            up, zero = w in ("cross_up_signal", "cross_up_zero", "above_signal", "above_zero"), w.endswith("_zero")
+
+            def state(back):
+                ls = self._vals(L, back, off, last)
+                gs = [0.0] * last if zero else self._vals(G, back, off, last)
+                if ls is None or gs is None:
+                    return None
+                return all((a > b) if up else (a < b) for a, b in zip(ls, gs))
+            cross = w.startswith("cross_")
         else:
-            X, o = (c["src"], None), c.get("obj") or {}
-            Y = (o["src"], None) if "src" in o else o.get("num")                # the object: another line (comparable - rules.check) or a level's number
-            if w.startswith("price_"):
-                P = _source_line(c["src"]) or (("price@", c["src"]) if self._ext(c["src"]) else "price")   # its source: the line it is of, read as any line is; else the price (a line read through Sourced: its source's own price)
-                form = {"price_cross_up": ("xup", P, X), "price_cross_down": ("xdn", P, X), "price_above": ("gt", P, X), "price_below": ("lt", P, X)}[w]
-            else:
-                form = {"cross_up": ("xup", X, Y), "cross_down": ("xdn", X, Y), "above": ("gt", X, Y), "below": ("lt", X, Y)}[w]
-        op, a, b = form
-        a0, b0 = self._at(a, t), self._at(b, t)
-        if op in ("gt", "lt"):
-            return None if a0 is None or b0 is None else bool(a0 > b0 if op == "gt" else a0 < b0)
-        a1, b1 = self._at(a, t + 1), self._at(b, t + 1)
-        if None in (a0, a1, b0, b1):
-            return None
-        return bool((a1 <= b1 and a0 > b0) if op == "xup" else (a1 >= b1 and a0 < b0))
+            o = c.get("obj") or {}
+            p = (o.get("pct") or 0) / 100.0                        # greater / less by p: beyond the object by p of its size
+            up = w in ("cross_up", "above", "above_by")
+
+            def state(back):
+                a = self._vals((c["src"], None), back, off, last)
+                b = self._vals((o["src"], None), back, o.get("offset", 0), o.get("last", 1)) if "src" in o else [o.get("num")]
+                if a is None or b is None or None in b:
+                    return None
+                if up:
+                    return min(a) > max(x + p * abs(x) for x in b)
+                return max(a) < min(x - p * abs(x) for x in b)
+            cross = w.startswith("cross_")
+        s0 = state(t)
+        if not cross or s0 is None:
+            return None if s0 is None else bool(s0)
+        s1 = state(t + 1)
+        return None if s1 is None else bool(s0 and not s1)
 
     def _held(self, entry_t, at, res):
         """HOW MANY CANDLES OF `res` (the chart's when none) HAVE CLOSED SINCE THE BUY FILLED at `entry_t`, as of the moment `at`: the candle
@@ -745,7 +774,7 @@ def _selftest():
             return None
         except ValueError as e:
             return str(e)
-    state = {"buy": [{"while": [W("sma:3", "price_above")]}], "sell": [{"while": [W("sma:3", "price_below")]}]}
+    state = {"buy": [{"while": [W("close", "above", {"src": "sma:3"})]}], "sell": [{"while": [W("close", "below", {"src": "sma:3"})]}]}
     r1 = refused(state, "resting", "next_open")
     r2 = refused(turn, "next_open", "at_close")
     r3 = refused({"buy": [{"when": W("swingscl:10", "upturn")}], "sell": [{"when": W("swingscl:10", "downturn")}]}, "next_open", "resting")
@@ -813,20 +842,20 @@ def _selftest():
     o_in = [f[0] for f in run_({"buy": [up, bu], "sell": [dn]}, tape, *NR) if f[1] == "in"]
     chk("OR: with 'up-turn OR break-up' the first entry is the earlier of the two rules' first entries, and every entry is the candle after an up-turn or a break-up",
         o_in and o_in[0] == min(t_in[0], b_in[0]) and all((i - 1) in ev_bars["upturn"] or (i - 1) in ev_bars["breakup"] for i in o_in), (o_in[:4], t_in[:4], b_in[:4]))
-    above3 = W("sma:3", "price_above")
+    above3 = W("close", "above", {"src": "sma:3"})
     h3 = closes((100, 100, 100, 111, 121, 108, 96, 107, 118, 105))
     r0 = run_(turn10, h3, *NR)
     r1 = run_({"buy": [dict(up, **{"while": [above3]})], "sell": [dn]}, h3, *NR)
     chk("AND with a value, by hand: up-turns on bars 3 and 7 (the plain rule enters at bars 4 and 8); at bar 3 the close before, 100, is not above its SMA(3) 100, at bar 7 the close before, 96, is below its 108.3 - both refused",
         [f[0] for f in r0 if f[1] == "in"] == [4, 8] and r1 == [], (r0, r1))
-    below3 = W("sma:3", "price_below")
+    below3 = W("close", "below", {"src": "sma:3"})
     r2 = run_({"buy": [dict(up, **{"while": [below3]})], "sell": [dn]}, h3, *NR)
     chk("the mirror: 'the close before BELOW its SMA(3)' takes the bar-7 turn (96 < 108.3; in at bar 8) and refuses bar 3", [f[0] for f in r2 if f[1] == "in"] == [8], r2)
     h3b = [dict(c) for c in h3]; h3b[7] = {"o": 140, "h": 140, "l": 140, "c": 140}
     r2b = run_({"buy": [dict(up, **{"while": [below3]})], "sell": [dn]}, h3b, *NR)
     chk("NO LOOK-AHEAD: the event candle's own close does not reach the decision - bar 7 at 140 instead of 107 leaves the entry at bar 8", [(f[0], f[1]) for f in r2b][:1] == [(8, "in")], r2b)
-    r3 = run_({"buy": [dict(up, **{"while": [W("sma:3", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
-    r3u = run_({"buy": [dict(up, **{"while": [W("sma:9", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
+    r3 = run_({"buy": [dict(up, **{"while": [W("close", "above", {"src": "sma:3"}, neg=True)]})], "sell": [dn]}, h3, *NR)
+    r3u = run_({"buy": [dict(up, **{"while": [W("close", "above", {"src": "sma:9"}, neg=True)]})], "sell": [dn]}, h3, *NR)
     chk("NOT: 'not (the close before above its SMA)' takes both turns; a value not known yet satisfies nothing, negated or not", [f[0] for f in r3 if f[1] == "in"] == [4, 8] and r3u == [], (r3, r3u))
     lost = {"fact": "lost"}
     seq = zz([1.5, 1.5, 4, 4, 1.5, 4])
@@ -875,11 +904,11 @@ def _selftest():
 
     # ---- THE INDICATORS' OWN WORDS (2026-10-05): each kind, by hand or against the indicator's own machine
     hx = closes((10, 10, 10, 12, 9, 13, 13, 13))
-    rx = run_({"buy": [{"when": W("sma:3", "price_cross_up")}], "sell": [{"when": W("sma:3", "price_cross_down")}]}, hx, *NN)
+    rx = run_({"buy": [{"when": W("close", "cross_up", {"src": "sma:3"})}], "sell": [{"when": W("close", "cross_down", {"src": "sma:3"})}]}, hx, *NN)
     chk("a price line's cross, by hand (closes 10 10 10 12 9 13, SMA(3) 10, 10.67, 10.33, 11.33): the price crosses above on bar 3 (10 <= 10, 12 > 10.67) -> in at bar 4's open 9; below on bar 4 (9 < 10.33) -> out at bar 5's open 13; above again on bar 5 -> in at bar 6's open 13",
         rx == [(4, "in", 9.0), (5, "out", 13.0), (6, "in", 13.0)], rx)
     import numpy as _np
-    rxn = run_({"buy": [{"when": W("sma:3", "price_cross_up")}], "sell": [{"when": W("sma:3", "price_cross_down")}]},
+    rxn = run_({"buy": [{"when": W("close", "cross_up", {"src": "sma:3"})}], "sell": [{"when": W("close", "cross_down", {"src": "sma:3"})}]},
                [{k: _np.float64(v) for k, v in c.items()} for c in hx], *NN)
     chk("the same prices as numpy numbers (a cluster's line is one) make the same trades: every word answers Python's True or False", rxn == rx, rxn)
     mv = [(ValueWords("macd:3,6,3", "line"), ValueWords("macd:3,6,3", "sig"))]
@@ -907,8 +936,8 @@ def _selftest():
     chk("a level's cross of a number, against RSI's own machine: every entry the open after RSI(3) went from at-or-below 60 to above it (%d fills)" % len(rr),
         len(rr) >= 4 and all((f[0] - 1) in rup for f in rr if f[1] == "in") and rr[0][0] - 1 == min(rup), (rr[:4], sorted(rup)[:4]))
     vs = {sp_: vocabulary(sp_) for sp_ in ("macd:3,6,3", "sma:20", "rsi:14", "swings:10", "rsi:14d", "swings:0", "beta:63", "boll:20,2")}
-    chk("the editor's words are what the engine reads: MACD, a price line, a level and swings speak their family's words; a period with a unit (no spec: an indicator is fed a count of candles), an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
-        [vs[k]["family"] for k in ("macd:3,6,3", "sma:20", "rsi:14", "swings:10")] == ["macd", "price_line", "level", "swings"]
+    chk("the editor's words are what the engine reads: MACD, a line (an average, a level) and swings speak their family's words; a period with a unit (no spec: an indicator is fed a count of candles), an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
+        [vs[k]["family"] for k in ("macd:3,6,3", "sma:20", "rsi:14", "swings:10")] == ["macd", "line", "line", "swings"]
         and "no unit" in vs["rsi:14d"]["refused"] and "auto k" in vs["swings:0"]["refused"] and "benchmark" in vs["beta:63"]["refused"] and vs["boll:20,2"] is None, vs)
     # AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06): S's weekly line read on T's daily candles - never inside S's week
     wd = [d for d in cal.dates if "2025-03-03" <= d <= "2025-04-04"]                  # five whole weeks, Mon .. Fri
@@ -918,7 +947,7 @@ def _selftest():
              "S": [{"date": d, "o": s_close[wk_of[d]], "h": s_close[wk_of[d]], "l": s_close[wk_of[d]], "c": s_close[wk_of[d]], "v": 1000, "vw": s_close[wk_of[d]]} for d in wd]}
     src2 = tape_of(tape2)
     WK = "1W"                                                                       # the candles S's line is read at
-    rs = {"buy": [{"while": [W("sma:2~sS/" + WK, "price_above")]}], "sell": [{"while": [W("sma:2~sS/" + WK, "price_below")]}]}
+    rs = {"buy": [{"while": [W("close~sS/" + WK, "above", {"src": "sma:2~sS/" + WK})]}], "sell": [{"while": [W("close~sS/" + WK, "below", {"src": "sma:2~sS/" + WK})]}]}
     wall_fills = lambda r_: [(XT.wall(f["t"]), f["side"]) for f in r_["result"].fills]
     r2 = run_rule("T", rs, src2, cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, wd[-1]))[0]
     got2 = wall_fills(r2)
@@ -949,7 +978,7 @@ def _selftest():
     min4 = {n: [{"t": hour(d, b), "o": hv(n, k, b), "h": hv(n, k, b), "l": hv(n, k, b), "c": hv(n, k, b), "v": 1000, "vw": hv(n, k, b)} for k, d in enumerate(hd) for b in range(7)]
             for n in ("S", "T")}
     src4 = TL.TapeSource({n: [(DAY, tape4[n]), (FINE, min4[n])] for n in tape4})
-    rs4 = {"buy": [{"while": [W("sma:2~sS/" + HR, "price_above")]}], "sell": [{"while": [W("sma:2~sS/" + HR, "price_below")]}]}
+    rs4 = {"buy": [{"while": [W("close~sS/" + HR, "above", {"src": "sma:2~sS/" + HR})]}], "sell": [{"while": [W("close~sS/" + HR, "below", {"src": "sma:2~sS/" + HR})]}]}
     r4 = run_rule("T", rs4, src4, cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, hd[-1]))[0]
     got4, got5 = wall_fills(r4), wall_fills(run_rule("T", rs4, src4, cal, execution=E.Execution("at_close", "at_close"), end=_rig_end(cal, hd[-1]))[0])
     chk("A RULE READS AN INTRADAY SOURCE AS IT STOOD, AT ITS HOURS (2026-10-07: it reads hours alone, so it decides at each hour's close on T's daily chart): at day 3's last hour S (12) is above its 2-hour average (11) - the session's close, so bought at day 4's open; day 4's first hour (10) is below (11) - sold at the next open of an hour, 10:30; day 5's last hour (8) below (9) holds nothing; day 6's first hour (10) above (9) - bought at 10:30",
@@ -964,15 +993,15 @@ def _selftest():
                  for k, d in enumerate(d4)] for n in ("S", "T")}
     min5 = {n: [{"t": hour(d, b), "o": hrow(n, k, b), "h": hrow(n, k, b), "l": hrow(n, k, b), "c": hrow(n, k, b), "v": 1000, "vw": hrow(n, k, b)} for k, d in enumerate(d4) for b in range(7)]
             for n in ("S", "T")}
-    rs5 = {"buy": [{"while": [W("sma:2~sS/1D", "price_above")]}], "sell": [{"while": [W("sma:2~sS/" + HR, "price_below")]}]}
+    rs5 = {"buy": [{"while": [W("close~sS/1D", "above", {"src": "sma:2~sS/1D"})]}], "sell": [{"while": [W("close~sS/" + HR, "below", {"src": "sma:2~sS/" + HR})]}]}
     r5 = run_rule("T", rs5, TL.TapeSource({n: [(DAY, tape5[n]), (FINE, min5[n])] for n in tape5}), cal, execution=E.Execution("next_open", "next_open"), end=_rig_end(cal, d4[-1]))[0]
     got6 = wall_fills(r5)
     chk("EACH LINE AT ITS OWN WORDS' CLOSES: day 1's candle (ended at its midnight) puts S (12) above its 2-day average (11) - bought at day 2's open; day 2's first hour (9 < 10.5) sells at 10:30; the buy, still true as of day 1, is not read again until day 2's candle ends (14 > 13) - bought back at day 3's open, never at 11:30",
         got6 == [(d4[2] + " 09:30", "BUY"), (d4[2] + " 10:30", "SELL"), (d4[3] + " 09:30", "BUY")] and r5["strategy"].size == HR, got6)
-    dres = [decision_res(r_, cr_) for r_, cr_ in ((rs5, "1D"), (rs4, "1D"), (rs, "1D"), ({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"while": [W("sma:2~sSPY/4h", "price_below")]}]}, "1D"),
-                                                   ({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}, "15m"), ({"buy": [{"while": [W("sma:2~sSPY/1W", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}, "1D"))]
+    dres = [decision_res(r_, cr_) for r_, cr_ in ((rs5, "1D"), (rs4, "1D"), (rs, "1D"), ({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"while": [W("close~sSPY/4h", "below", {"src": "sma:2~sSPY/4h"})]}]}, "1D"),
+                                                   ({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}, "15m"), ({"buy": [{"while": [W("close~sSPY/1W", "above", {"src": "sma:2~sSPY/1W"})]}], "sell": [{"while": [W("close", "below", {"src": "sma:2"})]}]}, "1D"))]
     try:
-        decision_res({"buy": [{"while": [W("sma:2~sSPY/15m", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}, "10m")
+        decision_res({"buy": [{"while": [W("close~sSPY/15m", "above", {"src": "sma:2~sSPY/15m"})]}], "sell": [{"while": [W("close", "below", {"src": "sma:2"})]}]}, "10m")
         nodiv = None
     except ValueError as e_:
         nodiv = str(e_)
@@ -980,10 +1009,10 @@ def _selftest():
         dres == ["1h", "1h", "1W", "4h", "15m", "1D"] and nodiv is not None and "10m and 15m" in nodiv, (dres, nodiv))
     sw6 = {"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}
     chk("a swing event on the chart's own candles rests only while the rule steps at the chart's size: alone, both sides can; beside an hourly word the rule steps hourly and reads it through the chart's finished days, which give no level inside the hour - neither side rests",
-        facts(sw6, "1D")[1:] == (True, True) and facts(dict(sw6, sell=[{"when": W("swingscl:5", "downturn")}, {"while": [W("sma:2~sSPY/1h", "price_below")]}]), "1D")[1:] == (False, False), facts(sw6, "1D"))
+        facts(sw6, "1D")[1:] == (True, True) and facts(dict(sw6, sell=[{"when": W("swingscl:5", "downturn")}, {"while": [W("close~sSPY/1h", "below", {"src": "sma:2~sSPY/1h"})]}]), "1D")[1:] == (False, False), facts(sw6, "1D"))
     vs_ = vocabulary("swingsclwig20:2~sSPY/1W")
     chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source - at an intraday size too",
-        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3~sSPY/1h") or {}).get("family") == "price_line", vs_)
+        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3~sSPY/1h") or {}).get("family") == "line", vs_)
     cl_ = [c["c"] for c in tape]
     sma_ = lambda n, k: sum(cl_[k - n + 1:k + 1]) / n if k >= n - 1 else None
     xs = {"up": set(), "dn": set()}
@@ -1032,7 +1061,7 @@ def _selftest():
     mrow = lambda d, k, j, c: {"t": cal.open(d) + (5 * k + j) * M_, "o": c, "h": c, "l": c, "c": c, "v": 100, "vw": c}
     mins_b = [mrow(d, k, j, c) for d in ub for k, c in enumerate(blk[d]) for j in range(5)]
     day_a = {"date": ub[0], "o": 100.0, "h": 177.0, "l": 100.0, "c": 177.0, "v": 7800, "vw": 140.0}
-    rb = {"buy": [{"while": [W("sma:2", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}
+    rb = {"buy": [{"while": [W("close", "above", {"src": "sma:2"})]}], "sell": [{"while": [W("close", "below", {"src": "sma:2"})]}]}
     srcB = TL.TapeSource({"T": [(DAY, [day_a]), (FINE, mins_b)]})
     runs_b = [run_rule("T", rb, src_, cal, execution=E.Execution("next_open", "next_open"), res="5m", end=_rig_end(cal, ub[1]))[0]
               for src_ in (srcB, TL.Truncated(srcB, cal, XT.stretch(cal, None, ub[0])[1]))]   # the data reaching day B, and the settled day A alone
@@ -1106,7 +1135,7 @@ def _selftest():
     col_d = I._run("sma:2(dollars)", rows_v)
     got_floor = [(b, a) for b, a, _px in fills_on(src_v, floor_rule)]
     want_floor = by_column(col_d, len(rows_v), lambda k: col_d[k] > N_, lambda k: col_d[k] < N_)
-    vol_rule = {"buy": [{"when": W("sma:2(volume)", "price_cross_up")}], "sell": [{"when": W("sma:2(volume)", "price_cross_down")}]}
+    vol_rule = {"buy": [{"when": W("volume", "cross_up", {"src": "sma:2(volume)"})}], "sell": [{"when": W("volume", "cross_down", {"src": "sma:2(volume)"})}]}
     col_s, col_v = I._run("sma:2(volume)", rows_v), I._run("volume", rows_v)
     xup = lambda k: k >= 1 and None not in (col_s[k], col_s[k - 1]) and col_v[k - 1] <= col_s[k - 1] and col_v[k] > col_s[k]
     xdn = lambda k: k >= 1 and None not in (col_s[k], col_s[k - 1]) and col_v[k - 1] >= col_s[k - 1] and col_v[k] < col_s[k]
@@ -1136,6 +1165,33 @@ def _selftest():
     pairs_ = list(zip(hf[0::2], hf[1::2]))
     chk("THE POSITION HELD: bought at day 1's open, held at least 3 candles of 1 day - its closes on days 1, 2, 3 - sold at day 4's open, bought again at day 5's, "
         "sold at day 8's: every trade sold the open after its third close", hf[:4] == [(1, "in"), (4, "out"), (5, "in"), (8, "out")] and all(o[0] - i[0] == 3 for i, o in pairs_), hf)
+    hs_, ls_, cs_ = [c_["h"] for c_ in cands_v], [c_["l"] for c_ in cands_v], [c_["c"] for c_ in cands_v]
+    brk = {"buy": [{"while": [W("close", "above", {"src": "high", "offset": -1, "last": 3})]}], "sell": [{"while": [W("close", "below", {"src": "low", "offset": -1})]}]}
+    got_brk = [(b, a) for b, a, _px in fills_on(src_v, brk)]
+    want_brk = by_column(cs_, len(cands_v), lambda k: k >= 3 and cs_[k] > max(hs_[k - 3:k]), lambda k: k >= 1 and cs_[k] < ls_[k - 1])
+    chk("THE BREAKOUT BY HAND: 'the close is above the high 1 back over the last 3' - day 5's 100 above 97, 92, 95 (bought at day 6's open); 'the close is below the low 1 "
+        "back' - day 7's 93 below 99 (sold at day 8's open); the engine's trades are the candles' own columns'", got_brk == [(6, "in"), (8, "out")] and got_brk == want_brk, (got_brk, want_brk))
+    sell1 = [{"while": [{"fact": "held", "op": ">=", "r": 1, "res": DAY}]}]
+    by_ = lambda pct: [(b, a) for b, a, _px in fills_on(src_v, {"buy": [{"while": [W("volume", "above_by", {"pct": pct, "src": "volume", "offset": -1})]}], "sell": sell1})]
+    lt_ = [(b, a) for b, a, _px in fills_on(src_v, {"buy": [{"while": [W("volume", "below_by", {"pct": 70, "src": "volume", "offset": -1})]}], "sell": sell1})]
+    chk("GREATER / LESS BY: 'the volume is greater by 15% than the volume 1 back' - day 3's 500 against day 2's 100 (bought at day 4's open, held one close, sold at "
+        "day 5's); by 300% it still is, by 500% it is not; 'less by 70% than the volume 1 back' - day 6's 100 against day 5's 500 (bought at day 7's open)",
+        by_(15) == [(4, "in"), (5, "out")] and by_(300) == by_(15) and by_(500) == [] and lt_ == [(7, "in"), (8, "out")], (by_(15), by_(300), by_(500), lt_))
+    rd = {"buy": [{"while": [W("sma:3~d", "above", {"num": 0})]}], "sell": [{"while": [W("sma:3~d", "below", {"num": 0})]}]}
+    ro = {"buy": [{"while": [W("sma:3", "above", {"src": "sma:3", "offset": -1})]}], "sell": [{"while": [W("sma:3", "below", {"src": "sma:3", "offset": -1})]}]}
+    a_, b_ = run_(rd, tape, *NN), run_(ro, tape, *NN)
+    chk("THE SEAM - a line above itself 1 back is its change above 0: SMA 3 above SMA 3 1 back trades as the change of SMA 3 above 0, fill for fill (%d fills)" % len(a_),
+        a_ == b_ and len(a_) >= 10, (a_[:4], b_[:4]))
+    WK_ = XT.size_named(1, "week")
+    rwd = {"buy": [{"while": [W("close~s/" + WK_ + "~d", "above", {"num": 0})]}], "sell": [{"while": [W("close~s/" + WK_ + "~d", "below", {"num": 0})]}]}
+    rwo = {"buy": [{"while": [W("close~s/" + WK_, "above", {"src": "close~s/" + WK_, "offset": -1})]}], "sell": [{"while": [W("close~s/" + WK_, "below", {"src": "close~s/" + WK_, "offset": -1})]}]}
+    c_, d_ = run_(rwd, tape, *NN), run_(rwo, tape, *NN)
+    chk("AN OFFSET COUNTS THE LINE'S OWN CANDLES: on a 1-day chart, the 1-week close above itself 1 back trades as the 1-week close's change above 0 - "
+        "1 back is the week before, not the day before (%d fills)" % len(c_), c_ == d_ and len(c_) >= 4, (c_[:4], d_[:4]))
+    for nm_, rl_ in (("the breakout", brk), ("greater by", {"buy": [{"while": [W("volume", "above_by", {"pct": 15, "src": "volume", "offset": -1})]}], "sell": sell1})):
+        cf, pf = fills_on(src_v, rl_), fills_on(src_p, rl_)
+        chk("THE FUTURE CANNOT REACH A DECISION (%s, read at offsets and over the last candles): every candle after day 5 rewritten - the fills through day 5 and the "
+            "side decided at day 5's close are the same" % nm_, upto(cf) == upto(pf) and side_next(cf) == side_next(pf), (cf, pf))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

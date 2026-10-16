@@ -26,7 +26,7 @@ MACRO = DATA / "macro.json"        # the macro lines' series
 CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)
 SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
 WATCHLIST = DATA / "watchlist.txt"        # every watched name (watchlist.py)
-STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (LOCAL.parent / "library" / "data" / "strategies.json")).resolve()
+STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (LOCAL.parent / "library" / "data" / "saved_strategies.json")).resolve()
 
 
 def books_dir(state=None):

@@ -298,7 +298,7 @@ def _selftest():
     tape = lambda by, **kw: TL.TapeSource({n: [(DAY, rs_)] for n, rs_ in by.items()}, **kw)
     tapes[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
     src = tape(tapes, closes_only=(L,))
-    rule = {"buy": [{"when": {"src": "sma:2", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2", "what": "price_cross_down"}}]}
+    rule = {"buy": [{"when": {"src": "close", "what": "cross_up", "obj": {"src": "sma:2"}}}], "sell": [{"when": {"src": "close", "what": "cross_down", "obj": {"src": "sma:2"}}}]}
     NN = E.Execution("next_open", "next_open")
     out = run_basket(rule_basket(L, ["A", "B", "C"], rule, NN), src, cal, end=XT.stretch(cal, None, days[-1])[1])
     tr = out["trades"]
@@ -349,7 +349,7 @@ def _selftest():
     flat = lambda v: [{"date": d, "o": v, "h": v + 0.5, "l": v - 0.5, "c": v, "v": 1000, "vw": v} for d in days]
     tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: tapes[L],
               "X": [{"date": d, "o": float(v), "h": v + 0.5, "l": v - 0.5, "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(days, xc)]}
-    rx = {"buy": [{"while": [{"src": "sma:2~sX", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2~sX", "what": "price_below"}]}]}
+    rx = {"buy": [{"while": [{"src": "close~sX", "what": "above", "obj": {"src": "sma:2~sX"}}]}], "sell": [{"while": [{"src": "close~sX", "what": "below", "obj": {"src": "sma:2~sX"}}]}]}
     ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), tape(tape_x, closes_only=(L,)), cal, end=XT.stretch(cal, None, days[-1])[1])
     gx = [(lab(t["entry"]), lab(t["exit"])) for t in ox["trades"]]
     chk("A CLUSTER'S RULE READING ANOTHER TICKER: \"in while X is above its SMA 2\" - X rises above it on day 4 (12 > 11) and falls below on day 5 (9 < 10.5): the members bought at day 5's open, sold at day 6's; the cluster's own line, crossing on days 3 and 7, plays no part; X's highs and lows are no refusal",
@@ -364,7 +364,7 @@ def _selftest():
     line_day = [{"date": d1, "o": None, "h": None, "l": None, "c": 95.0, "v": None, "vw": None}]
     import candles as _cndl
     srcI = LineSource(TL.TapeSource({n: [(DAY, dly[n]), (FINE, mins_[n])] for n in dly}), L, [_cndl.Rows.of(DAY, line_day, cal), _cndl.Rows.of(FINE, lm, cal)])
-    ri = {"buy": [{"while": [{"src": "sma:2", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2", "what": "price_below"}]}]}
+    ri = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"src": "sma:2"}}]}], "sell": [{"while": [{"src": "close", "what": "below", "obj": {"src": "sma:2"}}]}]}
     oi = run_basket(rule_basket(L, ["A", "B"], ri, NN, "1h"), srcI, cal, end=XT.stretch(cal, None, d1)[1])
     ti = oi["trades"]
     fa_ = [((f["t"] - op) // M_, f["side"], f["price"]) for n in ("A", "B") for f in oi["result"].fills.get(n, [])]
@@ -378,7 +378,7 @@ def _selftest():
     up = [100.0 + k for k in range(len(days))]
     tapesB = dict(tapes)
     tapesB[L] = [{"date": d, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for d, v in zip(days, up)]
-    inn = {"buy": [{"while": [{"src": "sma:4", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:4", "what": "price_below"}]}]}
+    inn = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"src": "sma:4"}}]}], "sell": [{"while": [{"src": "close", "what": "below", "obj": {"src": "sma:4"}}]}]}
     first_buy = lambda o_: min((f["t"] for n in ("A", "B", "C") for f in o_["result"].fills.get(n, []) if f["side"] == "BUY"), default=None)
     b5 = cal.close(days[5])
     oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(tapesB, closes_only=(L,)), cal, end=XT.stretch(cal, None, days[-1])[1])
