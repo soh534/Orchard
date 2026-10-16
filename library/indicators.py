@@ -1047,6 +1047,20 @@ class VOLUME:
         return None if v is None or v != v else v
 
 
+class PART:
+    """THE CANDLE'S OWN OPEN, HIGH OR LOW as a line (a rule reads any part of the candle, an indicator takes any as
+    its source); None for a candle without it."""
+    def __init__(self, key):
+        self.key = key
+
+    def copy(self):
+        return PART(self.key)
+
+    def step(self, bar):
+        v = bar.get(self.key)
+        return None if v is None or v != v else v
+
+
 class DOLLARS:
     """THE CANDLE'S DOLLAR VOLUME, in millions of dollars (candles.dollars_of): the chart's own dollar volume as a line."""
     def copy(self):
@@ -1054,6 +1068,28 @@ class DOLLARS:
 
     def step(self, bar):
         return _c.dollars_of(bar, "dollar volume")
+
+
+class DIFF:
+    """A LINE'S CHANGE PER CANDLE, k times (the ~d chain - the derivative chip): each value minus the one before it, None where either is
+    not known (the chart's _diff, candle by candle) - so the engine reads the change the chart draws (2026-10-16: it read the line itself)."""
+    def __init__(self, inner, k):
+        self.inner, self.k, self.last = inner, k, [None] * k
+
+    def copy(self):
+        o = DIFF(self.inner.copy(), self.k)
+        o.last = list(self.last)
+        return o
+
+    def step(self, x):
+        v = self.inner.step(x)
+        for j in range(self.k):
+            p, self.last[j] = self.last[j], v
+            if isinstance(v, dict):
+                v = {key: (v[key] - p[key]) if (p is not None and v.get(key) is not None and p.get(key) is not None) else None for key in v}
+            else:
+                v = (v - p) if (v is not None and p is not None) else None
+        return v
 
 
 class OF_LINE:
@@ -1099,6 +1135,9 @@ REGISTRY = {
     "effpct": (lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
     "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
     "close": (lambda ps: CLOSE(), "c", None),
+    "open": (lambda ps: PART("o"), "bar", None),            # the candle's own open, high and low as lines (2026-10-16)
+    "high": (lambda ps: PART("h"), "bar", None),
+    "low": (lambda ps: PART("l"), "bar", None),
     "volume": (lambda ps: VOLUME(), "bar", None),           # the chart's own volume as a line
     "ibs": (lambda ps: IBS(), "bar", None),                 # internal bar strength: where each candle closed in its range
     "dollars": (lambda ps: DOLLARS(), "bar", None),         # the chart's own dollar volume as a line
@@ -1201,6 +1240,10 @@ def machine(spec):
     fed - 'c' the candle's close or 'bar' the candle, its columns or None). An indicator of another line is the line's machine feeding the
     indicator's (OF_LINE): only an indicator that reads one series takes a source line, and the line must have its own candle-by-candle
     machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise."""
+    core, nd = split_deriv(spec)
+    if nd:                                                       # a change per candle: the line's machine, differenced as it steps
+        m_, kind_, fan_ = machine(core)
+        return DIFF(m_, nd), kind_, fan_
     outer, inner = split_of(spec)
     name, ps = parse_spec(outer)
     if name not in REGISTRY:
@@ -2098,6 +2141,11 @@ def _selftest():
     want_z = [12.0, 13.0, 14.0, 15.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, None, None, None, 20.0, 21.0, 22.0, None]
     chk("the zigzag from a larger candle is straight legs: from the chart's first candle (the value the leg had there) to the turn at 16 on the candle its source candle completed, straight down to the turn at 10, nothing across the gap, the next leg 20 -> 22 straight; a held line stays held",
         [None if v is None else round(v, 9) for v in got_z] == want_z and _place_on({"cols": {"sw:2:ph": [1, 2, 3, 4]}}, "sw:2", "x", [None, 0, 0, 1], 4)["cols"]["x:ph"] == [None, 1, 1, 2], got_z)
+    # A LINE'S CHANGE PER CANDLE IN THE ONE BUILDER (2026-10-16): the engine reads the change the chart draws
+    cl5 = [{"c": c_} for c_ in (10, 11, 12, 13, 20)]
+    chk("the one builder's change per candle: SMA 3 of 10, 11, 12, 13, 20 is 11, 12, 15 - its change 1, 3 and its change's change 2; the chart's column differenced the same",
+        _run("sma:3~d", cl5) == [None, None, None, 1, 3] and _run("sma:3~d~d", cl5) == [None, None, None, None, 2] and _run("sma:3~d", cl5) == _diff(_run("sma:3", cl5))
+        and (_run("macd:2,3,2~d", cl5)[-1] or {}).get("line") == _diff([(x or {}).get("line") for x in _run("macd:2,3,2", cl5)])[-1] is not None, (_run("sma:3~d", cl5), _run("sma:3~d~d", cl5)))
     # IBS (2026-10-15): by hand
     ib = _run("ibs", [{"h": 10, "l": 8, "c": 8.4}, {"h": 10, "l": 8, "c": 10}, {"h": 9, "l": 9, "c": 9}, {"h": 12, "l": 10, "c": 11}, {"h": None, "l": 1, "c": 1}])
     chk("IBS: where each candle closed in its own range - 0.2 (8.4 in 8..10), 1 (at its high), none for a candle with no range or a missing high, 0.5 in the middle",
