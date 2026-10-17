@@ -1,6 +1,6 @@
-"""YOUR SAVED STRATEGIES (2026-10-15) - library/data/saved_strategies.json (paths.STRATEGIES) beside the watchlist; one reader and one writer. A
+"""YOUR SAVED STRATEGIES (2026-10-15) - library/data/saved_strategies_2.json (paths.STRATEGIES) beside the watchlist; one reader and one writer. A
 saved strategy is a recipe that rebuilds itself on any chart: its buy and sell lines, each row naming its line by what it computes (a spec:
-an indicator's, or the candle's part on its security and candles - close~s/1D - and where it is read: its offset and last n), its execution and costs, where it lives (on), and the indicators its
+an indicator's, or the candle's part on its security and candles - close~s/1D - and where it is read: its offset and last n, or at entry), each line's execution and a sell line's share, the unclear minute, costs, where it lives (on), and the indicators its
 rows read as the page defines them (each beside its spec - the one identity: adding the recipe reuses a chip on the chart that computes the
 same line). A name is one strategy: saving under a name replaces it. The file is written whole (fileio) and reaches GitHub when it is
 committed, as the watchlist does. One list for the machine: the live and the dev server read and write the live

@@ -75,7 +75,6 @@ library/sp500_universe.py                day-key            5
 library/sp500_universe.py                day-list           1
 library/sp500_universe.py                day-word           3
 library/strategy.py                      day-key            2
-library/strategy.py                      day-word          22
 library/swing_strategy.py                day-key            3
 library/timeline.py                      day-api           22
 library/timeline.py                      day-key            1

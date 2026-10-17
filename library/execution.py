@@ -29,8 +29,16 @@ Where the candle ends a session, next_open is the next session's opening auction
 market-on-close, sent before the exchange's cutoff); inside a session - an intraday candle - next_open is a market order at the candle's end
 (the next print) and at_close a market order a minute before it.
 
-The rule lives here once: `Execution.check` refuses what cannot be; `panel` says the same rule to the add row (which options a select
-offers, which a select is fixed to, whether the stop's form and the unclear minute exist) - the browser keeps no copy.
+EACH LINE ITS OWN (2026-10-17): a strategy's buy lines and sell lines each state their
+kind - a stop sold at the next open beside a target resting at its level. The law is the same over lines (check_lines): every kind from
+its list, ONE decision moment for the whole strategy (no line at the next open beside one at the close; resting fits either), resting only
+for a line with a level known before the candle trades, an end input only at the next open, the unclear minute stated exactly when an exit
+rests and a buy rests (or the stop trails). A swing strategy is one buy line and one exit line (Execution); a rule's execution is its
+lines' (Lines).
+
+The rule lives here once: `check_lines` refuses what cannot be; `panel` / `panel_lines` say the same rule to the add row and the rule
+editor (which options a select offers, which a select is fixed to, whether the stop's form and the unclear minute exist) - the browser keeps
+no copy.
 
 Run: python execution.py"""
 import sys
@@ -60,6 +68,30 @@ WORDS = {
 }
 
 
+def check_lines(entries, exits, unclear=None, end_input=frozenset(), levels=frozenset(), trailing=False):
+    """THE EXECUTION LAW OVER A STRATEGY'S LINES (see the module head): `entries` / `exits` - each buy / sell line's kind; `end_input` -
+    the lines ({("buy" | "sell", i)}) whose swings read a price known only when the candle ends; `levels` - the lines with a level known
+    before the candle trades (only they can rest); `trailing` - the exit is IBKR's trailing stop. Raises naming what cannot be."""
+    for side, kinds in (("buy", entries), ("sell", exits)):
+        for i, k in enumerate(kinds):
+            if k not in ENTRIES:
+                raise ValueError("the %s is one of %s, got %r" % ("entry" if side == "buy" else "exit", ", ".join(ENTRIES), k))
+            if (side, i) in end_input and k != "next_open":
+                raise ValueError("swings on the closes or the VWAP act only at the next open - their input is known only when the candle ends")
+            if k == "resting" and (side, i) not in levels:
+                raise ValueError(("a buy" if side == "buy" else "an exit") + " with no level cannot rest - a line of conditions alone is judged at a "
+                                 "close: it acts at the next open or at the close")
+    if {"next_open", "at_close"} <= set(entries) | set(exits):
+        raise ValueError("a strategy decides at one moment: an entry or exit at the close is decided a minute before it, one at the next "
+                         "open after it - they cannot be mixed")
+    possible = "resting" in exits and ("resting" in entries or trailing)
+    if possible and unclear not in UNCLEARS:
+        raise ValueError("these choices can meet an unclear minute: the strategy states it, one of %s, got %r" % (", ".join(UNCLEARS), unclear))
+    if not possible and unclear is not None:
+        raise ValueError("no minute can be unclear with these choices (%s): the strategy states nothing for it, got %r"
+                         % ("no exit rests at a level" if "resting" not in exits else "the buy fills at an open or a close, never inside a minute, and no stop trails", unclear))
+
+
 def unclear_possible(entry, exit, stop):
     """Can a minute be unclear under these choices? Only when the exits rest at levels and either the buy rests or the stop is IBKR's
     trail (see the module head)."""
@@ -84,33 +116,23 @@ class Execution:
         level to rest at (the strategy chip: a line of conditions alone has none, 2026-10-03). Every value from its list, one decision
         moment, IBKR's trail only resting, an end input only at the next open, resting only where there is a level, the stop's form
         exactly when the stop trails, the unclear minute exactly when one can happen."""
-        for what, v, allowed in (("entry", self.entry, ENTRIES), ("exit", self.exit, EXITS)):
-            if v not in allowed:
-                raise ValueError("the %s is one of %s, got %r" % (what, ", ".join(allowed), v))
-        if end_input and (self.entry != "next_open" or self.exit != "next_open"):
-            raise ValueError("swings on the closes or the VWAP act only at the next open - their input is known only when the candle ends")
-        if not rest_entry and self.entry == "resting":
-            raise ValueError("a buy with no level cannot rest - a line of conditions alone is judged at a close: the entry is at the next open or at the close")
-        if not rest_exit and self.exit == "resting":
-            raise ValueError("an exit with no level cannot rest - a line of conditions alone is judged at a close: the exits are at the next open or at the close")
-        if {self.entry, self.exit} >= {"next_open", "at_close"}:
-            raise ValueError("a strategy decides at one moment: an entry or exit at the close is decided a minute before it, one at the next "
-                             "open after it - they cannot be mixed")
         if trail and self.stop not in STOPS:
             raise ValueError("a trailing stop states its form, one of %s, got %r" % (", ".join(STOPS), self.stop))
         if not trail and self.stop is not None:
             raise ValueError("the stop's form is a trailing stop's choice - this strategy's stop does not trail, got %r" % self.stop)
         if self.stop == "trailing" and self.exit != "resting":
             raise ValueError("IBKR's trailing stop rests at the broker and fires the minute it is touched: its exits rest")
-        if self.unclear_possible and self.unclear not in UNCLEARS:
-            raise ValueError("these choices can meet an unclear minute: the strategy states it, one of %s, got %r" % (", ".join(UNCLEARS), self.unclear))
-        if not self.unclear_possible and self.unclear is not None:
-            raise ValueError("no minute can be unclear with these choices (%s): the strategy states nothing for it, got %r" % (why_clear(self.entry, self.exit), self.unclear))
+        check_lines((self.entry,), (self.exit,), self.unclear, {("buy", 0), ("sell", 0)} if end_input else frozenset(),
+                    {x for x, ok in ((("buy", 0), rest_entry), (("sell", 0), rest_exit)) if ok}, self.stop == "trailing")   # one buy line, one exit line: the one law
         return self
 
     @property
     def unclear_possible(self):
         return unclear_possible(self.entry, self.exit, self.stop)
+
+    def kinds(self):
+        """The kinds its lines act by: its entry's and its exit's."""
+        return {self.entry, self.exit}
 
     @property
     def before_close(self):
@@ -135,6 +157,75 @@ class Execution:
         """What the strategy reads at its decision, in words (the panel shows it; derived from the choices)."""
         return ("decides a minute before each candle's close, on the candle so far" if self.before_close
                 else "decides at each candle's close, on the whole candle")
+
+
+@dataclass(frozen=True)
+class Lines:
+    """A RULE'S EXECUTION, LINE BY LINE (2026-10-17): each buy line's and each sell line's kind, and the unclear minute where one can happen
+    - checked against the rule's own facts (check: the lines whose swings end their candle, the lines with a level). What the run loop and
+    the chart ask of an execution: before_close, matcher_unclear, moment (the kind a decision's market orders take), words, reads, text."""
+    entries: tuple
+    exits: tuple
+    unclear: str = None
+
+    def check(self, end_input=frozenset(), levels=frozenset()):
+        check_lines(self.entries, self.exits, self.unclear, end_input, levels)
+        return self
+
+    def kinds(self):
+        """The kinds its lines act by."""
+        return set(self.entries) | set(self.exits)
+
+    @property
+    def before_close(self):
+        return "at_close" in self.entries + self.exits
+
+    @property
+    def moment(self):
+        return "at_close" if self.before_close else "next_open"
+
+    @property
+    def matcher_unclear(self):
+        return ENGINE_UNCLEAR[self.unclear] if self.unclear is not None else "halt"
+
+    def words(self):
+        say = {"resting": "resting at its level", "next_open": "at the next open", "at_close": "at the close, decided a minute before"}
+        return (["buy line %d %s" % (i + 1, say[k]) for i, k in enumerate(self.entries)] + ["sell line %d %s" % (i + 1, say[k]) for i, k in enumerate(self.exits)]
+                + ([WORDS[("unclear", self.unclear)]] if self.unclear else []))
+
+    def reads(self):
+        return ("decides a minute before each candle's close, on the candle so far" if self.before_close
+                else "decides at each candle's close, on the whole candle")
+
+    def text(self):
+        return "/".join(self.entries) + "|" + "/".join(self.exits) + ("|" + self.unclear if self.unclear else "")
+
+
+def panel_lines(entries, exits, unclear, end_input=frozenset(), levels=frozenset()):
+    """THE RULE EDITOR'S CHOICES, LINE BY LINE (2026-10-17) - the same law check_lines enforces, said for the editor: {"buy" / "sell": [{"value":
+    the line's kind after the law ("" where the others rule it out), "offered": {kind: True | False}}], "unclear": {"state": "choose" |
+    "none" | "later", "text"}, "decides": words}. A kind is offered where the line can take it beside the others: next open and the close
+    never together, resting only with a level, an end input at the next open only."""
+    moment = next((k for k in entries + exits if k in ("next_open", "at_close")), None)
+
+    def offers(side, i):
+        return {k: not ((side, i) in end_input and k != "next_open") and not (k == "resting" and (side, i) not in levels)
+                and not (k in ("next_open", "at_close") and moment is not None and k != moment) for k in ENTRIES}
+
+    out = {}
+    for side, kinds in (("buy", entries), ("sell", exits)):
+        out[side] = [{"value": k if k and offers(side, i).get(k) else "", "offered": offers(side, i)} for i, k in enumerate(kinds)]
+    vals = [x["value"] for x in out["buy"] + out["sell"]]
+    if not all(vals):
+        unc = {"state": "later", "text": "unclear minute: depends on the choices before it"}
+    elif "resting" in [x["value"] for x in out["sell"]] and "resting" in [x["value"] for x in out["buy"]]:
+        unc = {"state": "choose", "text": None}
+    else:
+        unc = {"state": "none", "text": "unclear minute: cannot happen - " + ("no exit rests at a level" if "resting" not in [x["value"] for x in out["sell"]]
+                                                                             else "the buy fills at an open or a close, never inside a minute")}
+    out["unclear"] = unc
+    out["decides"] = Lines(tuple(x["value"] for x in out["buy"]), tuple(x["value"] for x in out["sell"])).reads() if all(vals) else ""
+    return out
 
 
 def parse(tail):
@@ -321,6 +412,20 @@ def _selftest():
         and XT.wall(decision_time(cal, XT.span(cal, XT.et("2024-03-04", "15:45"), "1h")[1], True))[-5:] == "15:49")
     chk("the words the chart says: only the choices stated", X("next_open", "resting", "replaced").words() == ["buy at the next open", "exits resting at their levels", "stop replaced at each decision"]
         and X("resting", "resting", None, "hit").words() == ["resting buy at the level", "exits resting at their levels", "unclear minute: stop assumed hit"])
+    # EACH LINE ITS OWN (2026-10-17): the article's exits - the stop and the rest at the next open, the target resting - beside a buy at the next open
+    L = Lines(("next_open",), ("next_open", "resting", "next_open"))
+    ok_lines = not _raises(lambda: L.check(levels={("sell", 1)}))
+    bad = [_raises(lambda: Lines(("next_open",), ("at_close", "resting")).check(levels={("sell", 1)})),
+           _raises(lambda: Lines(("next_open",), ("next_open", "resting")).check(levels=set())),
+           _raises(lambda: Lines(("resting",), ("resting",)).check(levels={("buy", 0), ("sell", 0)})),
+           _raises(lambda: Lines(("resting",), ("next_open",), "hit").check(levels={("buy", 0)})),
+           _raises(lambda: Lines(("at_close",), ("at_close",)).check(end_input={("sell", 0)}))]
+    pl = panel_lines(("next_open",), ("next_open", "resting"), None, levels={("sell", 1)})
+    chk("EACH LINE ITS OWN: a buy at the next open, a stop and the rest at the next open, a target resting at its level - accepted, deciding at each close; refused: "
+        "a line at the close beside one at the next open, resting with no level, a resting buy and exit without the unclear minute stated, an unclear minute "
+        "where none can happen, an end input at the close; the editor's panel offers each line what the others leave it (the close greyed beside the next "
+        "open, resting only where there is a level)", ok_lines and L.before_close is False and L.moment == "next_open" and all(bad)
+        and pl["sell"][1]["value"] == "resting" and pl["sell"][0]["offered"] == {"resting": False, "next_open": True, "at_close": False} and pl["unclear"]["state"] == "none", (ok_lines, bad, pl))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

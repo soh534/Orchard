@@ -37,14 +37,11 @@ import simulate as S
 import stepwise as SW
 import exchange_time as XT
 import timeline as TL
+import trades as T
 
 OPTIONS = ("trend", "late", "bb", "rng", "sme", "smr", "alb", "sit", "memo")
 STOPS = ("trail", "fixed", "swing")
 NAMED = ("swing-end", "turn-exit", "event")
-
-
-FILL_WHY = {"turn": "entry", "re-entry": "re-entry", "break": "break", "memo": "memo",       # the order's why -> the chart's fill why
-            "trail": "stop", "fixed": "stop", "swing": "stop", "time": "time", "turn-exit": "signal", "swing-end": "turn", "event": "signal"}
 
 
 def _fill_up(o, lvl):
@@ -210,7 +207,7 @@ class Swing(CS.CandleStrategy):
         if f["side"] == ("BUY" if sgn > 0 else "SELL"):
             pl_ = st["placed"] or {}
             kind = f["why"]
-            self.fl.append((i, "in", px, FILL_WHY.get(kind, kind)))
+            self.fl.append((i, "in", px, T.words(kind)))
             how = "close" if f["res"] == "close" else ("open" if self._at_candle_open(f) else "level")
             st.update(inpos=True, entry_px=px, entry_i=i, entry_t=f["t"], entry_how=how, entry_session=f["session"], best=px, re_pos=(kind == "re-entry"),
                       floor=(st["prev_buy"] if kind == "re-entry" else None), rest=None, entered_i=i, exit_pending=None)
@@ -226,7 +223,7 @@ class Swing(CS.CandleStrategy):
             st["exit_levels"] = [(w, lv) for w, lv in xs if lv is not None] + ([(self.stop, st["lvl"])] if (self.stop in STOPS and st["lvl"] is not None) else [])
         else:
             why = f["why"]
-            cw = FILL_WHY.get(why, why)
+            cw = T.words(why)
             self.fl.append((i, "out", px, cw))
             epx = st["entry_px"]
             lost = (px - epx) * sgn <= 0 if epx is not None else True

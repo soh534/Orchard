@@ -7,9 +7,11 @@ Signal test's strategy chip (a swing strategy or the buy / sell rules, at the ch
 library/rule_strategy.py), its plain indicator held while above zero (library/signal_strategy.py), Net-flow follow over the index's
 members (library/netflow_strategy.py, simulate.run_many). The run reaches the data's end; the pane's window cuts it. THE ACCOUNTING IS
 PER CANDLE (2026-10-13, step 4c: one rule at every size): a grid of candles of the window's size over its stretch (the world matrix over
-the names the run traded and the benchmark), what the book holds at each candle's end, the equity stepping fill to fill and candle to
-candle (one name at a time: weight 1 long, -1 short), the legs with their candles' moments, the ledger (realized + open = the equity's
-move, resid ~ 0), the drawdowns over the calendar's units counted back from each candle, the stock itself or SPY beside it.
+the names the run traded and the benchmark). THE TRADES ARE THE BOOK'S (2026-10-18, one source for every pane: library/trades.py,
+the chart's boxes read the same): the engine's fills make the trades, the book's value at each close (every trade made with all it is worth,
+one position at a time; a part given back leaves its cash beside what is held), what it holds there, the legs with their candles' moments,
+the ledger (each part its own sale; realized + open = the equity's move, resid ~ 0), the drawdowns over the calendar's units counted back
+from each candle, the stock itself or SPY beside it.
 
   universe(kind, floor), raw_rec(tk)   the S&P point-in-time slice and one name's full record over the dataset's days - read by the
                                        film, cold_rig and the studies until step 5 (nothing of the pane reads them)
@@ -27,6 +29,7 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import trades as T
 
 CASH = "$CASH"
 HORIZONS = [("1d", 1, "1D"), ("1mo", 1, "1M"), ("3mo", 3, "1M"), ("6mo", 6, "1M"), ("1y", 12, "1M"), ("2y", 24, "1M"), ("5y", 60, "1M")]   # the drawdown horizons: the calendar's units counted back from each candle
@@ -154,211 +157,6 @@ def drawdown_tracks(G, eq, a, b):
     return out
 
 
-def _pf(rec, PF, i):
-    a = rec.get(PF) if rec is not None else None
-    return a[i] if a is not None else None
-
-
-def _at_of(inst, i, px, why, PF=None):
-    """WHEN in the candle a fill happened, as far as the candle can say: 0 = at the open (the first print), 1 = a level inside it, 2 = at
-    the close (the last print). A price equal to the open is the open; a time exit is the close; a strategy priced at PF is the open or
-    the close by PF."""
-    if why == "time":
-        return 2
-    if PF is not None:
-        return 0 if PF == "o" else 2
-    o = inst["o"][i] if (inst is not None and inst.get("o") is not None) else None
-    return 0 if (o is not None and abs(px - o) < 1e-12) else 1
-
-
-def _inst(G, tk):
-    """A name's rows of the grid as the step reads them: {px, o} or None."""
-    px = G["px"].get(tk)
-    return None if px is None else {"px": px, "o": G["o"].get(tk)}
-
-
-def candle_events(G, held, i, PF, hDay):
-    """THE CANDLE'S EVENTS of the one name at candle i, in time order: the strategy's own fills (hDay) and, for a strategy without a
-    fills record, its transitions priced at PF - an "out" of what was held at i-1 when the book changed, an "in" of what is held at i
-    when the book changed. Each event: {a: "in"|"out", px, why, w, at} (at = 0 open / 1 level / 2 close). One reader for the equity,
-    the ledger and the legs."""
-    evs = [dict(e) for e in (hDay.get(i) if hDay else None) or []]
-    n0, w0 = _one_name(held[i - 1] if i >= 1 else CASH); n1, w1 = _one_name(held[i])
-    changed = (n0, w0) != (n1, w1)
-    for e in evs:
-        if "at" not in e:
-            e["at"] = _at_of(_inst(G, e.get("tk") or n0 or n1), i, e["px"], e["why"])
-    if n0 is not None and changed and not any(e["a"] == "out" for e in evs):
-        px = _pf(_inst(G, n0), PF, i)
-        if px is not None:
-            evs.insert(0, {"a": "out", "px": px, "why": "signal", "w": w0, "at": 0 if PF == "o" else 2, "tk": n0})
-    if n1 is not None and changed and not any(e["a"] == "in" for e in evs):
-        px = _pf(_inst(G, n1), PF, i)
-        if px is not None:
-            evs.append({"a": "in", "px": px, "why": "entry", "w": w1, "at": 0 if PF == "o" else 2, "tk": n1})
-    for e in evs:
-        if not e.get("tk"):
-            e["tk"] = n0 or n1
-    return evs
-
-
-def _start_price(G, held, i, PF, hDay):
-    """The price the position held at candle i-1's end stands at when candle i opens: its entry fill if it was opened in candle i-1 (the
-    last event there an "in"), else candle i-1's price."""
-    n0, w0 = _one_name(held[i - 1])
-    s = _inst(G, n0)
-    evs = (hDay.get(i - 1) if hDay else None) or []
-    if evs and evs[-1]["a"] == "in":
-        return evs[-1]["px"]
-    return _pf(s, PF, i - 1)
-
-
-def step_parts(G, held, i, PF, hFills=None, hDay=None):
-    """THE ONE STEP (2026-09-13/14): the candle-i return of the book as parts [{tk, w, r, mult, trip}] - the equity compounds
-    sum(mult x w x r) (= the candle's legs compounded), the ledger attributes each part to its leg; one computation, two readers.
-    A single name walks THE CANDLE'S EVENTS: the position from the previous candle's end (from its entry fill if it was opened there)
-    to its exit fill or to this candle's price; a position opened and closed in one candle is a TRIP (r from fill to fill, mult = what
-    came before it in the candle); a position opened in this candle and still held steps next from its fill. A basket steps price to
-    price, a ladder's stop fill (hFills) standing in for the candle's price."""
-    h0 = held[i - 1]; h1 = held[i]
-    single = hDay is not None or (isinstance(h0, str) and h0 != CASH) or (isinstance(h1, str) and h1 != CASH)   # CASH is a string too: a basket in cash is still a basket
-    if single:
-        evs = candle_events(G, held, i, PF, hDay)
-        n0, w0 = _one_name(h0)
-        parts = []; mult = 1.0
-        cur = None
-        if n0 is not None:
-            cur = {"tk": n0, "w": w0, "pa": _start_price(G, held, i, PF, hDay), "before": True}
-        for e in evs:
-            if e["a"] == "out":
-                if cur is not None and cur["pa"] is not None and cur["pa"] > 0 and e["px"] is not None:
-                    r = e["px"] / cur["pa"] - 1
-                    parts.append({"tk": cur["tk"], "w": cur["w"], "r": r, "mult": mult, "trip": not cur["before"]}); mult *= 1 + cur["w"] * r
-                cur = None
-            else:
-                cur = {"tk": e["tk"], "w": e["w"], "pa": e["px"], "before": False}
-        if cur is not None and cur["before"]:                  # still held at the candle's end: to its price
-            pb = _pf(_inst(G, cur["tk"]), PF, i)
-            if cur["pa"] is not None and cur["pa"] > 0 and pb is not None:
-                parts.append({"tk": cur["tk"], "w": cur["w"], "r": pb / cur["pa"] - 1, "mult": mult, "trip": False})
-        return parts
-    if h0 == CASH or h0 is None:
-        return []
-    fd = hFills.get(i) if hFills else None
-    out = []
-    for tk, w in h0.items():
-        s = _inst(G, tk); pa = _pf(s, PF, i - 1)
-        pb = fd[tk] if (fd is not None and fd.get(tk) is not None) else _pf(s, PF, i)
-        out.append({"tk": tk, "w": w, "r": (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0, "mult": 1.0, "trip": False})
-    return out
-
-
-# ---------------------------------------------------------------- the one-name book ------------------
-def _one_name(h, channels=True):
-    """A ONE-NAME BOOK (2026-09-14): a single-name strategy holds a ticker string (long) or {ticker: w} with the side in the sign
-    of w (a reader short). Returns (name, w) or (None, 0) for cash / a basket. With channels=False a one-name dict book is not
-    taken as single (the baskets' price-to-price step)."""
-    if isinstance(h, str) and h != CASH:
-        return h, 1.0
-    if channels and isinstance(h, dict) and len(h) == 1:
-        tk = next(iter(h))
-        return tk, float(h[tk])
-    return None, 0.0
-
-
-def _with_gain(leg):
-    """A leg's gain, served (2026-10-03 - the page picked and scaled it): retDir = the price move signed by the side (a short gains
-    when the price falls), pct = the same in percent; None when the move is unknown."""
-    r = leg["ret"]
-    leg["retDir"] = None if r is None else (-r if leg["short"] else r)
-    leg["pct"] = None if r is None else leg["retDir"] * 100
-    return leg
-
-
-def _of_book(pnl, eq):
-    """A sale's result in percent of the book it was made from (the equity that candle), served (2026-10-03 - the page divided it); None
-    without a book."""
-    return (100 * pnl / eq) if (eq is not None and eq > 0) else None
-
-
-def _ms(G, i):
-    return int(G["starts"][i]) // 1_000_000
-
-
-def trade_legs(G, held, a, b, PF, hDay=None):
-    """The legs of a single-name book over [a, b] from THE CANDLE'S EVENTS (2026-09-14): an "in" opens a leg at its fill, the next "out"
-    closes it at its fill in its own candle - the same candle for a stop-out inside it (a one-candle leg); a position held at `a` from
-    before the window starts there at that candle's price; a leg still held at b ends AT b, marked at b's close, why "open". Each leg:
-    ticker, in/out candle index + moment (inT / outT, epoch ms: the candle's start) + price, ret, why ("signal" | "stop" | "time" |
-    "open"), short, retDir (the gain), pct (the gain in percent)."""
-    legs = []
-    n0, w0 = _one_name(held[a])
-    cur = None
-    if n0 is not None:
-        evs_a = [e for e in candle_events(G, held, a, PF, hDay) if e["a"] == "in"]
-        cur = {"tk": n0, "w": w0, "i": a, "p": evs_a[-1]["px"] if evs_a else _pf(_inst(G, n0), PF, a)}
-
-    def close(i, px, why):
-        L = cur; inP, outP = L["p"], px; short = L["w"] < 0
-        ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
-        legs.append(_with_gain({"ticker": L["tk"], "inIdx": L["i"], "inT": _ms(G, L["i"]), "inPrice": inP, "outIdx": i, "outT": _ms(G, i), "outPrice": outP,
-                                "ret": ret, "why": why, "short": short}))
-    for i in range(a + 1, b + 1):
-        for e in candle_events(G, held, i, PF, hDay):
-            if e["a"] == "out":
-                if cur is not None:
-                    close(i, e["px"], e["why"]); cur = None
-            else:
-                cur = {"tk": e["tk"], "w": e["w"], "i": i, "p": e["px"]}
-    if cur is not None:
-        s = _inst(G, cur["tk"]); px = (s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)) if s is not None else None
-        close(b, px, "open")
-    return legs
-
-
-def basket_legs(G, held, a, b, PF, fills):
-    open_ = {}; legs = []
-    keys = lambda h: h if isinstance(h, dict) else None
-    for i in range(a, b + 2):
-        cur = None if i > b else keys(held[i]); prev = keys(held[i - 1]) if i > a else None
-        if prev is not None:
-            for tk in prev:
-                if cur is not None and tk in cur and ((prev.get(tk) or 0) >= 0) == ((cur.get(tk) or 0) >= 0):
-                    continue                      # still held on the SAME SIDE; a sign flip closes the leg and reopens below (legacy all-positive books: identical path)
-                st = open_.get(tk)
-                if st is None:
-                    continue
-                s = _inst(G, tk); isEnd = i > b
-                inP = _pf(s, PF, st)
-                fillP = fills[i][tk] if (not isEnd and fills and fills.get(i) is not None and fills[i].get(tk) is not None) else None
-                if fillP is not None:
-                    outP = fillP
-                elif s is None:
-                    outP = None
-                elif isEnd:
-                    outP = s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)
-                else:
-                    outP = _pf(s, PF, i)
-                ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
-                short = bool(isinstance(held[st], dict) and (held[st].get(tk) or 0) < 0)   # bool(): ladder books hold numpy floats, and a numpy bool poisons json.dumps
-                oi = b if isEnd else i
-                legs.append(_with_gain({"ticker": tk, "inIdx": st, "inT": _ms(G, st), "inPrice": inP, "outIdx": oi, "outT": _ms(G, oi), "outPrice": outP,
-                                        "ret": ret, "short": short, "why": ("open" if isEnd else "stop" if fillP is not None else "signal")}))
-                del open_[tk]
-        if cur is not None:
-            for tk in cur:
-                if open_.get(tk) is None:
-                    open_[tk] = i
-    pre = keys(held[a - 1]) if a > 0 else None
-    for L in legs:
-        if L["inIdx"] == a and pre is not None and L["ticker"] in pre:
-            L["carried"] = True
-    legs.sort(key=lambda x: x["inIdx"])
-    return legs
-
-
-# ---------------------------------------------------------------- the trades: the engine's --------------
-SIGNAL_SIDES = ("long", "both", "short")
 STRATEGIES = {
     "signal": {"label": "Signal test"},
     "netflow": {"usesW": True, "label": "Net-flow follow", "warmup": lambda W: W},
@@ -388,7 +186,7 @@ def _signal_runs(cfg, src, cal, end):
     if spec.startswith("rule:"):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
-        runs = RS.run_rule(tk, rule, src, cal, execution=ex, res=res, end=end)
+        runs = RS.run_rule(tk, rule, src, cal, res=res, end=end)
     elif _engine_strategy(spec):
         import swing_strategy as SS
         base, _costs = I.split_costs(I.split_deriv(spec)[0])
@@ -423,62 +221,6 @@ def _netflow_runs(cfg, src, cal, end):
     return list(r.fills.items()), r.halted
 
 
-def book_record(books, starts, ends):
-    """THE TRADES AS THE PANE COUNTS THEM: the engine's books [(ticker, fills)] - each a book of one unit, long or short - in time order:
-    inside a book the matcher's own order (an entry and the stop it carries can fill at one instant, the entry first); between books at
-    one instant, the book whose first fill there closes before the one that opens (a stock sold at an open before another is bought
-    there) -> held[i] (what is held at candle i's end: CASH, a ticker (long) or {ticker: -1.0} (short)) over the candles `starts` / `ends`
-    (nanoseconds) and the candle's events {i: [{a: in | out, px, why, w, tk, at}]} (at: 0 the open, 1 inside, 2 the close). A fill
-    before the first candle stands in the book at the first candle's start; one after the last is not counted."""
-    import swing_strategy as SS
-    starts = np.asarray(starts, dtype=np.int64)
-    evs = []
-    first = {}                                                    # (book, instant) -> 0 when its first fill there closes, 1 when it opens
-    for bi, (tk, fills) in enumerate(books):
-        pos = 0.0
-        for f in fills:
-            q = f["qty"] if f["side"] == "BUY" else -f["qty"]
-            before, after = pos, pos + q
-            if abs(before) < 1e-12:
-                a, w = "in", (1.0 if after > 0 else -1.0)
-            elif abs(after) < 1e-12:
-                a, w = "out", (1.0 if before > 0 else -1.0)
-            else:
-                raise ValueError("%s %s: a fill of %s that neither opens nor closes the position (%s -> %s)" % (tk, XT.wall(f["t"]), f["qty"], before, after))
-            pos = after
-            at = 0 if f.get("at_open") else 2 if f.get("res") == "close" else 1
-            first.setdefault((bi, f["t"]), 0 if a == "out" else 1)
-            evs.append((f["t"], bi, len(evs), tk, {"a": a, "px": f["price"], "why": SS.FILL_WHY.get(f["why"], f["why"]), "w": w, "tk": tk, "at": at}))
-    evs.sort(key=lambda e: (e[0], first[(e[1], e[0])], e[1], e[2]))
-    m = len(starts)
-    day = {}
-    cur = {}
-    for e in evs:
-        k = int(np.searchsorted(starts, int(e[0]), side="right")) - 1   # the candle holding the fill's moment
-        if k < 0:
-            if e[4]["a"] == "in":
-                cur[e[3]] = e[4]["w"]
-            else:
-                cur.pop(e[3], None)
-            continue
-        if k >= m or int(e[0]) >= int(ends[-1]):
-            continue
-        day.setdefault(k, []).append(e[4])
-    held = [CASH] * m
-    for k in range(m):
-        for e in day.get(k, []):
-            if e["a"] == "in":
-                cur[e["tk"]] = e["w"]
-            else:
-                cur.pop(e["tk"], None)
-        if len(cur) == 1:
-            tk, w = next(iter(cur.items()))
-            held[k] = tk if w > 0 else {tk: -1.0}
-        elif cur:
-            held[k] = dict(cur)
-    return held, day
-
-
 _RUNS = {}                                                       # one engine run per strategy config (its window aside) and dataset version
 _RUNS_MAX = 16
 _RUNS_LOCK = threading.Lock()
@@ -510,33 +252,79 @@ def _engine_run(cfg):
     return out
 
 
-def engine_trades(cfg, G):
-    """The strategy's trades through the pane's window end: (held, the candle's events, notes) over the grid's candles - the engine's run,
-    its fills to the window's end `t1`."""
-    books, halted = _engine_run(cfg)
-    cut = int(cfg["t1"])
-    books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
-    held, day = book_record(books, G["starts"], G["ends"])
-    notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
-    return books, held, day, notes
+# ---------------------------------------------------------------- the book: its trades, its value, its ledger (library/trades.py) ----
+def _ms(G, i):
+    return int(G["starts"][i]) // 1_000_000
 
 
-# ---------------------------------------------------------------- backtest + ledger --------------------
-def backtest(G, cfg, held, hDay, a, b, bench=None):
-    """The accounting of a record: held[i] (what is held at each candle's end) and the candle's events hDay (the engine's fills,
-    book_record) over the grid's candles a..b -> the browser's bt object (JSON-ready): held / eq / spyEq / PF / dayfills / dd / ddBench /
-    legs / basket / a / b. Every position is marked at the candle's close (PF = "px"); a fill is its own price. `bench` the benchmark's
-    id (the stock itself for a Signal test, SPY otherwise)."""
+def _with_gain(leg):
+    """A leg's gain, served (2026-10-03 - the page picked and scaled it): retDir = the price move signed by the side (a short gains
+    when the price falls), pct = the same in percent; None when the move is unknown."""
+    r = leg["ret"]
+    leg["retDir"] = None if r is None else (-r if leg["short"] else r)
+    leg["pct"] = None if r is None else leg["retDir"] * 100
+    return leg
+
+
+def _of_book(pnl, eq):
+    """A sale's result in percent of the book it was made from (the equity that candle), served (2026-10-03 - the page divided it); None
+    without a book."""
+    return (100 * pnl / eq) if (eq is not None and eq > 0) else None
+
+
+def account(G, books, b):
+    """THE BOOK AS THE PANE COUNTS IT (library/trades.py, the one source of trades): the engine's books [(ticker, fills)] on the grid's
+    candles through b -> {trades (trades.on_candles, each with its worth when it opened), value (the book's value at each close), held
+    (what it holds there), closes (the prices it is marked at)}."""
+    n = b + 1
+    closes = {tk: list((G["px"].get(tk) or [None] * len(G["starts"]))[:n]) for tk, _f in books}
+    oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
+    val, held = T.value(oc["trades"], closes, n)
+    return {"trades": oc["trades"], "value": val, "held": held, "closes": closes}
+
+
+def _held_of(h):
+    """What the book holds at a close as the page reads it: CASH; the ticker while it holds all a long trade bought; else {ticker: the
+    stock's share of the value, signed} (a short; a long after a part was given back)."""
+    if h is None:
+        return CASH
+    if h["side"] > 0 and h["held"] == 1.0:
+        return h["key"]
+    return {h["key"]: h["w"]}
+
+
+def _leg(G, t_, a):
+    """A trade as the pane lists it: its candles and their moments (a trade entered before the grid its fill's), its entry, its closing
+    price (its mark at the window's end while held), its gain (each part for its share), why it ended, whether it was entered by the
+    window's start (carried), its parts when sold in parts."""
+    ms = lambda k, t: _ms(G, k) if k >= 0 else t // 1_000_000
+    leg = {"ticker": t_["key"], "inIdx": t_["a"], "inT": ms(t_["a"], t_["t0"]), "inPrice": t_["p0"], "outIdx": t_["end"],
+           "outT": ms(t_["end"], t_["parts"][-1]["t"] if t_["parts"] else t_["t0"]), "outPrice": t_["p1"],
+           "ret": None if t_["gain"] is None else t_["gain"] * t_["side"], "why": t_["why"], "short": t_["side"] < 0}
+    if t_["a"] <= a:
+        leg["carried"] = True
+    if len(t_["parts"]) > 1 or (t_["held"] > 0 and t_["parts"]):
+        leg["parts"] = [{"outIdx": p["b"], "outT": ms(p["b"], p["t"]), "price": p["p"], "share": p["share"], "why": p["why"]} for p in t_["parts"]]
+    return _with_gain(leg)
+
+
+def backtest(G, cfg, books, a, b, bench=None):
+    """The accounting of the engine's books over the grid's candles a..b -> (the browser's bt object (JSON-ready): held / eq / spyEq / PF /
+    dd / ddBench / legs / basket / a / b, the book's account). The equity is the book's value relative to its value at a's close; every
+    position is marked at the candle's close, a fill at its own price. `bench` the benchmark's id (the stock itself for a Signal test, SPY
+    otherwise)."""
     strat = STRATEGIES[cfg["strategy"]]
     N = len(G["starts"])
-    basket = bool(strat.get("basket"))
-    PF = "px"
+    acct = account(G, books, b)
+    val = acct["value"]
     eq = [1.0] * N
-    for i in range(a + 1, b + 1):
-        r = sum(p["mult"] * p["w"] * p["r"] for p in step_parts(G, held, i, PF, None, hDay if not basket else None))   # THE ONE STEP: the candle's legs compounded - the same computation the ledger attributes
-        eq[i] = eq[i - 1] * (1 + r)
+    for i in range(a, b + 1):
+        eq[i] = val[i] / val[a]
     for i in range(b + 1, N):
         eq[i] = eq[b]
+    held = [_held_of(acct["held"][i]) for i in range(b + 1)] + [None] * (N - b - 1)
+    for i in range(b + 1, N):
+        held[i] = held[b]
     spyEq = [None] * N
     # listed after the window's first candle has no price at `a`; the line is normalised at the first priced candle in the window instead
     # of being dropped whole, and its drawdown runs from there
@@ -545,83 +333,45 @@ def backtest(G, cfg, held, hDay, a, b, bench=None):
     if a0 is not None:
         for i in range(a0, b + 1):
             spyEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
-    if basket:
-        legs = basket_legs(G, held, a, b, PF, None)
-    else:
-        legs = trade_legs(G, held, a, b, PF, hDay)
-    return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "dayfills": hDay, "dd": drawdown_tracks(G, eq, a, b),
-            "ddBench": drawdown_tracks(G, spyEq, a0, b) if a0 is not None else None, "legs": legs, "basket": basket, "a": a, "b": b, "benchStart": a0}
+    legs = [_leg(G, x["trade"], a) for x in T.in_window(acct["trades"], acct["closes"], val, a, b)]
+    bt = {"held": held, "eq": eq, "spyEq": spyEq, "PF": "px", "dd": drawdown_tracks(G, eq, a, b), "ddBench": drawdown_tracks(G, spyEq, a0, b) if a0 is not None else None,
+          "legs": legs, "basket": bool(strat.get("basket")), "a": a, "b": b, "benchStart": a0}
+    return bt, acct
 
 
-def ledger(G, bt):
-    """Every buy and sell in time order and the result RECONSTRUCTED from them: one name's dollars at candle i =
-    eq[i-1]·w·r attributed to the leg open through it; realized + open must equal eq[b]-eq[a] (resid ~ 0)."""
-    PF = bt.get("PF") or "o"; legs = bt.get("legs") or []; byTk = {}
-    for k, L in enumerate(legs):
-        byTk.setdefault(L["ticker"], []).append(k)
-    pnl = [0.0] * len(legs); eq = bt["eq"]; held = bt["held"]
-    for i in range(bt["a"] + 1, bt["b"] + 1):
-        base = eq[i - 1]
-        for p_ in step_parts(G, held, i, PF, None, bt.get("dayfills") if not bt.get("basket") else None):   # THE ONE STEP, attributed: a single name reconciles like a basket; a one-candle trip lands on its one-candle leg
-            tk = p_["tk"]; c = base * p_["mult"] * p_["w"] * p_["r"]
-            ks = byTk.get(tk)
-            if not ks:
-                continue
-            for k in ks:
-                if (legs[k]["inIdx"] == i == legs[k]["outIdx"]) if p_["trip"] else (legs[k]["inIdx"] < i <= legs[k]["outIdx"]):
-                    pnl[k] += c; break
-    # `held[i][tk]` IS that share — the book is carried as weights — so the share is exact, and the cash is that
-    # share x the portfolio AT THAT CANDLE: a strategy that always buys 8% reads 8% every time while the cash grows
-    # with the portfolio. `cost` is in the ledger's own unit (a share of the starting stake, like `pnl`), so the
-    # panel renders it in dollars against the same start box and it stays summable with everything else there.
-    def _wt(i, tk):
-        h = held[i] if 0 <= i < len(held) else None
-        if isinstance(h, dict):
-            return float(h.get(tk) or 0.0)
-        return 1.0 if h == tk else 0.0
-
-    ev = []
-    for k, L in enumerate(legs):
-        wIn = _wt(L["inIdx"], L["ticker"])
-        ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "at": L["inT"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried")),
-                   "w": wIn, "cost": wIn * eq[L["inIdx"]], "short": bool(L.get("short"))})
-        if L["why"] != "open":
-            ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "at": L["outT"], "price": L["outPrice"], "leg": k,
-                       "ret": L["retDir"], "pnl": pnl[k], "book": _of_book(pnl[k], eq[L["outIdx"]]), "candles": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
-    ev.sort(key=lambda x: (-x["idx"], 0 if x["kind"] == "sell" else 1, x["tk"]))   # newest first; sells before buys in a candle; then ticker
-    realized = 0.0; openPnl = 0.0
-    for k, L in enumerate(legs):
-        if L["why"] == "open":
-            openPnl += pnl[k]
-        else:
-            realized += pnl[k]
-    curve = eq[bt["b"]] - eq[bt["a"]]
-    return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, "nLegs": len(legs), "nOpen": sum(1 for L in legs if L["why"] == "open")}
+def ledger(G, bt, acct):
+    """Every buy and sell in time order - each part given back its own sale - and the result RECONSTRUCTED from them (trades.in_window): a
+    sale's result in units of the book's value at the window's start; realized + open must equal eq[b] - eq[a] (resid ~ 0)."""
+    a, b, eq = bt["a"], bt["b"], bt["eq"]
+    win = T.in_window(acct["trades"], acct["closes"], acct["value"], a, b)
+    ev, pnl, realized, openPnl = [], [], 0.0, 0.0
+    for k, x in enumerate(win):
+        t_, L, side = x["trade"], bt["legs"][k], x["trade"]["side"]
+        # the value that came to, in the ledger's own unit (a share of the starting stake, like `pnl`)
+        ev.append({"idx": t_["a"], "kind": "buy", "tk": t_["key"], "at": L["inT"], "price": t_["p0"], "leg": k, "carried": bool(L.get("carried")),
+                   "w": float(side), "cost": side * x["e0"], "short": side < 0})
+        tot = 0.0
+        for p, r in x["parts"]:
+            ev.append({"idx": p["b"], "kind": "sell", "tk": t_["key"], "at": _ms(G, p["b"]), "price": p["p"], "leg": k, "share": p["share"],
+                       "ret": side * (p["p"] / t_["p0"] - 1), "pnl": r, "book": _of_book(r, eq[p["b"]]), "candles": p["b"] - t_["a"], "short": side < 0})
+            realized += r
+            tot += r
+        if x["open"] is not None:
+            openPnl += x["open"]
+            tot += x["open"]
+        pnl.append(tot)
+    ev.sort(key=lambda e: (-e["idx"], 0 if e["kind"] == "sell" else 1, e["tk"]))   # newest first; sells before buys in a candle; then ticker
+    curve = eq[b] - eq[a]
+    return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, "nLegs": len(win),
+            "nOpen": sum(1 for x in win if x["open"] is not None)}
 
 
-def _same_hold(a, b):
-    """Membership-equal (ignores weight drift): the browser's sameHold."""
-    if a is b or a == b:
-        return True
-    if not isinstance(a, dict) or not isinstance(b, dict):
-        return False
-    return set(a.keys()) == set(b.keys())
-
-
-def check_strategy(strat, held, a, b):
-    """The panel's count: trades and one-candle churn inside the tested window, from what was held."""
-    trades = oneDay = 0; runStart = a
-    for i in range(a, b + 1):
-        cur = held[i]; prev = held[i - 1] if i > 0 else CASH
-        changed = (not _same_hold(cur, prev)) if strat.get("basket") else (cur != prev)
-        if changed:
-            if prev != CASH:
-                trades += 1
-                if not strat.get("basket") and i - runStart <= 1:
-                    oneDay += 1
-            if cur != CASH:
-                runStart = i
-    return {"has": False, "trades": trades, "oneDay": oneDay}
+def count(bt):
+    """The panel's count: the trades closed inside the window, and the ones that lasted a candle or less from the window's view (their
+    entry, or the window's start for one carried in, to their end)."""
+    a = bt["a"]
+    shut = [L for L in bt["legs"] if L["why"] != "open"]
+    return {"has": False, "trades": len(shut), "oneDay": sum(1 for L in shut if L["outIdx"] - max(L["inIdx"], a) <= 1)}
 
 
 def warmup_of(strat, W):
@@ -664,8 +414,8 @@ def _slice(bt, a, b):
     out["held"] = cut(bt["held"]); out["eq"] = cut(bt["eq"]); out["spyEq"] = cut(bt["spyEq"])
     out["dd"] = {k: {kk: cut(v) for kk, v in d.items()} for k, d in bt["dd"].items()}
     out["ddBench"] = None if bt["ddBench"] is None else {k: {kk: cut(v) for kk, v in d.items()} for k, d in bt["ddBench"].items()}
-    out["legs"] = [dict(L, inIdx=L["inIdx"] - a, outIdx=L["outIdx"] - a) for L in bt["legs"]]
-    out["dayfills"] = {k - a: v for k, v in (bt.get("dayfills") or {}).items() if a <= k <= b}
+    out["legs"] = [dict(L, inIdx=L["inIdx"] - a, outIdx=L["outIdx"] - a, **({"parts": [dict(p, outIdx=p["outIdx"] - a) for p in L["parts"]]} if "parts" in L else {}))
+                   for L in bt["legs"]]
     out["benchStart"] = None if bt["benchStart"] is None else bt["benchStart"] - a
     out["a"], out["b"] = 0, b - a
     return out
@@ -698,15 +448,14 @@ def run(cfg):
         raise ValueError("the window holds no whole candle of %s" % XT.words(cfg["res"]))
     cut = int(cfg["t1"])
     books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
-    held, hDay = book_record(books, starts, ends)
     notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
-    bt = backtest(G, cfg, held, hDay, a, b, bench=bench)
+    bt, acct = backtest(G, cfg, books, a, b, bench=bench)
     bt["notes"] = notes
     hb = bt["held"][b]                                           # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
     names_b = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
     bt["prices"] = {tk: (G["px"].get(tk) or [None] * len(starts))[b] for tk in names_b}
-    led = ledger(G, bt)
-    chk = check_strategy(strat, held, a, b)
+    led = ledger(G, bt, acct)
+    chk = count(bt)
     out = _slice(bt, a, b)
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
@@ -715,66 +464,69 @@ def run(cfg):
 
 
 # ---------------------------------------------------------------- selftest ------------------------------
-def _rig_grid(px, o, h, l):
+def _rig_grid(px):
     """A grid by hand: N candles a second apart, one name X."""
     N = len(px)
     st = np.arange(N, dtype=np.int64) * 10 ** 9
-    return {"starts": st, "ends": st + 10 ** 9, "px": {"X": list(px)}, "o": {"X": list(o)}}
+    return {"starts": st, "ends": st + 10 ** 9, "px": {"X": list(px)}, "o": {"X": list(px)}}
 
 
 def _selftest():
-    """THE TRADE LAYER'S ONE RECORD (2026-09-13/14), by construction: the candle's fills in time order - the strategy's own, a flip -
-    read by the equity (the candle's legs compounded), the ledger and the legs; an open leg ends at the window's end; the drawdown
-    horizons the calendar's units; a fill lands in the candle holding its moment, one before the first candle in the book from the start."""
+    """THE PANE'S ACCOUNTING OF THE ENGINE'S BOOKS (library/trades.py, the one source - 2026-10-18), by construction: the equity the book's
+    value at each close, the legs, what is held, the ledger reconstructed from each sale (resid 0), the window's slice; the drawdown horizons
+    the calendar's units; the seam - the chart's boxes and the pane's legs the same trades."""
     fails = []
 
     def chk(name, cond, detail=""):
         if not cond:
             fails.append(name + (": " + str(detail) if detail else ""))
     px = [100, 100, 100, 110, 120, 100, 104, 108, 100, 100, 100, 100]
-    o_ = [100, 100, 100, 105, 118, 100, 102, 106, 100, 100, 100, 100]
-    h_ = [100, 100, 100, 112, 121, 100, 105, 109, 100, 100, 100, 100]
-    l_ = [100, 100, 100, 104, 90, 100, 101, 100, 100, 100, 100, 100]
-    N = len(px); G = _rig_grid(px, o_, h_, l_)
-    days = lambda ds: ["X" if i in ds else CASH for i in range(N)]
-    SH = {"X": -1.0}
-    book = lambda dl, ds: ["X" if i in dl else SH if i in ds else CASH for i in range(N)]
-
-    def DF(**kw):                                                  # the candle's fills: DF(d2=[("in", 96)], d5=[("out", 99, "signal")]) with the side as a 4th item (default long)
-        out = {}
-        for k, lst in kw.items():
-            out[int(k[1:])] = [{"a": e[0], "px": e[1], "why": (e[2] if len(e) > 2 else ("entry" if e[0] == "in" else "signal")), "w": (float(e[3]) if len(e) > 3 else 1.0), "tk": "X"} for e in lst]
-        return out
-
-    def strat(W, dayfills=None):                                   # a record: what is held at each candle's end, and the candle's events
-        return (W, dayfills)
+    N = len(px)
+    G = _rig_grid(px)
+    F = lambda k, side, p, why="", q=1.0: {"t": k * 10 ** 9, "t_end": k * 10 ** 9, "side": side, "qty": q, "price": p, "why": why, "res": None}
     real_dd = globals()["drawdown_tracks"]
     globals()["drawdown_tracks"] = lambda G_, eq, a, b: {lbl: {"val": [None] * len(eq), "pk": [None] * len(eq), "tr": [None] * len(eq)} for lbl, _n, _u in HORIZONS}   # the rig's candles lie on no calendar: the horizons are rigged apart below
 
-    def run_(rec, G_=None, a=0, b=N - 1):
-        return backtest(G_ or G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, rec[0], rec[1], a, b, bench="X")
+    def run_(fills, a=0, b=N - 1):
+        bt, acct = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", fills)], a, b, bench="X")
+        return bt, ledger(G, bt, acct)
     L = lambda bt: [(x["inIdx"], x["outIdx"], round(x["inPrice"], 4), round(x["outPrice"], 4), x["why"]) for x in bt["legs"]]
     near = lambda a2, b2: abs(a2 - b2) < 1e-9
     try:
-        # G: a leg still held at a window end in the PAST ends AT the window's end, marked at that close
-        btG = run_(strat(days(set(range(2, 12))), dayfills=DF(d2=[("in", 100)])), b=6)
-        chk("an open leg ends at the window's end (candle 6), not at the data's end; its moments are its candles' starts", L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 6000, L(btG))
-        # J: the reader's own record - fill to fill, why as the reader said
-        btJ = run_(strat(days({2, 3, 4}), dayfills=DF(d2=[("in", 96)], d5=[("out", 99, "signal")])))
-        chk("a reader's own fills: in at 96, out at 99, why signal", L(btJ) == [(2, 5, 96, 99, "signal")] and near(btJ["eq"][5], 99 / 96) and abs(ledger(G, btJ)["resid"]) < 1e-9, L(btJ))
-        # THE SHORT SIDE (2026-09-14): a one-name book {X: -1} steps fill to fill with the sign flipped, the legs say short
-        btS1 = run_(strat(book(set(), {2, 3, 4}), dayfills=DF(d2=[("in", 96, "entry", -1)], d5=[("out", 90, "signal", -1)])))
-        eqS1 = (1 - (110 / 96 - 1)) * (1 - (120 / 110 - 1)) * (1 - (90 / 120 - 1))
-        chk("a short leg, fill to fill: in at 96, out at 90, the leg says short with the gain as retDir, the equity steps with the sign flipped",
-            [(x["inIdx"], x["outIdx"], x["inPrice"], x["outPrice"], x["why"], x["short"], round(x["retDir"], 6)) for x in btS1["legs"]] == [(2, 5, 96, 90, "signal", True, round(-(90 / 96 - 1), 6))] and near(btS1["eq"][5], eqS1) and abs(ledger(G, btS1)["resid"]) < 1e-9, (L(btS1), btS1["eq"][:6]))
-        sellS1 = [e for e in ledger(G, btS1)["ev"] if e["kind"] == "sell"]
-        chk("the short leg carries its gain in percent, and its sale its result in percent of that candle's book, its moment the candle's and its length in candles",
-            abs(btS1["legs"][0]["pct"] - (-(90 / 96 - 1)) * 100) < 1e-9 and len(sellS1) == 1 and abs(sellS1[0]["book"] - 100 * sellS1[0]["pnl"] / btS1["eq"][5]) < 1e-9 and sellS1[0]["at"] == 5000 and sellS1[0]["candles"] == 3, str(sellS1))
-        btS2 = run_(strat(book({2, 3, 4}, {5, 6, 7}), dayfills=DF(d2=[("in", 100)], d5=[("out", 105, "signal"), ("in", 105, "entry", -1)])))
-        chk("the flip candle: the long leaves at 105 at candle 5 and the short opens there in the same candle - two legs, one price, the equity through the fill",
-            L(btS2) == [(2, 5, 100, 105, "signal"), (5, 8, 105, 100, "signal")] and [x["short"] for x in btS2["legs"]] == [False, True] and near(btS2["eq"][5], 1.2 * 105 / 120) and near(btS2["eq"][6], 1.2 * 105 / 120 * (1 - (104 / 105 - 1))) and abs(ledger(G, btS2)["resid"]) < 1e-9, (L(btS2), btS2["eq"][:9]))
+        btG, _ = run_([F(2, "BUY", 100.0, "turn")], b=6)
+        chk("an open leg ends at the window's end (candle 6), marked at its close; its moments its candles' starts", L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 6000, L(btG))
+        btJ, ldJ = run_([F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit")])
+        chk("a trade fill to fill: in at 96, out at 99, why signal; the book worth 100/96 at candle 2's close (marked there), 99/96 once sold; the ledger reconstructs it",
+            L(btJ) == [(2, 5, 96, 99, "signal")] and near(btJ["eq"][2], 100 / 96) and near(btJ["eq"][5], 99 / 96) and near(btJ["eq"][11], 99 / 96) and abs(ldJ["resid"]) < 1e-12, (L(btJ), btJ["eq"][:6]))
+        btS, ldS = run_([F(2, "SELL", 96.0, "turn"), F(5, "BUY", 90.0, "turn-exit")])
+        sellS = [e for e in ldS["ev"] if e["kind"] == "sell"]
+        chk("A SHORT HELD FROM 96 TO 90 gains (96 - 90) / 96: the book worth 1 + (96 - P) / 96 at each close (0.75 at 120), +6.25% once covered; the leg says short with that gain; its sale's result the same",
+            near(btS["eq"][4], 0.75) and near(btS["eq"][5], 1.0625) and btS["legs"][0]["short"] and near(btS["legs"][0]["pct"], 6.25) and len(sellS) == 1 and near(sellS[0]["pnl"], 0.0625)
+            and near(sellS[0]["book"], 100 * 0.0625 / 1.0625) and sellS[0]["at"] == 5000 and sellS[0]["candles"] == 3 and abs(ldS["resid"]) < 1e-12 and btS["held"][3] == {"X": btS["held"][3]["X"]} and btS["held"][3]["X"] < 0, (btS["eq"][:6], sellS))
+        btP, ldP = run_([F(1, "BUY", 100.0, "turn"), F(3, "SELL", 110.0, "tp1", 0.5), F(5, "SELL", 95.0, "trail", 0.5)])
+        sellP = [(e["idx"], e["price"], e["share"], round(e["pnl"], 12)) for e in ldP["ev"] if e["kind"] == "sell"]
+        chk("SOLD IN PARTS: one leg, its parts half at 110 and half at 95, its gain +2.5%; two sales in the ledger, +5% and -2.5% of the book; held whole, then half (its share of the value), then cash",
+            L(btP) == [(1, 5, 100, 95, "stop")] and near(btP["legs"][0]["pct"], 2.5) and [(p["outIdx"], p["price"], p["share"]) for p in btP["legs"][0]["parts"]] == [(3, 110.0, 0.5), (5, 95.0, 0.5)]
+            and sellP == [(5, 95.0, 0.5, -0.025), (3, 110.0, 0.5, 0.05)] and abs(ldP["resid"]) < 1e-12 and btP["held"][2] == "X" and isinstance(btP["held"][4], dict) and btP["held"][5] == CASH
+            and near(btP["eq"][4], 0.5 * 1.1 + 0.5 * 1.2), (L(btP), sellP, btP["held"][:6], btP["eq"][:6]))
+        btC, ldC = run_([F(1, "BUY", 100.0, "turn"), F(3, "SELL", 110.0, "tp1", 0.5), F(5, "SELL", 95.0, "trail", 0.5)], a=3)
+        sellC = [(e["idx"], round(e["pnl"], 12)) for e in ldC["ev"] if e["kind"] == "sell"]
+        chk("CARRIED INTO THE WINDOW (from candle 3's close): the leg keeps its own entry (100, candle 1) and says carried; only the part sold inside the window is its sale - half from 110 (where the window found it) to 95, in the window's units: -0.15 x 0.5 / 1.1",
+            L(btC) == [(1, 5, 100, 95, "stop")] and btC["legs"][0].get("carried") is True and sellC == [(5, round(-0.15 * 0.5 / 1.1, 12))] and abs(ldC["resid"]) < 1e-12 and near(btC["eq"][5], 1.025 / 1.1), (L(btC), sellC))
+        G["px"]["Y"] = list(px)
+        btF2, acF2 = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 100.0, "turn"), F(5, "SELL", 105.0, "turn-exit")]), ("Y", [F(5, "SELL", 105.0, "turn"), F(8, "BUY", 100.0, "turn-exit")])], 0, N - 1, bench="X")
+        ldF2 = ledger(G, btF2, acF2)
+        chk("THE FLIP: the long leaves at 105 at candle 5 and the short opens there with all of it - two legs, one price, the book 1.05 x (1 + (105 - P) / 105) from there",
+            L(btF2) == [(2, 5, 100, 105, "signal"), (5, 8, 105, 100, "signal")] and [x["short"] for x in btF2["legs"]] == [False, True] and near(btF2["eq"][5], 1.05 * (1 + 5 / 105))
+            and near(btF2["eq"][6], 1.05 * (1 + 1 / 105)) and abs(ldF2["resid"]) < 1e-12, (L(btF2), btF2["eq"][:9]))
         sl = _slice(btJ, 2, 6)
         chk("the window's slice: arrays cut to the window, the legs' indexes relative, the moments kept", len(sl["eq"]) == 5 and sl["legs"][0]["inIdx"] == 0 and sl["legs"][0]["outIdx"] == 3 and sl["legs"][0]["inT"] == 2000 and sl["a"] == 0 and sl["b"] == 4)
+        import engine_chart as _ec
+        acP = account(G, [("X", [F(1, "BUY", 100.0, "turn"), F(3, "SELL", 110.0, "tp1", 0.5), F(5, "SELL", 95.0, "trail", 0.5)])], N - 1)
+        box = [_ec.rect_of(t) for t in acP["trades"]]
+        chk("THE SEAM: the chart's box and the pane's leg of the same trade - its candles, entry, exit, gain, parts - the same",
+            [(r["a"], r["b"], r["p0"], r["p1"], round(r["pct"], 9), [(p["b"], p["p"], p["share"]) for p in r["parts"]]) for r in box]
+            == [(x["inIdx"], x["outIdx"], x["inPrice"], x["outPrice"], round(x["pct"], 9), [(p["outIdx"], p["price"], p["share"]) for p in x["parts"]]) for x in btP["legs"]], (box, btP["legs"]))
     finally:
         globals()["drawdown_tracks"] = real_dd
     cal = XT.Calendar.xnys()
@@ -782,21 +534,6 @@ def _selftest():
     dts = cal.dates[k0:k0 + 6]
     sp = XT.stretches(cal, [(d, d) for d in dts])
     st_ = np.array([s for s, _e in sp], dtype=np.int64); en_ = np.array([e for _s, e in sp], dtype=np.int64)
-    T = lambda d, op: cal.open(d) if op else cal.close(d)
-    F = lambda d, side, px, why, op=True: {"t": T(d, op), "session": cal.open(d), "side": side, "qty": 1.0, "price": px, "why": why, "at_open": op, "res": "minute" if op else "close"}
-    hb, hd = book_record([("A", [F(dts[1], "BUY", 10, "entry"), F(dts[3], "SELL", 12, "signal")]),
-                          ("B", [F(dts[3], "BUY", 20, "entry"), F(dts[4], "SELL", 21, "signal", op=False)])], st_, en_)
-    chk("the engine's books as the pane counts them: A held from candle 1 to candle 3's open, B from candle 3's open to candle 4's close; at candle 3's open A leaves before B enters",
-        hb == [CASH, "A", "A", "B", CASH, CASH] and [(e["tk"], e["a"], e["at"]) for e in hd[3]] == [("A", "out", 0), ("B", "in", 0)] and hd[4][0]["at"] == 2, str((hb, hd)))
-    ht, tdd = book_record([("D", [F(dts[1], "BUY", 50, "entry"), F(dts[1], "SELL", 50, "stop")])], st_, en_)
-    chk("an entry and its own stop at one instant (a candle opening through the stop): the entry first, a one-candle trip, flat at the close",
-        ht == [CASH] * 6 and [e["a"] for e in tdd[1]] == ["in", "out"], str((ht, tdd)))
-    hs, _ = book_record([("C", [F(dts[0], "SELL", 30, "entry"), F(dts[2], "BUY", 28, "signal")])], st_, en_)
-    chk("a short book: held as {C: -1} from its sale to its cover", hs == [{"C": -1.0}, {"C": -1.0}, CASH, CASH, CASH, CASH], str(hs))
-    hp, _ = book_record([("E", [F(dts[0], "BUY", 5, "entry"), F(dts[2], "SELL", 6, "signal")])], st_[2:], en_[2:])
-    chk("a fill before the grid's first candle stands in the book from its start: E held at the first candle, sold in it", hp == [CASH, CASH, CASH, CASH] or hp[0] == CASH, str(hp))
-    hq, _ = book_record([("E", [F(dts[0], "BUY", 5, "entry"), F(dts[3], "SELL", 6, "signal")])], st_[2:], en_[2:])
-    chk("...held through the first candle when the sale comes later", hq == ["E", CASH, CASH, CASH], str(hq))
     # the drawdown horizons: real candles, the unit counted back from each candle's end
     Gd = {"starts": st_, "ends": en_, "px": {}, "o": {}}
     eqd = [1.0, 1.1, 1.0, 1.2, 0.9, 1.0]
@@ -824,7 +561,7 @@ def _selftest():
         NF.membership = real_mem
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the trade layer's one record - %d checks" % 14)
+    print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 12)
 
 
 if __name__ == "__main__":

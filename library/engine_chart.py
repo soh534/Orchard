@@ -20,6 +20,7 @@ import readers as _rd
 import swing_strategy as SS
 import exchange_time as XT
 import timeline as TL
+import trades as T
 
 SUFFIX = "~x"
 _CACHE = OrderedDict()                                        # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> runs
@@ -92,11 +93,6 @@ def _holder(cands, hi):
     return at
 
 
-def _fill_moment(f):
-    """Where a fill lies in time: its moment - the closing auction as the session's last print (just before the close it is stamped at)."""
-    return f["t"] - 1 if f.get("res") == "close" else f["t"]
-
-
 def _go(kkey, make, src, end, live):
     """The runs make() builds, carried to the data's end: on the store's data (live) through the kept runs (library/kept.py: continued
     from where they were kept while the data they read holds), on a source a caller gave (a rig's tape) run whole."""
@@ -149,12 +145,9 @@ def _draw(runs, cands, hi, ex, cl=None, by_fills=False):
     pos, stopA, wait = [None] * N, [None] * N, [None] * N
     for k in range(hi + 1):
         pos[k] = 0
-    per_side = []                                             # each side's fills in the engine's own order: (instant, order, bar, in | out, price, why, side, assumed)
     for r in runs:
-        tagged = []
-        sd = r["side"]
-        cols = r["cols"]
-        for j in range(len(cols["t"])):
+        for j in range(len(r["cols"]["t"])):
+            cols = r["cols"]
             k = at(cols["t_end"][j] - 1)                          # a run's candle lands on the chart's candle in which it ended: its decision is known there (an hour on its last 15-minute candle)
             if k is None or k < 0:
                 continue
@@ -165,41 +158,26 @@ def _draw(runs, cands, hi, ex, cl=None, by_fills=False):
                 stopA[k] = cols["stop"][j]
             if cols.get("wait") and cols["wait"][j] is not None:
                 wait[k] = cols["wait"][j]
-        for f in r["result"].fills:
-            k = at(_fill_moment(f))                               # the chart's candle the fill falls in
-            if k is None:
-                continue
-            entering = (f["side"] == "BUY") == (sd > 0)
-            tagged.append((f["t"], f["order"], k, "in" if entering else "out", f["price"], SS.FILL_WHY.get(f["why"], f["why"]), sd, f.get("assumed")))
-        per_side.append(tagged)
     last = (0, None, None)
     for k in range(hi + 1):                                   # between a larger candle's decisions the chart's candles hold what it decided
         if seen[k]:
             last = (pos[k], stopA[k], wait[k])
         else:
             pos[k], stopA[k], wait[k] = last
-    tagged = []                                               # the sides merged as the chart always has: at a bar, the side closing goes first
-    for k in sorted({x[2] for L in per_side for x in L}):
-        groups = [[x for x in L if x[2] == k] for L in per_side]
-        groups = [g for g in groups if g]
-        groups.sort(key=lambda g: 0 if g[0][3] == "out" else 1)
-        for g in groups:
-            tagged += g
-    if by_fills:                                              # the position each chart candle closes with, from the fills themselves
-        state, j = 0, 0
-        for k in range(hi + 1):
-            while j < len(tagged) and tagged[j][2] <= k:
-                state = tagged[j][6] if tagged[j][3] == "in" else 0
-                j += 1
-            pos[k] = state
-    fills = [(x[2], x[3], x[4], x[5]) for x in tagged]
-    sideOf = {j: x[6] for j, x in enumerate(tagged) if x[3] == "in"}
     cl = list(cl[:hi + 1]) if cl is not None else [c.get("c") for c in cands[:hi + 1]]
-    rects = [r for r in _rd.rects_metrics(cl, fills, sideOf) if r["b"] >= 0]   # a trade wholly before the chart's first candle is not on it; one entered before begins at -1, its entry price its own
+    oc = T.on_candles([(j, r["result"].fills) for j, r in enumerate(runs)], [c["t"] * 1_000_000 for c in cands[:hi + 1]],
+                      [c["tEnd"] * 1_000_000 for c in cands[:hi + 1]], {j: cl for j in range(len(runs))})   # THE TRADES (library/trades.py - the one source for every pane)
+    if by_fills:                                              # the position each chart candle closes with, from the fills themselves - held while any of it is
+        for k in range(hi + 1):
+            pos[k] = oc["pos"][k]
+    rects = [rect_of(t) for t in oc["trades"] if t["end"] >= 0]   # a trade wholly before the chart's first candle is not on it; one entered before begins at -1, its entry price its own
+    tagged = sorted([(t["fill0"]["t"], t["fill0"].get("order"), t["a"], "in", t["p0"], t["why0"], t["side"], t["fill0"].get("assumed"), T.moment(t["fill0"]), t["t0"], 0) for t in oc["trades"]]
+                    + [(p["fill"]["t"], p["fill"].get("order"), p["b"], "out", p["p"], p["why"], t["side"], p["fill"].get("assumed"), T.moment(p["fill"]), t["t0"], q + 1)
+                       for t in oc["trades"] for q, p in enumerate(t["parts"])], key=lambda x: (x[2], x[8], x[9], x[10]))   # in time order; at one moment the older trade's sale before the newer's entry
     marks = []
     j = 0
     while j < len(tagged):
-        t, _o, k, act, px, why, sd, asm = tagged[j]
+        t, _o, k, act, px, why, sd, asm = tagged[j][:8]
         if k < 0:                                             # a fill before the chart's first candle has no candle to mark
             j += 1
             continue
@@ -217,6 +195,19 @@ def _draw(runs, cands, hi, ex, cl=None, by_fills=False):
         marks.append(m)
         j += 1
     return pos, stopA, wait, marks, rects, tagged
+
+
+def rect_of(t):
+    """A trade on the chart (trades.on_candles) as its box: {a, b, p0, p1, side, why, pct, dd, cl (percent)}, its parts when sold in parts
+    (each {b, p, share}, the share still held marked at its last close when open), re / brk / memo when that opened it."""
+    r = {"a": t["a"], "b": t["end"], "p0": t["p0"], "p1": t["p1"], "side": "long" if t["side"] > 0 else "short", "why": t["why"],
+         "pct": None if t["gain"] is None else t["gain"] * 100, "dd": t["dd"] * 100, "cl": t["cl"] * 100}
+    if len(t["parts"]) > 1 or (t["held"] > 0 and t["parts"]):
+        r["parts"] = [{"b": p["b"], "p": p["p"], "share": p["share"]} for p in t["parts"]] + ([{"b": t["end"], "p": t["p1"], "share": t["held"]}] if t["held"] > 0 else [])
+    for flag, why in (("re", "re-entry"), ("brk", "break"), ("memo", "memo")):
+        if t["why0"] == why:
+            r[flag] = True
+    return r
 
 
 def _empty(meta):
@@ -267,7 +258,7 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None)
     import rule_strategy as RS
     cal = cal or XT.Calendar.xnys()
     run_res = RS.decision_res(rule, res)
-    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, end: [CS.said(r) for r in _go(("rule", ticker, _json.dumps(rule, sort_keys=True), text(ex), res), lambda: RS.rule_runs(ticker, rule, ex, res, cal_), src, end, source is None)],
+    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, end: [CS.said(r) for r in _go(("rule", ticker, _json.dumps(rule, sort_keys=True), text(ex), res), lambda: RS.rule_runs(ticker, rule, res, cal_), src, end, source is None)],
                 cands, res, i1, source, cal, run_res)
     if got is None:
         return _empty({"engine": True, "rule": True})
@@ -324,7 +315,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
             raise ValueError(RS.NO_RULE_SIZE)
         run_res = RS.decision_res(what[1], res)                   # it decides at the closes of the candles its words read
         wkey = ("rule", _json.dumps(what[1], sort_keys=True))
-        make = lambda _rres: BS.rule_basket(BS.LINE, members, what[1], ex, res)
+        make = lambda _rres: BS.rule_basket(BS.LINE, members, what[1], res)
         note = RS.checks_note(what[1], res)
         if note:
             notes.append(note)
@@ -342,27 +333,21 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     out, hi = got
     N = len(cands)
     keys = [c["t"] for c in cands[:hi + 1]]
-    hold = _holder(cands, hi)
-    at_bar = lambda t: hold(min(t, XT.parts_at(cal, t)[2] - 1))      # the chart's candle a fill falls in (one at the close: the session's last print)
-    pos = [None] * N
-    for k in range(hi + 1):
-        pos[k] = 0
+    starts_, ends_ = [c["t"] * 1_000_000 for c in cands[:hi + 1]], [c["tEnd"] * 1_000_000 for c in cands[:hi + 1]]
     shown = []                                                 # the trades on the chart: (trade, its entry candle - -1 before the first, its exit candle or None)
     for t in list(out["trades"]) + ([out["open"]] if out["open"] else []):
-        a = at_bar(t["entry_t"])
-        b = at_bar(t["exit_t"]) if t.get("exit_t") is not None else None   # an exit after the visible end: held there
-        if a is None or (b is not None and b < 0):
+        a = T.candle_of(t["entry_t"], starts_, ends_)          # the one rule (library/trades.py) - the line's own fills are stamped at these moments
+        b = T.candle_of(t["exit_t"], starts_, ends_) if t.get("exit_t") is not None else None
+        b = None if b is not None and b > hi else b            # an exit after the visible end: held there
+        if a > hi or (b is not None and b < 0):
             continue                                           # entered after the visible end, or wholly before the first candle
         shown.append((t, a, b))
-    for t, a, b in shown:                                      # held from the candle the members were bought, flat from the one they were sold
-        for k in range(max(a, 0), (b if b is not None else hi + 1)):
-            pos[k] = 1
     line = [c.get("c") for c in cands[:hi + 1]]
     cl = list(line)
     door = TL.Door(TL.Clock(cands[hi]["tEnd"] * 1_000_000), src, cal)
     since = min([cands[0]["t"] * 1_000_000] + [t["entry_t"] for t, a, _b in shown if a < 0])   # from the first shown trade's entry: a member's last close before the chart counts
     closes = {n: {c["t"] // 1_000_000: c["c"] for c in door.candles(n, res, since)} for n in members}   # the members' closes, by their candles' start
-    fills, marks, stopped = [], [], 0
+    marks, stopped = [], 0
     for t, a, b in shown:
         L0 = t["L0"]                                           # the line's close the entry was decided on
         end_k = b if b is not None else hi
@@ -370,17 +355,17 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
         ses = keys[max(a, 0):end_k + 1]
         pv = dict(zip(before + ses, BS.trade_path(t, closes, before + ses)))
         for k in range(a + 1, end_k):
-            cl[k] = L0 * pv[keys[k]]
-        fills.append((a, "in", L0, "entry"))
+            cl[k] = L0 * pv[keys[k]]                           # the trade's path: the members' real value at each close, on the line's scale
         if a >= 0:
             marks.append({"t": a, "v": L0, "dir": "up"})
         if b is not None:
-            fills.append((b, "out", L0 * t["value"], "signal"))
             marks.append({"t": b, "v": line[b - 1] if b > 0 and line[b - 1] is not None else line[b], "dir": "down"})
             stopped += 1 if t["stopped"] else 0
         else:
             cl[hi] = L0 * pv[keys[hi]]                         # still held: marked at the last visible close
-    rects = _rd.rects_metrics(cl, fills, {})
+    oc = T.on_candles([(BS.LINE, out["fills"])], starts_, ends_, {BS.LINE: cl})   # THE TRADES (library/trades.py): the line's own fills, marked on its path
+    rects = [rect_of(t) for t in oc["trades"] if t["end"] >= 0]
+    pos = oc["pos"] + [None] * (N - hi - 1)                    # held from the candle the members were bought, flat from the one they were sold
     halted = out["result"].halted
     meta = {"engine": True, "rule": what[0] == "rule", "basket": len(members), "execution": ex.words(), "reads": ex.reads(),
             "trades": sum(1 for x in rects if x["why"] != "open"), "stopped": stopped, "notes": notes,
@@ -389,17 +374,15 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
 
 
 def split_rule(spec, chart_res):
-    """'rule:<base64>b~xnext_open/resting' -> (the rule, its Execution checked against the rule's own facts on a chart of `chart_res`
-    candles - which words it reads on its own candles decides what can rest). A strategy chip states its execution beside the rule; one made
-    before (no suffix) is not converted - it says to add it again."""
+    """'rule:<base64>' -> (the rule, its execution - each line's own (2026-10-17), checked against the rule's facts on a chart of `chart_res`
+    candles: rule_strategy.lines_of). A chip made before its lines stated their execution (a ~x suffix beside the rule) is not converted -
+    it says to add it again."""
     import rules as RL
     import rule_strategy as RS
-    if SUFFIX not in spec:
-        raise ValueError("this strategy chip was made before strategy chips stated their entry and exits - remove it and add it again")
-    base, _, tail = spec.rpartition(SUFFIX)
-    rule = RL.decode(base)
-    end_input, rest_entry, rest_exit = RS.facts(rule, chart_res)
-    return rule, E.parse(tail).check(trail=False, end_input=end_input, rest_entry=rest_entry, rest_exit=rest_exit)
+    if SUFFIX in spec:
+        raise ValueError("this strategy chip was made before each of its lines stated its execution (2026-10-17) - remove it and add it again")
+    rule = RL.decode(spec)
+    return rule, RS.lines_of(rule, chart_res)
 
 
 def _selftest():

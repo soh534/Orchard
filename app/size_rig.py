@@ -178,7 +178,7 @@ def checks(world, seq):
     out = []
     want_ind = {s: I._run(s, seq) for s in SPECS}
     want_tr = truth_trades(seq)
-    rule_spec = rules.encode(RULE) + "~xnext_open/next_open"
+    rule_spec = rules.encode({side: [dict(ln, exec="next_open") for ln in RULE[side]] for side in ("buy", "sell")})   # each line acts at the next open
     for size in SIZES:
         sid, d0, d1 = world[size]
         try:
