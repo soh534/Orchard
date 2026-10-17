@@ -1,0 +1,370 @@
+# -*- coding: utf-8 -*-
+"""THE TRADES OF A BOOK (2026-10-18). The engine's books are
+the one source of trades: a book's fills make its trades and nothing else does - the chart's trade boxes, the Signal test's equity, its
+trades and its ledger, the engine's own reading of the position it holds and the trade it last closed are all read here.
+
+  A TRADE opens at the fill that leaves a flat book holding - its side the fill's (a buy opens a long, a sale a short), its entry that
+  fill's price - gives back PARTS at the fills that reduce it, each its share of what was taken at its own price, and ends at the fill
+  that leaves the book flat, or is still open. Its GAIN is each part's move from the entry for its share and what is still held marked at
+  a price: side x (sum share x (price / entry - 1) + held x (mark / entry - 1)). A fill that adds to an open trade, or that reverses one
+  through flat, is refused by name: the engine's strategies take one entry per trade and close before they open the other side.
+  ON CANDLES (on_candles): a fill lies on the candle whose stretch holds its moment - a closing-auction print just before the close it is
+  stamped at; a moment between candles on the candle after it, the first close after it; before the first candle -1 (a trade entered
+  before the grid keeps its own entry); after the last candle it has not happened on this grid. A trade's numbers on the grid: its gain,
+  the deepest give-back from its best close and the worst cost against its entry (its entry and exit candles counting at their fills).
+  THE BOOK'S VALUE (value): every trade made with all the book is worth when it opens - one position at a time - its value at each
+  candle's close that worth times the trade's own value there (1 + its gain marked at the close), the book's value flat between trades.
+  What it holds at a close: the stock's share of that value. Two positions held at once are refused by name.
+
+Pure: no I/O, no clock. Run: python trades.py"""
+import bisect
+import sys
+
+WHY = {"turn": "entry", "re-entry": "re-entry", "break": "break", "memo": "memo",    # an order's why -> the trade's words (what opened it, what ended it)
+       "trail": "stop", "fixed": "stop", "swing": "stop", "time": "time", "turn-exit": "signal", "swing-end": "turn", "event": "signal"}
+FLAT = 1e-12                                                    # the matcher's flat: a position this small is none
+
+
+def words(why):
+    """An order's why in the trade's words."""
+    return WHY.get(why, why)
+
+
+def moment(f):
+    """Where a fill lies in time: its moment - a closing-auction print the session's last, just before the close it is stamped at."""
+    return f["t"] - 1 if f.get("res") == "close" else f["t"]
+
+
+def _signed(f):
+    return f["qty"] if f["side"] == "BUY" else -f["qty"]
+
+
+def _where(f):
+    return "%s %s at %s" % (f["side"], f["qty"], f["t"])
+
+
+def _one(fills, k0, k1):
+    """ONE TRADE: fills[k0:k1] - the first opens it, each other gives back part of it."""
+    f0 = fills[k0]
+    side = 1 if f0["side"] == "BUY" else -1
+    took = f0["qty"]
+    held = took
+    parts = []
+    for k in range(k0 + 1, k1):
+        f = fills[k]
+        if (f["side"] == "BUY") == (side > 0):
+            raise ValueError("a fill adds to an open trade (%s): a trade has one entry" % _where(f))
+        if f["qty"] - held > FLAT:
+            raise ValueError("a fill reverses the position through flat (%s): a strategy closes before it opens the other side" % _where(f))
+        held -= f["qty"]
+        parts.append({"fill": f, "price": f["price"], "share": f["qty"] / took})
+    if held <= FLAT:
+        held = 0.0
+    return {"side": side, "entry": f0["price"], "took": took, "open": f0, "parts": parts, "held": held / took}
+
+
+def of_fills(fills):
+    """Every trade of a book's fills, in order."""
+    out, pos, k0 = [], 0.0, None
+    for k, f in enumerate(fills):
+        if k0 is None:
+            k0 = k
+        pos += _signed(f)
+        if abs(pos) <= FLAT:
+            pos = 0.0
+            out.append(_one(fills, k0, k + 1))
+            k0 = None
+    if k0 is not None:
+        out.append(_one(fills, k0, len(fills)))
+    return out
+
+
+def open_trade(fills, pos):
+    """The trade a book holding `pos` has open - from its fills back to the one that opened it - or None when flat."""
+    if abs(pos) <= FLAT:
+        return None
+    k, p = len(fills), pos
+    while k > 0:
+        k -= 1
+        p -= _signed(fills[k])
+        if abs(p) <= FLAT:
+            return _one(fills, k, len(fills))
+    raise RuntimeError("the book's record does not hold the opening of its position (%s)" % pos)
+
+
+def last_closed(fills, pos):
+    """The last trade a book holding `pos` closed, or None before its first."""
+    k, p, end = len(fills), pos, None
+    while k > 0:
+        k -= 1
+        before = p - _signed(fills[k])
+        if end is None:
+            if abs(p) <= FLAT < abs(before):
+                end = k + 1
+        elif abs(before) <= FLAT:
+            return _one(fills, k, end)
+        p = before
+    return None
+
+
+def gain(tr, mark=None):
+    """A trade's gain as a fraction: each part's move from the entry for its share, what is still held at `mark` (a short gains when the
+    price falls); None when a price it needs is not known."""
+    e = tr["entry"]
+    if not e or e <= 0 or any(p["price"] is None for p in tr["parts"]) or (tr["held"] > 0 and mark is None):
+        return None
+    g = sum(p["share"] * (p["price"] / e - 1) for p in tr["parts"]) + (tr["held"] * (mark / e - 1) if tr["held"] > 0 else 0.0)
+    return tr["side"] * g
+
+
+def candle_of(m, starts, ends):
+    """THE CANDLE A MOMENT LIES ON: the first whose end is past it (inside a candle's stretch that candle; in a gap the candle after it);
+    -1 before the first candle; len(starts) after the last."""
+    if not len(starts) or m < starts[0]:
+        return -1
+    return bisect.bisect_right(ends, m)
+
+
+def on_candles(books, starts, ends, closes):
+    """THE TRADES ON A GRID OF CANDLES, for every pane: `books` [(key, fills)] - the engine's books, each a security's (the key names
+    it); `starts` / `ends` the candles' stretches (nanoseconds); `closes` {key: [close or None per candle]} the prices a held position is
+    marked at. -> {"trades": every trade with a candle on the grid, in the order they opened - {key, side (+1 | -1), a (its opening
+    candle, -1 before the grid), t0 (its opening moment), p0 (its entry), parts [{b, t, p, share, why, fill}] (given back on the grid),
+    held (the share still held at the grid's end), end (its last candle: its closing part's, or the grid's last for one still open), p1
+    (its closing price, or its mark there), why (what ended it, "open" while held), why0 (what opened it), fill0 (its opening fill),
+    gain, dd, cl (fractions)}, "pos": the side held at each candle's close (0 flat)}."""
+    starts = [int(x) for x in starts]
+    ends = [int(x) for x in ends]
+    n = len(starts)
+    out = []
+    for key, fills in books:
+        cl = closes.get(key) or [None] * n
+        for tr in of_fills(list(fills)):
+            a = candle_of(moment(tr["open"]), starts, ends)
+            if a >= n:
+                continue                                      # opened after the grid's last candle
+            parts = []
+            for p in tr["parts"]:
+                b = candle_of(moment(p["fill"]), starts, ends)
+                if b < n:
+                    parts.append({"b": b, "t": p["fill"]["t"], "p": p["price"], "share": p["share"], "why": words(p["fill"]["why"]), "fill": p["fill"]})
+            held = 1.0 - sum(p["share"] for p in parts)
+            held = 0.0 if held <= FLAT else held
+            if held == 0.0 and parts and parts[-1]["b"] < 0:
+                continue                                      # wholly before the grid
+            t_ = {"key": key, "side": tr["side"], "a": a, "t0": tr["open"]["t"], "p0": tr["entry"], "parts": parts, "held": held,
+                  "why0": words(tr["open"]["why"]), "fill0": tr["open"]}
+            if held > 0:
+                e = n - 1
+                while e > max(a, 0) and cl[e] is None:
+                    e -= 1                                    # still held: marked at its series' last real close on the grid
+                t_.update(end=e, p1=cl[e] if e >= 0 else None, why="open")
+            else:
+                t_.update(end=parts[-1]["b"], p1=parts[-1]["p"], why=parts[-1]["why"])
+            t_["gain"] = gain({"side": tr["side"], "entry": tr["entry"], "parts": [{"price": p["p"], "share": p["share"]} for p in parts], "held": held}, t_["p1"])
+            t_["dd"], t_["cl"] = _path_numbers(t_, cl)
+            out.append(t_)
+    out.sort(key=lambda x: x["t0"])
+    pos = [0] * n
+    for t_ in out:
+        last = n if t_["held"] > 0 else t_["end"]
+        for k in range(max(t_["a"], 0), last):
+            pos[k] = t_["side"]                               # held at each close from its opening candle's until the candle it ended in - one still open through the grid's last
+    return {"trades": out, "pos": pos}
+
+
+def _path_numbers(t_, cl):
+    """The deepest give-back from the trade's best close and the worst cost against its entry (fractions): over its entry, its candles'
+    closes between, its exit - the entry and exit candles counting at their fills (a short's adverse move is up)."""
+    short = t_["side"] < 0
+    path = [t_["p0"]] + [cl[k] for k in range(t_["a"] + 1, t_["end"])] + [t_["p1"]]
+    best, dd, cost, ep = None, 0.0, 0.0, t_["p0"]
+    for v in path:
+        if v is None:
+            continue
+        if not short:
+            if best is None or v > best:
+                best = v
+            elif best > 0:
+                dd = max(dd, 1 - v / best)
+            if ep and ep > 0:
+                cost = max(cost, 1 - v / ep)
+        else:
+            if best is None or v < best:
+                best = v
+            elif best > 0:
+                dd = max(dd, v / best - 1)
+            if ep and ep > 0:
+                cost = max(cost, v / ep - 1)
+    return dd, cost
+
+
+def mark(t_, cl, k):
+    """The price a trade's held share stands at at candle k's close: its series' close there, else the last one since it opened, else its
+    entry."""
+    j = k
+    while j >= max(t_["a"], 0) and (j >= len(cl) or cl[j] is None):
+        j -= 1
+    return cl[j] if j >= max(t_["a"], 0) else t_["p0"]
+
+
+def value(placed, closes, n):
+    """THE BOOK'S VALUE AT EACH CANDLE'S CLOSE over a grid's `n` candles, from on_candles' trades: 1 before the first trade, every trade
+    made with all it is worth when it opens (its "e0", set on it here), worth that times the trade's value at each close it is held through
+    (marked at its series' close there, the last known one where there is none, its entry before any) and that times (1 + its gain) once
+    it ends -> (value per candle, what is held at each close: None flat, else {key, side, held (the share of the trade still held), w (the
+    stock's share of the value, signed)})."""
+    val, held = [None] * n, [None] * n
+    E, fill_from, prev = 1.0, 0, None
+    for t_ in placed:
+        if prev is not None and (prev["held"] > 0 or prev["parts"][-1]["t"] > t_["t0"]):
+            raise ValueError("two positions held at once (%s and %s): the book's value counts one position at a time" % (prev["key"], t_["key"]))
+        a = max(t_["a"], 0)
+        for k in range(fill_from, min(a, n)):
+            val[k] = E
+        t_["e0"] = E
+        cl = closes.get(t_["key"]) or [None] * n
+        stop = n if t_["held"] > 0 else t_["end"]
+        j, sold, side, p0 = 0, 0.0, t_["side"], t_["p0"]
+        for k in range(a, min(stop, n)):
+            while j < len(t_["parts"]) and t_["parts"][j]["b"] <= k:
+                sold += t_["parts"][j]["share"] * (t_["parts"][j]["p"] / p0 - 1)
+                j += 1
+            m = mark(t_, cl, k)
+            h = 1.0 - sum(p["share"] for p in t_["parts"][:j])
+            h = 0.0 if h <= FLAT else h
+            v = 1 + side * (sold + h * (m / p0 - 1))
+            val[k] = E * v
+            held[k] = {"key": t_["key"], "side": side, "held": h, "w": side * h * (m / p0) / v} if h > 0 else None
+        if t_["held"] > 0:
+            fill_from = n
+        else:
+            E = E * (1 + t_["gain"])
+            fill_from = max(t_["end"], 0)
+        prev = t_
+    for k in range(fill_from, n):
+        val[k] = E
+    return val, held
+
+
+def in_window(placed, closes, val, a, b):
+    """THE TRADES' RESULTS INSIDE A WINDOW of the grid's candles - from candle a's close to candle b's (value's trades, each with its
+    "e0"), in units of the book's value at a's close: each part given back inside the window its share of the move from where the window
+    found it (its entry when it opened after a's close, else its mark there), what is still held at b's close the same to its mark there
+    -> [{trade, e0 (its worth when it opened, in those units), parts [(part, result)], open: result or None}] for every trade held inside
+    the window. Their sum is the value's move over the window, (value[b] - value[a]) / value[a]."""
+    out = []
+    for t_ in placed:
+        if t_["a"] > b or (t_["held"] == 0 and t_["end"] <= a):
+            continue                                          # opened after the window, or ended by its start
+        cl = closes.get(t_["key"]) or []
+        e0 = t_["e0"] / val[a]
+        ref = t_["p0"] if t_["a"] > a else mark(t_, cl, a)
+        move = lambda share, px: e0 * share * t_["side"] * (px - ref) / t_["p0"]
+        held_b = 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= b)   # what is still held at b's close
+        held_b = 0.0 if held_b <= FLAT else held_b
+        out.append({"trade": t_, "e0": e0, "parts": [(p, move(p["share"], p["p"])) for p in t_["parts"] if a < p["b"] <= b],
+                    "open": move(held_b, mark(t_, cl, b)) if held_b > 0 else None})
+    return out
+
+
+# ---------------------------------------------------------------- selftest ------------------------------
+def _selftest():
+    fails = []
+
+    def chk(name, cond, note=""):
+        print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  -- %s" % (note,)))
+        if not cond:
+            fails.append(name)
+    S = 10 ** 9                                                    # a rig's candles: one a second, k at [k s, k+1 s)
+    st, en = [k * S for k in range(8)], [(k + 1) * S for k in range(8)]
+    F = lambda k, side, q, px, why="", res=None, off=0: {"t": k * S + off, "side": side, "qty": q, "price": px, "why": why, "res": res}
+    cl = [100, 100, 104, 110, 101, 95, 96, 98]
+    # ONE TRADE SOLD IN PARTS: bought 1 at 100 on candle 1, half sold at 110 on candle 3, the rest at 95 on candle 5
+    fs = [F(1, "BUY", 1.0, 100.0, "turn"), F(3, "SELL", 0.5, 110.0, "tp1"), F(5, "SELL", 0.5, 95.0, "trail")]
+    tr = of_fills(fs)
+    chk("ONE TRADE: opened by the buy, two parts each half of what was taken, flat after; its gain each part's move for its share - 0.5 x 10% + 0.5 x -5% = +2.5%",
+        len(tr) == 1 and tr[0]["side"] == 1 and tr[0]["entry"] == 100.0 and [p["share"] for p in tr[0]["parts"]] == [0.5, 0.5] and tr[0]["held"] == 0.0 and abs(gain(tr[0]) - 0.025) < 1e-12, tr)
+    oc = on_candles([("X", fs)], st, en, {"X": cl})
+    t0 = oc["trades"][0]
+    chk("ON CANDLES: in on candle 1, parts on candles 3 and 5 in the trade's words (a trailing stop's sale says stop), ended there; held at the closes of candles 1-4",
+        (t0["a"], [(p["b"], p["p"], p["share"], p["why"]) for p in t0["parts"]], t0["end"], t0["p1"], t0["why"], t0["why0"]) == (1, [(3, 110.0, 0.5, "tp1"), (5, 95.0, 0.5, "stop")], 5, 95.0, "stop", "entry")
+        and oc["pos"] == [0, 1, 1, 1, 1, 0, 0, 0] and abs(t0["gain"] - 0.025) < 1e-12, (t0, oc["pos"]))
+    chk("...the deepest give-back from its best close (110 on candle 3 to its exit 95: 13.6%) and the worst cost against its entry (95: 5%)",
+        abs(t0["dd"] - (1 - 95 / 110)) < 1e-12 and abs(t0["cl"] - 0.05) < 1e-12, (t0["dd"], t0["cl"]))
+    v, h = value(oc["trades"], {"X": cl}, 8)
+    want = [1.0, 1.0, 1.04, 1.1, 0.5 * 1.1 + 0.5 * 1.01, 1.025, 1.025, 1.025]   # candle 4: half sold at 110, half held at 101
+    chk("THE BOOK'S VALUE: all of it in at 100, marked at each close; after the half sold, the cash and the half held at 101; flat at +2.5% once the rest is sold",
+        all(abs(x - y) < 1e-12 for x, y in zip(v, want)), v)
+    hw = [None if x is None else (x["key"], x["held"], round(x["w"], 12)) for x in h]
+    chk("...what it holds: all of it in the stock until the sale; at the sale's close half (55 held at 110, 55 cash), then the half held's share of the value (50.5 of 105.5); flat after",
+        hw[:6] == [None, ("X", 1.0, 1.0), ("X", 1.0, 1.0), ("X", 0.5, 0.5), ("X", 0.5, round(0.505 / 1.055, 12)), None], hw)
+    for wa, wb in ((0, 7), (2, 4), (3, 7), (4, 5)):
+        iw = in_window(oc["trades"], {"X": cl}, v, wa, wb)
+        tot = sum(r for x in iw for _p, r in x["parts"]) + sum(x["open"] or 0.0 for x in iw)
+        chk("IN A WINDOW (%d, %d]: the parts given back inside it and what is held at its end sum to the value's move over it (%.6f)" % (wa, wb, (v[wb] - v[wa]) / v[wa]),
+            abs(tot - (v[wb] - v[wa]) / v[wa]) < 1e-12, (tot, iw))
+    # THE SEAM WITH THE BOOK: the matcher's own reading of the same fills
+    import matcher as M
+    bk = M.Book()
+    for f in fs:
+        M._apply(bk, M.Order(f["side"], "MKT", qty=f["qty"], why=f["why"]), f["price"], {"t": f["t"], "t_end": f["t"], "t_open": f["t"], "session": 0, "res": "x", "coarse": False}, False)
+    lc = M.last_closed(bk)
+    chk("THE BOOK READS THE SAME: the matcher's last closed trade from its own fills is this trade, its gain the same", lc is not None and abs(lc["result"] - t0["gain"]) < 1e-12, lc)
+    bk2 = M.Book()
+    for f in fs[:2]:
+        M._apply(bk2, M.Order(f["side"], "MKT", qty=f["qty"], why=f["why"]), f["price"], {"t": f["t"], "t_end": f["t"], "t_open": f["t"], "session": 0, "res": "x", "coarse": False}, False)
+    ps = M.position(bk2)
+    chk("...and the position it holds: half, entry 100 (the book's average), half sold, filled when the buy filled", ps is not None and abs(ps["qty"] - 0.5) < 1e-12 and ps["entry"] == bk2.avg == 100.0
+        and abs(ps["sold"] - 0.5) < 1e-12 and ps["filled"] == fs[0]["t"], ps)
+    # STILL OPEN at the grid's end, marked at the last real close; a part after the grid is not on it
+    oo = on_candles([("X", fs)], st[:5], en[:5], {"X": cl[:4] + [None]})
+    t1 = oo["trades"][0]
+    chk("STILL HELD AT THE GRID'S END: the sale after the grid has not happened on it; half held, marked at the last real close (110 on candle 3 - candle 4 has none)",
+        (t1["why"], t1["held"], t1["end"], t1["p1"], len(t1["parts"])) == ("open", 0.5, 3, 110, 1) and abs(t1["gain"] - 0.1) < 1e-12 and oo["pos"] == [0, 1, 1, 1, 1], (t1, oo["pos"]))
+    # A SHORT: sold at 96 on candle 2, covered at 90 on candle 5 - a short gains when the price falls; held as a short book
+    cs = [100, 100, 96, 110, 120, 90, 90, 90]
+    ss = on_candles([("C", [F(2, "SELL", 1.0, 96.0, "turn"), F(5, "BUY", 1.0, 90.0, "turn-exit")])], st, en, {"C": cs})
+    vs, hs = value(ss["trades"], {"C": cs}, 8)
+    chk("A SHORT: sold at 96, covered at 90 - its gain (96 - 90) / 96 = +6.25%; the book worth 1 + (96 - P) / 96 at each close (candle 4 at 120: 0.75), +6.25% once covered",
+        ss["trades"][0]["side"] == -1 and abs(ss["trades"][0]["gain"] - 0.0625) < 1e-12 and abs(vs[4] - 0.75) < 1e-12 and abs(vs[5] - 1.0625) < 1e-12 and ss["pos"][2:5] == [-1, -1, -1]
+        and hs[2]["w"] < 0 and hs[2]["side"] == -1, (vs, ss["pos"]))
+    sn = on_candles([("C", [F(1, "SELL", 1.0, 95.0), F(4, "BUY", 1.0, 80.0)])], st[:5], en[:5], {"C": [100, 95, 90, 99, 80]})["trades"][0]
+    chk("A SHORT'S NUMBERS: sold at 95, covered at 80 = +15.79%; the give-back from its best close 90 up to 99 = 10%; the worst cost against 95 = the 99 close, 4.21%",
+        abs(sn["gain"] - (1 - 80 / 95)) < 1e-12 and abs(sn["dd"] - (99 / 90 - 1)) < 1e-12 and abs(sn["cl"] - (99 / 95 - 1)) < 1e-12, sn)
+    # A FLIP: the long sold at 105 at candle 5's open and a short sold there - one after the other, at one moment
+    fl = [("L", [F(2, "BUY", 1.0, 100.0), F(5, "SELL", 1.0, 105.0)]), ("S", [F(5, "SELL", 1.0, 105.0), F(7, "BUY", 1.0, 100.0)])]
+    cf = [100, 100, 100, 110, 120, 100, 104, 100]
+    of = on_candles(fl, st, en, {"L": cf, "S": cf})
+    vf, _hf = value(of["trades"], {"L": cf, "S": cf}, 8)
+    chk("A FLIP AT ONE MOMENT: the long ends at 105 (+5%) and the short opens with all of it there - worth 1.05 x (1 + (105 - P) / 105) at each close, 1.05 x (1 + 5/105) covered at 100",
+        [t["key"] for t in of["trades"]] == ["L", "S"] and abs(vf[5] - 1.05 * (1 + 5 / 105)) < 1e-12 and abs(vf[6] - 1.05 * (1 + 1 / 105)) < 1e-12 and abs(vf[7] - 1.05 * (1 + 5 / 105)) < 1e-12, vf)
+    # A TRIP: in and out in one candle (an entry and its own stop at one instant); a closing-auction print on the candle it closes
+    tp = on_candles([("D", [F(1, "BUY", 1.0, 50.0), F(1, "SELL", 1.0, 48.0, "trail")])], st, en, {"D": cl})
+    mc = on_candles([("D", [F(1, "BUY", 1.0, 50.0), F(4, "SELL", 1.0, 52.0, "time", res="close")])], st, en, {"D": cl})
+    chk("A TRIP: bought and stopped in candle 1 - one trade on one candle, flat at its close; a sale at the close stamped at candle 3's end lies on candle 3",
+        (tp["trades"][0]["a"], tp["trades"][0]["end"], tp["pos"][1]) == (1, 1, 0) and mc["trades"][0]["end"] == 3 and mc["pos"][3] == 0 and mc["pos"][2] == 1, (tp, mc["pos"]))
+    # BEFORE THE GRID: a trade entered before the first candle keeps its own entry and starts at -1; one wholly before is not on the grid
+    bg = on_candles([("E", [F(0, "BUY", 1.0, 5.0), F(3, "SELL", 1.0, 6.0)]), ("W", [F(0, "BUY", 1.0, 5.0), F(1, "SELL", 1.0, 6.0)])], st[2:], en[2:], {"E": [5.5] * 6})
+    chk("BEFORE THE GRID: E entered before the first candle at 5 - on the grid from -1, its own entry, sold on candle 1 (the grid's); W wholly before is not there",
+        [(t["key"], t["a"], t["p0"], t["end"]) for t in bg["trades"]] == [("E", -1, 5.0, 1)] and bg["pos"][:2] == [1, 0], bg)
+    # A MOMENT IN A GAP lies on the candle after it
+    gst, gen = [0, 10 * S], [5 * S, 15 * S]
+    chk("A MOMENT BETWEEN CANDLES lies on the candle after it (the first close after it); inside a candle that candle; before -1; after the last none",
+        (candle_of(7 * S, gst, gen), candle_of(3 * S, gst, gen), candle_of(-1, gst, gen), candle_of(16 * S, gst, gen)) == (1, 0, -1, 2))
+    # REFUSED BY NAME: an add, a reversal through flat, two positions at once
+    def raises(f):
+        try:
+            f()
+            return False
+        except ValueError:
+            return True
+    chk("REFUSED BY NAME: a fill adding to an open trade; a fill reversing it through flat; two positions held at once in the book's value",
+        raises(lambda: of_fills([F(1, "BUY", 1.0, 10.0), F(2, "BUY", 1.0, 11.0)])) and raises(lambda: of_fills([F(1, "BUY", 1.0, 10.0), F(2, "SELL", 2.0, 11.0)]))
+        and raises(lambda: value(on_candles([("A", [F(1, "BUY", 1.0, 10.0)]), ("B", [F(2, "BUY", 1.0, 10.0)])], st, en, {})["trades"], {}, 8)))
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)

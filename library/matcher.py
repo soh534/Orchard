@@ -21,6 +21,11 @@ none stops the run.
   ATTACHED ORDERS live from their parent's fill: the fill's own print does not trigger them; one already beyond the fill price (a stop
   above it) triggers at once, at the fill price. Orders resting before a candle see its first print: a stop the open is through fills at
   the open.
+  A ONE-CANCELS-ALL GROUP REDUCES ON FILL (2026-10-18, selling in parts - IBKR's reduce-on-fill): a fill of q takes q from each other
+  order of its group, and one left with nothing goes. A group of orders for the same quantity (a bracket's stop and target) is
+  one-cancels-all as it always was; the exits of one position, each for its part, never sell more than it holds - a target selling half
+  leaves the stop for the half that remains, a sale of all takes the target with it. An order outside the group (a short's entry placed
+  beside the long's exit) stands.
   THE TRAILING STOP (IBKR's: the default trail of the engine): a stop whose line follows the best price traded
   since it went live - a sale's line is its peak (the highest price since its parent's fill, or since the reference it was placed with)
   times one minus its distance, never below its floor; it only rises; it fills at its line, or at the open of a candle that opens through
@@ -42,6 +47,7 @@ import numpy as np
 
 import exchange_time as XT
 import timeline as TL
+import trades as T
 
 
 class Halt(Exception):
@@ -50,9 +56,11 @@ class Halt(Exception):
 
 @dataclass
 class Child:
-    """An order attached to a parent, live from the parent's fill: an absolute level, or a distance from the fill (a SELL below it, a BUY
-    above it), never past `floor` (a SELL never below it, a BUY never above it). kind TRAIL: a trailing stop `pct` from the best price
-    since the fill (the fill itself first)."""
+    """An order attached to a parent, live from the parent's fill: an absolute level, a fraction from the fill (`pct`: a SELL below it, a
+    BUY above it) or a signed price distance from it (`delta`: the level is the fill + delta - 2026-10-17, a target at the entry + 2.25 x
+    the ATR at entry), never past `floor` (a SELL never below it, a BUY never above it). kind TRAIL: a trailing stop `pct` from the best
+    price since the fill (the fill itself first). `part`: the share of the parent's quantity it sells (None: all of it) - in the parent's
+    group with the others, so what one sells the others no longer do."""
     side: str
     kind: str
     level: float = None
@@ -61,6 +69,8 @@ class Child:
     why: str = ""
     oca: str = None
     tif: str = "GTC"
+    delta: float = None
+    part: float = None
 
 
 @dataclass
@@ -95,6 +105,21 @@ def trig(od):
 
 def _ctrig(ch):
     return trig(Order(ch.side, ch.kind))
+
+
+def _child_level(ch, px):
+    """An attached order's level when its parent fills at `px`: its own level, a price distance from the fill, a percentage of it - held
+    within its floor. A trailing stop's is its line from the fill."""
+    if ch.kind == "TRAIL":
+        return line(ch.side, ch.pct, ch.floor, px)                     # born with the fill as its peak
+    lvl = ch.level
+    if lvl is None and ch.delta is not None:
+        lvl = px + ch.delta                                            # a price distance from the fill (2026-10-17)
+    if lvl is None and ch.pct is not None:
+        lvl = px * (1 - ch.pct) if ch.side == "SELL" else px * (1 + ch.pct)
+    if lvl is not None and ch.floor is not None:
+        lvl = max(lvl, ch.floor) if ch.side == "SELL" else min(lvl, ch.floor)
+    return lvl
 
 
 def line(side, pct, floor, peak):
@@ -203,8 +228,29 @@ class Book:
         """What decides the future: the position and the live orders (not their ids, not the history)."""
         r = lambda v: None if v is None else round(v, 9)
         return (r(self.pos), r(self.avg), tuple((o.side, o.kind, r(o.level), r(o.qty), o.why, o.tif, o.oca, o.session,
-                                                 tuple((c.side, c.kind, r(c.level), r(c.pct), r(c.floor), c.why, c.oca, c.tif) for c in o.children),
+                                                 tuple((c.side, c.kind, r(c.level), r(c.pct), r(c.floor), c.why, c.oca, c.tif, r(c.delta), r(c.part)) for c in o.children),
                                                  r(o.pct), r(o.peak), r(o.floor), r(o.value)) for o in self.orders))
+
+
+def position(book):
+    """THE POSITION THE BOOK HOLDS (2026-10-17, the exits), its open trade read from its own fills (trades.open_trade - the one reading of
+    a book's trades) - None when flat, else {"qty": what it holds (signed), "entry": its entry price, "bought": the quantity taken, "sold":
+    the share of that given back since, "decided": the moment the order that opened it was placed (the decision that made it), "filled":
+    the moment it filled}."""
+    tr = T.open_trade(book.fills, book.pos)
+    if tr is None:
+        return None
+    f0 = tr["open"]
+    return {"qty": book.pos, "entry": tr["entry"], "bought": tr["took"], "sold": 1.0 - tr["held"], "decided": f0.get("placed"), "filled": f0["t"]}
+
+
+def last_closed(book):
+    """THE LAST TRADE THE BOOK CLOSED, from its own fills (trades.last_closed): {"result": its gain as a fraction (trades.gain - every part
+    at its own price for its share), "closed": the moment}; None before the first."""
+    tr = T.last_closed(book.fills, book.pos)
+    if tr is None:
+        return None
+    return {"result": T.gain(tr), "closed": tr["parts"][-1]["fill"]["t"]}
 
 
 def _adds(od, pos):
@@ -213,7 +259,7 @@ def _adds(od, pos):
 
 
 def _apply(b, od, px, ctx, at_open):
-    """A fill: the position, the one-cancels-all group, the attached orders born live, the record."""
+    """A fill: the position, the one-cancels-all group (reduced by what the fill traded), the attached orders born live, the record."""
     if od.value is not None:
         od.qty = od.value / px                                    # a value order's quantity is known at its fill (its attached orders take it)
     q = od.qty if od.side == "BUY" else -od.qty
@@ -227,25 +273,31 @@ def _apply(b, od, px, ctx, at_open):
     elif new == 0:
         b.avg = None
     b.pos = new
-    b.orders = [o for o in b.orders if o is not od and not (od.oca is not None and o.oca == od.oca)]
+    keep = []
+    for o in b.orders:
+        if o is od:
+            continue
+        if od.oca is not None and o.oca == od.oca:                # its group: what this fill traded, the others no longer do
+            if o.qty is None:
+                raise ValueError("a value order has no quantity until it fills - it cannot share a one-cancels-all group: %r" % (o,))
+            o.qty -= od.qty
+            if o.qty <= 1e-12:
+                continue
+        keep.append(o)
+    b.orders = keep
     born = []
     for ch in od.children:
-        lvl = ch.level
+        lvl = _child_level(ch, px)
         trail = ch.kind == "TRAIL"
-        if trail:
-            lvl = line(ch.side, ch.pct, ch.floor, px)                  # born with the fill as its peak
-        else:
-            if lvl is None and ch.pct is not None:
-                lvl = px * (1 - ch.pct) if ch.side == "SELL" else px * (1 + ch.pct)
-            if lvl is not None and ch.floor is not None:
-                lvl = max(lvl, ch.floor) if ch.side == "SELL" else min(lvl, ch.floor)
         b.seq += 1
-        c = Order(ch.side, ch.kind, lvl, od.qty, ch.why, ch.tif, ch.oca or ("c%d" % od.id), (), ctx["session"] if ch.kind == "MOC" or ch.tif == "DAY" else None,
+        c = Order(ch.side, ch.kind, lvl, od.qty if ch.part is None else od.qty * ch.part, ch.why, ch.tif,
+                  ch.oca or "c%d" % od.id, (), ctx["session"] if ch.kind == "MOC" or ch.tif == "DAY" else None,
                   b.seq, ctx["t"], od.id, ch.pct if trail else None, px if trail else None, ch.floor if trail else None)
         b.orders.append(c)
         born.append(c)
     f = {"t": ctx["t"] if not at_open else ctx["t_open"], "t_end": ctx["t_end"] if not at_open else ctx["t_open"], "session": ctx["session"],
-         "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "parent": od.parent, "kind": od.kind, "res": ctx["res"], "coarse": ctx["coarse"], "at_open": at_open}
+         "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "parent": od.parent, "kind": od.kind, "res": ctx["res"], "coarse": ctx["coarse"], "at_open": at_open,
+         "placed": od.placed}                                        # when its order was placed: the decision that made it
     b.add_fill(f)
     return f, born
 
@@ -340,8 +392,9 @@ def _reachable(od, o, h, l, ctx):
 
 
 def _shape_ok(b, o, h, l, ctx):
-    """The order shapes whose outcome the two extreme paths bound: one entry alone with attached exits on one side; exits on one side;
-    exits in one one-cancels-all group."""
+    """The order shapes whose outcome the two extreme paths bound: one entry alone with attached exits on one side - of those the candle can
+    reach from the fill (a target above it and a stop below it the candle never comes to cannot turn the path); exits on one side; exits in
+    one one-cancels-all group."""
     live = [od for od in b.orders if _reachable(od, o, h, l, ctx)]
     if not live:
         return True
@@ -350,7 +403,10 @@ def _shape_ok(b, o, h, l, ctx):
     if len(entries) > 1 or (entries and exits):
         return False
     if entries:
-        dirs = {_ctrig(c) for c in entries[0].children if _ctrig(c) != 0}
+        en = entries[0]
+        fill = o if (trig(en) == 0 or _through(en, o, strict=False)) else en.level
+        reach = lambda ch, lv: ch.kind == "TRAIL" or lv is None or (l <= lv if _ctrig(ch) < 0 else h >= lv)
+        dirs = {_ctrig(c) for c in en.children if _ctrig(c) != 0 and reach(c, _child_level(c, fill))}
         return len(dirs) <= 1
     dirs = {trig(od) for od in exits if trig(od) != 0}
     if len(dirs) <= 1:
@@ -936,6 +992,38 @@ def _selftest():
     chk("five days of a buy stop with a trailing sale, %d runs over finest candles that jump between each other: the day settled by its candle where it can equals the day walked at its finest prices, fill for fill and peak for peak, assumptions included (%d of %d; %d stretches settled by a coarser candle, %d walked; %d runs sold by the trail)" % (N, agree_d, N, st.get("coarse", 0), st.get("finest", 0), trailed),
         agree_d == N and st.get("coarse", 0) > 50 and trailed > 20)
     chk("the walk with trailing stops clearing stretches equals the walk of every candle (%d of %d); every fill inside its candle" % (agree_m, N), agree_m == N and inside_t)
+    # SELLING IN PARTS (2026-10-17): a target at the fill + 10 selling half, a stop at the fill - 5 selling what remains
+    pb = Order("BUY", "MOO", why="entry", children=(Child("SELL", "LMT", delta=10.0, part=0.5, why="tp1"), Child("SELL", "STP", delta=-5.0, why="stop")))
+    o1 = one(pb, C(100, 111, 99, 105), cx=ctxm)
+    b1 = o1[1] if o1[0] == "ok" else None
+    p1 = position(b1) if b1 else None
+    left = [(x.kind, round(x.level, 4), x.qty, x.oca) for x in b1.orders] if b1 else None
+    chk("SELLING IN PARTS: bought at the open 100; the target at 100 + 10 sells half at 110; the stop at 100 - 5 of the same group still rests, for the half that remains; the position "
+        "holds half, entry 100, half of it sold, decided when its order was placed", px(o1) == [("BUY", 100, "entry"), ("SELL", 110, "tp1")] and p1 is not None
+        and abs(p1["qty"] - 0.5) < 1e-12 and p1["entry"] == 100 and p1["bought"] == 1.0 and abs(p1["sold"] - 0.5) < 1e-12 and p1["decided"] == pb.placed
+        and left == [("STP", 95.0, 0.5, "c1")], (px(o1), p1, left))
+    o2 = resolve(b1, C(104, 106, 90, 92), ctxm) if b1 else ("none",)
+    lc = last_closed(o2[1]) if o2[0] == "ok" else None
+    chk("...the next candle falls through the stop: what remains (half) sold at 95, the book flat; the trade: half at 110, half at 95 - (0.5 x 110 + 0.5 x 95) / 100 - 1 = +2.5%",
+        o2[0] == "ok" and px(o2) == [("SELL", 95, "stop")] and o2[2][0]["qty"] == 0.5 and o2[1].pos == 0 and position(o2[1]) is None and lc is not None
+        and abs(lc["result"] - 0.025) < 1e-12, (px(o2) if o2[0] == "ok" else o2[0], lc))
+    bf = Book(1.0, 100.0)
+    for od_ in (Order("SELL", "MOO", qty=1.0, why="all", oca="x"), Order("SELL", "LMT", 103.0, qty=0.5, why="tp", oca="x")):
+        bf.seq += 1
+        od_.id = bf.seq
+        od_.session = op if od_.kind == "MOO" else None
+        bf.orders.append(od_)
+    o3 = resolve(bf, C(100, 104, 99, 102), ctxm)
+    chk("A GROUP REDUCES ON FILL: the position's exits in one group - sold whole at the open, the book flat; the target for half goes with it (never a short)",
+        o3[0] == "ok" and px(o3) == [("SELL", 100, "all")] and o3[1].pos == 0 and not o3[1].orders, (px(o3) if o3[0] == "ok" else o3[0]))
+    bc = Book(1.0, 100.0)
+    for od_ in (Order("SELL", "MOO", qty=1.0, why="exit", oca="x"), Order("SELL", "MOO", qty=1.0, why="entry")):
+        bc.seq += 1
+        od_.id, od_.session = bc.seq, op
+        bc.orders.append(od_)
+    o4 = resolve(bc, C(100, 101, 99, 100), ctxm)
+    chk("...an order outside the group stands: the long's exit and a short's entry at the same open - the 1 held sold, the short opened",
+        o4[0] == "ok" and px(o4) == [("SELL", 100, "exit"), ("SELL", 100, "entry")] and o4[1].pos == -1.0, px(o4) if o4[0] == "ok" else o4[0])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

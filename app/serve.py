@@ -1573,10 +1573,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             g = lambda k: (q.get(k) or [""])[0]
             try:
-                if g("rule"):                                  # THE STRATEGY CHIP (2026-10-03): its facts come from the rule itself - a swings source on the closes, a side with a line of conditions alone
-                    import rules as _rl, rule_strategy as _rs
-                    end_, re_, rx_ = _rs.facts(_rl.decode(g("rule")), g("res"))   # on the chart's candles: which words the rule reads on its own decides what can rest
-                    body_ = _exe.panel(end_, g("entry"), g("exit"), False, "", rest_entry=re_, rest_exit=rx_)
+                if g("rule"):                                  # THE STRATEGY CHIP (2026-10-03; each line its own, 2026-10-17): what each line can take comes from the rule itself - the lines whose swings end their candle, the lines with a level
+                    import base64 as _b64, rules as _rl, rule_strategy as _rs
+                    raw_ = g("rule")[5:]
+                    rule_ = json.loads(_b64.urlsafe_b64decode(raw_ + "=" * (-len(raw_) % 4)).decode("utf-8"))
+                    end_, lv_ = _rs.lines_facts(rule_, g("res"), (g("chart") or None))   # on the chart's candles: which words the rule reads on its own decides what can rest
+                    body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), rule_.get("unclear"), end_, lv_)
                 else:
                     body_ = _exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))
                 self._reply(json.dumps(body_).encode(), code=200)

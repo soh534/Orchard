@@ -88,15 +88,18 @@ def refusal(rule):
     return None
 
 
-def rule_basket(line, members, rule, execution, res="1D"):
+def rule_basket(line, members, rule, res="1D"):
     """A buy / sell rule over the cluster's line, trading its members - on a chart of `res` candles (what a word without a source reads);
-    it decides at the closes of the candles its words read (rule_strategy.decision_res)."""
-    if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
+    it decides at the closes of the candles its words read (rule_strategy.decision_res). Every line acts at the next open and sells all
+    (a basket buys and sells one unit)."""
+    if any(ln.get("exec") != "next_open" for side in ("buy", "sell") for ln in rule.get(side) or []):
         raise ValueError(NEXT_OPEN_ONLY)
+    if any("part" in ln for ln in rule.get("sell") or []):
+        raise ValueError("a cluster's basket buys and sells one unit: a sell line sells all of it")
     why = refusal(rule)
     if why:
         raise ValueError(why)
-    return Basket(line, members, RS.Rule(line, rule, execution, res))
+    return Basket(line, members, RS.Rule(line, rule, res))
 
 
 def swing_basket(line, members, spec, ps, execution, res="1D"):
@@ -120,7 +123,7 @@ class Basket(S.Strategy):
     """`inner` - a strategy over the cluster's line `line` that buys and sells one unit at the next open - trading `members`."""
 
     def __init__(self, line, members, inner):
-        if inner.ex.entry != "next_open" or inner.ex.exit != "next_open":
+        if inner.ex.kinds() != {"next_open"}:
             raise ValueError(NEXT_OPEN_ONLY)
         self.inner, self.ex = inner, inner.ex
         self.line, self.members = line, list(members)
@@ -256,10 +259,12 @@ def basket_runs(stg, cal=None, mode="auto"):
 
 
 def said(run):
-    """What a Basket's run made: {"result": simulate.ManyResult, "trades": [...], "open": the trade still held or None, "strategy": the
-    Basket (its inner strategy's cols and fills: the line's position at each candle)}."""
+    """What a Basket's run made: {"result": simulate.ManyResult, "trades": [...], "open": the trade still held or None, "fills": the
+    line's own fills (the inner strategy's book on the line: each trade bought at the line's close it was decided on, sold at that times
+    its value - library/trades.py reads its trades from them), "strategy": the Basket (its inner strategy's cols: the line's position at
+    each candle)}."""
     stg = run.strategy
-    return {"result": run.result(), "trades": list(stg.trades), "open": stg.open_trade(), "strategy": stg}
+    return {"result": run.result(), "trades": list(stg.trades), "open": stg.open_trade(), "fills": list(stg._vfills), "strategy": stg}
 
 
 def run_basket(stg, source, cal=None, end=None, mode="auto"):
@@ -300,7 +305,8 @@ def _selftest():
     src = tape(tapes, closes_only=(L,))
     rule = {"buy": [{"when": {"src": "close", "what": "cross_up", "obj": {"src": "sma:2"}}}], "sell": [{"when": {"src": "close", "what": "cross_down", "obj": {"src": "sma:2"}}}]}
     NN = E.Execution("next_open", "next_open")
-    out = run_basket(rule_basket(L, ["A", "B", "C"], rule, NN), src, cal, end=XT.stretch(cal, None, days[-1])[1])
+    XN = lambda r, k="next_open": {s_: [dict(ln, exec=k) if isinstance(ln, dict) else ln for ln in r[s_]] for s_ in ("buy", "sell")}   # each line stating its execution (the rigs' rules are about their words)
+    out = run_basket(rule_basket(L, ["A", "B", "C"], XN(rule)), src, cal, end=XT.stretch(cal, None, days[-1])[1])
     tr = out["trades"]
     lab = lambda m: None if m is None else XT.wall(m)[:10]                   # a session's open as the rig's day
     got = [(lab(t["entry"]), lab(t["exit"]), round(t["value"] - 1, 10), t["stopped"]) for t in tr]
@@ -321,10 +327,10 @@ def _selftest():
     chk("the line's weeks are its closes alone: each week the last close, no open, high or low (the third week, two sessions in, has not ended)",
         [(c["date"], c["c"], c["o"], c["h"]) for c in wk] == [(days[4], 108.0, None, None), (days[9], 107.0, None, None)], wk)
     bad = []
-    for mk_ in (lambda: rule_basket(L, ["A"], rule, E.Execution("resting", "resting")),
-                lambda: rule_basket(L, ["A"], {"buy": [{"when": {"src": "swings:10", "what": "upturn"}}], "sell": rule["sell"]}, NN),
-                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "atr:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
-                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "sma:5~/~adx:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
+    for mk_ in (lambda: rule_basket(L, ["A"], XN(rule, "resting")),
+                lambda: rule_basket(L, ["A"], XN({"buy": [{"when": {"src": "swings:10", "what": "upturn"}}], "sell": rule["sell"]})),
+                lambda: rule_basket(L, ["A"], XN({"buy": [{"while": [{"src": "atr:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]})),
+                lambda: rule_basket(L, ["A"], XN({"buy": [{"while": [{"src": "sma:5~/~adx:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]})),
                 lambda: swing_basket(L, ["A"], "swturn", [3], NN),
                 lambda: swing_basket(L, ["A"], "swturnshortcl", [3], NN),
                 lambda: swing_basket(L, ["A"], "swturncl", [3], E.Execution("resting", "resting"))):
@@ -338,11 +344,11 @@ def _selftest():
         and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY, bad)
     sw_rule = {"buy": [{"when": {"src": "swingscl:3", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3", "what": "downturn"}}]}
     a_ = run_basket(swing_basket(L, ["A", "B", "C"], "swturncl", [3], NN), src, cal, end=XT.stretch(cal, None, days[-1])[1])
-    b_ = run_basket(rule_basket(L, ["A", "B", "C"], sw_rule, NN), src, cal, end=XT.stretch(cal, None, days[-1])[1])
+    b_ = run_basket(rule_basket(L, ["A", "B", "C"], XN(sw_rule)), src, cal, end=XT.stretch(cal, None, days[-1])[1])
     key_ = lambda o: [(t["entry"], t["exit"], round(t["value"], 12)) for t in o["trades"]] + [("open", (o["open"] or {}).get("entry"))]
     chk("THE SEAM: a swing turn on the cluster's line (3 %% turns on its closes) trades the members exactly as its buy / sell rule does (when the swings turn up / down) - %d trades" % len(a_["trades"]),
         key_(a_) == key_(b_) and len(a_["trades"]) >= 1, (key_(a_), key_(b_)))
-    sw_ok = rule_basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10", "what": "downturn"}}]}, NN)
+    sw_ok = rule_basket(L, ["A"], XN({"buy": [{"when": {"src": "swingscl:10", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10", "what": "downturn"}}]}))
     chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9", "what": "above_signal"}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
     # A CLUSTER'S RULE READING ANOTHER TICKER (2026-10-06): X's own candles, highs and lows included - the market filter on a cluster chart
     xc = [10, 10, 10, 10, 12, 9, 9, 9, 9, 9, 9, 9]
@@ -350,7 +356,7 @@ def _selftest():
     tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: tapes[L],
               "X": [{"date": d, "o": float(v), "h": v + 0.5, "l": v - 0.5, "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(days, xc)]}
     rx = {"buy": [{"while": [{"src": "close~sX", "what": "above", "obj": {"src": "sma:2~sX"}}]}], "sell": [{"while": [{"src": "close~sX", "what": "below", "obj": {"src": "sma:2~sX"}}]}]}
-    ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), tape(tape_x, closes_only=(L,)), cal, end=XT.stretch(cal, None, days[-1])[1])
+    ox = run_basket(rule_basket(L, ["A", "B", "C"], XN(rx)), tape(tape_x, closes_only=(L,)), cal, end=XT.stretch(cal, None, days[-1])[1])
     gx = [(lab(t["entry"]), lab(t["exit"])) for t in ox["trades"]]
     chk("A CLUSTER'S RULE READING ANOTHER TICKER: \"in while X is above its SMA 2\" - X rises above it on day 4 (12 > 11) and falls below on day 5 (9 < 10.5): the members bought at day 5's open, sold at day 6's; the cluster's own line, crossing on days 3 and 7, plays no part; X's highs and lows are no refusal",
         gx == [(days[5], days[6])] and ox["open"] is None and refusal({"buy": [{"while": [{"src": "atr:14~sX", "what": "above", "obj": {"num": 1}}]}], "sell": rx["sell"]}) is None, gx)
@@ -365,7 +371,7 @@ def _selftest():
     import candles as _cndl
     srcI = LineSource(TL.TapeSource({n: [(DAY, dly[n]), (FINE, mins_[n])] for n in dly}), L, [_cndl.Rows.of(DAY, line_day, cal), _cndl.Rows.of(FINE, lm, cal)])
     ri = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"src": "sma:2"}}]}], "sell": [{"while": [{"src": "close", "what": "below", "obj": {"src": "sma:2"}}]}]}
-    oi = run_basket(rule_basket(L, ["A", "B"], ri, NN, "1h"), srcI, cal, end=XT.stretch(cal, None, d1)[1])
+    oi = run_basket(rule_basket(L, ["A", "B"], XN(ri), "1h"), srcI, cal, end=XT.stretch(cal, None, d1)[1])
     ti = oi["trades"]
     fa_ = [((f["t"] - op) // M_, f["side"], f["price"]) for n in ("A", "B") for f in oi["result"].fills.get(n, [])]
     chk("A BASKET AT AN INTRADAY SIZE: the line's 10:30-11:30 hour closes at 105, above its 2-hour average (102.5) - A and B bought at 11:30, the next minute's open (10, 20); "
@@ -381,8 +387,8 @@ def _selftest():
     inn = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"src": "sma:4"}}]}], "sell": [{"while": [{"src": "close", "what": "below", "obj": {"src": "sma:4"}}]}]}
     first_buy = lambda o_: min((f["t"] for n in ("A", "B", "C") for f in o_["result"].fills.get(n, []) if f["side"] == "BUY"), default=None)
     b5 = cal.close(days[5])
-    oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(tapesB, closes_only=(L,)), cal, end=XT.stretch(cal, None, days[-1])[1])
-    ob = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(tapesB, closes_only=(L,), born={L: b5}), cal, end=XT.stretch(cal, None, days[-1])[1])
+    oc = run_basket(rule_basket(L, ["A", "B", "C"], XN(inn)), tape(tapesB, closes_only=(L,)), cal, end=XT.stretch(cal, None, days[-1])[1])
+    ob = run_basket(rule_basket(L, ["A", "B", "C"], XN(inn)), tape(tapesB, closes_only=(L,), born={L: b5}), cal, end=XT.stretch(cal, None, days[-1])[1])
     door_ = TL.Door(TL.Clock(cal.close(days[3])), tape(tapesB, closes_only=(L,), born={L: b5}), cal)
     try:
         door_.candles(L, DAY)
