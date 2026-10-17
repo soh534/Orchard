@@ -975,7 +975,7 @@
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
-    const cand = INSTR.AMAT ? INSTR.AMAT : stocks.find(x => x.first === _life[0]);   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
+    const cand = INSTR[ID.AMAT];                     // AMAT by its permanent id (2026-10-18: INSTR.AMAT was gone since tickers became ids, and the fallback - the first stock listed - read Agilent's crowd, whose bands moved with the data)   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
     if (cand) {
       selectedTicker = cand.t; paint();
       await awaitFrame(() => mapStamp("focus") === cand.t && document.querySelectorAll("#map .leaf").length > 3, 8000);   // the crowd is server-computed (egoGet) — wait for THIS focus's resolved frame, not a kept one
@@ -1553,7 +1553,7 @@
     // tiles leave the map and nothing else moves, the legend still counts them and says hidden, a search for one says hidden
     // rather than "not on the map"; re-checked, they return. Under sectors the control does not exist.
     const drawnSet = () => { const d3s = new Set(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (!d2) { continue; } if (d2.data.row) { d3s.add(d2.data.row.s.t); } else { for (const L of d2.leaves()) { if (L.data.row) { d3s.add(L.data.row.s.t); } } } } return d3s; };
-    const hasCont = () => [...$("map").querySelectorAll("text.sector-label")].some(t => { const d2 = d3.select(t).datum(); return d2 && d2.data.name === "not in the tree"; });
+    const hasCont = () => [...$("map").querySelectorAll("g.leaf, g.nodeleaf, text.sector-label")].some(el => { const d2 = d3.select(el).datum(); return !!d2 && ((d2.data && d2.data.name === "not in the tree") || (d2.parent && d2.parent.data && d2.parent.data.name === "not in the tree")); });   // the container on the map: its header, its tiles or itself collapsed (2026-10-18: one name not in the tree leaves no room for a header)
     const boxWas = $("mapUnheld").checked, shownWith = $("unheldGrp").style.display !== "none";
     const conjured = notHeld.length ? shownWith : !shownWith;
     let hideOk = true, hiddenSaid = true, searchSaid = true, backOk = true;
