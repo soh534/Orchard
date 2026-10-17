@@ -338,6 +338,7 @@ def _selftest():
         sel.bought = lambda r: q15[2]
         c2 = columns(R15, False, "15m", S[2], D[2][1], _c.SESSION)
         chk("a recipe of quarter-hour candles makes a quarter-hour path: with no two members priced at consecutive candles there is no level (unknown is not zero)", not len(c2["c"]), c2["c"])
+        sel.bought = lambda r: S[2]                                   # the day recipe's own purchase again (2026-10-17: the quarter-hour one set above leaked into this check, hidden on a weekday by the path cache - its key the end of the candle under way at the clock; on a weekend there is none, the key was the raw clock, and the day recipe was rebuilt bought at 01-07)
         recs = records(R, False)
         chk("the engine's records: one at the recipe's size, one at the finest; the first's candles equal the columns", [r_.size for r_ in recs] == [day, _c.FINEST]
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)
