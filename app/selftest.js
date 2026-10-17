@@ -978,7 +978,7 @@
     const cand = INSTR[ID.AMAT];                     // AMAT by its permanent id (2026-10-18: INSTR.AMAT was gone since tickers became ids, and the fallback - the first stock listed - read Agilent's crowd, whose bands moved with the data)   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
     if (cand) {
       selectedTicker = cand.t; paint();
-      await awaitFrame(() => mapStamp("focus") === cand.t && document.querySelectorAll("#map .leaf").length > 3, 8000);   // the crowd is server-computed (egoGet) — wait for THIS focus's resolved frame, not a kept one
+      await awaitFrame(() => mapStamp("focus") === cand.t && [...document.querySelectorAll("#map .leaf")].some(el => { const dd = d3.select(el).datum(); return !!(dd && dd.data && dd.data.row && dd.data.row.ego); }), 30000);   // the crowd is server-computed (egoGet) — wait for THIS focus's crowd itself (2026-10-18: "more than 3 tiles" was met by the frame before it, and on the gate's cold server the step read before the crowd landed)
       // NOT a left-to-right x sweep: a treemap WRAPS tiles into columns, so a 0.59 can sit directly
       // above a 0.70 at the same x. What the sort actually guarantees, and all that is honest to
       // assert: bands run strongest-first, and within a band the PLACEMENT SEQUENCE descends by
