@@ -500,6 +500,7 @@ class Code:
         self.log = log
         self.gate_cmds = gate_cmds
         self.provision = provision
+        self.server_alive = lambda: False                # whether the supervisor's own server child runs (set by the Supervisor that runs it): a silent one is busy, not absent
         self.head = None
         self.origin = None
         self.head_subject = ""
@@ -564,7 +565,7 @@ class Code:
         hold = lambda secs: self._hold("gate", secs)
         try:
             h = hold(2700)                                 # THE GATE MEASURES THE CODE, SO THE MACHINE IS QUIET WHILE IT RUNS (2026-10-14): the live server's data work held for the gate's length (a deadline), a pass under way ending by itself
-            glog.write("the live server's data work held" + (" (a pass under way)" if h and h.get("busy") else "") if h else "no live server to hold")
+            glog.write(("the live server does not answer - busy: waited out before the suite" if h.get("unanswered") else "the live server's data work held" + (" (a pass under way)" if h.get("busy") else "")) if h else "no live server to hold")
             if wt.exists():
                 self.git("worktree", "remove", "--force", str(wt))
                 shutil.rmtree(wt, ignore_errors=True)
@@ -625,13 +626,15 @@ class Code:
         return res
 
     def _hold(self, by, secs):
-        """POST /hold on the live server: the data work held for `secs` seconds (its answer: busy = a pass under way); None when no server answers."""
+        """POST /hold on the live server: the data work held for `secs` seconds (its answer: busy = a pass under way); None when there is no
+        server. A SERVER THE SUPERVISOR RUNS THAT DOES NOT ANSWER IS BUSY, NOT ABSENT (2026-10-18: the gates on cd70095 and 09d1b94 ran beside
+        the live server's own world rebuild - its hold unanswered for 5 s, read as 'no server', counted quiet): {busy, unanswered}, waited out."""
         try:
             import urllib.request
             r = urllib.request.Request("http://127.0.0.1:%d/hold?by=%s&secs=%d" % (self.server_port, by, int(secs)), method="POST")
             return json.loads(urllib.request.urlopen(r, timeout=5).read() or b"{}")
         except Exception:
-            return None
+            return {"busy": True, "unanswered": True} if self.server_alive() else None
 
     def _release(self, by):
         try:
@@ -826,6 +829,7 @@ class Supervisor:
         self.server_port = server_port                 # the live app's port: the gate holds its data work there (THE MACHINE IS QUIET FOR A GATE)
         self.code = code if code is not None else Code(self.live, self.log)
         self.children = children if children is not None else default_children(self.live, self.pid, server_port, trader)
+        self.code.server_alive = lambda: any(ch.name == "server" and ch.alive() for ch in self.children)   # the gate's hold reads its own fact: the server it runs
         self.notifier = notifier if notifier is not None else Notifier(self.log)
         self.events = []                              # the last 50: {at, key, text}
         self.status = {}
@@ -1265,6 +1269,12 @@ def _selftest():
         r.returncode == 124 and "did not finish within 1 s" in r.stdout and not _procs.pid_alive(kid.pid) and not _procs.pid_alive(gpid))
     chk("THE GATE WAITS FOR QUIET: a pass under way is waited out (two busy answers, then quiet after 20 s); a server busy past the timeout answers None; no server counts as quiet",
         w == 20.0 and forever is None and quiet_wait(lambda: None, 30, sleep=lambda s_: None, clock=lambda: 5.0) == 0.0)
+    import types as _types
+    silent = _types.SimpleNamespace(server_port=1, server_alive=lambda: True)    # nothing answers on port 1
+    gone = _types.SimpleNamespace(server_port=1, server_alive=lambda: False)
+    chk("A SERVER THE SUPERVISOR RUNS THAT DOES NOT ANSWER IS BUSY, NOT ABSENT (2026-10-18): its hold unanswered reads busy - the gate waits it out; with no server running, none",
+        Code._hold(silent, "rig", 1) == {"busy": True, "unanswered": True} and Code._hold(gone, "rig", 1) is None
+        and quiet_wait(lambda: Code._hold(silent, "rig", 1), 30, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0]) is None)
 
     def check(name, cond, detail=""):
         print(("PASS " if cond else "FAIL ") + name + (("  " + str(detail)) if detail and not cond else ""))
