@@ -45,7 +45,7 @@ def verify_state(root=None):
 
 
 CACHE_ROOT = LOCAL / "cache"
-REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per ticker
+REF = CACHE_ROOT / "reference"   # what Polygon said about each name (name / type / share counts / CIK / SIC / live), each statement with its moment (reference.py; 2026-10-19, a new location: the format changed)
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
 DERIVED = LOCAL / "derived"    # REBUILT FROM THE STORE, NEVER A SOURCE: the dataset (the per-name view the server slices) and the derived caches — disposable, per machine (state-vs-data: a derived artifact does not live beside the code)

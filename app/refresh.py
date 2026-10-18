@@ -44,6 +44,33 @@ import exchange_time as XT                         # noqa: E402
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
 _w = {"lock": threading.Lock(), "thread": None, "phase": None, "prog": None, "started": None,
       "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
+_HOLD = {"until": 0.0, "by": ""}               # THE MACHINE IS QUIET FOR A GATE (2026-10-14; here since 2026-10-19): while held no data pass starts; a deadline, so a gate that died never holds the data forever
+
+
+def hold_set(by, secs):
+    """Hold the data work for `secs` seconds (the server's POST /hold); the same caller asking again moves the deadline."""
+    _HOLD["until"], _HOLD["by"] = _time.time() + float(secs), str(by or "")
+
+
+def hold_clear():
+    _HOLD["until"], _HOLD["by"] = 0.0, ""
+
+
+def held():
+    """Whether the data work is held now (the deadline not passed)."""
+    return _time.time() < _HOLD["until"]
+
+
+def busy():
+    """A PASS UNDER WAY: the worker thread alive (a hold lands while one runs: it ends by itself, within its own budget)."""
+    t = _w["thread"]
+    return t is not None and t.is_alive()
+
+
+def hold_state():
+    """What a holder sees: the hold, and whether a pass is under way."""
+    h = held()
+    return {"held": h, "by": _HOLD["by"] if h else "", "until": int(_HOLD["until"]) if h else None, "busy": busy()}
 
 
 def dataset_through():
@@ -178,7 +205,12 @@ def _worker():
 
 
 def main():
-    """Start the worker if none runs; write the status. Never blocks, never raises."""
+    """Start the worker if none runs and the data work is not held; write the status. Never blocks, never raises. THE ONE PLACE A PASS
+    STARTS (a page load, the server's 5-minute cadence, the server's start): the gate's hold is honoured here, so no caller can start one
+    beside a gate (2026-10-19: only the cadence asked, and a page load or a restart started a pass under the hold)."""
+    if held():
+        write_status()
+        return
     try:
         import ingest
         ingest.ensure_members_mirror()             # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: edgar_status -> fact_universe reads a mirror the sync's own step 0 had not written yet)
@@ -306,6 +338,23 @@ def _selftest():
     real_status = STATUS
     STATUS = HERE / ".data_status.selftest.json"                  # the rig must never overwrite the live status file
     try:
+        # THE HOLD LIVES WHERE A PASS STARTS (2026-10-19): held, main() starts no pass (the status still written); busy = the worker thread
+        # alive, whatever lock a caller took; the hold's deadline ends it
+        gate_ = threading.Event()
+        _w["thread"] = None
+        hold_set("rig", 60)
+        main()
+        held_started = _w["thread"] is not None
+        _w["thread"] = threading.Thread(target=gate_.wait, daemon=True)
+        _w["thread"].start()
+        st_run = hold_state()
+        gate_.set(); _w["thread"].join(5)
+        st_done = hold_state()
+        hold_set("rig", 0)
+        st_over = hold_state()
+        _w["thread"] = None
+        if held_started or not (st_run["held"] and st_run["by"] == "rig" and st_run["busy"]) or st_done["busy"] or st_over["held"]:
+            fails.append(f"the hold: a held main started a pass {held_started}, under way {st_run}, ended {st_done}, past its deadline {st_over}")
         _w.update(phase=None, prog=None, error=None, last_ok=None, started=None)
         # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
         _w.update(phase="sync", prog=(0, 2167))

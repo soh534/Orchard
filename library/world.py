@@ -52,7 +52,8 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 import fileio
 import paths
 import exchange_time as XT
-from paths import REF, WORLD, fact_file
+from paths import WORLD, fact_file
+import reference
 
 SET = "@world"                                           # the world set: every security the store holds
 FIELDS = ("o", "h", "l", "c", "v", "vw", "n")            # the matrix's fields: the one accessor's columns (v in shares; n a count)
@@ -277,8 +278,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         if lo_all is None:
             continue                                                           # no priced session: no security in the world
         if holder:
-            rf = fact_file(REF, label)
-            ref = fileio.read_json(rf) if rf.exists() else None
+            ref = reference.record(label)                                     # what Polygon said, each fact the newest statement of it (2026-10-19)
             if ref is None:
                 missing_ref += 1
                 ref = {}
@@ -286,7 +286,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
             idf = R.get("facts") or {}
             ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
         shares = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
-        alive = holder and ref.get("active") is not False                     # THE LIFE IS OPEN TO THE RIGHT WHILE THE LISTING IS ACTIVE (2026-10-13): the reference record's `active` (Polygon's list endpoint marks a delisted name inactive; the ingest re-checks an active name's record every FACTS_REFRESH_DAYS); a record without one is taken as living; a security whose ticker a later one carries has ended
+        alive = holder and ref.get("active") is not False                     # THE LIFE IS OPEN TO THE RIGHT WHILE THE LISTING IS ACTIVE (2026-10-13): the reference record's `active` (the newest statement's: the detail endpoint answered - a delisted name's does not; the ingest re-checks an active name every FACTS_REFRESH_DAYS); a holder the store has no statement for is taken as living; a security whose ticker a later one carries has ended
         split_spans = XT.stretches(cal, [(first, first) for first, _f in R["splits"]])
         out.append({"t": t, "holder": holder, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
                     "gics": str(meta.at[label, "GICS Sector"]) if (holder and label in sp_now) else None,
@@ -342,18 +342,45 @@ def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):
     return int(j[0]), int(j[-1])
 
 
-def build_matrix(size="1D", set_name=SET, ids=None, t0=None, t1=None, parts=EVERY_PART, log=print, progress=None):
-    """THE MATRIX BUILD: the set's securities (every security of the facts for the world set) at `size` over [t0, t1) (the facts' whole
-    span when open), each read through the one accessor and laid on the slots of the one cut; written as the cube and its json, atomically,
-    the json last (a loader pairs them by the json's shape and the facts it names)."""
+def cube_inputs(facts):
+    """WHAT A CUBE IS LAID FROM, IN THE FACTS (2026-10-19): the facts' span, and each security's id, whether it holds its ticker, its
+    tickers over time and its splits - what a read of its candles needs (candles.store_records: the tickers it is asked by, the splits
+    applied) and nothing else. Its name, type, share count, sector, filings and memberships lay no cell."""
+    return {"span": list(facts["span"]), "securities": [[f["t"], bool(f["holder"]), f["stretches"], f["split_moments"]] for f in facts["securities"]]}
+
+
+def cube_key(inputs):
+    """A CUBE'S KEY: everything it is laid from - its inputs in the facts (cube_inputs), the candle store's state (the moment the whole-market
+    pack it reads last changed: candle_store.market_state) and this builder's code. A cube laid from the same key is the same cube."""
+    import candle_store
+    import hashlib
+    return {"inputs": hashlib.sha256(json.dumps(inputs, separators=(",", ":")).encode()).hexdigest(),
+            "store": candle_store.market_state("1D").get("changed_at"), "code": hashlib.sha256(HERE.read_bytes()).hexdigest()}
+
+
+def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=None):
+    """THE MATRIX BUILD: every security of the newest facts at `size` over the facts' span, each read through the one accessor and laid on
+    the slots of the one cut; written as the cube and its json, atomically, the json last (a loader pairs them by the json's shape and the
+    facts it names). A CUBE IS LAID FROM ITS OWN INPUTS (2026-10-19, after one afternoon's reference re-check laid the 3 GB cube four times
+    over share counts no cell holds): the json keeps the cube's key (cube_key); newer facts whose key is the cube's on disk are paired with
+    that cube - a new json naming them and the same cube file - and nothing is laid."""
     import candles
     import dataset_query as dq
     cal = XT.Calendar.xnys()
     facts = load_facts()
-    ident = dq.identity_of(facts)                                              # read through the facts it builds, never the world now loaded (2026-10-16: a security listed since was unknown to it)
-    secs = facts["securities"] if ids is None else [f for f in facts["securities"] if f["t"] in set(ids)]
-    a = facts["span"][0] if t0 is None else int(t0)
-    b = facts["span"][1] if t1 is None else int(t1)
+    inputs = cube_inputs(facts)
+    key = cube_key(inputs)
+    json_p = matrix_json(size, set_name)
+    cur = fileio.read_json(json_p) if json_p.exists() else None
+    if cur is not None and cur.get("laid_from") == key and (json_p.parent / cur["file"]).exists():
+        tmp_j = json_p.with_suffix(".json.tmp")
+        tmp_j.write_text(json.dumps(dict(cur, facts_built=facts["built"], paired=time.strftime("%Y-%m-%dT%H:%M:%S"))))
+        fileio.replace(tmp_j, json_p)
+        log(f"the matrix of {set_name} at {size}: laid from the same inputs ({cur['file']}, laid {cur['built']}) - paired with the facts of {facts['built']}")
+        return {"securities": len(cur["ids"]), "slots": len(cur["starts"]), "bytes": 0, "paired": cur["file"]}
+    ident = dq.identity_of(inputs)                                             # read through the inputs it is laid from, never the world now loaded (2026-10-16: a security listed since was unknown to it)
+    secs = facts["securities"]
+    a, b = facts["span"]
     slots = XT.slots(cal, a, b, size, parts)
     slot_starts = np.array([s for s, _e in slots], dtype=np.int64)
     slot_ends = np.array([e for _s, e in slots], dtype=np.int64)
@@ -376,7 +403,6 @@ def build_matrix(size="1D", set_name=SET, ids=None, t0=None, t1=None, parts=EVER
     ids_kept = [f["t"] for f, k in zip(secs, keep) if k]
     cube = np.ascontiguousarray(cube[keep])
     first, last = first[keep], last[keep]
-    json_p = matrix_json(size, set_name)
     json_p.parent.mkdir(parents=True, exist_ok=True)
     built = time.strftime("%Y-%m-%dT%H:%M:%S")
     cube_p = json_p.parent / (set_name + "~" + built.replace("-", "").replace(":", "") + ".bin")   # A NEW FILE EACH BUILD: nothing maps it yet, so its name is its own; the json names it
@@ -385,7 +411,7 @@ def build_matrix(size="1D", set_name=SET, ids=None, t0=None, t1=None, parts=EVER
     fileio.replace(tmp_b, cube_p)
     tmp_j.write_text(json.dumps({"size": size, "set": set_name, "parts": list(parts), "shape": list(cube.shape), "ids": ids_kept,
                                  "starts": slot_starts.tolist(), "ends": slot_ends.tolist(), "first": first.tolist(), "last": last.tolist(),
-                                 "file": cube_p.name, "facts_built": facts["built"], "built": built}))
+                                 "file": cube_p.name, "facts_built": facts["built"], "built": built, "laid_from": key}))
     fileio.replace(tmp_j, json_p)                                               # the json is read whole, never mapped: replaced under its readers
     gone = sweep_cubes(json_p)
     log(f"wrote {json_p.parent.name}/{cube_p.name} ({cube.nbytes / 1e9:.2f} GB: {len(ids_kept)} securities x {m} slots) in {time.time() - t_start:.0f}s" + (f"; swept {', '.join(gone)}" if gone else ""))
@@ -761,8 +787,7 @@ def _provenance_selftest(sample=400):
             if r.get("eps") is not None or r.get("earn") or r.get("gics") is not None:
                 fails.append(f"{t}: a security that no longer holds its ticker carries the holder's eps / earnings / gics")
             continue
-        rf = fact_file(REF, label)
-        ref = fileio.read_json(rf) if rf.exists() else {}
+        ref = reference.record(label) or {}
         cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
         want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
                 "shares": float(cs) if cs else None, "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None}
@@ -838,7 +863,7 @@ def _rig_selftest():
             seen.append((sid, world is not None and sid in world["by_t"]))
             return {"start": np.empty(0, dtype=np.int64)}
         f_new = {"built": "2024-03-05T00:00:03", "through": "2024-03-04", "span": [int(ss[0]), int(slots[-1][1])], "coverage": {},
-                 "securities": [{"t": t_, "stretches": [[t_.split("@")[0], int(ss[0]), int(slots[-1][1])]], "split_moments": [], "earn": []} for t_ in ("A", "NEW@2024-03-07")]}
+                 "securities": [{"t": t_, "holder": True, "stretches": [[t_.split("@")[0], int(ss[0]), int(slots[-1][1])]], "split_moments": [], "earn": [], "shares": 1e6} for t_ in ("A", "NEW@2024-03-07")]}
         facts_path().write_text(json.dumps(f_new)); facts_file(f_new["built"]).write_text(json.dumps(f_new))
         _cn.rows = _rows
         try:
@@ -847,6 +872,40 @@ def _rig_selftest():
             _cn.rows = rows_was
         chk("THE BUILD READS BY THE FACTS IT BUILDS: a security the loaded world never knew (listed since it was built) is read with the new facts' records - every security asked, each known to the records it was read by",
             [s_ for s_, _k in seen] == ["A", "NEW@2024-03-07"] and all(k_ for _s, k_ in seen), seen)
+        # A CUBE IS LAID FROM ITS OWN INPUTS (2026-10-19): newer facts that change only what no cell holds (a share count, a name) are paired
+        # with the cube on disk - the same cube file, the json naming the new facts, nothing read; a split, a ticker's stretch, the store's
+        # state or the builder's code moved lays a new cube; the key carries this file's code
+        import candle_store as _cs
+        state_was = _cs.market_state
+        def facts_v(stamp, mutate):
+            fv = json.loads(json.dumps(f_new)); fv["built"] = stamp; mutate(fv["securities"][0])
+            facts_path().write_text(json.dumps(fv)); facts_file(stamp).write_text(json.dumps(fv))
+        def lay_again():
+            seen.clear(); _cn.rows = _rows
+            try:
+                r_ = build_matrix("1D", SET, log=lambda *_: None)
+            finally:
+                _cn.rows = rows_was
+            return r_, fileio.read_json(matrix_json("1D", SET)), sorted(p_.name for p_ in (td / "1D").glob("*.bin"))
+        j0 = fileio.read_json(matrix_json("1D", SET))
+        facts_v("2024-03-05T00:00:04", lambda s_: s_.update(shares=2e6, name="renamed"))
+        r1, j1, bins1 = lay_again()
+        read1 = list(seen)
+        facts_v("2024-03-05T00:00:05", lambda s_: s_.update(split_moments=[[int(ss[2]), 2.0]]))
+        r2, j2, bins2 = lay_again()
+        _cs.market_state = lambda size, root=None: dict(state_was(size, root), changed_at=123.0)
+        try:
+            facts_v("2024-03-05T00:00:06", lambda s_: s_.update(split_moments=[[int(ss[2]), 2.0]]))   # the cube on disk's own inputs: only the store moved
+            r3, j3, bins3 = lay_again()
+        finally:
+            _cs.market_state = state_was
+        import hashlib as _hl
+        chk("A CUBE IS LAID FROM ITS OWN INPUTS: newer facts changing only a share count and a name are paired with the cube on disk (nothing read, the same cube file, the json naming the new facts); a split moved lays a new cube; the store's state moved lays a new cube; the key carries this builder's code",
+            r1.get("paired") == j0["file"] and not read1 and j1["file"] == j0["file"] and j1["facts_built"] == "2024-03-05T00:00:04" and j1["laid_from"] == j0["laid_from"]
+            and not r2.get("paired") and j2["laid_from"]["inputs"] != j0["laid_from"]["inputs"] and j2["facts_built"] == "2024-03-05T00:00:05"
+            and not r3.get("paired") and j3["laid_from"]["store"] == 123.0 and j3["laid_from"]["inputs"] == j2["laid_from"]["inputs"]
+            and j0["laid_from"]["code"] == _hl.sha256(HERE.read_bytes()).hexdigest(),
+            (r1, j1.get("facts_built"), r2, r3, bins1, bins2, bins3))
     finally:
         g["WORLD"] = world_was
     try:

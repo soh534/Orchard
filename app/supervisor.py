@@ -68,7 +68,7 @@ RELOAD_EXIT = 3                                       # a child's "code changed 
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data (shared, the minute store locks its writes), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/size_rig.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
-             "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
+             "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 
@@ -491,16 +491,51 @@ def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
 
 
 # ---- the code duty --------------------------------------------------------------------------------------------------------------
+class LiveServer:
+    """THE LIVE APP AS THE GATE SEES IT (2026-10-19): its port and whether the supervisor's own server child runs - handed to the gate when
+    it is made, never set on it afterwards (from 10-14 to 10-19 the gate read a port only the Supervisor carried: every hold raised, was
+    caught, and read 'no live server' then 'busy' - not one gate held the live server's data work, and the rig passed because it handed
+    the port in itself). hold / release POST to the server and return its answer (hold_state: held, by, until, busy = a pass under way);
+    None when the supervisor runs no server. A SERVER IT RUNS THAT DOES NOT ANSWER IS BUSY, NOT ABSENT (2026-10-18): not reached within
+    5 s, or not listening yet -> {busy, unanswered}. Any other failure - a refused reply, an answer that is not the hold's - is raised: a
+    hold that did not take is never read as quiet."""
+
+    def __init__(self, port, alive):
+        self.port, self.alive = port, alive
+
+    def _post(self, path):
+        if not self.alive():
+            return None
+        import urllib.error
+        import urllib.request
+        try:
+            r = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), method="POST")
+            return json.loads(urllib.request.urlopen(r, timeout=5).read())
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            return {"busy": True, "unanswered": True}
+
+    def hold(self, by, secs):
+        return self._post("/hold?by=%s&secs=%d" % (by, int(secs)))
+
+    def release(self, by):
+        return self._post("/release?by=%s" % by)
+
+
+NO_SERVER = LiveServer(0, lambda: False)                 # a gate with no live server beside it (the rigs' gates): nothing to hold
+
+
 class Code:
     """Fetch, gate, fast-forward, provision - against the live checkout at `live`. gate_cmds=None runs GATE_RIGS in the worktree
     (the rig injects its own commands)."""
 
-    def __init__(self, live, log, gate_cmds=None, provision=True):
+    def __init__(self, live, log, server, gate_cmds=None, provision=True):
         self.live = Path(live)
         self.log = log
+        self.server = server                             # the live app beside it (LiveServer): the gate holds its data work while it measures
         self.gate_cmds = gate_cmds
         self.provision = provision
-        self.server_alive = lambda: False                # whether the supervisor's own server child runs (set by the Supervisor that runs it): a silent one is busy, not absent
         self.head = None
         self.origin = None
         self.head_subject = ""
@@ -562,7 +597,7 @@ class Code:
         glog = Log("gate")
         glog.write("gate for %s" % sha[:7])
         res = {"ok": True, "tail": [], "rigs": 0}
-        hold = lambda secs: self._hold("gate", secs)
+        hold = lambda secs: self.server.hold("gate", secs)
         try:
             h = hold(2700)                                 # THE GATE MEASURES THE CODE, SO THE MACHINE IS QUIET WHILE IT RUNS (2026-10-14): the live server's data work held for the gate's length (a deadline), a pass under way ending by itself
             glog.write(("the live server does not answer - busy: waited out before the suite" if h.get("unanswered") else "the live server's data work held" + (" (a pass under way)" if h.get("busy") else "")) if h else "no live server to hold")
@@ -617,32 +652,18 @@ class Code:
         except Exception as ex:
             res = {"ok": False, "tail": ["gate error: %s" % ex], "rigs": res.get("rigs", 0)}
         finally:
-            self._release("gate")                          # the data work goes on whatever the verdict
+            try:                                           # the data work goes on whatever the verdict; a release not answered ends at the hold's deadline
+                r_ = self.server.release("gate")
+                glog.write("no live server to release" if r_ is None else ("the release was not answered - the hold ends at its deadline" if r_.get("unanswered") else "the live server's data work released"))
+            except Exception as ex:
+                glog.write("THE RELEASE FAILED: %s - the hold ends at its deadline" % ex)
+                self.log.write("gate %s: the release of the live server's hold failed: %s" % (sha[:7], ex))
         res.update(at=now_s(), secs=round(time.time() - t0, 1), sha=sha, worktree=str(wt))
         self.gate[sha] = res
         self.gate = dict(sorted(self.gate.items(), key=lambda kv: kv[1].get("at") or "")[-50:])   # the last fifty commits' verdicts
         kept_write(self.kept, self.gate)
         self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
         return res
-
-    def _hold(self, by, secs):
-        """POST /hold on the live server: the data work held for `secs` seconds (its answer: busy = a pass under way); None when there is no
-        server. A SERVER THE SUPERVISOR RUNS THAT DOES NOT ANSWER IS BUSY, NOT ABSENT (2026-10-18: the gates on cd70095 and 09d1b94 ran beside
-        the live server's own world rebuild - its hold unanswered for 5 s, read as 'no server', counted quiet): {busy, unanswered}, waited out."""
-        try:
-            import urllib.request
-            r = urllib.request.Request("http://127.0.0.1:%d/hold?by=%s&secs=%d" % (self.server_port, by, int(secs)), method="POST")
-            return json.loads(urllib.request.urlopen(r, timeout=5).read() or b"{}")
-        except Exception:
-            return {"busy": True, "unanswered": True} if self.server_alive() else None
-
-    def _release(self, by):
-        try:
-            import urllib.request
-            r = urllib.request.Request("http://127.0.0.1:%d/release?by=%s" % (self.server_port, by), method="POST")
-            urllib.request.urlopen(r, timeout=5).read()
-        except Exception:
-            pass
 
     def _promote(self):
         """THE CANDIDATE (2026-10-05, gated promotion - the merge queue's way): new work is pushed to origin/candidate, never to main.
@@ -826,10 +847,9 @@ class Supervisor:
         self.started = time.time()
         self.pid = os.getpid()
         self.port = port
-        self.server_port = server_port                 # the live app's port: the gate holds its data work there (THE MACHINE IS QUIET FOR A GATE)
-        self.code = code if code is not None else Code(self.live, self.log)
         self.children = children if children is not None else default_children(self.live, self.pid, server_port, trader)
-        self.code.server_alive = lambda: any(ch.name == "server" and ch.alive() for ch in self.children)   # the gate's hold reads its own fact: the server it runs
+        self.server = LiveServer(server_port, lambda: any(ch.name == "server" and ch.alive() for ch in self.children))   # the live app: the gate holds its data work there (THE MACHINE IS QUIET FOR A GATE)
+        self.code = code if code is not None else Code(self.live, self.log, self.server)
         self.notifier = notifier if notifier is not None else Notifier(self.log)
         self.events = []                              # the last 50: {at, key, text}
         self.status = {}
@@ -1269,12 +1289,10 @@ def _selftest():
         r.returncode == 124 and "did not finish within 1 s" in r.stdout and not _procs.pid_alive(kid.pid) and not _procs.pid_alive(gpid))
     chk("THE GATE WAITS FOR QUIET: a pass under way is waited out (two busy answers, then quiet after 20 s); a server busy past the timeout answers None; no server counts as quiet",
         w == 20.0 and forever is None and quiet_wait(lambda: None, 30, sleep=lambda s_: None, clock=lambda: 5.0) == 0.0)
-    import types as _types
-    silent = _types.SimpleNamespace(server_port=1, server_alive=lambda: True)    # nothing answers on port 1
-    gone = _types.SimpleNamespace(server_port=1, server_alive=lambda: False)
+    silent = LiveServer(1, lambda: True)                  # nothing listens on port 1
     chk("A SERVER THE SUPERVISOR RUNS THAT DOES NOT ANSWER IS BUSY, NOT ABSENT (2026-10-18): its hold unanswered reads busy - the gate waits it out; with no server running, none",
-        Code._hold(silent, "rig", 1) == {"busy": True, "unanswered": True} and Code._hold(gone, "rig", 1) is None
-        and quiet_wait(lambda: Code._hold(silent, "rig", 1), 30, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0]) is None)
+        silent.hold("rig", 1) == {"busy": True, "unanswered": True} and NO_SERVER.hold("rig", 1) is None
+        and quiet_wait(lambda: silent.hold("rig", 1), 30, step=10, sleep=lambda s_: clock.__setitem__(0, clock[0] + s_), clock=lambda: clock[0]) is None)
 
     def check(name, cond, detail=""):
         print(("PASS " if cond else "FAIL ") + name + (("  " + str(detail)) if detail and not cond else ""))
@@ -1306,7 +1324,7 @@ def _selftest():
     slog = Log("rig")
     green = [[py, "-c", "import sys; sys.exit(0)"]]
     red = [[py, "-c", "print('boom'); import sys; sys.exit(1)"]]
-    code = Code(A, slog, gate_cmds=green, provision=False)
+    code = Code(A, slog, NO_SERVER, gate_cmds=green, provision=False)
     landed = code.tick()
     sha_two = g(B, "rev-parse", "HEAD").stdout.strip()
     check("green gate: the live checkout fast-forwarded to origin", landed and code.head == sha_two and (A / "f.txt").read_text() == "two\n", (code.head, sha_two))
@@ -1320,7 +1338,7 @@ def _selftest():
     code.gate_cmds = green
     landed = code.tick()
     check("a commit is gated once: the red verdict holds for that commit", (not landed) and code.head == sha_two and code.gate[sha_three]["ok"] is False)
-    code_b = Code(A, slog, gate_cmds=green, provision=False)          # the supervisor restarted: a fresh Code, nothing remembered
+    code_b = Code(A, slog, NO_SERVER, gate_cmds=green, provision=False)          # the supervisor restarted: a fresh Code, nothing remembered
     check("a restarted supervisor keeps each commit's verdict: the red commit is not gated again (its verdict read from the folder)", (not code_b.tick()) and code_b.gate.get(sha_three, {}).get("ok") is False and code_b.gate[sha_three]["at"] == code.gate[sha_three]["at"], code_b.gate.get(sha_three))
     (B / "f.txt").write_text("four\n"); g(B, "commit", "-q", "-am", "four"); g(B, "push", "-q")
     sha_four = g(B, "rev-parse", "HEAD").stdout.strip()
@@ -1352,6 +1370,43 @@ def _selftest():
     sha_seven = g(B, "rev-parse", "HEAD").stdout.strip()
     landed = code.tick()
     sv_ = Supervisor(live=A, children=[], code=code, notifier=Notifier(slog, send=lambda subj, body: None, popup=lambda t, b: None))
+    # THE GATE'S HOLD REACHES THE LIVE SERVER (2026-10-19): the gate made the way the supervisor makes it (no `code` handed in), its server
+    # child running, a real listener on the server's port - the hold and the release arrive there and their answers come back; a refused
+    # reply is raised, never read as quiet; the server child stopped, no hold is asked
+    import http.server as _hs
+    asked_ = []
+
+    class _H(_hs.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked_.append(self.path)
+            code_ = 500 if "refuse" in self.path else 200
+            body_ = json.dumps({"held": "/hold" in self.path, "by": "gate", "until": 1, "busy": False}).encode()
+            self.send_response(code_)
+            self.send_header("Content-Length", str(len(body_)))
+            self.end_headers()
+            self.wfile.write(body_)
+
+        def log_message(self, *a_):
+            pass
+    lis_ = _hs.HTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=lis_.serve_forever, daemon=True).start()
+    up_ = [True]
+    srv_child = type("ServerChild", (), {"name": "server", "alive": lambda self_: up_[0]})()
+    sv_h = Supervisor(live=A, children=[srv_child], server_port=lis_.server_address[1], notifier=Notifier(slog, send=lambda subj, body: None, popup=lambda t, b: None))
+    h_ = sv_h.code.server.hold("gate", 2700)
+    r_ = sv_h.code.server.release("gate")
+    try:
+        sv_h.code.server._post("/hold?by=refuse&secs=1")
+        refused_ = "not raised"
+    except urllib.error.HTTPError as ex_:
+        refused_ = ex_.code
+    up_[0] = False
+    n_ = len(asked_)
+    none_ = sv_h.code.server.hold("gate", 2700)
+    lis_.shutdown()
+    check("THE GATE'S HOLD REACHES THE LIVE SERVER: the gate made the supervisor's way holds and releases at the server's port, its answers read; a refused reply raised; no server child running, nothing asked",
+          h_ == {"held": True, "by": "gate", "until": 1, "busy": False} and r_.get("held") is False and asked_[:2] == ["/hold?by=gate&secs=2700", "/release?by=gate"]
+          and refused_ == 500 and none_ is None and len(asked_) == n_, (h_, r_, asked_, refused_, none_))
     ev_ = sv_.active_events()
     check("a red candidate moves nothing: main and the live checkout stay, the alert names the commit",
           (not landed) and g(origin, "rev-parse", "main").stdout.strip() == sha_six and code.head == sha_six and code.candidate_ahead

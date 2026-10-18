@@ -45,6 +45,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 
 import exchange_time as XT
 import factstore as fs
+import reference
 import polygon_fetch as pf
 import candles_archive as arc
 import candle_store as cstore
@@ -165,7 +166,7 @@ def places(root=None):
     root = Path(root or INGEST)
     if root == Path(INGEST):
         return Path(ARCHIVE), Path(DERIVED) / "store", Path(REF), Path(MEMBERS)
-    return root.parent / "candles_archive", root.parent / "derived" / "store", root.parent / "cache" / "ref", root.parent / "cache" / "members"
+    return root.parent / "candles_archive", root.parent / "derived" / "store", root.parent / "cache" / Path(REF).name, root.parent / "cache" / "members"
 
 
 def store_status(root=None, target=None):
@@ -212,18 +213,6 @@ def _tickers_index(root, fresh=()):
     for, from the whole market's days (candle_store.refresh_market's state)."""
     st = cstore.market_state("1D", places(root)[1])
     return sorted(t.replace(".", "-") for t in st["tickers"])
-
-
-def _record(raw, active, now):
-    """THE reference record — one source (Polygon reference), the raw facts the dataset derives from and nothing else:
-    name, type, weighted_shares (Polygon's company-level count across every class, incl. non-float — populated for
-    ~6k issuers), class_shares (this listing's own count — the whole for a single-class issuer or a fund), cik, sic,
-    active (the detail endpoint answered), fetched. The dataset's `shares` is DERIVED from the two counts by ONE
-    function (dataset_meta.company_shares): weighted when Polygon computed it, else the listing's own count."""
-    return {"name": raw.get("name"), "type": raw.get("type"),
-            "weighted_shares": raw.get("weighted_shares_outstanding"), "class_shares": raw.get("share_class_shares_outstanding"),
-            "cik": raw.get("cik"), "sic": raw.get("sic_code"), "active": bool(active),
-            "fetched": now.isoformat(timespec="seconds")}
 
 
 def ensure_members_mirror(root=None):
@@ -290,13 +279,14 @@ def facts_status(root=None, ref=None):
 
 
 def _fetch_ref(fetch, t, ref, now):
-    """One name's reference record, through the fact-store contract (factstore): a name Polygon knows nothing
-    about (neither endpoint returns a result) is an ABSENCE - stored once, counted as present, never re-asked."""
+    """One name's reply, kept as a statement of the moment asked (reference.keep: only what it says that the statement before it did not;
+    a reply without a fact says nothing new about it). Polygon's facts, one source: name, type, weighted_shares (the company-level count
+    across every class, incl. non-float - populated for ~6k issuers), class_shares (this listing's own count - the whole for a single-class
+    issuer or a fund), cik, sic, and whether the detail endpoint answered (the listing live). The dataset's `shares` is DERIVED from the two
+    counts by ONE function (dataset_meta.company_shares). A name Polygon knows nothing about (neither endpoint answers) is one statement
+    saying nothing, not live: present, never asked again."""
     raw, active = fetch.reference(t)
-    rec = _record(raw, active, now)
-    if not raw:
-        return fs.write_absent(ref, t, "polygon-unknown", rec, now)
-    return fs.write(ref, t, rec, now)
+    return reference.keep(ref, t, reference.statement(raw, active, reference.moment_of(now)), now)
 
 
 def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
@@ -309,12 +299,11 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
     stale = []
     for t in tickers:                                                 # once per pass: every stamp (the status never does this)
         if t in present:
-            try:
-                r = fileio.read_json(fact_file(ref, t))
-            except (OSError, ValueError):
+            r = reference.record(t, ref)
+            if r is None:
                 stale.append(t)                                       # unreadable -> re-fetch
                 continue
-            if r.get("active", True) and _due(fs.checked_at(ref, t), now, FACTS_REFRESH_DAYS * 86400):   # WHEN it was last checked lives beside the facts (2026-09-08), never in the record
+            if r["active"] and _due(fs.checked_at(ref, t), now, FACTS_REFRESH_DAYS * 86400):   # WHEN it was last checked lives beside the facts (2026-09-08), never in the record
                 stale.append(t)                                       # a delisted name never changes: fetched once, never again
     todo = missing + stale
     fx = {"expected": len(tickers), "present": len(tickers) - len(missing), "missing": len(missing), "stale": len(stale),
@@ -721,6 +710,7 @@ class _Fake:
         self.tickers = list(tickers)
         self.calls = []
         self.fail_after = None
+        self.blank = set()                                            # tickers whose reply no longer states the share counts
         self.unposted = set()
         self.bump = {}                                                # date -> volume delta on AAA
         self.split_list = []                                          # split records
@@ -781,6 +771,8 @@ class _Fake:
         j = self.tickers.index(pt) + 1 if pt in self.tickers else 0
         if ticker == "CCC":                                           # rigged delisted: only the list view answers (name/type, no shares)
             return {"name": "C Corp (delisted)", "type": "CS"}, False
+        if ticker in self.blank:                                      # rigged: Polygon no longer states this listing's share counts
+            return {"name": f"{ticker} Inc.", "type": "CS", "cik": f"{j:010d}", "sic_code": "7372"}, True
         return {"name": f"{ticker} Inc.", "type": "CS" if ticker != "SPY" else "ETF", "weighted_shares_outstanding": 1e6 * j,
                 "share_class_shares_outstanding": 1e6 * j, "cik": f"{j:010d}", "sic_code": "7372"}, True
 
@@ -1006,9 +998,9 @@ def _selftest():
             fails.append(f"a spent budget: asked {rep['asked']}, left {rep['left']}")
 
         # ---- THE FACTS (the reference store under the same contract) — a fresh root, sessions first
-        td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td/cache/ref
+        td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td's reference store
         root2 = td2 / "days"
-        ref2 = td2 / "cache" / "ref"                                  # sync() derives it from the root: <local>/days <-> <local>/cache/ref
+        ref2 = places(root2)[2]                                       # sync() derives it from the root: <local>/days <-> <local>/cache/reference
         fk = _Fake(S)
         n0 = dt.datetime(2020, 1, 17, 18, 0, 0)
         # (f0) sessions incomplete (a hole the feed has not posted, not at the end: missing) -> facts are NOT attempted
@@ -1027,11 +1019,11 @@ def _selftest():
             fails.append(f"facts_status after a complete pass: {fs}")
         if not (rep["facts"] and rep["facts"]["fetched"] == 5 and rep["facts"]["missing"] == 0):
             fails.append(f"facts report after a complete pass: {rep['facts']}")
-        rc = json.loads(fact_file(ref2, "CCC").read_text())
-        ra = json.loads(fact_file(ref2, "DDD-E").read_text())
+        rc = reference.record("CCC", ref2)
+        ra = reference.record("DDD-E", ref2)
         if not (rc["active"] is False and rc["weighted_shares"] is None and rc["name"] == "C Corp (delisted)"):
             fails.append(f"a delisted name's record is not an honest unknown: {rc}")
-        if not (ra["weighted_shares"] == 4e6 and ra["type"] == "CS" and ra["cik"] == "0000000004" and ra["fetched"]):
+        if not (ra["weighted_shares"] == 4e6 and ra["type"] == "CS" and ra["cik"] == "0000000004" and ra["active"] is True):
             fails.append(f"DDD-E's record is wrong: {ra}")
         # (f2) two records deleted -> the next pass asks for exactly those two
         fact_file(ref2, "AAA").unlink(); fact_file(ref2, "SPY").unlink()
@@ -1064,9 +1056,27 @@ def _selftest():
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
         if asked != ["AAA"] or rep["facts"]["stale"] != 1:
             fails.append(f"staleness pass asked for {asked} (stale {rep['facts']['stale']}), expected AAA only (BBB fresh, CCC delisted)")
-        # (f5) the record shape: exactly the one-source fields, nothing else (no mcap, no sic_desc)
-        if set(json.loads(fact_file(ref2, "AAA").read_text())) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic", "active", "fetched"}:
-            fails.append(f"reference record fields: {sorted(json.loads(fact_file(ref2, 'AAA').read_text()))}")
+        # (f5) the shape: the file keeps statements (each its moments, the detail endpoint's answer and exactly the one-source facts - no
+        #      mcap, no sic_desc); the record derived from them is those facts and whether the listing is live
+        st_ = json.loads(fact_file(ref2, "AAA").read_text())["said"][-1]
+        if set(st_) != {"at", "asked", "detail", "facts"} or set(st_["facts"]) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic"} \
+                or set(reference.record("AAA", ref2)) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic", "active"}:
+            fails.append(f"reference statement / record fields: {st_} {reference.record('AAA', ref2)}")
+        # (f6) A SHARE COUNT IS A FACT ON A DATE (2026-10-19): a re-check whose reply no longer states the counts keeps them (the blank
+        #      kept as said); a re-check that says the same leaves the file untouched
+        _fsm.note_checked(ref2, "AAA", n0 - dt.timedelta(days=FACTS_REFRESH_DAYS + 10)); _fsm.flush_checked(ref2)
+        fk.blank = {"AAA"}; fk.calls.clear()
+        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=6 * UNPOSTED_COOLDOWN), target=tgt)
+        r6 = reference.record("AAA", ref2); said6 = json.loads(fact_file(ref2, "AAA").read_text())["said"]
+        m6 = fact_file(ref2, "AAA").stat().st_mtime
+        _fsm.note_checked(ref2, "AAA", n0 - dt.timedelta(days=FACTS_REFRESH_DAYS + 10)); _fsm.flush_checked(ref2)
+        fk.calls.clear()
+        import time as _tm
+        _tm.sleep(0.05)
+        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=7 * UNPOSTED_COOLDOWN), target=tgt)
+        if not ([c for c in fk.calls if c[0] == "ref"] == [("ref", "AAA")] and r6["weighted_shares"] == 1e6 and r6["class_shares"] == 1e6
+                and said6[-1]["facts"]["weighted_shares"] is None and fact_file(ref2, "AAA").stat().st_mtime == m6):
+            fails.append(f"a reply without the counts: record {r6}, statements {said6}, re-asked {fk.calls}, the file moved on the same reply {fact_file(ref2, 'AAA').stat().st_mtime != m6}")
     finally:
         shutil.rmtree(td, ignore_errors=True)
         globals()["START"] = start_was
