@@ -1840,11 +1840,17 @@ const PART_RE = new RegExp("^(" + CANDLE_PARTS.map(x => x[0]).join("|") + ")(?:~
 function refSpec(r) {                                // A LINE IN A ROW AS THE ENGINE NAMES IT (2026-10-16): the candle's part on its security and candles, or an indicator's spec; null while unfinished
   if (!r || r.chip == null) { return null; }
   if (r.chip === "candle") { return r.part ? r.part + (r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "") : null; }
-  if (r.chip === "position") { return r.part ? "position:" + r.part : null; }   // THE POSITION'S LINES (2026-10-17): the book's entry price and share sold
+  if (r.chip === "position") { return r.part ? "position:" + r.part + (r.part === "held" && r.res ? "~s/" + r.res : "") : null; }   // THE POSITION'S LINES (2026-10-17 / 18): the book's entry price, share sold, the candles held on its candles
+  if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
   const x = activeInds.find(y => y.id === r.chip); return x && x.key !== "rule" ? indSpec(x, 0, 10) : null;
 }
-function spanWords(r) { return r.at === "entry" ? " \u00b7 at entry" : ("last" in r ? " \u00b7 each of the last " + (r.last == null ? "?" : r.last) : "") + (r.offset ? " \u00b7 " + (-r.offset) + " back" : ""); }
-const POS_PARTS = [["entry", "entry price"], ["sold", "share sold"]];   // THE POSITION'S PARTS (2026-10-17): what it was bought at, how much of it is sold
+function spanWords(r) {                              // where a side reads its line, in words (2026-10-18): at entry; the highest / lowest of its last n or since entry, ending k back; k back
+  if (r.at === "entry") { return " \u00b7 at entry"; }
+  const end = r.offset ? (r.take ? " \u00b7 ending " : " \u00b7 ") + (-r.offset) + " back" : "";
+  return r.take ? " \u00b7 the " + r.take + (r.since ? " since entry" : " of the last " + (r.n == null ? "?" : r.n)) + end : end;
+}
+const POS_PARTS = [["entry", "entry price"], ["sold", "share sold"], ["held", "candles held"]];   // THE POSITION'S PARTS (2026-10-17 / 18): what it was bought at, how much of it is sold, how many candles it has been held
+const TRADE_PARTS = [["gain", "gain %"]];            // THE LAST TRADE'S PART (2026-10-18): its gain in percent
 const EXEC_LINE = { resting: "rests at its level", next_open: "at the next open", at_close: "at the close" };   // a line's execution, as its header says it   // where a line is read: n of its candles, from k of them back
 let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
 fetch("/machines").then(r => r.json()).then(m => { _machines = m || {}; srcCtl(); }).catch(() => {});
@@ -1856,7 +1862,8 @@ function ruleLabel(x) {
 function refWords(r) {                               // A LINE IN A ROW IN WORDS (2026-10-16): the candle's part - another security's named by its ticker - with its candles, or the indicator; and where it is read
   if (!r || r.chip == null) { return "(a line)"; }
   if (r.chip === "candle") { return (r.on ? tickerOf(r.on) + "'s " : "") + (r.part ? partWords(r.part) : "(a part)") + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }
-  if (r.chip === "position") { return "the position's " + (r.part ? (POS_PARTS.find(x => x[0] === r.part) || [0, r.part])[1] : "(a part)"); }
+  if (r.chip === "position") { return "the position's " + (r.part ? (POS_PARTS.find(x => x[0] === r.part) || [0, r.part])[1] : "(a part)") + (r.part === "held" ? " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") : ""); }
+  if (r.chip === "trade") { return "the last trade's " + (r.part ? (TRADE_PARTS.find(x => x[0] === r.part) || [0, r.part])[1] : "(a part)"); }
   return ruleLabel(activeInds.find(y => y.id === r.chip)) + spanWords(r);
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
@@ -1885,12 +1892,13 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     inds.push({ spec: indSpec(x, 0, 10), def });
   };
   const specOf = id => { const x = byId(id); want(x); return x ? indSpec(x, 0, 10) : null; };
-  const refOut = r => { const o = { src: r.chip == null ? null : r.chip === "candle" || r.chip === "position" ? refSpec(r) : specOf(r.chip) }; if (r.at) { o.at = r.at; } if (r.offset) { o.offset = r.offset; } if ("last" in r && r.last !== 1) { o.last = r.last; } return o; };   // a line by what it computes, and where it is read
+  const refOut = r => { const o = { src: r.chip == null ? null : r.chip === "candle" || r.chip === "position" || r.chip === "trade" ? refSpec(r) : specOf(r.chip) }; for (const k of ["at", "take", "n", "since"]) { if (r[k] != null) { o[k] = r[k]; } } if (r.offset) { o.offset = r.offset; } return o; };   // a line by what it computes, and where it is read
   const row = c => {
     if (!c) { return null; }
     if (c.fact) { return { ...c }; }
     const o = { ...refOut(c), what: c.what || null, obj: null };
     if (c.obj) { o.obj = "chip" in c.obj ? Object.assign(refOut(c.obj), c.obj.add ? { add: Object.assign({ k: c.obj.add.k }, refOut(c.obj.add)) } : {}) : { num: c.obj.num == null ? null : c.obj.num }; }
+    if ("each" in c) { o.each = c.each; }
     if (c.not) { o.not = true; }
     if (c.off) { o.off = true; }
     return o;
@@ -1910,18 +1918,20 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
     activeInds.push({ ...def, id: _indSeq++ });
   }
   const refIn = (s, c) => {                          // a line back from what it computes - the candle's part (its security and candles), or the chart's indicator that computes it - and where it is read
-    const m = s == null ? null : s.match(PART_RE), r = s == null ? { chip: null } : m ? { chip: "candle", part: m[1] } : s.startsWith("position:") ? { chip: "position", part: s.slice(9) } : { chip: idOf(s) };
+    const m = s == null ? null : s.match(PART_RE), pm = s == null ? null : s.match(/^position:([a-z]+)(?:~s\/(.+))?$/);
+    const r = s == null ? { chip: null } : m ? { chip: "candle", part: m[1] } : pm ? { chip: "position", part: pm[1] } : s.startsWith("trade:") ? { chip: "trade", part: s.slice(6) } : { chip: idOf(s) };
     if (m && m[2]) { r.on = m[2]; }
     if (m && m[3]) { r.res = m[3]; }
-    if (c.at) { r.at = c.at; }
+    if (pm && pm[2]) { r.res = pm[2]; }
+    for (const k of ["at", "take", "n", "since"]) { if (c[k] != null) { r[k] = c[k]; } }
     if (c.offset) { r.offset = c.offset; }
-    if ("last" in c) { r.last = c.last; }
     return r;
   };
   const row = (c, part) => {
     if (!c) { return null; }
     if (c.fact) { return { ...c }; }
     const o = { ...refIn(c.src, c), what: c.what, obj: c.obj == null ? null : "src" in c.obj ? Object.assign(refIn(c.obj.src, c.obj), c.obj.add ? { add: Object.assign({ k: c.obj.add.k }, refIn(c.obj.add.src, c.obj.add)) } : {}) : { num: c.obj.num } };
+    if ("each" in c) { o.each = c.each; }
     if (part === "while") { o.not = !!c.not; }
     if (c.off) { o.off = true; }
     return o;
@@ -1961,7 +1971,14 @@ function ruleVocab(spec) {                           // asked with the chart's s
   }
   return _vocab[key];
 }
-function ruleOld(d) { return !!d.rule && ("exec" in d || ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln))); }   // written before the vocabulary, or before each line stated its execution (2026-10-17: a strategy-wide one): not converted (no scaffolding) - remove it and add it again
+function ruleOldWhy(d) {                             // A STRATEGY MADE IN AN EARLIER LANGUAGE is not converted (no scaffolding): what it was made before - remove it and add it again (a saved one comes back in today's words)
+  if (!d.rule) { return null; }
+  if ("exec" in d || ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln))) { return "made before each line stated its execution"; }
+  const sides = c => [c, c.obj, c.obj && c.obj.add].filter(x => x && typeof x === "object");
+  const old = c => !!c && (["held", "lost", "paid"].includes(c.fact) || sides(c).some(x => "last" in x || "lastOn" in x));
+  return ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => old(ln.when) || (ln.while || []).some(old))) ? "made before 'last' and the held / last-trade rows became the highest / lowest of a stretch, each of the last n candles and the book's lines (2026-10-18)" : null;
+}
+function ruleOld(d) { return !!ruleOldWhy(d); }   // written before the vocabulary, or before each line stated its execution (2026-10-17: a strategy-wide one): not converted (no scaffolding) - remove it and add it again
 function ruleChips(a, b) {                           // the indicators on the chart as a rule reads them: {x, spec, why} - why = the chart's reason it cannot be chosen (the engine's own come with its words)
   return [].concat(activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; }));   // an indicator on another source reads there, as known at each of the rule's closes (2026-10-06)
 }
@@ -1998,11 +2015,17 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
   const R = d.rule; if (!R || ruleOld(d) || !R.buy.length || !R.sell.length) { return null; }
   const C = {}; for (const r of ruleChips(a, b)) { C[r.x.id] = r; }
   const src = id => C[id] && !C[id].why ? C[id].spec : null;
-  const refSrc = r => r.chip === "candle" || r.chip === "position" ? refSpec(r) : src(r.chip);   // the candle's part on its candles, the position's part, or an indicator on the chart
-  const span = (o, r) => { if (r.at) { o.at = r.at; return o; } if (r.offset) { o.offset = r.offset; } if ("last" in r) { if (r.last == null || !(r.last >= 1)) { return null; } if (r.last !== 1) { o.last = r.last; } } return o; };   // where the line is read: at entry, or some of its candles back over its last n (unfinished while n is not typed)
+  const refSrc = r => r.chip === "candle" || r.chip === "position" || r.chip === "trade" ? refSpec(r) : src(r.chip);   // the candle's part on its candles, the book's line, or an indicator on the chart
+  const span = (o, r) => {                           // WHERE A SIDE READS ITS LINE (2026-10-18): at entry; the highest / lowest of its last n or since entry, ending at an offset; at an offset - unfinished while a number it needs is not typed
+    if (r.at) { o.at = r.at; return o; }
+    if (r.take) { o.take = r.take; if (r.since) { o.since = r.since; } else { if (r.n == null || !(r.n >= 2)) { return null; } o.n = +r.n; } }
+    if (r.offset) { o.offset = r.offset; }
+    return o;
+  };
   const clause = c => {
     const s = refSrc(c); if (!s || !c.what) { return null; }
     const o = span({ src: s, what: c.what }, c); if (!o) { return null; }
+    if ("each" in c) { if (c.each == null || !(c.each >= 2)) { return null; } o.each = +c.each; }   // the row on each of its last n candles
     if (c.obj && "chip" in c.obj) {                  // another line: its spec and where it is read (the server judges it comparable); + k x a line counted in its units
       const s2 = refSrc(c.obj); if (!s2) { return null; }
       o.obj = span({ src: s2 }, c.obj); if (!o.obj) { return null; }
@@ -2026,8 +2049,6 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
       for (const c of ln.while.filter(x => !x.off)) {
         let sc;
         if (c.fact === "delay") { if (!swing) { continue; } if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "delay", op: c.op, r: +c.r }; }   // the moment's delay goes with its swing moment: off with it
-        else if (c.fact === "held") { if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "held", op: c.op, r: +c.r }; if (c.res) { sc.res = c.res; } }   // the position held: its count on its candles
-        else if (c.fact) { sc = { fact: c.fact }; }
         else { sc = clause(c); if (!sc) { return null; } }
         if (c.not) { sc.not = true; }
         cs.push(sc);
@@ -2049,11 +2070,11 @@ function ruleWords(c, part) {                        // one row in words: its li
   const v = rowVocab(c), w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
   const ad = c.obj && c.obj.add, ob = !c.obj ? "" : "chip" in c.obj ? " " + refWords(c.obj) + (ad ? " + " + (ad.k == null ? "?" : ad.k) + " \u00d7 " + refWords(ad) : "") : " " + (c.obj.num == null ? "(a number)" : c.obj.num);
-  return refWords(c) + " " + t + ob;
+  return refWords(c) + " " + t + ob + ("each" in c ? " \u00b7 on each of the last " + (c.each == null ? "?" : c.each) + " candles" : "");
 }
 function ruleLineWords(ln) {
   const m = ruleMoment(ln), swing = !!m && ruleFamily(m.chip) === "swings";
-  const cond = c => (c.not ? "not " : "") + (c.fact === "held" ? "the position has been held " + (c.op === "<=" ? "at most " : "at least ") + (c.r == null ? "?" : c.r) + " candles \u00b7 " + (c.res ? sizeWords(c.res) : "as the chart") : c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : c.fact ? "the last trade " + c.fact : ruleWords(c, "while"));
+  const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : ruleWords(c, "while"));
   const cs = ln.while.filter(c => !c.off && (c.fact !== "delay" || swing));
   const share = "part" in ln ? "sells " + (ln.part == null ? "?" : +(ln.part * 100).toFixed(2)) + "% of what is held " : "";   // a sell line's share (none said: all that remains)
   if (m) { return share + "at the moment " + ruleWords(m, "when") + (cs.length ? ", if " + cs.map(cond).join(" and ") : ""); }
@@ -2061,7 +2082,7 @@ function ruleLineWords(ln) {
 }
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
   const R = d.rule; if (!R) { return "(no rule)"; }
-  if (ruleOld(d)) { return "written before the rules' vocabulary - remove it and add it again"; }
+  if (ruleOld(d)) { return ruleOldWhy(d) + " - remove it and add it again"; }
   const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(ruleLineWords).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
   return "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
@@ -2070,15 +2091,15 @@ function ruleEdRender() {
   const box = $("ruleEd"), d = activeInds.find(x => x.id === _ruleEdId && x.key === "rule");
   if (!d) { _ruleEdId = null; box.style.display = "none"; box.innerHTML = ""; return; }
   const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-  const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 a line is its rows, all true together \u00b7 a moment (crosses, turns, breaks) is true on one candle, a while-word as long as it holds \u00b7 a line is read at an offset (0 the candle the row is read at, -1 the one of its own before it) and over its last n \u00b7 one moment per line, and a row beside it is read at the close before it \u00b7 the indicators are the ones on the chart \u00b7 long only</span></span><button data-act="close">close</button></div>`;
-  if (ruleOld(d)) { box.innerHTML = head + `<div class="rline"><span class="rword" style="color:#ff4dd2">this strategy was written before the rules' vocabulary - remove it and add it again</span></div>`; box.style.display = ""; return; }
+  const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 a line is its rows, all true together \u00b7 a moment (crosses, turns, breaks) is true on one candle, a while-word as long as it holds \u00b7 a side reads its line at one moment (an offset: 0 the candle the row is read at, -1 the one of its own before it; or at entry) or as the highest / lowest of a stretch (its last n, or since entry) \u00b7 a row can hold on each of its last n candles \u00b7 one moment per line, and a row beside it is read at the close before it \u00b7 the indicators are the ones on the chart \u00b7 long only</span></span><button data-act="close">close</button></div>`;
+  if (ruleOld(d)) { box.innerHTML = head + `<div class="rline"><span class="rword" style="color:#ff4dd2">this strategy was ${esc(ruleOldWhy(d))} - remove it and add it again</span></div>`; box.style.display = ""; return; }
   const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
-  const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
-    + (id != null && id !== "candle" && id !== "position" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+  const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
+    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
-    if (c.chip === "candle" || c.chip === "position") { const v = rowVocab(c); return { v, why: !c.part ? "choose its part" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
+    if (c.chip === "candle" || c.chip === "position" || c.chip === "trade") { const v = rowVocab(c); return { v, why: !c.part ? "choose its part" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
     const r = C.find(r_ => r_.x.id === c.chip); return r ? { v: r.v, why: r.why } : { v: null, why: "(removed)" };
   };
   const wordSel = (ln, c, p, moment) => {            // the word, in its two groups: the moment it... (one per line - greyed on another row while the line has its moment) and while it...
@@ -2098,11 +2119,22 @@ function ruleEdRender() {
       + sel(p, pre + "sec", opt("", "this chart", r.on || "", false) + secs.map(sv => opt(sv, tickerOf(sv), r.on || "", false)).join(""))
       + sel(p, pre + "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, r.res || "", false)).join(""));
   };
-  const posCtl = (r, p, pre, entryOnly) => sel(p, pre + "part", (r.part ? "" : opt("", "choose a part ...", "", false)) + POS_PARTS.filter(([q]) => !entryOnly || q === "entry").map(([q, t]) => opt(q, t, r.part || "", false)).join(""));   // THE POSITION'S PART (2026-10-17): its entry price, its share sold
-  const spanCtl = (r, p, pre, sell, lastOk = true) => (sell ? sel(p, pre + "anchor", opt("", "offset", r.at || "", false) + opt("entry", "at entry", r.at || "", false)) : `<span class="rword">offset</span>`)
-    + (r.at ? "" : `<input type="number" step="1" max="0" data-p="${p}" data-f="${pre}offset" value="${r.offset || 0}" style="width:48px" title="0: the candle the row is read at; -1: the one of its own candles before it, -2 the one before that ...">`
-      + (!lastOk ? "" : `<label title="read it over its last n candles: the word holds for every one of them"><input type="checkbox" data-p="${p}" data-f="${pre}lastOn"${"last" in r ? " checked" : ""}> last</label>`
-        + ("last" in r ? `<input type="number" step="1" min="1" placeholder="n" data-p="${p}" data-f="${pre}last" value="${r.last == null ? "" : esc(r.last)}" style="width:48px">` : "")));
+  const posCtl = (r, p, pre, entryOnly) => sel(p, pre + "part", (r.part ? "" : opt("", "choose a part ...", "", false)) + POS_PARTS.filter(([q]) => !entryOnly || q === "entry").map(([q, t]) => opt(q, t, r.part || "", false)).join(""))   // THE POSITION'S PART (2026-10-17 / 18): its entry price, its share sold, the candles held - on the chart's candles or a size it names
+    + (r.part === "held" ? sel(p, pre + "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, r.res || "", false)).join("")) : "");
+  const tradeCtl = (r, p) => sel(p, "part", TRADE_PARTS.map(([q, t]) => opt(q, t, r.part || "", false)).join(""));   // THE LAST TRADE'S PART (2026-10-18): its gain in percent
+  const spanCtl = (r, p, pre, sell) => {
+    const rd = r.at === "entry" ? "entry" : r.take || "at";
+    let h = sel(p, pre + "read", opt("at", "offset", rd, false) + (sell || rd === "entry" ? opt("entry", "at entry", rd, false) : "") + opt("highest", "highest of", rd, false) + opt("lowest", "lowest of", rd, false));
+    if (rd === "entry") { return h; }
+    if (rd !== "at") {
+      const ov = r.since === "entry" ? "since" : "last";
+      h += sel(p, pre + "over", opt("last", "the last", ov, false) + (sell || ov === "since" ? opt("since", "since entry", ov, false) : ""));
+      h += ov === "last" ? `<input type="number" step="1" min="2" placeholder="n" data-p="${p}" data-f="${pre}n" value="${r.n == null ? "" : esc(r.n)}" style="width:48px"><span class="rword">candles, ending</span>` : `<span class="rword">ending</span>`;
+    }
+    return h + `<input type="number" step="1" max="0" data-p="${p}" data-f="${pre}offset" value="${r.offset || 0}" style="width:48px" title="0: the candle the row is read at; -1: the one of its own candles before it, -2 the one before that ...">`;
+  };
+  const eachCtl = (c, p) => `<label title="the row holds on each of its last n candles: both sides step back together, one of their own candles at a time"><input type="checkbox" data-p="${p}" data-f="eachOn"${"each" in c ? " checked" : ""}> on each of the last</label>`
+    + ("each" in c ? `<input type="number" step="1" min="2" placeholder="n" data-p="${p}" data-f="each" value="${c.each == null ? "" : esc(c.each)}" style="width:48px"><span class="rword">candles</span>` : "");   // A ROW ON EACH OF ITS LAST n CANDLES (2026-10-18), behind a checkbox
   const addHtml = (o, p, sell) => {
     const a = o.add;
     let h = `<label title="the object plus k times another line counted in its units - a price and a distance in that price (the ATR), a volume and a volume"><input type="checkbox" data-p="${p}" data-f="obj.addOn"${a ? " checked" : ""}> + k \u00d7</label>`;
@@ -2114,13 +2146,13 @@ function ruleEdRender() {
       + sel(p, "obj.addChip", (a.chip == null ? opt("", "choose a line ...", "", false) : "") + (candleOk || a.chip === "candle" ? opt("candle", "candle", a.chip, false) : "") + lines.map(r2 => opt(r2.x.id, ruleLabel(r2.x), a.chip, false)).join("")
         + (a.chip != null && a.chip !== "candle" && !lines.some(r2 => r2.x.id === a.chip) ? opt(a.chip, "(removed)", a.chip, true) : ""));
     if (a.chip === "candle") { h += candleCtl(a, p, "obj.add.", null); }
-    if (a.chip != null) { h += spanCtl(a, p, "obj.add.", sell, false); }
+    if (a.chip != null) { h += spanCtl(a, p, "obj.add.", sell); }
     return h;
   };
   const objHtml = (c, p, part, sell) => {           // the object a word takes: a number, or another line it is comparable with (the row's own line read at another offset, a candle's part, an indicator measuring the same, the position's entry price) and k times a line in its units
     if (!c.obj) { return ""; }
     const I_ = rowInfo(c), w = I_.v && !I_.why ? I_.v[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : ["number"];
-    const meas = I_.v ? I_.v.measures : null, unit = meas ? ({ volume: "M shares", dollars: "$M" })[meas[0]] : null;   // the dataset's units: volume in millions of shares, dollar volume in millions of dollars
+    const meas = I_.v ? I_.v.measures : null, unit = meas ? ({ volume: "M shares", dollars: "$M", held: "candles", gain: "%" })[meas[0]] : null;   // the dataset's units: volume in millions of shares, dollar volume in millions of dollars; the candles held, the last trade's gain in percent
     const num = `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">` + (unit ? `<span class="rword">${unit}</span>` : "");
     if (!kinds.includes("line")) { return num; }
     const own = refSpec(c), M = meas ? JSON.stringify(meas) : null;
@@ -2136,20 +2168,19 @@ function ruleEdRender() {
       + (c.obj.chip != null && c.obj.chip !== "position" ? spanCtl(c.obj, p, "obj.", sell) : "") + (c.obj.chip != null ? addHtml(c.obj, p, sell) : "");
   };
   const rowHtml = (ln, c, p, moment) => {            // ONE ROW, the same for a moment and a condition
-    const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : c.fact === "held" ? "fact:held" : c.fact ? "fact:last" : null, buyRow = p.startsWith("buy.");
+    const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : null, buyRow = p.startsWith("buy."), book = c.chip === "position" || c.chip === "trade";
     const dim = c.off || (c.fact === "delay" && !swing);   // the moment's delay greys with its swing moment
     let h = `<div class="rline${dim ? " roff" : ""}"><input type="checkbox" data-p="${p}" data-f="on"${c.off ? "" : " checked"} title="this row is part of its line - untick to run the line without it (it stays, greyed)">`
       + `<label${moment ? ' title="a moment cannot be negated"' : ""}><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}${moment ? " disabled" : ""}> not</label>`;
     h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip, !buyRow)
-      + (moment ? "" : opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing) + opt("fact:held", "the position held" + (buyRow ? "  (a buy is decided while nothing is held)" : ""), cur, buyRow)));
+      + (moment ? "" : opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing)));
     if (!c.fact && c.chip === "candle") { h += candleCtl(c, p, "", null); }
-    if (!c.fact && c.chip === "position") { h += posCtl(c, p, "", false); }   // THE POSITION (2026-10-17): its entry price or its share sold, read as they stand
-    const fam = !c.fact && c.chip != null && c.chip !== "position" ? ((rowInfo(c).v || {}).family || null) : null;
-    if (fam && fam !== "swings") { h += spanCtl(c, p, "", !buyRow); }   // a line's offset and last n - or at entry, a sell line's (a swings indicator speaks of its structure at the row's candle)
+    if (!c.fact && c.chip === "position") { h += posCtl(c, p, "", false); }   // THE POSITION (2026-10-17 / 18): its entry price, its share sold or its candles held, read as they stand
+    if (!c.fact && c.chip === "trade") { h += tradeCtl(c, p); }   // THE LAST TRADE (2026-10-18): its gain, read as it stands
+    const fam = !c.fact && c.chip != null && !book ? ((rowInfo(c).v || {}).family || null) : null;
+    if (fam && fam !== "swings") { h += spanCtl(c, p, "", !buyRow); }   // where the line is read - a moment or the highest / lowest of a stretch (a swings indicator speaks of its structure at the row's candle)
     if (c.fact === "delay") { h += sel(p, "op", opt("<=", "at most", c.op, false) + opt(">=", "at least", c.op, false)) + `<input type="number" step="1" min="0" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>`; }
-    else if (c.fact === "held") { h += sel(p, "op", opt(">=", "at least", c.op, false) + opt("<=", "at most", c.op, false)) + `<input type="number" step="1" min="1" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>` + sel(p, "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, c.res || "", false)).join("")); }   // THE POSITION HELD (2026-10-15): at least / at most N candles, on named candles
-    else if (c.fact) { h += sel(p, "what", opt("lost", "lost", c.fact, false) + opt("paid", "paid", c.fact, false)); }
-    else if (c.chip != null) { h += wordSel(ln, c, p, moment) + objHtml(c, p, moment ? "when" : "while", !buyRow); }
+    else if (c.chip != null) { h += wordSel(ln, c, p, moment) + objHtml(c, p, moment ? "when" : "while", !buyRow) + (!moment && !book && fam && fam !== "swings" ? eachCtl(c, p) : ""); }
     return h + `<button data-act="delc" data-p="${p}" title="remove this row">\u2715</button></div>`;
   };
   const lineHead = (k, ln, p) => {
@@ -2184,10 +2215,8 @@ function ruleDropDelay(ln) { if (!(ln.when && ruleFamily(ln.when.chip) === "swin
 function ruleEdChanged() { renderChips(); ruleEdRender(); _stockKey = ""; render(); queueSave(); }
 function ruleNewClause(v, part, not) {               // the row for what was just chosen: a line's first word of the kind (a moment for the moment row, a while-word for a condition) and the object that word takes (empty until set), or a trade fact - the candle waits for its part
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
-  if (v === "fact:last") { return { fact: "lost", not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
-  if (v === "fact:held") { return { fact: "held", op: ">=", r: null, not }; }   // the position held: at least N candles, the chart's until named
-  const c = v === "candle" || v === "position" ? { chip: v, part: null, what: null, obj: null } : { chip: +v, what: null, obj: null };
+  const c = v === "candle" || v === "position" ? { chip: v, part: null, what: null, obj: null } : v === "trade" ? { chip: "trade", part: "gain", what: null, obj: null } : { chip: +v, what: null, obj: null };
   ruleFirstWord(c, part);
   if (part === "while") { c.not = not; }
   return c;
@@ -3231,7 +3260,7 @@ function indLabelOwn(d) {
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + costLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
-  if (d.key === "rule") { return "strategy \u00b7 " + (d.saved ? d.saved + (savedEdited(d) ? " \u00b7 edited" : "") : ruleText(d)) + (ruleOld(d) ? " \u00b7 made before each line stated its execution - remove it and add it again" : ruleExecWords(d)); }
+  if (d.key === "rule") { return "strategy \u00b7 " + (d.saved ? d.saved + (savedEdited(d) ? " \u00b7 edited" : "") : ruleText(d)) + (ruleOld(d) ? " \u00b7 " + ruleOldWhy(d) + " - remove it and add it again" : ruleExecWords(d)); }
   if (d.key === "rangepct") { return "range % " + d.period; }
   if (d.key === "dvol") { return "$ volume " + d.period; }
   if (d.key === "beta") { return "beta " + d.period; }
@@ -3903,8 +3932,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
       ruleDropDelay(ln);
     }
     else if (f === "what") {
-      if (c.fact) { c.fact = v; }
-      else {
+      {
         const voc = rowVocab(c), toMoment = !!voc && voc.when.some(w => w[0] === v);
         if (moment && !toMoment) {                   // the moment row given a while-word: a condition, first among them - its line as it was (the candle's part, where it is read)
           const nc = { ...c, what: v, obj: null, not: false };
@@ -3920,15 +3948,22 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     else if (f === "obj.addOn") { if (v) { c.obj.add = { k: null, chip: null }; } else { delete c.obj.add; } }   // + k x a line (2026-10-17)
     else if (f === "obj.addK") { c.obj.add.k = v === "" ? null : +v; }
     else if (f === "obj.addChip") { c.obj.add = { k: c.obj.add.k, chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
-    else if (/^(obj\.add\.|obj\.)?(part|sec|res|offset|lastOn|last|anchor)$/.test(f)) {   // a line's part, security, candles, offset and last n - or at entry
+    else if (/^(obj\.add\.|obj\.)?(part|sec|res|offset|read|over|n)$/.test(f)) {   // a line's part, security, candles - and where it is read: a moment (an offset, at entry) or the highest / lowest of its last n or since entry, ending at an offset
       const t = f.startsWith("obj.add.") ? c.obj.add : f.startsWith("obj.") ? c.obj : c, g = f.replace(/^obj\.(add\.)?/, "");
-      if (g === "lastOn") { if (v) { t.last = null; } else { delete t.last; } }
+      if (g === "read") {
+        const was = { take: t.take, n: t.n, since: t.since };
+        delete t.at; delete t.take; delete t.n; delete t.since;
+        if (v === "entry") { t.at = "entry"; delete t.offset; }
+        else if (v === "highest" || v === "lowest") { t.take = v; if (was.take && was.since) { t.since = was.since; } else { t.n = was.take ? (was.n == null ? null : was.n) : null; } }   // highest <-> lowest keeps its stretch
+      }
+      else if (g === "over") { if (v === "since") { t.since = "entry"; delete t.n; } else { delete t.since; t.n = null; } }
+      else if (g === "n") { t.n = v === "" ? null : +v; }
       else if (g === "offset") { const n = Math.round(+v); if (v === "" || !n) { delete t.offset; } else { t.offset = n; } }
-      else if (g === "last") { t.last = v === "" ? null : +v; }
-      else if (g === "anchor") { if (v === "entry") { t.at = "entry"; delete t.offset; delete t.last; } else { delete t.at; } }
       else { const k2 = g === "sec" ? "on" : g; if (v) { t[k2] = v; } else { delete t[k2]; } }
       if (t === c && g === "part" && !c.what) { ruleFirstWord(c, part); }   // the candle's or the position's part chosen: its first word
     }
+    else if (f === "eachOn") { if (v) { c.each = null; } else { delete c.each; } }   // the row on each of its last n candles (2026-10-18)
+    else if (f === "each") { c.each = v === "" ? null : +v; }
     else if (f === "not") { c.not = v; }
     else if (f === "op") { c.op = v; }
     else if (f === "r") { c.r = v === "" ? null : +v; }

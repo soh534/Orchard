@@ -2914,7 +2914,9 @@
       set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "num", "1.6");
       const hotSpec = indSpec(d, 0, 10), hotText = ruleText(d);
       set("buy.0.while.0", "not", true); const notSpec = indSpec(d, 0, 10); set("buy.0.while.0", "not", false);
-      click("addl", "buy"); set("buy.1", "exec", "next_open"); set("buy.1.while.0", "chip", String(sw.id)); set("buy.1.while.0", "what", "breakup"); click("addc", "buy.1"); set("buy.1.while.0", "chip", "fact:last");   // a new line comes with a row and states its execution; its moment word makes it the line's moment
+      click("addl", "buy"); set("buy.1", "exec", "next_open"); set("buy.1.while.0", "chip", String(sw.id)); set("buy.1.while.0", "what", "breakup"); click("addc", "buy.1"); set("buy.1.while.0", "chip", "trade");   // a new line comes with a row and states its execution; its moment word makes it the line's moment
+      await until(() => rowVocab(d.rule.buy[1].while[0]) !== undefined, 15000); ruleEdRender();
+      set("buy.1.while.0", "what", "below"); set("buy.1.while.0", "num", "0");   // the last trade's gain below 0: after a loss (2026-10-18: the last trade is a line)
       const orText = ruleText(d), orSpec = indSpec(d, 0, 10);
       const sq = indSpec(q, 0, 10);
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [plainSpec, hotSpec, notSpec, orSpec, "swturnwig:2~xnext_open/resting", sq].map(encodeURIComponent).join(",")).then(x => x.json());
@@ -2924,7 +2926,7 @@
       const equal = A.length > 50 && A.map(k).join() === B.map(k).join();
       const hotOk = H.length > 0 && H.length < A.length && H.every(x => ratio[x.a - 2] > 1.6) && A.filter(y => !H.some(x => x.a === y.a)).every(y => !(ratio[y.a - 2] > 1.6));   // THE LAW (2026-09-30): the condition is read at the close before the event's candle; the entry is the candle after the event - two candles after the reading
       const notOk = Nn.length > 0 && Nn.every(x => ratio[x.a - 2] != null && !(ratio[x.a - 2] > 1.6));
-      const orOk = O.length >= H.length && orText.includes("  |  at the moment " + ruleLabel(sw) + " breaks up, if the last trade lost");
+      const orOk = O.length >= H.length && orText.includes("  |  at the moment " + ruleLabel(sw) + " breaks up, if the last trade's gain % is below 0");
       activeInds.splice(activeInds.indexOf(q), 1); renderChips();
       const gone = indSpec(d, 0, 10) === null && ruleText(d).includes("(removed)") && !indRequests(0, 10).some(x => x.d === d) && ed.querySelector(".rtext").classList.contains("rbad");
       ok = selectable && opened && unchosen && numBox && specExec(plainSpec) === "next_open/resting" && equal && hotOk && notOk && orOk && gone && hotText.includes(" above 1.6");
@@ -3956,19 +3958,21 @@
       set(R_(1), "chip", String(s200.id)); set(R_(1), "what", "above"); set(R_(1), "obj", String(s200.id)); set(R_(1), "obj.offset", "-1");   // SMA 200 above itself 1 back
       set(R_(2), "chip", String(atr.id)); set(R_(2), "offset", "-1"); set(R_(2), "what", "below"); set(R_(2), "obj", String(sa.id));        // ATR 1 back below SMA 20 of ATR
       set(R_(3), "chip", "candle"); set(R_(3), "part", "close"); set(R_(3), "what", "above"); set(R_(3), "obj", "candle"); set(R_(3), "obj.part", "high");
-      set(R_(3), "obj.offset", "-1"); set(R_(3), "obj.lastOn", true); set(R_(3), "obj.last", "5");                                             // the close above the high 1 back over the last 5
+      set(R_(3), "obj.read", "highest"); set(R_(3), "obj.n", "5"); set(R_(3), "obj.offset", "-1");                                             // the close above the highest high of the last 5, ending 1 back
       set(R_(4), "chip", "candle"); set(R_(4), "part", "volume"); set(R_(4), "what", "above"); set(R_(4), "obj", "candle"); set(R_(4), "obj.part", "volume"); set(R_(4), "obj.offset", "-1");
       set(R_(4), "obj.addOn", true); set(R_(4), "obj.addK", "0.15"); set(R_(4), "obj.addChip", "candle"); set(R_(4), "obj.add.part", "volume"); set(R_(4), "obj.add.offset", "-1");   // the volume above the volume 1 back + 0.15 x the volume 1 back
       set(R_(5), "chip", String(sv.id)); set(R_(5), "what", "above"); set(R_(5), "num", "0.5");                                                // SMA 30 of volume above 0.5 M shares
-      set("sell.0.while.0", "chip", "fact:held"); set("sell.0.while.0", "op", ">="); set("sell.0.while.0", "r", "5"); set("sell.0.while.0", "res", "1D");
+      set("sell.0.while.0", "chip", "position"); set("sell.0.while.0", "part", "held"); set("sell.0.while.0", "res", "1D");
+      await until(() => rowVocab(d.rule.sell[0].while[0]) !== undefined, 15000); ruleEdRender();
+      set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "num", "5"); set("sell.0.while.0", "not", true);   // held at least 5 candles of 1 day: not below 5
       execUI(set, d, "next_open", "next_open");
       const S2 = indSpec(s200, 0, 10), A = indSpec(atr, 0, 10), SA = indSpec(sa, 0, 10), SV = indSpec(sv, 0, 10);
       const want = { buy: [{ exec: "next_open", while: [{ src: "close", what: "above", obj: { src: S2 } }, { src: S2, what: "above", obj: { src: S2, offset: -1 } }, { src: A, offset: -1, what: "below", obj: { src: SA } },
-        { src: "close", what: "above", obj: { src: "high", offset: -1, last: 5 } }, { src: "volume", what: "above", obj: { src: "volume", offset: -1, add: { k: 0.15, src: "volume", offset: -1 } } }, { src: SV, what: "above", obj: { num: 0.5 } }] }],
-        sell: [{ exec: "next_open", while: [{ fact: "held", op: ">=", r: 5, res: "1D" }] }] };
+        { src: "close", what: "above", obj: { src: "high", take: "highest", n: 5, offset: -1 } }, { src: "volume", what: "above", obj: { src: "volume", offset: -1, add: { k: 0.15, src: "volume", offset: -1 } } }, { src: SV, what: "above", obj: { num: 0.5 } }] }],
+        sell: [{ exec: "next_open", while: [{ src: "position:held~s/1D", what: "below", obj: { num: 5 }, not: true }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
       const txt = ruleText(d);
-      const said = txt.includes("close \u00b7 as the chart is above high \u00b7 as the chart \u00b7 each of the last 5 \u00b7 1 back") && txt.includes("volume \u00b7 as the chart is above volume \u00b7 as the chart \u00b7 1 back + 0.15 \u00d7 volume \u00b7 as the chart \u00b7 1 back")
+      const said = txt.includes("close \u00b7 as the chart is above high \u00b7 as the chart \u00b7 the highest of the last 5 \u00b7 ending 1 back") && txt.includes("volume \u00b7 as the chart is above volume \u00b7 as the chart \u00b7 1 back + 0.15 \u00d7 volume \u00b7 as the chart \u00b7 1 back")
         && txt.includes(ruleLabel(atr) + " \u00b7 1 back is below " + ruleLabel(sa)) && txt.includes(ruleLabel(s200) + " is above " + ruleLabel(s200) + " \u00b7 1 back");
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, S2, A, SA, SV].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
@@ -4013,7 +4017,7 @@
       const posOffered = sellOpts.includes("position") && !buyOpts.includes("position");   // the position is a sell line's
       set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close"); set("buy.0.while.0", "what", "cross_up"); set("buy.0.when", "obj", String(s10.id)); set("buy.0", "exec", "next_open");
       const priceVsEntry = (p2, what, k) => {                    // the candle's close / high against the position's entry price + k x the ATR at entry
-        set(p2, "what", what); set(p2, "obj", "position"); set(p2, "obj.addOn", true); set(p2, "obj.addK", String(k)); set(p2, "obj.addChip", String(atr.id)); set(p2, "obj.add.anchor", "entry");
+        set(p2, "what", what); set(p2, "obj", "position"); set(p2, "obj.addOn", true); set(p2, "obj.addK", String(k)); set(p2, "obj.addChip", String(atr.id)); set(p2, "obj.add.read", "entry");
       };
       set("sell.0.while.0", "chip", "candle"); set("sell.0.while.0", "part", "close"); priceVsEntry("sell.0.while.0", "below", -1.5); set("sell.0", "exec", "next_open");
       set("sell.1.while.0", "chip", "candle"); set("sell.1.while.0", "part", "high"); priceVsEntry("sell.1.while.0", "above", 2.25);
@@ -4059,6 +4063,78 @@
     log(ok, NAME, note);
   });
 
+  // the stop at the entry - 2 x the ATR at entry, the trailing stop under the highest high since entry - 2.5 x the ATR at entry, the candles held
+  // - every trade worked by hand from the served candles and columns
+  await step("a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand", async () => {
+    const NAME = "a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      const s50 = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 50, sres: "1D" }, atr = { key: "atr", id: _indSeq++, color: "#ffb454", period: 14, sres: "1D" };
+      activeInds.push(s50, atr); renderChips();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => CANDLE_PARTS.every(([q]) => ruleVocab(q) !== undefined) && ["close~s/1D", "open~s/1D", "high~s/1D", "position:entry", "position:held~s/1D"].every(q => ruleVocab(q) !== undefined)
+        && [s50, atr].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);   // the candle is offered as an object once the server says what its parts measure
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); ruleEdRender(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addc", "buy.0"); click("addc", "buy.0"); click("addl", "sell"); click("addl", "sell"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "below"); set("buy.0.while.0", "obj", "candle"); set("buy.0.while.0", "obj.part", "open"); set("buy.0.while.0", "obj.res", "1D");
+      set("buy.0.while.0", "eachOn", true); set("buy.0.while.0", "each", "3");                                                   // three red candles: on each of the last 3
+      await candle("buy.0.while.1", "close"); set("buy.0.while.1", "what", "above"); set("buy.0.while.1", "obj", String(s50.id));
+      set("buy.0.while.2", "chip", String(s50.id)); set("buy.0.while.2", "what", "above"); set("buy.0.while.2", "obj", String(s50.id)); set("buy.0.while.2", "obj.offset", "-1");
+      set("buy.0", "exec", "next_open");
+      const vsEntry = async (p2, objPart, k) => {                                                                                 // the close below a price at entry + k x the ATR at entry
+        await candle(p2, "close"); set(p2, "what", "below");
+        if (objPart === "entry") { set(p2, "obj", "position"); }
+        else { set(p2, "obj", "candle"); set(p2, "obj.part", "high"); set(p2, "obj.res", "1D"); set(p2, "obj.read", "highest"); set(p2, "obj.over", "since"); }
+        set(p2, "obj.addOn", true); set(p2, "obj.addK", String(k)); set(p2, "obj.addChip", String(atr.id)); set(p2, "obj.add.read", "entry");
+      };
+      await vsEntry("sell.0.while.0", "entry", -2); set("sell.0", "exec", "next_open");
+      await vsEntry("sell.1.while.0", "high", -2.5); set("sell.1", "exec", "next_open");                                         // the trailing stop: the highest high since entry - 2.5 x the ATR at entry
+      set("sell.2.while.0", "chip", "position"); set("sell.2.while.0", "part", "held"); set("sell.2.while.0", "res", "1D"); await settle("sell.2.while.0");
+      set("sell.2.while.0", "what", "below"); set("sell.2.while.0", "num", "10"); set("sell.2.while.0", "not", true); set("sell.2", "exec", "next_open");
+      const S50 = indSpec(s50, 0, 10), A = indSpec(atr, 0, 10), atE = k => ({ k, src: A, at: "entry" });
+      const want = { buy: [{ exec: "next_open", while: [{ src: "close~s/1D", what: "below", obj: { src: "open~s/1D" }, each: 3 }, { src: "close~s/1D", what: "above", obj: { src: S50 } }, { src: S50, what: "above", obj: { src: S50, offset: -1 } }] }],
+        sell: [{ exec: "next_open", while: [{ src: "close~s/1D", what: "below", obj: { src: "position:entry", add: atE(-2) } }] },
+               { exec: "next_open", while: [{ src: "close~s/1D", what: "below", obj: { src: "high~s/1D", take: "highest", since: "entry", add: atE(-2.5) } }] },
+               { exec: "next_open", while: [{ src: "position:held~s/1D", what: "below", obj: { num: 10 }, not: true }] }] };
+      const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
+      const txt = ruleText(d), said = txt.includes("close \u00b7 1 day is below open \u00b7 1 day \u00b7 on each of the last 3 candles") && txt.includes("high \u00b7 1 day \u00b7 the highest since entry + -2.5 \u00d7 " + ruleLabel(atr) + " \u00b7 at entry")
+        && txt.includes("not the position's candles held \u00b7 1 day is below 10");
+      const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
+      const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, S50, A].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
+      const err = r.error || ((r.meta || {})[spec] || {}).error || null;
+      if (err) { throw new Error(err); }
+      const cs = cj.candles, O = cs.map(x => x.o), C = cs.map(x => x.c), H = cs.map(x => x.h), sm = r.cols[S50], at = r.cols[A];
+      const settled = cs.findLastIndex(x => !x.forming), red = k => C[k] < O[k], hand = [];
+      for (let k = 2; k + 1 <= settled; k++) {                // bought at the open after a close where three red candles end above a rising SMA 50
+        if (!(red(k) && red(k - 1) && red(k - 2) && sm[k] != null && sm[k - 1] != null && C[k] > sm[k] && sm[k] > sm[k - 1])) { continue; }
+        const a = k + 1, p0 = O[a], aE = at[k];               // the ATR at entry: as known at the close that decided the buy
+        let hh = -Infinity, j = a, out = null;
+        for (; j <= settled; j++) {
+          hh = Math.max(hh, H[j]);                            // the highest high since entry: from the candle the buy filled in
+          if (C[j] < p0 - 2 * aE || C[j] < hh - 2.5 * aE || j - a + 1 >= 10) { out = j + 1; break; }
+        }
+        if (out == null || out > settled) { break; }
+        hand.push(a + ">" + out); k = out - 1;                // flat from the exit's open: the next decision at that candle's close
+      }
+      const got = ((r.rects || {})[spec] || []).filter(x => x.why !== "open").map(x => x.a + ">" + x.b);
+      const same = got.length >= 3 && got.join() === hand.join();
+      ok = asWritten && said && same;
+      note = "the rows as written=" + asWritten + " | the words say each, since entry, the candles held=" + said + " | " + got.length + " trades, each where the served candles say by hand=" + same + (same ? "" : " (engine " + got.slice(0, 6) + " \u00b7 by hand " + hand.slice(0, 6) + ")");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, NAME, note);
+  });
+
   // chart it brings the indicators its rows read - reusing one the chart already has - and its lines rebuild exactly; the badge says its
   // name, an edit marks it edited until saved again; a taken name reads "replace"; delete removes it and the chip stays, unnamed
   await step("saved strategies: saved by name from the editor and listed in name order; added to a chart it reuses the indicators there, rebuilds its lines exactly, says its name, is marked edited until saved again; a taken name reads replace; delete removes it", async () => {
@@ -4070,8 +4146,8 @@
       await until(() => _life != null, 15000);
       const r2 = { key: "rsi", id: _indSeq++, color: "#ffb454", period: 2, sres: "1D" }, s200 = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 200, sres: "1D" };
       const d = RX({ key: "rule", id: _indSeq++, color: "#ff4dd2",
-        rule: { buy: [{ when: null, while: [{ chip: r2.id, what: "below", obj: { num: 5 }, not: false }, { chip: "candle", part: "close", res: "1D", what: "above", obj: { chip: s200.id }, not: false }, { chip: "candle", part: "close", res: "1D", what: "above", obj: { num: 5 }, not: false },
-                                    { chip: "candle", part: "volume", res: "1D", what: "above_by", obj: { chip: "candle", part: "volume", res: "1D", offset: -1, last: 2, pct: 15 }, not: false }] }],
+        rule: { buy: [{ when: null, while: [{ chip: r2.id, what: "below", obj: { num: 5 }, not: false }, { chip: "candle", part: "close", res: "1D", what: "above", obj: { chip: s200.id }, not: false }, { chip: "candle", part: "close", res: "1D", what: "above", obj: { num: 5 }, not: false, each: 3 },
+                                    { chip: "candle", part: "volume", res: "1D", what: "above", obj: { chip: "candle", part: "volume", res: "1D", offset: -1, take: "highest", n: 2, add: { k: 0.15, chip: "candle", part: "volume", res: "1D", offset: -1 } }, not: false }] }],   // the 2026-10-18 forms round-trip: on each of the last 3, the highest of the last 2 ending 1 back, + k x line
                 sell: [{ when: null, while: [{ chip: r2.id, what: "above", obj: { num: 70 }, not: false }] }] } }, "next_open", "next_open");
       activeInds.push(r2, s200, d); renderChips(); _ruleEdId = d.id; ruleEdRender();
       const ed = $("ruleEd"), box = () => ed.querySelector('[data-f="savename"]'), btn = act => ed.querySelector('button[data-act="' + act + '"]');
@@ -4106,8 +4182,8 @@
   });
 
   // least 5 candles of 1 day" - and every closed trade the engine makes is sold at the open after its fifth close
-  await step("the position held: greyed in a buy line; a sell line held at least 5 candles of 1 day sells every trade at the open after its fifth close", async () => {
-    const NAME = "the position held: greyed in a buy line; a sell line held at least 5 candles of 1 day sells every trade at the open after its fifth close";
+  await step("the position's candles held: offered in a sell line only; a sell line held at least 5 candles of 1 day (not below 5) sells every trade at the open after its fifth close", async () => {
+    const NAME = "the position's candles held: offered in a sell line only; a sell line held at least 5 candles of 1 day (not below 5) sells every trade at the open after its fifth close";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
@@ -4117,24 +4193,26 @@
       await until(() => ruleVocab("close") !== undefined, 15000); ruleEdRender();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
-      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      const heldOpt = p2 => [...el(p2, "chip").options].find(o => o.value === "fact:held");
-      const greyedInBuy = !!heldOpt("buy.0.while.0") && heldOpt("buy.0.while.0").disabled && /nothing is held/.test(heldOpt("buy.0.while.0").textContent) && !heldOpt("sell.0.while.0").disabled;
+      const posOpt = p2 => [...el(p2, "chip").options].some(o => o.value === "position");
+      const greyedInBuy = !posOpt("buy.0.while.0") && posOpt("sell.0.while.0");   // the position is a sell line's: a buy is decided while nothing is held
       set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close"); set("buy.0.while.0", "res", "1D");
       await until(() => rowVocab(d.rule.buy[0].while[0]) !== undefined, 15000); ruleEdRender();
       set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "num", "0");
-      set("sell.0.while.0", "chip", "fact:held"); set("sell.0.while.0", "op", ">="); set("sell.0.while.0", "r", "5"); set("sell.0.while.0", "res", "1D");
+      set("sell.0.while.0", "chip", "position"); set("sell.0.while.0", "part", "held"); set("sell.0.while.0", "res", "1D");
+      await until(() => rowVocab(d.rule.sell[0].while[0]) !== undefined, 15000); ruleEdRender();
+      set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "num", "5"); set("sell.0.while.0", "not", true);
       execUI(set, d, "next_open", "next_open");
-      const text = ruleText(d), said = text.includes("the position has been held at least 5 candles \u00b7 " + sizeWords("1D"));
+      const text = ruleText(d), said = text.includes("not the position's candles held \u00b7 " + sizeWords("1D") + " is below 5");
       const spec = indSpec(d, 0, 10);
       const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&t0=" + (_life[1] - 200 * 86400000) + "&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
       const err = r.error || ((r.meta || {})[spec] || {}).error || null, R0 = ((r.rects || {})[spec] || []).filter(x => x.why !== "open"), R = R0.filter(x => x.a > 0);   // closed trades bought inside the window (one bought before it is drawn from the window's first candle)
       const fifth = R.length >= 3 && R.every(x => x.b - x.a === 5);
       ok = greyedInBuy && said && !err && fifth;
-      note = "greyed in a buy line with its reason=" + greyedInBuy + " | the rule says it=" + said + " | " + (err || R.length + " closed trades, each sold the open after its fifth close=" + fifth + " (" + R.slice(0, 4).map(x => x.b - x.a).join(",") + "; the first drawn from candle " + (R0[0] ? R0[0].a : "-") + ")");
+      note = "the position offered in a sell line only=" + greyedInBuy + " | the rule says it=" + said + " | " + (err || R.length + " closed trades, each sold the open after its fifth close=" + fifth + " (" + R.slice(0, 4).map(x => x.b - x.a).join(",") + "; the first drawn from candle " + (R0[0] ? R0[0].a : "-") + ")");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
