@@ -3903,14 +3903,14 @@
       const oneList = grp("buy.0.while.0", "the moment it").join() === "cross_up,cross_down" && grp("buy.0.while.0", "while it").join() === "above,below";
       set("buy.0.while.0", "what", "above");
       const numUnit = !!el("buy.0.while.0", "num") && el("buy.0.while.0", "num").parentElement.textContent.includes("$M");
-      set("buy.0.while.0", "num", "50");
+      set("buy.0.while.0", "num", "50"); set("buy.0.while.0", "per", "1D");   // an amount over a candle's trading time: per a 1-day candle (2026-10-18)
       set("sell.0.while.0", "chip", String(sd.id)); set("sell.0.while.0", "what", "below");
       const objs = [...el("sell.0.while.0", "obj").options].map(o => o.value);
       const objOk = objs.includes("num") && objs.includes("candle") && objs.includes(String(sd.id)) && !objs.includes(String(sp.id));   // a number, the candle, a dollar-volume line (its own, read at another offset) - never an average of price
       set("sell.0.while.0", "obj", "candle"); ruleEdRender();
       const live = () => [...el("sell.0.while.0", "obj.part").options].filter(o => o.value && !o.disabled).map(o => o.value).join();
       const greyOk = await until(() => { ruleEdRender(); return live() === "dollars"; }, 15000), liveSaw = live();   // against an average of dollar volume, the candle's dollar volume alone
-      set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "50");
+      set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "50"); set("sell.0.while.0", "per", "1D");
       click("addc", "buy.0");
       const rowP = [...ed.querySelectorAll('[data-f="chip"]')].map(x => x.dataset.p).filter(p2 => /^buy\.0\.while\.\d+$/.test(p2)).pop();
       set(rowP, "chip", "candle"); set(rowP, "part", "close"); set(rowP, "sec", ID.SPY);
@@ -3922,7 +3922,7 @@
       const err = r.error || ((r.meta || {})[spec] || {}).error || null, R = (r.rects || {})[spec] || [];
       const runs = !!spec && !err && R.length >= 1;
       const sr = JSON.stringify(ruleServer(d, 0, 10)), txt = ruleText(d);
-      const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume \u00b7 " + sizeWords("1D") + " is above 50") && txt.includes(indLabel(sd) + " \u00b7 as the chart");
+      const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume \u00b7 " + sizeWords("1D") + " is above 50 per " + sizeWords("1D") + " candle") && txt.includes(indLabel(sd) + " \u00b7 as the chart");
       ok = offered && firsts && oneList && numUnit && objOk && greyOk && spyNamed && sizedOk && runs;
       note = "the candle offered once, the three lines gone=" + offered + " | its six parts, this chart and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume alone=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -3961,14 +3961,14 @@
       set(R_(3), "obj.read", "highest"); set(R_(3), "obj.n", "5"); set(R_(3), "obj.offset", "-1");                                             // the close above the highest high of the last 5, ending 1 back
       set(R_(4), "chip", "candle"); set(R_(4), "part", "volume"); set(R_(4), "what", "above"); set(R_(4), "obj", "candle"); set(R_(4), "obj.part", "volume"); set(R_(4), "obj.offset", "-1");
       set(R_(4), "obj.addOn", true); set(R_(4), "obj.addK", "0.15"); set(R_(4), "obj.addChip", "candle"); set(R_(4), "obj.add.part", "volume"); set(R_(4), "obj.add.offset", "-1");   // the volume above the volume 1 back + 0.15 x the volume 1 back
-      set(R_(5), "chip", String(sv.id)); set(R_(5), "what", "above"); set(R_(5), "num", "0.5");                                                // SMA 30 of volume above 0.5 M shares
+      set(R_(5), "chip", String(sv.id)); set(R_(5), "what", "above"); set(R_(5), "num", "0.5"); set(R_(5), "per", "1D");                      // SMA 30 of volume above 0.5 M shares per 1-day candle
       set("sell.0.while.0", "chip", "position"); set("sell.0.while.0", "part", "held"); set("sell.0.while.0", "res", "1D");
       await until(() => rowVocab(d.rule.sell[0].while[0]) !== undefined, 15000); ruleEdRender();
       set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "num", "5"); set("sell.0.while.0", "not", true);   // held at least 5 candles of 1 day: not below 5
       execUI(set, d, "next_open", "next_open");
       const S2 = indSpec(s200, 0, 10), A = indSpec(atr, 0, 10), SA = indSpec(sa, 0, 10), SV = indSpec(sv, 0, 10);
       const want = { buy: [{ exec: "next_open", while: [{ src: "close", what: "above", obj: { src: S2 } }, { src: S2, what: "above", obj: { src: S2, offset: -1 } }, { src: A, offset: -1, what: "below", obj: { src: SA } },
-        { src: "close", what: "above", obj: { src: "high", take: "highest", n: 5, offset: -1 } }, { src: "volume", what: "above", obj: { src: "volume", offset: -1, add: { k: 0.15, src: "volume", offset: -1 } } }, { src: SV, what: "above", obj: { num: 0.5 } }] }],
+        { src: "close", what: "above", obj: { src: "high", take: "highest", n: 5, offset: -1 } }, { src: "volume", what: "above", obj: { src: "volume", offset: -1, add: { k: 0.15, src: "volume", offset: -1 } } }, { src: SV, what: "above", obj: { num: 0.5, per: "1D" } }] }],
         sell: [{ exec: "next_open", while: [{ src: "position:held~s/1D", what: "below", obj: { num: 5 }, not: true }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
       const txt = ruleText(d);

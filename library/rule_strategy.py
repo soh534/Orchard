@@ -24,6 +24,10 @@ them. Nothing here prices a fill.
   when the buy was decided. A LINE RESTS where one of its rows is the traded security's candle reaching a level - its high above, its low
   below the object as known at the decision; at an entry decision the sell lines are priced for the position it opens (nothing sold, its
   entry price its fill), so a target at the entry + 2.25 x the ATR at entry rests from the fill itself (matcher.Child's delta).
+  A NUMBER PER A CANDLE SIZE (2026-10-18): a row whose line is an amount over its candle's trading time (rules.per_chain) compares
+  it with its number times the line's SHARE of that size's candle - each candle of the line kept with its own share beside its value (its
+  trading minutes over the minutes of the candles of that size it lies in), built through the same averages the line is (an SMA 30 of
+  volume against the SMA 30 of the shares): on candles of the size named the share is 1 and the number itself is compared.
   A LINE AGAINST ANOTHER LINE (2026-10-09): a word's object may be another line comparable with it (rules.comparable, judged
   against the chart's security) - read as any value is, at its own candles (another size or source through Sourced), so EMA 50 daily
   crosses above SMA 200 daily when it was at or below it at the last close and above it at this one; the rule checks at the finest of the
@@ -360,6 +364,8 @@ def vocabulary(spec, chart=None):
         return None
     v["measures"] = RL.measures(spec, chart)
     v["units"] = RL.units(spec, chart)                                # what may be added to it (+ k x line, 2026-10-17)
+    timed, chain = RL.per_chain(spec, chart)
+    v["per"], v["perOk"] = timed, chain is not None                  # its number is counted per a candle size (2026-10-18) - and can be
     if RL.book_line(spec):
         return v                                                    # the book's line: read from the book, nothing to feed
     try:
@@ -482,6 +488,11 @@ class Rule(CS.CandleStrategy):
                               | {r for c in ([ln["when"]] if ln.get("when") is not None else []) + [c for c in ln.get("while") or [] if "src" in c] for r in _held_sizes(c, chart_res)}
                               for ln in rule[part]] for part in ("buy", "sell")}   # each line's words' candle sizes, and the candles a candles-held line counts: the closes it is read at
         self._each = {}                                             # a row held on each of its last n candles: its n readings, stepped back (built once)
+        self._per = {}                                              # A NUMBER PER A CANDLE SIZE: a line compared with one -> {size: the averages its share goes through}
+        for c in _clauses(rule):
+            o = c.get("obj") or {}
+            if "per" in o:
+                self._per.setdefault((c["src"], None), {})[o["per"]] = RL.per_chain(c["src"])[1]
         self._trig = {(side, i): _trigger(ln, self._ext) for side in ("buy", "sell") for i, ln in enumerate(rule[side])}
 
     def _ext(self, src):
@@ -504,6 +515,15 @@ class Rule(CS.CandleStrategy):
         self._own = {k: {"v": collections.deque(maxlen=self._keep), "n": 0} for k in self.value_src}   # each line's values at its own candles, the newest last, and how many it has had
         self._whole = {k: ([], []) for k in self._at_keys}          # a line read at entry: every value of its own candles and each one's end
         self._at_step = {k: collections.deque(maxlen=3) for k in self.value_src}   # how many each had at the last three steps: where each step stood in its own candles
+        for k, sizes in self._per.items():                          # each line's share of a candle of each size it is counted per: kept beside its values
+            for size in sizes:
+                fk = (k[0], ("per", size))
+                self._own[fk] = {"v": collections.deque(maxlen=self._keep), "n": 0}
+                self._at_step[fk] = collections.deque(maxlen=3)
+                if k in self._whole:
+                    self._whole[fk] = ([], [])
+        self._perm = {(k, size): [I.machine(x)[0] for x in chain] for k, sizes in self._per.items() for size, chain in sizes.items()}   # the line's averages, fed its candles' shares
+        self._shares = {}                                           # (its size, the size named, a candle's end) -> its share: the calendar's, kept
         self._steps = []                                            # the moments of those closes
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
         self._ev = {}
@@ -568,13 +588,39 @@ class Rule(CS.CandleStrategy):
                     self._push(k, v, te)
 
     def _push(self, k, v, t_end):
-        """A line's value at a candle of its own, ended at t_end."""
+        """A line's value at a candle of its own, ended at t_end - and, where it is counted per a candle size, that candle's share of one."""
         o = self._own[k]
         o["v"].append(v)
         o["n"] += 1
         if k in self._whole:
             self._whole[k][0].append(v)
             self._whole[k][1].append(t_end)
+        for size in self._per.get(k, ()):
+            f = self._share_of(k[0], t_end, size)
+            for m in self._perm[(k, size)]:
+                f = m.step(f) if f is not None else None
+            self._push((k[0], ("per", size)), f, t_end)
+
+    def _share_of(self, src, t_end, size):
+        """A CANDLE'S SHARE OF A CANDLE OF `size` (2026-10-18): the trading minutes of the line's candle ended at t_end over the minutes of
+        the candle of `size` it lies in - of each it overlaps, its part, added up (a 1-week candle holds five 1-day candles: 5)."""
+        import candles as _cn
+        res = word_res(src, self.cres)
+        key = (res, size, int(t_end))
+        got = self._shares.get(key)
+        if got is None:
+            sp = XT.span(self._cal, int(t_end) - 1, res)
+            if sp is None:
+                raise ValueError("a candle of %s ending %s lies in no trading day" % (res, XT.wall(int(t_end))))
+            a, b = sp
+            mins = lambda x, y: XT.count(self._cal, x, y, _cn.FINEST, _cn.SESSION)
+            got = 0.0
+            for pa, pb in XT.spans(self._cal, a, b, size, _cn.SESSION):
+                tot = mins(pa, pb)
+                if tot:
+                    got += mins(max(a, pa), min(b, pb)) / tot
+            self._shares[key] = got
+        return got
 
     def _mark(self):
         """The step taken: where each line stands in its own candles."""
@@ -582,10 +628,10 @@ class Rule(CS.CandleStrategy):
             self._at_step[k].append(o["n"])
 
     def _words(self):
-        return (self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last)
+        return (self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last, self._perm)
 
     def _set_words(self, w):
-        self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last = w
+        self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last, self._perm = w
 
     def _vals(self, k, back, off=0, last=1):
         """A line's values as the step `back` steps before the last (0 = the last) stood: its candle at `off` (0 the one it stood at, -1 the
@@ -707,7 +753,11 @@ class Rule(CS.CandleStrategy):
 
             def state(back):
                 a = self._line(c["src"], back, c)
-                b = self._object(o, back)
+                if "per" in o:                                      # a number per a candle size: times the line's share of one at the row's moment
+                    f = self._line(c["src"], back, c, ("per", o["per"]))
+                    b = None if f is None else o["num"] * f
+                else:
+                    b = self._object(o, back)
                 if a is NO_TRADE or b is NO_TRADE:
                     return False                                    # no trade closed yet - known: a row on its gain is false
                 if a is None or b is None or a is FILL or b is FILL or isinstance(b, tuple):
@@ -1342,7 +1392,7 @@ def _selftest():
                 out.append((k + 1, "out")); held = False
         return out
     N_ = 0.02                                                    # millions of dollars
-    floor_rule = {"buy": [{"while": [W("sma:2(dollars)", "above", {"num": N_})]}], "sell": [{"while": [W("sma:2(dollars)", "below", {"num": N_})]}]}
+    floor_rule = {"buy": [{"while": [W("sma:2(dollars)", "above", {"num": N_, "per": DAY})]}], "sell": [{"while": [W("sma:2(dollars)", "below", {"num": N_, "per": DAY})]}]}   # per a 1-day candle: on 1-day candles the number itself
     col_d = I._run("sma:2(dollars)", rows_v)
     got_floor = [(b, a) for b, a, _px in fills_on(src_v, floor_rule)]
     want_floor = by_column(col_d, len(rows_v), lambda k: col_d[k] > N_, lambda k: col_d[k] < N_)
@@ -1355,7 +1405,7 @@ def _selftest():
     chk("THE SEAM: a dollar-volume floor (SMA 2 of dollar volume above $0.02M) and 'the volume crosses above / below its SMA 2' trade on the engine exactly "
         "where the chart's own columns say, candle for candle - the engine feeding each line's machine through the door, the chart computing the column",
         got_floor == want_floor and len(want_floor) >= 2 and got_vol == want_vol and len(want_vol) >= 1, (got_floor, want_floor, got_vol, want_vol))
-    base_rule = {"buy": [{"when": W("volume", "cross_up", {"num": 0.0003})}], "sell": [{"when": W("volume", "cross_down", {"num": 0.0003})}]}
+    base_rule = {"buy": [{"when": W("volume", "cross_up", {"num": 0.0003, "per": DAY})}], "sell": [{"when": W("volume", "cross_down", {"num": 0.0003, "per": DAY})}]}
     got_base = [(b, a) for b, a, _px in fills_on(src_v, base_rule)]
     chk("the chart's own volume as a line, against a number (millions of shares): it crosses above 300 shares at day 3's close (bought at day 4's open) and below at day 6's (sold at day 7's)",
         got_base == [(4, "in"), (7, "out")], got_base)
@@ -1389,13 +1439,13 @@ def _selftest():
     chk("+ K x LINE: 'the volume is above the volume 1 back + 0.15 x the volume 1 back' - day 3's 500 against day 2's 100 (bought at day 4's open, held one close, sold at "
         "day 5's); + 3 x it still is, + 5 x it is not; 'below the volume 1 back - 0.7 x the volume 1 back' - day 6's 100 against day 5's 500 (bought at day 7's open)",
         by_(15) == [(4, "in"), (5, "out")] and by_(300) == by_(15) and by_(500) == [] and lt_ == [(7, "in"), (8, "out")], (by_(15), by_(300), by_(500), lt_))
-    rd = {"buy": [{"while": [W("sma:3~d", "above", {"num": 0})]}], "sell": [{"while": [W("sma:3~d", "below", {"num": 0})]}]}
+    rd = {"buy": [{"while": [W("sma:3~d", "above", {"num": 0, "per": DAY})]}], "sell": [{"while": [W("sma:3~d", "below", {"num": 0, "per": DAY})]}]}
     ro = {"buy": [{"while": [W("sma:3", "above", {"src": "sma:3", "offset": -1})]}], "sell": [{"while": [W("sma:3", "below", {"src": "sma:3", "offset": -1})]}]}
     a_, b_ = run_(rd, tape, *NN), run_(ro, tape, *NN)
     chk("THE SEAM - a line above itself 1 back is its change above 0: SMA 3 above SMA 3 1 back trades as the change of SMA 3 above 0, fill for fill (%d fills)" % len(a_),
         a_ == b_ and len(a_) >= 10, (a_[:4], b_[:4]))
     WK_ = XT.size_named(1, "week")
-    rwd = {"buy": [{"while": [W("close~s/" + WK_ + "~d", "above", {"num": 0})]}], "sell": [{"while": [W("close~s/" + WK_ + "~d", "below", {"num": 0})]}]}
+    rwd = {"buy": [{"while": [W("close~s/" + WK_ + "~d", "above", {"num": 0, "per": DAY})]}], "sell": [{"while": [W("close~s/" + WK_ + "~d", "below", {"num": 0, "per": DAY})]}]}
     rwo = {"buy": [{"while": [W("close~s/" + WK_, "above", {"src": "close~s/" + WK_, "offset": -1})]}], "sell": [{"while": [W("close~s/" + WK_, "below", {"src": "close~s/" + WK_, "offset": -1})]}]}
     c_, d_ = run_(rwd, tape, *NN), run_(rwo, tape, *NN)
     chk("AN OFFSET COUNTS THE LINE'S OWN CANDLES: on a 1-day chart, the 1-week close above itself 1 back trades as the 1-week close's change above 0 - "
@@ -1457,6 +1507,39 @@ def _selftest():
         "105 below 106: sold at bar 6's open (104)", ft == [(2, "in", 102.0), (6, "out", 104.0)], ft)
     chk("...SINCE ENTRY STARTS AT THE CANDLE THE BUY FILLED IN: a high of 200 before it changes nothing", fb == ft, fb)
     chk("...THE FUTURE CANNOT REACH A DECISION: every candle after bar 4 rewritten - the buy, and holding through bar 4's close, the same", fz[:1] == ft[:1] and all(f_[0] > 5 or f_[1] == "in" for f_ in fz), fz)
+    # A NUMBER PER A CANDLE SIZE (2026-10-18), by hand: three sessions of 1-minute candles read as 1h candles; "the volume is above 0.39 M shares
+    # per 1-day candle" - a 1h candle's share of a 390-minute session 60/390 (0.06 M = 60,000 shares), the 15:30 candle's 30/390 (30,000)
+    import candles as _cn
+    d3 = [d for d in cal.dates if d >= "2026-03-02"][:3]
+    busy = {(0, "11:30"): 2000, (1, "15:30"): 1500, (2, "12:30"): 500, (2, "13:30"): 1200, (2, "14:30"): 500}   # shares a minute in the candle starting then (1,000 elsewhere: exactly the threshold - not above)
+    mins_ = []
+    for di, d in enumerate(d3):
+        for a_, b_ in XT.spans(cal, cal.open(d), cal.close(d), XT.size_named(1, "hour"), _cn.SESSION):
+            per_min = busy.get((di, XT.wall(a_)[11:16]), 1000)
+            for t_ in range(a_, b_, 60 * 10 ** 9):
+                mins_.append({"t": t_, "o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "v": per_min, "vw": 100.0})
+    days3 = [{"date": d, "o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "v": sum(m_["v"] for m_ in mins_ if XT.wall(m_["t"])[:10] == d), "vw": 100.0} for d in d3]
+    tape_h = TL.TapeSource({"T": [(DAY, days3), (FINE, mins_)]})
+    H1 = XT.size_named(1, "hour")
+    per_rule = {"buy": [{"exec": "next_open", "while": [W("volume", "above", {"num": 0.39, "per": DAY})]}],
+                "sell": [{"exec": "next_open", "while": [W("position:held", "below", {"num": 1}, neg=True)]}]}
+    rh = run_rule("T", per_rule, tape_h, cal, res=H1, end=_rig_end(cal, d3[-1]))[0]
+    got_h = [(XT.wall(f["t"])[5:16], f["side"]) for f in rh["result"].fills]
+    want_h = [(d3[0][5:] + " 12:30", "BUY"), (d3[0][5:] + " 13:30", "SELL"), (d3[2][5:] + " 09:30", "BUY"), (d3[2][5:] + " 10:30", "SELL"), (d3[2][5:] + " 14:30", "BUY"), (d3[2][5:] + " 15:30", "SELL")]
+    chk("A NUMBER PER A CANDLE SIZE BY HAND: hourly candles from minutes, 0.39 M shares per 1-day candle - the 11:30 hour's 120,000 shares above its 60,000 (bought at 12:30, "
+        "sold after one candle at 13:30); the 15:30 candle's 45,000 above its 30,000 - its 30 minutes count for 30/390 (bought at the next session's open); day 3's 13:30 hour's "
+        "72,000 above 60,000 (bought at 14:30); every 60,000 hour and 30,000 half hour exactly at the threshold, not above", got_h == want_h, got_h)
+    sma_rule = {"buy": [{"exec": "next_open", "while": [W("sma:2(volume)", "above", {"num": 0.39, "per": DAY})]}], "sell": per_rule["sell"]}
+    rs_ = run_rule("T", sma_rule, tape_h, cal, res=H1, end=_rig_end(cal, d3[-1]))[0]
+    got_s = [(XT.wall(f["t"])[5:16], f["side"]) for f in rs_["result"].fills]
+    want_s = [(d3[0][5:] + " 12:30", "BUY"), (d3[0][5:] + " 13:30", "SELL"), (d3[2][5:] + " 09:30", "BUY"), (d3[2][5:] + " 10:30", "SELL")]
+    chk("...THROUGH ITS AVERAGE: SMA 2 of volume against 0.39 x SMA 2 of the shares - after the 11:30 hour (90,000 against 60,000); after day 1's 15:30 (45,000 against "
+        "0.39 x (60 + 30) / 780 = 45,000: equal, not above); after day 2's 15:30 (52,500 against 45,000); day 3's busy 13:30 hour after a quiet one (51,000 against 60,000: not "
+        "above - the raw rule bought there)", got_s == want_s, got_s)
+    rd_ = run_rule("T", per_rule, tape_h, cal, res=DAY, end=_rig_end(cal, d3[-1]))[0]
+    got_d = [(XT.wall(f["t"])[5:16], f["side"]) for f in rd_["result"].fills]
+    chk("...ON CANDLES OF THE SIZE IT NAMES THE NUMBER IS ITSELF: 1-day candles - day 1's 0.45 M above 0.39 (bought at day 2's open, sold after one candle at day 3's); day 3's "
+        "0.342 M not above", got_d == [(d3[1][5:] + " 09:30", "BUY"), (d3[2][5:] + " 09:30", "SELL")], got_d)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

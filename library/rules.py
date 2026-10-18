@@ -12,8 +12,9 @@ or (said by saying nothing) all that remains.
   clause = side + {"what": <a word of its family>, "obj": object, "each": n?}
   side   = {"src": <a line>} + where it is read: "offset": k? (one moment, k <= 0) | "at": "entry" (one moment) |
            "take": "highest" | "lowest" with "n": n (its last n candles, ending at "offset": k?) or "since": "entry" (ending at "offset": k?)
-  object = {"num": x} | side + {"add": side + {"k": x}?}             obj only where the word takes one: a number or a line it is comparable
-                                                                     with, plus k times a line counted in its units
+  object = {"num": x, "per": size?} | side + {"add": side + {"k": x}?}   obj only where the word takes one: a number - per a candle size
+                                                                     where the line is an amount over its candle's trading time - or a line
+                                                                     it is comparable with, plus k times a line counted in its units
   cond   = clause + {"not": bool}
          | {"fact": "delay", "op": "<=" | ">=", "r": n, "not": bool} the swing event's delay in candles (a line whose when is a swing event)
 
@@ -28,6 +29,14 @@ entry stays there) - "the close is below the open, on each of the last 3 candles
 another way is a line against itself: SMA 200 above SMA 200 1 back. Deleted with it (2026-10-18): 'last n', whose meaning the word chose
 (every value of one side against every value of the other: the lowest of a subject above, the highest of an object below) - a strategy
 written with it is refused by name, to add again; the position-held and last-trade rows - the book's lines say them.
+A NUMBER PER A CANDLE SIZE (2026-10-18): a line whose value is an AMOUNT
+OVER ITS CANDLE'S TRADING TIME - volume, dollar volume, a change from one candle to the next, and their linear averages (SMA, EMA, WMA,
+Hull) - is compared with a number only per a candle size: "SMA 30 of volume is above 0.5 M shares per 1-day candle". The engine converts
+the number for each candle the line reads: times the share of that size's candle the candle trades in (a 4h candle its part of the 1-day
+candle holding it, a 1-week candle the 1-day candles it holds added up - each candle's own trading minutes, the calendar's), averaged as
+the line averages its candles. So the number means the same on every chart; on candles of the size it names it is the number itself. Read
+at one moment (a stretch's highest has no one candle's trading time); an average no number converts exactly (adaptive, volume-weighted) is
+compared with lines only. A price, a level, the book's lines take a bare number.
 THE BOOK'S LINES, read as they stand (no offset, no at entry, no highest / lowest, no each): position:entry - the price the position was
 bought at, in its security's price; position:sold - the share of it sold so far; position:held~s/<size> - the closes of that size's candles
 since the buy filled (the chart's when no size: the candle the fill lies in and each after it, once ended) - a sell line's, a buy being
@@ -93,6 +102,8 @@ CANDLE_PARTS = {"open": ("price", True), "high": ("price", True), "low": ("price
                 "volume": ("volume", True), "dollars": ("dollars", False)}   # THE CANDLE'S OWN PARTS: what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
 BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
+TIMED = ("volume", "dollars", "change of price", "change of volume", "change of dollars")   # what a line measures when its value is an amount over its candle's trading time
+LINEAR = ("sma", "ema", "wma", "hull")               # the averages of such an amount a number converts through exactly
 READING = ("offset", "at", "take", "n", "since")     # where a side reads its line
 LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the lowest of its last n candles, or a row holds on each of its last n candles - remove this strategy and add it again"
 HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
@@ -219,6 +230,34 @@ def same_units(a, b, chart=None):
     return len(ua) == 1 or ua[1] is None or ub[1] is None or ua[1] == ub[1]
 
 
+def per_chain(spec, chart=None):
+    """IS A LINE'S VALUE AN AMOUNT OVER ITS CANDLE'S TRADING TIME (2026-10-18), and how the share of a candle's worth is built for it:
+    (timed, chain) - timed when it measures an amount (TIMED); chain the averages between its value and the candle's own amount, innermost
+    first (['sma:30'] for SMA 30 of volume, [] for the volume itself; a change from one candle to the next is the candle's own amount), or
+    None when no number converts exactly (an adaptive or a weighted average of it)."""
+    import indicators as _ind
+    m = measures(spec, chart)
+    if m is None or m[0] not in TIMED:
+        return False, None
+    core, chain = _ind.split_deriv(_ind.split_source(spec)[0])[0], []
+    while True:
+        own, inner = _ind.split_of(core)
+        name = _ind.spec_name(own)
+        if inner is None:
+            if name in CANDLE_PARTS:
+                return True, chain[::-1]
+            if name in LINEAR:                                  # an average of the close: its change is the candle's
+                return True, (chain + [own])[::-1]
+            return True, None
+        if name not in LINEAR:
+            return True, None
+        chain.append(own)
+        m_ = _ind._OPERAND.match(inner.strip())
+        if m_ is None or m_.group(2):
+            return True, None
+        core = _ind.split_deriv(m_.group(1))[0]
+
+
 def vocabulary(spec):
     """What the editor offers for an indicator: {"family", "when": [[what, words, obj]], "while": [...]} - or None when it speaks none."""
     f = family(spec)
@@ -317,10 +356,22 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
         return None if obj is None else "%r takes no object: %r" % (c["what"], c)
     if not isinstance(obj, dict):
         return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
-    num = "number" in kinds and set(obj) == {"num"} and _num(obj["num"])
+    num = "number" in kinds and "num" in obj and not (set(obj) - {"num", "per"}) and _num(obj["num"])
     line = "line" in kinds and isinstance(obj.get("src"), str) and not (set(obj) - {"src", "add", "last"} - set(READING))
     if not (num or line):
         return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
+    if num:
+        timed, chain = per_chain(c["src"], chart)
+        if timed and chain is None:
+            return "%s is an amount over its candle's trading time averaged in a way no number converts exactly - compare it with a line" % c["src"]
+        if timed and "per" not in obj:
+            return "a number compared with %s is an amount over a candle's trading time: say per which candle size (per 1 day, per 1 hour ...)" % c["src"]
+        if timed and (not isinstance(obj["per"], str) or not _size_ok(obj["per"])):
+            return "per is a candle size the calendar knows: %r" % (obj["per"],)
+        if timed and any(k in c for k in ("take", "n", "since")):
+            return "the highest / lowest of a stretch has no one candle's trading time - read %s at one moment to compare it with a number per a candle size" % c["src"]
+        if not timed and "per" in obj:
+            return "%s is not an amount over its candle's trading time - its number takes no per" % c["src"]
     if line:
         bad = _side_bad(obj, side)
         if bad:
@@ -487,7 +538,7 @@ def _selftest():
     chk("what each line measures - the candle's parts (a price, shares, dollars on any security), an average its source (volume on its security, dollars on any, ATR on its security, nested through), a MACD line nothing, an RSI is RSI, another ticker's low its price, a change of the high the change of the price, the entry price the chart's price, the share sold, the candles held and the last trade's gain each its own kind",
         ms == [("price", A), ("volume", A), ("dollars",), ("volume", A), ("dollars",), ("atr", A), ("volume", A), None, ("rsi",), ("price", "QQQ"), ("change of price", A), ("price", A), ("sold",), ("held",), ("gain",)], ms)
     base_ok, base_bad = [], []
-    for rr in (X({"buy": [{"when": {"src": "dollars", "what": "cross_up", "obj": {"num": 50}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"num": 50}}]}], "sell": [dn]}),
+    for rr in (X({"buy": [{"when": {"src": "dollars", "what": "cross_up", "obj": {"num": 50, "per": "1D"}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"num": 50, "per": "1h"}}]}], "sell": [dn]}),
                X({"buy": [{"when": {"src": "volume", "what": "cross_up", "obj": {"src": "sma:20(volume)"}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"src": "sma:50(dollars)"}}]}], "sell": [dn]}),
                X({"buy": [{"when": {"src": "close", "what": "cross_up", "obj": {"src": "sma:20"}}}], "sell": [{"when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "close"}}}]})):
         try:
@@ -509,7 +560,7 @@ def _selftest():
                                                    {"src": "atr:14~s/1D", "offset": -1, "what": "below", "obj": {"src": "sma:20(atr:14)~s/1D"}},
                                                    {"src": "close~s/1D", "what": "above", "obj": {"src": "high~s/1D", "take": "highest", "n": 5, "offset": -1}},
                                                    {"src": "volume~s/1D", "what": "above", "obj": {"src": "volume~s/1D", "offset": -1, "add": {"k": 0.15, "src": "volume~s/1D", "offset": -1}}},
-                                                   {"src": "sma:30(volume)~s/1D", "what": "above", "obj": {"num": 0.5}}]}],
+                                                   {"src": "sma:30(volume)~s/1D", "what": "above", "obj": {"num": 0.5, "per": "1D"}}]}],
            "sell": [{"exec": "next_open", "while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "position:entry", "add": {"k": -1.5, "src": "atr:14~s/1D", "at": "entry"}}}]},
                     {"exec": "resting", "part": 0.5, "while": [{"src": "high~s/1D", "what": "above", "obj": {"src": "position:entry", "add": {"k": 2.25, "src": "atr:14~s/1D", "at": "entry"}}},
                                                                {"src": "position:sold", "what": "above", "obj": {"num": 0}, "not": True}]},
@@ -581,6 +632,28 @@ def _selftest():
         except ValueError as e:
             gone.append(str(e))
     chk("the position-held and last-trade rows are lines now: each refused by name, to add again", len(gone) == 3 and all("are lines now" in g for g in gone), gone)
+    # A NUMBER PER A CANDLE SIZE (2026-10-18)
+    chains = [per_chain(x, A) for x in ("volume", "dollars~s/1D", "sma:30(volume)", "ema:9(sma:20(dollars))", "close~d", "sma:50~d", "kama:10(volume)", "vwema:20(volume)", "close", "rsi:14", "atr:14", "position:held", "volume~d")]
+    chk("which lines are an amount over their candle's trading time, and the averages a number converts through: volume and dollar volume as they are, SMA 30 of volume, EMA 9 of SMA 20 of dollar volume (innermost first), a change of the close, a change of SMA 50 (its change the candle's), a change of volume; an adaptive or weighted average of volume converts no number; a price, a level, the ATR, the candles held are no amount",
+        chains == [(True, []), (True, []), (True, ["sma:30"]), (True, ["sma:20", "ema:9"]), (True, []), (True, ["sma:50"]), (True, None), (True, None), (False, None), (False, None), (False, None), (False, None), (True, [])], chains)
+    per_bad = []
+    for side_, c_ in (("buy", {"src": "sma:30(volume)", "what": "above", "obj": {"num": 0.5}}),
+                      ("buy", {"src": "volume", "what": "above", "obj": {"num": 0.5, "per": "1parsec"}}),
+                      ("buy", {"src": "volume", "what": "above", "obj": {"num": 0.5, "per": None}}),
+                      ("buy", {"src": "volume", "take": "highest", "n": 5, "what": "above", "obj": {"num": 0.5, "per": "1D"}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"num": 5, "per": "1D"}}),
+                      ("buy", {"src": "kama:10(volume)", "what": "above", "obj": {"num": 0.5, "per": "1D"}}),
+                      ("sell", {"src": "position:held", "what": "above", "obj": {"num": 3, "per": "1D"}})):
+        try:
+            check(X({"buy": [{"while": [c_]}] if side_ == "buy" else [up], "sell": [{"while": [c_]}] if side_ == "sell" else [dn]}), A)
+        except ValueError as e:
+            per_bad.append(str(e))
+    per_ok = X({"buy": [{"when": {"src": "volume~s/1h", "what": "cross_up", "obj": {"num": 0.1, "per": "15m"}}, "while": [{"src": "sma:30(volume)", "what": "above", "obj": {"num": 0.5, "per": "1D"}, "each": 2}]}], "sell": [dn]})
+    chk("A NUMBER PER A CANDLE SIZE: SMA 30 of volume above 0.5 per 1-day candle on each of the last 2, the hourly volume crossing 0.1 per 15-minute candle - accepted; "
+        "refused by name: an amount's number with no per, a per of no size, of none, over a stretch's highest; a price's number with a per; an adaptive average of volume against "
+        "a number; the candles held with a per", check(per_ok, A) is per_ok and len(per_bad) == 7 and "say per which candle size" in per_bad[0] and "per is a candle size" in per_bad[1]
+        and "per is a candle size" in per_bad[2] and "no one candle's trading time" in per_bad[3] and "takes no per" in per_bad[4] and "no number converts exactly" in per_bad[5]
+        and "takes no per" in per_bad[6], per_bad)
     good = X({"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal"}, "while": [{"src": "close", "what": "above", "obj": {"src": "sma:200"}}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}, "not": True}]},
                       {"while": [{"src": SW, "what": "up_swing"}, {"src": "close", "what": "above", "obj": {"src": "ema:20"}}]}],
               "sell": [{"when": {"src": "rsi:14", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"src": "trade:gain", "what": "above", "obj": {"num": 0}}]})]})

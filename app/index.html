@@ -1897,7 +1897,7 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     if (!c) { return null; }
     if (c.fact) { return { ...c }; }
     const o = { ...refOut(c), what: c.what || null, obj: null };
-    if (c.obj) { o.obj = "chip" in c.obj ? Object.assign(refOut(c.obj), c.obj.add ? { add: Object.assign({ k: c.obj.add.k }, refOut(c.obj.add)) } : {}) : { num: c.obj.num == null ? null : c.obj.num }; }
+    if (c.obj) { o.obj = "chip" in c.obj ? Object.assign(refOut(c.obj), c.obj.add ? { add: Object.assign({ k: c.obj.add.k }, refOut(c.obj.add)) } : {}) : Object.assign({ num: c.obj.num == null ? null : c.obj.num }, c.obj.per ? { per: c.obj.per } : {}); }   // a number per a candle size keeps its per
     if ("each" in c) { o.each = c.each; }
     if (c.not) { o.not = true; }
     if (c.off) { o.off = true; }
@@ -1930,7 +1930,7 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   const row = (c, part) => {
     if (!c) { return null; }
     if (c.fact) { return { ...c }; }
-    const o = { ...refIn(c.src, c), what: c.what, obj: c.obj == null ? null : "src" in c.obj ? Object.assign(refIn(c.obj.src, c.obj), c.obj.add ? { add: Object.assign({ k: c.obj.add.k }, refIn(c.obj.add.src, c.obj.add)) } : {}) : { num: c.obj.num } };
+    const o = { ...refIn(c.src, c), what: c.what, obj: c.obj == null ? null : "src" in c.obj ? Object.assign(refIn(c.obj.src, c.obj), c.obj.add ? { add: Object.assign({ k: c.obj.add.k }, refIn(c.obj.add.src, c.obj.add)) } : {}) : Object.assign({ num: c.obj.num }, c.obj.per ? { per: c.obj.per } : {}) };
     if ("each" in c) { o.each = c.each; }
     if (part === "while") { o.not = !!c.not; }
     if (c.off) { o.off = true; }
@@ -2032,7 +2032,12 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
       const ad = c.obj.add;
       if (ad) { const s3 = refSrc(ad); if (!s3 || ad.k == null || !isFinite(ad.k)) { return null; } o.obj.add = span({ k: +ad.k, src: s3 }, ad); }
     }
-    else if (c.obj) { if (c.obj.num == null || !isFinite(c.obj.num)) { return null; } o.obj = { num: +c.obj.num }; }
+    else if (c.obj) {
+      if (c.obj.num == null || !isFinite(c.obj.num)) { return null; }
+      o.obj = { num: +c.obj.num };
+      const v = rowVocab(c); if (v === undefined) { return null; }   // asked: whether its number is counted per a candle size
+      if (v && v.per) { if (!c.obj.per) { return null; } o.obj.per = c.obj.per; }   // A NUMBER PER A CANDLE SIZE (2026-10-18): unfinished until it says per which
+    }
     return o;
   };
   const out = { buy: [], sell: [] };
@@ -2069,7 +2074,8 @@ function ruleWords(c, part) {                        // one row in words: its li
   if (c.chip == null) { return "(choose)"; }
   const v = rowVocab(c), w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
-  const ad = c.obj && c.obj.add, ob = !c.obj ? "" : "chip" in c.obj ? " " + refWords(c.obj) + (ad ? " + " + (ad.k == null ? "?" : ad.k) + " \u00d7 " + refWords(ad) : "") : " " + (c.obj.num == null ? "(a number)" : c.obj.num);
+  const ad = c.obj && c.obj.add, perW = c.obj && c.obj.per ? " per " + sizeWords(c.obj.per) + " candle" : (c.obj && "num" in c.obj && v && v.per ? " per (a candle size)" : "");
+  const ob = !c.obj ? "" : "chip" in c.obj ? " " + refWords(c.obj) + (ad ? " + " + (ad.k == null ? "?" : ad.k) + " \u00d7 " + refWords(ad) : "") : " " + (c.obj.num == null ? "(a number)" : c.obj.num) + perW;
   return refWords(c) + " " + t + ob + ("each" in c ? " \u00b7 on each of the last " + (c.each == null ? "?" : c.each) + " candles" : "");
 }
 function ruleLineWords(ln) {
@@ -2153,7 +2159,8 @@ function ruleEdRender() {
     if (!c.obj) { return ""; }
     const I_ = rowInfo(c), w = I_.v && !I_.why ? I_.v[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : ["number"];
     const meas = I_.v ? I_.v.measures : null, unit = meas ? ({ volume: "M shares", dollars: "$M", held: "candles", gain: "%" })[meas[0]] : null;   // the dataset's units: volume in millions of shares, dollar volume in millions of dollars; the candles held, the last trade's gain in percent
-    const num = `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">` + (unit ? `<span class="rword">${unit}</span>` : "");
+    const perSel = I_.v && I_.v.per ? `<span class="rword">per</span>` + sel(p, "per", (c.obj.per ? "" : opt("", "a candle size ...", "", false)) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, o.textContent, c.obj.per || "", false)).join("")) + `<span class="rword">candle</span>` : "";   // A NUMBER PER A CANDLE SIZE (2026-10-18): an amount over a candle's trading time says per which
+    const num = `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">` + (unit ? `<span class="rword">${unit}</span>` : "") + perSel;
     if (!kinds.includes("line")) { return num; }
     const own = refSpec(c), M = meas ? JSON.stringify(meas) : null;
     const same = r2 => !r2.why && r2.v && (r2.spec === own || (M != null && !!r2.v.measures && JSON.stringify(r2.v.measures) === M));   // comparable (rules.comparable): the row's own line, or another measuring the same thing
@@ -3943,7 +3950,8 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
         } else { c.what = v; c.obj = ruleKeepObj(c.obj, c, part); }
       }
     }
-    else if (f === "num") { c.obj = { num: v === "" ? null : +v }; }
+    else if (f === "num") { c.obj = Object.assign({ num: v === "" ? null : +v }, c.obj && c.obj.per ? { per: c.obj.per } : {}); }   // the number typed keeps its per
+    else if (f === "per") { if (v) { c.obj.per = v; } else { delete c.obj.per; } }   // per which candle size (2026-10-18)
     else if (f === "obj") { c.obj = v === "num" ? { num: null } : v === "position" ? { chip: "position", part: "entry" } : { chip: v === "" ? null : v === "candle" ? "candle" : +v }; }   // a number, or the line the word compares it with (a candle waits for its part)
     else if (f === "obj.addOn") { if (v) { c.obj.add = { k: null, chip: null }; } else { delete c.obj.add; } }   // + k x a line (2026-10-17)
     else if (f === "obj.addK") { c.obj.add.k = v === "" ? null : +v; }
