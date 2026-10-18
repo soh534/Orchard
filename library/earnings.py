@@ -23,23 +23,19 @@ import urllib.request
 from pathlib import Path
 
 import factstore as fs
-from paths import EARN, REF, fact_file
+from paths import EARN, fact_file
 
 ROOT = Path(__file__).resolve().parent.parent
 START = "2018-01-01"
 
 
 def cik_of(ticker):
-    """The SEC filer id of a name from ITS REFERENCE RECORD (ref/, Polygon) — the one road; None when the record
-    is absent or Polygon knows no CIK (a fund, a foreign listing without SEC filings, an unknown symbol)."""
-    f = fact_file(REF, ticker)
-    if not f.exists():
-        return None
-    try:
-        c = fileio.read_json(f).get("cik")
-        return int(c) if c else None
-    except (ValueError, TypeError, OSError):
-        return None
+    """The SEC filer id of a name from ITS REFERENCE RECORD (reference.record, Polygon) — the one road; None when the store has no
+    statement for it or Polygon never stated a CIK (a fund, a foreign listing without SEC filings, an unknown symbol)."""
+    import reference
+    r = reference.record(ticker)
+    c = r["cik"] if r else None
+    return int(c) if c else None
 
 
 def latest_announcement(tk):

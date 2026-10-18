@@ -139,9 +139,7 @@ def _record(f, mx):
     facts as they are, plus - for the readers still thinking in the matrix's slots - first / last (slot indexes), labels and splits as
     dates derived from the moments, label (the ticker carried last) and row (its row of the cells)."""
     m = dict(f)
-    m["labels"] = [[lab, XT.wall(a)[:10], XT.wall(b - 1)[:10]] for lab, a, b in f["stretches"]]
-    m["label"] = f["stretches"][-1][0]
-    m["splits"] = [[XT.wall(t)[:10], fac] for t, fac in f["split_moments"]]
+    m.update(_names(f["stretches"], f["split_moments"]))
     m["earn"] = list(f["earn"])
     if mx is not None and f["t"] in mx["row"]:
         r = mx["row"][f["t"]]
@@ -152,12 +150,21 @@ def _record(f, mx):
     return m
 
 
-def identity_of(facts):
-    """THE WORLD AS FACTS ALONE MAKE IT (2026-10-16): each security's record by its id (_record, no cells) - what a read of a security's
-    candles needs from the world (its tickers over time, its splits). The matrix build reads the store through the facts it is building
-    (world.build_matrix): a security listed since the loaded world was built (ACHP, first traded 2026-10-14) is unknown to that world, and
-    every build read through it failed for two days."""
-    return {"by_t": {f["t"]: _record(f, None) for f in facts["securities"]}}
+def _names(stretches, split_moments):
+    """The views a read of a security's candles takes from its identity: labels (each ticker it carried, from and to as the calendar's
+    dates), label (the ticker carried last), splits (as the calendar's dates)."""
+    return {"labels": [[lab, XT.wall(a)[:10], XT.wall(b - 1)[:10]] for lab, a, b in stretches], "label": stretches[-1][0],
+            "splits": [[XT.wall(t)[:10], fac] for t, fac in split_moments]}
+
+
+def identity_of(inputs):
+    """THE WORLD A CUBE'S INPUTS MAKE (2026-10-16; 2026-10-19 its inputs alone): each security's record by its id, built from
+    world.cube_inputs and nothing else - its tickers over time, whether it holds its ticker now, its splits: what a read of its candles
+    needs. The matrix build reads the store through it (world.build_matrix): a security listed since the loaded world was built (ACHP,
+    first traded 2026-10-14) is known to it, and a read reaching for any other fact fails here instead of laying a cube whose key does not
+    cover that fact."""
+    return {"by_t": {t: dict({"t": t, "holder": holder, "stretches": stretches, "split_moments": split_moments}, **_names(stretches, split_moments))
+                     for t, holder, stretches, split_moments in inputs["securities"]}}
 
 
 def _cut(full, t):

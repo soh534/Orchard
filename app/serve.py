@@ -51,26 +51,6 @@ def _tree_scores(path):
 _WORLD_PORT = None
 _COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
-_HOLD = {"until": 0.0, "by": ""}   # THE MACHINE IS QUIET FOR A GATE (2026-10-14): while held the data refresher skips its passes (the backfill, the re-settle, the world rebuild wait); a deadline, so a gate that died never holds the data forever
-
-
-def hold_set(by, secs):
-    """Hold the data work for `secs` seconds (a POST /hold); the same caller asking again moves the deadline."""
-    _HOLD["until"], _HOLD["by"] = time.time() + float(secs), str(by or "")
-
-
-def hold_clear():
-    _HOLD["until"], _HOLD["by"] = 0.0, ""
-
-
-def held():
-    """Whether the data work is held now (the deadline not passed)."""
-    return time.time() < _HOLD["until"]
-
-
-def hold_state():
-    """What a holder sees: whether a pass is under way (a hold lands while one runs: it ends by itself, up to its own budget), and the hold."""
-    return {"held": held(), "by": _HOLD["by"] if held() else "", "until": int(_HOLD["until"]) if held() else None, "busy": _refresh_lock.locked()}
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
@@ -971,14 +951,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path.startswith("/hold") or self.path.startswith("/release"):   # THE MACHINE IS QUIET FOR A GATE: /hold?by=gate&secs=2700 holds the data work (a deadline); /release?by= ends it; both answer hold_state (busy = a pass under way)
+        if self.path.startswith("/hold") or self.path.startswith("/release"):   # THE MACHINE IS QUIET FOR A GATE: /hold?by=gate&secs=2700 holds the data work (a deadline - refresh.main starts no pass while held); /release?by= ends it; both answer refresh.hold_state (busy = a pass under way)
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
             if self.path.startswith("/hold"):
-                hold_set((q.get("by") or ["?"])[0], (q.get("secs") or ["2400"])[0])
+                refresh.hold_set((q.get("by") or ["?"])[0], (q.get("secs") or ["2400"])[0])
             else:
-                hold_clear()
-            self._reply(json.dumps(hold_state()).encode(), code=200)
+                refresh.hold_clear()
+            self._reply(json.dumps(refresh.hold_state()).encode(), code=200)
             return
         self.send_response(404)
         self.send_header("Content-Length", "0")          # a kept connection: every reply states its length
@@ -1181,7 +1161,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/datastatus"):
             try:
-                body = json.dumps(dict(refresh.status(), alerts=_alerts(), hold=hold_state())).encode()   # the alert bar rides the status poll (2026-10-03); the hold (a gate's quiet) beside it   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
+                body = json.dumps(dict(refresh.status(), alerts=_alerts(), hold=refresh.hold_state())).encode()   # the alert bar rides the status poll (2026-10-03); the hold (a gate's quiet) beside it   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
             except Exception as e:
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": f"{type(e).__name__}: {e}"}}).encode()
             self._reply(body, code=200)
@@ -2253,9 +2233,7 @@ def _data_refresher():
     while True:
         time.sleep(300)
         cycle += 1
-        if held():                                   # a gate measures the code: no pass starts while the machine is held (one under way ends by itself)
-            continue
-        try:
+        try:                                         # a gate measures the code: refresh.main starts no pass while the machine is held (one under way ends by itself)
             with _refresh_lock:
                 (None if _VERIFY else refresh.main())
         except Exception as e:

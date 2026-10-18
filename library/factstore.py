@@ -1,4 +1,4 @@
-"""THE FACT-STORE CONTRACT — ONE shape for every per-name fact store (.local/cache/{ref,earn,quarters}).
+"""THE FACT-STORE CONTRACT — ONE shape for every per-name fact store (.local/cache/{reference,earn,quarters}).
 
 The same absence was fixed three times in three days, one store at a time (prices -> company details ->
 quarterly filings): each store re-invented "what do I still owe?", and each got it subtly differently, so a
