@@ -9,24 +9,30 @@ or (said by saying nothing) all that remains.
   rule   = {"buy": [line, ...], "sell": [line, ...], "unclear": "hit" | "missed"?}    the unclear minute where one can happen
   line   = {"when": clause, "while": [cond, ...], "exec": "resting" | "next_open" | "at_close", "part": p?}
                                                                      a when, conditions, or both; part (a sell line's): 0 < p <= 1
-  clause = {"src": <a line>, "offset": k? | "at": "entry", "last": n?, "what": <a word of its family>, "obj": object}
-  object = {"num": x} | {"src": <a line it is comparable with>, "offset": k? | "at": "entry", "last": n?, "add": {"k": x, "src": <a line in
-           its units>, "offset": k? | "at": "entry"}?}             obj only where the word takes one: a number or such a line
+  clause = side + {"what": <a word of its family>, "obj": object, "each": n?}
+  side   = {"src": <a line>} + where it is read: "offset": k? (one moment, k <= 0) | "at": "entry" (one moment) |
+           "take": "highest" | "lowest" with "n": n (its last n candles, ending at "offset": k?) or "since": "entry" (ending at "offset": k?)
+  object = {"num": x} | side + {"add": side + {"k": x}?}             obj only where the word takes one: a number or a line it is comparable
+                                                                     with, plus k times a line counted in its units
   cond   = clause + {"not": bool}
-         | {"fact": "lost" | "paid", "not": bool}                    the strategy's own last closed trade
          | {"fact": "delay", "op": "<=" | ">=", "r": n, "not": bool} the swing event's delay in candles (a line whose when is a swing event)
-         | {"fact": "held", "op": "<=" | ">=", "r": n, "res": size?, "not": bool} the position held: the closes of candles of `res` (the
-                                                                     chart's when none) since the buy filled - a sell line's (2026-10-15)
 
-EVERY LINE AT ANY OF ITS CANDLES. A line in a row - the subject or the object - is read at its OFFSET: 0 (said by
-saying nothing) the candle the row is read at, -1 the one of ITS OWN candles before it, and so on (never ahead: the door has no future).
-LAST n reads n of its candles, the one at its offset and the n - 1 before it, and the word holds when it holds for every one of them
-against every one of the other side's: "the close is above the high, 1 back, the last 5" = above each of the 5 highs before this candle,
-the highest of them. The same line on both sides at another offset is a line against itself: SMA 200 above SMA 200 1 back.
-AT ENTRY (2026-10-17, the ATR breakout's exits): instead of an offset, a line is read as it stood when the position was entered -
-as known at the close that decided the buy (the newest anyone could know when the order went in). A sell line's: a buy is decided while
-nothing is held. THE POSITION (2026-10-17), the book's own facts as lines of a sell line: position:entry - the price it was bought at (its
-average), in its security's price; position:sold - the share of it sold so far. Read as they stand: no offset, no last.
+THE LANGUAGE IS TWO IDEAS. A SIDE - the row's line or its object, or a line added to the object -
+READS ITS LINE AT ONE MOMENT: its OFFSET (0, said by saying nothing, the candle the row is read at; -1 the one of ITS OWN candles before it;
+never ahead - the door has no future) or AT ENTRY (as known at the close that decided the buy; a sell line's) - OR AS
+THE HIGHEST / LOWEST OVER A STRETCH of its candles: its LAST n (2 or more) ending at its offset ("the close is above the highest high of the
+last 5, ending 1 back" - the breakout), or SINCE ENTRY - every candle from the one the buy filled in, ending at its offset (a sell line's:
+"the close is below the highest high since entry + -2.5 x the ATR at entry" - the trailing stop). A ROW HOLDS ON EACH OF ITS LAST n CANDLES
+when asked ("each": n, 2 or more, a while-word's): both sides step back together, one of their own candles at a time (a moment read at
+entry stays there) - "the close is below the open, on each of the last 3 candles" = three red candles. The same line on both sides read
+another way is a line against itself: SMA 200 above SMA 200 1 back. Deleted with it (2026-10-18): 'last n', whose meaning the word chose
+(every value of one side against every value of the other: the lowest of a subject above, the highest of an object below) - a strategy
+written with it is refused by name, to add again; the position-held and last-trade rows - the book's lines say them.
+THE BOOK'S LINES, read as they stand (no offset, no at entry, no highest / lowest, no each): position:entry - the price the position was
+bought at, in its security's price; position:sold - the share of it sold so far; position:held~s/<size> - the closes of that size's candles
+since the buy filled (the chart's when no size: the candle the fill lies in and each after it, once ended) - a sell line's, a buy being
+decided while nothing is held; trade:gain - the last closed trade's gain in percent, any line's (not known before the first trade: a row
+on it then satisfies nothing, negated or not).
 + k x LINE (2026-10-17): an object plus k times another line counted in its units - a price plus
 a distance in that price ("the entry price + -1.5 x the ATR at entry"), a volume plus a volume ("the volume 1 back + 0.15 x the volume 1
 back" - what 'greater by 15%' said, deleted with it).
@@ -67,7 +73,6 @@ import sys
 
 
 OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
-TRADE_FACTS = ("lost", "paid")
 SWING_EVENTS = ("upturn", "downturn", "breakup", "breakdown")
 EXECS = ("resting", "next_open", "at_close")          # execution.ENTRIES: what a line can state
 
@@ -86,11 +91,24 @@ WORDS = {
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = {"open": ("price", True), "high": ("price", True), "low": ("price", True), "close": ("price", True),
                 "volume": ("volume", True), "dollars": ("dollars", False)}   # THE CANDLE'S OWN PARTS: what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
-POSITION = {"position:entry": "price", "position:sold": "sold"}   # THE POSITION'S LINES (2026-10-17): the book's facts - the price it was bought at (its security's price), the share of it sold
+BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
+TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
+READING = ("offset", "at", "take", "n", "since")     # where a side reads its line
+LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the lowest of its last n candles, or a row holds on each of its last n candles - remove this strategy and add it again"
+HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
 LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security, added to its price
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
+
+
+def book_line(spec):
+    """The book's line a spec names ('position:held~s/1D' -> 'position:held'), or None."""
+    import indicators as _ind
+    if not isinstance(spec, str):
+        return None
+    base = _ind.split_source(spec)[0]
+    return base if base in BOOK else None
 
 
 def family(spec):
@@ -99,7 +117,7 @@ def family(spec):
     import indicators as _ind
     if not isinstance(spec, str):
         return None
-    if RATIO_SEP in spec or spec in POSITION:
+    if RATIO_SEP in spec or book_line(spec):
         return "line"
     name = _ind.spec_name(spec) or ""
     if name.startswith("swings"):
@@ -120,8 +138,9 @@ def measures(spec, chart=None):
     its units are its operands'; swings, MACD). `chart` = the chart's security; None when not known (a line with no source then measures
     the chart's, whichever that is)."""
     import indicators as _ind
-    if spec in POSITION:
-        return ("price", chart) if POSITION[spec] == "price" else (POSITION[spec],)
+    bk = book_line(spec)
+    if bk:
+        return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if family(spec) != "line" or RATIO_SEP in spec:
         return None
     base, tk, _res = _ind.split_source(spec)
@@ -153,8 +172,9 @@ def units(spec, chart=None):
     (name,); the position's entry price its security's price, its share sold a share. None: a line nothing adds to (a ratio, MACD,
     swings)."""
     import indicators as _ind
-    if spec in POSITION:
-        return ("price", chart) if POSITION[spec] == "price" else (POSITION[spec],)
+    bk = book_line(spec)
+    if bk:
+        return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if family(spec) != "line" or RATIO_SEP in spec:
         return None
     base, tk, _res = _ind.split_source(spec)
@@ -215,32 +235,60 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _span_bad(d, who, side, last_ok=True):
-    """A line's place as written: an offset 0 or before (the door has no future), or "at entry" (a sell line's: a buy is decided while
-    nothing is held) - not both; a last of one candle or more (not at entry: there the line is one value); the position's lines as they
-    stand."""
-    off, last, at = d.get("offset", 0), d.get("last", 1), d.get("at")
-    if at is not None:
-        if at != "entry":
-            return "%s: a line is read at an offset or at entry, got %r" % (who, at)
-        if "offset" in d or "last" in d:
-            return "%s: at entry is one value - no offset, no last beside it" % who
-        if side != "sell":
-            return "%s at entry: a sell line's - a buy is decided while nothing is held" % who
+def _side_bad(d, side):
+    """WHERE A SIDE READS ITS LINE (2026-10-18): at one moment - an offset (0, or a number of its candles before: the door
+    has no future) or at entry (a sell line's) - or the highest / lowest over a stretch: its last n candles (2 or more) ending at an offset,
+    or since entry (a sell line's) ending at one; the book's lines as they stand (the position's a sell line's; the candles held on the
+    chart's candles or a size it names)."""
+    import indicators as _ind
+    who = d["src"]
+    if "last" in d:
+        return LAST_GONE
+    bk = book_line(who)
+    if bk:
+        if BOOK[bk][1] == "sell" and side != "sell":
+            return "%s: the position's - a sell line's (a buy is decided while nothing is held)" % who
+        _b, tk, res = _ind.split_source(who)
+        if tk or (res is not None and (bk != "position:held" or not _size_ok(res))):
+            return "%s: the book's line is its own - only the candles held may name a candle size: %r" % (bk, who)
+        if any(k in d for k in READING):
+            return "%s is read as it stands: no offset, no at entry, no highest / lowest" % who
+        return None
+    off = d.get("offset", 0)
     if not _whole(off) or off > 0:
         return "%s: an offset is 0 (the candle the row is read at) or a number of its candles before it (-1, -2 ...): %r" % (who, off)
-    if not _whole(last) or last < 1 or (last > 1 and not last_ok):
-        return "%s: last is a number of candles, 1 or more%s: %r" % (who, "" if last_ok else " - an added line is one value", last)
-    if who in POSITION:
+    at, take = d.get("at"), d.get("take")
+    if at is not None:
+        if at != "entry":
+            return "%s: a line is read at one moment - an offset or at entry - got %r" % (who, at)
+        if any(k in d for k in ("offset", "take", "n", "since")):
+            return "%s: at entry is one moment - no offset, no highest / lowest beside it" % who
         if side != "sell":
-            return "%s: the position's - a sell line's (a buy is decided while nothing is held)" % who
-        if "offset" in d or "last" in d or at is not None:
-            return "%s is read as it stands: no offset, no last, no at entry" % who
+            return "%s at entry: a sell line's - a buy is decided while nothing is held" % who
+        return None
+    if take is None:
+        return "%s: a stretch of candles is read as its highest or its lowest - say which" % who if ("n" in d or "since" in d) else None
+    if take not in TAKES:
+        return "%s: a stretch is read as its highest or its lowest, got %r" % (who, take)
+    if ("n" in d) == ("since" in d):
+        return "%s: the %s of its last n candles or since entry - one of them" % (who, take)
+    if "n" in d and (not _whole(d["n"]) or d["n"] < 2):
+        return "%s: the last n is a number of candles, 2 or more: %r" % (who, d["n"])
+    if "since" in d:
+        if d["since"] != "entry":
+            return "%s: a stretch since entry, got since %r" % (who, d["since"])
+        if side != "sell":
+            return "%s since entry: a sell line's - a buy is decided while nothing is held" % who
     return None
 
 
+def _reading(d):
+    """Where a side reads its line, as one value to compare (a line against itself read the same way says nothing)."""
+    return tuple(d.get(k) for k in READING)
+
+
 def _clause_ok(c, part, negatable, chart=None, side="buy"):
-    allowed = {"src", "what", "obj", "offset", "at", "last"} | ({"not"} if negatable else set())
+    allowed = {"src", "what", "obj", "each", "last"} | set(READING) | ({"not"} if negatable else set())
     if not isinstance(c, dict) or set(c) - allowed or "src" not in c or "what" not in c:
         return "a %s is a line, one of its words and its object: %r" % (part, c)
     f = family(c["src"])
@@ -249,40 +297,49 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
     w = WORDS[f][part].get(c["what"])
     if w is None:
         return "%r is not a %s of %s (%s)" % (c["what"], part, c["src"], ", ".join(WORDS[f][part]) or "it has none")
-    if f == "swings" and ("offset" in c or "last" in c or "at" in c):
-        return "%s speaks of its structure's events and state at the candle the row is read at: no offset, no last, no at entry" % c["src"]
-    bad = _span_bad(c, c["src"], side)
+    if f == "swings" and any(k in c for k in READING + ("last", "each")):
+        return "%s speaks of its structure's events and state at the candle the row is read at: no offset, no at entry, no highest / lowest, no each" % c["src"]
+    if f == "macd" and any(k in c for k in ("take", "n", "since")):
+        return "%s compares its line with its signal (or zero) candle by candle: read at one moment, not as the highest / lowest of a stretch" % c["src"]
+    bad = _side_bad(c, side)
     if bad:
         return bad
     kinds = w[1].split("|") if w[1] else []
     obj = c.get("obj")
+    if "each" in c:
+        if not _whole(c["each"]) or c["each"] < 2:
+            return "on each of the last n candles: n is 2 or more, got %r" % (c["each"],)
+        if part != "while":
+            return "on each of the last n candles is a while-word's - a moment is true on one candle: %r" % (c["what"],)
+        if book_line(c["src"]) or (isinstance(obj, dict) and book_line(obj.get("src"))):
+            return "the book's lines stand as they are - no row on them holds on each of its last candles"
     if not kinds:
         return None if obj is None else "%r takes no object: %r" % (c["what"], c)
     if not isinstance(obj, dict):
         return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
     num = "number" in kinds and set(obj) == {"num"} and _num(obj["num"])
-    line = "line" in kinds and isinstance(obj.get("src"), str) and not (set(obj) - {"src", "offset", "at", "last", "add"})
+    line = "line" in kinds and isinstance(obj.get("src"), str) and not (set(obj) - {"src", "add", "last"} - set(READING))
     if not (num or line):
         return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
     if line:
-        bad = _span_bad(obj, obj["src"], side)
+        bad = _side_bad(obj, side)
         if bad:
             return bad
         if not comparable(c["src"], obj["src"], chart):
             return "%s and %s do not measure the same thing - a line is compared only with a line it is comparable with (the same security's price; its volume; a level of its own kind)" % (c["src"], obj["src"])
         add = obj.get("add")
         if add is not None:
-            if not isinstance(add, dict) or set(add) - {"k", "src", "offset", "at"} or not _num(add.get("k")) or not isinstance(add.get("src"), str):
+            if not isinstance(add, dict) or set(add) - {"k", "src", "last"} - set(READING) or not _num(add.get("k")) or not isinstance(add.get("src"), str):
                 return "+ k x line is a number k and a line: %r" % (add,)
             if family(add["src"]) != "line":
                 return "%r is not a line that can be added" % add["src"]
-            bad = _span_bad(add, add["src"], side, last_ok=False)
+            bad = _side_bad(add, side)
             if bad:
                 return bad
             if not same_units(obj["src"], add["src"], chart):
                 return "%s is not counted in %s's units - a line adds only what is counted as it is (a price and a distance in that price, the ATR; a volume and a volume)" % (add["src"], obj["src"])
-        if obj["src"] == c["src"] and add is None and all(obj.get(k) == c.get(k) for k in ("offset", "at", "last")):
-            return "%s against itself at the same candles says nothing - read one side at another offset" % c["src"]
+        if obj["src"] == c["src"] and add is None and _reading(obj) == _reading(c):
+            return "%s against itself read the same way says nothing - read one side at another offset, or over a stretch" % c["src"]
     return None
 
 
@@ -336,16 +393,11 @@ def _check(rule, chart, execs):
             swing_when = wh is not None and family(wh["src"]) == "swings"
             for c in ln.get("while") or []:
                 if isinstance(c, dict) and "fact" in c:
-                    if c["fact"] in TRADE_FACTS:
-                        ok = not (set(c) - {"fact", "not"})
-                    elif c["fact"] == "delay":
-                        ok = swing_when and c.get("op") in ("<=", ">=") and isinstance(c.get("r"), (int, float)) and not (set(c) - {"fact", "op", "r", "not"})
-                    elif c["fact"] == "held":               # THE POSITION HELD (2026-10-15): a sell line's - a buy is decided while nothing is held
-                        ok = part == "sell" and c.get("op") in ("<=", ">=") and isinstance(c.get("r"), (int, float)) and not isinstance(c.get("r"), bool) and _size_ok(c.get("res")) and not (set(c) - {"fact", "op", "r", "res", "not"})
-                    else:
-                        ok = False
+                    if c["fact"] in ("held", "lost", "paid"):
+                        raise ValueError(HELD_GONE)
+                    ok = c["fact"] == "delay" and swing_when and c.get("op") in ("<=", ">=") and isinstance(c.get("r"), (int, float)) and not (set(c) - {"fact", "op", "r", "not"})
                     if not ok:
-                        raise ValueError("bad fact %r (the last trade lost / paid; the delay only on a line whose when is a swing event; the position held only on a sell line, at least / at most a number of candles)" % (c,))
+                        raise ValueError("bad fact %r (the moment's delay, only on a line whose when is a swing event: at least / at most a number of candles)" % (c,))
                 else:
                     bad = _clause_ok(c, "while", True, chart, part)
                     if bad:
@@ -387,8 +439,8 @@ def _selftest():
     sp_ = encode(turn)
     chk("the spec round-trips through base64url", decode(sp_) == turn, sp_)
     chk("each indicator's family read off its spec: swings, macd, a line (an average, a level, a ratio, the candle's parts, a change, the position's); one that speaks none; a spec with no parameters (wiggle) and one on another source",
-        [family(s) for s in ("swingscl:10", "macd:12,26,9", "sma:200", "rsi:14", "rangepct:21~/~wiggle", "boll:20,2", "wiggle", "wiggle~sSPY@2018-01-02/1W", "sma:20~sSPY@2018-01-02/1W", "high", "volume~sQQQ/1D", "sma:50~s/1D~d", "position:entry", "position:sold")]
-        == ["swings", "macd", "line", "line", "line", None, "line", "line", "line", "line", "line", "line", "line", "line"])
+        [family(s) for s in ("swingscl:10", "macd:12,26,9", "sma:200", "rsi:14", "rangepct:21~/~wiggle", "boll:20,2", "wiggle", "wiggle~sSPY@2018-01-02/1W", "sma:20~sSPY@2018-01-02/1W", "high", "volume~sQQQ/1D", "sma:50~s/1D~d", "position:entry", "position:sold", "position:held~s/1D", "trade:gain")]
+        == ["swings", "macd", "line", "line", "line", None, "line", "line", "line", "line", "line", "line", "line", "line", "line", "line"])
     v = vocabulary("macd:12,26,9")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
         v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line is above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
@@ -431,9 +483,9 @@ def _selftest():
     chk("loud: a price line against a level; against another security's price; a cross given nothing; an object with both a line and a number - each an error naming why",
         len(loud2) == 4 and "do not measure the same thing" in loud2[0] and "do not measure the same thing" in loud2[1], loud2)
     # THE CHART'S OWN LINES AND AN AVERAGE OF A LINE (2026-10-15)
-    ms = [measures(x, A) for x in ("close", "volume", "dollars", "sma:20(volume)", "sma:20(dollars)", "sma:20(atr:14)", "ema:9(sma:20(volume))", "sma:9(macd:12,26,9:hist)", "rsi:14(volume)", "low~sQQQ/1D", "high~d", "position:entry", "position:sold")]
-    chk("what each line measures - the candle's parts (a price, shares, dollars on any security), an average its source (volume on its security, dollars on any, ATR on its security, nested through), a MACD line nothing, an RSI is RSI, another ticker's low its price, a change of the high the change of the price, the entry price the chart's price, the share sold its own kind",
-        ms == [("price", A), ("volume", A), ("dollars",), ("volume", A), ("dollars",), ("atr", A), ("volume", A), None, ("rsi",), ("price", "QQQ"), ("change of price", A), ("price", A), ("sold",)], ms)
+    ms = [measures(x, A) for x in ("close", "volume", "dollars", "sma:20(volume)", "sma:20(dollars)", "sma:20(atr:14)", "ema:9(sma:20(volume))", "sma:9(macd:12,26,9:hist)", "rsi:14(volume)", "low~sQQQ/1D", "high~d", "position:entry", "position:sold", "position:held~s/1D", "trade:gain")]
+    chk("what each line measures - the candle's parts (a price, shares, dollars on any security), an average its source (volume on its security, dollars on any, ATR on its security, nested through), a MACD line nothing, an RSI is RSI, another ticker's low its price, a change of the high the change of the price, the entry price the chart's price, the share sold, the candles held and the last trade's gain each its own kind",
+        ms == [("price", A), ("volume", A), ("dollars",), ("volume", A), ("dollars",), ("atr", A), ("volume", A), None, ("rsi",), ("price", "QQQ"), ("change of price", A), ("price", A), ("sold",), ("held",), ("gain",)], ms)
     base_ok, base_bad = [], []
     for rr in (X({"buy": [{"when": {"src": "dollars", "what": "cross_up", "obj": {"num": 50}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"num": 50}}]}], "sell": [dn]}),
                X({"buy": [{"when": {"src": "volume", "what": "cross_up", "obj": {"src": "sma:20(volume)"}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"src": "sma:50(dollars)"}}]}], "sell": [dn]}),
@@ -455,20 +507,20 @@ def _selftest():
     art = {"buy": [{"exec": "next_open", "while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:200~s/1D"}},
                                                    {"src": "sma:200~s/1D", "what": "above", "obj": {"src": "sma:200~s/1D", "offset": -1}},
                                                    {"src": "atr:14~s/1D", "offset": -1, "what": "below", "obj": {"src": "sma:20(atr:14)~s/1D"}},
-                                                   {"src": "close~s/1D", "what": "above", "obj": {"src": "high~s/1D", "offset": -1, "last": 5}},
+                                                   {"src": "close~s/1D", "what": "above", "obj": {"src": "high~s/1D", "take": "highest", "n": 5, "offset": -1}},
                                                    {"src": "volume~s/1D", "what": "above", "obj": {"src": "volume~s/1D", "offset": -1, "add": {"k": 0.15, "src": "volume~s/1D", "offset": -1}}},
                                                    {"src": "sma:30(volume)~s/1D", "what": "above", "obj": {"num": 0.5}}]}],
            "sell": [{"exec": "next_open", "while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "position:entry", "add": {"k": -1.5, "src": "atr:14~s/1D", "at": "entry"}}}]},
                     {"exec": "resting", "part": 0.5, "while": [{"src": "high~s/1D", "what": "above", "obj": {"src": "position:entry", "add": {"k": 2.25, "src": "atr:14~s/1D", "at": "entry"}}},
                                                                {"src": "position:sold", "what": "above", "obj": {"num": 0}, "not": True}]},
                     {"exec": "next_open", "while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:10~s/1D"}}, {"src": "position:sold", "what": "above", "obj": {"num": 0}}]}]}
-    chk("THE ATR BREAKOUT AS WRITTEN is accepted: its entry (the volume above itself 1 back + 0.15 x itself 1 back), the stop (the close below the entry price + -1.5 x the "
+    chk("THE ATR BREAKOUT AS WRITTEN is accepted: its entry (the close above the highest high of the last 5 ending 1 back; the volume above itself 1 back + 0.15 x itself 1 back), the stop (the close below the entry price + -1.5 x the "
         "ATR at entry, at the next open), the target selling half (the high above the entry price + 2.25 x the ATR at entry, resting, while nothing is sold yet), the "
         "rest (the close below SMA 10 once some is sold)", check(art, A) is art)
     off_bad = []
     for side_, c_ in (("buy", {"src": "close", "offset": 1, "what": "above", "obj": {"num": 1}}),
                       ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "offset": 2}}),
-                      ("buy", {"src": "close", "last": 0, "what": "above", "obj": {"num": 1}}),
+                      ("buy", {"src": "close", "take": "highest", "n": 1, "what": "above", "obj": {"num": 1}}),
                       ("buy", {"src": "close", "offset": -1.5, "what": "above", "obj": {"num": 1}}),
                       ("buy", {"src": "sma:200", "what": "above", "obj": {"src": "sma:200"}}),
                       ("buy", {"src": SW, "offset": -1, "what": "up_swing"}),
@@ -481,20 +533,58 @@ def _selftest():
                       ("sell", {"src": "close", "what": "above", "obj": {"src": "position:entry", "add": {"k": 1, "src": "volume"}}}),
                       ("sell", {"src": "close", "what": "above", "obj": {"src": "position:entry", "add": {"k": "x", "src": "atr:14"}}}),
                       ("sell", {"src": "close", "what": "above", "obj": {"src": "position:entry", "add": {"k": 1, "src": "atr:14", "last": 2}}}),
-                      ("sell", {"src": "close", "what": "above", "obj": {"src": "high", "add": {"k": 1, "src": "macd:12,26,9"}}})):
+                      ("sell", {"src": "close", "what": "above", "obj": {"src": "high", "add": {"k": 1, "src": "macd:12,26,9"}}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "offset": -1, "last": 5}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "n": 5}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "take": "highest"}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "take": "highest", "n": 5, "since": "entry"}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "take": "middle", "n": 5}}),
+                      ("buy", {"src": "close", "what": "above", "obj": {"src": "high", "take": "highest", "since": "entry"}}),
+                      ("buy", {"src": "macd:12,26,9", "take": "highest", "n": 3, "what": "above_signal"}),
+                      ("buyw", {"src": "close", "what": "cross_up", "obj": {"src": "open"}, "each": 3}),
+                      ("buy", {"src": "close", "what": "below", "obj": {"src": "open"}, "each": 1}),
+                      ("sell", {"src": "position:held", "what": "above", "obj": {"num": 3}, "each": 2}),
+                      ("buy", {"src": "position:held", "what": "above", "obj": {"num": 3}}),
+                      ("sell", {"src": "position:held~s/1parsec", "what": "above", "obj": {"num": 3}}),
+                      ("sell", {"src": "trade:gain~s/1D", "what": "above", "obj": {"num": 0}}),
+                      ("sell", {"src": "close", "what": "above", "obj": {"src": "close", "take": "highest", "n": 3}, "take": "highest", "n": 3})):
         try:
-            check(X({"buy": [{"while": [c_]}] if side_ == "buy" else [up], "sell": [dn] if side_ == "buy" else [{"while": [c_]}]}), A)
+            check(X({"buy": [{"when": c_}] if side_ == "buyw" else [{"while": [c_]}] if side_ == "buy" else [up], "sell": [{"while": [c_]}] if side_ == "sell" else [dn]}), A)
         except ValueError as e:
             off_bad.append(str(e))
-    chk("refused by name: an offset ahead (the subject's, the object's) or not a whole number; last 0; a line against itself at the same candles; an offset on swings; an "
-        "offset on a number; at entry or the position in a buy line; at entry beside an offset; an anchor that is not entry; an offset on the position's line; + k x a "
-        "line in other units, k not a number, an added line over its last n, MACD added", len(off_bad) == 16 and "an offset is 0" in off_bad[0] and "an offset is 0" in off_bad[1]
-        and "says nothing" in off_bad[4] and "no offset, no last" in off_bad[5] and "a buy is decided while nothing is held" in off_bad[7] and "a buy is decided while nothing is held" in off_bad[8]
-        and "not counted in" in off_bad[12], off_bad)
+    chk("refused by name: an offset ahead (the subject's, the object's) or not a whole number; a stretch of 1; a line against itself read the same way; an offset on swings; an "
+        "offset on a number; at entry or the position in a buy line; at entry beside an offset; a moment that is not entry; an offset on the position's line; + k x a "
+        "line in other units, k not a number, an added line over 'last'; MACD added; 'last' (replaced, 2026-10-18); a stretch without its highest / lowest; a highest without its "
+        "stretch, or with both; a reading that is neither; since entry in a buy line; MACD's highest; each on a moment, each of 1, each on the book's line; the candles held in a buy "
+        "line, on a size the calendar does not know; the last trade on a size; a line against itself read the same way over a stretch",
+        len(off_bad) == 30 and "an offset is 0" in off_bad[0] and "an offset is 0" in off_bad[1] and "2 or more" in off_bad[2] and "says nothing" in off_bad[4]
+        and "no offset, no at entry" in off_bad[5] and "a buy is decided while nothing is held" in off_bad[7] and "a buy is decided while nothing is held" in off_bad[8]
+        and "not counted in" in off_bad[12] and "'last' was replaced" in off_bad[14] and "'last' was replaced" in off_bad[16] and "say which" in off_bad[17]
+        and "one of them" in off_bad[18] and "one of them" in off_bad[19] and "highest or its lowest, got" in off_bad[20] and "since entry: a sell line's" in off_bad[21]
+        and "candle by candle" in off_bad[22] and "a moment is true on one candle" in off_bad[23] and "2 or more" in off_bad[24] and "stand as they are" in off_bad[25]
+        and "a sell line's" in off_bad[26] and "speaks no words" in off_bad[27] and "only the candles held may name" in off_bad[28] and "says nothing" in off_bad[29], off_bad)
+    # THE TWO IDEAS (2026-10-18): a side at one moment or the highest / lowest over a stretch; a row on each of its last n candles; the book's lines
+    two_ok = X({"buy": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "open~s/1D"}, "each": 3},
+                                   {"src": "close~s/1D", "what": "above", "obj": {"src": "close~s/1D", "take": "highest", "n": 252, "offset": -1}},
+                                   {"src": "trade:gain", "what": "above", "obj": {"num": 0}, "not": True}]}],
+                "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "high~s/1D", "take": "highest", "since": "entry", "add": {"k": -2.5, "src": "atr:14~s/1D", "at": "entry"}}}]},
+                         {"while": [{"src": "position:held~s/1D", "what": "below", "obj": {"num": 10}, "not": True}]},
+                         {"while": [{"src": "low~s/1D", "take": "lowest", "n": 3, "what": "below", "obj": {"src": "position:entry"}}]}]})
+    chk("THE TWO IDEAS accepted: three red candles as one row on each of the last 3; the close above the highest close of the last 252 ending 1 back; not the last trade's gain "
+        "above 0; the trailing stop - the close below the highest high since entry + -2.5 x the ATR at entry; held at least 10 candles of 1 day (not below 10); the lowest low of "
+        "the last 3 below the entry price", check(two_ok, A) is two_ok)
+    gone = []
+    for rr in (X({"buy": [{"while": [{"src": "close", "what": "above", "obj": {"num": 1}}]}], "sell": [{"while": [{"fact": "held", "op": ">=", "r": 10}]}]}),
+               X({"buy": [{"while": [{"fact": "lost"}]}], "sell": [dn]}), X({"buy": [{"while": [{"fact": "paid", "not": True}]}], "sell": [dn]})):
+        try:
+            check(rr)
+        except ValueError as e:
+            gone.append(str(e))
+    chk("the position-held and last-trade rows are lines now: each refused by name, to add again", len(gone) == 3 and all("are lines now" in g for g in gone), gone)
     good = X({"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal"}, "while": [{"src": "close", "what": "above", "obj": {"src": "sma:200"}}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}, "not": True}]},
                       {"while": [{"src": SW, "what": "up_swing"}, {"src": "close", "what": "above", "obj": {"src": "ema:20"}}]}],
-              "sell": [{"when": {"src": "rsi:14", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"fact": "lost", "not": True}]})]})
-    chk("a rule in every word kind is accepted: a MACD cross with the close above an average and a negated level as conditions, a line of conditions alone (in an up-swing, the close above an EMA), a level's cross, a swing event with its delay and a trade fact",
+              "sell": [{"when": {"src": "rsi:14", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"src": "trade:gain", "what": "above", "obj": {"num": 0}}]})]})
+    chk("a rule in every word kind is accepted: a MACD cross with the close above an average and a negated level as conditions, a line of conditions alone (in an up-swing, the close above an EMA), a level's cross, a swing event with its delay and the last trade's gain",
         check(good) is good)
     bad = []
     for rr in (X({"buy": [up]}),
@@ -523,18 +613,6 @@ def _selftest():
     chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing a line it is not comparable with; MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution beside the lines; rising (not a word); the price words (deleted 2026-10-16); a line without its execution, one not of the three; a buy line's part; a part of 0; an unclear minute neither hit nor missed; greater by (deleted 2026-10-17) - each an error",
         len(bad) == 19 and "before the rules' vocabulary" in bad[9] and "is not a while of" in bad[12] and "each line states its execution" in bad[13] and "a sell line sells a share" in bad[15]
         and "is not a while of" in bad[18], bad)
-    held_ok = X({"buy": [{"when": {"src": "rsi:2~s/1D", "what": "cross_down", "obj": {"num": 5}}}],
-                 "sell": [{"while": [{"fact": "held", "op": ">=", "r": 10, "res": "1D"}]}, {"while": [{"fact": "held", "op": "<=", "r": 3}, {"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}]}]})
-    held_bad = []
-    for rr in (X({"buy": [{"while": [{"fact": "held", "op": ">=", "r": 2}]}], "sell": [{"while": [{"fact": "held", "op": ">=", "r": 2}]}]}),
-               X({"buy": held_ok["buy"], "sell": [{"while": [{"fact": "held", "op": "=", "r": 2}]}]}),
-               X({"buy": held_ok["buy"], "sell": [{"while": [{"fact": "held", "op": ">=", "r": 2, "res": "1parsec"}]}]})):
-        try:
-            check(rr)
-        except ValueError as e:
-            held_bad.append(str(e))
-    chk("THE POSITION HELD: a sell line held at least 10 candles of 1 day, or at most 3 of the chart's beside a level - accepted; refused in a buy line, "
-        "with an unknown comparison, with candles of no size", check(held_ok) is held_ok and len(held_bad) == 3 and all("the position held only on a sell line" in b for b in held_bad), held_bad)
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
