@@ -541,9 +541,10 @@
     const nP = $("secStack") ? $("secStack").querySelectorAll(".secpane").length : 0, nS = $("secStack") ? $("secStack").querySelectorAll("svg").length : 0;
     // THE WINDOW'S GAIN, SERVED (2026-10-03): every pane's gain against its own candles over the window (the suite's own reading of the convention, one rule at every size: the first candle's open -> the last close), each excess = its gain less SPY's, the panes in order of excess
     const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
-    await until(() => hdrs().length >= 12 && hdrs().filter(h => /vs SPY/.test(h.textContent)).length >= 11, 30000); paint();
-    const iv = $("stockInterval").value;
     const shown = (txt, lbl) => { const m = new RegExp(lbl + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
+    const gainUp = h => { const b = h.querySelector("b"); return !!b && shown(h.textContent, b.textContent) != null; };   // the header shows its own gain (SPY's lands with SPY's candles - the gate on 8ad4389 read before it did)
+    await until(() => hdrs().length >= 12 && hdrs().every(gainUp) && hdrs().filter(h => /vs SPY/.test(h.textContent)).length >= 11, 30000); paint();
+    const iv = $("stockInterval").value;
     const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // the pane's own candles over the window, read through the one loader
     const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: shown(h.textContent, "vs SPY"), want: truth(tk) }; });
     const spyRow = rowsG.find(r2 => r2.shown === "SPY"), etfs = rowsG.filter(r2 => r2.shown !== "SPY");
