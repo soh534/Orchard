@@ -186,6 +186,23 @@ def _signal_runs(cfg, src, cal, end):
     if spec.startswith("rule:"):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
+        if rule.get("universe"):                                        # A STRATEGY OVER ITS UNIVERSE (2026-10-20): the rule on every name of it over the run, each its own book
+            import derivations
+            import selection as SEL
+            names = SEL.universe_names(rule["universe"])
+            if not names:
+                raise ValueError("the universe holds no name the world knows")
+            n_c = XT.count(cal, int(dq._load()["matrix"]["starts"][0]), int(end), res, _c.SESSION)
+            if len(names) * n_c > RUN_BUDGET:
+                raise ValueError("this strategy over %d names at %s would decide %s times - more than this machine runs in a session; chart larger candles or a smaller universe" % (len(names), XT.words(res), "{:,}".format(len(names) * n_c)))
+            books, halted = [], None
+            for k, nm in enumerate(names):
+                derivations.tick(k, len(names))
+                for r in RS.run_rule(nm, rule, src, cal, res=res, end=end):
+                    books.append((nm, r["result"].fills))
+                    if r["result"].halted and halted is None:
+                        halted = r["result"].halted
+            return books, halted
         runs = RS.run_rule(tk, rule, src, cal, res=res, end=end)
     elif _engine_strategy(spec):
         import swing_strategy as SS
@@ -272,14 +289,19 @@ def _of_book(pnl, eq):
     return (100 * pnl / eq) if (eq is not None and eq > 0) else None
 
 
-def account(G, books, b):
+def account(G, books, b, shares="one"):
     """THE BOOK AS THE PANE COUNTS IT (library/trades.py, the one source of trades): the engine's books [(ticker, fills)] on the grid's
     candles through b -> {trades (trades.on_candles, each with its worth when it opened), value (the book's value at each close), held
-    (what it holds there), closes (the prices it is marked at)}."""
+    (what it holds there), closes (the prices it is marked at)}. `shares`: "one" - one book, one position at a time (a rotation among
+    names is one book); "equal" - every name its own book with an equal share, the whole their mean (a strategy over a universe,
+    2026-10-20: trades.value_many)."""
     n = b + 1
     closes = {tk: list((G["px"].get(tk) or [None] * len(G["starts"]))[:n]) for tk, _f in books}
     oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
-    val, held = T.value(oc["trades"], closes, n)
+    if shares == "equal":
+        val, held = T.value_many(oc["trades"], closes, n, [tk for tk, _f in books])
+    else:
+        val, held = T.value(oc["trades"], closes, n)
     return {"trades": oc["trades"], "value": val, "held": held, "closes": closes}
 
 
@@ -288,6 +310,8 @@ def _held_of(h):
     stock's share of the value, signed} (a short; a long after a part was given back)."""
     if h is None:
         return CASH
+    if "side" not in h:
+        return h                                                      # many books, equal shares (2026-10-20): already {ticker: its share of the whole}
     if h["side"] > 0 and h["held"] == 1.0:
         return h["key"]
     return {h["key"]: h["w"]}
@@ -308,6 +332,16 @@ def _leg(G, t_, a):
     return _with_gain(leg)
 
 
+def _shares_of(cfg):
+    """How a run's books share the money: equal shares over a universe (a rule carrying one), else one book."""
+    spec = str(cfg.get("spec") or "")
+    if cfg.get("strategy") == "signal" and spec.startswith("rule:"):
+        import indicators as I
+        import rules as RL
+        return "equal" if RL.decode(I.split_costs(spec)[0]).get("universe") else "one"
+    return "one"
+
+
 def backtest(G, cfg, books, a, b, bench=None):
     """The accounting of the engine's books over the grid's candles a..b -> (the browser's bt object (JSON-ready): held / eq / spyEq / PF /
     dd / ddBench / legs / basket / a / b, the book's account). The equity is the book's value relative to its value at a's close; every
@@ -315,7 +349,7 @@ def backtest(G, cfg, books, a, b, bench=None):
     otherwise)."""
     strat = STRATEGIES[cfg["strategy"]]
     N = len(G["starts"])
-    acct = account(G, books, b)
+    acct = account(G, books, b, _shares_of(cfg))
     val = acct["value"]
     eq = [1.0] * N
     for i in range(a, b + 1):
@@ -493,6 +527,14 @@ def _selftest():
     L = lambda bt: [(x["inIdx"], x["outIdx"], round(x["inPrice"], 4), round(x["outPrice"], 4), x["why"]) for x in bt["legs"]]
     near = lambda a2, b2: abs(a2 - b2) < 1e-9
     try:
+        G2 = {"starts": G["starts"], "ends": G["ends"], "px": {"X": list(px), "Y": [50.0] * N}, "o": {"X": list(px), "Y": [50.0] * N}}
+        acctE = account(G2, [("X", [F(2, "BUY", 100.0, "turn")]), ("Y", [F(3, "BUY", 50.0, "turn")])], 6, "equal")
+        import base64 as _b64, json as _json
+        spec_u = "rule:" + _b64.urlsafe_b64encode(_json.dumps({"buy": [{"exec": "next_open", "while": [{"src": "close", "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close", "what": "below", "obj": {"num": 0}}]}], "universe": {"list": ["X", "Y"]}}).encode()).decode().rstrip("=")
+        btE, _a = backtest(G2, {"strategy": "signal", "W": 5, "ticker": "X", "spec": spec_u}, [("X", [F(2, "BUY", 100.0, "turn")]), ("Y", [F(3, "BUY", 50.0, "turn")])], 0, 6, bench="X")
+        chk("EQUAL SHARES OVER A UNIVERSE (2026-10-20): X bought at 100 (candle 2) and Y at 50 (candle 3) held together - the whole's value at candle 4 the mean of 1.20 and 1.00, both names held, each its share of the whole; the pane's record (a rule carrying a universe) says the same, two names held, two legs",
+            abs(acctE["value"][4] - 1.1) < 1e-12 and set(acctE["held"][4]) == {"X", "Y"} and abs(sum(acctE["held"][4].values()) - 1.0) < 1e-12
+            and abs(btE["eq"][4] - 1.1) < 1e-12 and set(btE["held"][4]) == {"X", "Y"} and len(btE["legs"]) == 2, (acctE["value"], acctE["held"][4], btE["eq"][4], btE["held"][4]))
         btG, _ = run_([F(2, "BUY", 100.0, "turn")], b=6)
         chk("an open leg ends at the window's end (candle 6), marked at its close; its moments its candles' starts", L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 6000, L(btG))
         btJ, ldJ = run_([F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit")])

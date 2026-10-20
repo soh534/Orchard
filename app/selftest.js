@@ -4110,6 +4110,62 @@
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
   });
+  // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
+  // equal shares), its trades their sum, what it holds at the end named among the three
+  await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, the words, the whole equals the mean of the three names' own runs, their trades summed", async () => {
+    const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, the words, the whole equals the mean of the three names' own runs, their trades summed";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      const s50 = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 50, sres: "1D" };
+      activeInds.push(s50); renderChips();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/1D") !== undefined && ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = !!v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); ruleEdRender(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); ruleEdRender(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      const spec1 = indSpec(d, 0, 10);                                                      // the rule on this chart alone
+      set("rule", "universe", "sp500");
+      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && !el("rule", "universeList") && ruleText(d).startsWith("on the S&P 500");
+      set("rule", "universe", "list");
+      const emptyUnfinished = ruleServer(d, 0, 10) === null && !!el("rule", "universeList");  // a list naming nothing is unfinished
+      set("rule", "universeList", "AAPL, MSFT, NVDA, ZZZZQ");                                   // typed: the server names the holders; one no security holds
+      const ids = [ID.AAPL, ID.MSFT, ID.NVDA];
+      await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000);
+      const box = el("rule", "universeList"), unknownSaid = !!box && box.value.endsWith("ZZZZQ") && ed.textContent.includes("no security holds ZZZZQ now");   // the unknown name stays in the box and is said beside it
+      const asWritten = canon(ruleServer(d, 0, 10).universe) === canon({ list: ids });
+      const said = ruleText(d).startsWith("on a list: AAPL, MSFT, NVDA   \u00b7   buy: ");
+      const specU = indSpec(d, 0, 10);
+      const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
+      const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;                                     // from the run's first candle: every book worth 1 there, so the whole is the plain mean
+      const bt = (tk, spec) => fetch("/backtest?strategy=signal&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open").then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j.bt; });
+      const [whole, ...singles] = await Promise.all([bt(ID.AAPL, specU), ...ids.map(tk => bt(tk, spec1))]);
+      const n = whole.eq.length, sameN = singles.every(s => s.eq.length === n);
+      let maxDiff = 0;
+      for (let k = 0; k < n && sameN; k++) { maxDiff = Math.max(maxDiff, Math.abs(whole.eq[k] - (singles[0].eq[k] + singles[1].eq[k] + singles[2].eq[k]) / 3)); }
+      const legsSum = singles.reduce((a, s) => a + s.legs.length, 0), legsOk = whole.legs.length === legsSum && legsSum > 30;
+      const heldEnd = whole.held[n - 1], heldOk = heldEnd === null || (typeof heldEnd === "object" && Object.keys(heldEnd).every(k => ids.includes(k)));
+      $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indOn").value = "tk:"; $("indOn").dispatchEvent(new Event("change")); $("indOnTk").value = "nvda";   // a typed ticker outside the page's own names, through the add button
+      const nAdd = activeInds.length; $("indAdd").click();
+      await until(() => activeInds.length > nAdd, 15000);
+      const typedOn = activeInds[activeInds.length - 1].on === ID.NVDA; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); $("indOnTk").value = "";
+      ok = kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk;
+      note = "kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid +  + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs mean of three max diff " + maxDiff.toExponential(1)
+        + " · legs " + whole.legs.length + " = " + singles.map(s => s.legs.length).join("+") + " " + legsOk + " · held at the end " + JSON.stringify(heldEnd) + " " + heldOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
+    log(ok, NAME, note);
+  });
   await step("a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand", async () => {
     const NAME = "a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
