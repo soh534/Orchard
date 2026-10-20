@@ -81,6 +81,8 @@ def refusal(rule):
                 return "a cluster's line has its closes alone: read the swings on the closes (%s reads highs and lows)" % c["src"]
             continue
         for src, _col in RS._value_keys(dict(c, src=base)):
+            if I.universe_line(src) is not None:                              # a universe's line (breadth) is closes alone: a cluster's rule may read it
+                continue
             parts = [I._OPERAND.match(p.strip()).group(1) for p in src.split(I.RATIO_SEP)] if I.RATIO_SEP in src else [src]
             for sp in parts:
                 if (I.REGISTRY.get(I.parse_spec(sp)[0]) or (None, None))[1] != "c":
