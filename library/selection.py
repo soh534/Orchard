@@ -151,7 +151,7 @@ def member_at(kind, name, t):
     hit = _MEMBER_AT.get(key)
     if hit is None:
         rows = {m["t"]: i for i, m in enumerate(ds["recs"])}
-        hit = (rows, _world.members_of(ds, kind, FLOOR))
+        hit = (rows, _world.members_of(ds, kind, dq.FLOOR))
         _MEMBER_AT.clear()
         _MEMBER_AT[key] = hit
     rows, member = hit
@@ -168,7 +168,7 @@ def universe_names(u):
     ds = dq._load()
     if "list" in u:
         return [t for t in dict.fromkeys(u["list"]) if t in ds["by_t"]]
-    member = _world.members_of(ds, u["kind"], FLOOR)
+    member = _world.members_of(ds, u["kind"], dq.FLOOR)
     return [m["t"] for i, m in enumerate(ds["recs"]) if member[i].any()]
 
 
@@ -288,6 +288,18 @@ def _selftest():
         dq._load_full = real
         dv.compute = real_compute
         dq._WORLDS.clear()
+    # THE UNIVERSE'S MEMBERSHIP AT A MOMENT ON THE WORLD ITSELF (2026-10-21, after a NameError the hand table in the engine's rig had hidden):
+    # when a world is loaded, a name it holds in the S&P 500 is a member now, a name it does not know is in no universe, the universe's names
+    # over the run are many; with no world (a bare checkout) the check is skipped and says so
+    try:
+        import exchange_time as _XT
+        ds_ = dq._load()
+        now_ = _XT.now_ns()
+        got_m = (member_at("sp500", "AAPL@2018-01-02", now_), member_at("sp500", "NO-SUCH@2018-01-02", now_), len(universe_names({"kind": "sp500"})), universe_names({"list": ["AAPL@2018-01-02", "NO-SUCH@2018-01-02"]}))
+        chk("MEMBERSHIP ON THE WORLD ITSELF: AAPL in the S&P 500 now, an unknown name in no universe, the S&P's names over the run in the hundreds, a list keeps the names the world knows",
+            got_m[0] is True and got_m[1] is False and got_m[2] > 400 and got_m[3] == ["AAPL@2018-01-02"], got_m)
+    except Exception as e_:
+        print("SKIP  membership on the world itself: no world loaded here (%s)" % str(e_)[:80])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

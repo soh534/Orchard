@@ -270,7 +270,7 @@ class Sourced:
     chart shows there. A source is read from its first trading day (an indicator reads as much as it needs). advance() gives the
     values of the candles it fed, one per candle with its end: the line's own candles (Rule keeps them)."""
 
-    def __init__(self, spec, col=None, rule_res=None):
+    def __init__(self, spec, col=None, rule_res=None, own=None):
         base, tk, sres = I.split_source(spec)
         self.tk, self.sres = tk, sres or rule_res
         self.swing = RL.family(base) == "swings"
@@ -279,7 +279,8 @@ class Sourced:
         if ul is not None:                                                # A UNIVERSE'S LINE (breadth, 2026-10-20): fed through the door under its own name, an indicator of it stepped over its values
             if self.swing or col is not None:
                 raise ValueError("a universe's line is a value: %r" % spec)
-            self.line = ul[1]
+            import rank as _rk
+            self.line = ul[1] + "~s" + (tk or own or "") if _rk.is_spec(ul[1]) else ul[1]   # A RANK is read for a security (2026-10-21): the tagged one, else the run's own name
             for o in ul[0]:
                 om, okind, ofan = I.machine(o)
                 if okind != "c" or ofan:
@@ -360,7 +361,7 @@ def _value_keys(c):
     f = RL.family(c["src"])
     if f == "macd":
         return [(c["src"], col) for col in ("line", "sig")]
-    if f != "line":
+    if f not in ("line", "rank"):                                   # a rank is a value too (2026-10-21): a place against a count
         return []
     return [(s_, None) for s_ in _reads(c)]
 
@@ -562,8 +563,8 @@ class Rule(CS.CandleStrategy):
         self._begin()
         self._sw = {s: SwingWords(s) for s in self.swing_src if not self._ext(s)}
         self._val = {k: ValueWords(*k) for k in self.value_src if not self._ext(k[0])}
-        self._xw = {(s, None): Sourced(s, None, self.cres) for s in self.swing_src if self._ext(s)}   # a word without a source reads the chart's size
-        self._xw.update({k: Sourced(k[0], k[1], self.cres) for k in self.value_src if self._ext(k[0])})
+        self._xw = {(s, None): Sourced(s, None, self.cres, own=self._name) for s in self.swing_src if self._ext(s)}   # a word without a source reads the chart's size
+        self._xw.update({k: Sourced(k[0], k[1], self.cres, own=self._name) for k in self.value_src if self._ext(k[0])})
         self._t_step = None                                         # the moment of the step just taken: which lines are read at it (_due)
         self._partial_step = False                                  # the step is a decision before a close, on the candle so far
         self._t_last = None                                         # the moment of the last step: a source's events after it are this step's
@@ -803,6 +804,16 @@ class Rule(CS.CandleStrategy):
                 if a is None or b is None:
                     return None
                 return a > b if up else a < b
+        elif f == "rank":                                           # A PLACE IN THE UNIVERSE'S ORDERING against a count (2026-10-21): within the top n = the rank at most n
+            o = c.get("obj") or {}
+            inside = w in ("top", "enter")
+
+            def state(back):
+                a = self._line(c["src"], back, c)
+                b = self._object(o, back)
+                if a is None or b is None:
+                    return None
+                return a <= b if inside else a > b
         else:
             o = c.get("obj") or {}
             up = w in ("cross_up", "above")
@@ -819,7 +830,7 @@ class Rule(CS.CandleStrategy):
                 if a is None or b is None or a is FILL or b is FILL or isinstance(b, tuple):
                     return None                                     # an entry price not known yet (the fill to come) decides nothing
                 return a > b if up else a < b
-        cross = w.startswith("cross_")
+        cross = w.startswith("cross_") or w in ("enter", "leave")
         s0 = state(t)
         if not cross or s0 is None:
             return None if s0 is None else bool(s0)
@@ -1352,6 +1363,47 @@ def _selftest():
         pk_ok = False
         pk_err = e_pk
     chk("A RULE WITH A UNIVERSE PICKLES (the chart's machine cache does it to every machine): by kind and by list", pk_ok, None if pk_ok else pk_err)
+    # A RANK READ BY A RULE (2026-10-21): three members' closes in a matrix built in memory, T among them; the rule on T buys while T is
+    # within the top 1 by SMA 2 of the close (the largest average), sells when outside - decided at each close from the ranks as they stood
+    import rank as _rk
+    import dataset_query as _dq2
+    import numpy as np
+    rd = [d for d in cal.dates if d >= "2025-03-03"][:8]
+    rst = [XT.stretch(cal, d, d) for d in rd]
+    r_cl = {"A": [10, 10, 10, 10, 10, 10, 10, 10], "B": [12, 12, 12, 12, 12, 12, 12, 12], "T": [8, 9, 13, 14, 15, 11, 9, 9]}
+    # SMA 2: A 10, B 12 from slot 1; T: 8.5, 11, 13.5, 14.5, 13, 10, 9 at slots 1..7 -> T's rank: 3, 2, 1, 1, 1, 2 (10 ties A: both 2nd), 3 (slot 0: none)
+    # within the top 1 at slots 3, 4, 5 -> bought at slot 4's open; outside at slot 6's close -> sold at slot 7's open
+
+    class _RankMatrix:
+        def __init__(self, size, a, b, parts):
+            sl = [(s_, e_) for s_, e_ in XT.slots(cal, int(a), int(b), size, parts) if rst[0][0] <= s_ < rst[-1][1]]
+            self.starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
+            self.ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
+            self.m, self.n, self.ids, self.fields = len(sl), 3, ["A", "B", "T"], ["c"]
+            days = XT.days_of(cal, self.starts) if self.m else np.zeros(0, dtype=np.int64)
+            k0 = int(XT.days_of(cal, np.array([rst[0][0]], dtype=np.int64))[0])
+            self._c = np.array([[float(r_cl[n_][int(k) - k0]) for k in days] for n_ in self.ids]) if self.m else np.zeros((3, 0))
+            self.member = np.ones((3, self.m), dtype=bool)
+
+        def vals(self, field, j0, j1, masked=True):
+            return self._c[:, j0:j1]
+
+    _rk.MATRIX = lambda kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
+    _rk._TABLES.clear()
+    load_was2 = _dq2._load
+    _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0}
+    try:
+        tape_r = {"T": [{"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(rd, r_cl["T"])]}
+        rule_r = {"buy": [{"while": [W("rank~usp500(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2)", "nottop", {"num": 1})]}]}
+        got_r = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        rule_e = {"buy": [{"when": W("rank~usp500(sma:2)", "enter", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2)", "leave", {"num": 1})}]}
+        got_e = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_e, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+    finally:
+        _rk.MATRIX = None
+        _rk._TABLES.clear()
+        _dq2._load = load_was2
+    chk("A RANK READ BY A RULE: T within the top 1 by SMA 2 at slots 3-5 - bought at slot 4's open, sold at slot 7's open (a tie at slot 6 shares 2nd place); 'enters the top' / 'leaves the top' fire the same trade as moments",
+        got_r == [(4, "BUY"), (7, "SELL")] and got_e == [(4, "BUY"), (7, "SELL")], (got_r, got_e))
     # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
     # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
     import breadth as _br
