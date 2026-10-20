@@ -2010,14 +2010,17 @@ async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-
 }
 const UNIVERSE_WORDS = { sp500: "the S&P 500", sp500macro: "the S&P 500 + macro", world: "the World (liquid names + macro atoms)" };   // A STRATEGY'S UNIVERSE (2026-10-20): the treemap's three, as they stood at each decision; or a list of names
 function universeWords(d) { const u = d.universe; if (!u) { return "this chart"; } if (u.kind) { return UNIVERSE_WORDS[u.kind] || u.kind; } return "a list: " + (u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))).join(", "); }
-function ruleExecHtml(d, esc) {                      // the editor's execution row: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides
-  const P = (_rulePanels[d.id] || {}).p;
+function ruleTradesHtml(d, esc) {
   const u = d.universe || null, uk = u ? (u.kind || "list") : "";
-  let h = `<div class="rline"><span class="rword">trades:</span><select data-p="rule" data-f="universe" title="WHAT THE STRATEGY TRADES (2026-10-20): this chart's security; or every name of a universe as it stood at each decision - each name its own book, equal shares, the whole their mean; or a list of names">`
+  return `<div class="rsec"><span class="rhead">TRADES</span><div class="rline"><select data-p="rule" data-f="universe" title="WHAT THE STRATEGY TRADES: this chart's security; or every name of a universe as it stood at each decision - each name its own book, equal shares, the whole their mean; or a list of names">`
     + [["", "this chart"], ["sp500", "the S&P 500"], ["sp500macro", "the S&P 500 + macro"], ["world", "the World (liquid names + macro atoms)"], ["list", "a list ..."]].map(([v, t]) => `<option value="${v}"${uk === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`
     + (uk === "list" ? `<input data-p="rule" data-f="universeList" placeholder="tickers, comma-separated" style="width:260px" value="${esc([...(u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))), ...(d.unknownTickers || [])].join(", "))}" title="the names, as tickers: each resolved to the security holding it now">`
       + ((d.unknownTickers || []).length ? `<span style="color:#ff4dd2;font-size:11px"> no security holds ${esc(d.unknownTickers.join(", "))} now</span>` : "") : "")   // a typed name no security holds stays in the box and is said (chip state, so a redraw keeps it)
-    + `</div><div class="rline"><span class="rword">execution: each line's own, in its header</span>`;
+    + `</div></div>`;
+}
+function ruleExecHtml(d, esc) {                      // the editor's execution row: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides
+  const P = (_rulePanels[d.id] || {}).p;
+  let h = `<div class="rline"><span class="rword">execution: each line's own, in its header</span>`;
   if (P && P.unclear && P.unclear.state === "choose") { h += `<select data-p="rule" data-f="unclear"><option value="">unclear minute ...</option>` + ["hit", "missed"].map(v => `<option value="${v}"${d.unclear === v ? " selected" : ""}>${EXEC_WORDS.unclear[v]}</option>`).join("") + "</select>"; }
   else if (P && P.unclear && P.unclear.state === "none") { h += `<span class="rword">${esc(P.unclear.text)}</span>`; }
   if (P && P.error) { h += `<span class="rword" style="color:#ff4dd2">${esc(P.error)}</span>`; }
@@ -2219,7 +2222,7 @@ function ruleEdRender() {
     + `<div class="rline"><button data-act="addc" data-p="${p}">+ and</button><span class="rword rsay">\u2192 ${k} ${esc(ruleLineWords(ln))}</span></div></div>`;
   const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? "#13c08a" : "#f0455a"}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(k, ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
   const ready = !!ruleServer(d, 0, 10);
-  box.innerHTML = head + secHtml("buy", "BUY") + secHtml("sell", "SELL")
+  box.innerHTML = head + ruleTradesHtml(d, esc) + secHtml("buy", "BUY") + secHtml("sell", "SELL")
     + ruleExecHtml(d, esc)
     + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : ["buy", "sell"].some(k => d.rule[k].length && d.rule[k].every(ruleLineOff)) ? "   \u2190 every " + ["buy", "sell"].filter(k => d.rule[k].length && d.rule[k].every(ruleLineOff)).join(" and every ") + " line is switched off: nothing is asked of the server" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`;
   box.insertAdjacentHTML("beforeend", savedHtml(d, esc));   // save / replace / delete, bottom right

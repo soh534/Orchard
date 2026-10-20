@@ -4151,6 +4151,9 @@
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;                                     // from the run's first candle: every book worth 1 there, so the whole is the plain mean
       const bt = (tk, spec) => fetch("/backtest?strategy=signal&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open").then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j.bt; });
       const [whole, ...singles] = await Promise.all([bt(ID.AAPL, specU), ...ids.map(tk => bt(tk, spec1))]);
+      const ri = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(specU)).then(x => x.json());   // the chart's own path for the same rule (its machine cache pickles the machine)
+      const chartErr = ri.error || ((ri.meta || {})[specU] || {}).error || null, chartRects = (ri.rects && ri.rects[specU] || []).filter(x => x.a >= 0).length;   // every trade drawn, the open one too
+      const chartOk = !chartErr && chartRects === singles[0].legs.length;
       const n = whole.eq.length, sameN = singles.every(s => s.eq.length === n);
       let maxDiff = 0;
       for (let k = 0; k < n && sameN; k++) { maxDiff = Math.max(maxDiff, Math.abs(whole.eq[k] - (singles[0].eq[k] + singles[1].eq[k] + singles[2].eq[k]) / 3)); }
@@ -4160,9 +4163,10 @@
       const nAdd = activeInds.length; $("indAdd").click();
       await until(() => activeInds.length > nAdd, 15000);
       const typedOn = activeInds[activeInds.length - 1].on === ID.NVDA; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); $("indOnTk").value = "";
-      ok = kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk;
-      note = "kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid +  + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs mean of three max diff " + maxDiff.toExponential(1)
-        + " · legs " + whole.legs.length + " = " + singles.map(s => s.legs.length).join("+") + " " + legsOk + " · held at the end " + JSON.stringify(heldEnd) + " " + heldOk;
+      ok = kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk && chartOk;
+      note = "kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs mean of three max diff " + maxDiff.toExponential(1)
+        + " · legs " + whole.legs.length + " = " + singles.map(s => s.legs.length).join("+") + " " + legsOk + " · held at the end " + JSON.stringify(heldEnd) + " " + heldOk
+        + " · the chart's own path: " + (chartErr || chartRects + " trades on AAPL, its own run " + singles[0].legs.length) + " " + chartOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
