@@ -247,6 +247,31 @@ def value(placed, closes, n):
     return val, held
 
 
+def value_many(placed, closes, n, keys):
+    """THE WHOLE OF MANY BOOKS, EQUAL SHARES (2026-10-20, a strategy over a universe): each key's trades valued as its own book (value),
+    the whole at each close the mean of the books (each began at 1 with an equal share; nothing resets); each trade's "e0" its worth in the
+    whole (its book's over the count); what is held at each close {key: its share of the whole, signed} over every key (None flat).
+    `keys` names the books (one with no trade is worth 1 throughout)."""
+    N = len(keys)
+    vals, helds = [], []
+    for key in keys:
+        own = [t_ for t_ in placed if t_["key"] == key]
+        v, h = value(own, closes, n)
+        for t_ in own:
+            t_["e0"] = t_["e0"] / N
+        vals.append(v)
+        helds.append(h)
+    val = [sum(v[k] for v in vals) / N for k in range(n)]
+    held = []
+    for k in range(n):
+        d = {}
+        for v, h in zip(vals, helds):
+            if h[k] is not None:
+                d[h[k]["key"]] = h[k]["w"] * v[k] / (val[k] * N)
+        held.append(d or None)
+    return val, held
+
+
 def in_window(placed, closes, val, a, b):
     """THE TRADES' RESULTS INSIDE A WINDOW of the grid's candles - from candle a's close to candle b's (value's trades, each with its
     "e0"), in units of the book's value at a's close: each part given back inside the window its share of the move from where the window
@@ -362,6 +387,19 @@ def _selftest():
     chk("REFUSED BY NAME: a fill adding to an open trade; a fill reversing it through flat; two positions held at once in the book's value",
         raises(lambda: of_fills([F(1, "BUY", 1.0, 10.0), F(2, "BUY", 1.0, 11.0)])) and raises(lambda: of_fills([F(1, "BUY", 1.0, 10.0), F(2, "SELL", 2.0, 11.0)]))
         and raises(lambda: value(on_candles([("A", [F(1, "BUY", 1.0, 10.0)]), ("B", [F(2, "BUY", 1.0, 10.0)])], st, en, {})["trades"], {}, 8)))
+    # THE WHOLE OF MANY BOOKS, EQUAL SHARES (2026-10-20): X bought at 100 on candle 1, sold at 120 on candle 3 (+20%); Y bought at 50 on candle 2, held
+    # to the end at 55 (+10%); Z never traded. The whole = the mean of three books; what is held names each book's share of the whole
+    import numpy as np
+    stw = np.arange(6, dtype=np.int64) * 10 ** 9
+    fx = [F(1, "BUY", 1.0, 100.0), F(3, "SELL", 1.0, 120.0)]
+    fy = [F(2, "BUY", 1.0, 50.0)]
+    clw = {"X": [100, 100, 110, 120, 120, 120], "Y": [50, 50, 50, 52, 54, 55], "Z": [10] * 6}
+    ocw = on_candles([("X", fx), ("Y", fy)], stw, stw + 10 ** 9, clw)
+    vw, hw = value_many(ocw["trades"], clw, 6, ["X", "Y", "Z"])
+    want_w = [1.0, 1.0, (1.1 + 1.0 + 1.0) / 3, (1.2 + 1.04 + 1.0) / 3, (1.2 + 1.08 + 1.0) / 3, (1.2 + 1.1 + 1.0) / 3]
+    chk("THE WHOLE OF MANY BOOKS: X's +20%, Y's +10% held, Z idle - the whole the mean of the three at each close; at candle 2 X and Y held, each a third of the whole scaled by its own book; at candle 4 only Y",
+        all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(vw, want_w)) and set(hw[2]) == {"X", "Y"} and abs(hw[2]["X"] - 1.1 / (3 * vw[2])) < 1e-12 and set(hw[4]) == {"Y"} and hw[0] is None
+        and abs(sum(t_["e0"] for t_ in ocw["trades"]) - 2 / 3) < 1e-12, (vw, hw))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

@@ -136,6 +136,42 @@ _KEPT = OrderedDict()                              # (recipe, dataset mtime) -> 
 _KEPT_LOCK = threading.Lock()
 
 
+_MEMBER_AT = {}
+
+
+def member_at(kind, name, t):
+    """IS `name` IN THE UNIVERSE `kind` AT THE MOMENT t (2026-10-20, a strategy's universe)? The world's membership per kept trading day
+    (world.members_of - the index's members that day, the dollar-volume floor as it stood) read at the kept day holding t; a moment past
+    the kept days (the session under way) reads the last kept day's. A name the world does not know is in no universe."""
+    import numpy as np
+    import world as _world
+    ds = dq._load()
+    mx = ds["matrix"]
+    key = (kind, ds["mtime"])
+    hit = _MEMBER_AT.get(key)
+    if hit is None:
+        rows = {m["t"]: i for i, m in enumerate(ds["recs"])}
+        hit = (rows, _world.members_of(ds, kind, FLOOR))
+        _MEMBER_AT.clear()
+        _MEMBER_AT[key] = hit
+    rows, member = hit
+    i = rows.get(name)
+    if i is None:
+        return False
+    j = min(int(np.searchsorted(mx["ends"], int(t) - 1, side="right")), len(mx["ends"]) - 1)
+    return bool(member[i, j])
+
+
+def universe_names(u):
+    """The names a universe holds over the run: a list's (those the world knows), or every name in the universe on any kept trading day."""
+    import world as _world
+    ds = dq._load()
+    if "list" in u:
+        return [t for t in dict.fromkeys(u["list"]) if t in ds["by_t"]]
+    member = _world.members_of(ds, u["kind"], FLOOR)
+    return [m["t"] for i, m in enumerate(ds["recs"]) if member[i].any()]
+
+
 def members(recipe):
     """The group's names, computed from its recipe in the world as of the moment it is chosen from (kept per recipe and dataset)."""
     key = (encode(recipe), dq._load_full()["mtime"])

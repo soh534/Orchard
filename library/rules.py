@@ -427,9 +427,28 @@ def check_rows(rule, chart=None):
     return _check(rule, chart, False)
 
 
+UNIVERSES = ("sp500", "sp500macro", "world")        # THE UNIVERSE A STRATEGY TRADES (2026-10-20): the treemap's three (dataset_query.umask), or a list of names
+
+
+def universe_bad(u):
+    """Why a rule's universe is not one (None: it is): {"kind": one of UNIVERSES} - its members as they stood at each decision - or
+    {"list": [ids]} - the named securities, at least one."""
+    if not isinstance(u, dict) or set(u) not in ({"kind"}, {"list"}):
+        return "a universe is {kind: one of %s} or {list: [names]}: %r" % (", ".join(UNIVERSES), u)
+    if "kind" in u and u["kind"] not in UNIVERSES:
+        return "a universe the treemap has (%s): %r" % (", ".join(UNIVERSES), u["kind"])
+    if "list" in u and (not isinstance(u["list"], list) or not u["list"] or not all(isinstance(x, str) and x for x in u["list"])):
+        return "a universe's list names at least one security: %r" % (u.get("list"),)
+    return None
+
+
 def _check(rule, chart, execs):
-    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear"}:
-        raise ValueError("a rule is its buy and sell lines, each stating its execution, and the unclear minute where one can happen: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe"}:
+        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, and the universe it trades: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if "universe" in rule:
+        bad = universe_bad(rule["universe"])
+        if bad:
+            raise ValueError(bad)
     if "unclear" in rule and rule["unclear"] not in ("hit", "missed"):
         raise ValueError("the unclear minute is hit or missed, got %r" % (rule["unclear"],))
     for part in ("buy", "sell"):
@@ -698,6 +717,16 @@ def _selftest():
     chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing a line it is not comparable with; MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution beside the lines; rising (not a word); the price words (deleted 2026-10-16); a line without its execution, one not of the three; a buy line's part; a part of 0; an unclear minute neither hit nor missed; greater by (deleted 2026-10-17) - each an error",
         len(bad) == 19 and "before the rules' vocabulary" in bad[9] and "is not a while of" in bad[12] and "each line states its execution" in bad[13] and "a sell line sells a share" in bad[15]
         and "is not a while of" in bad[18], bad)
+    base_u = {"buy": [{"exec": "next_open", "while": [{"src": "close", "what": "above", "obj": {"src": "sma:20"}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close", "what": "below", "obj": {"src": "sma:20"}}]}]}
+    def u_ok(u):
+        try:
+            check(dict(base_u, universe=u))
+            return True
+        except ValueError:
+            return False
+    chk("THE UNIVERSE A STRATEGY TRADES (2026-10-20): one of the treemap's three, or a list of names - accepted; an unknown universe, an empty list, both at once, another shape - refused",
+        u_ok({"kind": "sp500"}) and u_ok({"kind": "world"}) and u_ok({"list": ["AAPL@2018-01-02", "MSFT@2018-01-02"]})
+        and not u_ok({"kind": "expanded"}) and not u_ok({"list": []}) and not u_ok({"kind": "sp500", "list": ["A"]}) and not u_ok("sp500") and not u_ok({"list": [1]}))
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
