@@ -175,17 +175,11 @@ class ValueWords:
     """Any line-like chip's value, one candle at a time: its own machine (indicators.REGISTRY), or a ratio of two."""
 
     def __init__(self, src, col=None):
-        self.src, self.col, self.sides, self.m = src, col, None, None
-        if I.RATIO_SEP in src:
-            parts = src.split(I.RATIO_SEP)
-            if len(parts) != 2 or col is not None:
-                raise ValueError("bad ratio %r" % src)
-            self.sides = []
-            for part in parts:
-                m_ = I._OPERAND.match(part.strip())
-                if not m_:
-                    raise ValueError("bad ratio operand %r" % part)
-                self.sides.append(ValueWords(m_.group(1), m_.group(2)))
+        self.src, self.col, self.m = src, col, None
+        if I.split_ratio(src) is not None:                                 # a ratio of two lines: the one builder's machine (2026-10-20)
+            if col is not None:
+                raise ValueError("a ratio draws one line, not %r" % col)
+            self.m, self.kind, _keys = I.machine(src)
             return
         name, ps = I.parse_spec(src)
         if name in I.SERIES_FN:
@@ -201,16 +195,14 @@ class ValueWords:
             raise ValueError("%r has one column, not %r" % (src, col))
 
     def step(self, c):
-        if self.sides is not None:
-            a, b = (s.step(c) for s in self.sides)
-            return (a / b) if (a is not None and b is not None and b != 0) else None
         v = I._feed(self.m, self.kind, c)
         return v.get(self.col) if isinstance(v, dict) else v
 
 
 def _sourced(spec):
-    """An indicator on another source (another ticker, a set candle size - the ~s tag, indicators.split_source)."""
-    return I.split_source(spec)[0] != spec
+    """An indicator on another source (another ticker, a set candle size - the ~s tag, indicators.split_source), or a universe's line
+    (breadth, 2026-10-20: never the chart's own series)."""
+    return I.split_source(spec)[0] != spec or I.universe_line(spec) is not None
 
 
 def _reads(c):
@@ -277,6 +269,37 @@ class Sourced:
         base, tk, sres = I.split_source(spec)
         self.tk, self.sres = tk, sres or rule_res
         self.swing = RL.family(base) == "swings"
+        self.pair, self.outers, self._buf, self.line = None, [], ({}, {}), None
+        ul = I.universe_line(spec)
+        if ul is not None:                                                # A UNIVERSE'S LINE (breadth, 2026-10-20): fed through the door under its own name, an indicator of it stepped over its values
+            if self.swing or col is not None:
+                raise ValueError("a universe's line is a value: %r" % spec)
+            self.line = ul[1]
+            for o in ul[0]:
+                om, okind, ofan = I.machine(o)
+                if okind != "c" or ofan:
+                    raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % o)
+                self.outers.append(om)
+            self.outers.reverse()
+            self.m, self.feed, self.side, self.ev = None, None, None, {}
+            return
+        rt = I.split_ratio(spec)
+        if rt is not None and any(I.split_source(I._OPERAND.match(p).group(1))[1] != tk for p in rt[1:]):   # A RATIO OF TWO SOURCES (2026-10-20): each side read where it lives
+            if self.swing or col is not None:
+                raise ValueError("a ratio of two sources is a value: %r" % spec)
+            pair = []
+            for p in rt[1:]:
+                m_ = I._OPERAND.match(p)
+                pair.append(Sourced(m_.group(1), m_.group(2), rule_res))
+            self.pair = tuple(pair)
+            for o in rt[0]:                                               # the indicators of the ratio, inside out
+                om, okind, ofan = I.machine(o)
+                if okind != "c" or ofan:
+                    raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+                self.outers.append(om)
+            self.outers.reverse()
+            self.m = None
+            return
         self.m = SwingWords(base) if self.swing else ValueWords(base, col)
         self.feed, self.side, self.ev = None, None, {}
 
@@ -285,6 +308,33 @@ class Sourced:
         candles); the swing events of those that ended after `t` (its last step - on its first, its own candle's start) are this step's -
         what ended before is history: on a rule's first candle (a chart that begins after its source) the source's past is stepped
         through, never read as an event now."""
+        if self.line is not None:                                        # a universe's line: its closes, in order, through the indicators of it
+            if self.feed is None:
+                self.feed = CS.Closed(self.line, self.sres)
+            vals = []
+            for c in self.feed.upto(door, t_end):
+                v = c["c"]
+                for om in self.outers:
+                    v = om.step(v)
+                vals.append((v, c["t_end"]))
+            return vals
+        if self.pair is not None:                                        # two sources: each side's values by its candle's end; the ratio at the ends both have (one size: the same ends when both traded), in order
+            ba, bb = self._buf
+            for side, buf in zip(self.pair, (ba, bb)):
+                for v, e in side.advance(door, name, t, t_end):
+                    buf[e] = v
+            ends = sorted(set(ba) & set(bb))
+            vals = []
+            for e in ends:
+                va, vb = ba.pop(e), bb.pop(e)
+                v = (va / vb) if (va is not None and vb is not None and vb != 0) else None
+                for om in self.outers:
+                    v = om.step(v)
+                vals.append((v, e))
+            for buf in (ba, bb):                                             # a side's candle the other never had (it did not trade): not a ratio, dropped once the other has moved past it
+                for e in [e for e in buf if ends and e < ends[-1]]:
+                    buf.pop(e)
+            return vals
         if self.feed is None:
             self.feed = CS.Closed(self.tk or name, self.sres)
         self.ev = {}
@@ -1214,6 +1264,94 @@ def _selftest():
     got2 = wall_fills(r2)
     chk("A RULE READS ANOTHER SOURCE ONLY WHERE IT IS COMPLETE: S's weekly close against its 2-week SMA (week 2: 12 > 11, week 3: 11 < 11.5, week 4: 13 > 12) on T's daily chart - the rule reads weeks alone, so it decides at each week's last close (2026-10-07) and acts at the next open of a week: bought at the open after week 2, sold after week 3, bought again after week 4; never inside a week",
         got2 == [(wd[10] + " 09:30", "BUY"), (wd[15] + " 09:30", "SELL"), (wd[20] + " 09:30", "BUY")] and r2["strategy"].size == WK, got2)
+    # each side read where it lives, the ratio at the ends both sides have; Y missing a day = no ratio that day (the SMA steps over the gap);
+    # the future of both sides poisoned changes nothing decided before it
+    rd = [d for d in cal.dates if d >= "2025-03-03"][:10]
+    x_cl = [10, 11, 13, 12, 10, 9, 12, 14, 15, 13]
+    y_cl = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+    rowc = lambda d, v: {"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)}
+    tape_r = {"T": [rowc(d, 50) for d in rd], "X": [rowc(d, v) for d, v in zip(rd, x_cl)], "Y": [rowc(d, v) for d, v in zip(rd, y_cl) if d != rd[4]]}   # Y did not trade on day 5
+    src_r = tape_of(tape_r)
+    RX = "close~sX/1D~/~close~sY/1D"
+    rule_r = {"buy": [{"while": [W(RX, "above", {"src": "sma:2(" + RX + ")"})]}], "sell": [{"while": [W(RX, "below", {"src": "sma:2(" + RX + ")"})]}]}
+    rr_ = run_rule("T", XR(rule_r, "next_open", "next_open"), src_r, cal, end=_rig_end(cal, rd[-1]))[0]
+    got_r = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rr_["result"].fills]
+    ratio_days = [k for k in range(len(rd)) if k != 4]                                 # the days both sides have
+    rat = [x_cl[k] / y_cl[k] for k in ratio_days]
+    sma2 = [None] + [(rat[j] + rat[j - 1]) / 2 for j in range(1, len(rat))]
+    want_r, held_r = [], False
+    for j, k in enumerate(ratio_days):
+        if sma2[j] is None:
+            continue
+        if not held_r and rat[j] > sma2[j]:
+            held_r = True
+            want_r.append((k + 1, "BUY"))
+        elif held_r and rat[j] < sma2[j]:
+            held_r = False
+            want_r.append((k + 1, "SELL"))
+    want_r = [w_ for w_ in want_r if w_[0] < len(rd)]
+    chk("A RATIO OF TWO SOURCES: X's close over Y's close against its SMA 2, read on T's chart - each side where it lives, the ratio at the ends both have (Y missing day 5: no ratio that day, the average steps over the gap); the engine's fills are the ratio's own columns'",
+        got_r == want_r and len(want_r) >= 3, (got_r, want_r))
+    KP = 5
+    pois_r = {"T": tape_r["T"], "X": [dict(r_, c=r_["c"] * 0.3, o=r_["o"] * 0.3, h=r_["h"] * 0.3, l=r_["l"] * 0.3, vw=r_["vw"] * 0.3) if i_ > KP else r_ for i_, r_ in enumerate(tape_r["X"])],
+              "Y": [dict(r_, c=r_["c"] * 2, o=r_["o"] * 2, h=r_["h"] * 2, l=r_["l"] * 2, vw=r_["vw"] * 2) if rd.index(r_["date"]) > KP else r_ for r_ in tape_r["Y"]]}
+    rp_ = run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(pois_r), cal, end=_rig_end(cal, rd[-1]))[0]
+    got_p = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rp_["result"].fills]
+    chk("THE FUTURE CANNOT REACH A RATIO'S DECISION: both sides rewritten after day 6 (X cut to a third, Y doubled: the ratio collapses) - the fills through day 6 and the side decided at day 6's close are the same",
+        [f_ for f_ in got_r if f_[0] <= KP + 1] == [f_ for f_ in got_p if f_[0] <= KP + 1] and got_r != got_p, (got_r, got_p))
+    bad_r = None
+    try:
+        run_rule("T", XR({"buy": [{"while": [W("close~sX/1W~/~close~sY/1D", "above", {"num": 1})]}], "sell": [{"while": [W("close", "below", {"num": 0})]}]}, "next_open", "next_open"), src_r, cal, end=_rig_end(cal, rd[-1]))
+    except ValueError as ex_:
+        bad_r = str(ex_)
+    chk("a ratio whose sides read different candle sizes is refused by name", bad_r is not None and "one candle size" in bad_r, bad_r)
+    # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
+    # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
+    import breadth as _br
+    import dataset_query as _dq
+    import numpy as np
+    bd = [d for d in cal.dates if d >= "2025-03-03"][:8]
+    bst = [XT.stretch(cal, d, d) for d in bd]
+    b_cl = {"A": [10, 11, 12, 13, 12, 11, 10, 9], "B": [20, 21, 22, 21, 20, 19, 18, 17], "C": [30, 31, 32, 33, 34, 35, 36, 37]}
+    # SMA 2 above: A from slot 1 to 3 (11>10.5, 12>11.5, 13>12.5), then below; B slots 1, 2 above, below from 3; C above from slot 1 on
+    # share: slot 0 none; 1: 3/3; 2: 3/3; 3: 2/3 (A, C); 4: 1/3; 5: 1/3; 6: 1/3; 7: 1/3  -> above 0.5 at slots 1..3, below from 4
+
+    class _FakeMatrix:
+        """The members' closes on the slots of any size over [a, b): a slot's close is its member's close on the trading day it lies in
+        (the same at every size - the one rule, no size named here)."""
+        def __init__(self, size, a, b, parts):
+            sl = [(s_, e_) for s_, e_ in XT.slots(cal, int(a), int(b), size, parts) if bst[0][0] <= s_ < bst[-1][1]]
+            self.starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
+            self.ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
+            self.m = len(sl)
+            days = XT.days_of(cal, self.starts) if self.m else np.zeros(0, dtype=np.int64)
+            k0 = int(XT.days_of(cal, np.array([bst[0][0]], dtype=np.int64))[0])
+            self._c = np.array([[float(b_cl[n][int(k) - k0]) for k in days] for n in ("A", "B", "C")]) if self.m else np.zeros((3, 0))
+            self.member = np.ones((3, self.m), dtype=bool)
+
+        def vals(self, field, j0, j1, masked=True):
+            return self._c[:, j0:j1]
+
+    def fake_matrix(kind, floor, size, a, b, parts):
+        return _FakeMatrix(size, a, b, parts)
+    _br.MATRIX = fake_matrix
+    load_was = _dq._load
+    _dq._load = lambda: {"matrix": {"starts": np.array([bst[0][0]], dtype=np.int64)}}
+    try:
+        tape_b = {"T": [{"date": d, "o": 50.0, "h": 50.0, "l": 50.0, "c": 50.0, "v": 1000, "vw": 50.0} for d in bd]}
+        rule_b = {"buy": [{"while": [W("breadth:2~usp500", "above", {"num": 0.5})]}], "sell": [{"while": [W("breadth:2~usp500", "below", {"num": 0.5})]}]}
+        rb_ = run_rule("T", XR(rule_b, "next_open", "next_open"), tape_of(tape_b), cal, end=_rig_end(cal, bd[-1]))[0]
+        got_b = [(bd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rb_["result"].fills]
+        rule_b2 = {"buy": [{"while": [W("sma:2(breadth:2~usp500)", "above", {"num": 0.6})]}], "sell": [{"while": [W("sma:2(breadth:2~usp500)", "below", {"num": 0.6})]}]}
+        rb2_ = run_rule("T", XR(rule_b2, "next_open", "next_open"), tape_of(tape_b), cal, end=_rig_end(cal, bd[-1]))[0]
+        got_b2 = [(bd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rb2_["result"].fills]
+    finally:
+        _br.MATRIX = None
+        _dq._load = load_was
+    # SMA 2 of the share: slot 2: 1.0, 3: 0.833, 4: 0.5, 5: 0.333 -> above 0.6 at slots 2, 3; below from 4
+    chk("A UNIVERSE'S LINE READ BY A RULE: the share of three members above their own SMA 2 (built in memory) - above 0.5 at slots 1..3 (bought at slot 2's open), below from slot 4 (sold at 5's); "
+        "its SMA 2 above 0.6 at slots 2, 3 (bought at 3's open), below from 4 (sold at 5's) - each the share's own column, read through the door",
+        got_b == [(2, "BUY"), (5, "SELL")] and got_b2 == [(3, "BUY"), (5, "SELL")], (got_b, got_b2))
     # ...AND ITS EVENTS ARE THE CANDLE'S IN WHICH THEY HAPPEN: T begins trading after S - S's past is not an event on T's first day
     dd = [d for d in cal.dates if d >= "2025-03-03"][:12]
     s_cl = [100, 100, 110, 121, 110, 99, 99, 110, 121, 121, 121, 121]   # 5 % turns on the closes: up on day 2, down on day 4, up on day 7

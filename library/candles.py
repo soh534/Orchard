@@ -446,7 +446,7 @@ def cover(records, size, cal, k0, k1, t1=None):
     rest = set(range(k0, k1 + 1))
     parts = []
     seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
-    fit = [r for r in records if XT.nests(cal, r.size, size)]
+    fit = [r for r in records if serves(r, size, cal)]
     for r in fit:
         __import__('derivations').check()               # each record read on the way to an answer: the asking job checked
         if not rest:
@@ -485,6 +485,13 @@ def cover(records, size, cal, k0, k1, t1=None):
     return Cover(_take(out, np.argsort(out["start"], kind="stable")), seen, k0)
 
 
+def serves(record, size, cal):
+    """May `record` serve candles of `size`? A record of prices when its candles lie inside them (exchange_time.nests - a week from its
+    1-day candles); A RECORD EXACT TO ITS SIZE (a universe's line, breadth 2026-10-20: the share at one size is not made of the share at a
+    finer one) only candles of its own size."""
+    return record.size == size if getattr(record, "exact", False) else XT.nests(cal, record.size, size)
+
+
 def uncovered(records, size, cal, k0, k1):
     """The trading rest k0..k1 the series has candles in that no record whose candles lie inside candles of `size` holds - its candles of
     `size` those rest cannot be built (the data they need does not exist; a day it did not trade is not one of them)."""
@@ -492,12 +499,14 @@ def uncovered(records, size, cal, k0, k1):
     for r in records:
         if not rest:
             break
-        if XT.nests(cal, r.size, size):
+        if serves(r, size, cal):
             rest -= r.held(min(rest), max(rest), rest)
     out = set()
     if rest:
         for r in records:
-            if not XT.nests(cal, r.size, size):
+            if getattr(r, "exact", False):                 # a record exact to another size says nothing about this one (a universe's line has no value before its average)
+                continue
+            if not serves(r, size, cal):
                 got = r.read(min(rest), max(rest))
                 out |= set(XT.days_of(cal, got["start"]).tolist()) & rest
     return out
@@ -836,8 +845,8 @@ class LineRecord(Record):
 
     AHEAD = 16                                           # trading days worked out at once when a stretch is asked (a run asks ahead)
 
-    def __init__(self, size, make, cal, first_start, files):
-        self.size, self._make, self.cal, self._first_start, self._files = size, make, cal, first_start, files
+    def __init__(self, size, make, cal, first_start, files, exact=False):
+        self.size, self._make, self.cal, self._first_start, self._files, self.exact = size, make, cal, first_start, files, exact
         self._by_day = {}
 
     def _ensure(self, k0, k1):

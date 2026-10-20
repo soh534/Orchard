@@ -108,7 +108,7 @@ READING = ("offset", "at", "take", "n", "since")     # where a side reads its li
 LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the lowest of its last n candles, or a row holds on each of its last n candles - remove this strategy and add it again"
 HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
-LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
+LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle", "breadth")   # breadth: a universe's line (breadth.py, 2026-10-20) - its own kind of number
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security, added to its price
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
 
@@ -152,8 +152,15 @@ def measures(spec, chart=None):
     bk = book_line(spec)
     if bk:
         return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
-    if family(spec) != "line" or RATIO_SEP in spec:
+    if family(spec) != "line":
         return None
+    rt = _ind.split_ratio(spec)
+    if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures; an average of it measures the same
+        outers, a, b = rt
+        if any(_ind.spec_name(o) not in PRICE_LINES for o in outers):
+            return None
+        ma, mb = (measures(_ind._OPERAND.match(p).group(1), chart) for p in (a, b))
+        return None if (ma is None or mb is None) else ("ratio", ma, mb)
     base, tk, _res = _ind.split_source(spec)
     core, k = _ind.split_deriv(base)
     m = _measures_of(core, tk or chart)
@@ -218,6 +225,8 @@ def comparable(a, b, chart=None):
     ma, mb = measures(a, chart), measures(b, chart)
     if ma is None or mb is None or ma[0] != mb[0]:
         return False
+    if ma[0] == "ratio":                                        # a ratio with a ratio of the same things (2026-10-20)
+        return ma == mb
     return len(ma) == 1 or ma[1] is None or mb[1] is None or ma[1] == mb[1]
 
 
@@ -505,7 +514,10 @@ def _selftest():
     pairs = [("ema:50", "sma:200", A, True), ("ema:50", "ema:20~s/1W", A, True), ("ema:50", "ema:20" + S1, A, False), ("ema:50", "ema:20" + S1, "SPY@2018-01-02", True),
              ("ema:50" + S2, "sma:200" + S1, A, True), ("rsi:14", "rsi:28", A, True), ("rsi:14", "rsi:14" + S1, A, True), ("rsi:14", "adx:14", A, False),
              ("atr:14", "atr:28", A, True), ("atr:14", "atr:14" + S1, A, False), ("ema:50", "rsi:14", A, False), ("ema:50", "ema:50", A, True),
-             ("rangepct:21~/~wiggle", "rangepct:63~/~wiggle", A, False), ("rangepct:21~/~wiggle", "rangepct:21~/~wiggle", A, True), ("macd:12,26,9", "macd:5,35,5", A, False),
+             ("rangepct:21~/~wiggle", "rangepct:63~/~wiggle", A, True), ("rangepct:21~/~wiggle", "rangepct:21~/~wiggle", A, True),   # a ratio measures what its sides measure (2026-10-20): two range-over-wiggle ratios are one kind, as RSI 14 with RSI 28
+             ("close~sXLE@2018-01-02/1D~/~close~sQQQ@2018-01-02/1D", "sma:50(close~sXLE@2018-01-02/1D~/~close~sQQQ@2018-01-02/1D)", A, True),   # A RATIO OF TWO SOURCES with its own average
+             ("close~sXLE@2018-01-02/1D~/~close~sQQQ@2018-01-02/1D", "close~sSPY@2018-01-02/1D~/~close~sQQQ@2018-01-02/1D", A, False),   # ... never with a ratio of other things
+             ("close~sXLE@2018-01-02/1D~/~close~sQQQ@2018-01-02/1D", "close", A, False), ("close~/~sma:20", "sma:50(close~/~sma:20)", A, True), ("macd:12,26,9", "macd:5,35,5", A, False),
              ("macd:12,26,9", "macd:12,26,9", A, False), ("ema:50", "ema:20" + S1, None, True),
              ("close", "high", A, True), ("close", "sma:200", A, True), ("high~s/1D", "close~s/1W", A, True), ("close" + S2, "sma:200" + S2, A, True), ("close", "sma:200" + S2, A, False),
              ("volume", "volume~s/1D", A, True), ("volume", "sma:20(volume)", A, True), ("volume", "close", A, False), ("dollars", "sma:20(dollars)", A, True), ("dollars", "volume", A, False),

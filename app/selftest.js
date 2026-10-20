@@ -11,7 +11,7 @@
 (async () => {
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
-  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE"].join(",")).then(r => r.json())).held);
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
   const settled = ms => until(() => { const W = drawn(); return !!W && !W.pending && W.b >= 0; }, ms || 30000);   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidMs = () => {                        // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN - read off the drawn slots, not the view's own numbers
@@ -4065,6 +4065,51 @@
 
   // the stop at the entry - 2 x the ATR at entry, the trailing stop under the highest high since entry - 2.5 x the ATR at entry, the candles held
   // - every trade worked by hand from the served candles and columns
+  // of the S&P 500 above its own SMA 50 as another; a rule reads breadth against a number; the served columns by hand, the trades by hand
+  await step("a ratio of two sources and a universe's line: XLE price over QQQ price, the S&P 500's breadth above its own SMA 50 - chips, a rule's words, the served columns and its trades by hand", async () => {
+    const NAME = "a ratio of two sources and a universe's line: XLE price over QQQ price, the S&P 500's breadth above its own SMA 50 - chips, a rule's words, the served columns and its trades by hand";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.QQQ; _dockOpen.chart = true; _dockKey = "";
+      const rt = { key: "ratio", id: _indSeq++, color: "#ffb454", a: "price", b: "price", aOn: ID.XLE, bOn: ID.QQQ }, br = { key: "breadth", id: _indSeq++, color: "#7ad1ff", period: 50, uni: "sp500", sres: "1D" };
+      activeInds.push(rt, br); renderChips();
+      const RT = indSpec(rt, 0, 10), BR = indSpec(br, 0, 10);
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => [RT, BR].every(q => ruleVocab(q) !== undefined), 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = !!v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); ruleEdRender(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); ruleEdRender(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");                                                      // a new line comes with one row
+      set("buy.0.while.0", "chip", String(br.id)); await settle("buy.0.while.0"); set("buy.0.while.0", "what", "below"); set("buy.0.while.0", "obj", "num"); set("buy.0.while.0", "num", "0.2"); set("buy.0", "exec", "next_open");
+      set("sell.0.while.0", "chip", String(br.id)); await settle("sell.0.while.0"); set("sell.0.while.0", "what", "above"); set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "0.5"); set("sell.0", "exec", "next_open");
+      const want = { buy: [{ exec: "next_open", while: [{ src: BR, what: "below", obj: { num: 0.2 } }] }], sell: [{ exec: "next_open", while: [{ src: BR, what: "above", obj: { num: 0.5 } }] }] };
+      const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
+      const txt = ruleText(d), said = txt.includes("breadth S&P 500 \u00b7 above own SMA 50") && txt.includes("is below 0.2") && txt.includes("is above 0.5");
+      const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D&eth=0";
+      const [r, cj, xj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, RT, BR].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.XLE) + "&res=1D&eth=0").then(x => x.json())]);
+      const err = r.error || ((r.meta || {})[spec] || {}).error || ((r.meta || {})[RT] || {}).error || ((r.meta || {})[BR] || {}).error || null;
+      if (err) { throw new Error(err); }
+      const cs = cj.candles, xs = xj.candles, O = cs.map(x => x.o), settled = cs.findLastIndex(x => !x.forming);
+      const xByT = new Map(xs.map(x => [x.t, x.c])), ratioCol = r.cols[RT], brCol = r.cols[BR];
+      let ratioOk = 0, ratioN = 0;                                          // the ratio by hand: XLE's close over QQQ's at each candle both have
+      for (let k = 0; k <= settled; k++) { const xc = xByT.get(cs[k].t); if (xc == null || ratioCol[k] == null) { continue; } ratioN++; if (Math.abs(ratioCol[k] - xc / cs[k].c) < 1e-9) { ratioOk++; } }
+      const brVals = brCol.filter(v => v != null), brRange = brVals.length > 1000 && brVals.every(v => v >= 0 && v <= 1);
+      const hand = []; let held = false, a = null;                           // the trades by hand from the served breadth column: in at the next open after a close with breadth below 0.2, out after one above 0.5
+      for (let k = 0; k < settled; k++) { const v = brCol[k]; if (v == null) { continue; } if (!held && v < 0.2) { held = true; a = k + 1; } else if (held && v > 0.5) { held = false; hand.push([a, k + 1]); } }
+      const got = (r.rects[spec] || []).filter(x => x.why !== "open" && x.a >= 0).map(x => [x.a, x.b]);
+      const sameTrades = JSON.stringify(got) === JSON.stringify(hand) && hand.length >= 3;
+      ok = asWritten && said && ratioN > 1000 && ratioOk === ratioN && brRange && sameTrades;
+      note = "as written " + asWritten + " · said " + said + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
+    log(ok, NAME, note);
+  });
   await step("a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand", async () => {
     const NAME = "a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;

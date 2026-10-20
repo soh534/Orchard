@@ -1169,6 +1169,62 @@ def spec_name(spec):
 
 
 RATIO_SEP = "~/~"
+
+
+def _closing(spec, i):
+    """The index of the ')' closing the '(' at i, or -1."""
+    depth = 0
+    for j in range(i, len(spec)):
+        if spec[j] == "(":
+            depth += 1
+        elif spec[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
+def split_ratio(spec):
+    """A RATIO, EACH SIDE ITS OWN LINE (2026-10-20): 'A~/~B' -> ([], A, B); an indicator of a ratio - 'sma:50(A~/~B)', or one of that
+    ('ema:9(sma:50(A~/~B))') -> (the outer specs, outside in, A, B); a spec with no ratio -> None. Each side is an operand (a spec, with its
+    own source and a column after it: _OPERAND); a side may itself be an indicator of a line (sma:20(volume)~/~sma:50(volume))."""
+    if not isinstance(spec, str) or RATIO_SEP not in spec:
+        return None
+    outers, s = [], spec
+    while True:
+        i = s.find("(")
+        if i >= 0 and _closing(s, i) == len(s) - 1 and RATIO_SEP not in s[:i]:
+            outers.append(s[:i])
+            s = s[i + 1:-1]
+            continue
+        parts = s.split(RATIO_SEP)
+        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+            raise ValueError("bad ratio spec %r (A%sB, each a line's spec[:column])" % (spec, RATIO_SEP))
+        return outers, parts[0].strip(), parts[1].strip()
+
+
+def join_ratio(outers, a, b):
+    """The spec of a ratio under its outer chain (split_ratio's inverse)."""
+    s = a + RATIO_SEP + b
+    for o in reversed(outers):
+        s = o + "(" + s + ")"
+    return s
+
+
+class RATIO:
+    """THE RATIO OF TWO LINES, candle by candle: each side's machine fed the closed candle, a / b where both are known and b is not 0,
+    else None (built by machine(), the one builder)."""
+    def __init__(self, a, a_kind, a_col, b, b_kind, b_col):
+        self.a, self.a_kind, self.a_col, self.b, self.b_kind, self.b_col = a, a_kind, a_col, b, b_kind, b_col
+
+    def copy(self):
+        return RATIO(self.a.copy(), self.a_kind, self.a_col, self.b.copy(), self.b_kind, self.b_col)
+
+    def step(self, bar):
+        va, vb = _feed(self.a, self.a_kind, bar), _feed(self.b, self.b_kind, bar)
+        va = va.get(self.a_col) if isinstance(va, dict) else va
+        vb = vb.get(self.b_col) if isinstance(vb, dict) else vb
+        return (va / vb) if (va is not None and vb is not None and vb != 0) else None
 _OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9:hist)
 
 
@@ -1244,6 +1300,21 @@ def machine(spec):
     if nd:                                                       # a change per candle: the line's machine, differenced as it steps
         m_, kind_, fan_ = machine(core)
         return DIFF(m_, nd), kind_, fan_
+    r = split_ratio(spec)
+    if r is not None and not r[0]:                               # A RATIO OF TWO LINES (2026-10-20, one builder): each side's machine, divided as they step
+        sides = []
+        for part in r[1:]:
+            m_ = _OPERAND.match(part)
+            line, col = m_.group(1), m_.group(2)
+            if "~" in line.replace("~d", ""):
+                raise ValueError("a ratio's sides live where the ratio is read: %r carries a source of its own" % part)
+            sm, skind, sfan = machine(line)
+            if sfan and col not in sfan:
+                raise ValueError("%s draws several lines (%s): name one, as %s:%s" % (line, ", ".join(sfan), line, sfan[0]))
+            if not sfan and col is not None:
+                raise ValueError("%s draws one line, not %r" % (line, col))
+            sides += [sm, skind, col]
+        return RATIO(*sides), "bar", None
     outer, inner = split_of(spec)
     name, ps = parse_spec(outer)
     if name not in REGISTRY:
@@ -1254,6 +1325,9 @@ def machine(spec):
         return ctor(ps), kind, fan
     if kind != "c":
         raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % outer)
+    if split_ratio(inner) is not None:                           # an indicator of a ratio: the ratio's machine feeds it
+        im, ikind, _f = machine(inner)
+        return OF_LINE(ctor(ps), im, ikind, None), "bar", fan
     m_ = _OPERAND.match(inner.strip())
     line, col = m_.group(1), m_.group(2)
     if "~" in line:
@@ -1561,11 +1635,44 @@ def _shift(items, off, n):
 _SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/([1-9][0-9]*[A-Za-z]))?(?=~|$)")   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
 
 
+def universe_line(spec):
+    """THE UNIVERSE'S LINE A SPEC READS (breadth, 2026-10-20): (the outer specs outside in, the line's spec) when `spec` - its source tag
+    split off - is a breadth line or an indicator of one (sma:20(breadth:50~usp500)); None otherwise."""
+    import breadth as _br
+    base = split_source(spec)[0] if isinstance(spec, str) else None
+    if base is None or "~u" not in base:
+        return None
+    outers = []
+    while True:
+        if _br.is_spec(base):
+            return outers, base
+        o, i = split_of(base)
+        if i is None or split_ratio(base) is not None:
+            return None
+        outers.append(o)
+        base = i
+
+
 def split_source(spec):
     """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
     'sma:200~sSPY@2018-01-02/1W' -> ('sma:200', 'SPY@2018-01-02', '1W') - computed on SPY's weekly candles (the source is the security's permanent id), read at the chart's; '~s/1W' = this series at
     weekly candles; '~sQQQ' = QQQ at the chart's size; '~sSPY/1h' = SPY's hours (2026-10-07: 4h, 2h, 1h, 15m, 5m, 1m - the chart's
-    sizes). No source -> (spec, None, None)."""
+    sizes). No source -> (spec, None, None). A RATIO (2026-10-20): each side its own source - the base is the ratio of the bare sides under
+    its outer chain; the security is the sides' when they read one, None when they differ (the engine reads each side where it lives);
+    both sides read one candle size, or the ratio is refused."""
+    r = split_ratio(spec)
+    if r is not None:
+        outers, a, b = r
+        bases, tks, sizes = [], [], []
+        for part in (a, b):
+            m_ = _OPERAND.match(part)
+            base_, tk_, res_ = split_source(m_.group(1))
+            bases.append(base_ + ((":" + m_.group(2)) if m_.group(2) else ""))
+            tks.append(tk_)
+            sizes.append(res_)
+        if sizes[0] != sizes[1]:
+            raise ValueError("both sides of a ratio read one candle size: %s reads %s, %s reads %s" % (a, sizes[0] or "the chart's", b, sizes[1] or "the chart's"))
+        return join_ratio(outers, bases[0], bases[1]), (tks[0] if tks[0] == tks[1] else None), sizes[0]
     m = _SOURCE.search(spec)
     if not m or not (m.group(1) or m.group(2)):
         return spec, None, None
@@ -1635,7 +1742,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
     """`base` computed on its source - another ticker (at the chart's candle size, or a set one), or this series at a set size - and
     placed on the chart's candles (candles.known_index, _place_on). A strategy, a ratio and the tape's window shapes read the chart's
     own series."""
-    name = parse_spec(split_deriv(base)[0])[0] if not base.startswith("rule:") and RATIO_SEP not in base else None
+    name = parse_spec(split_deriv(base)[0])[0] if not base.startswith("rule:") else None
     if name is None or _rd.is_name(name) or name in WINDOW_FN or name in FIGURES or name in EVENT_FN:
         raise ValueError("%s reads the chart's own series at the chart's candles" % base)
     s_res_ = s_res or res
@@ -1712,6 +1819,50 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
     shades, rays, ribbon, events = {}, {}, {}, {}
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
+        ul = universe_line(spec_in)
+        if ul is not None:                                       # A UNIVERSE'S LINE (breadth, 2026-10-20): computed at its size from the universe's own matrix, an indicator of it stepped over its values, placed on the chart's candles
+            try:
+                import breadth as _br
+                _b0, _tk0, s_res0 = split_source(spec_in)
+                sz = s_res0 or res
+                ucands = _br.candles(ul[1], sz, None, t1, "0")
+                col_u = [c_["c"] for c_ in ucands]
+                for o in reversed(ul[0]):
+                    om, okind, ofan = machine(o)
+                    if okind != "c" or ofan:
+                        raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % o)
+                    col_u = [om.step(v) for v in col_u]
+                K = _c.known_index(ucands, cands)
+                cols[spec_in] = [(col_u[K[i]] if (K[i] is not None and 0 <= K[i] < len(col_u)) else None) for i in range(len(cands))]
+                meta[spec_in] = {"source": {"ticker": None, "res": s_res0}, "universe": ul[1]}
+            except (ValueError, RuntimeError) as ex_:
+                meta[spec_in] = {"error": str(ex_)}
+            continue
+        rt = split_ratio(spec_in)
+        if rt is not None:
+            try:
+                split_source(spec_in)                            # both sides one candle size, or refused
+                sides = []
+                for part in rt[1:]:
+                    m_ = _OPERAND.match(part)
+                    key_ = m_.group(1) + ((":" + m_.group(2)) if m_.group(2) else "")
+                    got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, own=own)
+                    err_ = ((got.get("meta") or {}).get(m_.group(1)) or {}).get("error")
+                    if err_:
+                        raise ValueError(err_)
+                    if key_ not in got["cols"]:
+                        raise ValueError("a ratio reads one column: %r gives %s" % (part, sorted(got["cols"])))
+                    sides.append(got["cols"][key_])
+                col = _ratio_cols(sides[0], sides[1])
+                for o in reversed(rt[0]):
+                    om, okind, ofan = machine(o)
+                    if okind != "c" or ofan:
+                        raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+                    col = [om.step(v) if v is not None else om.step(None) for v in col]
+                cols[spec_in] = col
+            except (ValueError, ZeroDivisionError) as ex_:
+                meta[spec_in] = {"error": str(ex_)}
+            continue
         base_s, s_tk, s_res = split_source(spec_in)
         if base_s != spec_in:                                    # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): computed there, read at the chart's candles
             if base_s.startswith("rule:") or _rd.is_name(base_s.split(":", 1)[0]):   # a strategy: run there, drawn on the chart's candles by its real fills
@@ -1758,19 +1909,6 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
             for k, v in r["cols"].items():
                 cols[spec_in + ":" + k] = v
             marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
-            continue
-        if RATIO_SEP in spec_in:
-            sides = []
-            for part in spec_in.split(RATIO_SEP):
-                m_ = _OPERAND.match(part.strip())
-                if not m_ or len(spec_in.split(RATIO_SEP)) != 2:
-                    raise ValueError(f"bad ratio spec {spec_in!r} (A{RATIO_SEP}B, each a chip's spec[:column])")
-                key_ = m_.group(1) + ((":" + m_.group(2)) if m_.group(2) else "")
-                got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, own=own)["cols"]
-                if key_ not in got:
-                    raise ValueError(f"a ratio reads one column: {part!r} gives {sorted(got)}")
-                sides.append(got[key_])
-            cols[spec_in] = _ratio_cols(sides[0], sides[1])
             continue
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
         pspec, cost_model = split_costs(spec)                    # a ~c suffix (2026-09-26): the strategy's cost model - the rectangles come out net; the key keeps the suffix

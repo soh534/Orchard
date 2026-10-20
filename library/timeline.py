@@ -102,7 +102,7 @@ class Source:
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
         whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
         cal = XT.Calendar.xnys()
-        got = [r.first() for r in self.records(name) if XT.nests(cal, r.size, size)]
+        got = [r.first() for r in self.records(name) if _c().serves(r, size, cal)]
         got = [k for k in got if k is not None]
         return min(got) if got else None
 
@@ -410,11 +410,61 @@ class _Series:
         return n == 0 or self.cal.index(date) > int(self._de[n - 1])
 
 
+class WithLines(Source):
+    """A SOURCE WITH THE UNIVERSES' LINES BESIDE ITS SECURITIES (breadth, 2026-10-20): a universe's line under its own name
+    ('breadth:50~usp500') answers with the world's records of it (breadth.records), made once - its closes alone, born always, first and
+    reach the records' own; every other name is the inner source's, every other question too. The door wraps every source in this, so a
+    line of the world is read the same from a tape in a rig and from the store live."""
+
+    def __init__(self, inner):
+        self._in, self._lines = inner, {}
+
+    @staticmethod
+    def _line(name):
+        import breadth as _br
+        return _br.is_spec(name)
+
+    def records(self, name):
+        if self._line(name):
+            if name not in self._lines:
+                import breadth as _br
+                self._lines[name] = _br.records(name)
+            return self._lines[name]
+        return self._in.records(name)
+
+    def born(self, name):
+        return None if self._line(name) else self._in.born(name)
+
+    def closes_only(self, name):
+        return True if self._line(name) else self._in.closes_only(name)
+
+    def first(self, name, size):
+        return Source.first(self, name, size) if self._line(name) else self._in.first(name, size)
+
+    def reach(self, name, k):
+        return Source.reach(self, name, k) if self._line(name) else self._in.reach(name, k)
+
+    def finest(self, name):
+        return self._in.finest(name)
+
+    def latest(self):
+        return self._in.latest()
+
+    def horizon(self):
+        return self._in.horizon()
+
+    def files(self):
+        return self._in.files()
+
+    def asked(self):
+        return self._in.asked()
+
+
 class Door:
     """The only way to read prices: candles that have ended by the clock's now and that the data reaches - one rule at every size."""
 
     def __init__(self, clock, source, cal):
-        self._clock, self._src, self._cal = clock, source, cal
+        self._clock, self._src, self._cal = clock, WithLines(source), cal   # A UNIVERSE'S LINE is the world's, whatever source a run reads its securities from (2026-10-20)
         self._series = {}
 
     def now(self):
