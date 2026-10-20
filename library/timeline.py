@@ -421,14 +421,29 @@ class WithLines(Source):
 
     @staticmethod
     def _line(name):
+        """A universe's line under its own name (breadth), or a security's rank in a universe under the rank's spec tagged with the
+        security ('rank~usp500(sma:50(dollars))~sAAPL@2018-01-02', 2026-10-21)."""
         import breadth as _br
-        return _br.is_spec(name)
+        import indicators as _ind
+        import rank as _rk
+        if not isinstance(name, str) or "~u" not in name:
+            return False
+        if _br.is_spec(name):
+            return True
+        base, tk, _sres = _ind.split_source(name)
+        return bool(tk) and _rk.is_spec(base)
 
     def records(self, name):
         if self._line(name):
             if name not in self._lines:
                 import breadth as _br
-                self._lines[name] = _br.records(name)
+                import indicators as _ind
+                import rank as _rk
+                if _br.is_spec(name):
+                    self._lines[name] = _br.records(name)
+                else:
+                    base, tk, _sres = _ind.split_source(name)
+                    self._lines[name] = _rk.records(base, tk)
             return self._lines[name]
         return self._in.records(name)
 

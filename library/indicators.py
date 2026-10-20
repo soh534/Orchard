@@ -1639,12 +1639,13 @@ def universe_line(spec):
     """THE UNIVERSE'S LINE A SPEC READS (breadth, 2026-10-20): (the outer specs outside in, the line's spec) when `spec` - its source tag
     split off - is a breadth line or an indicator of one (sma:20(breadth:50~usp500)); None otherwise."""
     import breadth as _br
+    import rank as _rk
     base = split_source(spec)[0] if isinstance(spec, str) else None
     if base is None or "~u" not in base:
         return None
     outers = []
     while True:
-        if _br.is_spec(base):
+        if _br.is_spec(base) or _rk.is_spec(base):                  # breadth (a universe's own line) or a rank in it (read for a security, 2026-10-21)
             return outers, base
         o, i = split_of(base)
         if i is None or split_ratio(base) is not None:
@@ -1823,9 +1824,15 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
         if ul is not None:                                       # A UNIVERSE'S LINE (breadth, 2026-10-20): computed at its size from the universe's own matrix, an indicator of it stepped over its values, placed on the chart's candles
             try:
                 import breadth as _br
+                import rank as _rk
                 _b0, _tk0, s_res0 = split_source(spec_in)
                 sz = s_res0 or res
-                ucands = _br.candles(ul[1], sz, None, t1, "0")
+                if _rk.is_spec(ul[1]):                                # A RANK (2026-10-21): the security's place among the universe's members - the tagged security's, else this chart's
+                    if not (_tk0 or ticker):
+                        raise ValueError("a rank is a security's place in its universe: this chart has no security")
+                    ucands = _rk.candles(ul[1], sz, _tk0 or ticker, None, t1, "0")
+                else:
+                    ucands = _br.candles(ul[1], sz, None, t1, "0")
                 col_u = [c_["c"] for c_ in ucands]
                 for o in reversed(ul[0]):
                     om, okind, ofan = machine(o)

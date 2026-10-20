@@ -11,7 +11,7 @@
 (async () => {
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
-  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ"].join(",")).then(r => r.json())).held);
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
   const settled = ms => until(() => { const W = drawn(); return !!W && !W.pending && W.b >= 0; }, ms || 30000);   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidMs = () => {                        // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN - read off the drawn slots, not the view's own numbers
@@ -4109,6 +4109,59 @@
       note = "as written " + asWritten + " · said " + said + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
+    log(ok, NAME, note);
+  });
+  // real controls (refused without a line), its spec and words, the served column a rank (AAPL and NVDA near the top by dollar volume, a
+  // small member far down, every value a whole number from 1), a rule reading 'within the top 5' with its trades where the column says
+  await step("a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand", async () => {
+    const NAME = "a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, onWas = $("indOn").value;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      $("indType").value = "rank"; $("indType").dispatchEvent(new Event("change")); $("indBreadthU").value = "sp500"; $("indOn").value = "";
+      $("indAdd").click(); await new Promise(r => setTimeout(r, 200));
+      const refused = activeInds.length === n0 && /choose the line/.test($("indDecides").textContent);   // no line chosen: refused, said
+      $("indOn").value = "line:dollars"; $("indOn").dispatchEvent(new Event("change")); $("indAdd").click();
+      await until(() => activeInds.length > n0, 5000);
+      const rk = activeInds[activeInds.length - 1], RK = indSpec(rk, 0, 10);
+      const chipOk = rk.key === "rank" && rk.uni === "sp500" && rk.of === "dollars" && RK === "rank~usp500(dollars)" && indLabel(rk) === "rank in S&P 500 by dollar volume";
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab(RK) !== undefined, 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = !!v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); ruleEdRender(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); ruleEdRender(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      set("buy.0.while.0", "chip", String(rk.id)); await settle("buy.0.while.0"); set("buy.0.while.0", "what", "top"); set("buy.0.while.0", "num", "5"); set("buy.0", "exec", "next_open");
+      set("sell.0.while.0", "chip", String(rk.id)); await settle("sell.0.while.0"); set("sell.0.while.0", "what", "nottop"); set("sell.0.while.0", "num", "5"); set("sell.0", "exec", "next_open");
+      const want = { buy: [{ exec: "next_open", while: [{ src: RK, what: "top", obj: { num: 5 } }] }], sell: [{ exec: "next_open", while: [{ src: RK, what: "nottop", obj: { num: 5 } }] }] };
+      const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
+      const txt = ruleText(d), said = txt.includes("rank in S&P 500 by dollar volume") && txt.includes("is within the top 5") && txt.includes("is outside the top 5");
+      const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
+      const [r, cj, rn, rs] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, RK].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json()),
+        fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1D&eth=0&ind=" + encodeURIComponent(RK)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.SBUX) + "&res=1D&eth=0&ind=" + encodeURIComponent(RK)).then(x => x.json())]);
+      const err = r.error || ((r.meta || {})[spec] || {}).error || ((r.meta || {})[RK] || {}).error || rn.error || rs.error || null;
+      if (err) { throw new Error(err); }
+      const cs = cj.candles, settled = cs.findLastIndex(x => !x.forming), col = r.cols[RK];
+      const vals = col.slice(0, settled + 1).filter(v => v != null);
+      const whole = vals.length > 1000 && vals.every(v => v >= 1 && v === Math.round(v));
+      const last = a => { const v = a.slice(0, settled + 1).filter(x => x != null); return v[v.length - 1]; };
+      const aapl = last(col), nvda = last(rn.cols[RK]), sbux = last(rs.cols[RK]);
+      const places = aapl <= 10 && nvda <= 10 && sbux > 50;                                   // the largest names near the top, a small one far down
+      const hand = []; let held = false, a = null;                                            // in at the next open after a close within the top 5, out after one outside
+      for (let k = 0; k < settled; k++) { const v = col[k]; if (v == null) { continue; } if (!held && v <= 5) { held = true; a = k + 1; } else if (held && v > 5) { held = false; hand.push([a, k + 1]); } }
+      const got = (r.rects[spec] || []).filter(x => x.why !== "open" && x.a >= 0).map(x => [x.a, x.b]);
+      const sameTrades = JSON.stringify(got) === JSON.stringify(hand);
+      ok = refused && chipOk && asWritten && said && whole && places && sameTrades;
+      note = "refused without a line " + refused + " · chip " + chipOk + " (" + RK + " · " + indLabel(rk) + ") · as written " + asWritten + " · said " + said + " · whole numbers from 1 over " + vals.length + " candles " + whole
+        + " · places at the last close: AAPL " + aapl + ", NVDA " + nvda + ", SBUX " + sbux + " " + places + " · trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(hand.slice(0, 3)) + " (" + got.length + " / " + hand.length + ") same " + sameTrades;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indOn").value = onWas; renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,

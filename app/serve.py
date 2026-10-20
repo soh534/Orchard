@@ -1538,6 +1538,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                              "source": not callable(fan) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED}
             import breadth as _br
             out[_br.NAME] = {"reads": "c", "lines": None, "source": True, "universes": list(_br.KINDS)}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
+            import rank as _rk
+            out["rank"] = {"reads": "c", "lines": None, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
             self._reply(json.dumps(out).encode(), code=200)
             return
         if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy

@@ -96,6 +96,8 @@ WORDS = {
                        "above_zero": ("line is above zero", None), "below_zero": ("line is below zero", None)}},
     "line": {"when": {"cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
              "while": {"above": ("is above", "number|line"), "below": ("is below", "number|line")}},
+    "rank": {"when": {"enter": ("enters the top", "number"), "leave": ("leaves the top", "number")},             # A RANK IN A UNIVERSE (rank.py, 2026-10-21): a place, 1 the largest - against a count
+             "while": {"top": ("is within the top", "number"), "nottop": ("is outside the top", "number")}},
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = {"open": ("price", True), "high": ("price", True), "low": ("price", True), "close": ("price", True),
@@ -135,6 +137,8 @@ def family(spec):
         return "swings"
     if name == "macd":
         return "macd"
+    if name == "rank":
+        return "rank"
     if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS:
         return "line"
     return None
