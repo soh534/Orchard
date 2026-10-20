@@ -549,8 +549,7 @@ class Rule(CS.CandleStrategy):
             if "per" in o:
                 self._per.setdefault((c["src"], None), {})[o["per"]] = RL.per_chain(c["src"])[1]
         self._trig = {(side, i): _trigger(ln, self._ext) for side in ("buy", "sell") for i, ln in enumerate(rule[side])}
-        u = rule.get("universe")                                    # THE UNIVERSE (2026-10-20): a buy only while the name is in it at the decision; a list is static
-        self._member = (lambda t: _sel().member_at(u["kind"], name, t)) if (u and "kind" in u) else ((lambda t: name in u["list"]) if u else None)
+        self._name, self._universe = name, rule.get("universe")   # THE UNIVERSE (2026-10-20): a buy only while the name is in it at the decision; a list is static. Plain state, never a closure: the chart's machine cache pickles the machine
 
     def _ext(self, src):
         return _external(src, self.size, self.cres)
@@ -983,11 +982,21 @@ class Rule(CS.CandleStrategy):
             place = self._orders(st, bar, book)
         return S.Decision(place=tuple(place), cancel=True, state=st)
 
+    def _in_universe(self, t):
+        """Is this name in the rule's universe at the moment t (no universe: always)? A universe by kind asks the world's membership at
+        the kept day holding t (selection.member_at); a list is static."""
+        u = self._universe
+        if u is None:
+            return True
+        if "kind" in u:
+            return bool(_sel().member_at(u["kind"], self._name, t))
+        return self._name in u["list"]
+
     def _decide_close(self, st, kind):
         """At a close (or before it): whether a buy line acting `kind` fires while flat - and the name is in the rule's universe at that
         moment (2026-10-20) -, the share a selling one sells while held (a name that left the universe is still sold)."""
         held = self._pos is not None
-        st["buy"] = (not held) and bool(self._firing("buy", kind)) and (self._member is None or bool(self._member(self._t_step)))
+        st["buy"] = (not held) and bool(self._firing("buy", kind)) and self._in_universe(self._t_step)
         st["sell"] = self._share(self._firing("sell", kind)) if held else None
 
     def _orders(self, st, bar, book):
@@ -1334,6 +1343,15 @@ def _selftest():
     chk("THE UNIVERSE'S GATE: a member on days 1-3 alone - bought at day 2's open (not day 1's), sold at day 5's open after it left, never bought again on days 6-7; "
         "a list holding T buys at day 1's open; a list without T never buys",
         got_g == [(2, "BUY"), (5, "SELL")] and got_l == [(1, "BUY"), (5, "SELL"), (7, "BUY")] and got_n == [], (got_g, got_l, got_n))
+    import pickle as _pk
+    pk_ok = True
+    try:                                                                           # the chart's machine cache pickles every machine (indicators.py): a Rule with a universe must pickle - 2026-10-20 a lambda gate broke every saved strategy on the chart
+        _pk.dumps(Rule("T", XR(dict(rule_g, universe={"kind": "sp500"}), "next_open", "next_open")))
+        _pk.dumps(Rule("T", XR(dict(rule_g, universe={"list": ["T"]}), "next_open", "next_open")))
+    except Exception as e_pk:
+        pk_ok = False
+        pk_err = e_pk
+    chk("A RULE WITH A UNIVERSE PICKLES (the chart's machine cache does it to every machine): by kind and by list", pk_ok, None if pk_ok else pk_err)
     # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
     # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
     import breadth as _br
