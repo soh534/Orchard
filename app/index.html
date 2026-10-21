@@ -19,6 +19,7 @@
   body.hdrc #bar .clps, body.hdrc #bar #watchlist, body.hdrc #timeline { display: none; }
   body.hdrc #bar { gap: 10px; padding: 4px 12px; }
   .grp { display: flex; gap: 6px; align-items: center; }
+  .lineHost { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }   /* a line built in place: its fields after the box that opened it, wrapping when the pane is narrow - never cut off */
   .grp label { color: #9aa3ad; }
   .grp.sep { border-left: 1px solid #2a3038; padding-left: 16px; }
   #status { margin-left: auto; min-width: 72px; flex: 1 1 0; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* ONE LINE, ALWAYS (a search's note wrapped the header bar, the treemap's canvas shrank a row, the next full render re-laid the tiles into it and the note's expiry moved them back): the frame's words never resize the stage - the progress bar's own law, now the whole line's; the full line rides the title on hover */
@@ -51,7 +52,7 @@
   #mappane, #comovepane { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; }
   #mapBar, #cmBar { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
                     padding: 4px 8px; background: #12151a; border-bottom: 1px solid #262b33; font-size: 11px; }
-  #mapBar .grp, #cmBar .grp { gap: 5px; }
+  #mapBar .grp, #cmBar .grp { gap: 5px; flex-wrap: wrap; }   /* a control row wraps instead of running past the pane's edge (2026-10-22) */
   #mapBar #slider { width: 180px; }
   .gfind { animation: gfindPulse 1.6s ease-in-out infinite; }
   @keyframes gfindPulse { 0%, 100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.25; } }
@@ -261,15 +262,15 @@
   <div class="grp sep">
     <label>measure</label>
     <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select><span id="sizeCustom" class="lineHost" style="display:none"></span>
-    <label><input type="checkbox" id="sizeLog"> log</label>
-    <select id="measureAs" title="how the measure shows on a tile: AREA - a tile's area is its value (the treemap's own reading); EQUAL - every tile the same size (was the 'even' checkbox). Inside a box the tiles sit by the measure either way, largest first. Log exists only under area."><option value="area" selected>area</option><option value="rank">equal</option></select>
-    <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
-  </div>
-  <div class="grp" id="tileWinGrp">
+    <span id="tileWinGrp">
     <label id="tileWinLbl">tiling window</label>
     <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed)."></select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="tileCrowdLbl" style="display:none">crowd window</label>
     <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Conjured only while the tiling metric consumes a crowd (no fixed 6-month definition — 126 is only this dropdown's default). The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie."></select><select id="tileCrowdRes" title="the candles the tiling crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    </span>
+    <label><input type="checkbox" id="sizeLog"> log</label>
+    <select id="measureAs" title="how the measure shows on a tile: AREA - a tile's area is its value (the treemap's own reading); EQUAL - every tile the same size (was the 'even' checkbox). Inside a box the tiles sit by the measure either way, largest first. Log exists only under area."><option value="area" selected>area</option><option value="rank">equal</option></select>
+    <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
   </div>
   <div class="grp">
     <label>group</label>
@@ -471,7 +472,7 @@
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="heavy-volume shelves — a horizontal dotted ray at each unusual-volume bar's VWAP (volume ≥ 3× its trailing-20-bar median — the same bars that get the gold volume rim), drawn from the bar to the right edge. That VWAP is where the day's big block of shares changed hands = the average COST BASIS of the cohort that traded there, a level they tend to defend (support from below, resistance from above). Green = the heavy bar closed UP (buyers were the aggressors — an accumulation shelf), red = closed DOWN (a distribution shelf). More opaque = more unusual the volume; only the ~8 heaviest bars in view are drawn so a busy stretch doesn't become a fence."><input type="checkbox" id="showShelves"> shelves</label>
       <button id="wallCase" title="jump to a random wall-signal firing — deals ONLY from the versions you have switched on. Press repeatedly to flip through cases; the status bar says what you landed on.">🎲 case</button>
     </span>
-    <span id="indChips"></span>
+    <span id="indChips"></span><button id="indClear" style="display:none" title="remove every indicator and strategy on the chart">remove all</button>
     <span class="addind">
       <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="crsi">Connors RSI</option><option value="ibs" title="INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high">IBS</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></optgroup><optgroup label="strategies"><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></optgroup></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
@@ -795,7 +796,7 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
 METRICS.custom = { label: "custom \u2026", signed: false, winFree: true, custom: true };
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
-for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
+for (const [k, m] of Object.entries(METRICS).sort((a, b) => (a[1].custom ? 1 : 0) - (b[1].custom ? 1 : 0) || a[1].label.localeCompare(b[1].label))) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
     if (k === "cmw" && sel !== "sizeMetric") { continue; }   // SIZE only: colouring by it would just restate the grouping
     const o = document.createElement("option"); o.value = k; o.textContent = m.label;
@@ -823,8 +824,8 @@ function lineMount(hostId, model, onchange, opts) {   // render the controls for
   _lines[hostId] = d;
   const esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const mp = machineParams(d.key), isPart = CANDLE_PARTS.some(([q]) => q === d.key);
-  const types = (opts && opts.presets ? [["__presets", "presets \u2026"]] : []).concat(valueTypes(), opts && opts.rows ? [["breadth", "breadth of a universe above own SMA n"]] : []);
-  let h = `<select data-lf="key" title="the line: a value, one number per name per candle${opts && opts.presets ? " - 'presets ...' returns to the named measures" : ""}">` + types.map(([v, t]) => `<option value="${v}"${d.key === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`;
+  const types = valueTypes().concat(opts && opts.rows ? [["breadth", "breadth of a universe above own SMA n"]] : []);
+  let h = `<select data-lf="key" title="the line: a value, one number per name per candle">` + types.map(([v, t]) => `<option value="${v}"${d.key === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`;
   if (d.key === "breadth") {                                               // A UNIVERSE'S OWN LINE (rows alone): whose, and the SMA's period
     if (!d.uni) { d.uni = "sp500"; } if (d.period == null) { d.period = 50; }
     h += ` <span class="glbl">of</span><select data-lf="uni">` + ["sp500", "sp500macro", "expanded"].map(u => `<option value="${u}"${d.uni === u ? " selected" : ""}>${esc(uniShort(u))}</option>`).join("") + `</select> <span class="glbl">above own SMA</span><input data-lf="period" type="number" step="1" min="2" value="${esc(d.period)}" style="width:52px">`;
@@ -853,7 +854,6 @@ function lineMount(hostId, model, onchange, opts) {   // render the controls for
     const f = e.target.dataset.lf; if (!f) { return; }
     e.stopPropagation();
     const v = e.target.value;
-    if (f === "key" && v === "__presets") { if (opts && opts.presets) { opts.presets(); } return; }   // back to the named measures: the model stays as it was
     if (f === "key") { const keep = d.key; Object.keys(d).forEach(k => delete d[k]); d.key = v; if (v === keep) { return; } }
     else if (f === "period") { d.period = Math.max(1, Math.round(+v) || 1); }
     else if (f === "sigma") { d.sigma = +v > 0 ? +v : 2; }
@@ -872,14 +872,11 @@ function lineSpec(hostId) {                         // the spec of the line a ho
 }
 function lineWords(hostId) { const d = _lines[hostId]; if (!d) { return ""; } if (d.key === "ratio") { return (d.aLine ? indLabel(d.aLine) : "?") + (d.op === "%" ? " % above " : " \u00f7 ") + (d.bLine ? indLabel(d.bLine) : "?"); } return indLabel(d); }
 const _customSigned = {};                          // spec -> whether the server says its value is signed (centre 0)
-const _lastPreset = {};                            // each measure box's last preset: where 'presets ...' returns to
 function customCtl(quiet) {
   for (const [sel, host] of [["sizeMetric", "sizeCustom"], ["colorMetric", "colorCustom"]]) {
     const on = $(sel).value === "custom";
-    if (!on) { _lastPreset[sel] = $(sel).value; }
     $(host).style.display = on ? "" : "none";
-    $(sel).style.display = on ? "none" : "";
-    if (on) { lineMount(host, _lines[host] || null, () => { _stockKey = ""; render(); queueSave(); }, { presets: () => { $(sel).value = _lastPreset[sel] || (sel === "sizeMetric" ? "marketcap" : "return"); $(sel).dispatchEvent(new Event("change")); } }); }
+    if (on) { lineMount(host, _lines[host] || null, () => { _stockKey = ""; render(); queueSave(); }); }
   }
   if (!quiet) { _stockKey = ""; render(); queueSave(); }
 }
@@ -2207,7 +2204,7 @@ function ruleEdRender() {
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
   const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + opt("line", "a line built here \u2026", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
-    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "line" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
     if (c.chip === "candle" || c.chip === "position" || c.chip === "trade" || c.chip === "line") { const v = rowVocab(c); return { v, why: c.chip !== "line" && !c.part ? "choose its part" : c.chip === "line" && !refSpec(c) ? "finish the line" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
     const r = C.find(r_ => r_.x.id === c.chip); return r ? { v: r.v, why: r.why } : { v: null, why: "(removed)" };
@@ -3909,6 +3906,7 @@ function _normCmfColors() {
   if (conv && fine) { conv.color = "#7ad1ff"; fine.color = "#ffb454"; }   // conventional = blue, fine = amber
 }
 function renderChips() {
+  { const b_ = $("indClear"); if (b_) { b_.style.display = activeInds.length ? "" : "none"; } }
   fillSrcLines();                                   // the source list follows the chips on the chart
   _normCmfColors();
   $("indChips").innerHTML = activeInds.map((d, idx) =>
@@ -3979,6 +3977,9 @@ function swSrcCtl() {
 }
 $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indOn").addEventListener("change", () => { $("indOnTk").style.display = $("indOn").value === "tk:" ? "" : "none"; });
+$("indClear").addEventListener("click", () => {
+  activeInds.splice(0, activeInds.length); _ruleEdId = null; ruleEdRender(); renderChips(); _stockKey = ""; render(); queueSave();
+});
 $("indAdd").addEventListener("click", async () => {
   if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); renderChips(); _stockKey = ""; render(); queueSave(); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
@@ -6576,13 +6577,14 @@ function render() {
   // absence replaces dimming. The tiling window hides for point-in-time tiling metrics (P/E · mktcap ·
   // price) UNLESS it is holding today·LIVE (an active mode must never sit invisible); the co-move window
   // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
-  $("tileWinGrp").style.display = sizeM.winFree ? "none" : "";
+  $("tileWinGrp").style.display = sizeM.winFree && !sizeCustom ? "none" : "";                                              // a window-free preset has no window at all; a custom line keeps the group for its SIZE
+  for (const id of ["tileWinLbl", "tileWindow"]) { $(id).style.display = sizeCustom ? "none" : ""; }
   $("cmWinGrp").style.display = _grpClu ? "" : "none";   // the clustering window (and the freeze in it) exists while the grouping reads the tree
   $("orderGrp").style.display = (_gv0 === "sector" || _grpClu) ? "" : "none";
   if (!_grpClu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); queueSave(); }   // the freeze is consumed by the clusters: leaving the grouping releases it - no state behind a control that no longer exists
   { const _cm2 = colorM || {};
     const _cShow = (_cm2.winFree && (+$("colorOffset").value || 0) <= 0) ? "none" : "";   // a window-free color with a POSITIVE offset is an active evaluation shift (value at cursor+N) — an active thing never sits invisible
-    $("colWinLbl").style.display = _cShow; $("colorOffset").style.display = _cShow; $("colRes").style.display = _cShow; }
+    $("colWinLbl").style.display = _cShow; $("colorOffset").style.display = _cShow; $("colRes").style.display = colorCustom ? "" : _cShow; }   // a custom colour keeps its size dropdown: the line's count is its own number, the size is the standard one
   $("tileWinLbl").textContent = (WIN_NAME[sizeKey] || "tiling") + " window";
   $("colWinLbl").textContent = (WIN_NAME[colorKey] || "color") + " window";      // (window-free color with an active +offset = an evaluation shift, generic name)
   { const _tc = sizeKey === "rscrowd" ? "" : "none"; $("tileCrowdLbl").style.display = _tc; $("tileCrowdWin").style.display = _tc; $("tileCrowdRes").style.display = _tc; }

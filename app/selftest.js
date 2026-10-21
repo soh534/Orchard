@@ -4140,7 +4140,7 @@
       const specS = await build("sizeMetric", "sizeCustom", async h => { await setLf(h, "key", "rank"); });                                 // by SMA 50 of dollar volume in the S&P 500: the mounted defaults
       const specsOk = specC === "close~%~sma:50" && specS === "rank~usp500(sma:50(dollars))";
       const wordsOk = lineWords("colorCustom") === "close % above SMA 50" && lineWords("sizeCustom") === "rank in S&P 500 by SMA 50 of dollar volume";
-      const winHidden = $("tileWinGrp").style.display === "none";                                                                           // the tiling window says nothing for a custom measure
+      const winHidden = $("tileWindow").style.display === "none" && $("tileRes").style.display !== "none" && $("tileWinGrp").style.display !== "none" && $("sizeMetric").style.display !== "none";
       render();
       const keyOf = spec => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
       await until(() => keyOf(specC) && keyOf(specS), 120000); paint();
@@ -4155,7 +4155,7 @@
       const same = chartV != null && C[ID.AAPL] != null && Math.abs(chartV - C[ID.AAPL]) < 1e-9;
       const tiles = [...document.querySelectorAll("#map rect")].length;
       ok = specsOk && wordsOk && winHidden && served && signedOk && same && tiles > 100;
-      note = "specs " + specsOk + " (" + specC + " · " + specS + ") · words " + wordsOk + " · tiling window gone " + winHidden + " · served " + cv.length + " distances (" + cv.filter(v => v > 0).length + " above) and " + sv.length + " ranks " + served
+      note = "specs " + specsOk + " (" + specC + " · " + specS + ") · words " + wordsOk + " · the window count gone, its size and the measure box kept " + winHidden + " · served " + cv.length + " distances (" + cv.filter(v => v > 0).length + " above) and " + sv.length + " ranks " + served
         + " · signed: distance " + _customSigned[specC] + ", rank " + _customSigned[specS] + ", centre 0 offered " + !$("colorZero").disabled + " · AAPL on the map " + (C[ID.AAPL] == null ? null : C[ID.AAPL].toFixed(5)) + " vs its chart " + (chartV == null ? null : chartV.toFixed(5)) + (atLast ? " same " + same : " (cursor before the last candle: not compared)") + " · tiles " + tiles;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("change")); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); _cur.map = curWas; render(); }
