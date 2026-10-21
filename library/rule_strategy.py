@@ -1366,6 +1366,7 @@ def _selftest():
     # A RANK READ BY A RULE (2026-10-21): three members' closes in a matrix built in memory, T among them; the rule on T buys while T is
     # within the top 1 by SMA 2 of the close (the largest average), sells when outside - decided at each close from the ranks as they stood
     import rank as _rk
+    import facts as _facts
     import dataset_query as _dq2
     import numpy as np
     rd = [d for d in cal.dates if d >= "2025-03-03"][:8]
@@ -1401,6 +1402,7 @@ def _selftest():
     finally:
         _rk.MATRIX = None
         _rk._TABLES.clear()
+        _facts._TABLES.clear()
         _dq2._load = load_was2
     chk("A RANK READ BY A RULE: T within the top 1 by SMA 2 at slots 3-5 - bought at slot 4's open, sold at slot 7's open (a tie at slot 6 shares 2nd place); 'enters the top' / 'leaves the top' fire the same trade as moments",
         got_r == [(4, "BUY"), (7, "SELL")] and got_e == [(4, "BUY"), (7, "SELL")], (got_r, got_e))
@@ -1427,6 +1429,7 @@ def _selftest():
             k0 = int(XT.days_of(cal, np.array([bst[0][0]], dtype=np.int64))[0])
             self._c = np.array([[float(b_cl[n][int(k) - k0]) for k in days] for n in ("A", "B", "C")]) if self.m else np.zeros((3, 0))
             self.member = np.ones((3, self.m), dtype=bool)
+            self.n, self.ids, self.fields = 3, ["A", "B", "C"], ["c"]
 
         def vals(self, field, j0, j1, masked=True):
             return self._c[:, j0:j1]
@@ -1434,8 +1437,9 @@ def _selftest():
     def fake_matrix(kind, floor, size, a, b, parts):
         return _FakeMatrix(size, a, b, parts)
     _br.MATRIX = fake_matrix
+    _facts._TABLES.clear()
     load_was = _dq._load
-    _dq._load = lambda: {"matrix": {"starts": np.array([bst[0][0]], dtype=np.int64)}}
+    _dq._load = lambda: {"matrix": {"starts": np.array([bst[0][0]], dtype=np.int64)}, "mtime": 0}
     try:
         tape_b = {"T": [{"date": d, "o": 50.0, "h": 50.0, "l": 50.0, "c": 50.0, "v": 1000, "vw": 50.0} for d in bd]}
         rule_b = {"buy": [{"while": [W("breadth:2~usp500", "above", {"num": 0.5})]}], "sell": [{"while": [W("breadth:2~usp500", "below", {"num": 0.5})]}]}
@@ -1445,6 +1449,7 @@ def _selftest():
         rb2_ = run_rule("T", XR(rule_b2, "next_open", "next_open"), tape_of(tape_b), cal, end=_rig_end(cal, bd[-1]))[0]
         got_b2 = [(bd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rb2_["result"].fills]
     finally:
+        _facts._TABLES.clear()
         _br.MATRIX = None
         _dq._load = load_was
     # SMA 2 of the share: slot 2: 1.0, 3: 0.833, 4: 0.5, 5: 0.333 -> above 0.6 at slots 2, 3; below from 4

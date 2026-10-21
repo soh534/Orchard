@@ -8,9 +8,8 @@ machine), and a name's rank is its place: 1 = the largest. The one rule at every
   the source tag every line carries ('~s/1D' this chart's security at 1-day candles, '~sNVDA@2018-01-02/1D' another's). The line inside
   reads the member's own candles and nothing else (no source tag of its own, no line that draws several).
   THE VALUE at a candle: 1 + the count of members whose value is larger (equals share the better place: 1, 2, 2, 4); counted over the
-  members of the universe on the candle's trading day whose line has a value as of that candle. NaN where the name is not a member that
-  day or its line has none yet. A member's value AS OF a candle is its line's latest output (a candle it did not trade feeds nothing;
-  the value stands) - the same reading the member's own chart gives.
+  members of the universe on the candle's trading day whose line has a value at that candle. NaN where the name is not a member that
+  day or its line has none there. Each member's line is the one table's (facts.py: its machine stepped once per slot of the cut).
 
   table(spec, size, parts) -> {ids, row, starts, ends, rank (name x slot)}, the whole history once per (spec, size, parts, world)
   columns(spec, size, name, t0, t1, parts) -> {start, end, c (the rank alone)}      records(spec, name) -> the engine's records
@@ -25,7 +24,6 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
-import world as W
 
 KINDS = ("sp500", "sp500macro", "expanded", "world")
 SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle sizes the chart offers (breadth.SIZES: one list owed)
@@ -69,51 +67,18 @@ def _ranks(vals, member):
     return out
 
 
-def _as_of(M, line):
-    """name x slot: each member's line, its latest output as of each slot (the machine fed the member's candles where it has one)."""
-    import indicators as I
-    fields = {f: np.asarray(M.vals(f, 0, M.m, masked=False), dtype=np.float64) for f in ("o", "h", "l", "c", "v", "vw", "n") if f in M.fields}
-    c_ = fields["c"]
-    out = np.full((M.n, M.m), np.nan)
-    _m0, fed, _fan = I.machine(line)
-    for i in range(M.n):
-        m_ = I.machine(line)[0]
-        last = None
-        for j in range(M.m):
-            cj = c_[i, j]
-            if not np.isnan(cj):
-                if fed == "c":
-                    v = m_.step(float(cj))
-                else:
-                    bar = {k: (None if np.isnan(a[i, j]) else float(a[i, j])) for k, a in fields.items()}
-                    bar["start"], bar["end"] = int(M.starts[j]), int(M.ends[j])
-                    v = m_.step(bar)
-                if v is not None and not (isinstance(v, float) and np.isnan(v)):
-                    last = float(v)
-            if last is not None:
-                out[i, j] = last
-    return out
-
-
 def table(spec, size, parts=_c.SESSION, matrix=None):
-    """THE RANK OF EVERY MEMBER AT EVERY CANDLE of `size` over the whole history, once per (spec, size, parts) per world: {ids, row,
-    starts, ends, rank}. The members' candles come from the world's matrix of the universe at `size`."""
+    """THE RANK OF EVERY MEMBER AT EVERY CANDLE of `size` over the whole history: the ordering of the line's one table over the set
+    (facts.table - every member's line as of each candle), once per (spec, size, parts) per world: {ids, row, starts, ends, rank}."""
+    import facts as _f
     kind, line = split(spec)
     ds = dq._load()
     key = (spec, size, parts, ds["mtime"], id(matrix or MATRIX))
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
-    mx = ds["matrix"]
-    first = int(mx["starts"][0])
-    cal = XT.Calendar.xnys()
-    now = XT.now_ns()
-    reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
-    M = (matrix or MATRIX or W.matrix)(kind, dq.FLOOR, size, first, reach, parts)
-    vals = _as_of(M, line)
-    member = np.asarray(M.member, dtype=bool)
-    hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64),
-           "ends": np.asarray(M.ends, dtype=np.int64), "rank": _ranks(vals, member)}
+    T = _f.table(line, kind, size, parts, matrix or MATRIX)
+    hit = {"ids": T["ids"], "row": T["row"], "starts": T["starts"], "ends": T["ends"], "rank": _ranks(T["vals"], T["member"])}
     if len(_TABLES) >= 8:
         _TABLES.pop(next(iter(_TABLES)))
     _TABLES[key] = hit
@@ -181,7 +146,7 @@ def _selftest():
     chk("refused by name: a universe the treemap does not have; a line with a source of its own; a line that draws several",
         all(refused[b] for b in refused) and "universe" in refused["rank~uabc(sma:2)"] and "source" in refused["rank~usp500(sma:2~sQQQ@2018-01-02/1D)"] and "several" in refused["rank~usp500(macd:12,26,9)"], refused)
     C = np.array([[10, 12, 14, 16, 18, 20],         # A: SMA 2 from slot 1: 11, 13, 15, 17, 19
-                  [30, 28, np.nan, 26, 24, 22],     # B: 29 at slot 1, misses slot 2 (29 stands), 27 at slot 3 (28, 26), 25, 23
+                  [30, 28, np.nan, 26, 24, 22],     # B: 29 at slot 1, no trade at slot 2 (its average there: 28 alone), 26 alone at slot 3, then 25, 23
                   [11, 13, 16, 16, 30, 30]], dtype=float)   # C: 12, 14.5, 16, 23, 30 - ties A at slot 2? A 13 vs C 14.5 no; slot 3: A 15, C 16; slot 1: A 11 vs C 12
     member = np.array([[1, 1, 1, 1, 1, 1],
                        [1, 1, 1, 1, 0, 1],          # B out of the set on slot 4
@@ -198,12 +163,10 @@ def _selftest():
 
         def vals(self, field, j0, j1, masked=True):
             return C[:, j0:j1]
-    vals = _as_of(_M(), "sma:2")
-    want_v = [[np.nan, 11, 13, 15, 17, 19], [np.nan, 29, 29, 27, 25, 23], [np.nan, 12, 14.5, 16, 23, 30]]
-    same_v = all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and abs(a - b) < 1e-12) for ra, rb in zip(vals, want_v) for a, b in zip(ra, rb))
-    chk("EACH MEMBER'S LINE AS OF EACH CANDLE: SMA 2 stepped on the member's own candles; a missed candle leaves the value standing", same_v, vals.tolist())
+    import facts as _f
+    vals = _f._values(_M(), "sma:2")                                     # the one table's values (facts.py owns the reading; its own rig proves it)
     got = _ranks(vals, member)
-    # slot 0: no values; slot 1: B 29 > C 12 > A 11 -> B1 C2 A3; slot 2: B 29, C 14.5, A 13 -> B1 C2 A3; slot 3: B 27, C 16, A 15 -> B1 C2 A3
+    # slot 0: no values; slot 1: B 29 > C 12 > A 11 -> B1 C2 A3; slot 2: B 28, C 14.5, A 13 -> B1 C2 A3; slot 3: B 26, C 16, A 15 -> B1 C2 A3
     # slot 4: B out of the set -> C 23 > A 17 -> C1 A2, B NaN; slot 5: C 30 > B 23 > A 19 -> C1 B2 A3
     want = [[np.nan, 3, 3, 3, 2, 3], [np.nan, 1, 1, 1, np.nan, 2], [np.nan, 2, 2, 2, 1, 1]]
     same = all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and a == b) for ra, rb in zip(got, want) for a, b in zip(ra, rb))

@@ -23,7 +23,6 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
-import world as W
 
 KINDS = ("sp500", "sp500macro", "expanded", "world")
 SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle sizes the chart offers: a record of the line for each (the door reads the one a rule names)
@@ -50,27 +49,14 @@ def is_spec(spec):
     return isinstance(spec, str) and spec.startswith(NAME + ":") and _SPEC.match(spec) is not None
 
 
-def _share(closes, member, n):
-    """The share per slot: closes (names x slots, NaN none), member (names x slots), n."""
-    names, m = closes.shape
-    out = np.full(m, np.nan)
-    if m == 0 or names == 0:
-        return out
-    ok = ~np.isnan(closes)
-    x = np.where(ok, closes, 0.0)
-    cs = np.cumsum(np.concatenate([np.zeros((names, 1)), x], axis=1), axis=1)            # sums of closes
-    ck = np.cumsum(np.concatenate([np.zeros((names, 1), dtype=np.int64), ok.astype(np.int64)], axis=1), axis=1)   # counts of known closes
-    if m >= n:
-        s = cs[:, n:] - cs[:, :-n]
-        k = ck[:, n:] - ck[:, :-n]
-        has = k == n                                                                      # n known closes in the last n candles: the average exists
-        sma = np.where(has, s / n, np.nan)
-        cl = closes[:, n - 1:]
-        mem = member[:, n - 1:]
-        counted = has & mem & ~np.isnan(cl)
-        above = counted & (cl > sma)
-        cnt = counted.sum(axis=0)
-        out[n - 1:] = np.where(cnt >= 2, above.sum(axis=0) / np.maximum(cnt, 1), np.nan)
+def share(close, avg, member):
+    """The share of the set's members whose close is above their own average at each slot - over the members on the day with both values;
+    NaN where fewer than two have them (name x slot in, slot out)."""
+    ok = member & ~np.isnan(close) & ~np.isnan(avg)
+    cnt = ok.sum(axis=0)
+    above = (ok & (close > avg)).sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(cnt >= 2, above / np.maximum(cnt, 1), np.nan)
     return out
 
 
@@ -78,25 +64,18 @@ def columns(spec, size, t0=None, t1=None, parts=_c.SESSION, matrix=None):
     """THE LINE'S CANDLES OF `size` OVER [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the share alone (o h l v vw NaN,
     n 0). The members' candles come from the world's matrix of the universe at `size` (world.matrix - the kept cube for its size, built
     through the accessor for another, kept in memory), read from n candles before t0 so the first candle asked has its averages."""
+    import facts as _f
     n, kind = split(spec)
-    cal = XT.Calendar.xnys()
-    now = XT.now_ns()
-    reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
-    b = reach if t1 is None else min(int(t1), reach)
-    ds = dq._load()
-    mx = ds["matrix"]
-    first = int(mx["starts"][0])
-    lo = first if t0 is None else max(int(t0), first)
-    if lo >= b:
-        return _closes_only(np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros(0))
-    a = max(first, int(XT.back(cal, lo, n + 1, size)))
-    M = (matrix or MATRIX or W.matrix)(kind, dq.FLOOR, size, a, b, parts)
-    closes = np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64)
-    member = np.asarray(M.member, dtype=bool)
-    share = _share(closes, member, n)
-    starts, ends = np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64)
-    show = (starts >= lo) & (starts < (b if t1 is None else int(t1))) & ~np.isnan(share)
-    return _closes_only(starts[show], ends[show], share[show])
+    Tc = _f.table("close", kind, size, parts, matrix or MATRIX)            # ONE DEFINITION (2026-10-21): each member's close and SMA n are the language's own tables
+    Ta = _f.table("sma:%d" % n, kind, size, parts, matrix or MATRIX)
+    sh = share(Tc["vals"], Ta["vals"], Tc["member"])
+    starts, ends = Tc["starts"], Tc["ends"]
+    show = ~np.isnan(sh)
+    if t0 is not None:
+        show &= starts >= int(t0)
+    if t1 is not None:
+        show &= starts < int(t1)
+    return _closes_only(starts[show], ends[show], sh[show])
 
 
 def _closes_only(starts, ends, c):
@@ -141,18 +120,33 @@ def _selftest():
     except ValueError as ex:
         bad = str(ex)
     chk("a universe the treemap does not have is refused by name", bad is not None and "universe" in bad, bad)
+    import facts as _f
     C = np.array([[10, 11, 12, 13, 14, 15, 16],      # A: rising: above its SMA 2 from slot 1 on
                   [20, 19, 18, 17, 16, 15, 14],      # B: falling: below from slot 1 on
-                  [30, 30, np.nan, 31, 32, 33, 34]], dtype=float)   # C: missing slot 2: no average at slots 2, 3; above from slot 4
+                  [30, 30, np.nan, 31, 32, 33, 34]], dtype=float)   # C: no trade at slot 2 (no close there: not counted); SMA 2 at slot 3 = 31 alone (not above); above from slot 4
     member = np.array([[1, 1, 1, 1, 1, 1, 1],
                        [0, 0, 0, 1, 1, 0, 0],        # B joins at slot 3, leaves after slot 4
                        [1, 1, 1, 1, 1, 1, 1]], dtype=bool)
-    got = _share(C, member, 2)
-    # slot 0: no averages (NaN); slot 1: A above, C flat (30 vs 30: not above) -> 2 counted, 1 above = 0.5; slot 2: C missing -> only A -> fewer than two -> NaN
-    # slot 3: A above, B (member) below, C no average yet (slot 2 missing) -> 2 counted, 1 above = 0.5; slot 4: A, B below, C above -> 2 of 3; slot 5: B out -> A, C -> 1.0; slot 6: 1.0
-    want = [np.nan, 0.5, np.nan, 0.5, 2 / 3, 1.0, 1.0]
+    S_ = 86_400 * 10 ** 9
+    st_, en_ = np.arange(7, dtype=np.int64) * S_, np.arange(7, dtype=np.int64) * S_ + S_
+
+    class _M:
+        n, m, ids, fields = 3, 7, ["A", "B", "C"], ["c"]
+        starts, ends = st_, en_
+
+        def __init__(self):
+            self.member = member
+
+        def vals(self, field, j0, j1, masked=True):
+            return C[:, j0:j1]
+    close, avg = _f._values(_M(), "close"), _f._values(_M(), "sma:2")
+    got = share(close, avg, member)
+    # slot 0: no averages (NaN); slot 1: A above, C flat (30 vs 30: not above) -> 2 counted, 1 above = 0.5; slot 2: C has no close -> A alone ->
+    # fewer than two -> NaN; slot 3: A above, B (member) below, C's average is 31 alone (31 > 31: not above) -> 1 of 3; slot 4: A above, B below,
+    # C above (32 > 31.5) -> 2 of 3; slot 5: B out -> A, C -> 1.0; slot 6: 1.0
+    want = [np.nan, 0.5, np.nan, 1 / 3, 2 / 3, 1.0, 1.0]
     same = all((np.isnan(g) and np.isnan(w)) or (not np.isnan(g) and not np.isnan(w) and abs(g - w) < 1e-12) for g, w in zip(got, want))
-    chk("THE SHARE BY HAND: SMA 2 over three members - a member counts only on days it is in the set, only once it has its average, a missed candle breaks its average for n candles, fewer than two with one = none",
+    chk("THE SHARE BY HAND over the language's own tables: SMA 2 of three members - a member counts only on days it is in the set and traded the slot, only once it has its average (over the slots it traded among the last n), fewer than two with one = none",
         same, got.tolist())
     print("RESULT:", "ALL PASS" if not fails else "FAIL")
     return not fails
