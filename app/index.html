@@ -260,7 +260,7 @@
   </div>
   <div class="grp sep">
     <label>measure</label>
-    <span id="sizeCustom" class="lineHost" style="display:none"></span><select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select>
+    <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select><span id="sizeCustom" class="lineHost" style="display:none"></span>
     <label><input type="checkbox" id="sizeLog"> log</label>
     <select id="measureAs" title="how the measure shows on a tile: AREA - a tile's area is its value (the treemap's own reading); EQUAL - every tile the same size (was the 'even' checkbox). Inside a box the tiles sit by the measure either way, largest first. Log exists only under area."><option value="area" selected>area</option><option value="rank">equal</option></select>
     <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
@@ -823,8 +823,8 @@ function lineMount(hostId, model, onchange, opts) {   // render the controls for
   _lines[hostId] = d;
   const esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const mp = machineParams(d.key), isPart = CANDLE_PARTS.some(([q]) => q === d.key);
-  const types = valueTypes().concat(opts && opts.rows ? [["breadth", "breadth of a universe above own SMA n"]] : []);
-  let h = `<select data-lf="key" title="the line: a value, one number per name per candle">` + types.map(([v, t]) => `<option value="${v}"${d.key === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`;
+  const types = (opts && opts.presets ? [["__presets", "presets \u2026"]] : []).concat(valueTypes(), opts && opts.rows ? [["breadth", "breadth of a universe above own SMA n"]] : []);
+  let h = `<select data-lf="key" title="the line: a value, one number per name per candle${opts && opts.presets ? " - 'presets ...' returns to the named measures" : ""}">` + types.map(([v, t]) => `<option value="${v}"${d.key === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`;
   if (d.key === "breadth") {                                               // A UNIVERSE'S OWN LINE (rows alone): whose, and the SMA's period
     if (!d.uni) { d.uni = "sp500"; } if (d.period == null) { d.period = 50; }
     h += ` <span class="glbl">of</span><select data-lf="uni">` + ["sp500", "sp500macro", "expanded"].map(u => `<option value="${u}"${d.uni === u ? " selected" : ""}>${esc(uniShort(u))}</option>`).join("") + `</select> <span class="glbl">above own SMA</span><input data-lf="period" type="number" step="1" min="2" value="${esc(d.period)}" style="width:52px">`;
@@ -853,6 +853,7 @@ function lineMount(hostId, model, onchange, opts) {   // render the controls for
     const f = e.target.dataset.lf; if (!f) { return; }
     e.stopPropagation();
     const v = e.target.value;
+    if (f === "key" && v === "__presets") { if (opts && opts.presets) { opts.presets(); } return; }   // back to the named measures: the model stays as it was
     if (f === "key") { const keep = d.key; Object.keys(d).forEach(k => delete d[k]); d.key = v; if (v === keep) { return; } }
     else if (f === "period") { d.period = Math.max(1, Math.round(+v) || 1); }
     else if (f === "sigma") { d.sigma = +v > 0 ? +v : 2; }
@@ -871,12 +872,16 @@ function lineSpec(hostId) {                         // the spec of the line a ho
 }
 function lineWords(hostId) { const d = _lines[hostId]; if (!d) { return ""; } if (d.key === "ratio") { return (d.aLine ? indLabel(d.aLine) : "?") + (d.op === "%" ? " % above " : " \u00f7 ") + (d.bLine ? indLabel(d.bLine) : "?"); } return indLabel(d); }
 const _customSigned = {};                          // spec -> whether the server says its value is signed (centre 0)
-function customCtl() {
+const _lastPreset = {};                            // each measure box's last preset: where 'presets ...' returns to
+function customCtl(quiet) {
   for (const [sel, host] of [["sizeMetric", "sizeCustom"], ["colorMetric", "colorCustom"]]) {
     const on = $(sel).value === "custom";
+    if (!on) { _lastPreset[sel] = $(sel).value; }
     $(host).style.display = on ? "" : "none";
-    if (on && !$(host).innerHTML) { lineMount(host, null, () => { _stockKey = ""; render(); }); }
+    $(sel).style.display = on ? "none" : "";
+    if (on) { lineMount(host, _lines[host] || null, () => { _stockKey = ""; render(); queueSave(); }, { presets: () => { $(sel).value = _lastPreset[sel] || (sel === "sizeMetric" ? "marketcap" : "return"); $(sel).dispatchEvent(new Event("change")); } }); }
   }
+  if (!quiet) { _stockKey = ""; render(); queueSave(); }
 }
 for (const sel of ["sizeMetric", "colorMetric"]) { document.getElementById(sel).addEventListener("change", customCtl); }   // at load, before $ exists (the selects are filled just above)
 // ===== SERVER DERIVATIONS: the browser CONSUMES metric values computed on the server
@@ -4706,6 +4711,7 @@ function saveView() {
   _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
   v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v.customLines = { sizeCustom: _lines.sizeCustom || null, colorCustom: _lines.colorCustom || null };   // the custom measures' lines (2026-10-22): the boxes come back as they were
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v._paneFold = _paneFold;                                     // and each pane's fold
   v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
@@ -4731,6 +4737,8 @@ function loadView() {
     else if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } }  // ignore stale options
     else { el.value = v[id]; }
   }
+  if (v.customLines && typeof v.customLines === "object") { for (const h of ["sizeCustom", "colorCustom"]) { if (v.customLines[h] && typeof v.customLines[h] === "object") { _lines[h] = v.customLines[h]; } } }   // the custom measures' lines (2026-10-22)
+  customCtl(true);                                              // a measure box saved on custom shows its line box in its place from the first paint
   if (v.cur && typeof v.cur === "object") { _cur = { map: v.cur.map == null ? null : +v.cur.map, pane: v.cur.pane == null ? null : +v.cur.pane, rank: v.cur.rank == null ? null : +v.cur.rank }; }   // the cursors as moments; a view saved with slider indexes is not converted (the live edge)
   if (v.bkt && typeof v.bkt === "object") { _bkt = { t0: v.bkt.t0 == null ? null : +v.bkt.t0, t1: v.bkt.t1 == null ? null : +v.bkt.t1, res: "" }; }   // the window as moments; the handles are laid when the chart size's slots land (a view saved with indexes is not converted)
   if (Array.isArray(v.activeInds)) {
@@ -6555,9 +6563,10 @@ function render() {
   const colorW = _coSel;   // the color channel's window WIDTH
   const co = String(_coSel)[0] === "+" ? _coSel : "";   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
   const coW = colorW;   // the colour window as its control names it (a slot count read here before its record existed - a + window threw - lost its last reader in step 3 and is gone)
-  const sizeSpec = $("sizeMetric").value === "custom" ? lineSpec("sizeCustom") : null, colorSpec = $("colorMetric").value === "custom" ? lineSpec("colorCustom") : null;   // A CUSTOM MEASURE (2026-10-21): the line built in place is the measure asked of the server
-  const sizeKey = sizeSpec || $("sizeMetric").value, colorKey = colorSpec || $("colorMetric").value;
-  const sizeM = sizeSpec ? { label: lineWords("sizeCustom"), signed: !!_customSigned[sizeSpec], winFree: true, custom: true } : METRICS[sizeKey], colorM = colorSpec ? { label: lineWords("colorCustom"), signed: !!_customSigned[colorSpec], winFree: true, custom: true } : METRICS[colorKey];
+  const sizeCustom = $("sizeMetric").value === "custom", colorCustom = $("colorMetric").value === "custom";
+  const sizeSpec = sizeCustom ? lineSpec("sizeCustom") : null, colorSpec = colorCustom ? lineSpec("colorCustom") : null;   // A CUSTOM MEASURE (2026-10-21): the line built in place is the measure asked of the server; null while unfinished - nothing asked
+  const sizeKey = sizeSpec || (sizeCustom ? null : $("sizeMetric").value), colorKey = colorSpec || (colorCustom ? null : $("colorMetric").value);
+  const sizeM = sizeCustom ? { label: sizeSpec ? lineWords("sizeCustom") : "(a line not finished)", signed: !!_customSigned[sizeSpec], winFree: true, custom: true } : METRICS[sizeKey], colorM = colorCustom ? { label: colorSpec ? lineWords("colorCustom") : "(a line not finished)", signed: !!_customSigned[colorSpec], winFree: true, custom: true } : METRICS[colorKey];
 
   // disable normalization toggles that don't apply
   const evenSize = $("measureAs").value === "rank";
@@ -6571,7 +6580,7 @@ function render() {
   $("cmWinGrp").style.display = _grpClu ? "" : "none";   // the clustering window (and the freeze in it) exists while the grouping reads the tree
   $("orderGrp").style.display = (_gv0 === "sector" || _grpClu) ? "" : "none";
   if (!_grpClu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); queueSave(); }   // the freeze is consumed by the clusters: leaving the grouping releases it - no state behind a control that no longer exists
-  { const _cm2 = METRICS[colorKey] || {};
+  { const _cm2 = colorM || {};
     const _cShow = (_cm2.winFree && (+$("colorOffset").value || 0) <= 0) ? "none" : "";   // a window-free color with a POSITIVE offset is an active evaluation shift (value at cursor+N) — an active thing never sits invisible
     $("colWinLbl").style.display = _cShow; $("colorOffset").style.display = _cShow; $("colRes").style.display = _cShow; }
   $("tileWinLbl").textContent = (WIN_NAME[sizeKey] || "tiling") + " window";
@@ -6677,8 +6686,8 @@ function render() {
     fitSizes("tileRes", sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : ""); fitSizes("colRes", colorKey, uset, i, coW, colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "");   /* the greying of each window's size menu */
     if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, i, $("tileCrowdWin").value); }
     if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, i, $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
-    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
-          colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : !sizeKey ? {} : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
+          colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : !colorKey ? {} : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // a custom line not finished asks nothing   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price", "", tileRes); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) {   // fetch in flight — say exactly which metric, at which date, over which window
