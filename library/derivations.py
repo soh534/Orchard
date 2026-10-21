@@ -162,8 +162,8 @@ def _reach_crowd(cal, a, b, res, parts, cw):
 CROWD_WINDOW = 126
 
 REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
-    "return": _reach_one, "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
-    "pocdist": _reach_one, "pocpct": _reach_asof, "dollarvol": _reach_asof, "cmf": _reach_asof, "netflow": _reach_asof, "vwapdist": _reach_asof,
+    "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
+    "pocdist": _reach_one, "pocpct": _reach_asof, "cmf": _reach_asof, "netflow": _reach_asof, "vwapdist": _reach_asof,
     "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
     "cluster": _reach_one,                                                 # the clustering's returns: each candle over the one before
     "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
@@ -224,17 +224,6 @@ def _vwap(vw, v, what):
 
 
 # ---------------------------------------------------------------- the per-name measures: fn(M, j0, j1, X) -> value per name ----------
-def _m_return(M, j0, j1, X):
-    """The last close inside [a, b) over the close of the candle before a, minus one - only with no missing candle anywhere from that
-    candle through the last, and a positive base."""
-    c = M.vals("c", j0 - 1, j1)
-    if c.shape[1] < 2:
-        return np.full(M.n, np.nan)
-    ok = np.isfinite(c).all(axis=1) & (c[:, 0] > 0)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(ok, c[:, -1] / c[:, 0] - 1.0, np.nan)
-
-
 def _m_price(M, j0, j1, X):
     return M.col("c", j1 - 1)
 
@@ -258,14 +247,6 @@ def _m_marketcap(M, j0, j1, X):
                 continue
         out[i] = float(sh * px[i])
     return out
-
-
-def _m_dollarvol(M, j0, j1, X):
-    """Sum of volume x close over the candles inside, where both exist ($ millions); unknown with none."""
-    v, c = M.vals("v", j0, j1), M.vals("c", j0, j1)
-    ok = np.isfinite(v) & np.isfinite(c)
-    s = np.where(ok, v * c, 0.0).sum(axis=1) / 1e6
-    return np.where(ok.any(axis=1), s, np.nan)
 
 
 def _mfm(h, l, c):
@@ -526,12 +507,14 @@ def _m_dvspike(M, j0, j1, X):
     return pk
 
 
+LANGUAGE = {
+    "return": lambda n: "ret:%d" % n,                                     # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
+    "dollarvol": lambda n: "sum:%d(dollars)" % n,                         # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
+}
 _METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> value per name (NaN unknown)
-    "return": _m_return,
     "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,
     "price": _m_price,
-    "dollarvol": _m_dollarvol,
     "cmf": _m_cmf,
     "netflow": _m_netflow,
     "rsdown": _m_rsdown,
@@ -850,6 +833,14 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     cw_ = (int(cw), cwres or res) if cw else None                 # the crowd window: a count of candles of its own size
     if key in _cache:
         return _cache[key]
+    if name in LANGUAGE:                                               # a measure that is a line of the language: its table over the set, the column at the cursor
+        import facts as _f
+        n = XT.count(cal, a, b, res, parts)
+        if n < 1:
+            raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
+        out = _f.at(LANGUAGE[name](n), kind, res, b, parts)
+        _cache[key] = out
+        return out
     if name not in _WHOLE and name not in _METRICS:
         raise ValueError(f"unknown derivation {name!r}")
     try:
@@ -1193,10 +1184,8 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
             fails.append(msg)
 
     j0, j1 = M.slots(110, 140)
-    r, dv, px, cmf = _m_return(M, j0, j1, X), _m_dollarvol(M, j0, j1, X), _m_price(M, j0, j1, X), _m_cmf(M, j0, j1, X)
+    px, cmf = _m_price(M, j0, j1, X), _m_cmf(M, j0, j1, X)
     chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 1 and M.before(120) == 1 and M.slots(110, 135) == (1, 4), "the slots of a stretch are those begun at or after its start and ended by its end, and the candle it ends in as it stands there (2026-10-14); the slot before a moment the last ended by it")
-    chk(abs(r[0] - 0.3) < 1e-12 and np.isnan(r[1]), "return: A's last close over the close before the window, +30%; B unknown - a candle missing inside the window")
-    chk(abs(dv[0] - 36.0) < 1e-9 and abs(dv[1] - 88.0) < 1e-9, "dollar volume: the sum of volume x close over the candles inside ($ millions), a missing candle skipped")
     chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")
     chk(abs(cmf[0] - 1.0 / 3.0) < 1e-12, "money flow: ((c-l)-(h-c))/(h-l) per candle, volume-weighted over the window")
     chk(abs(_endpoints(M.vals("c", j0 - 1, j1))[1] - 0.15) < 1e-12, "an endpoints-only return ignores the gap: B 23/20-1 = +15%")

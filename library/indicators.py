@@ -728,6 +728,45 @@ class CLOSE:
     def step(self, v): return v
 
 
+class RET:
+    """THE RETURN OVER THE LAST n CANDLES (2026-10-21, the treemap's 'return over the window' as a line of the language): this value over
+    the value n candles before it, minus one - defined once n + 1 values have passed, None where the base is not positive. Over the
+    member's own candles, like every machine."""
+    def __init__(self, n):
+        self.n, self.buf = n, []
+
+    def copy(self):
+        o = RET(self.n); o.buf = list(self.buf); return o
+
+    def step(self, v):
+        self.buf.append(v)
+        if len(self.buf) > self.n + 1:
+            self.buf.pop(0)
+        if len(self.buf) < self.n + 1 or v is None:
+            return None
+        base = self.buf[0]
+        return None if (base is None or base <= 0) else v / base - 1.0
+
+
+class SUM:
+    """THE SUM OVER THE LAST n CANDLES of a line (2026-10-21, the treemap's 'dollar volume over the window' = sum:n(dollars)): the values
+    among the last n that exist, added; defined once n candles have passed; None when none of them has a value."""
+    def __init__(self, n):
+        self.n, self.buf, self.seen = n, [], 0
+
+    def copy(self):
+        o = SUM(self.n); o.buf, o.seen = list(self.buf), self.seen; return o
+
+    def step(self, v):
+        self.buf.append(v); self.seen += 1
+        if len(self.buf) > self.n:
+            self.buf.pop(0)
+        if self.seen < self.n:
+            return None
+        vals = [x for x in self.buf if x is not None]
+        return sum(vals) if vals else None
+
+
 class STREAK:
     """Candle-streak state machine (the browser's streakSeries): +1 while long, -1 while out. `n` same-
     colour candles flip the state; up to `tol` OPPOSITE candles are skipped without resetting the count.
@@ -1135,6 +1174,8 @@ REGISTRY = {
     "effpct": (lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
     "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
     "close": (lambda ps: CLOSE(), "c", None),
+    "ret":   (lambda ps: RET(int(ps[0])), "c", None),         # the return over the last n candles (2026-10-21)
+    "sum":   (lambda ps: SUM(int(ps[0])), "c", None),         # the sum over the last n candles of a line (2026-10-21): sum:21(dollars)
     "open": (lambda ps: PART("o"), "bar", None),            # the candle's own open, high and low as lines (2026-10-16)
     "high": (lambda ps: PART("h"), "bar", None),
     "low": (lambda ps: PART("l"), "bar", None),
