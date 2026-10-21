@@ -4111,6 +4111,49 @@
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
   });
+  // built there (the close's distance above its SMA 50) is asked of the server at the cursor, signed (centre 0 offered), and colours the
+  // tiles; the tiling box's custom line is a rank by SMA 50 of dollar volume (not signed); the window dropdown has nothing to say
+  await step("the treemap speaks the language: colour by 'close % above SMA 50' and tile by 'rank in S&P 500 by SMA 50 of $ volume' built in place - the controls, the specs, the served values, the tiles", async () => {
+    const NAME = "the treemap speaks the language: colour by 'close % above SMA 50' and tile by 'rank in S&P 500 by SMA 50 of $ volume' built in place - the controls, the specs, the served values, the tiles";
+    const colWas = $("colorMetric").value, sizeWas = $("sizeMetric").value, grpWas = $("mapGroup").value;
+    let ok = false, note = "", curWas;
+    try {
+      _dockOpen.map = true; $("mapGroup").value = "none"; $("mapGroup").dispatchEvent(new Event("change"));
+      const build = async (sel, host, make) => {
+        $(sel).value = "custom"; $(sel).dispatchEvent(new Event("change"));
+        await until(() => $(host).style.display !== "none" && $(host).querySelector('[data-lf="key"]'), 5000);
+        await make($(host));
+        return lineSpec(host);
+      };
+      const setLf = async (host, f, v) => { const e2 = host.querySelector('[data-lf="' + f + '"]'); if (!e2) { throw new Error("no control " + f + " in " + host.id); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 60)); };
+      const cj0 = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json());
+      const settled0 = cj0.candles.findLastIndex(x => !x.forming); curWas = _cur.map;                                                    // the outer curWas: the finally puts the cursor back where it was (a shadowing const here moved the map to the live edge for the steps after)
+      paneSet("map", cj0.candles[settled0].tEnd);                                                                                         // the cursor parked at the last settled candle's end: a candle under way would move between two asks
+      const specC = await build("colorMetric", "colorCustom", async h => { await setLf(h, "key", "ratio"); await setLf(h, "op", "%"); });   // A = close, B = SMA 50: the mounted defaults
+      const specS = await build("sizeMetric", "sizeCustom", async h => { await setLf(h, "key", "rank"); });                                 // by SMA 50 of dollar volume in the S&P 500: the mounted defaults
+      const specsOk = specC === "close~%~sma:50" && specS === "rank~usp500(sma:50(dollars))";
+      const wordsOk = lineWords("colorCustom") === "close % above SMA 50" && lineWords("sizeCustom") === "rank in S&P 500 by SMA 50 of dollar volume";
+      const winHidden = $("tileWinGrp").style.display === "none";                                                                           // the tiling window says nothing for a custom measure
+      render();
+      const keyOf = spec => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
+      await until(() => keyOf(specC) && keyOf(specS), 120000); paint();
+      const C = _deriveCache[keyOf(specC)], S = _deriveCache[keyOf(specS)];
+      const cv = Object.values(C).filter(v => typeof v === "number"), sv = Object.values(S).filter(v => typeof v === "number");
+      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0) && sv.length > 400 && Math.min(...sv) === 1 && sv.every(v => v === Math.round(v));
+      const signedOk = _customSigned[specC] === true && _customSigned[specS] === false && !$("colorZero").disabled;
+      const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";                                                                 // AAPL's own chart says the same number at its last settled candle: one definition
+      const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + encodeURIComponent("close~%~sma:50")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
+      const settled = cj.candles.findLastIndex(x => !x.forming);
+      const chartV = (r.cols["close~%~sma:50"] || [])[settled], atLast = true;                                                            // the chart's value at that settled candle
+      const same = chartV != null && C[ID.AAPL] != null && Math.abs(chartV - C[ID.AAPL]) < 1e-9;
+      const tiles = [...document.querySelectorAll("#map rect")].length;
+      ok = specsOk && wordsOk && winHidden && served && signedOk && same && tiles > 100;
+      note = "specs " + specsOk + " (" + specC + " · " + specS + ") · words " + wordsOk + " · tiling window gone " + winHidden + " · served " + cv.length + " distances (" + cv.filter(v => v > 0).length + " above) and " + sv.length + " ranks " + served
+        + " · signed: distance " + _customSigned[specC] + ", rank " + _customSigned[specS] + ", centre 0 offered " + !$("colorZero").disabled + " · AAPL on the map " + (C[ID.AAPL] == null ? null : C[ID.AAPL].toFixed(5)) + " vs its chart " + (chartV == null ? null : chartV.toFixed(5)) + (atLast ? " same " + same : " (cursor before the last candle: not compared)") + " · tiles " + tiles;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("change")); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); _cur.map = curWas; render(); }
+    log(ok, NAME, note);
+  });
   // real controls (refused without a line), its spec and words, the served column a rank (AAPL and NVDA near the top by dollar volume, a
   // small member far down, every value a whole number from 1), a rule reading 'within the top 5' with its trades where the column says
   await step("a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand", async () => {
@@ -4786,6 +4829,7 @@
     $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
     $("sizeMetric").value = "marketcap"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
     $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const curWasW = _cur.map; paneSet("map", _calT.post[_KD - 1]); paint();                                                                // the cursor on the last KEPT day: at the live edge during a session the day under way is not yet a kept day (found 2026-10-22 00:11 JST, the US session open)
     const i2 = +$("slider").value;
     await until(() => setMembers("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 180000);   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
     paint();
@@ -4803,7 +4847,7 @@
     $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const back = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => !o.hidden);
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); $("sizeMetric").value = wasS; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
-    $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+    $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); _cur.map = curWasW;
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; paint();
     const ok = drawnOnce && macroValued.length >= 10 && macroOn.length === macroValued.length && macroNull.every(t2 => !on.has(t2)) && hidden && sizeOk && worldTree && back;
     log(ok, "treemap: the world universe draws every served atom, funds included",

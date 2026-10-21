@@ -298,6 +298,7 @@ class Sourced:
                 m_ = I._OPERAND.match(p)
                 pair.append(Sourced(m_.group(1), m_.group(2), rule_res))
             self.pair = tuple(pair)
+            self.dist = I.ratio_sep(spec) == I.DIST_SEP                       # a distance of the two (2026-10-21)
             for o in rt[0]:                                               # the indicators of the ratio, inside out
                 om, okind, ofan = I.machine(o)
                 if okind != "c" or ofan:
@@ -333,7 +334,7 @@ class Sourced:
             vals = []
             for e in ends:
                 va, vb = ba.pop(e), bb.pop(e)
-                v = (va / vb) if (va is not None and vb is not None and vb != 0) else None
+                v = I.two_lines(va, vb, self.dist)                           # the one division (indicators.two_lines)
                 for om in self.outers:
                     v = om.step(v)
                 vals.append((v, e))

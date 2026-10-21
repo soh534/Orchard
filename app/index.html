@@ -260,7 +260,7 @@
   </div>
   <div class="grp sep">
     <label>measure</label>
-    <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select>
+    <span id="sizeCustom" class="lineHost" style="display:none"></span><select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select>
     <label><input type="checkbox" id="sizeLog"> log</label>
     <select id="measureAs" title="how the measure shows on a tile: AREA - a tile's area is its value (the treemap's own reading); EQUAL - every tile the same size (was the 'even' checkbox). Inside a box the tiles sit by the measure either way, largest first. Log exists only under area."><option value="area" selected>area</option><option value="rank">equal</option></select>
     <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
@@ -316,7 +316,7 @@
   </div>
   <div class="grp">
     <label>color</label>
-    <select id="colorMetric"></select>
+    <select id="colorMetric"></select><span id="colorCustom" class="lineHost" style="display:none"></span>
     <label id="colWinLbl">color window</label>
     <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."></select><select id="colRes" title="the candles the colour measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="colCrowdLbl" style="display:none">crowd window</label>
@@ -793,6 +793,7 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
                    cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
                    vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
+METRICS.custom = { label: "custom \u2026", signed: false, winFree: true, custom: true };
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
 for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
@@ -803,6 +804,75 @@ for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCom
 }
 document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
+
+// controls for a line of the language). One logic: the type list is the registry's one-number machines + the candle's parts + a rank
+// in a universe; a type's numbers are the registry's (machineParams, the same the chart's add row reads); "of" is a candle's part or
+// another line built in place (nested); the spec and the words are the chip model's own (indSpec / indLabel) - never a second builder.
+const _lines = {};                                 // host id -> the line's model (a chip-like object without an id on the chart)
+function valueTypes() {                            // the types a value line may be: one number per name per candle
+  const out = [];
+  for (const [k, m] of Object.entries(_machines)) { if (m.reads && !m.lines && m.source !== false && !["breadth", "rank", "spectrum", "align", "hull", "rvwap", "nvwap", "effort", "effpct", "offex", "impact", "kalman", "poly", "secavg", "subavg", "secspy", "subsec", "rspy", "rbeta", "rsec", "rsub"].includes(k) && !CANDLE_PARTS.some(([q]) => q === k)) { out.push([k, (METRIC_WORDS[k] || k)]); } }
+  out.sort((a, b) => a[1].localeCompare(b[1]));
+  return [["close", "close"], ["dollars", "dollar volume"], ["volume", "volume"], ...out, ["ratio", "A \u00f7 B, or A's distance above B"], ["rank", "rank in a universe by a line"]];
+}
+const METRIC_WORDS = { sma: "SMA", ema: "EMA", wma: "WMA", kama: "KAMA", vwema: "volume-weighted EMA", boll: "Bollinger", rsi: "RSI", crsi: "Connors RSI", ibs: "IBS", atr: "ATR", adx: "ADX", chop: "choppiness", rangepct: "range %", dvol: "$ volume", wiggle: "wiggle",
+                       cmf: "money flow (CMF)", cmffine: "money flow (1m)", streak: "candle streak", ret: "return over n candles", sum: "sum over n candles", beta: "beta vs SPY", macd: "MACD" };
+function lineMount(hostId, model, onchange) {      // render the controls for `model` into the host and keep the model in step with them; a nested "of" line mounts under its own host
+  const host = $(hostId); if (!host) { return; }
+  const d = model || (_lines[hostId] = _lines[hostId] || { key: "ret", period: 21 });
+  _lines[hostId] = d;
+  const esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const mp = machineParams(d.key), isPart = CANDLE_PARTS.some(([q]) => q === d.key);
+  let h = `<select data-lf="key" title="the line: a value, one number per name per candle">` + valueTypes().map(([v, t]) => `<option value="${v}"${d.key === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`;
+  if (!isPart && d.key !== "ratio" && d.key !== "rank") {
+    mp.forEach(([lbl, usual], i) => { const f = i === 0 ? "period" : "sigma"; if (d[f] == null) { d[f] = usual; } h += ` <span class="glbl">${esc(lbl)}</span><input data-lf="${f}" type="number" step="any" value="${esc(d[f])}" style="width:52px">`; });
+    const m = _machines[d.key];
+    if (m && m.reads === "c") {                                          // a one-series machine takes a source line: the candle's parts, or another line built here
+      const ofv = d.of ? "part:" + d.of : d.ofLine ? "line" : "";
+      h += ` <span class="glbl">of</span><select data-lf="of" title="what it reads: the close (nothing chosen), a part of the candle, or another line built here"><option value="">the close</option>` + CANDLE_PARTS.filter(([q]) => q !== "close").map(([q, t]) => `<option value="part:${q}"${ofv === "part:" + q ? " selected" : ""}>${esc(t)}</option>`).join("") + `<option value="line"${ofv === "line" ? " selected" : ""}>another line \u2026</option></select>`;
+      if (d.ofLine) { h += `<span class="lineHost" data-lf="ofHost" id="${hostId}_of"></span>`; }
+    }
+  }
+  if (d.key === "ratio") {
+    h += ` <span class="glbl">A</span><span class="lineHost" id="${hostId}_a"></span> <select data-lf="op" title="A over B, or A's distance above B as a share of B"><option value="/"${d.op !== "%" ? " selected" : ""}>\u00f7</option><option value="%"${d.op === "%" ? " selected" : ""}>% above</option></select> <span class="glbl">B</span><span class="lineHost" id="${hostId}_b"></span>`;
+  }
+  if (d.key === "rank") {
+    h += ` <span class="glbl">in</span><select data-lf="uni">` + Object.keys(UNIVERSE_WORDS).filter(u => u !== "world").map(u => `<option value="${u}"${(d.uni || "sp500") === u ? " selected" : ""}>${esc(uniShort(u))}</option>`).join("") + `</select> <span class="glbl">by</span><span class="lineHost" id="${hostId}_of"></span>`;
+    if (!d.uni) { d.uni = "sp500"; }
+  }
+  host.innerHTML = h;
+  if (d.key === "ratio") { d.aLine = d.aLine || { key: "close" }; d.bLine = d.bLine || { key: "sma", period: 50 }; lineMount(hostId + "_a", d.aLine, onchange); lineMount(hostId + "_b", d.bLine, onchange); }
+  if (d.key === "rank") { d.ofLine = d.ofLine || { key: "sma", period: 50, of: "dollars" }; lineMount(hostId + "_of", d.ofLine, onchange); }
+  else if (d.ofLine) { lineMount(hostId + "_of", d.ofLine, onchange); }
+  host.onchange = e => {
+    const f = e.target.dataset.lf; if (!f) { return; }
+    e.stopPropagation();
+    const v = e.target.value;
+    if (f === "key") { const keep = d.key; Object.keys(d).forEach(k => delete d[k]); d.key = v; if (v === keep) { return; } }
+    else if (f === "period") { d.period = Math.max(1, Math.round(+v) || 1); }
+    else if (f === "sigma") { d.sigma = +v > 0 ? +v : 2; }
+    else if (f === "op") { d.op = v; }
+    else if (f === "uni") { d.uni = v; }
+    else if (f === "of") { delete d.of; delete d.ofLine; if (v.startsWith("part:")) { d.of = v.slice(5); } else if (v === "line") { d.ofLine = { key: "sma", period: 20 }; } }
+    lineMount(hostId, d, onchange);
+    if (onchange) { onchange(); }
+  };
+}
+function lineSpec(hostId) {                         // the spec of the line a host holds (the chip model's own builder), or null while unfinished
+  const d = _lines[hostId]; if (!d) { return null; }
+  if (d.key === "ratio") { const A = d.aLine && indSpecLine(d.aLine, 0, 10), B = d.bLine && indSpecLine(d.bLine, 0, 10); return A && B ? A + (d.op === "%" ? "~%~" : "~/~") + B : null; }
+  return indSpecLine(d, 0, 10);
+}
+function lineWords(hostId) { const d = _lines[hostId]; if (!d) { return ""; } if (d.key === "ratio") { return (d.aLine ? indLabel(d.aLine) : "?") + (d.op === "%" ? " % above " : " \u00f7 ") + (d.bLine ? indLabel(d.bLine) : "?"); } return indLabel(d); }
+const _customSigned = {};                          // spec -> whether the server says its value is signed (centre 0)
+function customCtl() {
+  for (const [sel, host] of [["sizeMetric", "sizeCustom"], ["colorMetric", "colorCustom"]]) {
+    const on = $(sel).value === "custom";
+    $(host).style.display = on ? "" : "none";
+    if (on && !$(host).innerHTML) { lineMount(host, null, () => { _stockKey = ""; render(); }); }
+  }
+}
+for (const sel of ["sizeMetric", "colorMetric"]) { document.getElementById(sel).addEventListener("change", customCtl); }   // at load, before $ exists (the selects are filled just above)
 // ===== SERVER DERIVATIONS: the browser CONSUMES metric values computed on the server
 // (viz/derivations.py via /derive) — it never derives them itself. Fetched per (metric,
 // universe, cursor, window), cached, and the frame re-renders when a value lands. The
@@ -917,7 +987,9 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
         if (d && d.aborted) { return; }            // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
         if (d && d.error) { _deriveErr[ch] = { at: performance.now(), msg: String(d.error) }; render(); return; }   // the server's refusal is no value: never cached, said on the pane's line (the layer recorded it), asked again after the backoff
         delete _deriveErr[ch];                     // the server answered: the transport is healthy again
-        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null; render();
+        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? { ...d.laid, from: d.from, to: d.to } : null;
+        if ("signed" in d) { _customSigned[name] = !!d.signed; }   // a custom measure: the server says whether its colour centres on zero
+        render();
       })
       .catch(e => {
         delete _deriveBusy[k]; jb.stop();
@@ -2008,7 +2080,8 @@ async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-
   }
   if (changed) { ruleEdChanged(); } else if (_ruleEdId != null) { ruleEdRender(); }   // the answer changed no choice: the open editor shows it, the chart is not drawn again for nothing
 }
-const UNIVERSE_WORDS = { sp500: "the S&P 500", sp500macro: "the S&P 500 + macro", world: "the World (liquid names + macro atoms)" };   // A STRATEGY'S UNIVERSE (2026-10-20): the treemap's three, as they stood at each decision; or a list of names
+const UNIVERSE_WORDS = { sp500: "the S&P 500", sp500macro: "the S&P 500 + macro", world: "the World (liquid names + macro atoms)", expanded: "the liquid world" };   // THE UNIVERSES' WORDS, one map (2026-10-21): a strategy's universe, a breadth's, a rank's
+const uniShort = u => ({ sp500: "S&P 500", sp500macro: "S&P 500 + macro", expanded: "liquid world", world: "World" }[u] || u);
 function universeWords(d) { const u = d.universe; if (!u) { return "this chart"; } if (u.kind) { return UNIVERSE_WORDS[u.kind] || u.kind; } return "a list: " + (u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))).join(", "); }
 function ruleTradesHtml(d, esc) {
   const u = d.universe || null, uk = u ? (u.kind || "list") : "";
@@ -2280,12 +2353,13 @@ function indSpec(d, a, b) {                          // a chip's spec: its own, 
 }
 function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WHERE IT LIVES (2026-10-15): its own, and the line it is of - name:params(line) - the chart's volume or dollar volume, or another chip's own spec (its column after it); null when that chip is gone
   const s = indSpecOwn(d, a, b);
-  if (!s || (!d.of && d.ofId == null)) { return s; }
+  if (!s || (!d.of && d.ofId == null && !d.ofLine)) { return s; }
   if (d.of) { return s + "(" + d.of + ")"; }
+  if (d.ofLine) { const inner = indSpecLine(d.ofLine, a, b); return inner ? s + "(" + inner + ")" : null; }   // of a line built in place (2026-10-21: the treemap's custom measure has no chips)
   const x = activeInds.find(y => y.id === d.ofId), inner = x ? indSpecLine(x, a, b) : null;
   return inner ? s + "(" + inner + (d.ofCol ? ":" + d.ofCol : "") + ")" : null;
 }
-function indOfLabel(d) { if (d.of) { return partWords(d.of); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
+function indOfLabel(d) { if (d.of) { return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
 function homeOf(d) {                                 // WHERE A CHIP DRAWS (2026-10-15): an indicator of a line where that line lives - "price", "vol" (the volume pane), or the id of the pane chip it sits on
   if (IND_SERVER[d.key] !== "overlay") { return d.id; }
   if (d.of) { return d.of === "volume" || d.of === "dollars" ? "vol" : "price"; }   // volume and dollar volume live on the volume pane, a price's part on the price pane
@@ -2295,6 +2369,7 @@ function homeOf(d) {                                 // WHERE A CHIP DRAWS (2026
 function daysMade(d) { return d.unit === "d" || d.lateUnit === "d"; }   // made with a period counted in days (before 2026-10-08): not converted - its label says to remove it and add it again
 function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
+  if (CANDLE_PARTS.some(([q]) => q === d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)); }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "rvwap" || d.key === "nvwap") { return d.key; }
@@ -2313,7 +2388,7 @@ function indSpecOwn(d, a, b) {
   if (d.key === "ratio") {
     const side = (v, on) => { if (v === "price") { return "close" + (on || d.sres ? "~s" + (on || "") + (d.sres ? "/" + d.sres : "") : ""); } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): the price of any ticker, or a chip where it lives
     const A = side(d.a, d.aOn), B = side(d.b, d.bOn);
-    return (A && B) ? A + "~/~" + B : null;
+    return (A && B) ? A + (d.op === "%" ? "~%~" : "~/~") + B : null;   // a ratio, or the distance of A above B as a share of B (2026-10-21)
   }
   if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2); }   // Bollinger bands: the window, then the width in sigmas
   if (d.key === "cmffine") { return "cmffine:" + d.period; }   // the 1-minute attribution is per candle by construction; the window is N candles
@@ -3264,6 +3339,7 @@ function indLabel(d) {                            // chip + pane label: its own,
   return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s;
 }
 function indLabelOwn(d) {
+  if (CANDLE_PARTS.some(([q]) => q === d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
   if (d.key === "rvwap") { return "range VWAP"; }
@@ -3295,8 +3371,8 @@ function indLabelOwn(d) {
   if (d.key === "wiggle") { return "wiggle (lifetime)"; }
   if (d.key === "crsi") { return "Connors RSI 3/2/100"; }
   if (d.key === "ibs") { return "IBS"; }
-  if (d.key === "breadth") { return "breadth " + ({ sp500: "S&P 500", sp500macro: "S&P 500 + macro", expanded: "liquid world" }[d.uni] || d.uni) + " \u00b7 above own SMA " + d.period; }
-  if (d.key === "rank") { return "rank in " + ({ sp500: "S&P 500", sp500macro: "S&P 500 + macro", expanded: "liquid world" }[d.uni] || d.uni) + " by " + (indOfLabel(d) || "?"); }   // A RANK (2026-10-21)
+  if (d.key === "breadth") { return "breadth " + uniShort(d.uni) + " \u00b7 above own SMA " + d.period; }
+  if (d.key === "rank") { return "rank in " + uniShort(d.uni) + " by " + (indOfLabel(d) || "?"); }   // A RANK (2026-10-21)
   if (d.key === "ratio") { const nm = (v, on) => { if (v === "price") { return (on ? (tickerOf(on) === String(on) ? String(on).split("@")[0] : tickerOf(on)) + " " : "") + "price"; } const x = activeInds.find(y => y.id === v); return x ? indLabel(x) : "(removed)"; }; return nm(d.a, d.aOn) + " \u00f7 " + nm(d.b, d.bOn); }
   if (d.key === "chop") { return "choppiness " + d.period; }
   if (d.key === "boll") { return "Bollinger " + d.period + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
@@ -4132,12 +4208,16 @@ for (const id of ["indUnit", "indStop", "indStopUnit", "indWinOn", "indStopWinOn
 function swUnitSel() { const uv = $("indUnit").value, auto = uv.indexOf("auto") === 0; return { auto, unit: auto ? uv.slice(4) : uv }; }
 function swingParamLbl() { const us = swUnitSel(); $("indPeriod").style.display = $("indPeriodLbl").style.display = us.auto ? "none" : ""; $("indPeriodLbl").textContent = us.unit === "pct" ? "thr" : "k"; }
 $("indUnit").addEventListener("change", () => { const v = addType(); if (v === "swings" || v === "swbreak" || v === "swturn") { swingParamLbl(); } });
-const IND_PARAM = { boll: "window", ema: "period", spectrum: "max period", align: "max period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", adx: "period", chop: "window", rangepct: "window", dvol: "window", beta: "window", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swturn: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
-const IND_USUAL = { breadth: 50, boll: 20, ema: 20, sma: 20, vwema: 20, kama: 10, rsi: 14, atr: 14, adx: 14, chop: 14, cmf: 20, cmffine: 20, rangepct: 21, dvol: 21, beta: 252, streak: 2, spectrum: 200, align: 126, rspy: 21, rbeta: 21, rsec: 21, rsub: 21 };   // each indicator's own usual number: Bollinger's 20, Wilder's 14, a month of sessions for the ratios, a year for beta, the 126 ladder the SPY gate reads
+const READER_PARAM = { swings: ["thr %", 2], swbreak: ["thr %", 2], swturn: ["thr %", 2], breadth: ["period", 50] };   // the readers' and the set lines' one number (not machines of the language): what it means, its usual value
+function machineParams(v) {                          // THE NUMBERS A TYPE TAKES - [[what it means, its usual value] ...] - from the registry (indicators.PARAMS via /machines, the one place, 2026-10-21) or the readers' own table
+  const m = _machines[v];
+  if (m && m.params && m.params.length) { return m.params; }
+  return READER_PARAM[v] ? [READER_PARAM[v]] : [];
+}
 function syncAddRow() {
   const v = addType(), macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
-  const vsK = ["rspy", "rbeta", "rsec", "rsub"].includes(v);
-  const p = vsK && $("indMode").value !== "roll" ? null : IND_PARAM[v];   // ratio mode is PARAMETER-FREE — showing a dead "roll bars" box would advertise a knob that does nothing
+  const vsK = ["rspy", "rbeta", "rsec", "rsub"].includes(v), mp = machineParams(v);
+  const p = vsK && $("indMode").value !== "roll" ? null : (mp[0] ? mp[0][0] : null);   // ratio mode is PARAMETER-FREE — showing a dead "roll bars" box would advertise a knob that does nothing
   $("indPeriod").style.display = p ? "" : "none";
   $("indPeriodLbl").style.display = p ? "" : "none";
   $("indPeriodLbl").textContent = p || "";
@@ -4146,7 +4226,8 @@ function syncAddRow() {
   $("indPeriod").min = swType ? "0.1" : "1"; $("indPeriod").step = swType ? "0.1" : "1";   // a threshold takes decimals and goes below 1; a period is whole bars
   if (swType) { swingParamLbl(); }
   $("indSigmaLbl").style.display = $("indSigma").style.display = v === "boll" ? "" : "none";
-  if (IND_USUAL[v] != null) { $("indPeriod").value = IND_USUAL[v]; }
+  if (mp[0] && !swType) { $("indPeriod").value = mp[0][1]; }
+  if (mp[1] && v === "boll") { $("indSigma").value = mp[1][1]; }
   $("indUnit").style.display = swType ? "" : "none";
   swingStopCtl(); costsCtl(); execCtl(); winCtl();
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
@@ -6460,15 +6541,16 @@ function render() {
     applyCursorRange("pane");                    // the pane cursor's legal range follows ITS windows (clustering window, return window, freeze)
     cmAtSync(); }                                              // ONE transcription of the readout rule (see cmAtSync)
   const i = paneT("map");                          // THE CURSOR: the treemap's moment, inside its legal range (mr)
-  const sizeW = (METRICS[$("sizeMetric").value] || {}).winFree ? "-1" : mapWin(), stratW = +$("stratWindow").value, tileRes = $("tileRes").value, colRes = $("colRes").value, tileCwRes = $("tileCrowdRes").value, colCwRes = $("colCrowdRes").value;
+  const sizeW = (METRICS[$("sizeMetric").value] || {}).winFree || $("sizeMetric").value === "custom" ? "-1" : mapWin(), stratW = +$("stratWindow").value, tileRes = $("tileRes").value, colRes = $("colRes").value, tileCwRes = $("tileCrowdRes").value, colCwRes = $("colCrowdRes").value;
   const _gv0 = $("mapGroup").value, _grpClu = _gv0 === "tree" || _gv0 === "flat";   // the groupings that READ THE TREE (cluster tree, all clusters): they share the clustering window, the freeze, the not-in-the-tree box
   const _mfz = _grpClu ? mapFrozen() : null, _sinceF = !!(_mfz && $("colorOffset").value === "freeze"), _since0 = _sinceF && i <= _mfz.b;
   const _coSel = _sinceF ? "@" + paneSlots("map").starts[Math.min(paneN("map") - 1, _mfz.k + 1)] : ($("colorOffset").value || "-21");   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window); since-freeze reads as a TRAILING window of (cursor - freeze) sessions
   const colorW = _coSel;   // the color channel's window WIDTH
   const co = String(_coSel)[0] === "+" ? _coSel : "";   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
   const coW = colorW;   // the colour window as its control names it (a slot count read here before its record existed - a + window threw - lost its last reader in step 3 and is gone)
-  const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
-  const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
+  const sizeSpec = $("sizeMetric").value === "custom" ? lineSpec("sizeCustom") : null, colorSpec = $("colorMetric").value === "custom" ? lineSpec("colorCustom") : null;   // A CUSTOM MEASURE (2026-10-21): the line built in place is the measure asked of the server
+  const sizeKey = sizeSpec || $("sizeMetric").value, colorKey = colorSpec || $("colorMetric").value;
+  const sizeM = sizeSpec ? { label: lineWords("sizeCustom"), signed: !!_customSigned[sizeSpec], winFree: true, custom: true } : METRICS[sizeKey], colorM = colorSpec ? { label: lineWords("colorCustom"), signed: !!_customSigned[colorSpec], winFree: true, custom: true } : METRICS[colorKey];
 
   // disable normalization toggles that don't apply
   const evenSize = $("measureAs").value === "rank";

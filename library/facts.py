@@ -29,6 +29,38 @@ _TABLES = {}
 _KEEP = 16                                        # tables kept in memory per process (the newest)
 
 
+def value_spec(spec):
+    """IS THIS A VALUE LINE OF THE LANGUAGE - one number per name per candle, fit for a treemap's colour or tiling and for a rule's row:
+    a machine of the registry drawing one line (sma:50, ret:21, sum:21(dollars), rsi:2 ...), a ratio or a distance of two, a rank in a
+    universe; its source tag split off. Not a universe's own line (breadth: the same number for every name), not a line that draws
+    several, not a reader (swings, a strategy)."""
+    import indicators as I
+    import rank as _rk
+    if not isinstance(spec, str) or not spec:
+        return False
+    base = I.split_source(spec)[0]
+    if _rk.is_spec(base):
+        return True
+    if I.ratio_sep(base):
+        return True
+    try:
+        _m, _k, fan = I.machine(base)
+    except ValueError:
+        return False
+    return fan is None
+
+
+def signed(spec):
+    """Does the value sit on both sides of zero (a return, a distance, a change) - the treemap centres its colour on 0 for it."""
+    import indicators as I
+    import rules as RL
+    base = I.split_source(spec)[0]
+    if I.spec_name(base) == "ret" or I.ratio_sep(base) == I.DIST_SEP or I.split_deriv(base)[1]:
+        return True
+    m = RL.measures(base, None)
+    return bool(m and (m[0] in ("return", "distance") or str(m[0]).startswith("change of")))
+
+
 def _bars(fields, i, j, starts, ends):
     bar = {k: (None if np.isnan(a[i, j]) else float(a[i, j])) for k, a in fields.items()}   # a slot not traded: every number None (a candle with no trades)
     if bar.get("v") is not None:
@@ -92,12 +124,20 @@ def slot_at(T, b):
 
 
 def at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
-    """{id: the spec's value as of the candle holding b, or None} over the set's members on that candle's trading day."""
-    T = table(spec, kind, size, parts, matrix)
+    """{id: the spec's value as of the candle holding b, or None} over the set's members on that candle's trading day. A rank in a
+    universe (rank.py) is the ordering of its line's table - read here as a value too."""
+    import rank as _rk
+    if _rk.is_spec(spec):
+        R = _rk.table(spec, size, parts, matrix)
+        T = table(_rk.split(spec)[1], _rk.split(spec)[0], size, parts, matrix)
+        vals = R["rank"]
+    else:
+        T = table(spec, kind, size, parts, matrix)
+        vals = T["vals"]
     j = slot_at(T, b)
     if j is None:
         return {}
-    v, m = T["vals"][:, j], T["member"][:, j]
+    v, m = vals[:, j], T["member"][:, j]
     return {t: (None if (not m[i] or np.isnan(v[i])) else float(v[i])) for i, t in enumerate(T["ids"])}
 
 
@@ -162,6 +202,10 @@ def _selftest():
         except ValueError as ex:
             refused[bad] = str(ex)
     chk("refused by name: a line that draws several; one that reads a benchmark", all(refused.values()) and "several" in refused["macd:12,26,9"] and "benchmark" in refused["beta:63"], refused)
+    chk("WHAT IS A VALUE LINE: a one-line machine, a ratio, a distance, a rank - yes; breadth (one number for the whole set), MACD (several lines), a reader - no; a distance and a return are signed, an average is not",
+        value_spec("sma:50(dollars)") and value_spec("close~/~sma:50") and value_spec("close~%~sma:50") and value_spec("rank~usp500(sma:50(dollars))") and value_spec("ret:21")
+        and not value_spec("breadth:50~usp500") and not value_spec("macd:12,26,9") and not value_spec("swingsatr:2") and not value_spec("")
+        and signed("close~%~sma:50") and signed("ret:21") and signed("sma:50~d") and not signed("sma:50(dollars)") and not signed("close~/~sma:50"))
     print("RESULT:", "ALL PASS" if not fails else "FAIL")
     return not fails
 

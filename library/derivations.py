@@ -842,6 +842,15 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
         _cache[key] = out
         return out
     if name not in _WHOLE and name not in _METRICS:
+        import facts as _f
+        if _f.value_spec(name):
+            out = _f.at(name, kind, res, b, parts)
+            _cache[key] = out
+            return out
+        import breadth as _br
+        if _br.is_spec(name):
+            raise ValueError("breadth is one number for the whole universe: it would colour every name the same - colour by each name's own distance above its SMA instead, the share of green is the breadth")
+    if name not in _WHOLE and name not in _METRICS:
         raise ValueError(f"unknown derivation {name!r}")
     try:
         M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw_), b, parts)

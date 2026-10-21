@@ -110,6 +110,8 @@ READING = ("offset", "at", "take", "n", "since")     # where a side reads its li
 LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the lowest of its last n candles, or a row holds on each of its last n candles - remove this strategy and add it again"
 HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
+OWN_KIND = {"ret": "return"}                         # lines that are their own kind of number (2026-10-21): the return over n candles (signed, a share)
+OF_INNER = ("sum",)                                  # lines that measure what their source line measures: a sum of dollars is dollars
 LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle", "breadth")   # breadth: a universe's line (breadth.py, 2026-10-20) - its own kind of number
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security, added to its price
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
@@ -130,7 +132,7 @@ def family(spec):
     import indicators as _ind
     if not isinstance(spec, str):
         return None
-    if RATIO_SEP in spec or book_line(spec):
+    if _ind.ratio_sep(spec) or book_line(spec):
         return "line"
     name = _ind.spec_name(spec) or ""
     if name.startswith("swings"):
@@ -139,7 +141,7 @@ def family(spec):
         return "macd"
     if name == "rank":
         return "rank"
-    if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS:
+    if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER:
         return "line"
     return None
 
@@ -159,12 +161,12 @@ def measures(spec, chart=None):
     if family(spec) != "line":
         return None
     rt = _ind.split_ratio(spec)
-    if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures; an average of it measures the same
-        outers, a, b = rt
+    if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures; an average of it measures the same;
+        outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too
         if any(_ind.spec_name(o) not in PRICE_LINES for o in outers):
             return None
         ma, mb = (measures(_ind._OPERAND.match(p).group(1), chart) for p in (a, b))
-        return None if (ma is None or mb is None) else ("ratio", ma, mb)
+        return None if (ma is None or mb is None) else ("distance" if _ind.ratio_sep(spec) == _ind.DIST_SEP else "ratio", ma, mb)
     base, tk, _res = _ind.split_source(spec)
     core, k = _ind.split_deriv(base)
     m = _measures_of(core, tk or chart)
@@ -175,6 +177,10 @@ def _measures_of(core, sec):
     import indicators as _ind
     name = _ind.spec_name(core)
     inner = _ind.split_of(core)[1]
+    if name in OWN_KIND:                                        # the return over n candles: its own kind, on any security (2026-10-21)
+        return (OWN_KIND[name],)
+    if name in OF_INNER:                                        # a sum over n candles measures what it sums
+        return None if inner is None else measures(_ind._OPERAND.match(inner.strip()).group(1), sec)
     if name in CANDLE_PARTS and inner is None:
         what, own = CANDLE_PARTS[name]
         return (what, sec) if own else (what,)
@@ -197,7 +203,7 @@ def units(spec, chart=None):
     bk = book_line(spec)
     if bk:
         return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
-    if family(spec) != "line" or RATIO_SEP in spec:
+    if family(spec) != "line" or _ind.ratio_sep(spec):
         return None
     base, tk, _res = _ind.split_source(spec)
     return _units_of(_ind.split_deriv(base)[0], tk or chart)
@@ -731,6 +737,8 @@ def _selftest():
     chk("THE UNIVERSE A STRATEGY TRADES (2026-10-20): one of the treemap's three, or a list of names - accepted; an unknown universe, an empty list, both at once, another shape - refused",
         u_ok({"kind": "sp500"}) and u_ok({"kind": "world"}) and u_ok({"list": ["AAPL@2018-01-02", "MSFT@2018-01-02"]})
         and not u_ok({"kind": "expanded"}) and not u_ok({"list": []}) and not u_ok({"kind": "sp500", "list": ["A"]}) and not u_ok("sp500") and not u_ok({"list": [1]}))
+    chk("A DISTANCE MEASURES ITS OWN KIND (2026-10-21): close~%~sma:50 -> ('distance', price, price), a number compared; the ratio stays 'ratio'",
+        measures("close~%~sma:50", "A")[0] == "distance" and measures("close~/~sma:50", "A")[0] == "ratio" and family("close~%~sma:50") == "line")
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
