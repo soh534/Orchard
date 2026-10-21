@@ -1146,6 +1146,15 @@ class OF_LINE:
         return self.outer.step(v.get(self.col) if isinstance(v, dict) else v)
 
 
+PARAMS = {
+    "ema": [("period", 20)], "sma": [("period", 20)], "wma": [("period", 20)], "kama": [("period", 10)], "vwema": [("period", 20)],   # one definition); /machines serves it to the page
+    "boll": [("window", 20), ("sigmas", 2)], "spectrum": [("max period", 200)], "align": [("max period", 126)],
+    "rsi": [("period", 14)], "atr": [("period", 14)], "adx": [("period", 14)], "chop": [("window", 14)], "rangepct": [("window", 21)], "dvol": [("window", 21)],
+    "beta": [("window", 252)], "cmf": [("period", 20)], "cmffine": [("period", 20)], "streak": [("candles", 2)], "ret": [("candles", 21)], "sum": [("candles", 21)],
+    "macd": [("fast", 12), ("slow", 26), ("signal", 9)], "fmacd": [("fast", 12), ("slow", 26), ("signal", 9)], "frate": [("fast", 12), ("slow", 26), ("signal", 9)],
+    "kalman": [("gain", 0.1)], "poly": [("window", 20)], "effort": [("window", 20)], "effpct": [("window", 20)], "offex": [("window", 20)], "impact": [("window", 20)],
+    "rspy": [("roll bars", 21)], "rbeta": [("roll bars", 21)], "rsec": [("roll bars", 21)], "rsub": [("roll bars", 21)],
+}
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
     "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
@@ -1210,6 +1219,18 @@ def spec_name(spec):
 
 
 RATIO_SEP = "~/~"
+DIST_SEP = "~%~"                                       # A~%~B = the distance of A above B as a share of B: A / B - 1 (2026-10-21, a value of the language: 'the close's distance above its SMA 50')
+RATIO_SEPS = (RATIO_SEP, DIST_SEP)
+
+
+def ratio_sep(spec):
+    """The two-line separator a spec carries (the ratio's or the distance's), or None."""
+    if not isinstance(spec, str):
+        return None
+    for sep in RATIO_SEPS:
+        if sep in spec:
+            return sep
+    return None
 
 
 def _closing(spec, i):
@@ -1229,49 +1250,58 @@ def split_ratio(spec):
     """A RATIO, EACH SIDE ITS OWN LINE (2026-10-20): 'A~/~B' -> ([], A, B); an indicator of a ratio - 'sma:50(A~/~B)', or one of that
     ('ema:9(sma:50(A~/~B))') -> (the outer specs, outside in, A, B); a spec with no ratio -> None. Each side is an operand (a spec, with its
     own source and a column after it: _OPERAND); a side may itself be an indicator of a line (sma:20(volume)~/~sma:50(volume))."""
-    if not isinstance(spec, str) or RATIO_SEP not in spec:
+    sep = ratio_sep(spec)
+    if sep is None:
         return None
     outers, s = [], spec
     while True:
         i = s.find("(")
-        if i >= 0 and _closing(s, i) == len(s) - 1 and RATIO_SEP not in s[:i]:
+        if i >= 0 and _closing(s, i) == len(s) - 1 and sep not in s[:i]:
             outers.append(s[:i])
             s = s[i + 1:-1]
             continue
-        parts = s.split(RATIO_SEP)
+        parts = s.split(sep)
         if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
-            raise ValueError("bad ratio spec %r (A%sB, each a line's spec[:column])" % (spec, RATIO_SEP))
+            raise ValueError("bad two-line spec %r (A%sB, each a line's spec[:column])" % (spec, sep))
         return outers, parts[0].strip(), parts[1].strip()
 
 
-def join_ratio(outers, a, b):
-    """The spec of a ratio under its outer chain (split_ratio's inverse)."""
-    s = a + RATIO_SEP + b
+def join_ratio(outers, a, b, sep=RATIO_SEP):
+    """The spec of a ratio (or a distance, sep=DIST_SEP) under its outer chain (split_ratio's inverse)."""
+    s = a + sep + b
     for o in reversed(outers):
         s = o + "(" + s + ")"
     return s
 
 
 class RATIO:
-    """THE RATIO OF TWO LINES, candle by candle: each side's machine fed the closed candle, a / b where both are known and b is not 0,
-    else None (built by machine(), the one builder)."""
-    def __init__(self, a, a_kind, a_col, b, b_kind, b_col):
-        self.a, self.a_kind, self.a_col, self.b, self.b_kind, self.b_col = a, a_kind, a_col, b, b_kind, b_col
+    """TWO LINES AS ONE VALUE, candle by candle: each side's machine fed the closed candle; the ratio a / b, or (dist) the distance of a
+    above b as a share of b, a / b - 1 (2026-10-21) - where both are known and b is not 0, else None (built by machine(), the one builder)."""
+    def __init__(self, a, a_kind, a_col, b, b_kind, b_col, dist=False):
+        self.a, self.a_kind, self.a_col, self.b, self.b_kind, self.b_col, self.dist = a, a_kind, a_col, b, b_kind, b_col, dist
 
     def copy(self):
-        return RATIO(self.a.copy(), self.a_kind, self.a_col, self.b.copy(), self.b_kind, self.b_col)
+        return RATIO(self.a.copy(), self.a_kind, self.a_col, self.b.copy(), self.b_kind, self.b_col, self.dist)
 
     def step(self, bar):
         va, vb = _feed(self.a, self.a_kind, bar), _feed(self.b, self.b_kind, bar)
         va = va.get(self.a_col) if isinstance(va, dict) else va
         vb = vb.get(self.b_col) if isinstance(vb, dict) else vb
-        return (va / vb) if (va is not None and vb is not None and vb != 0) else None
+        return two_lines(va, vb, self.dist)
 _OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9:hist)
 
 
-def _ratio_cols(a, b):
-    """A / B per bar: None where either side is unknown or B is 0 - never a guess."""
-    return [((x / y) if (x is not None and y is not None and y != 0) else None) for x, y in zip(a, b)]
+def two_lines(va, vb, dist=False):
+    """TWO LINES AS ONE VALUE (the one place, 2026-10-21): a / b, or - dist - a's distance above b as a share of b, a / b - 1; None where
+    either is unknown or b is 0 - never a guess. The RATIO machine, the chart's two-sided branch and the engine's pair all divide here."""
+    if va is None or vb is None or vb == 0:
+        return None
+    return va / vb - 1.0 if dist else va / vb
+
+
+def _ratio_cols(a, b, dist=False):
+    """A over B (or A's distance above B) per bar, through two_lines."""
+    return [two_lines(x, y, dist) for x, y in zip(a, b)]
 
 
 def split_costs(spec):
@@ -1355,7 +1385,7 @@ def machine(spec):
             if not sfan and col is not None:
                 raise ValueError("%s draws one line, not %r" % (line, col))
             sides += [sm, skind, col]
-        return RATIO(*sides), "bar", None
+        return RATIO(*sides, dist=ratio_sep(spec) == DIST_SEP), "bar", None
     outer, inner = split_of(spec)
     name, ps = parse_spec(outer)
     if name not in REGISTRY:
@@ -1714,7 +1744,7 @@ def split_source(spec):
             sizes.append(res_)
         if sizes[0] != sizes[1]:
             raise ValueError("both sides of a ratio read one candle size: %s reads %s, %s reads %s" % (a, sizes[0] or "the chart's", b, sizes[1] or "the chart's"))
-        return join_ratio(outers, bases[0], bases[1]), (tks[0] if tks[0] == tks[1] else None), sizes[0]
+        return join_ratio(outers, bases[0], bases[1], ratio_sep(spec)), (tks[0] if tks[0] == tks[1] else None), sizes[0]   # the spec's own separator: a distance stays a distance (2026-10-21)
     m = _SOURCE.search(spec)
     if not m or not (m.group(1) or m.group(2)):
         return spec, None, None
@@ -1901,7 +1931,7 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
                     if key_ not in got["cols"]:
                         raise ValueError("a ratio reads one column: %r gives %s" % (part, sorted(got["cols"])))
                     sides.append(got["cols"][key_])
-                col = _ratio_cols(sides[0], sides[1])
+                col = _ratio_cols(sides[0], sides[1], ratio_sep(spec_in) == DIST_SEP)   # a ratio, or a distance (2026-10-21)
                 for o in reversed(rt[0]):
                     om, okind, ofan = machine(o)
                     if okind != "c" or ofan:
@@ -2173,7 +2203,7 @@ def _selftest():
     chk("wiggle: the chip is the x wiggle unit - equal to _sw.wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
         same_(_run("wiggle", rtape), _sw.wiggle_pct(rH, rL, rC)) and _run("wiggle", rtape)[18] is None and _run("wiggle", rtape)[20] is not None and _run("wiggle", rtape)[77] == _run("wiggle", rtape)[76])
     chk("the ratio of two chips: A / B bar by bar, None where either side is unknown or B is 0; an operand may name a column",
-        _ratio_cols([2.0, None, 3.0, 1.0], [4.0, 1.0, None, 0]) == [0.5, None, None, None] and _OPERAND.match("macd:12,26,9:hist").groups() == ("macd:12,26,9", "hist") and _OPERAND.match("ema:20~d").groups() == ("ema:20~d", None) and _OPERAND.match("wiggle").groups() == ("wiggle", None))
+        _ratio_cols([2.0, None, 3.0, 1.0], [4.0, 1.0, None, 0]) == [0.5, None, None, None] and _ratio_cols([2.0, 1.0], [4.0, 0], True) == [-0.5, None] and _OPERAND.match("macd:12,26,9:hist").groups() == ("macd:12,26,9", "hist") and _OPERAND.match("ema:20~d").groups() == ("ema:20~d", None) and _OPERAND.match("wiggle").groups() == ("wiggle", None))
     cb = lambda x: {"h": x, "l": x, "c": x}
     v = _run("chop:4", [cb(x) for x in (10, 11, 10, 11, 10, 11, 12, 13, 14)])
     chk("choppiness: a pure back-and-forth reads 100 (four bars of ground 1 each inside a box of 1), half way out of it reads 50, a straight run reads 100*log10(4/3)/log10(4) = 20.8 (four steps of ground inside a box of three), None until the window is full",
@@ -2359,6 +2389,14 @@ def _selftest():
                 _raises(lambda: machine("sma:20(consol:20)"))]
     chk("REFUSED BY NAME: ATR of a line (it reads whole candles); a source that reads the money flow, a benchmark or the window; MACD with no line named; "
         "ATR with a line it does not draw; a source line with a source of its own; a line with no candle-by-candle machine", all(refusals), refusals)
+    # THE DISTANCE OF A LINE ABOVE ANOTHER (2026-10-21, A~%~B = A / B - 1, a value of the language): the close over its SMA 3 less one, by hand
+    m_d, k_d, f_d = machine("close~%~sma:3")
+    got_d = [m_d.step({"c": c, "v": 1.0, "vw": c, "o": c, "h": c, "l": c, "n": 1}) for c in (10.0, 11.0, 12.0, 13.0)]
+    chk_ok = got_d[:2] == [None, None] and abs(got_d[2] - (12.0 / 11.0 - 1)) < 1e-12 and abs(got_d[3] - (13.0 / 12.0 - 1)) < 1e-12 and k_d == "bar" and f_d is None
+    chk_ok = chk_ok and split_ratio("sma:5(close~%~sma:50)") == (["sma:5"], "close", "sma:50") and join_ratio(["sma:5"], "close", "sma:50", DIST_SEP) == "sma:5(close~%~sma:50)" and ratio_sep("close~/~sma:50") == RATIO_SEP and ratio_sep("sma:50") is None
+    print(("PASS  " if chk_ok else "FAIL  ") + "the distance of a line above another: close~%~sma:3 = close / SMA 3 - 1 (none before the average); the grammar splits and joins it under an outer chain; the two separators told apart")
+    if not chk_ok:
+        fails.append("distance")
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
