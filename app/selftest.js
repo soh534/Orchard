@@ -3872,7 +3872,7 @@
     log(ok, NAME, note);
   });
 
-  // brings its six parts, its security ("this chart" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
+  // brings its six parts, its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
   // floor in $M; a dollar-volume line's objects are a number, the candle (its dollar volume alone - the price parts greyed) and dollar-volume
   // lines, never an average of price; SPY's close says SPY by its ticker; the engine runs the rule
   await step("the candle in every rule row: its six parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it", async () => {
@@ -3898,7 +3898,7 @@
       const offered = subj.includes("candle") && subj.includes(String(sd.id)) && !["close", "volume", "dollars"].some(v => subj.includes(v));   // the candle once, beside the indicators: the chart's three lines are its parts now
       set("buy.0.while.0", "chip", "candle");
       const parts = [...el("buy.0.while.0", "part").options].filter(o => o.value).map(o => o.value).join(), secSel = el("buy.0.while.0", "sec"), resSel = el("buy.0.while.0", "res");
-      const firsts = parts === "open,high,low,close,volume,dollars" && secSel.value === "" && secSel.options[secSel.selectedIndex].textContent === "this chart" && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";
+      const firsts = parts === "open,high,low,close,volume,dollars" && secSel.value === "" && secSel.options[secSel.selectedIndex].textContent === "ticker" && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";
       set("buy.0.while.0", "part", "dollars"); set("buy.0.while.0", "res", "1D"); ruleEdRender();
       const grp = (p2, lbl) => [...el(p2, "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')].map(o => o.value);
       const oneList = grp("buy.0.while.0", "the moment it").join() === "cross_up,cross_down" && grp("buy.0.while.0", "while it").join() === "above,below";
@@ -3925,7 +3925,7 @@
       const sr = JSON.stringify(ruleServer(d, 0, 10)), txt = ruleText(d);
       const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume \u00b7 " + sizeWords("1D") + " is above 50 per " + sizeWords("1D") + " candle") && txt.includes(indLabel(sd) + " \u00b7 as the chart");
       ok = offered && firsts && oneList && numUnit && objOk && greyOk && spyNamed && sizedOk && runs;
-      note = "the candle offered once, the three lines gone=" + offered + " | its six parts, this chart and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume alone=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
+      note = "the candle offered once, the three lines gone=" + offered + " | its six parts, ticker and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume alone=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
@@ -4082,22 +4082,18 @@
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
       const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = !!v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); ruleEdRender(); };
-      const setLine = async (p2, key) => {                                                   // a line built in the row: its host's type select, then the row's candles
-        const host = ed.querySelector('[id^="rl_' + p2.replace(/[^A-Za-z0-9_]/g, "_") + '_"]'); if (!host) { throw new Error("no line host for " + p2); }
-        const ks = host.querySelector('[data-lf="key"]'); ks.value = key; ks.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 50)); ruleEdRender();
-        set(p2, "res", "1D");
-      };
       const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); ruleEdRender(); };
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");                                                      // a new line comes with one row
-      set("buy.0.while.0", "chip", "line"); await setLine("buy.0.while.0", "breadth"); await settle("buy.0.while.0"); set("buy.0.while.0", "what", "below"); set("buy.0.while.0", "num", "0.2"); set("buy.0", "exec", "next_open");
-      set("sell.0.while.0", "chip", "line"); await setLine("sell.0.while.0", "breadth"); await settle("sell.0.while.0"); set("sell.0.while.0", "what", "above"); set("sell.0.while.0", "num", "0.5"); set("sell.0", "exec", "next_open");
+      const subj = [...el("buy.0.while.0", "sec").options].map(o => o.value), subjOk = subj[0] === "" && subj.includes("uni:sp500") && !subj.includes("line") && el("buy.0.while.0", "sec").options[0].textContent === "ticker";
+      set("buy.0.while.0", "sec", "uni:sp500"); set("buy.0.while.0", "period", "50"); set("buy.0.while.0", "res", "1D"); await settle("buy.0.while.0"); set("buy.0.while.0", "what", "below"); set("buy.0.while.0", "num", "0.2"); set("buy.0", "exec", "next_open");
+      set("sell.0.while.0", "sec", "uni:sp500"); set("sell.0.while.0", "period", "50"); set("sell.0.while.0", "res", "1D"); await settle("sell.0.while.0"); set("sell.0.while.0", "what", "above"); set("sell.0.while.0", "num", "0.5"); set("sell.0", "exec", "next_open");
       const BR = "breadth:50~usp500~s/1D";
       const want = { buy: [{ exec: "next_open", while: [{ src: BR, what: "below", obj: { num: 0.2 } }] }], sell: [{ exec: "next_open", while: [{ src: BR, what: "above", obj: { num: 0.5 } }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
-      const txt = ruleText(d), said = txt.includes("breadth S&P 500 \u00b7 above own SMA 50 \u00b7 1 day is below 0.2") && txt.includes("is above 0.5");
-      const R0 = recipeOf(d), kept = R0.rule.buy[0].while[0].line && R0.rule.buy[0].while[0].line.key === "breadth" && R0.rule.buy[0].while[0].res === d.rule.buy[0].while[0].res && !(R0.indicators || []).some(x => x.def && x.def.key === "breadth");   // the recipe keeps the line's model in the row, no chip beside it
+      const txt = ruleText(d), said = txt.includes("S&P 500's breadth above own SMA 50 \u00b7 1 day is below 0.2") && txt.includes("is above 0.5");
+      const R0 = recipeOf(d), kept = subjOk && R0.rule.buy[0].while[0].uni === "sp500" && R0.rule.buy[0].while[0].period === 50 && R0.rule.buy[0].while[0].res === d.rule.buy[0].while[0].res && !(R0.indicators || []).some(x => x.def && x.def.key === "breadth");   // the recipe keeps the subject and its metric in the row, no chip beside it
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D&eth=0";
       const [r, cj, xj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, RT, BR].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.XLE) + "&res=1D&eth=0").then(x => x.json())]);
       const err = r.error || ((r.meta || {})[spec] || {}).error || ((r.meta || {})[RT] || {}).error || ((r.meta || {})[BR] || {}).error || null;
@@ -4113,83 +4109,69 @@
       const sameTrades = JSON.stringify(got) === JSON.stringify(hand) && hand.length >= 3;
       const noChipOffered = ![...$("indType").options].some(o => o.value === "breadth" || o.value === "rank");
       ok = asWritten && said && kept && ratioN > 1000 && ratioOk === ratioN && brRange && sameTrades && noChipOffered;
-      note = "as written " + asWritten + " · said " + said + " · recipe keeps the line in the row " + kept + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades + " · no breadth / rank chip offered " + noChipOffered;
+      note = "as written " + asWritten + " · said " + said + " · the subject first, the recipe keeps it " + kept + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades + " · no breadth / rank chip offered " + noChipOffered;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
   });
-  // built there (the close's distance above its SMA 50) is asked of the server at the cursor, signed (centre 0 offered), and colours the
-  // tiles; the tiling box's custom line is a rank by SMA 50 of dollar volume (not signed); the window dropdown has nothing to say
-  await step("the treemap speaks the language: colour by 'close % above SMA 50' and tile by 'rank in S&P 500 by SMA 50 of $ volume' built in place - the controls, the specs, the served values, the tiles", async () => {
-    const NAME = "the treemap speaks the language: colour by 'close % above SMA 50' and tile by 'rank in S&P 500 by SMA 50 of $ volume' built in place - the controls, the specs, the served values, the tiles";
-    const colWas = $("colorMetric").value, sizeWas = $("sizeMetric").value, grpWas = $("mapGroup").value;
+  // does): colour by the close's distance above its own SMA 50 - the box, the period box after it, the window's count gone and its size
+  // kept, the served values signed (centre 0 offered), AAPL's map value its chart's close~%~sma:50 at the last settled candle
+  await step("distance to SMA on the treemap: a preset with its period after the box, the window's count gone and its size kept, the served values signed, AAPL's value its chart's", async () => {
+    const NAME = "distance to SMA on the treemap: a preset with its period after the box, the window's count gone and its size kept, the served values signed, AAPL's value its chart's";
+    const colWas = $("colorMetric").value, nWas = $("colorParamN").value, grpWas = $("mapGroup").value;
     let ok = false, note = "", curWas;
     try {
       _dockOpen.map = true; $("mapGroup").value = "none"; $("mapGroup").dispatchEvent(new Event("change"));
-      const build = async (sel, host, make) => {
-        $(sel).value = "custom"; $(sel).dispatchEvent(new Event("change"));
-        await until(() => $(host).style.display !== "none" && $(host).querySelector('[data-lf="key"]'), 5000);
-        await make($(host));
-        return lineSpec(host);
-      };
-      const setLf = async (host, f, v) => { const e2 = host.querySelector('[data-lf="' + f + '"]'); if (!e2) { throw new Error("no control " + f + " in " + host.id); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 60)); };
       const cj0 = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json());
-      const settled0 = cj0.candles.findLastIndex(x => !x.forming); curWas = _cur.map;                                                    // the outer curWas: the finally puts the cursor back where it was (a shadowing const here moved the map to the live edge for the steps after)
-      paneSet("map", cj0.candles[settled0].tEnd);                                                                                         // the cursor parked at the last settled candle's end: a candle under way would move between two asks
-      const specC = await build("colorMetric", "colorCustom", async h => { await setLf(h, "key", "ratio"); await setLf(h, "op", "%"); });   // A = close, B = SMA 50: the mounted defaults
-      const specS = await build("sizeMetric", "sizeCustom", async h => { await setLf(h, "key", "rank"); });                                 // by SMA 50 of dollar volume in the S&P 500: the mounted defaults
-      const specsOk = specC === "close~%~sma:50" && specS === "rank~usp500(sma:50(dollars))";
-      const wordsOk = lineWords("colorCustom") === "close % above SMA 50" && lineWords("sizeCustom") === "rank in S&P 500 by SMA 50 of dollar volume";
-      const winHidden = $("tileWindow").style.display === "none" && $("tileRes").style.display !== "none" && $("tileWinGrp").style.display !== "none" && $("sizeMetric").style.display !== "none";
-      render();
-      const keyOf = spec => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
-      await until(() => keyOf(specC) && keyOf(specS), 120000); paint();
-      const C = _deriveCache[keyOf(specC)], S = _deriveCache[keyOf(specS)];
-      const cv = Object.values(C).filter(v => typeof v === "number"), sv = Object.values(S).filter(v => typeof v === "number");
-      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0) && sv.length > 400 && Math.min(...sv) === 1 && sv.every(v => v === Math.round(v));
-      const signedOk = _customSigned[specC] === true && _customSigned[specS] === false && !$("colorZero").disabled;
-      const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";                                                                 // AAPL's own chart says the same number at its last settled candle: one definition
-      const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + encodeURIComponent("close~%~sma:50")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
-      const settled = cj.candles.findLastIndex(x => !x.forming);
-      const chartV = (r.cols["close~%~sma:50"] || [])[settled], atLast = true;                                                            // the chart's value at that settled candle
-      const same = chartV != null && C[ID.AAPL] != null && Math.abs(chartV - C[ID.AAPL]) < 1e-9;
+      const settled0 = cj0.candles.findLastIndex(x => !x.forming); curWas = _cur.map;
+      paneSet("map", cj0.candles[settled0].tEnd);                                                                                         // the cursor parked at the last settled candle's end
+      const opts = [...$("colorMetric").options].map(o => o.value), noCustom = !opts.includes("custom") && opts.includes("smadist");
+      $("colorMetric").value = "smadist"; $("colorMetric").dispatchEvent(new Event("change"));
+      $("colorParamN").value = "50"; $("colorParamN").dispatchEvent(new Event("change")); render();
+      const boxAfter = $("colorParam").style.display !== "none" && $("colorParam").compareDocumentPosition($("colorMetric")) & Node.DOCUMENT_POSITION_PRECEDING;   // the period box follows the measure box
+      const winOk = $("colorOffset").style.display === "none" && $("colRes").style.display !== "none";                                     // the count gone (its count is the period), the size kept
+      const spec = "close~%~sma:50", keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
+      await until(() => keyOf(), 120000); paint();
+      const C = _deriveCache[keyOf()], cv = Object.values(C).filter(v => typeof v === "number");
+      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0), signedOk = METRICS.smadist.signed && !$("colorZero").disabled;
+      const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
+      const r = await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const chartV = (r.cols[spec] || [])[settled0], same = chartV != null && C[ID.AAPL] != null && Math.abs(chartV - C[ID.AAPL]) < 1e-9;
       const tiles = [...document.querySelectorAll("#map rect")].length;
-      ok = specsOk && wordsOk && winHidden && served && signedOk && same && tiles > 100;
-      note = "specs " + specsOk + " (" + specC + " · " + specS + ") · words " + wordsOk + " · the window count gone, its size and the measure box kept " + winHidden + " · served " + cv.length + " distances (" + cv.filter(v => v > 0).length + " above) and " + sv.length + " ranks " + served
-        + " · signed: distance " + _customSigned[specC] + ", rank " + _customSigned[specS] + ", centre 0 offered " + !$("colorZero").disabled + " · AAPL on the map " + (C[ID.AAPL] == null ? null : C[ID.AAPL].toFixed(5)) + " vs its chart " + (chartV == null ? null : chartV.toFixed(5)) + (atLast ? " same " + same : " (cursor before the last candle: not compared)") + " · tiles " + tiles;
+      ok = noCustom && !!boxAfter && winOk && served && signedOk && same && tiles > 100;
+      note = "no custom, Distance to SMA offered " + noCustom + " · the period box after the measure box " + !!boxAfter + " · count gone, size kept " + winOk + " · served " + cv.length + " distances (" + cv.filter(v => v > 0).length + " above) " + served
+        + " · signed, centre 0 offered " + signedOk + " · AAPL on the map " + (C[ID.AAPL] == null ? null : C[ID.AAPL].toFixed(5)) + " vs its chart " + (chartV == null ? null : chartV.toFixed(5)) + " same " + same + " · tiles " + tiles;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("change")); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); _cur.map = curWas; render(); }
+    finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("colorParamN").value = nWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); _cur.map = curWas; render(); }
     log(ok, NAME, note);
   });
-  // rule's row, no chip on the chart): a rule reading 'within the top 5' by SMA 50 of dollar volume in the S&P 500 - its spec and words, the
-  // served column a rank (AAPL and NVDA near the top, a small member far down, every value a whole number from 1), its trades where the column says
   await step("a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand", async () => {
     const NAME = "a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      const s50 = { key: "sma", id: _indSeq++, color: "#7ad1ff", period: 50, of: "dollars" };   // the ticker's metric: a chip on the chart, SMA 50 of its dollar volume
+      activeInds.push(s50); renderChips();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000);
       ruleEdRender();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
       const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = !!v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); ruleEdRender(); };
-      const setLine = async (p2, key) => {
-        const host = ed.querySelector('[id^="rl_' + p2.replace(/[^A-Za-z0-9_]/g, "_") + '_"]'); if (!host) { throw new Error("no line host for " + p2); }
-        const ks = host.querySelector('[data-lf="key"]'); ks.value = key; ks.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 50)); ruleEdRender();
-        set(p2, "res", "1D");
-      };
       const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); ruleEdRender(); };
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      set("buy.0.while.0", "chip", "line"); await setLine("buy.0.while.0", "rank"); await settle("buy.0.while.0"); set("buy.0.while.0", "what", "top"); set("buy.0.while.0", "num", "5"); set("buy.0", "exec", "next_open");
-      set("sell.0.while.0", "chip", "line"); await setLine("sell.0.while.0", "rank"); await settle("sell.0.while.0"); set("sell.0.while.0", "what", "nottop"); set("sell.0.while.0", "num", "5"); set("sell.0", "exec", "next_open");
-      const RK = "rank~usp500(sma:50(dollars))~s/1D";                                        // the line built in the row: a rank by SMA 50 of dollar volume (the mounted line's own numbers)
+      const readAs = async (p2, what, n) => { set(p2, "chip", String(s50.id)); set(p2, "res", "1D"); set(p2, "rank", "sp500"); await settle(p2); set(p2, "what", what); set(p2, "num", n); };
+      await readAs("buy.0.while.0", "top", "5"); set("buy.0", "exec", "next_open");
+      await readAs("sell.0.while.0", "nottop", "5"); set("sell.0", "exec", "next_open");
+      const RK = "rank~usp500(sma:50(dollars))~s/1D";                                        // the chip's metric read as its rank: the spec the engine reads
       const want = { buy: [{ exec: "next_open", while: [{ src: RK, what: "top", obj: { num: 5 } }] }], sell: [{ exec: "next_open", while: [{ src: RK, what: "nottop", obj: { num: 5 } }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
-      const txt = ruleText(d), said = txt.includes("rank in S&P 500 by SMA 50 of dollar volume \u00b7 1 day is within the top 5") && txt.includes("is outside the top 5");
+      const txt = ruleText(d), said = txt.includes("SMA 50 of dollar volume \u00b7 rank in S&P 500 \u00b7 1 day is within the top 5") && txt.includes("is outside the top 5");
+      const R1 = recipeOf(d), restored = R1.rule.buy[0].while[0].rank === "sp500" && R1.rule.buy[0].while[0].chipSpec === "sma:50(dollars)";   // the recipe keeps the read-as and the chip it reads
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj, rn, rs] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, RK].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json()),
         fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1D&eth=0&ind=" + encodeURIComponent(RK)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.SBUX) + "&res=1D&eth=0&ind=" + encodeURIComponent(RK)).then(x => x.json())]);
@@ -4205,8 +4187,8 @@
       for (let k = 0; k < settled; k++) { const v = col[k]; if (v == null) { continue; } if (!held && v <= 5) { held = true; a = k + 1; } else if (held && v > 5) { held = false; hand.push([a, k + 1]); } }
       const got = (r.rects[spec] || []).filter(x => x.why !== "open" && x.a >= 0).map(x => [x.a, x.b]);
       const sameTrades = JSON.stringify(got) === JSON.stringify(hand);
-      ok = asWritten && said && whole && places && sameTrades;
-      note = "as written " + asWritten + " (" + RK + ") · said " + said + " · whole numbers from 1 over " + vals.length + " candles " + whole
+      ok = asWritten && said && restored && whole && places && sameTrades;
+      note = "as written " + asWritten + " (" + RK + ") · said " + said + " · recipe keeps read-as " + restored + " · whole numbers from 1 over " + vals.length + " candles " + whole
         + " · places at the last close: AAPL " + aapl + ", NVDA " + nvda + ", SBUX " + sbux + " " + places + " · trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(hand.slice(0, 3)) + " (" + got.length + " / " + hand.length + ") same " + sameTrades;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
@@ -4238,7 +4220,7 @@
       await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
       const spec1 = indSpec(d, 0, 10);                                                      // the rule on this chart alone
       set("rule", "universe", "sp500");
-      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && !el("rule", "universeList") && ruleText(d).startsWith("on the S&P 500");
+      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && !el("rule", "universeList") && ruleText(d).startsWith("on S&P 500");
       set("rule", "universe", "list");
       const emptyUnfinished = ruleServer(d, 0, 10) === null && !!el("rule", "universeList");  // a list naming nothing is unfinished
       set("rule", "universeList", "AAPL, MSFT, NVDA, ZZZZQ");                                   // typed: the server names the holders; one no security holds
