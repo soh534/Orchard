@@ -507,10 +507,12 @@ def _m_dvspike(M, j0, j1, X):
     return pk
 
 
-LANGUAGE = {
-    "return": lambda n: "ret:%d" % n,                                     # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
-    "dollarvol": lambda n: "sum:%d(dollars)" % n,                         # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
-}
+LANGUAGE_TEMPLATES = {
+    "return": "ret:%d",                                                   # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
+    "dollarvol": "sum:%d(dollars)",                                       # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
+    "smadist": "close~%~sma:%d",
+}                                                                      # served to the page by /machines (_language): the treemap's presets with a number and a basket's measure read the one table - %d the number, nothing else formatted
+LANGUAGE = {k: (lambda t_: (lambda n: t_.replace("%d", str(int(n)))))(t) for k, t in LANGUAGE_TEMPLATES.items()}
 _METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> value per name (NaN unknown)
     "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,

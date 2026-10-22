@@ -793,7 +793,7 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
                    cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
                    vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
-METRICS.smadist = { label: "Distance to SMA", signed: true, winFree: true, param: ["period", 50], spec: n => "close~%~sma:" + n };
+METRICS.smadist = { label: "Distance to SMA", signed: true, winFree: true, param: ["period", 50], spec: n => _language.smadist ? _language.smadist.replace("%d", String(n)) : null };   // its spec is the language's template (derivations.LANGUAGE, served by /machines): one definition
 function metricWin(sel) {                          // A MEASURE WITH A NUMBER OWNS ITS WINDOW (2026-10-22): its count is the typed period, its size the standard dropdown beside it - the window sent, the legend's words and the cursor's legal range read this one; null for a measure without a number
   const m = METRICS[document.getElementById(sel).value]; if (!m || !m.param) { return null; }
   const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= 2 ? n : m.param[1]);
@@ -1849,9 +1849,49 @@ const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-"
 const CANDLE_PARTS = [["open", "open"], ["high", "high"], ["low", "low"], ["close", "close"], ["volume", "volume"], ["dollars", "dollar volume"]];
 const partWords = q => (CANDLE_PARTS.find(x => x[0] === q) || [q, q])[1];
 const PART_RE = new RegExp("^(" + CANDLE_PARTS.map(x => x[0]).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
+const GROUP_KINDS = [["cluster", "cluster", "clusters"], ["basket", "basket", "baskets"], ["sector", "sector", "sectors"]];
+let _language = {};                                  // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE, served by /machines): {measure: its spec template, %d the number} - read by the treemap's presets and a basket's measure alike
+function grpDefault(g) {
+  const set = $("mapUniverse").value || "sp500";
+  if (g === "cluster") { return { g, set, window: Math.abs(+$("cmWindow").value) || 126, res: $("cmWinRes").value || "1D" }; }
+  if (g === "basket") { const ms = Object.keys(_language), m = ms.includes($("sizeMetric").value) ? $("sizeMetric").value : ms[0] || "return"; return { g, set, measure: m, n: Math.abs(+$("tileWindow").value) || 21, res: $("tileRes").value || "1D", per: Math.round(+$("rankN").value) || 20 }; }
+  return { g, set };
+}
+function grpRecipe(grp) {                            // the server's form of a grouping (library/groups.py), or null while unfinished
+  if (!grp || !grp.g || !grp.set) { return null; }
+  if (grp.g === "cluster") { return grp.window >= 2 && grp.res ? { g: "cluster", set: grp.set, window: Math.round(grp.window), res: grp.res } : null; }
+  if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: t.replace("%d", String(Math.round(grp.n))), res: grp.res, per: Math.round(grp.per) } : null; }
+  return grp.g === "sector" ? { g: "sector", set: grp.set } : null;
+}
+function grpTag(grp) {                               // '~g<recipe>': the one recipe encoding (selection.packed - canonical JSON, url-safe base64, no padding)
+  const r = grpRecipe(grp); if (!r) { return null; }
+  return "~g" + btoa(unescape(encodeURIComponent(canon(r)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function grpWords(grp) {                             // the grouping in words: its kind and the treemap controls that define it
+  if (!grp || !grp.g) { return "its (group)"; }
+  const u = uniName(grp.set);
+  if (grp.g === "cluster") { return "its cluster (" + u + " \u00b7 " + (grp.window || "?") + " \u00d7 " + (grp.res ? sizeWords(grp.res) : "?") + ")"; }
+  if (grp.g === "basket") { const m = METRICS[grp.measure]; return "its basket (" + u + " \u00b7 " + (m ? m.label.replace(" (window)", "") : grp.measure || "?") + " " + (grp.n || "?") + " \u00d7 " + (grp.res ? sizeWords(grp.res) : "?") + " \u00b7 " + (grp.per || "?") + " a box)"; }
+  return "its sector (" + u + ")";
+}
+function rankWrap(r, base, tag) {                    // READ AS (2026-10-22 / 23): the metric as is, its rank in a universe, or its rank inside the ticker's group
+  if (!r.rank) { return base + tag; }
+  if (r.rank === "gin") { const gT = grpTag(r.grp); return gT ? "rank" + gT + "(" + base + ")" + tag : null; }
+  return "rank~u" + r.rank + "(" + base + ")" + tag;
+}
 function refSpec(r) {                                // A LINE IN A ROW AS THE ENGINE NAMES IT (2026-10-16): the candle's part on its security and candles, or an indicator's spec; null while unfinished
   if (!r || r.chip == null) { return null; }
-  if (r.chip === "candle") { if (!r.part) { return null; } const tag = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : ""; return r.rank ? "rank~u" + r.rank + "(" + r.part + ")" + tag : r.part + tag; }   // the candle's part, read as is or as its rank in a universe
+  if (r.gsub) {
+    const gT = grpTag(r.grp); if (!gT) { return null; }
+    const tag = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "";
+    if (r.chip === "gline") { return "group" + gT + tag; }
+    if (r.chip === "breadth") { return r.period >= 2 ? "breadth:" + Math.round(r.period) + gT + tag : null; }
+    const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
+    const base = indSpecLine(x, 0, 10); if (!base) { return null; }
+    const on = r.on || x.on || "", res = r.res || x.sres || "", tag2 = on || res ? "~s" + on + (res ? "/" + res : "") : "";
+    return r.rank === "gamong" ? "grank" + gT + "(" + base + ")" + tag2 : base + "(group" + gT + ")" + tag2;
+  }
+  if (r.chip === "candle") { if (!r.part) { return null; } const tag = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : ""; return rankWrap(r, r.part, tag); }   // the candle's part, read as is or as its rank
   if (r.chip === "position") { return r.part ? "position:" + r.part + (r.part === "held" && r.res ? "~s/" + r.res : "") : null; }   // THE POSITION'S LINES (2026-10-17 / 18): the book's entry price, share sold, the candles held on its candles
   if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
   if (r.chip === "breadth") { return r.uni && r.period >= 2 ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }
@@ -1859,7 +1899,7 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
   if (!r.on && !r.res && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
   const base = indSpecLine(x, 0, 10); if (!base) { return null; }
   const on = r.on || x.on || "", res = r.res || x.sres || "", tag = on || res ? "~s" + on + (res ? "/" + res : "") : "";   // the row's subject and candles over the chip's own
-  return r.rank ? "rank~u" + r.rank + "(" + base + ")" + tag : base + tag;   // READ AS its rank in a universe (2026-10-22): the metric's place among the members
+  return rankWrap(r, base, tag);                     // READ AS its rank (2026-10-22 / 23): the metric's place among a universe's members, or inside the ticker's group
 }
 function spanWords(r) {                              // where a side reads its line, in words (2026-10-18): at entry; the highest / lowest of its last n or since entry, ending k back; k back
   if (r.at === "entry") { return " \u00b7 at entry"; }
@@ -1870,7 +1910,8 @@ const POS_PARTS = [["entry", "entry price"], ["sold", "share sold"], ["held", "c
 const TRADE_PARTS = [["gain", "gain %"]];            // THE LAST TRADE'S PART (2026-10-18): its gain in percent
 const EXEC_LINE = { resting: "rests at its level", next_open: "at the next open", at_close: "at the close" };   // a line's execution, as its header says it   // where a line is read: n of its candles, from k of them back
 let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
-fetch("/machines").then(r => r.json()).then(m => { _machines = m || {}; srcCtl(); }).catch(() => {});
+fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; srcCtl();
+  if ((METRICS[document.getElementById("sizeMetric").value] || {}).spec || (METRICS[document.getElementById("colorMetric").value] || {}).spec) { _stockKey = ""; render(); } }).catch(() => {});   // a preset with a number asks its spec of the language's templates: ask again once they land
 savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
 function ruleLabel(x) {
   if (!x) { return "(removed)"; }
@@ -1878,13 +1919,21 @@ function ruleLabel(x) {
 }
 function refWords(r) {                               // A LINE IN A ROW IN WORDS (2026-10-16): the candle's part - another security's named by its ticker - with its candles, or the indicator; and where it is read
   if (!r || r.chip == null) { return "(a line)"; }
-  if (r.chip === "candle") { return (r.on ? tickerOf(r.on) + "'s " : "") + (r.part ? partWords(r.part) : "(a part)") + (r.rank ? " \u00b7 rank in " + uniName(r.rank) : "") + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }
+  if (r.gsub) {                                      // the ticker's group as the subject (2026-10-23)
+    const x = r.chip !== "gline" && r.chip !== "breadth" ? activeInds.find(y => y.id === r.chip) : null;
+    const metric = r.chip === "gline" ? "line" : r.chip === "breadth" ? "breadth above own SMA " + (r.period || "?") : indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "");
+    const g = GROUP_KINDS.find(k => k[0] === (r.grp || {}).g) || ["?", "group", "groups"];
+    const head = r.rank === "gamong" ? metric + " \u00b7 " + grpWords(r.grp) + "'s rank among " + g[2] : grpWords(r.grp) + "'s " + metric;
+    return head + " \u00b7 " + ((r.res || (x && x.sres)) ? sizeWords(r.res || x.sres) : "as the chart") + spanWords(r);
+  }
+  const rankWords = r_ => r_.rank === "gin" ? " \u00b7 rank inside " + grpWords(r_.grp) : r_.rank ? " \u00b7 rank in " + uniName(r_.rank) : "";
+  if (r.chip === "candle") { return (r.on ? tickerOf(r.on) + "'s " : "") + (r.part ? partWords(r.part) : "(a part)") + rankWords(r) + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }
   if (r.chip === "position") { return "the position's " + (r.part ? (POS_PARTS.find(x => x[0] === r.part) || [0, r.part])[1] : "(a part)") + (r.part === "held" ? " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") : ""); }
   if (r.chip === "trade") { return "the last trade's " + (r.part ? (TRADE_PARTS.find(x => x[0] === r.part) || [0, r.part])[1] : "(a part)"); }
   if (r.chip === "breadth") { return (r.uni ? uniName(r.uni) + "'s " : "(a universe's) ") + "breadth above own SMA " + (r.period || "?") + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }   // a universe's metric (2026-10-22)
   const x = activeInds.find(y => y.id === r.chip);
   if (!r.on && !r.res && !r.rank) { return ruleLabel(x) + spanWords(r); }   // the chip as the chart names it
-  return (r.on ? tickerOf(r.on) + "'s " : "") + indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "") + (r.rank ? " \u00b7 rank in " + uniName(r.rank) : "") + " \u00b7 " + ((r.res || (x && x.sres)) ? sizeWords(r.res || x.sres) : "as the chart") + spanWords(r);   // under the row's subject, candles or read-as (2026-10-22)
+  return (r.on ? tickerOf(r.on) + "'s " : "") + indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "") + rankWords(r) + " \u00b7 " + ((r.res || (x && x.sres)) ? sizeWords(r.res || x.sres) : "as the chart") + spanWords(r);   // under the row's subject, candles or read-as (2026-10-22)
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads
@@ -1913,11 +1962,12 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
   };
   const specOf = id => { const x = byId(id); want(x); return x ? indSpec(x, 0, 10) : null; };
   const refOut = r => {
-    const isChip = r.chip != null && !["candle", "position", "trade", "breadth"].includes(r.chip);
+    const isChip = r.chip != null && !["candle", "position", "trade", "breadth", "gline"].includes(r.chip);
     if (isChip) { specOf(r.chip); }                  // the chip the row reads travels in the recipe's indicators
     const o = { src: refSpec(r) };
     if (isChip) { const x = byId(r.chip); o.chipSpec = x ? indSpec(x, 0, 10) : null; }
     for (const k of ["on", "res", "uni", "period", "rank"]) { if (r[k] != null && r[k] !== "") { o[k] = r[k]; } }
+    if (r.grp) { o.grp = JSON.parse(JSON.stringify(r.grp)); } if (r.gsub) { o.gsub = true; } if (r.chip === "gline") { o.gline = true; }   // the ticker's group (2026-10-23): the grouping as the treemap's controls define it, whether it is the subject, and its line
     for (const k of ["at", "take", "n", "since"]) { if (r[k] != null) { o[k] = r[k]; } } if (r.offset) { o.offset = r.offset; } return o; };   // a line by what it computes, and where it is read
   const row = c => {
     if (!c) { return null; }
@@ -1945,8 +1995,9 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   }
   const refIn = (s, c) => {                          // a line back from what it computes - the candle's part (its security and candles), or the chart's indicator that computes it - and where it is read
     const m = s == null ? null : s.match(PART_RE), pm = s == null ? null : s.match(/^position:([a-z]+)(?:~s\/(.+))?$/);
-    const r = c.uni ? { chip: "breadth" } : c.chipSpec ? { chip: idOf(c.chipSpec) } : s == null ? { chip: null } : m ? { chip: "candle", part: m[1] } : pm ? { chip: "position", part: pm[1] } : s.startsWith("trade:") ? { chip: "trade", part: s.slice(6) } : { chip: idOf(s) };
+    const r = c.gline ? { chip: "gline" } : c.uni || (c.gsub && c.period != null && !c.chipSpec) ? { chip: "breadth" } : c.chipSpec ? { chip: idOf(c.chipSpec) } : s == null ? { chip: null } : m ? { chip: "candle", part: m[1] } : pm ? { chip: "position", part: pm[1] } : s.startsWith("trade:") ? { chip: "trade", part: s.slice(6) } : { chip: idOf(s) };
     for (const k of ["on", "res", "uni", "period", "rank"]) { if (c[k] != null && c[k] !== "") { r[k] = c[k]; } }
+    if (c.grp && typeof c.grp === "object") { r.grp = JSON.parse(JSON.stringify(c.grp)); } if (c.gsub) { r.gsub = true; }   // the ticker's group (2026-10-23)
     if (m && m[2]) { r.on = m[2]; }
     if (m && m[3]) { r.res = m[3]; }
     if (pm && pm[2]) { r.res = pm[2]; }
@@ -2143,10 +2194,16 @@ function ruleEdRender() {
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
   const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
-    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "breadth" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "breadth" && id !== "gline" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+  const groupChipOpts = c => {                       // THE METRICS OF THE TICKER'S GROUP (2026-10-23): its line, the chart's one-series indicators as machines over that line (one that reads whole candles or its own source line is greyed, saying why), its breadth
+    const one = x => { const m = _machines[x.key]; if (!m) { return "it is not in the registry"; } if (m.reads !== "c") { return "it reads whole candles"; } if (x.of || x.ofId != null || x.key === "ratio") { return "it reads its own source line"; } return null; };
+    return (c.chip == null ? opt("", "choose ...", "", false) : "") + opt("gline", "its line", c.chip, false)
+      + activeInds.filter(x => x.key !== "rule").map(x => { const why = one(x); return opt(x.id, indLabelOwn(x) + (why ? "  (" + why + ")" : ""), c.chip, !!why); }).join("")
+      + opt("breadth", "breadth above own SMA n", c.chip, false);
+  };
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
-    if (c.chip === "candle" || c.chip === "position" || c.chip === "trade" || c.chip === "breadth") { const v = rowVocab(c); return { v, why: c.chip !== "breadth" && !c.part ? "choose its part" : c.chip === "breadth" && !refSpec(c) ? "its SMA's period" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
-    if (c.rank || c.on || c.res) { const v = rowVocab(c); return { v, why: v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }   // the chip under the row's subject, candles or read-as (2026-10-22): the words of THAT spec
+    if (c.chip === "candle" || c.chip === "position" || c.chip === "trade" || c.chip === "breadth" || c.chip === "gline") { const v = rowVocab(c); return { v, why: c.chip !== "breadth" && c.chip !== "gline" && !c.part ? "choose its part" : c.chip === "breadth" && !refSpec(c) ? (c.gsub ? "its SMA's period, its grouping" : "its SMA's period") : c.chip === "gline" && !refSpec(c) ? "its grouping" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
+    if (c.gsub || c.rank || c.on || c.res) { const v = rowVocab(c); return { v, why: !refSpec(c) ? "its grouping" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }   // the chip under the row's subject, candles or read-as (2026-10-22 / 23): the words of THAT spec
     const r = C.find(r_ => r_.x.id === c.chip); return r ? { v: r.v, why: r.why } : { v: null, why: "(removed)" };
   };
   const wordSel = (ln, c, p, moment) => {            // the word, in its two groups: the moment it... (one per line - greyed on another row while the line has its moment) and while it...
@@ -2165,11 +2222,29 @@ function ruleEdRender() {
   };
   const subjectCtl = (r, p, pre) => {
     const secs = secOpts(); if (r.on && !secs.includes(r.on)) { secs.push(r.on); }
-    const cur = r.uni ? "uni:" + r.uni : (r.on || "");
-    return sel(p, pre + "sec", opt("", "ticker", cur, false) + secs.map(sv => opt(sv, tickerOf(sv), cur, false)).join("") + UNIVERSES().map(([u, t]) => opt("uni:" + u, t, cur, false)).join(""));
+    const cur = r.gsub ? "grp:" + (r.grp || {}).g : r.uni ? "uni:" + r.uni : (r.on || "");
+    return sel(p, pre + "sec", opt("", "ticker", cur, false) + secs.map(sv => opt(sv, tickerOf(sv), cur, false)).join("") + UNIVERSES().map(([u, t]) => opt("uni:" + u, t, cur, false)).join("")
+      + GROUP_KINDS.map(([g, w]) => opt("grp:" + g, "ticker's " + w, cur, false)).join(""));
+  };
+  const groupCtl = (r, p) => {
+    const g = r.grp || {}, pre = "grp.";
+    let h = sel(p, pre + "set", UNIVERSES().map(([u, t]) => opt(u, t, g.set || "", false)).join(""));
+    if (g.g === "cluster") {
+      h += `<span class="rword">clustered over</span>` + sel(p, pre + "window", WINDOWS.map(w => opt(w, w + " candles", g.window == null ? "" : String(g.window), false)).join("")) + resCtl({ res: g.res }, p, pre);
+    } else if (g.g === "basket") {
+      const ms = Object.keys(_language), m = METRICS[g.measure];
+      h += `<span class="rword">by</span>` + sel(p, pre + "measure", (ms.length ? "" : opt("", "(the language's measures are on their way)", "", true)) + ms.map(k => opt(k, METRICS[k] ? METRICS[k].label.replace(" (window)", "") : k, g.measure || "", false)).join(""))
+        + `<span class="rword">${esc(m && m.param ? m.param[0] : "over")}</span><input type="number" step="1" min="1" data-p="${p}" data-f="${pre}n" value="${g.n == null ? "" : esc(g.n)}" style="width:52px">` + (m && m.param ? "" : `<span class="rword">candles</span>`) + resCtl({ res: g.res }, p, pre)
+        + `<span class="rword">cut every</span><input type="number" step="1" min="1" data-p="${p}" data-f="${pre}per" value="${g.per == null ? "" : esc(g.per)}" style="width:52px"><span class="rword">names</span>`;
+    }
+    return h;
   };
   const resCtl = (r, p, pre) => sel(p, pre + "res", [...$("indSres").options].map(o => opt(o.value, o.textContent, r.res || "", false)).join(""));   // its candles
-  const readAsCtl = (r, p, pre) => sel(p, pre + "rank", opt("", "as is", r.rank || "", false) + UNIVERSES().map(([u, t]) => opt(u, "its rank in " + t, r.rank || "", false)).join(""));   // READ AS (2026-10-22): the metric itself, or its place among a universe's members
+  const readAsCtl = (r, p, pre) => {              // READ AS (2026-10-22 / 23): the metric itself, its place among a universe's members, its place inside the ticker's group; for a group subject, the group's place among the groups
+    if (r.gsub) { const g = GROUP_KINDS.find(k => k[0] === (r.grp || {}).g) || ["?", "group", "groups"]; return sel(p, pre + "rank", opt("", "as is", r.rank || "", false) + opt("gamong", "its " + g[1] + "'s rank among " + g[2], r.rank || "", false)); }
+    const cur = r.rank === "gin" ? "gin:" + (r.grp || {}).g : (r.rank || "");
+    return sel(p, pre + "rank", opt("", "as is", cur, false) + UNIVERSES().map(([u, t]) => opt(u, "its rank in " + t, cur, false)).join("") + GROUP_KINDS.map(([g, w]) => opt("gin:" + g, "its rank inside its " + w, cur, false)).join(""));
+  };
   const breadthCtl = (r, p, pre) => `<span class="rword">breadth above own SMA</span><input type="number" step="1" min="2" data-p="${p}" data-f="${pre}period" value="${r.period == null ? 50 : esc(r.period)}" style="width:52px">` + resCtl(r, p, pre);   // a universe's one metric for now
   const candleCtl = (r, p, pre, want) => {           // THE CANDLE'S PART, ITS SECURITY AND ITS CANDLES (2026-10-16): the part first, "this chart" and "as the chart" first - an object's part that measures something else than the row's line greyed
     const sfx = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "", M = want ? JSON.stringify(want) : null;
@@ -2232,13 +2307,16 @@ function ruleEdRender() {
     let h = `<div class="rline${dim ? " roff" : ""}"><input type="checkbox" data-p="${p}" data-f="on"${c.off ? "" : " checked"} title="this row is part of its line - untick to run the line without it (it stays, greyed)">`
       + `<label${moment ? ' title="a moment cannot be negated"' : ""}><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}${moment ? " disabled" : ""}> not</label>`;
     if (!c.fact && !book) { h += subjectCtl(c, p, ""); }
-    if (c.uni) { h += sel(p, "chip", opt("breadth", "breadth", c.chip, false)); }   // a universe's metrics (one for now); the select keeps the row's grammar in place
+    if (!c.fact && c.gsub) { h += groupCtl(c, p); }   // THE TICKER'S GROUP (2026-10-23): the treemap's controls that define it, right after the subject
+    if (c.gsub) { h += sel(p, "chip", groupChipOpts(c)); }   // a group's metrics: its line, a one-series indicator over it, its breadth
+    else if (c.uni) { h += sel(p, "chip", opt("breadth", "breadth", c.chip, false)); }   // a universe's metrics (one for now); the select keeps the row's grammar in place
     else { h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip, !buyRow)
       + (moment ? "" : opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing))); }
     if (!c.fact && c.chip === "candle") { h += candleCtl(c, p, "", null); }
-    if (!c.fact && c.chip === "breadth") { h += breadthCtl(c, p, ""); }   // A UNIVERSE'S METRIC (2026-10-22)
-    if (!c.fact && !book && c.chip != null && c.chip !== "candle" && c.chip !== "breadth") { h += resCtl(c, p, ""); }   // an indicator read at the row's candles (its own when none is chosen)
-    if (!c.fact && !book && (c.chip === "candle" || (c.chip != null && c.chip !== "breadth"))) { h += readAsCtl(c, p, ""); }   // READ AS: as is, or its rank in a universe
+    if (!c.fact && c.chip === "breadth") { h += breadthCtl(c, p, ""); }   // A UNIVERSE'S OR A GROUP'S METRIC (2026-10-22 / 23)
+    if (!c.fact && !book && c.chip != null && c.chip !== "candle" && c.chip !== "breadth") { h += resCtl(c, p, ""); }   // an indicator, or a group's line, read at the row's candles (its own when none is chosen)
+    if (!c.fact && !book && (c.chip === "candle" || (c.chip != null && c.chip !== "breadth" && c.chip !== "gline"))) { h += readAsCtl(c, p, ""); }   // READ AS: as is, its rank in a universe or inside its group; a group's rank among groups
+    if (!c.fact && !c.gsub && c.rank === "gin") { h += groupCtl(c, p); }   // the group it is ranked inside: the treemap's controls after the read-as
     if (!c.fact && c.chip === "position") { h += posCtl(c, p, "", false); }   // THE POSITION (2026-10-17 / 18): its entry price, its share sold or its candles held, read as they stand
     if (!c.fact && c.chip === "trade") { h += tradeCtl(c, p); }   // THE LAST TRADE (2026-10-18): its gain, read as it stands
     const fam = !c.fact && c.chip != null && !book ? ((rowInfo(c).v || {}).family || null) : null;
@@ -2280,7 +2358,7 @@ function ruleEdChanged() { renderChips(); ruleEdRender(); _stockKey = ""; render
 function ruleNewClause(v, part, not) {               // the row for what was just chosen: a line's first word of the kind (a moment for the moment row, a while-word for a condition) and the object that word takes (empty until set), or a trade fact - the candle waits for its part
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
-  const c = v === "candle" || v === "position" ? { chip: v, part: null, what: null, obj: null } : v === "trade" ? { chip: "trade", part: "gain", what: null, obj: null } : v === "breadth" ? { chip: "breadth", period: 50, what: null, obj: null } : { chip: +v, what: null, obj: null };
+  const c = v === "candle" || v === "position" ? { chip: v, part: null, what: null, obj: null } : v === "trade" ? { chip: "trade", part: "gain", what: null, obj: null } : v === "breadth" ? { chip: "breadth", period: 50, what: null, obj: null } : v === "gline" ? { chip: "gline", what: null, obj: null } : { chip: +v, what: null, obj: null };
   ruleFirstWord(c, part);
   if (part === "while") { c.not = not; }
   return c;
@@ -4027,7 +4105,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     const [o, k] = ruleEdAt(d, p), moment = k === "when", part = moment ? "when" : "while", c = o[k], ln = ruleLineAt(d, p);
     if (f === "chip") {                              // a row's metric: its first word of the row's kind; the row keeps its on/off and its subject (2026-10-22)
       const nc = ruleNewClause(v, part, !!(c && c.not));
-      if (nc && c) { for (const k2 of ["on", "res", "uni"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } if (nc.chip === "breadth" && !nc.uni) { nc.uni = "sp500"; } }
+      if (nc && c) { for (const k2 of ["on", "res", "uni", "grp", "gsub"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } if (nc.chip === "breadth" && !nc.uni && !nc.gsub) { nc.uni = "sp500"; } if (nc.gsub && nc.chip !== "breadth") { delete nc.period; } }   // the row keeps its subject (a universe, the ticker's group)
       if (nc && c && c.off) { nc.off = true; }
       o[k] = nc;
       ruleDropDelay(ln);
@@ -4051,10 +4129,20 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     else if (f === "obj.addK") { c.obj.add.k = v === "" ? null : +v; }
     else if (f === "obj.addChip") { c.obj.add = { k: c.obj.add.k, chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
     else if (f === "sec") {
-      if (v.startsWith("uni:")) { c.uni = v.slice(4); delete c.on; delete c.rank; if (c.chip !== "breadth") { c.chip = "breadth"; c.period = c.period || 50; delete c.part; c.what = null; c.obj = null; } }
-      else { delete c.uni; if (c.chip === "breadth") { c.chip = "candle"; c.part = null; c.what = null; c.obj = null; } if (v) { c.on = v; } else { delete c.on; } }
+      const wasG = !!c.gsub;
+      if (v.startsWith("grp:")) { const g = v.slice(4); if (!c.gsub || !c.grp || c.grp.g !== g) { c.grp = grpDefault(g); } c.gsub = true; delete c.uni; delete c.on; delete c.rank; if (!wasG) { c.chip = null; delete c.part; delete c.period; c.what = null; c.obj = null; } }
+      else if (v.startsWith("uni:")) { c.uni = v.slice(4); delete c.on; delete c.rank; delete c.gsub; delete c.grp; if (c.chip !== "breadth") { c.chip = "breadth"; c.period = c.period || 50; delete c.part; c.what = null; c.obj = null; } }
+      else { delete c.uni; delete c.gsub; delete c.grp; if (c.chip === "breadth" || c.chip === "gline" || wasG) { c.chip = "candle"; c.part = null; delete c.period; c.what = null; c.obj = null; } if (v) { c.on = v; } else { delete c.on; } }
     }
-    else if (f === "rank") { if (v) { c.rank = v; } else { delete c.rank; } c.what = null; c.obj = null; }   // READ AS its rank: the words change kind (within the top n), so the word is chosen again
+    else if (f === "rank") {                         // READ AS its rank: the words change kind (within the top n), so the word is chosen again; inside the ticker's group (2026-10-23) brings the group's controls
+      if (v.startsWith("gin:")) { const g = v.slice(4); if (!c.grp || c.grp.g !== g) { c.grp = grpDefault(g); } c.rank = "gin"; }
+      else { if (v) { c.rank = v; } else { delete c.rank; } if (!c.gsub) { delete c.grp; } }
+      c.what = null; c.obj = null;
+    }
+    else if (f.startsWith("grp.")) {                 // THE GROUPING'S CONTROLS (2026-10-23): the treemap's own, kept in the row's grouping
+      const g = c.grp || (c.grp = grpDefault("cluster")), k2 = f.slice(4);
+      if (k2 === "set" || k2 === "res" || k2 === "measure") { g[k2] = v; } else { g[k2] = Math.max(1, Math.round(+v) || 1); }
+    }
     else if (f === "period") { c.period = Math.max(2, Math.round(+v) || 50); }
     else if (/^(obj\.add\.|obj\.)?(part|sec|res|offset|read|over|n)$/.test(f)) {   // a line's part, security, candles - and where it is read: a moment (an offset, at entry) or the highest / lowest of its last n or since entry, ending at an offset
       const t = f.startsWith("obj.add.") ? c.obj.add : f.startsWith("obj.") ? c.obj : c, g = f.replace(/^obj\.(add\.)?/, "");
@@ -6639,8 +6727,8 @@ function render() {
     fitSizes("tileRes", sizeKey, uset, i, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : ""); fitSizes("colRes", colorKey, uset, i, coW, colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "");   /* the greying of each window's size menu */
     if (sizeKey === "rscrowd") { fitSizes("tileCrowdRes", "rscrowd", uset, i, $("tileCrowdWin").value); }
     if (colorKey === "rscrowd") { fitSizes("colCrowdRes", "rscrowd", uset, i, $("colCrowdWin").value); }   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
-    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
-          colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : sizeKey == null ? {} : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : ""),
+          colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : colorKey == null ? {} : deriveGet(colorKey, uset, i, coW, "color", colorKey === "rscrowd" ? backCount($("colCrowdWin").value) : "", colRes, colorKey === "rscrowd" ? colCwRes : "");   // a spec not known yet (the language's templates on their way) asks nothing   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price", "", tileRes); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) {   // fetch in flight — say exactly which metric, at which date, over which window
