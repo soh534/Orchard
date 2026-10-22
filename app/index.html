@@ -1856,6 +1856,7 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
   if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
   if (r.chip === "breadth") { return r.uni && r.period >= 2 ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }
   const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
+  if (!r.on && !r.res && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
   const base = indSpecLine(x, 0, 10); if (!base) { return null; }
   const on = r.on || x.on || "", res = r.res || x.sres || "", tag = on || res ? "~s" + on + (res ? "/" + res : "") : "";   // the row's subject and candles over the chip's own
   return r.rank ? "rank~u" + r.rank + "(" + base + ")" + tag : base + tag;   // READ AS its rank in a universe (2026-10-22): the metric's place among the members

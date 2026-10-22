@@ -4072,9 +4072,9 @@
     let ok = false, note = "";
     try {
       selectedTicker = ID.QQQ; _dockOpen.chart = true; _dockKey = "";
-      const rt = { key: "ratio", id: _indSeq++, color: "#ffb454", a: "price", b: "price", aOn: ID.XLE, bOn: ID.QQQ };
+      const rt = { key: "ratio", id: _indSeq++, color: "#ffb454", a: "price", b: "price", aOn: ID.XLE, bOn: ID.QQQ, sres: "1D" };   // on its own candles, as the saved sleeves hold it
       activeInds.push(rt); renderChips();
-      const RT = indSpec(rt, 0, 10);
+      const RT = indSpec(rt, 0, 10), ownSpec = refSpec({ chip: rt.id }) === RT && !/~s\/1D~s\/1D$/.test(RT);   // a row that changes nothing reads the chip's own spec whole (the live sleeves' ratio rows had grown a second size, 2026-10-23)
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
       await until(() => ruleVocab(RT) !== undefined, 15000);
@@ -4108,8 +4108,8 @@
       const got = (r.rects[spec] || []).filter(x => x.why !== "open" && x.a >= 0).map(x => [x.a, x.b]);
       const sameTrades = JSON.stringify(got) === JSON.stringify(hand) && hand.length >= 3;
       const noChipOffered = ![...$("indType").options].some(o => o.value === "breadth" || o.value === "rank");
-      ok = asWritten && said && kept && ratioN > 1000 && ratioOk === ratioN && brRange && sameTrades && noChipOffered;
-      note = "as written " + asWritten + " · said " + said + " · the subject first, the recipe keeps it " + kept + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades + " · no breadth / rank chip offered " + noChipOffered;
+      ok = asWritten && ownSpec && said && kept && ratioN > 1000 && ratioOk === ratioN && brRange && sameTrades && noChipOffered;
+      note = "as written " + asWritten + " · the ratio chip's own spec kept whole " + ownSpec + " · said " + said + " · the subject first, the recipe keeps it " + kept + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades + " · no breadth / rank chip offered " + noChipOffered;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
