@@ -280,7 +280,7 @@ class Sourced:
             if self.swing or col is not None:
                 raise ValueError("a universe's line is a value: %r" % spec)
             import rank as _rk
-            self.line = ul[1] + "~s" + (tk or own or "") if _rk.is_spec(ul[1]) else ul[1]   # A RANK is read for a security (2026-10-21): the tagged one, else the run's own name
+            self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
             for o in ul[0]:
                 om, okind, ofan = I.machine(o)
                 if okind != "c" or ofan:
@@ -1407,6 +1407,30 @@ def _selftest():
         _dq2._load = load_was2
     chk("A RANK READ BY A RULE: T within the top 1 by SMA 2 at slots 3-5 - bought at slot 4's open, sold at slot 7's open (a tie at slot 6 shares 2nd place); 'enters the top' / 'leaves the top' fire the same trade as moments",
         got_r == [(4, "BUY"), (7, "SELL")] and got_e == [(4, "BUY"), (7, "SELL")], (got_r, got_e))
+    # A GROUP'S FACTS READ BY A RULE (2026-10-23): the same three closes, a hand tree - {A, T} one cluster, {B} another; the rule on T buys
+    # while T is within the top 1 INSIDE ITS CLUSTER by SMA 2 (T above A's 10 from slot 2; a tie at slot 6 shares 1st; below at slot 7 -
+    # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by the mean SMA 2 ({A, T} 12.25 above B's 12 at slot 4 alone)
+    import groups as _grp
+    import group_facts as _gf
+    _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = lambda kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
+    _grp.TREE = lambda end_ns, ids_: {"A": "r.0", "T": "r.0", "B": "r.1"}
+    _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
+    _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0, "by_t": {}}
+    GT = _grp.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
+    try:
+        rule_gi = {"buy": [{"while": [W("rank" + GT + "(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(sma:2)", "nottop", {"num": 1})]}]}
+        got_gi = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2)", "nottop", {"num": 1})]}]}
+        got_ga = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        vg = vocabulary("sma:2(group" + GT + ")~s/1D", "T")
+        vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2)~s/1D", "T")["family"] == "rank"
+    finally:
+        _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = None; _grp.TREE = None
+        _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
+        _dq2._load = load_was2
+    chk("A GROUP'S FACTS READ BY A RULE: T within the top 1 inside its cluster from slot 2's close - bought at slot 3's open, never sold (a tie shares 1st, the fall at slot 7 is the last close); "
+        "its cluster the top 1 among clusters at slot 4 alone - bought at 5's open, sold at 6's; the words: a machine over the cluster's line is a line measuring its own grouping, a rank inside it speaks the rank's words",
+        got_gi == [(3, "BUY")] and got_ga == [(5, "BUY"), (6, "SELL")] and vocab_ok, (got_gi, got_ga, vg))
     # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
     # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
     import breadth as _br

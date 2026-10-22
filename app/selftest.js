@@ -4194,6 +4194,73 @@
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; }
     log(ok, NAME, note);
   });
+  // subject may be the ticker's cluster / basket / sector, the treemap's own controls mounted after it; READ AS gains 'its rank inside its
+  // sector'; the served place equals the place by hand among the sector's members at the last settled candle (the one evaluator's
+  // column at the cursor, the world's sectors); the trades by hand from the served column; the recipe keeps the grouping and read-as
+  await step("the ticker's group: 'ticker's cluster / basket / sector' as the subject with the treemap's controls after it, its line / an indicator over it / its breadth as the metric; 'its rank inside its sector' read-as, the served place by hand among the sector's members, trades by hand, the recipe keeps it", async () => {
+    const NAME = "the ticker's group: 'ticker's cluster / basket / sector' as the subject with the treemap's controls after it, its line / an indicator over it / its breadth as the metric; 'its rank inside its sector' read-as, the served place by hand among the sector's members, trades by hand, the recipe keeps it";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = "";
+      await until(() => Object.keys(_language || {}).length > 0, 15000);                                                      // the language's templates (served by /machines)
+      const s50 = { key: "sma", id: _indSeq++, color: "#4cc9f0", period: 50 }, atr = { key: "atr", id: _indSeq++, color: "#ffd166", period: 14 };
+      activeInds.push(s50, atr); renderChips();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      const fields = p2 => [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(e => e.dataset.f).filter(Boolean);
+      const settle = async p2 => { await until(() => { const I_ = rowInfo(ruleEdAt(d, p2)[0][ruleEdAt(d, p2)[1]]); return !I_.why || !/asking/.test(I_.why); }, 20000); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); } while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const P = "buy.0.while.0";
+      const subj = [...el(P, "sec").options].map(o => o.value), subjOk = ["grp:cluster", "grp:basket", "grp:sector"].every(v => subj.includes(v)) && subj.indexOf("grp:cluster") > subj.indexOf("uni:sp500");
+      // THE CLUSTER SUBJECT: the universe box, then the clustering window as a count and a size, then the metric list
+      set(P, "sec", "grp:cluster");
+      const fC = fields(P), afterC = fC.slice(fC.indexOf("sec") + 1, fC.indexOf("chip")).join(), chipOpts = [...el(P, "chip").options].map(o => o.value + (o.disabled ? "!" : ""));
+      const mountedC = afterC === "grp.set,grp.window,grp.res" && chipOpts.includes("gline") && chipOpts.includes("breadth") && chipOpts.includes(String(s50.id)) && chipOpts.includes(String(atr.id) + "!");   // an SMA may run over the cluster's line; the ATR (whole candles) is greyed
+      set(P, "grp.window", "63"); set(P, "chip", "gline");
+      const rc = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], specC = refSpec(rc), wordsC = refWords(rc), recC = grpRecipe(rc.grp);
+      const clusterOk = mountedC && specC === "group" + grpTag(rc.grp) && recC && recC.window === 63 && recC.res === $("cmWinRes").value && recC.set === $("mapUniverse").value && /^its cluster \(S&P 500 .* 63 .* 1 day\)'s line/.test(wordsC);
+      // THE BASKET SUBJECT: the universe, the measure (the language's), its number, its size, the box count
+      set(P, "sec", "grp:basket");
+      const fB = fields(P), afterB = fB.slice(fB.indexOf("sec") + 1, fB.indexOf("chip")).join();
+      set(P, "grp.measure", "return"); set(P, "grp.n", "21"); set(P, "grp.per", "10"); set(P, "chip", "breadth");
+      const rb = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], recB = grpRecipe(rb.grp);
+      const basketOk = afterB === "grp.set,grp.measure,grp.n,grp.res,grp.per" && recB && recB.line === "ret:21" && recB.per === 10 && refSpec(rb) === "breadth:50" + grpTag(rb.grp) && /^its basket \(S&P 500 .* Return 21 .* 10 a box\)'s breadth above own SMA 50/.test(refWords(rb));
+      // THE TICKER READ AS ITS RANK INSIDE ITS SECTOR by SMA 50: the group's controls after the read-as; the served place by hand
+      set(P, "sec", ""); set(P, "chip", String(s50.id)); set(P, "res", "1D"); set(P, "rank", "gin:sector"); await settle(P);
+      const fG = fields(P), gAfter = fG.indexOf("grp.set") === fG.indexOf("rank") + 1;
+      set(P, "what", "top"); set(P, "num", "30");
+      set("sell.0.while.0", "chip", String(s50.id)); set("sell.0.while.0", "res", "1D"); set("sell.0.while.0", "rank", "gin:sector"); await settle("sell.0.while.0");
+      set("sell.0.while.0", "what", "nottop"); set("sell.0.while.0", "num", "30");
+      execUI(set, d, "next_open", "next_open");
+      const row = d.rule.buy[0].while[0], rowSpec = refSpec(row), spec = indSpec(d, 0, 10), srv = ruleServer(d, 0, 10);
+      const said = ruleText(d).includes("SMA 50 \u00b7 rank inside its sector (S&P 500) \u00b7 1 day is within the top 30") && ruleText(d).includes("is outside the top 30");
+      const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
+      const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, rowSpec].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
+      if (r.error) { throw new Error(r.error); }
+      const settled = cj.candles.findLastIndex(x => !x.forming), bEnd = cj.candles[settled].tEnd, col = r.cols[rowSpec] || [], served = col[settled];
+      const dv = await fetch("/derive?name=" + encodeURIComponent("sma:50") + "&set=sp500&b=" + bEnd + "&win=-50&res=1D").then(x => x.json());
+      const vals = dv.values || {}, secOf = t => (INSTR[t] && INSTR[t].sector) || null, mySec = secOf(ID.AAPL);
+      const peers = Object.entries(vals).filter(([t, v]) => typeof v === "number" && secOf(t) === mySec), hand = peers.length ? 1 + peers.filter(([t, v]) => v > vals[ID.AAPL]).length : null;
+      const placeOk = served != null && hand != null && served === hand && peers.length > 20;
+      const want = []; let held = false, a = null;
+      for (let k = 0; k < settled; k++) { const v = col[k]; if (v == null) { continue; } if (!held && v <= 30) { held = true; a = k + 1; } else if (held && v > 30) { held = false; want.push([a, k + 1]); } }
+      const got = (r.rects[spec] || []).filter(x => x.why !== "open" && x.a >= 0).map(x => [x.a, x.b]), tradesOk = JSON.stringify(got) === JSON.stringify(want) && want.length >= 1;
+      const R = recipeOf(d); _savedStrats["_probe"] = R; const d2 = addSaved("_probe"); delete _savedStrats["_probe"];
+      const back = d2.rule.buy[0].while[0], kept = refSpec(back) === rowSpec && back.rank === "gin" && !!back.grp && back.grp.g === "sector" && !!R.rule.buy[0].while[0].grp;
+      activeInds.splice(activeInds.indexOf(d2), 1);
+      ok = subjOk && clusterOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
+      note = "the three group subjects offered after the universes " + subjOk + " \u00b7 cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")"
+        + " \u00b7 basket: universe, measure, number, size, box count; ret:21 cut every 10 " + basketOk + " \u00b7 read as its rank inside its sector: the group's controls after the read-as " + gAfter + " \u00b7 as written " + !!srv + " \u00b7 said " + said
+        + " \u00b7 AAPL's place among " + peers.length + " " + mySec + " names by SMA 50: served " + served + " by hand " + hand + " " + placeOk + " \u00b7 trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " \u00b7 the recipe keeps the grouping " + kept;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { activeInds.splice(n0, activeInds.length - n0); _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; renderChips(); ruleEdRender(); _stockKey = ""; render(); }
+    log(ok, NAME, note);
+  });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
   await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, the words, the whole equals the mean of the three names' own runs, their trades summed", async () => {

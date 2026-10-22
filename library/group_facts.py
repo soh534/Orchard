@@ -1,0 +1,373 @@
+"""GROUP FACTS - WHAT A NAME'S GROUP SAYS, AT EVERY CANDLE (2026-10-23: a condition reads a metric of a subject - the ticker, its
+basket or its cluster; a group's series is the group AS IT STANDS NOW, looked back). The grouping is groups.py's (the treemap's
+own: a cluster of a window, a ranked box by a line, a sector), tagged '~g<recipe>'; the group a name belongs to at each slot of the cut is
+groups.table. Four facts, each one number per name per candle, the one rule at every candle size:
+
+  group~g<T>              THE GROUP'S LINE as it stands at the candle: the rebalanced path of the group's members (group_line's one rule -
+                          at each candle's end the level times the mean of the members' close / previous close over the members priced at
+                          both; fewer than two: the level stands), scaled to 100 at the candle it is read at, so a machine OVER it reads
+                          the group of this candle looked back - sma:50(group~g<T>) is the SMA 50 of today's cluster's own path, ret:21(..)
+                          its return over 21 candles. The machines ride inside the fact (the path is this candle's, not a series over
+                          candles); the bare line is 100 wherever the group stepped at the candle, NaN where it did not
+  rank~g<T>(line)         the name's place among ITS GROUP'S members by the line's value at the candle (1 = the largest; equals share the
+                          better place; members without a value are not counted - the line as facts.table has it)
+  grank~g<T>(line)        ITS GROUP'S place among the groups of the candle, by the mean of each group's members' values of the line
+                          (the treemap's territory score: an equal-weight mean), 1 = the largest
+  breadth:n~g<T>          the share of its group's members whose close is above their own SMA n (breadth.share, the one definition);
+                          NaN where fewer than two have one
+  The security the fact is read FOR is the source tag every line carries ('~s/1D', '~sNVDA@2018-01-02/1D'). NaN where the name has no
+  group at the candle (groups.py says when: outside the set, among the root's atoms, no window behind the candle yet).
+
+  split(spec) -> (name, grouping, inner) or None     is_spec(spec)      line_of(spec) -> (outers, base) as the engine feeds it: the outer
+  machines of a rank, a group rank or a breadth are stepped by the engine over the fed series (as a universe's line); a machine over
+  `group` stays inside the base (the path is per candle)
+  table(spec, size, parts) -> {ids, row, starts, ends, vals}   columns(spec, size, name, t0, t1, parts)   records(spec, name)
+
+Run: python group_facts.py (rigs on matrices built in memory)."""
+import re
+import sys
+
+import numpy as np
+
+import candles as _c
+import dataset_query as dq
+import exchange_time as XT
+import groups as _g
+
+NAMES = ("group", "rank", "grank", "breadth")
+_TAG = r"~g([A-Za-z0-9_\-]+)"
+_SPEC = re.compile(r"^(group|rank|grank|breadth)(?::([1-9][0-9]*))?" + _TAG + r"(?:\((.+)\))?$")
+_TABLES = {}
+_KEEP = 8
+
+
+def split(spec):
+    """('rank', grouping, 'sma:50(dollars)') for 'rank~g<T>(sma:50(dollars))'; ('breadth', grouping, 50); ('group', grouping, None); None when
+    not a group fact; a wrong shape refused by name."""
+    m = _SPEC.match(spec) if isinstance(spec, str) else None
+    if m is None:
+        return None
+    name, n, t, inner = m.group(1), m.group(2), m.group(3), m.group(4)
+    g = _g.of_tag("~g" + t)
+    if name in ("rank", "grank"):
+        if not inner or n:
+            raise ValueError("a %s names the line it orders by: %s~g<grouping>(line)" % (name, name))
+        if "~s" in inner or "~u" in inner or "~g" in inner:
+            raise ValueError("the line a %s orders by reads each member's own candles: %r names a source" % (name, inner))
+        import indicators as I
+        _m, _fed, fan = I.machine(inner)
+        if fan:
+            raise ValueError("%s draws several lines: a %s orders by one" % (inner, name))
+        return name, g, inner
+    if name == "breadth":
+        if inner or not n or int(n) < 2:
+            raise ValueError("a group's breadth names its SMA's period: breadth:n~g<grouping>")
+        return name, g, int(n)
+    if inner or n:
+        raise ValueError("a group's line is group~g<grouping>; a machine over it goes outside: sma:50(group~g<grouping>)")
+    return name, g, None
+
+
+def is_spec(spec):
+    return split(spec) is not None
+
+
+def line_of(spec):
+    """(the outer machines outside in, the base the engine feeds) for a spec with a group tag, None otherwise: a machine over `group`
+    stays inside the base - the path is this candle's own, so the machine rides inside the fact; over a rank, a group rank or a breadth it
+    is the engine's, stepped over the fed series as a universe's line is."""
+    import indicators as I
+    base = I.split_source(spec)[0] if isinstance(spec, str) else None
+    if base is None or "~g" not in base:
+        return None
+    outers = []
+    cur = base
+    while True:
+        if is_spec(cur):
+            if split(cur)[0] == "group":
+                return [], base
+            return outers, cur
+        o, i = I.split_of(cur)
+        if i is None or I.split_ratio(cur) is not None:
+            return None
+        outers.append(o)
+        cur = i
+
+
+def _group_line(spec, g, size, parts):
+    """name x slot: the machine chain over each slot's group path (scaled to 100 at the slot), or 100 / NaN for the bare line."""
+    import facts as _f
+    import group_line as _gl
+    import indicators as I
+    import world as W
+    G = _g.table(g, size, parts)
+    base, chain = spec, []
+    while not is_spec(base):                                                   # the machines outside the group's line, outside in
+        o, i = I.split_of(base)
+        om, okind, ofan = I.machine(o)
+        if okind != "c" or ofan:
+            raise ValueError("%s reads whole candles or draws several lines: it takes no group's line" % o)
+        chain.append(o)
+        base = i
+    ds = dq._load()
+    mx = ds["matrix"]
+    first = int(mx["starts"][0])
+    cal = XT.Calendar.xnys()
+    now = XT.now_ns()
+    reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
+    M = (_g.MATRIX or _f.MATRIX or W.matrix)(g["set"], dq.FLOOR, size, first, reach, parts)
+    if list(M.ids) != G["ids"] or M.m != len(G["ends"]):
+        raise RuntimeError("the group table and the set's matrix disagree on names or slots")
+    C = np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64)
+    prev, cur = C[:, :-1], C[:, 1:]
+    ok = (prev > 0) & (cur > 0)
+    grp = G["group"]
+    out = np.full(C.shape, np.nan)
+    import derivations as _dv
+    for j in range(C.shape[1]):
+        _dv.check()
+        col = grp[:, j]
+        for k in range(G["count"][j]):
+            rows = np.nonzero(col == k)[0]
+            if not len(rows):
+                continue
+            eq = np.full(j + 1, np.nan)
+            if j >= 1:
+                mean = _gl._mean_ratio(cur[rows, :j], prev[rows, :j], ok[rows, :j])       # the steps up to this candle, the one rule
+                valid = ~np.isnan(mean)
+                if valid.any():
+                    gcum = np.cumprod(np.where(valid, np.nan_to_num(mean, nan=1.0), 1.0))
+                    eq[1:] = np.where(valid, 100.0 * gcum, np.nan)
+                    eq[int(np.argmax(valid))] = 100.0
+            if eq[j] == eq[j] and eq[j] > 0:
+                eq = eq * (100.0 / eq[j])                                                # scaled to 100 at the candle read
+            if not chain:
+                out[rows, j] = eq[j]
+                continue
+            v = None
+            ms = [I.machine(o)[0] for o in reversed(chain)]                               # innermost first: each feeds the next
+            for x in eq:
+                v = None if x != x else float(x)
+                for m_ in ms:
+                    v = m_.step(v)
+                    if v is not None and v != v:
+                        v = None
+            if v is not None:
+                out[rows, j] = float(v)
+    return out
+
+
+def _within(vals, grp, count):
+    """name x slot -> each name's place among its group's members with a value at the slot (1 = the largest; equals share the better place)."""
+    n, m = vals.shape
+    out = np.full((n, m), np.nan)
+    for j in range(m):
+        col, v = grp[:, j], vals[:, j]
+        for k in range(count[j]):
+            ok = (col == k) & ~np.isnan(v)
+            if not ok.any():
+                continue
+            vk = v[ok]
+            neg_sorted = np.sort(-vk)
+            out[ok, j] = np.searchsorted(neg_sorted, -vk, side="left") + 1
+    return out
+
+
+def _among(vals, grp, count):
+    """name x slot -> its group's place among the slot's groups by the mean of their members' values (1 = the largest); NaN for a group
+    with no member valued."""
+    n, m = vals.shape
+    out = np.full((n, m), np.nan)
+    for j in range(m):
+        col, v = grp[:, j], vals[:, j]
+        means = np.full(count[j], np.nan)
+        for k in range(count[j]):
+            ok = (col == k) & ~np.isnan(v)
+            if ok.any():
+                means[k] = v[ok].mean()
+        have = ~np.isnan(means)
+        if not have.any():
+            continue
+        neg_sorted = np.sort(-means[have])
+        place = np.full(count[j], np.nan)
+        place[have] = np.searchsorted(neg_sorted, -means[have], side="left") + 1
+        for k in range(count[j]):
+            if place[k] == place[k]:
+                out[col == k, j] = place[k]
+    return out
+
+
+def _share(close, avg, grp, count):
+    """name x slot -> the share of its group's members whose close is above their own SMA (breadth.share, the one definition), NaN where
+    fewer than two have one."""
+    import breadth as _br
+    n, m = close.shape
+    out = np.full((n, m), np.nan)
+    for j in range(m):
+        col = grp[:, j]
+        for k in range(count[j]):
+            rows = col == k
+            if not rows.any():
+                continue
+            out[rows, j] = _br.share(close[:, j:j + 1], avg[:, j:j + 1], rows[:, None])[0]
+    return out
+
+
+def table(spec, size, parts=_c.SESSION):
+    """THE FACT FOR EVERY NAME OF THE GROUPING'S SET AT EVERY CANDLE of `size`, the whole history, once per (spec, size, parts) per world."""
+    import facts as _f
+    ds = dq._load()
+    key = (spec, size, parts, ds["mtime"], id(_g.MATRIX), id(_f.MATRIX))
+    hit = _TABLES.get(key)
+    if hit is not None:
+        return hit
+    base = line_of(spec)
+    if base is None:
+        raise ValueError("not a group fact: %r" % (spec,))
+    outers, base = base
+    if outers:
+        raise ValueError("%s: the machines over a %s are the engine's - ask for the base %r" % (spec, split(base)[0], base))
+    import indicators as I
+    core = base
+    while not is_spec(core):                                                   # the machines over a group's line ride inside the base: the fact is the innermost
+        core = I.split_of(core)[1]
+    name, g, inner = split(core)
+    G = _g.table(g, size, parts)
+    if name == "group":
+        vals = _group_line(base, g, size, parts)
+    elif name in ("rank", "grank"):
+        T = _f.table(inner, g["set"], size, parts, _f.MATRIX)
+        if T["ids"] != G["ids"]:
+            raise RuntimeError("the group table and the line's table disagree on names")
+        v = np.where(T["member"], T["vals"], np.nan)
+        vals = _within(v, G["group"], G["count"]) if name == "rank" else _among(v, G["group"], G["count"])
+    else:
+        Tc, Ta = _f.table("close", g["set"], size, parts, _f.MATRIX), _f.table("sma:%d" % inner, g["set"], size, parts, _f.MATRIX)
+        if Tc["ids"] != G["ids"]:
+            raise RuntimeError("the group table and the close table disagree on names")
+        vals = _share(Tc["vals"], Ta["vals"], G["group"], G["count"])
+    hit = {"ids": G["ids"], "row": G["row"], "starts": G["starts"], "ends": G["ends"], "vals": vals}
+    while len(_TABLES) >= _KEEP:
+        _TABLES.pop(next(iter(_TABLES)))
+    _TABLES[key] = hit
+    return hit
+
+
+def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION):
+    """THE NAME'S FACT AT EACH CANDLE of `size` over [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the value alone."""
+    import rank as _rk
+    T = table(spec, size, parts)
+    i = T["row"].get(name)
+    starts, ends = T["starts"], T["ends"]
+    if i is None:
+        return _rk._closes_only(starts[:0], ends[:0], starts[:0].astype(np.float64))
+    r = T["vals"][i]
+    show = ~np.isnan(r)
+    if t0 is not None:
+        show &= starts >= int(t0)
+    if t1 is not None:
+        show &= starts < int(t1)
+    return _rk._closes_only(starts[show], ends[show], r[show])
+
+
+def candles(spec, size, name, t0=None, t1=None, eth="0"):
+    parts, _pool = _c.parts_of_eth(eth)
+    return _c.dicts(columns(spec, size, name, t0, t1, parts))
+
+
+def records(spec, name):
+    """THE ENGINE'S RECORDS OF THE NAME'S GROUP FACT: one per candle size the app has (candles.LineRecord), each exact to its size - the
+    door reads the record of the size a rule names and no other."""
+    import rank as _rk
+    if line_of(spec) is None or line_of(spec)[0]:
+        raise ValueError("the engine's records are of a group fact's base: %r" % (spec,))
+    cal = XT.Calendar.xnys()
+    ds = dq._load()
+    first = int(ds["matrix"]["starts"][0])
+    make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION))
+    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(_rk.SIZES)]
+
+
+def _selftest():
+    """Group facts by hand on a matrix built in memory and a hand tree: the group's line scaled to 100 at the candle read and SMA 2 of it
+    by hand (the path of THIS candle's group); the rank inside the group and the group's rank among groups; the group's breadth; the
+    engine's split (a machine over the group's line stays inside, over a rank it is the engine's); the refusals."""
+    import facts as _f
+    fails = []
+
+    def chk(name, cond, note=""):
+        print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
+        if not cond:
+            fails.append(name)
+    C = np.array([[10, 12, 14, 16, 18, 20], [30, 28, np.nan, 26, 24, 22], [11, 13, 16, 16, 30, 30], [5, 5, 5, 5, 5, 5], [1, 2, 3, 4, 5, 6]], dtype=float)
+    member = np.ones((5, 6), dtype=bool)
+    S = 86_400 * 10 ** 9
+    st_, en_ = np.arange(6, dtype=np.int64) * S, np.arange(6, dtype=np.int64) * S + S
+    ids = ["A", "B", "C", "D", "E"]
+    F = {"c": C, "v": np.full((5, 6), 2e6), "vw": C.copy()}
+
+    class _M:
+        n, m, fields = 5, 6, ["c", "v", "vw"]
+        starts, ends = st_, en_
+
+        def __init__(self):
+            self.ids, self.member = list(ids), member
+
+        def vals(self, field, j0, j1, masked=True):
+            return F[field][:, j0:j1]
+    M = _M()
+    load_was = dq._load
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0, "by_t": {}}
+    _g.MATRIX = _f.MATRIX = lambda kind, floor, size, a, b, parts: M
+    # the hand tree: {A, B} one node and {C, D} another before slot 3; from slot 3 {A, C, E} one node, B and D the root's own
+    _g.TREE = lambda end_ns, ids_: ({"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1"} if end_ns < int(en_[3]) else {"A": "r.0", "C": "r.0", "E": "r.0"})
+    g = {"g": "cluster", "set": "sp500", "window": 3, "res": "1D"}
+    T = _g.tag(g)
+    try:
+        _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
+        chk("THE SPEC: the four facts parsed, a machine over the group's line stays inside the base, a machine over a rank is the engine's",
+            split("group" + T) == ("group", g, None) and split("rank" + T + "(sma:2)") == ("rank", g, "sma:2") and split("grank" + T + "(close)") == ("grank", g, "close")
+            and split("breadth:2" + T) == ("breadth", g, 2) and line_of("sma:2(group" + T + ")~s/1D") == ([], "sma:2(group" + T + ")")
+            and line_of("sma:2(rank" + T + "(close))~s/1D") == (["sma:2"], "rank" + T + "(close)") and line_of("sma:2") is None and split("sma:2") is None)
+        L = table("group" + T, "1D")["vals"]
+        chk("THE GROUP'S LINE READ AT A CANDLE IS 100 WHERE THE GROUP STEPPED (two members priced at the candle and the one before), NaN where it did not - A and B at slot 2 (B untraded), the first candle (no step yet)",
+            L[0, 1] == 100 and L[1, 1] == 100 and np.isnan(L[0, 2]) and np.isnan(L[1, 2]) and L[2, 2] == 100 and np.isnan(L[0, 0]) and np.isnan(L[4, 1]) and L[4, 4] == 100, L.tolist())
+        S2 = table("sma:2(group" + T + ")", "1D")["vals"]
+        # A, C, E's group at slot 5: steps = mean(20/18, 30/30, 6/5) at 5 and mean(18/16, 30/16, 5/4) at 4 .. the path scaled to 100 at slot 5; SMA 2 = (path[4] + 100) / 2
+        step5 = (20 / 18 + 30 / 30 + 6 / 5) / 3
+        want = (100 / step5 + 100) / 2
+        chk("SMA 2 OF THE GROUP'S LINE: the path of THIS candle's group (A, C, E at slot 5) scaled to 100 there, its average over the last two candles - by hand",
+            abs(S2[0, 5] - want) < 1e-9 and abs(S2[2, 5] - want) < 1e-9 and abs(S2[4, 5] - want) < 1e-9 and np.isnan(S2[1, 5]) and np.isnan(S2[3, 5]), (S2[:, 5].tolist(), want))
+        R = table("rank" + T + "(close)", "1D")["vals"]
+        chk("THE RANK INSIDE ITS GROUP by the close: slot 0 - B (30) 1st and A (10) 2nd in theirs, C (11) 1st and D (5) 2nd in theirs, E none; slot 5 - C 30 1st, A 20 2nd, E 6 3rd",
+            R[1, 0] == 1 and R[0, 0] == 2 and R[2, 0] == 1 and R[3, 0] == 2 and np.isnan(R[4, 0]) and R[2, 5] == 1 and R[0, 5] == 2 and R[4, 5] == 3 and np.isnan(R[1, 5]), R.tolist())
+        GR = table("grank" + T + "(close)", "1D")["vals"]
+        chk("THE GROUP'S RANK AMONG GROUPS by the mean close: slot 0 - {A, B} mean 20 is 1st, {C, D} mean 8 is 2nd; slot 5 one group, 1st",
+            GR[0, 0] == 1 and GR[1, 0] == 1 and GR[2, 0] == 2 and GR[3, 0] == 2 and np.isnan(GR[4, 0]) and GR[0, 5] == 1 and GR[4, 5] == 1, GR.tolist())
+        B2 = table("breadth:2" + T, "1D")["vals"]
+        # slot 1: SMA 2 - A 11 (close 12 above), B 29 (28 below) -> {A, B} 0.5; C 12 (13 above), D 5 (5 not above) -> 0.5
+        chk("THE GROUP'S BREADTH above own SMA 2 at slot 1: {A, B} one of two above = 0.5, {C, D} 0.5; E none (no group)",
+            abs(B2[0, 1] - 0.5) < 1e-12 and abs(B2[1, 1] - 0.5) < 1e-12 and abs(B2[2, 1] - 0.5) < 1e-12 and np.isnan(B2[4, 1]), B2[:, 1].tolist())
+        col = columns("rank" + T + "(close)", "1D", "A")
+        chk("THE NAME'S COLUMNS: A's rank at each candle (first with C at slot 3, both close at 16), the valued ones alone, closes-only", col["c"].tolist() == [2, 2, 1, 1, 2, 2] and len(col["start"]) == 6, col["c"].tolist())
+        chk("REFUSED, SAYING WHY: a rank without its line, a line naming a source, a breadth without its period, a machine over the group's line asked as a table with outers split",
+            _refused(lambda: split("rank" + T), "names the line") and _refused(lambda: split("rank" + T + "(sma:2~s/1D)"), "own candles") and _refused(lambda: split("breadth" + T), "period")
+            and _refused(lambda: table("sma:2(rank" + T + "(close))", "1D"), "engine's"))
+    finally:
+        _g.MATRIX = _f.MATRIX = None; _g.TREE = None
+        dq._load = load_was
+        _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
+    print("group_facts: ALL PASS" if not fails else "group_facts: %d FAILED" % len(fails))
+    return not fails
+
+
+def _refused(fn, text=None):
+    try:
+        fn()
+        return False
+    except ValueError as ex:
+        return text is None or text in str(ex)
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)

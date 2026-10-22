@@ -139,8 +139,10 @@ def family(spec):
         return "swings"
     if name == "macd":
         return "macd"
-    if name == "rank":
+    if name in ("rank", "grank"):                              # a rank in a universe, inside a group, or a group's among groups (group_facts, 2026-10-23)
         return "rank"
+    if name == "group":                                          # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read
+        return "line"
     if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER:
         return "line"
     return None
@@ -179,6 +181,10 @@ def _measures_of(core, sec):
     inner = _ind.split_of(core)[1]
     if name in OWN_KIND:                                        # the return over n candles: its own kind, on any security (2026-10-21)
         return (OWN_KIND[name],)
+    if name == "group":                                         # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
+        import group_facts as _gf
+        sp = _gf.split(core)
+        return ("group", _gf._g.tag(sp[1])) if sp else None
     if name in OF_INNER:                                        # a sum over n candles measures what it sums
         return None if inner is None else measures(_ind._OPERAND.match(inner.strip()).group(1), sec)
     if name in CANDLE_PARTS and inner is None:

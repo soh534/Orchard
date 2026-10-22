@@ -36,13 +36,22 @@ import exchange_time as XT
 KINDS = ("rank", "cluster", "sector")
 
 
+def packed(obj):
+    """THE ONE RECIPE ENCODING (a selection's, a grouping's - groups.py): url-safe base64 of its canonical JSON, no padding."""
+    return base64.urlsafe_b64encode(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def unpacked(b64):
+    return json.loads(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode("utf-8"))
+
+
 def decode(b64):
     """A recipe as the page sends it: url-safe base64 of its JSON."""
-    return check(json.loads(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode("utf-8")))
+    return check(unpacked(b64))
 
 
 def encode(recipe):
-    return base64.urlsafe_b64encode(json.dumps(check(recipe), sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    return packed(check(recipe))
 
 
 def check(r):

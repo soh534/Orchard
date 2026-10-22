@@ -426,11 +426,14 @@ class WithLines(Source):
         import breadth as _br
         import indicators as _ind
         import rank as _rk
-        if not isinstance(name, str) or "~u" not in name:
+        if not isinstance(name, str) or ("~u" not in name and "~g" not in name):
             return False
         if _br.is_spec(name):
             return True
         base, tk, _sres = _ind.split_source(name)
+        if "~g" in name:                                                     # a group fact, read for a security (2026-10-23): its base tagged with the security
+            import group_facts as _gf
+            return bool(tk) and _gf.line_of(base) is not None and not _gf.line_of(base)[0]
         return bool(tk) and _rk.is_spec(base)
 
     def records(self, name):
@@ -441,6 +444,10 @@ class WithLines(Source):
                 import rank as _rk
                 if _br.is_spec(name):
                     self._lines[name] = _br.records(name)
+                elif "~g" in name:
+                    import group_facts as _gf
+                    base, tk, _sres = _ind.split_source(name)
+                    self._lines[name] = _gf.records(base, tk)
                 else:
                     base, tk, _sres = _ind.split_source(name)
                     self._lines[name] = _rk.records(base, tk)
