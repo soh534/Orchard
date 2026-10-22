@@ -4224,6 +4224,11 @@
       set(P, "grp.window", "63"); set(P, "chip", "gline");
       const rc = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], specC = refSpec(rc), wordsC = refWords(rc), recC = grpRecipe(rc.grp);
       const clusterOk = mountedC && specC === "group" + grpTag(rc.grp) && recC && recC.window === 63 && recC.res === $("cmWinRes").value && recC.set === $("mapUniverse").value && /^its cluster \(S&P 500 .* 63 .* 1 day\)'s line/.test(wordsC);
+      // the object of a group row: a one-series indicator over the SAME cluster's line (the ATR, whole candles, and the candle's parts are not offered)
+      await settle(P); set(P, "what", "above");   // the line's words from the server first: the object list follows the word
+      const objO = [...el(P, "obj").options].map(o => o.value), objOffered = objO.includes(String(s50.id)) && !objO.includes(String(atr.id)) && !objO.includes("candle");
+      set(P, "obj", String(s50.id));
+      const rc2 = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], objOk = objOffered && !!rc2.obj && refSpec(rc2.obj) === "sma:50(group" + grpTag(rc2.grp) + ")" && /its cluster .*'s SMA 50/.test(refWords(rc2.obj)) && !!recipeOf(d).rule.buy[0].while[0].obj.grp;
       // THE BASKET SUBJECT: the universe, the measure (the language's), its number, its size, the box count
       set(P, "sec", "grp:basket");
       const fB = fields(P), afterB = fB.slice(fB.indexOf("sec") + 1, fB.indexOf("chip")).join();
@@ -4253,8 +4258,8 @@
       const R = recipeOf(d); _savedStrats["_probe"] = R; const d2 = addSaved("_probe"); delete _savedStrats["_probe"];
       const back = d2.rule.buy[0].while[0], kept = refSpec(back) === rowSpec && back.rank === "gin" && !!back.grp && back.grp.g === "sector" && !!R.rule.buy[0].while[0].grp;
       activeInds.splice(activeInds.indexOf(d2), 1);
-      ok = subjOk && clusterOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
-      note = "the three group subjects offered after the universes " + subjOk + " \u00b7 cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")"
+      ok = subjOk && clusterOk && objOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
+      note = "the three group subjects offered after the universes " + subjOk + " \u00b7 cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")" + " \u00b7 its line above SMA 50 over the same cluster's line as the object " + objOk
         + " \u00b7 basket: universe, measure, number, size, box count; ret:21 cut every 10 " + basketOk + " \u00b7 read as its rank inside its sector: the group's controls after the read-as " + gAfter + " \u00b7 as written " + !!srv + " \u00b7 said " + said
         + " \u00b7 AAPL's place among " + peers.length + " " + mySec + " names by SMA 50: served " + served + " by hand " + hand + " " + placeOk + " \u00b7 trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " \u00b7 the recipe keeps the grouping " + kept;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }

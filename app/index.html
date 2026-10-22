@@ -2195,10 +2195,10 @@ function ruleEdRender() {
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
   const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
     + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "breadth" && id !== "gline" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+  const oneSeries = x => { const m = _machines[x.key]; if (!m) { return "it is not in the registry"; } if (m.reads !== "c") { return "it reads whole candles"; } if (x.of || x.ofId != null || x.key === "ratio") { return "it reads its own source line"; } return null; };   // why a chip cannot run over a group's line (null: it can)
   const groupChipOpts = c => {                       // THE METRICS OF THE TICKER'S GROUP (2026-10-23): its line, the chart's one-series indicators as machines over that line (one that reads whole candles or its own source line is greyed, saying why), its breadth
-    const one = x => { const m = _machines[x.key]; if (!m) { return "it is not in the registry"; } if (m.reads !== "c") { return "it reads whole candles"; } if (x.of || x.ofId != null || x.key === "ratio") { return "it reads its own source line"; } return null; };
     return (c.chip == null ? opt("", "choose ...", "", false) : "") + opt("gline", "its line", c.chip, false)
-      + activeInds.filter(x => x.key !== "rule").map(x => { const why = one(x); return opt(x.id, indLabelOwn(x) + (why ? "  (" + why + ")" : ""), c.chip, !!why); }).join("")
+      + activeInds.filter(x => x.key !== "rule").map(x => { const why = oneSeries(x); return opt(x.id, indLabelOwn(x) + (why ? "  (" + why + ")" : ""), c.chip, !!why); }).join("")
       + opt("breadth", "breadth above own SMA n", c.chip, false);
   };
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
@@ -2292,6 +2292,12 @@ function ruleEdRender() {
     const own = refSpec(c), M = meas ? JSON.stringify(meas) : null;
     const same = r2 => !r2.why && r2.v && (r2.spec === own || (M != null && !!r2.v.measures && JSON.stringify(r2.v.measures) === M));   // comparable (rules.comparable): the row's own line, or another measuring the same thing
     const lines = C.filter(same), cur = "chip" in c.obj ? c.obj.chip : "num";
+    if (c.gsub && c.chip !== "breadth" && c.rank !== "gamong") {   // A GROUP ROW'S OBJECT (2026-10-23): a line comparable with the group's line is the line itself or a one-series indicator over the SAME group's line (found live: the chart's SMA 50 measures the ticker's price, not the sector's line)
+      const gl = (c.chip === "gline" ? [] : [opt("gline", "its line", cur, false)]).concat(activeInds.filter(x => x.key !== "rule" && x.id !== c.chip && !oneSeries(x)).map(x => opt(x.id, indLabelOwn(x), cur, false)));
+      const pickG = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + gl.join(""));
+      if (!("chip" in c.obj)) { return pickG + num; }
+      return pickG + (c.obj.chip != null ? spanCtl(c.obj, p, "obj.", sell) : "");
+    }
     const candleOk = !!meas && CANDLE_PARTS.some(([q]) => { const v = ruleVocab(q); return !!(v && v.measures) && v.measures[0] === meas[0]; });   // the candle only where one of its parts measures what the row's line does (a price, shares, dollars - the server's measures; RSI none)
     const posOk = !!sell && !!meas && meas[0] === "price" && c.chip !== "position";   // the position's entry price: a price, in a sell line
     const pick = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + (candleOk || cur === "candle" ? opt("candle", "candle", cur, false) : "")
@@ -4124,7 +4130,10 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     }
     else if (f === "num") { c.obj = Object.assign({ num: v === "" ? null : +v }, c.obj && c.obj.per ? { per: c.obj.per } : {}); }   // the number typed keeps its per
     else if (f === "per") { if (v) { c.obj.per = v; } else { delete c.obj.per; } }   // per which candle size (2026-10-18)
-    else if (f === "obj") { c.obj = v === "num" ? { num: null } : v === "position" ? { chip: "position", part: "entry" } : { chip: v === "" ? null : v === "candle" ? "candle" : +v }; }   // a number, or the line the word compares it with (a candle waits for its part)
+    else if (f === "obj") {                          // a number, or the line the word compares it with (a candle waits for its part); under a group subject the object reads the same group's line (2026-10-23)
+      if (c.gsub && v !== "num") { c.obj = { chip: v === "" ? null : v === "gline" ? "gline" : +v, gsub: true, grp: c.grp }; if (c.on) { c.obj.on = c.on; } if (c.res) { c.obj.res = c.res; } }
+      else { c.obj = v === "num" ? { num: null } : v === "position" ? { chip: "position", part: "entry" } : { chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
+    }
     else if (f === "obj.addOn") { if (v) { c.obj.add = { k: null, chip: null }; } else { delete c.obj.add; } }   // + k x a line (2026-10-17)
     else if (f === "obj.addK") { c.obj.add.k = v === "" ? null : +v; }
     else if (f === "obj.addChip") { c.obj.add = { k: c.obj.add.k, chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
