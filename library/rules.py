@@ -459,12 +459,16 @@ def universe_bad(u):
 
 
 def _check(rule, chart, execs):
-    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe"}:
-        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, and the universe it trades: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe", "slots"}:
+        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, the universe it trades and its slots: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
     if "universe" in rule:
         bad = universe_bad(rule["universe"])
         if bad:
             raise ValueError(bad)
+        if not _whole(rule.get("slots")) or rule["slots"] < 1:
+            raise ValueError("a strategy over a universe holds up to N names, 1/N of its book each: slots (1 or more) is missing: %r" % (rule.get("slots"),))
+    elif "slots" in rule:
+        raise ValueError("slots belong to a strategy over a universe: this one trades this chart's security alone")
     if "unclear" in rule and rule["unclear"] not in ("hit", "missed"):
         raise ValueError("the unclear minute is hit or missed, got %r" % (rule["unclear"],))
     for part in ("buy", "sell"):
@@ -734,15 +738,23 @@ def _selftest():
         len(bad) == 19 and "before the rules' vocabulary" in bad[9] and "is not a while of" in bad[12] and "each line states its execution" in bad[13] and "a sell line sells a share" in bad[15]
         and "is not a while of" in bad[18], bad)
     base_u = {"buy": [{"exec": "next_open", "while": [{"src": "close", "what": "above", "obj": {"src": "sma:20"}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close", "what": "below", "obj": {"src": "sma:20"}}]}]}
-    def u_ok(u):
+    def u_ok(u, slots=1):
         try:
-            check(dict(base_u, universe=u))
+            check(dict(base_u, universe=u, slots=slots) if slots is not None else dict(base_u, universe=u))
             return True
         except ValueError:
             return False
-    chk("THE UNIVERSE A STRATEGY TRADES (2026-10-20): one of the treemap's three, or a list of names - accepted; an unknown universe, an empty list, both at once, another shape - refused",
-        u_ok({"kind": "sp500"}) and u_ok({"kind": "world"}) and u_ok({"list": ["AAPL@2018-01-02", "MSFT@2018-01-02"]})
+    chk("THE UNIVERSE A STRATEGY TRADES (2026-10-20): one of the treemap's three, or a list of names - accepted with its slots; an unknown universe, an empty list, both at once, another shape - refused",
+        u_ok({"kind": "sp500"}) and u_ok({"kind": "world"}) and u_ok({"list": ["AAPL@2018-01-02", "MSFT@2018-01-02"]}, 40)
         and not u_ok({"kind": "expanded"}) and not u_ok({"list": []}) and not u_ok({"kind": "sp500", "list": ["A"]}) and not u_ok("sp500") and not u_ok({"list": [1]}))
+    def s_ok(rule):
+        try:
+            check(rule)
+            return True
+        except ValueError:
+            return False
+    chk("THE FIXED SLOT (2026-10-24): a universe without its slots, slots 0, a fraction, or slots on a strategy with no universe - refused, saying why",
+        not u_ok({"kind": "sp500"}, None) and not u_ok({"kind": "sp500"}, 0) and not u_ok({"kind": "sp500"}, 2.5) and not s_ok(dict(base_u, slots=3)) and s_ok(base_u))
     chk("A DISTANCE MEASURES ITS OWN KIND (2026-10-21): close~%~sma:50 -> ('distance', price, price), a number compared; the ratio stays 'ratio'",
         measures("close~%~sma:50", "A")[0] == "distance" and measures("close~/~sma:50", "A")[0] == "ratio" and family("close~%~sma:50") == "line")
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))

@@ -1980,9 +1980,9 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     return o;
   };
   const line = ln => { const o = { when: row(ln.when), while: (ln.while || []).map(row), exec: ln.exec || null }; if ("part" in ln) { o.part = ln.part; } if (ln.off) { o.off = true; } return o; };   // each line its execution, a sell line its share
-  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, indicators: inds };
+  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, indicators: inds };
 }
-function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
+function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
 function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null; return !!R && recipeKey(recipeOf(d)) !== recipeKey(R); }   // derived each time: the chip against its saved recipe
 function addSaved(name) {                            // A SAVED STRATEGY ADDED (2026-10-15): each indicator its rows read - the one on the chart that computes the same line, else added from the recipe - then its lines on those
   const R = _savedStrats[name]; if (!R) { return null; }
@@ -2019,7 +2019,7 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   if (R.unclear) { d.unclear = R.unclear; }
   if (R.costs) { d.costs = { ...R.costs }; }
   if (R.on) { d.on = R.on; }
-  if (R.universe) { d.universe = JSON.parse(JSON.stringify(R.universe)); }   // what it trades (2026-10-20)
+  if (R.universe) { d.universe = JSON.parse(JSON.stringify(R.universe)); if (R.slots >= 1) { d.slots = R.slots; } }   // what it trades (2026-10-20) and its slots (2026-10-24)
   activeInds.push(d);
   return d;
 }
@@ -2086,10 +2086,11 @@ const uniName = u => { const hit = UNIVERSES().find(([v]) => v === u); return hi
 function universeWords(d) { const u = d.universe; if (!u) { return "this chart"; } if (u.kind) { return uniName(u.kind); } return "a list: " + (u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))).join(", "); }
 function ruleTradesHtml(d, esc) {
   const u = d.universe || null, uk = u ? (u.kind || "list") : "";
-  return `<div class="rsec"><span class="rhead">TRADES</span><div class="rline"><select data-p="rule" data-f="universe" title="WHAT THE STRATEGY TRADES: this chart's security; or every name of a universe as it stood at each decision - each name its own book, equal shares, the whole their mean; or a list of names">`
+  return `<div class="rsec"><span class="rhead">TRADES</span><div class="rline"><select data-p="rule" data-f="universe" title="WHAT THE STRATEGY TRADES: this chart's security; or every name of a universe as it stood at each decision - one book holding up to N names, 1/N of it each (the slots after it); or a list of names">`
     + [["", "this chart"], ...UNIVERSES(), ["list", "a list ..."]].map(([v, t]) => `<option value="${v}"${uk === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`
     + (uk === "list" ? `<input data-p="rule" data-f="universeList" placeholder="tickers, comma-separated" style="width:260px" value="${esc([...(u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))), ...(d.unknownTickers || [])].join(", "))}" title="the names, as tickers: each resolved to the security holding it now">`
       + ((d.unknownTickers || []).length ? `<span style="color:#ff4dd2;font-size:11px"> no security holds ${esc(d.unknownTickers.join(", "))} now</span>` : "") : "")   // a typed name no security holds stays in the box and is said (chip state, so a redraw keeps it)
+    + (uk ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">names${d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : ""}</span>` : "")
     + `</div></div>`;
 }
 function ruleExecHtml(d, esc) {                      // the editor's execution row: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides
@@ -2155,7 +2156,7 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
     if (!out[part].length) { return null; }           // every line of a side switched off: no rule to run
   }
   if (d.unclear) { out.unclear = d.unclear; }
-  if (d.universe) { if (d.universe.list && !d.universe.list.length) { return null; } out.universe = d.universe.kind ? { kind: d.universe.kind } : { list: d.universe.list.slice() }; }   // its universe (2026-10-20): unfinished while a list names nothing
+  if (d.universe) { if (d.universe.list && !d.universe.list.length) { return null; } if (!(d.slots >= 1)) { return null; } out.universe = d.universe.kind ? { kind: d.universe.kind } : { list: d.universe.list.slice() }; out.slots = Math.round(d.slots); }   // its universe and its slots (unfinished until N is typed, 2026-10-24) (2026-10-20): unfinished while a list names nothing
   return out;
 }
 function ruleMoment(ln) { return ln.when && !ln.when.off ? ln.when : null; }   // the line's moment row, when it is on
@@ -2181,7 +2182,7 @@ function ruleText(d) {                               // the rule as one line of 
   const R = d.rule; if (!R) { return "(no rule)"; }
   if (ruleOld(d)) { return ruleOldWhy(d) + " - remove it and add it again"; }
   const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(ruleLineWords).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
-  return (d.universe ? "on " + universeWords(d) + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
+  return (d.universe ? "on " + universeWords(d) + (d.slots >= 1 ? " \u00b7 up to " + d.slots + " names, 1/" + d.slots + " each" : "") + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
 let _ruleEdId = null;                                // the strategy chip whose editor is open
 function ruleEdRender() {
@@ -4087,7 +4088,8 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
   const d = activeInds.find(x => x.id === _ruleEdId), p = e.target.dataset.p, f = e.target.dataset.f; if (!d || !p) { return; }
   const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (f === "unclear") { if (v) { d.unclear = v; } else { delete d.unclear; } }   // the unclear minute, where one can happen
-  else if (f === "universe") { delete d.unknownTickers; if (!v) { delete d.universe; } else if (v === "list") { d.universe = { list: (d.universe && d.universe.list) || [] }; } else { d.universe = { kind: v }; } }   // WHAT THE STRATEGY TRADES (2026-10-20)
+  else if (f === "universe") { delete d.unknownTickers; if (!v) { delete d.universe; delete d.slots; } else if (v === "list") { d.universe = { list: (d.universe && d.universe.list) || [] }; } else { d.universe = { kind: v }; } }   // WHAT THE STRATEGY TRADES (2026-10-20); its slots go with it
+  else if (f === "slots") { d.slots = v === "" ? null : Math.max(1, Math.round(+v) || 1); }   // THE FIXED SLOT (2026-10-24): up to N names, 1/N each - typed, never assumed
   else if (f === "universeList") {                     // the names typed -> the securities holding them today (the server answers; the text stays until it does)
     const typed = String(v).split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
     holders(typed).then(h => {

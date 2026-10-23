@@ -1346,7 +1346,7 @@ def _selftest():
     was_member = _sel.member_at
     _sel.member_at = lambda kind, name, t: XT.wall(int(t) - 1)[:10] in in_days
     try:
-        fills_g = lambda u: [(gd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", dict(XR(rule_g, "next_open", "next_open"), universe=u), tape_of(tape_g), cal, end=_rig_end(cal, gd[-1]))[0]["result"].fills]   # XR keeps the lines alone: the universe added after
+        fills_g = lambda u: [(gd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", dict(XR(rule_g, "next_open", "next_open"), universe=u, slots=1), tape_of(tape_g), cal, end=_rig_end(cal, gd[-1]))[0]["result"].fills]   # XR keeps the lines alone: the universe added after
         got_g = fills_g({"kind": "sp500"})
         got_l = fills_g({"list": ["T"]})
         got_n = fills_g({"list": ["U"]})
@@ -1358,8 +1358,8 @@ def _selftest():
     import pickle as _pk
     pk_ok = True
     try:                                                                           # the chart's machine cache pickles every machine (indicators.py): a Rule with a universe must pickle - 2026-10-20 a lambda gate broke every saved strategy on the chart
-        _pk.dumps(Rule("T", XR(dict(rule_g, universe={"kind": "sp500"}), "next_open", "next_open")))
-        _pk.dumps(Rule("T", XR(dict(rule_g, universe={"list": ["T"]}), "next_open", "next_open")))
+        _pk.dumps(Rule("T", XR(dict(rule_g, universe={"kind": "sp500"}, slots=1), "next_open", "next_open")))
+        _pk.dumps(Rule("T", XR(dict(rule_g, universe={"list": ["T"]}, slots=1), "next_open", "next_open")))
     except Exception as e_pk:
         pk_ok = False
         pk_err = e_pk
