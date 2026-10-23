@@ -4268,8 +4268,8 @@
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
-  await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, the words, the whole equals the mean of the three names' own runs, their trades summed", async () => {
-    const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, the words, the whole equals the mean of the three names' own runs, their trades summed";
+  await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken", async () => {
+    const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
@@ -4292,15 +4292,17 @@
       await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
       const spec1 = indSpec(d, 0, 10);                                                      // the rule on this chart alone
       set("rule", "universe", "sp500");
-      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && !el("rule", "universeList") && ruleText(d).startsWith("on S&P 500");
+      const slotsUnfinished = ruleServer(d, 0, 10) === null && !!el("rule", "slots") && [...ed.querySelectorAll('[data-p="rule"]')].map(x => x.dataset.f).indexOf("slots") > [...ed.querySelectorAll('[data-p="rule"]')].map(x => x.dataset.f).indexOf("universe");   // THE SLOT (2026-10-24): asked after the universe, typed - unfinished until it is
+      set("rule", "slots", "3");
+      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && ruleServer(d, 0, 10).slots === 3 && !el("rule", "universeList") && ruleText(d).startsWith("on S&P 500 \u00b7 up to 3 names, 1/3 each");
       set("rule", "universe", "list");
       const emptyUnfinished = ruleServer(d, 0, 10) === null && !!el("rule", "universeList");  // a list naming nothing is unfinished
       set("rule", "universeList", "AAPL, MSFT, NVDA, ZZZZQ");                                   // typed: the server names the holders; one no security holds
       const ids = [ID.AAPL, ID.MSFT, ID.NVDA];
       await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000);
       const box = el("rule", "universeList"), unknownSaid = !!box && box.value.endsWith("ZZZZQ") && ed.textContent.includes("no security holds ZZZZQ now");   // the unknown name stays in the box and is said beside it
-      const asWritten = canon(ruleServer(d, 0, 10).universe) === canon({ list: ids });
-      const said = ruleText(d).startsWith("on a list: AAPL, MSFT, NVDA   \u00b7   buy: ");
+      const asWritten = canon(ruleServer(d, 0, 10).universe) === canon({ list: ids }) && ruleServer(d, 0, 10).slots === 3;
+      const said = ruleText(d).startsWith("on a list: AAPL, MSFT, NVDA \u00b7 up to 3 names, 1/3 each   \u00b7   buy: ");
       const specU = indSpec(d, 0, 10);
       const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;                                     // from the run's first candle: every book worth 1 there, so the whole is the plain mean
@@ -4310,16 +4312,38 @@
       const chartErr = ri.error || ((ri.meta || {})[specU] || {}).error || null, chartRects = (ri.rects && ri.rects[specU] || []).filter(x => x.a >= 0).length;   // every trade drawn, the open one too
       const chartOk = !chartErr && chartRects === singles[0].legs.length;
       const n = whole.eq.length, sameN = singles.every(s => s.eq.length === n);
+      // (never more than the cash), marked at its close (the last known one), a part given back at its price; three names, one position each at a time, so no signal is ever skipped
+      const closesOf = {};
+      for (const tk of ids) { closesOf[tk] = (await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=1D&eth=0").then(x => x.json())).candles.map(x => x.c); }
+      const trades = [];
+      singles.forEach((s, bi) => { for (const L of s.legs) { const parts = L.parts ? L.parts.map(p => ({ b: p.outIdx, p: p.price, share: p.share })) : (L.why === "open" ? [] : [{ b: L.outIdx, p: L.outPrice, share: 1 }]); trades.push({ key: ids[bi], a: L.inIdx, p0: L.inPrice, parts, bi }); } });
+      trades.sort((x, y) => x.a - y.a || x.bi - y.bi);
+      const hand = []; let cash = 1.0; const open_ = [];
+      const hAt = (tr, k) => Math.max(0, 1 - tr.parts.filter(p => p.b <= k).reduce((a, p) => a + p.share, 0));
+      const markOf = (tr, k) => { const cl = closesOf[tr.key]; for (let j = k; j >= tr.a; j--) { if (cl[j] != null) { return cl[j]; } } return tr.p0; };
+      for (let k = 0; k < n; k++) {
+        for (const tr of open_) { for (const p of tr.parts) { if (p.b === k) { cash += tr.e0 * p.share * (p.p / tr.p0); } } }
+        for (let j = open_.length - 1; j >= 0; j--) { if (hAt(open_[j], k) <= 1e-12) { open_.splice(j, 1); } }
+        const prev = k ? hand[k - 1] : 1.0;
+        for (const tr of trades.filter(x => x.a === k)) { if (open_.length >= 3) { continue; } tr.e0 = Math.min(prev / 3, cash); cash -= tr.e0; open_.push(tr); }
+        let pos = 0; for (const tr of open_) { pos += tr.e0 * hAt(tr, k) * (markOf(tr, k) / tr.p0); }
+        hand.push(cash + pos);
+      }
       let maxDiff = 0;
-      for (let k = 0; k < n && sameN; k++) { maxDiff = Math.max(maxDiff, Math.abs(whole.eq[k] - (singles[0].eq[k] + singles[1].eq[k] + singles[2].eq[k]) / 3)); }
+      for (let k = 0; k < n && sameN; k++) { maxDiff = Math.max(maxDiff, Math.abs(whole.eq[k] - hand[k])); }
       const legsSum = singles.reduce((a, s) => a + s.legs.length, 0), legsOk = whole.legs.length === legsSum && legsSum > 30;
+      set("rule", "slots", "1");                                                              // ONE SLOT: a second name's signal while one is held finds no free slot
+      const whole1 = await bt(ID.AAPL, indSpec(d, 0, 10));
+      const oneSlot = whole1.legs.length < legsSum && (whole1.notes || []).some(x => /not taken/.test(x)) && whole1.legs.length > 10;
+      set("rule", "slots", "3");
       const heldEnd = whole.held[n - 1], heldOk = heldEnd === null || (typeof heldEnd === "object" && Object.keys(heldEnd).every(k => ids.includes(k)));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indOn").value = "tk:"; $("indOn").dispatchEvent(new Event("change")); $("indOnTk").value = "nvda";   // a typed ticker outside the page's own names, through the add button
       const nAdd = activeInds.length; $("indAdd").click();
       await until(() => activeInds.length > nAdd, 15000);
       const typedOn = activeInds[activeInds.length - 1].on === ID.NVDA; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); $("indOnTk").value = "";
-      ok = kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk && chartOk;
-      note = "kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs mean of three max diff " + maxDiff.toExponential(1)
+      ok = slotsUnfinished && kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk && chartOk && oneSlot;
+      note = "slots asked after the universe, unfinished until typed " + slotsUnfinished + " · kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs the slot book by hand max diff " + maxDiff.toExponential(1)
+        + " · one slot: " + whole1.legs.length + " of " + legsSum + " trades taken, said " + oneSlot
         + " · legs " + whole.legs.length + " = " + singles.map(s => s.legs.length).join("+") + " " + legsOk + " · held at the end " + JSON.stringify(heldEnd) + " " + heldOk
         + " · the chart's own path: " + (chartErr || chartRects + " trades on AAPL, its own run " + singles[0].legs.length) + " " + chartOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }

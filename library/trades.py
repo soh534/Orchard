@@ -247,29 +247,53 @@ def value(placed, closes, n):
     return val, held
 
 
-def value_many(placed, closes, n, keys):
-    """THE WHOLE OF MANY BOOKS, EQUAL SHARES (2026-10-20, a strategy over a universe): each key's trades valued as its own book (value),
-    the whole at each close the mean of the books (each began at 1 with an equal share; nothing resets); each trade's "e0" its worth in the
-    whole (its book's over the count); what is held at each close {key: its share of the whole, signed} over every key (None flat).
-    `keys` names the books (one with no trade is worth 1 throughout)."""
-    N = len(keys)
-    vals, helds = [], []
-    for key in keys:
-        own = [t_ for t_ in placed if t_["key"] == key]
-        v, h = value(own, closes, n)
-        for t_ in own:
-            t_["e0"] = t_["e0"] / N
-        vals.append(v)
-        helds.append(h)
-    val = [sum(v[k] for v in vals) / N for k in range(n)]
-    held = []
+def value_slots(placed, closes, n, slots):
+    """THE BOOK WITH A FIXED SLOT (2026-10-24, after the study on the IBS sleeve's own trades: a fixed slot of 1/40 made 5.6 %/yr at
+    a worst fall of 7.5 %, an equal split among what was held 6.9 % at 49.6 %): ONE book over many names. A trade opening at candle a takes
+    a slot - 1/N of the book's value at the close before (1 before any), never more than the cash it has; at most N positions are held at
+    once, and a signal with no free slot is NOT TAKEN (it leaves the book - the slots go to the first to open, ties in the dataset's
+    record order); each position is marked at its series' close (mark), a part given back at its price frees its share of the slot; the
+    whole = the cash + the positions; idle cash earns nothing. -> (value per candle, what is held at each close {key: its
+    share of the value, signed} or None, the trades taken (each with "e0" = its slot in the book's units), the trades not taken)."""
+    N = int(slots) if isinstance(slots, (int, float)) and not isinstance(slots, bool) else 0
+    if N < 1:
+        raise ValueError("a book's slots are a count of positions, 1 or more: %r" % (slots,))
+    by_open = {}
+    for t_ in placed:
+        by_open.setdefault(max(t_["a"], 0), []).append(t_)
+    cash, open_, taken, skipped = 1.0, [], [], []
+    val, held = [None] * n, [None] * n
+    h_at = lambda t_, k: max(0.0, 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= k))
     for k in range(n):
-        d = {}
-        for v, h in zip(vals, helds):
-            if h[k] is not None:
-                d[h[k]["key"]] = h[k]["w"] * v[k] / (val[k] * N)
-        held.append(d or None)
-    return val, held
+        for t_ in open_:                                                  # the parts given back at this candle: the cash gets each part's worth at its price
+            for p in t_["parts"]:
+                if p["b"] == k:
+                    cash += t_["e0"] * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
+        open_ = [t_ for t_ in open_ if h_at(t_, k) > FLAT]
+        prev = val[k - 1] if k > 0 else 1.0
+        for t_ in by_open.get(k, []):
+            if len(open_) >= N:
+                skipped.append(t_)
+                continue
+            size = min(prev / N, cash)
+            if size <= FLAT:
+                skipped.append(t_)
+                continue
+            t_["e0"] = size
+            cash -= size
+            open_.append(t_)
+            taken.append(t_)
+        pos, w = 0.0, {}
+        for t_ in open_:
+            h = h_at(t_, k)
+            if h <= FLAT:
+                continue
+            m = mark(t_, closes.get(t_["key"]) or [None] * n, k)
+            pos += t_["e0"] * h * (1 + t_["side"] * (m / t_["p0"] - 1))
+            w[t_["key"]] = w.get(t_["key"], 0.0) + t_["side"] * t_["e0"] * h * (m / t_["p0"])
+        val[k] = cash + pos
+        held[k] = {key: x / val[k] for key, x in w.items()} if (w and val[k] > 0) else None
+    return val, held, taken, skipped
 
 
 def in_window(placed, closes, val, a, b):
@@ -387,19 +411,25 @@ def _selftest():
     chk("REFUSED BY NAME: a fill adding to an open trade; a fill reversing it through flat; two positions held at once in the book's value",
         raises(lambda: of_fills([F(1, "BUY", 1.0, 10.0), F(2, "BUY", 1.0, 11.0)])) and raises(lambda: of_fills([F(1, "BUY", 1.0, 10.0), F(2, "SELL", 2.0, 11.0)]))
         and raises(lambda: value(on_candles([("A", [F(1, "BUY", 1.0, 10.0)]), ("B", [F(2, "BUY", 1.0, 10.0)])], st, en, {})["trades"], {}, 8)))
-    # THE WHOLE OF MANY BOOKS, EQUAL SHARES (2026-10-20): X bought at 100 on candle 1, sold at 120 on candle 3 (+20%); Y bought at 50 on candle 2, held
-    # to the end at 55 (+10%); Z never traded. The whole = the mean of three books; what is held names each book's share of the whole
+    # THE BOOK WITH A FIXED SLOT (2026-10-24): X bought at 100 on candle 1, sold at 120 on candle 3 (+20 %); Y bought at 50 on candle 2, held to
+    # the end at 55; two slots: X takes 1/2 of the book (1.0) at candle 1, Y 1/2 of the book's value at candle 1's close (1.0) at candle 2 - the cash
+    # is then 0; X's sale returns 0.6 at candle 3; the book 1.05 at candle 2 (0.55 + 0.5), 1.12 at 3 (0.6 cash + 0.52), 1.15 at the end. One slot: Y is not taken
     import numpy as np
     stw = np.arange(6, dtype=np.int64) * 10 ** 9
     fx = [F(1, "BUY", 1.0, 100.0), F(3, "SELL", 1.0, 120.0)]
     fy = [F(2, "BUY", 1.0, 50.0)]
     clw = {"X": [100, 100, 110, 120, 120, 120], "Y": [50, 50, 50, 52, 54, 55], "Z": [10] * 6}
     ocw = on_candles([("X", fx), ("Y", fy)], stw, stw + 10 ** 9, clw)
-    vw, hw = value_many(ocw["trades"], clw, 6, ["X", "Y", "Z"])
-    want_w = [1.0, 1.0, (1.1 + 1.0 + 1.0) / 3, (1.2 + 1.04 + 1.0) / 3, (1.2 + 1.08 + 1.0) / 3, (1.2 + 1.1 + 1.0) / 3]
-    chk("THE WHOLE OF MANY BOOKS: X's +20%, Y's +10% held, Z idle - the whole the mean of the three at each close; at candle 2 X and Y held, each a third of the whole scaled by its own book; at candle 4 only Y",
-        all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(vw, want_w)) and set(hw[2]) == {"X", "Y"} and abs(hw[2]["X"] - 1.1 / (3 * vw[2])) < 1e-12 and set(hw[4]) == {"Y"} and hw[0] is None
-        and abs(sum(t_["e0"] for t_ in ocw["trades"]) - 2 / 3) < 1e-12, (vw, hw))
+    vw, hw, taken, skipped = value_slots(ocw["trades"], clw, 6, 2)
+    want_w = [1.0, 1.0, 1.05, 1.12, 1.14, 1.15]
+    chk("THE BOOK WITH TWO SLOTS: X's slot 0.5 at candle 1, Y's 0.5 at candle 2 (the cash gone), X's sale 0.6 back at candle 3 - the book 1, 1, 1.05, 1.12, 1.14, 1.15; held: X and Y at candle 2 each its market value over the book, Y alone at 4; both trades taken with their slots as e0",
+        all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(vw, want_w)) and set(hw[2]) == {"X", "Y"} and abs(hw[2]["X"] - 0.55 / 1.05) < 1e-12 and abs(hw[2]["Y"] - 0.5 / 1.05) < 1e-12 and set(hw[4]) == {"Y"} and hw[0] is None
+        and [t_["key"] for t_ in taken] == ["X", "Y"] and abs(sum(t_["e0"] for t_ in taken) - 1.0) < 1e-12 and not skipped, (vw, hw, [t_["key"] for t_ in taken]))
+    ocw1 = on_candles([("X", fx), ("Y", fy)], stw, stw + 10 ** 9, clw)
+    v1, h1, taken1, skipped1 = value_slots(ocw1["trades"], clw, 6, 1)
+    chk("ONE SLOT: X takes the whole book at candle 1, Y's signal at candle 2 finds no free slot and is NOT TAKEN - the book 1.1 at candle 2, 1.2 from the sale on; Y alone among the trades not taken",
+        all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(v1, [1.0, 1.0, 1.1, 1.2, 1.2, 1.2])) and [t_["key"] for t_ in taken1] == ["X"] and [t_["key"] for t_ in skipped1] == ["Y"] and h1[4] is None, (v1, [t_["key"] for t_ in skipped1]))
+    chk("THE SLOTS ARE A COUNT, 1 OR MORE: 0 and 'many' refused by name", raises(lambda: value_slots([], clw, 6, 0)) and raises(lambda: value_slots([], clw, 6, "many")))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
