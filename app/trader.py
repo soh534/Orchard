@@ -43,12 +43,14 @@ import ledger as L
 import indicators as I
 import account as A
 import reconcile as R
+import mixbook as MB
 from brokers.sim import Sim
 from brokers.base import NotAcceptedYet
 from brokers import session as SESSION
 import picks
 
-BOOKS_DIR = ROOT / "books"
+import paths as _paths
+BOOKS_DIR = _paths.BOOKS                                          # the books' definitions, named once (paths.BOOKS, 2026-10-25)
 
 
 def state_root():
@@ -94,6 +96,13 @@ def _broker_names(ids, t):
     return out
 
 
+def ticker_of(sid, t):
+    """The ticker a security (permanent id) carried on trading day t, None when it carried none (dataset_query.ticker_on) - the mix
+    cycle's step from the engine's ids to the broker's words."""
+    import dataset_query as dq
+    return dq.ticker_on(sid, t)
+
+
 def ticker_data():
     """THE DATA AS IT STANDS, BY THE BROKER'S TICKERS (2026-10-11, one source for every price the trader reads): the candle store's candles of
     every size and the feed's of the session under way, each ledger ticker read as the security it named that day (timeline.TickerSource).
@@ -121,7 +130,7 @@ def make_broker(book, brokers, root, data=ticker_data):
     if book.mode == "sim":
         if book.name not in brokers:
             brokers[book.name] = Sim.from_ledger(L.read(root, book.name), book.name, book.capital, costs=book.costs, data=data,
-                                                 unclear=B.model(book).ex.matcher_unclear)
+                                                 unclear="halt" if book.mix is not None else B.model(book).ex.matcher_unclear)   # a mix book places market-on-open orders alone: no minute is ever unclear for it
         return brokers[book.name]
     if book.mode in ("ibkr-paper", "ibkr-live"):
         from brokers.ibkr import Ibkr
@@ -131,7 +140,142 @@ def make_broker(book, brokers, root, data=ticker_data):
     raise ValueError("book %s: mode %r has no adapter" % (book.name, book.mode))
 
 
-def derive_orders(book, st, t, data, ledger, log=say):
+def _tkey(ledger, t):
+    """THE SUBMISSION KEY of a derivation from trading day t: ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had
+    registered and was refused) - a further derivation from the same close carries a2, a3 ..."""
+    attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)
+    return t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
+
+
+def _fill_rec(book, f, ledger, t=None):
+    """A fill's ledger record. A MIX BOOK'S FILL CARRIES ITS SLEEVE (2026-10-25): the sleeve of the order whose client id the broker echoed,
+    as the ledger's own orders records name it (ledger.sleeves_by_coid); a fill under an id no record names cannot be a sleeve's lot - the
+    book stops on it rather than guess."""
+    rec = {"t": t or f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at}
+    if book.mix is not None:
+        sl = L.sleeves_by_coid(ledger).get(f.coid)
+        if sl is None:
+            raise ValueError("book %s: a fill of %s under %r, an id no orders record of its ledger names - whose sleeve's lot is it?" % (book.name, f.ticker, f.coid))
+        rec["sleeve"] = sl
+    return rec
+
+
+def derive(book, st, t, data, ledger, log=say):
+    """THE ONE DERIVATION from trading day t's end, by the book's kind: a book of one strategy's (derive_orders), a mix book's
+    (derive_orders_mix). The moment the day's candle is complete - the book decides on it - is derived here, once, and handed down."""
+    end = day_end(t)
+    if book.mix is not None:
+        return derive_orders_mix(book, st, t, end, data, ledger, log=log)
+    return derive_orders(book, st, t, end, data, ledger, log=log)
+
+
+def _close_of(door, name, t):
+    """A NAME'S MARK AT THE CLOSE OF TRADING DAY t, read through the door at its end: the close of the newest candle of a day's size, when
+    that candle is t's; None when the name has no candle of t (yet)."""
+    days = door.candles(name, XT.size_named(1, "day"))
+    day = days.last() if len(days) else None
+    return None if day is None or day["date"] != t else day["c"]
+
+
+def veto(book, st, orders, marks, filled=()):
+    """THE RISK STAGE, by the book's kind: books.risk over one strategy's book, mixbook.risk sleeve by sleeve."""
+    if book.mix is not None:
+        return MB.risk(book, st, MB.definition(book), orders, marks, filled=filled)
+    return B.risk(book, st, orders, marks, filled=filled)
+
+
+def mix_marks(book, st, t, end, mixdef, log=say):
+    """THE MARKS OF A MIX BOOK AT THE CLOSE OF t (`end`: the moment its candle is complete), by the broker's ticker: every name of every
+    sleeve as the security's own data stands (the store's source by permanent id, the engine's seat, read through the door at that
+    moment), the ticker it carried on t. A name carrying no ticker on t, or without a candle of t, is not traded tonight (counted, said
+    once). Returns (marks, id of each ticker, skipped)."""
+    import timeline as TL
+    cal = B._calendar()
+    door = TL.Door(TL.Clock(end), id_data(), cal)
+    marks, ids, skipped = {}, {}, 0
+    for sl in mixdef["sleeves"]:
+        for sid in sl["names"]:
+            if sid in ids.values():
+                continue
+            tk = ticker_of(sid, t)
+            if tk is None:
+                skipped += 1; continue
+            m = _close_of(door, sid, t)
+            if m is None:
+                skipped += 1; continue
+            marks[tk] = m; ids[tk] = sid
+    missing = sorted(tk for tk in st.by_ticker() if tk not in marks)
+    if missing:
+        log("[%s %s] no candle of %s for the held %s - no orders for %s" % (book.name, t, t, ", ".join(missing), "it" if len(missing) == 1 else "them"))
+    if skipped:
+        log("[%s %s] %d of the sleeves' names carry no ticker or no candle of %s - not traded tonight" % (book.name, t, skipped, t))
+    return marks, ids, skipped
+
+
+def mix_money(book, st, t, end, root, log=say):
+    """A MIX BOOK'S MONEY AT THE CLOSE OF t (2026-10-25; `end`: the moment its candle is complete), as ledger records before its orders
+    are derived. THE INTEREST: a sim book (the mirror, a sim) pays the mix's rate on what it borrowed - its cash below zero after the
+    fills - over the stretch since the last money record's own moment (a reset's or an interest's 'at': the ledger keeps moments) to
+    this one (an 'interest' record; a paper book's margin is the broker's own business, charged on the account). THE RESET: when the
+    next session begins a new candle of the mix's reset size, or at the book's first close, every sleeve is handed its allocation of
+    the equity at this close (a 'reset' record: each sleeve's cash and base; library/mix.py's rule, the pane's). Returns the state
+    replayed from the ledger."""
+    mixdef = MB.definition(book)
+    cal = B._calendar()
+    at = XT.stamp(XT.moment(end))
+    since = next((r["at"] for r in reversed(L.read(root, book.name)) if r["kind"] in ("reset", "interest") and r.get("at")), None)
+    if book.mode == "sim" and since is not None and XT.stamped(since) < end:
+        amt = MB.interest(st, mixdef["borrowing"], XT.stamped(since), end)
+        if amt > 0:
+            L.append(root, book.name, {"t": t, "kind": "interest", "amount": round(amt, 6), "at": at, "since": since})
+            log("[%s %s] interest %.2f on %s borrowed since %s (%.2f %% a year)" % (book.name, t, amt, "{:,.0f}".format(-st.cash), since, 100 * mixdef["borrowing"]))
+            st = L.replay(book.name, book.capital, L.read(root, book.name))
+    if st.status != "removed" and MB.reset_due(cal, end, mixdef["reset"], first=not st.sleeves):
+        marks, _ids, _n = mix_marks(book, st, t, end, mixdef, log=log)
+        sl, E = MB.reset(st, mixdef, marks)
+        L.append(root, book.name, {"t": t, "kind": "reset", "equity": round(E, 6), "sleeves": sl, "at": at})
+        log("[%s %s] reset: equity %s -> %s" % (book.name, t, "{:,.0f}".format(E), "; ".join("%s %s (cash %s)" % (k, "{:,.0f}".format(v["base"]), "{:,.0f}".format(v["cash"])) for k, v in sl.items())))
+        st = L.replay(book.name, book.capital, L.read(root, book.name))
+    return st
+
+
+def derive_orders_mix(book, st, t, end, data, ledger, log=say):
+    """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: paper-trade the frontier from the Strategy pane). The mix's sleeves
+    (mixbook.definition: each a saved strategy with its universe and its slots), each run by the rule engine over every name of its
+    universe as the data stood at t's end (mixbook.model, by permanent id through the store's own source - the engine's seat, as the pane
+    runs it); the book follows each model on the sleeve's own lot, a buy sized from the sleeve's money (mixbook.orders). The ledger
+    speaks the broker's tickers (mix_marks). A name filled since that close keeps its rows as placed (its id already filled is never placed
+    again). A removed book sells every lot at the next open. Returns (orders, marks by ticker, tkey), as derive_orders does."""
+    cal = B._calendar()
+    mixdef = MB.definition(book)
+    tkey = _tkey(ledger, t)
+    last = L.last_orders(ledger)
+    unseen = {r["ticker"] for r in ledger if r["kind"] == "fill" and r["t"] > t}
+    marks, ids, _n = mix_marks(book, st, t, end, mixdef, log=log)
+    src = id_data()
+    models = {}
+    for sl in mixdef["sleeves"]:
+        models[sl["name"]] = {}
+        for sid in sl["names"]:
+            tk = next((k for k, v in ids.items() if v == sid), None)
+            if tk is None or tk in unseen:
+                continue
+            models[sl["name"]][tk] = MB.model(book, sl, sid, src, end, cal)
+    orders = []
+    for tk in sorted(unseen):                                         # FILLED SINCE THAT CLOSE: the rows stand as placed (the same ids; a filled one is a fact the broker never takes twice)
+        for od in (last or {}).get("orders", []):
+            if od["ticker"] == tk:
+                orders.append(B.Order(**od))
+    orders += MB.orders(book, st, mixdef, models, marks, tkey)
+    if st.status == "removed":
+        orders = [B.Order(ticker=p.ticker, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid=MB.coid(book, [s["name"] for s in mixdef["sleeves"]].index(p.sleeve), p.ticker, tkey, "removed"), sleeve=p.sleeve) for p in st.positions.values()]
+    for o in orders:
+        if o.type == "MOO" and o.ticker in marks:
+            o.mark = marks[o.ticker]
+    return orders, marks, tkey
+
+
+def derive_orders(book, st, t, end, data, ledger, log=say):
     """THE BOOK'S ORDERS FROM A TRADING DAY'S END (2026-09-29; the day's end 2026-10-11): one derivation for the cycle (t = the trading day
     that just ended - its data reaching its midnight) and for a command between cycles (t = the newest such day, the state as the command
     left it). The data as it stands (`data()`, by the broker's tickers), read as it stood at the end of t. The model's orders, sized
@@ -148,11 +292,8 @@ def derive_orders(book, st, t, data, ledger, log=say):
     import timeline as TL
     cal = B._calendar()
     src = data()
-    end = day_end(t)                                                  # the moment the day's candle is complete: the book decides on it
-    door = TL.Door(TL.Clock(end), src, cal)
-    DAY = XT.size_named(1, "day")
-    attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a further derivation from the same close carries a2, a3 ...
-    tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
+    door = TL.Door(TL.Clock(end), src, cal)                           # `end`: the moment the day's candle is complete - the book decides on it (derive)
+    tkey = _tkey(ledger, t)
     last = L.last_orders(ledger)
     unseen = {r["ticker"] for r in ledger if r["kind"] == "fill" and r["t"] > t}
     cap_i = max((i for i, r in enumerate(ledger) if r["kind"] == "capital"), default=None)
@@ -162,12 +303,11 @@ def derive_orders(book, st, t, data, ledger, log=say):
         owed = {tk for tk in st.positions if tk not in touched}
     marks = {}
     for tk in sorted(set(st.names) | set(st.positions)):
-        days = door.candles(tk, DAY)
-        day = days.last() if len(days) else None
-        if day is None or day["date"] != t:
+        m = _close_of(door, tk, t)
+        if m is None:
             log("[%s %s] %s: no candle of %s - no orders for it" % (book.name, t, tk, t))
             continue
-        marks[tk] = day["c"]
+        marks[tk] = m
     resize = {}                                                       # ticker -> shares at the next open: + a buy, - a sale
     if owed:
         eq = B.equity(st, marks)
@@ -254,11 +394,12 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
     if st.status == "removed" and not st.positions:              # REMOVED IS THE TRADER'S UNTIL FLAT (2026-10-02): its sells at the next open are placed and settled; gone once it holds nothing
         return "removed"
     # 2. settle: what filled on t
+    ledger0 = L.read(root, book.name)
     for f in broker.settle(t):
-        L.append(root, book.name, {"t": t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
+        L.append(root, book.name, _fill_rec(book, f, ledger0, t))
         log("[%s %s] fill %s %d %s @ %.4f (%s)" % (book.name, t, f.side, f.qty, f.ticker, f.price, f.why))
     st = L.replay(book.name, book.capital, L.read(root, book.name))
-    mine = {tk: p.qty for tk, p in st.positions.items()}
+    mine = st.by_ticker()                                             # by ticker: a mix book's lots of one name summed - the broker's own view (2026-10-25)
     theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}   # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): the account's position less what the other books on it hold is this book's
     theirs = {tk: q for tk, q in theirs.items() if q}
     if st.status == "halted":
@@ -266,23 +407,25 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
     if mine != theirs:                                            # ONE RULE FOR THE POSITIONS (2026-10-03): the cycle never decides on positions the broker does not show - the close waits
         log("[%s %s] positions differ: ledger %s, broker %s - the close waits; the reconcile's rule decides (the view's lag allowed, halted the second round)" % (book.name, t, mine, theirs))
         return "positions differ - waiting"
-    # 3. pick
+    # 3. pick (a book of one strategy; a mix's sleeves choose among their universes at every moment) - and a mix book's money
     end = day_end(t)                                                  # the moment t's candle is complete: the pick, the window and the next open are judged from it
-    if st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
+    if book.mix is not None:
+        st = mix_money(book, st, t, end, root, log=log)               # the night's interest (sim), the reset when due - records before the orders (2026-10-25)
+    if book.mix is None and st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
         names = _broker_names(B.universe(book, end, names_of or picks.names_of), t)   # a rule list's names as of that moment, walk-forward (library/picks.py); the ledger keeps the broker's words
         was = set(st.names)
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = t
         log("[%s %s] picked %d names%s%s" % (book.name, t, len(names), (" · in: " + ", ".join(sorted(set(names) - was))) if set(names) - was else "", (" · out: " + ", ".join(sorted(was - set(names)))) if was - set(names) else ""))
-    # 4. orders for the next bar: the one derivation (derive_orders) - the cycle's here, a command's between cycles (rederive)
-    orders, marks, tkey = derive_orders(book, st, t, data, L.read(root, book.name), log=log)
+    # 4. orders for the next bar: the one derivation (derive: the book's kind) - the cycle's here, a command's between cycles (rederive)
+    orders, marks, tkey = derive(book, st, t, data, L.read(root, book.name), log=log)
     if st.status == "removed":
         broker.cancel(list(st.positions))
     # 5. risk: first THE WINDOW (a cycle decides at t's end; once the next open has passed its orders are not sent - 2026-10-02),
     # then the veto
     try:
         B.window(end, at)
-        orders = B.risk(book, st, orders, marks)
+        orders = veto(book, st, orders, marks)
     except B.Late as ex:
         log("[%s %s] late: %s" % (book.name, t, ex))
         orders = []
@@ -394,8 +537,9 @@ def fills_round(books_, brokers, root, t=None, broker_of=None, log=say, gw=True,
                 if (st.status == "removed" and not st.positions) or (st.last_t is not None and t <= st.last_t):
                     continue                                          # the day is settled already (the cycle ran), or the book is gone (removed and flat)
                 n = 0; whys = []
+                ledger0 = L.read(root, book.name)
                 for f in broker_of(book).settle(t):
-                    L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
+                    L.append(root, book.name, _fill_rec(book, f, ledger0))
                     log("[%s %s] fill %s %d %s @ %.4f (%s) - as the minute came" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1; whys.append(f.why)
                 if "resize" in whys:                              # A RESIZE FILLED (2026-09-29): the record's exits follow the new quantity
                     stR = L.replay(book.name, book.capital, L.read(root, book.name))
@@ -413,8 +557,9 @@ def fills_round(books_, brokers, root, t=None, broker_of=None, log=say, gw=True,
             if st.status == "removed" and not st.positions:      # removed and flat: gone; removed and holding: its sells are settled and reconciled like any book's (2026-10-02)
                 continue                                          # FILLS ARE FACTS (2026-09-28): a paused or halted book still settles what the broker did under its ids (the flatten that ends a halt arrives this way); only a removed book is done
             n = 0; whys = []
+            ledger0 = L.read(root, book.name)
             for f in broker_of(book).settle(t):
-                L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
+                L.append(root, book.name, _fill_rec(book, f, ledger0))
                 log("[%s %s] fill %s %d %s @ %.4f (%s) - as it arrived" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1; whys.append(f.why)
             n += fees_learned(root, book, broker_of(book), log)
             if "resize" in whys:                                  # A RESIZE FILLED (2026-09-29): the exits follow the new quantity - derived again, matched by this round's reconcile
@@ -532,8 +677,8 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *
     st = L.replay(book.name, book.capital, recs)
     if st.status == "halted":
         return None                                               # halted: the account layer's until resumed (a paused or removed book's intent - no entries, or every position sold at the open - is held to, 2026-09-29)
-    held = {tk: p.qty for tk, p in st.positions.items()}
-    short = sorted(tk for tk, q in held.items() if q < 0)
+    held = st.by_ticker()                                             # by ticker: the broker's view (a mix book's lots of one name summed, 2026-10-25)
+    short = sorted({p.ticker for p in st.positions.values() if p.qty < 0})
     if short:
         aroot = A.root_of(root)
         for tk in short:
@@ -646,15 +791,15 @@ def rederive(book, st, root, t, brokers, at, n, log=say, data=ticker_data):
     FROM THE CLOSE n THE CALLER NAMES (2026-10-03): a command, the newest close - a book resumed after its close's cycle halted decides
     from that close now, its pick first when one is due (the cycle never got there); a resize filled, the close the standing orders
     came from."""
-    if st.status != "removed" and B.is_pick_date(book, n, st.picked_on):
+    if book.mix is None and st.status != "removed" and B.is_pick_date(book, n, st.picked_on):
         names = _broker_names(B.universe(book, XT.stamped(at), picks.names_of), n)   # as of the command's moment: the newest candle ended by it is n's
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = n
         log("[%s %s] picked %d names as of %s's close" % (book.name, t, len(names), n))
     ledger = L.read(root, book.name)
-    orders, marks, tkey = derive_orders(book, st, n, data, ledger, log=log)
+    orders, marks, tkey = derive(book, st, n, data, ledger, log=log)
     try:
-        orders = B.risk(book, st, orders, marks, filled={r["coid"] for r in ledger if r["kind"] == "fill" and r.get("coid")})   # a filled entry's row is a fact (2026-09-29)
+        orders = veto(book, st, orders, marks, filled={r["coid"] for r in ledger if r["kind"] == "fill" and r.get("coid")})   # a filled entry's row is a fact (2026-09-29)
     except B.Halt as ex:
         L.append(root, book.name, {"t": t, "kind": "halt", "reason": str(ex)})
         log("[%s %s] HALT: %s" % (book.name, t, ex))
@@ -1355,7 +1500,7 @@ def _selftest():
         L.append(rootF3, "fl", {"t": "2026-09-29", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "fl_T_20260928_turn", "at": "20260929-10:00:00"})
         B.alpha = model_out
         stF3 = L.replay("fl", 100000.0, L.read(rootF3, "fl"))
-        o3, _m3, k3 = derive_orders(bf, stF3, "2026-09-28", dataF, L.read(rootF3, "fl"), log=saidF.append)
+        o3, _m3, k3 = derive(bf, stF3, "2026-09-28", dataF, L.read(rootF3, "fl"), log=saidF.append)
         chk("a derivation between cycles: T filled this morning, after 09-28's close - the model, out at that close, has not seen it: no follow sale; the name's rows stand as placed under the same id; the next key is a2",
             [(o.side, o.coid, [c["qty"] for c in o.children]) for o in o3] == [("BUY", "fl_T_20260928_turn", [10])] and k3 == "20260928a2", str([(o.side, o.why, o.coid) for o in o3]) + " " + k3)
     finally:
@@ -1370,7 +1515,7 @@ def _selftest():
     try:
         B.alpha = model_entering
         stE = L.replay("fl", 100000.0, L.read(rootF, "fl"))           # rootF's ledger: T bought 10 @ 100 on 09-28
-        oE, _mE, _kE = derive_orders(bf, stE, "2026-09-28", dataF, L.read(rootF, "fl"), log=saidF.append)
+        oE, _mE, _kE = derive(bf, stE, "2026-09-28", dataF, L.read(rootF, "fl"), log=saidF.append)
     finally:
         B.alpha = _oa
     chk("the model buys at the next open while the book already holds 10: no follow sale, no second buy - the held 10 carry the entry's exits, the trail from the mark (100 x 0.99) and the turn-exit at its level",
@@ -1518,6 +1663,78 @@ def _selftest():
     wA4 = reconcile_book(bdd, fa, rootA, "2026-09-29", {}, at=atD, log=lambda m: None)
     kindsA = [r["kind"] for r in L.read(rootA, "dd") if r["kind"] in ("differ", "agree", "halt")]
     chk("positions differ, then agree (recorded once), then differ again: a first again, not a halt", (wA1, wA2, wA3, wA4) == ("positions differ", "in sync", "in sync", "positions differ") and kindsA == ["differ", "agree", "differ"], str((wA1, wA2, wA3, wA4, kindsA)))
+    # THE MIX BOOK (2026-10-25): two sleeves over a tape - the models and the definition injected at the engine's seat, the ids the tape's
+    # own words (ticker_of identity), the sim broker filling at the next open. X 100 then 110 from 01-07, Y 50 throughout.
+    rootM = Path(tempfile.mkdtemp(prefix="orchard-mixbook-"))
+    sessM = [d for d in B._calendar().dates if "2026-01-02" <= d <= "2026-02-03"]
+    rowsX = [{"date": d, "o": (110.0 if d >= "2026-01-07" else 100.0), "h": (111.0 if d >= "2026-01-07" else 101.0), "l": (109.0 if d >= "2026-01-07" else 99.0), "c": (110.0 if d >= "2026-01-07" else 100.0)} for d in sessM]
+    rowsY = [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0} for d in sessM]
+    tapeM = tape_of({"X": rowsX, "Y": rowsY})
+    mixdefM = {"name": "m", "reset": "1M", "borrowing": 0.06, "sleeves": [{"name": "a", "allocation": 1.0, "rule": {}, "slots": 2, "names": ["X", "Y"], "spec": ""},
+                                                                           {"name": "b", "allocation": 0.5, "rule": {}, "slots": 1, "names": ["X"], "spec": ""}]}
+    buyM = [{"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn", "children": []}]
+    sellM = [{"side": "SELL", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn-exit", "children": []}]
+    saysM = {("a", "X"): {"2026-01-05": (buyM, False), "2026-01-07": (sellM, True)}, ("a", "Y"): {"2026-01-05": (buyM, False)}, ("b", "X"): {"2026-01-05": (buyM, False)}}   # by (sleeve, name): what the model says at that close; before its first word flat, after it holding, after a sell flat
+
+    def model_m(book_, sleeve, sid, src, end, cal=None):
+        d = XT.wall(int(end) - 1)[:10]                                       # the session that ended at `end` (its last moment's date; `end` itself is the next day's midnight)
+        said = saysM[(sleeve["name"], sid)]
+        if d in said:
+            return said[d]
+        past = [k for k in said if k < d]
+        if not past:
+            return [], False
+        rows, _h = said[max(past)]
+        return [], rows[0]["side"] == "BUY"
+    bookM = B.validate({"name": "mb", "rule": "mix:m", "capital": 100000, "mode": "sim"}, mixes={"m": {"sleeves": [{"name": "a", "allocation": 1.0}, {"name": "b", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}})
+    _defM, _modM, _idM, _tkM = MB.definition, MB.model, globals()["id_data"], globals()["ticker_of"]
+    brokersM = {}
+    try:
+        MB.definition = lambda book_, *a_, **k_: mixdefM
+        MB.model = model_m
+        globals()["id_data"] = tapeM
+        globals()["ticker_of"] = lambda sid, t: sid
+        wM = {}
+        for t in [d for d in sessM if "2026-01-05" <= d <= "2026-01-30"]:
+            wM[t] = cycle(bookM, t, make_broker(bookM, brokersM, rootM, data=tapeM), tapeM, rootM, _at(t), log=quiet)
+        recsM = L.read(rootM, "mb"); stM = L.replay("mb", 100000, recsM)
+        kindsM = [(r["t"], r["kind"]) for r in recsM]
+        resets = [r for r in recsM if r["kind"] == "reset"]
+        o1 = next(r for r in recsM if r["kind"] == "orders" and r["from"] == "2026-01-05")
+        chk("THE MIX BOOK'S FIRST CLOSE: the reset first (its first close - a 100,000 / b 50,000 of the 100,000), then the orders - a buys X 500 and Y 1000, b buys X 500, each on its sleeve with the sleeve's place in the id",
+            resets and (resets[0]["t"], resets[0]["equity"]) == ("2026-01-05", 100000.0) and resets[0]["sleeves"] == {"a": {"cash": 100000.0, "base": 100000.0}, "b": {"cash": 50000.0, "base": 50000.0}}
+            and kindsM.index(("2026-01-05", "reset")) < kindsM.index(("2026-01-05", "orders"))
+            and [(o["sleeve"], o["ticker"], o["side"], o["qty"], o["coid"]) for o in o1["orders"]] == [("a", "X", "BUY", 500, "mb_X_20260105.s0_turn"), ("a", "Y", "BUY", 1000, "mb_Y_20260105.s0_turn"), ("b", "X", "BUY", 500, "mb_X_20260105.s1_turn")],
+            str((wM.get("2026-01-05"), resets[:1], [(o["sleeve"], o["ticker"], o["qty"], o["coid"]) for o in o1["orders"]])))
+        fillsM = [r for r in recsM if r["kind"] == "fill"]
+        chk("THE FILLS CARRY THEIR SLEEVE (from the ledger's orders records): three buys at 01-06's open, a/X a/Y b/X; the ledger's lots per sleeve, the broker's X 1000 = the two lots summed - the positions agree, the cycles went on",
+            sorted((f["t"], f["sleeve"], f["ticker"], f["qty"], f["price"]) for f in fillsM[:3]) == [("2026-01-06", "a", "X", 500, 100.0), ("2026-01-06", "a", "Y", 1000, 50.0), ("2026-01-06", "b", "X", 500, 100.0)]
+            and all(w == "ok" for w in wM.values()), str((wM, [(f["t"], f.get("sleeve"), f["ticker"], f["qty"]) for f in fillsM])))
+        i1 = next((r for r in recsM if r["kind"] == "interest"), None)
+        chk("THE INTEREST, a sim book's: 01-06's close charges 6 % a year on the 50,000 borrowed (three buys of 50,000 against 100,000) over the stretch since the reset's moment, 01-05's end (one day of 365.25) = 8.21; the record keeps both moments",
+            i1 is not None and i1["t"] == "2026-01-06" and i1["since"] == XT.stamp(XT.moment(XT.et("2026-01-06", "00:00"))) and i1["at"] == XT.stamp(XT.moment(XT.et("2026-01-07", "00:00"))) and abs(i1["amount"] - 50000.0 * 0.06 / 365.25) < 1e-6
+            and resets[0].get("at") == i1["since"], str(i1))
+        sX = next((r for r in recsM if r["kind"] == "orders" and r["from"] == "2026-01-07"), None)
+        fX = next((f for f in fillsM if f["side"] == "SELL"), None)
+        chk("A SLEEVE'S SELL: at 01-07's close a's model leaves X - a sells its 500 at 01-08's open at 110 (b's 500 stay); afterwards a's lot of X is gone and b's remains",
+            sX is not None and [(o["sleeve"], o["ticker"], o["side"], o["qty"], o["coid"]) for o in sX["orders"]] == [("a", "X", "SELL", 500, "mb_X_20260107.s0_turnexit")]
+            and fX is not None and (fX["t"], fX["sleeve"], fX["qty"], fX["price"]) == ("2026-01-08", "a", 500, 110.0)
+            and sorted(stM.positions) == ["a/Y", "b/X"] and stM.by_ticker() == {"X": 500, "Y": 1000}, str((sX and sX["orders"], fX, sorted(stM.positions), stM.by_ticker())))
+        paid = sum(r["amount"] for r in recsM if r["kind"] == "interest")
+        E2 = 100000.0 + 5000.0 + 5000.0 - paid                       # a's X +5,000, b's X +5,000 (both up 10), less the nights' interest
+        r2 = resets[-1] if len(resets) > 1 else None
+        chk("THE SECOND RESET at 01-30's close (02-02 begins February): equity = 110,000 less the interest paid; a's base the whole equity, its cash that less its Y lot (50,000); b's base half, its cash that less its X lot (55,000) - borrowed",
+            r2 is not None and r2["t"] == "2026-01-30" and abs(r2["equity"] - E2) < 1e-6 and abs(r2["sleeves"]["a"]["base"] - E2) < 1e-6 and abs(r2["sleeves"]["a"]["cash"] - (E2 - 50000.0)) < 1e-6
+            and abs(r2["sleeves"]["b"]["base"] - E2 / 2) < 1e-6 and abs(r2["sleeves"]["b"]["cash"] - (E2 / 2 - 55000.0)) < 1e-6 and len(resets) == 2, str((len(resets), r2, E2)))
+        freshM = make_broker(bookM, {}, rootM, data=tapeM)
+        chk("A FRESH PROCESS rebuilds the sim from the ledger by ticker: X 500 (b's lot), Y 1000 (a's) - the sleeves' lots summed, as the broker holds them", {tk: q for tk, (q, _e) in freshM.positions().items()} == {"X": 500, "Y": 1000}, str(freshM.positions()))
+        (Path(rootM) / "mb" / "commands.jsonl").write_text(json.dumps({"cmd": "pause", "at": "x"}) + "\n", encoding="utf-8")
+        act_commands([bookM], brokersM, rootM, "2026-02-02", _cmd_at("2026-02-02"), log=quiet, data=tapeM, newest_of=lambda b: "2026-01-30")
+        stP = L.replay("mb", 100000, L.read(rootM, "mb")); lastP = L.last_orders(L.read(rootM, "mb"))
+        chk("A COMMAND on a mix book goes through the one derivation: paused from the pane, its orders derived again from 01-30's close (nothing to place - the lots stay, no entries), the book paused", stP.status == "paused" and lastP["from"] == "2026-01-30" and lastP["t"] == "2026-02-02" and lastP["orders"] == [], str((stP.status, lastP)))
+    finally:
+        MB.definition, MB.model = _defM, _modM
+        globals()["id_data"], globals()["ticker_of"] = _idM, _tkM
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -1539,15 +1756,25 @@ if __name__ == "__main__":
         print("live orders", [(o.ticker, o.side, o.type, o.level, o.qty, o.coid) for o in b.resting()])
         print("SPHB conid", b.conid("SPHB"))
         sys.exit(0)
-    books_ = B.with_mirrors(B.load(str(BOOKS_DIR))) if BOOKS_DIR.exists() else []   # every IBKR book with its mirror (2026-09-29): a sim is never added on its own
-    if not books_:
+    def load_books():
+        """Every book under the books' folder with its mirror (2026-09-29: a sim is never added on its own), and the capital allocated per
+        account said when the set changes (SEVERAL BOOKS ON ONE ACCOUNT, 2026-09-28: their capital must fit the account's)."""
+        out = B.with_mirrors(B.load(str(BOOKS_DIR))) if BOOKS_DIR.exists() else []
+        key = tuple((b.name, b.mode, b.capital) for b in out)
+        if key != load_books.said:
+            load_books.said = key
+            cap = {}
+            for b in out:
+                if b.mode in ("ibkr-paper", "ibkr-live"):
+                    cap[b.mode] = cap.get(b.mode, 0.0) + b.capital
+            say("books: %s" % (", ".join("%s (%s)" % (b.name, b.mode) for b in out) or "none"))
+            for mode, total in cap.items():
+                say("%s: %d book(s), capital allocated %s" % (mode, sum(1 for b in out if b.mode == mode), "{:,.0f}".format(total)))
+        return out
+    load_books.said = None
+    books_ = load_books()
+    if not books_ and not a.loop:
         print("no books under", BOOKS_DIR); sys.exit(0)
-    cap = {}                                                      # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): allowed since the adapter attributes by book; their capital must fit the account's
-    for b in books_:
-        if b.mode in ("ibkr-paper", "ibkr-live"):
-            cap[b.mode] = cap.get(b.mode, 0.0) + b.capital
-    for mode, total in cap.items():
-        say("%s: %d book(s), capital allocated %s" % (mode, sum(1 for b in books_ if b.mode == mode), "{:,.0f}".format(total)))
     root = str(state_root())
     if a.replay:
         replay_from(books_, root, a.replay); sys.exit(0)
@@ -1562,7 +1789,11 @@ if __name__ == "__main__":
                 if born and procs.head(ROOT) not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                     say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], procs.head(ROOT)[:7]))
                     sys.exit(3)
-                one_round(books_, brokers, root)              # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle, the commands, the fills round, the marker
+                books_ = load_books()                             # THE BOOKS ARE READ EVERY ROUND (2026-10-25): a book the pane creates is traded from the next round, no restart; a broken file is this round's error, said, tried again
+                if books_:
+                    one_round(books_, brokers, root)
+                else:
+                    mark_round("no books", None, {})              # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle, the commands, the fills round, the marker
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
                 mark_round("error", None, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})

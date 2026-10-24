@@ -75,8 +75,10 @@ class Sim(Broker):
         b = cls(costs=costs, data=data, unclear=unclear, cal=cal)
         k = next((i for i in range(len(recs) - 1, -1, -1) if recs[i]["kind"] == "orders"), None)
         st = L.replay(name, capital, recs if k is None else recs[:k + 1])
-        for tk, p in st.positions.items():
-            b.held[tk] = {"entry": p.entry, "qty": p.qty}
+        for p in st.positions.values():                           # BY TICKER (2026-10-25): a mix book keeps a lot per sleeve; the broker holds the ticker - the lots summed, the entry volume-weighted
+            h = b.held.get(p.ticker)
+            q0 = h["qty"] if h else 0
+            b.held[p.ticker] = {"entry": (((h["entry"] * q0) if h else 0.0) + p.entry * p.qty) / (q0 + p.qty), "qty": q0 + p.qty}
         if k is None:
             return b
         rec = recs[k]
@@ -85,8 +87,8 @@ class Sim(Broker):
         T = XT.stamped(rec["at"])
         b.filled = {r["coid"] for r in recs[:k] if r["kind"] == "fill" and r.get("coid")}
         b.quiet = {r["coid"] for r in recs[k + 1:] if r["kind"] == "fill" and r.get("coid")}
-        for tk, p in st.positions.items():
-            b.books[tk] = M.Book(pos=float(p.qty), avg=float(p.entry))
+        for tk, h in b.held.items():
+            b.books[tk] = M.Book(pos=float(h["qty"]), avg=float(h["entry"]))
             b.upto[tk] = T
         b.place(rec["t"], [Order(**od) for od in rec["orders"]], rec["at"])
         return b

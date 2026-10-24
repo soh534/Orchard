@@ -20,6 +20,8 @@ from dataclasses import dataclass, field, asdict
 MODES = ("sim", "ibkr-paper", "ibkr-live")
 REPICK = ("never", "monthly", "quarterly", "yearly")
 BOOK_KEYS = {"name", "rule", "res", "list", "slots", "capital", "mode", "repick", "costs"}
+MIX_RULE = "mix:"
+MIX_KEYS = {"name", "rule", "capital", "mode", "costs"}       # a mix book's file: no list, slots or res of its own (each sleeve's rows name their candles; each sleeve its slots)
 RES = ("1D", "1W", "1M")                                      # a book's candle size: the trader decides at a session's close (a day, a week's last session, a month's)
 COST_KEYS = {"per_share", "min", "slip"}                      # THE COSTS a sim book pays (2026-09-26): the commission per share, the least per order, slippage in dollars per share per side
 LIST_KEYS_NAMES = {"names"}
@@ -43,6 +45,11 @@ class Book:
     repick: str = "never"
     costs: dict | None = None                                 # the cost model a sim book's broker pays (None = the pure model); a paper or live book pays the broker's real fee
 
+    @property
+    def mix(self):
+        """The saved mix this book trades (rule "mix:<name>"), or None for a book of one strategy."""
+        return self.rule[len(MIX_RULE):] if self.rule.startswith(MIX_RULE) else None
+
 
 @dataclass
 class Order:
@@ -59,6 +66,7 @@ class Order:
     children: list = field(default_factory=list)
     coid: str = ""
     mark: float | None = None                                 # the close a next-open order was decided at (2026-10-03): its trail child sits under it at IBKR until the fill is known
+    sleeve: str = ""                                          # the sleeve whose rule asked for it (a mix book, 2026-10-25); "" for a book of one strategy
 
 
 @dataclass
@@ -72,6 +80,7 @@ class Fill:
     why: str
     coid: str = ""
     fee: float = 0.0                                          # the broker's commission on this execution, as reported (2026-09-26); the sim's fills carry 0
+    sleeve: str = ""                                          # the sleeve the filled order belonged to (a mix book, 2026-10-25), read from the order's client id
     at: str = ""                                              # WHEN the execution happened, as the broker stamps it (IBKR: "YYYYMMDD-HH:MM:SS", 2026-09-28): the order the ledger takes fills in; the sim's carry none
 
 
@@ -83,6 +92,7 @@ class Position:
     t: str                                                    # the exchange date of the fill that opened it
     why: str = "turn"
     coid: str = ""                                            # the client id of the order that opened it: its later pieces add to this position
+    sleeve: str = ""                                          # the sleeve holding this lot (a mix book, 2026-10-25): two sleeves may hold one ticker, each its own lot
 
 
 @dataclass
@@ -98,18 +108,42 @@ class BookState:
     last_t: str | None = None                                 # the last exchange date the book completed
     decided: str | None = None                                # the newest close the book's orders were decided from (an orders record's "from", 2026-10-03)
     capital: float = 0.0                                      # THE ALLOCATION IN FORCE (2026-09-28): the file's capital until a capital record moves it
+    sleeves: dict = field(default_factory=dict)               # A MIX BOOK'S SLEEVES (2026-10-25): sleeve -> {"cash": its own cash (negative = borrowed), "base": the money handed at the last reset}
+
+    def by_ticker(self):
+        """The book's position per ticker: every sleeve's lot of it summed (the broker's own view)."""
+        out = {}
+        for p in self.positions.values():
+            out[p.ticker] = out.get(p.ticker, 0) + p.qty
+        return {tk: q for tk, q in out.items() if q}
 
 
-def validate(d):
-    """A definition dict -> Book, loudly: unknown keys, a bad mode, a rule the alpha refuses, a list of neither shape."""
+def validate(d, mixes=None):
+    """A definition dict -> Book, loudly: unknown keys, a bad mode, a rule the alpha refuses, a list of neither shape. A MIX BOOK
+    (rule "mix:<name>", 2026-10-25): its file carries the name, the rule, a capital and a mode alone; the saved mix must exist
+    (`mixes`: the saved mixes, read from the store when not given) - its sleeves are the pane's business, checked when it runs."""
     if not isinstance(d, dict):
         raise ValueError("a book is an object")
-    extra = set(d) - BOOK_KEYS
-    if extra:
-        raise ValueError("book %r: unknown keys %s" % (d.get("name"), sorted(extra)))
-    missing = {"name", "rule", "res", "list", "slots", "capital"} - set(d)
-    if missing:
-        raise ValueError("book %r: missing %s" % (d.get("name"), sorted(missing)))
+    if str(d.get("rule", "")).startswith(MIX_RULE):
+        extra = set(d) - MIX_KEYS
+        if extra:
+            raise ValueError("book %r: a mix book carries %s alone - unknown keys %s" % (d.get("name"), sorted(MIX_KEYS), sorted(extra)))
+        missing = {"name", "rule", "capital"} - set(d)
+        if missing:
+            raise ValueError("book %r: missing %s" % (d.get("name"), sorted(missing)))
+        if mixes is None:
+            import mix as _mix
+            mixes = _mix.every()
+        if str(d["rule"])[len(MIX_RULE):] not in mixes:
+            raise ValueError("book %r: no saved mix named %r" % (d.get("name"), str(d["rule"])[len(MIX_RULE):]))
+        d = dict(d, res="", list={}, slots=0)
+    else:
+        extra = set(d) - BOOK_KEYS
+        if extra:
+            raise ValueError("book %r: unknown keys %s" % (d.get("name"), sorted(extra)))
+        missing = {"name", "rule", "res", "list", "slots", "capital"} - set(d)
+        if missing:
+            raise ValueError("book %r: missing %s" % (d.get("name"), sorted(missing)))
     b = Book(name=str(d["name"]), rule=str(d["rule"]), res=str(d["res"]), list=dict(d["list"]), slots=int(d["slots"]), capital=float(d["capital"]), mode=str(d.get("mode", "sim")), repick=str(d.get("repick", "never")),
              costs=(dict(d["costs"]) if d.get("costs") is not None else None))
     if b.costs is not None:
@@ -118,6 +152,12 @@ def validate(d):
             raise ValueError("book %s: costs is {per_share, min, slip}, numbers >= 0, got %s" % (b.name, b.costs))
     if not b.name or "/" in b.name or "\\" in b.name or b.name.startswith("."):
         raise ValueError("book name %r: a plain word (it names a folder)" % b.name)
+    if b.mix is not None:
+        if b.mode not in MODES:
+            raise ValueError("book %s: mode %r (one of %s)" % (b.name, b.mode, MODES))
+        if b.capital <= 0:
+            raise ValueError("book %s: capital > 0" % b.name)
+        return b                                              # the mix's sleeves run on the rule engine; the trader places their next-open orders (library/mixbook.py)
     if b.res not in RES:
         raise ValueError("book %s: res %r (one of %s: the trader decides at a session's close)" % (b.name, b.res, RES))
     if b.mode not in MODES:
@@ -146,6 +186,16 @@ def validate(d):
 
 
 PLACED = ("next_open", "next_open")                           # (entry, exit) the trader places on the engine so far: market-on-open orders only - a resting order, a market-on-close and IBKR's trailing order wait until their rows at IBKR are proven against the engine's
+
+
+def slug_of(name):
+    """A BOOK'S NAME FROM A MIX'S (2026-10-25): lower case, every run of anything but a letter or a digit one underscore, at most 40 -
+    a plain word (it names a folder and leads every client id)."""
+    import re
+    s = re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")[:40].strip("_")
+    if not s:
+        raise ValueError("a book's name needs a letter or a digit: %r" % (name,))
+    return s
 
 
 def rule_parts(rule):
