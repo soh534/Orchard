@@ -1328,7 +1328,7 @@ function renderLedger(E) {                     // the served ledger: every buy/s
       const book = e.book;
       html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "cover" : "sell"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.sleeve ? `<span class="muted">${e.sleeve} \u00b7 </span>` : ""}${tickerOf(e.tk)}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
-        + `<div class="tmeta">${nyLabel(e.at)} ${e.share != null && e.share < 1 ? (e.share * 100).toFixed(0) + "% of the position " : ""}${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.candles} candles</div></div>`;   /* a part given back says its share (2026-10-18) */
+        + `<div class="tmeta">${nyLabel(e.at)} ${e.share != null && e.share < 1 ? (e.share * 100).toFixed(0) + "% of the position " : ""}${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.candles} candles of ${sizeWords(E.bt.bookRes)}</div></div>`;   /* a part given back says its share (2026-10-18); the candles are the book's own (2026-10-24) */
     }
   }
   if (CAP < L.ev.length) {

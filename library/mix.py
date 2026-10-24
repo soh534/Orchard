@@ -285,13 +285,14 @@ def run(cfg):
         if not names:
             raise ValueError("the sleeve %r trades a universe holding no name the world knows" % sl["name"])
         cfg_s = S.normalize({"strategy": "signal", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": names[0], "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
-        books, halted = S._engine_run(cfg_s)
-        runs.append((sl, cfg_s, books, halted))
+        books, halted, own = S._engine_run(cfg_s)
+        runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
     spy = dq.holder_of("SPY", ds)
-    names = [tk for _sl, _c, books, _h in runs for tk, _f in books] + ([spy] if spy else [])
+    names = [tk for _sl, _c, books, _h, _o in runs for tk, _f in books] + ([spy] if spy else [])
     g0 = XT.back(cal, t0, 2, res)
-    G = S.grid(names, res, g0, t1)
+    res_b = S.book_res(cal, res, [own for _sl, _c, _b, _h, own in runs])   # THE MIX'S BOOK CANDLES (2026-10-24): the finest of its sleeves' own and the chart's
+    G, Gb = S.grids(names, res, res_b, g0, int(ds["matrix"]["starts"][0]), t1)   # the chart's candles (the view, the pane's span) and the book's (the record, the whole history)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(res))
@@ -299,35 +300,38 @@ def run(cfg):
     b = int(np.searchsorted(ends, t1, side="right")) - 1
     if b < a:
         raise ValueError("the window holds no whole candle of %s" % XT.words(res))
+    ab, bb = S.window_on(Gb, int(starts[a]), int(ends[b]))
     cut = t1
     notes = []
     sleeves = []
-    for sl, cfg_s, books, halted in runs:
+    for sl, cfg_s, books, halted, _own in runs:
         books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
-        acct = S.account(G, books, b, S._shares_of(cfg_s))
+        acct = S.account(Gb, books, bb, S._shares_of(cfg_s))
         sleeves.append({"name": sl["name"], "allocation": float(sl["allocation"]), "acct": acct})
         if halted and halted["at"] <= cut:
             notes.append("%s: the engine stopped at %s: %s" % (sl["name"], XT.wall(halted["at"]), halted["why"]))
         if acct.get("skipped"):
             notes.append("%s: %d signals not taken: no free slot (up to %d names, 1/%d each)" % (sl["name"], acct["skipped"], acct["slots"], acct["slots"]))
-    bt, ledger, extra = combine(G, sleeves, a, b, M["reset"], float(M["borrowing"]))
-    N = len(starts)
-    spyEq = [None] * N
-    ser = G["px"].get(spy) if spy else None
-    a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
+    bt, ledger, extra = combine(Gb, sleeves, ab, bb, M["reset"], float(M["borrowing"]))
+    Nb = len(Gb["starts"])
+    spyEq = [None] * Nb
+    ser = Gb["px"].get(spy) if spy else None
+    a0 = next((i for i in range(ab, bb + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
     if a0 is not None:
-        for i in range(a0, b + 1):
+        for i in range(a0, bb + 1):
             spyEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
     bt["spyEq"] = spyEq
     bt["PF"] = "px"
-    bt["dd"] = S.drawdown_tracks(G, bt["eq"], a, b)
-    bt["ddBench"] = S.drawdown_tracks(G, spyEq, a0, b) if a0 is not None else None
+    bt["dd"] = S.drawdown_tracks(Gb, bt["eq"], ab, bb)
+    bt["ddBench"] = S.drawdown_tracks(Gb, spyEq, a0, bb) if a0 is not None else None
     bt["benchStart"] = a0
     bt["notes"] = notes
-    hb = bt["held"][b]
+    hb = bt["held"][bb]
     names_b = list(hb.keys()) if isinstance(hb, dict) else []
-    bt["prices"] = {tk: (G["px"].get(tk) or [None] * N)[b] for tk in names_b}
+    bt["prices"] = {tk: (Gb["px"].get(tk) or [None] * Nb)[bb] for tk in names_b}
+    bt["bookRes"] = res_b
     chk = S.count(bt)
+    bt, ledger = S.view(bt, Gb, G, ledger)                                   # the record read at the chart's candles
     out = S._slice(bt, a, b)
     out["sleeves"] = [{"name": p["name"], "allocation": p["allocation"], "eq": p["eq"][a:b + 1], "money": p["money"][a:b + 1]} for p in bt["sleeves"]]
     out["interest"] = bt["interest"]

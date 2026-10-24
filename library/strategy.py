@@ -122,6 +122,69 @@ def grid(names, res, a, b):
     return out
 
 
+def book_res(cal, chart_res, owns):
+    """THE BOOK'S CANDLES (2026-10-24: a strategy's result is one at any chart size). A strategy decides at its own candles - the
+    engine's walk, the finest its rows read, the chart's when they name none (rule_strategy.decision_res) - and its book is worth
+    something at every close the chart can see: the book is kept at the finer of its own candles and the chart's (a mix: the finest of
+    all its sleeves' and the chart's), so a coarser chart never hides a decision close and a finer chart only sees the same book between
+    them; every other size must be made of that one (exchange_time.nests), else the chart cannot show this book."""
+    import candle_strategy as CS
+    sizes = CS.finer_first(cal, set(owns) | {chart_res})
+    for r in sizes[1:]:
+        if not XT.nests(cal, sizes[0], r):
+            raise ValueError("this strategy decides at %s candles and the chart shows %s candles: %s candles are not made of %s ones - chart a size the strategy's candles lie inside"
+                             % (XT.words(sizes[0]), XT.words(chart_res), XT.words(r), XT.words(sizes[0])))
+    return sizes[0]
+
+
+def grids(names, chart_res, res_b, g0, first, t1):
+    """The chart's candles over the pane's span (from g0, the candle before the window's first, through t1) and the book's over the whole
+    history (from the data's first moment `first`: the book's state at the window's start is every trade since the data began - trades
+    need the whole history, 2026-10-09 - and a span that began with the chart's candles differed with the chart's size)."""
+    return grid(names, chart_res, g0, t1), grid(names, res_b, first, t1)
+
+
+def window_on(Gb, s, e):
+    """The book's candles inside the chart's window: from the one starting at the window's first candle's start to the last ended by its
+    last candle's end (the chart's candles are made of the book's: both moments are candle edges of the book too)."""
+    return int(np.searchsorted(Gb["starts"], s, side="left")), int(np.searchsorted(Gb["ends"], e, side="right")) - 1
+
+
+def view(bt, Gb, G, led=None):
+    """THE BOOK READ AT THE CHART'S CANDLES (2026-10-24): the record kept on the book's candles (Gb) read at the chart's (G) by
+    the one rule every sourced line is drawn by (candles.known_index: each chart candle carries what the book had completed by its end);
+    a trade's candle is the chart candle its book candle completed in; the moments (a leg's, an event's) stay the book's own; a book candle that
+    ended before the chart began is before the chart (-1, candles.known_before). The same candles over the same span: the identity.
+    -> (bt at the chart's candles, the ledger with its candles mapped)."""
+    bc = [{"t": int(s_), "tEnd": int(e)} for s_, e in zip(Gb["starts"], Gb["ends"])]
+    cc = [{"t": int(s_), "tEnd": int(e)} for s_, e in zip(G["starts"], G["ends"])]
+    K = _c.known_index(bc, cc)
+    before = _c.known_before(bc, cc)                              # the book's candles that ended before the chart began: before the chart (-1), as a sourced line's marks are
+    first, nxt = {}, before + 1
+    for i, k in enumerate(K):
+        while k is not None and nxt <= k:
+            first[nxt] = i
+            nxt += 1
+    at = lambda k: k if k is None or k < 0 else (-1 if k <= before else first[k])
+    per = lambda arr: [arr[k] if k is not None and k < len(arr) else None for k in K]
+    out = dict(bt)
+    for key in ("held", "eq", "spyEq"):
+        if bt.get(key) is not None:
+            out[key] = per(bt[key])
+    for key in ("dd", "ddBench"):
+        if bt.get(key):
+            out[key] = {lbl: {kk: per(v) for kk, v in d.items()} for lbl, d in bt[key].items()}
+    out["legs"] = [dict(L, inIdx=at(L["inIdx"]), outIdx=at(L["outIdx"]), **({"parts": [dict(q, outIdx=at(q["outIdx"])) for q in L["parts"]]} if "parts" in L else {}))
+                   for L in bt["legs"]]
+    if bt.get("sleeves"):
+        out["sleeves"] = [dict(q, eq=per(q["eq"]), money=per(q["money"])) for q in bt["sleeves"]]
+    if bt.get("benchStart") is not None:
+        out["benchStart"] = at(bt["benchStart"])
+    out["a"], out["b"] = at(bt["a"]), at(bt["b"])
+    led_v = None if led is None else dict(led, ev=[dict(e, idx=at(e["idx"])) for e in led["ev"]])
+    return out, led_v
+
+
 def _reach(cal, res):
     """The moment the data reaches at `res`: the end of the slot under way at the clock (the feed's tail), else the clock."""
     now = XT.now_ns()
@@ -187,6 +250,7 @@ def _signal_runs(cfg, src, cal, end):
     if spec.startswith("rule:"):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
+        own = RS.decision_res(rule, res)                                # THE CANDLES THE ENGINE DECIDES AT (2026-10-24): the finest the rule's rows read, the chart's when they name none
         if rule.get("universe"):                                        # A STRATEGY OVER ITS UNIVERSE (2026-10-20): the rule on every name of it over the run, each its own book
             import derivations
             import selection as SEL
@@ -203,7 +267,7 @@ def _signal_runs(cfg, src, cal, end):
                     books.append((nm, r["result"].fills))
                     if r["result"].halted and halted is None:
                         halted = r["result"].halted
-            return books, halted
+            return books, halted, own
         runs = RS.run_rule(tk, rule, src, cal, res=res, end=end)
     elif _engine_strategy(spec):
         import swing_strategy as SS
@@ -213,13 +277,14 @@ def _signal_runs(cfg, src, cal, end):
             raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
         name, ps = I.parse_spec(base)
         runs = SS.run_swing(tk, name, ps, src, cal, execution=ex, res=res, end=end)
+        own = res                                                       # a swing strategy decides at the chart's candles
     else:
         import execution as E
         kind = "at_close" if cfg.get("signalExec") == "close" else "next_open"
         r = SI.run_hold(tk, spec, col, cfg.get("side") or "long", src, cal, execution=E.Execution(kind, kind), res=res, end=end)
-        return [(tk, r.fills)], r.halted
+        return [(tk, r.fills)], r.halted, res                         # a signal hold decides at the chart's candles
     halted = next((r["result"].halted for r in runs if r["result"].halted), None)
-    return [(tk, r["result"].fills) for r in runs], halted
+    return [(tk, r["result"].fills) for r in runs], halted, own
 
 
 RUN_BUDGET = 4_000_000                                           # decisions (a name at a candle) one run may take on this machine: the S&P set over the kept history at 1-day candles is ~1.1 million; a run past it is refused, saying so
@@ -245,8 +310,9 @@ _RUNS_LOCK = threading.Lock()
 
 
 def _engine_run(cfg):
-    """The strategy run by the engine over all the data (the books and the halt), kept per config: the engine reads no candle before it
-    closes, so the run through the data's end holds, up to any window end, exactly the fills of the run cut there."""
+    """The strategy run by the engine over all the data (the books, the halt and the candle size it decided at - the finest its rows read,
+    the chart's when they name none; 2026-10-24), kept per config: the engine reads no candle before it closes, so the run through the
+    data's end holds, up to any window end, exactly the fills of the run cut there."""
     import timeline as TL
     key = (dq._load()["mtime"],) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "res", "own"))
     with _RUNS_LOCK:
@@ -260,7 +326,7 @@ def _engine_run(cfg):
     if cfg["strategy"] == "signal":
         out = _signal_runs(cfg, src, cal, cut)
     elif cfg["strategy"] == "netflow":
-        out = _netflow_runs(cfg, src, cal, cut)
+        out = _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)        # net-flow follow decides at the chart's candles
     else:
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     with _RUNS_LOCK:
@@ -473,12 +539,13 @@ def run(cfg):
             raise ValueError("the Signal test names a stock and a chip")
         if cfg["ticker"] not in ds["by_t"]:
             raise ValueError("no record for %s" % cfg["ticker"])
-    books, halted = _engine_run(cfg)
+    books, halted, own = _engine_run(cfg)
     spy = dq.holder_of("SPY", ds)
     bench = cfg["ticker"] if cfg["strategy"] == "signal" else spy
     names = [tk for tk, _f in books] + ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"])                     # the candle before the window's first: the position held there is priced from it
-    G = grid(names, cfg["res"], g0, cfg["t1"])
+    res_b = book_res(cal, cfg["res"], [own])                        # THE BOOK'S CANDLES (2026-10-24): the finer of the strategy's own and the chart's
+    G, Gb = grids(names, cfg["res"], res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"])   # the chart's candles (the view, the pane's span) and the book's (the record, the whole history)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(cfg["res"]))
@@ -486,18 +553,21 @@ def run(cfg):
     b = int(np.searchsorted(ends, cfg["t1"], side="right")) - 1
     if b < a:
         raise ValueError("the window holds no whole candle of %s" % XT.words(cfg["res"]))
+    ab, bb = window_on(Gb, int(starts[a]), int(ends[b]))
     cut = int(cfg["t1"])
     books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
     notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
-    bt, acct = backtest(G, cfg, books, a, b, bench=bench)
+    bt, acct = backtest(Gb, cfg, books, ab, bb, bench=bench)
     if acct.get("skipped"):
         notes.append("%d signals not taken: no free slot (the book holds up to %d names, 1/%d each)" % (acct["skipped"], acct["slots"], acct["slots"]))
     bt["notes"] = notes
-    hb = bt["held"][b]                                           # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
+    hb = bt["held"][bb]                                          # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
     names_b = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
-    bt["prices"] = {tk: (G["px"].get(tk) or [None] * len(starts))[b] for tk in names_b}
-    led = ledger(G, bt, acct)
+    bt["prices"] = {tk: (Gb["px"].get(tk) or [None] * len(Gb["starts"]))[bb] for tk in names_b}
+    bt["bookRes"] = res_b
+    led = ledger(Gb, bt, acct)
     chk = count(bt)
+    bt, led = view(bt, Gb, G, led)                               # the record read at the chart's candles
     out = _slice(bt, a, b)
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
@@ -548,6 +618,39 @@ def _selftest():
             abs(acctE["value"][4] - want4) < 1e-12 and set(acctE["held"][4]) == {"X", "Y"} and abs(sum(acctE["held"][4].values()) - (0.5 * px[4] / 100.0 + sY) / want4) < 1e-12
             and abs(btE["eq"][4] - want4) < 1e-12 and set(btE["held"][4]) == {"X", "Y"} and len(btE["legs"]) == 2 and acct1["skipped"] == 1 and len(acct1["trades"]) == 1,
             (acctE["value"], acctE["held"][4], btE["eq"][4], btE["held"][4], acct1["skipped"]))
+        DAY_, WK_, MO_ = XT.size_named(1, "day"), XT.size_named(1, "week"), XT.size_named(1, "month")
+        cal_ = XT.Calendar.xnys()
+        refused_b = False
+        try:
+            book_res(cal_, MO_, [WK_])
+        except ValueError as e:
+            refused_b = "not made of" in str(e)
+        chk("THE BOOK'S CANDLES: a strategy deciding at 1-day candles keeps them on a 1-month chart; one deciding at 1-week candles is valued at a 1-day chart's closes; a mix of both at the day; weeks on a month chart refused",
+            book_res(cal_, MO_, [DAY_]) == DAY_ and book_res(cal_, DAY_, [WK_]) == DAY_ and book_res(cal_, MO_, [DAY_, WK_]) == DAY_ and refused_b,
+            (book_res(cal_, MO_, [DAY_]), book_res(cal_, DAY_, [WK_]), refused_b))
+        st3 = np.arange(0, N, 3, dtype=np.int64) * 10 ** 9
+        Gv_ = {"starts": st3, "ends": st3 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(0, N, 3)]}, "o": {"X": [px[k] for k in range(0, N, 3)]}}   # 4 chart candles, each made of 3 book candles
+        btB, acB = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 0, N - 1, bench="X")
+        ldB = ledger(G, btB, acB)
+        btV, ldV = view(btB, G, Gv_, ldB)
+        want_eq = [btB["eq"][k] for k in (2, 5, 8, 11)]
+        chk("THE BOOK READ AT THE CHART'S CANDLES: four chart candles of three book candles each - the equity and what is held at each chart close are the book's at its last candle ended by it; "
+            "the trade bought at book candle 2 and sold at 5 is the chart's 0..1, the one inside book candles 7..8 the chart's 2..2 (its moments its own); the window 0..3; the ledger's candles mapped, its moments kept",
+            btV["eq"] == want_eq and btV["held"] == [btB["held"][k] for k in (2, 5, 8, 11)] and [(L_["inIdx"], L_["outIdx"]) for L_ in btV["legs"]] == [(0, 1), (2, 2)]
+            and [(L_["inT"], L_["outT"]) for L_ in btV["legs"]] == [(L_["inT"], L_["outT"]) for L_ in btB["legs"]] and (btV["a"], btV["b"]) == (0, 3)
+            and sorted((e["kind"], e["idx"]) for e in ldV["ev"]) == sorted([("buy", 0), ("sell", 1), ("buy", 2), ("sell", 2)]) and [e["at"] for e in ldV["ev"]] == [e["at"] for e in ldB["ev"]],
+            (btV["eq"], want_eq, [(L_["inIdx"], L_["outIdx"]) for L_ in btV["legs"]], [(e["kind"], e["idx"]) for e in ldV["ev"]]))
+        btI, _l = view(btB, G, G, None)
+        chk("the same candles over the same span: the view is the record itself", btI["eq"] == btB["eq"] and btI["legs"] == btB["legs"] and (btI["a"], btI["b"]) == (btB["a"], btB["b"]))
+        st2 = np.arange(6, N, 3, dtype=np.int64) * 10 ** 9
+        Gv2 = {"starts": st2, "ends": st2 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(6, N, 3)]}, "o": {"X": [px[k] for k in range(6, N, 3)]}}   # a chart of two candles over the book's last six
+        btH, acH = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(4, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 6, N - 1, bench="X")
+        btW, ldW = view(btH, G, Gv2, ledger(G, btH, acH))
+        chk("THE BOOK BEGINS BEFORE THE CHART (the whole history): its candles before the chart's first are before the chart (-1) - the trade bought at book candle 4 and sold at 8 is "
+            "carried in, its entry before the chart, its exit the chart's first candle; the equity at the chart's two closes the book's at candles 8 and 11; the window 0..1; the ledger's buy before the chart",
+            btW["eq"] == [btH["eq"][8], btH["eq"][11]] and [(L_["inIdx"], L_["outIdx"], bool(L_.get("carried"))) for L_ in btW["legs"]] == [(-1, 0, True)] and (btW["a"], btW["b"]) == (0, 1)
+            and sorted((e["kind"], e["idx"]) for e in ldW["ev"]) == [("buy", -1), ("sell", 0)],
+            (btW["eq"], [(L_["inIdx"], L_["outIdx"]) for L_ in btW["legs"]], (btW["a"], btW["b"]), [(e["kind"], e["idx"]) for e in ldW["ev"]]))
         btG, _ = run_([F(2, "BUY", 100.0, "turn")], b=6)
         chk("an open leg ends at the window's end (candle 6), marked at its close; its moments its candles' starts", L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 6000, L(btG))
         btJ, ldJ = run_([F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit")])
