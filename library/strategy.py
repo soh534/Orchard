@@ -137,11 +137,40 @@ def book_res(cal, chart_res, owns):
     return sizes[0]
 
 
-def grids(names, chart_res, res_b, g0, first, t1):
-    """The chart's candles over the pane's span (from g0, the candle before the window's first, through t1) and the book's over the whole
-    history (from the data's first moment `first`: the book's state at the window's start is every trade since the data began - trades
-    need the whole history, 2026-10-09 - and a span that began with the chart's candles differed with the chart's size)."""
-    return grid(names, chart_res, g0, t1), grid(names, res_b, first, t1)
+def own_res(cal, owns):
+    """THE STRATEGY'S OWN CANDLES: the finest size its rows decide at (a mix: any of its sleeves' rows); every other must be made of it."""
+    import candle_strategy as CS
+    sizes = CS.finer_first(cal, set(owns))
+    for r in sizes[1:]:
+        if not XT.nests(cal, sizes[0], r):
+            raise ValueError("the sleeves decide at %s and %s candles: %s candles are not made of %s ones - sleeves whose candles lie inside each other"
+                             % (XT.words(sizes[0]), XT.words(r), XT.words(r), XT.words(sizes[0])))
+    return sizes[0]
+
+
+def concat_grids(A, B):
+    """Two grids over adjoining spans as one candle sequence (A's candles, then B's): the names the union, a name's prices None where a
+    part lacks it."""
+    nA, nB = len(A["starts"]), len(B["starts"])
+    names = list(dict.fromkeys(list(A["px"]) + list(B["px"])))
+    out = {"starts": np.concatenate([np.asarray(A["starts"], dtype=np.int64), np.asarray(B["starts"], dtype=np.int64)]),
+           "ends": np.concatenate([np.asarray(A["ends"], dtype=np.int64), np.asarray(B["ends"], dtype=np.int64)]), "px": {}, "o": {}}
+    for key in ("px", "o"):
+        for t in names:
+            out[key][t] = list(A[key].get(t) or [None] * nA) + list(B[key].get(t) or [None] * nB)
+    return out
+
+
+def grids(names, chart_res, own, res_b, g0, first, t1):
+    """The chart's candles over the pane's span (g0, the candle before the window's first, through t1) and THE BOOK'S CANDLES, one
+    sequence: its own size over the whole history before the span (from the data's first moment - the book's state at the span's start
+    is every trade since the data began, sized at its own candles; trades need the whole history, 2026-10-09) and the finer of its own
+    and the chart's inside the span (the valuation the pane can see: the chart's own grid itself when the sizes are the same, built
+    once - at a 4-hour chart the 4-hour matrix over the history was fifteen minutes of minute data, twice). g0 is a chart candle's start,
+    so a start at both sizes."""
+    G = grid(names, chart_res, g0, t1)
+    span = G if res_b == chart_res else grid(names, res_b, g0, t1)
+    return G, concat_grids(grid(names, own, first, g0), span)
 
 
 def window_on(Gb, s, e):
@@ -545,7 +574,7 @@ def run(cfg):
     names = [tk for tk, _f in books] + ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"])                     # the candle before the window's first: the position held there is priced from it
     res_b = book_res(cal, cfg["res"], [own])                        # THE BOOK'S CANDLES (2026-10-24): the finer of the strategy's own and the chart's
-    G, Gb = grids(names, cfg["res"], res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"])   # the chart's candles (the view, the pane's span) and the book's (the record, the whole history)
+    G, Gb = grids(names, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"])   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(cfg["res"]))
@@ -628,6 +657,18 @@ def _selftest():
         chk("THE BOOK'S CANDLES: a strategy deciding at 1-day candles keeps them on a 1-month chart; one deciding at 1-week candles is valued at a 1-day chart's closes; a mix of both at the day; weeks on a month chart refused",
             book_res(cal_, MO_, [DAY_]) == DAY_ and book_res(cal_, DAY_, [WK_]) == DAY_ and book_res(cal_, MO_, [DAY_, WK_]) == DAY_ and refused_b,
             (book_res(cal_, MO_, [DAY_]), book_res(cal_, DAY_, [WK_]), refused_b))
+        refused_o = False
+        try:
+            own_res(cal_, [WK_, MO_])
+        except ValueError as e:
+            refused_o = "not made of" in str(e)
+        chk("THE STRATEGY'S OWN CANDLES: of sleeves deciding at 1-day and 1-week candles, the day; weeks and months together refused", own_res(cal_, [WK_, DAY_]) == DAY_ and own_res(cal_, [MO_]) == MO_ and refused_o)
+        gA, gB = _rig_grid(px[:6]), _rig_grid(px[6:])
+        gB["starts"] = gB["starts"] + 6 * 10 ** 9; gB["ends"] = gB["ends"] + 6 * 10 ** 9; gB["px"]["Y"] = [1.0] * 6; gB["o"]["Y"] = [1.0] * 6
+        gC = concat_grids(gA, gB)
+        chk("TWO GRIDS AS ONE SEQUENCE: A's six candles then B's six, X's closes joined, Y (only in B) None over A's candles",
+            gC["starts"].tolist() == [k * 10 ** 9 for k in range(N)] and gC["ends"].tolist() == [(k + 1) * 10 ** 9 for k in range(N)] and gC["px"]["X"] == list(px) and gC["px"]["Y"] == [None] * 6 + [1.0] * 6,
+            (gC["starts"].tolist()[:3], gC["px"]["Y"]))
         st3 = np.arange(0, N, 3, dtype=np.int64) * 10 ** 9
         Gv_ = {"starts": st3, "ends": st3 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(0, N, 3)]}, "o": {"X": [px[k] for k in range(0, N, 3)]}}   # 4 chart candles, each made of 3 book candles
         btB, acB = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 0, N - 1, bench="X")
