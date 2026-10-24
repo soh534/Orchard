@@ -159,6 +159,7 @@ def drawdown_tracks(G, eq, a, b):
 
 STRATEGIES = {
     "signal": {"label": "Signal test"},
+    "mix": {"label": "a saved mix", "basket": True},
     "netflow": {"usesW": True, "label": "Net-flow follow", "warmup": lambda W: W},
 }
 for _k, _v in STRATEGIES.items():
@@ -458,7 +459,11 @@ def _slice(bt, a, b):
 
 def run(cfg):
     """One request: the strategy run by the engine through the data's end, its record accounted over the window's candles (bt), the
-    ledger and the count. The reply's arrays are the window's candles (bt.starts: their starts, epoch ms)."""
+    ledger and the count. The reply's arrays are the window's candles (bt.starts: their starts, epoch ms). A mix (several saved
+    strategies with allocations, 2026-10-24) is library/mix.py's run, the same shape."""
+    if cfg.get("strategy") == "mix":
+        import mix as _mix
+        return _mix.run(cfg)
     cfg = normalize(cfg)
     strat = STRATEGIES[cfg["strategy"]]
     cal = XT.Calendar.xnys()

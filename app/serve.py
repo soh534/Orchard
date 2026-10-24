@@ -924,6 +924,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
+        if self.path.startswith("/mixes"):
+            from urllib.parse import urlparse, parse_qs
+            import mix as _mix
+            q = parse_qs(urlparse(self.path).query)
+            do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
+            try:
+                if do == "save":
+                    got = _mix.save(name, json.loads(self._body.decode("utf-8") or "null"))
+                elif do == "delete":
+                    got = _mix.delete(name)
+                else:
+                    raise ValueError("/mixes?do=save or do=delete, with a name")
+                self._reply(json.dumps({"mixes": got}).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         # Persist a ticker to the watchlist: /watchlist -> library/data/watchlist.txt (every watched name;
         # the monitor list, a second one, was removed 2026-09-13 - it duplicated the watchlist).
         # Store rules: deduped, one per line, git-synced, server-authoritative; writes
@@ -1530,6 +1546,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
+        if self.path.startswith("/mixes"):                # the saved mixes, in name order (library/mix.py, 2026-10-24)
+            import mix as _mix
+            try:
+                self._reply(json.dumps({"mixes": _mix.every()}).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
+            return
         if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, source: whether it can be another indicator's source line}}
             import indicators as _ind
             out = {}
@@ -1601,11 +1624,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "t0": t0, "t1": t1,
                        "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "res": g1("res"),                                                   # the chart's candle size
-                       "own": g1("own") or None}
+                       "own": g1("own") or None, "name": g1("name", "") or ""}            # name: a saved mix's (strategy=mix, 2026-10-24)
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
                 cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw window clamps HERE, and the cache key is the effective window
-                key = (ds["mtime"], json.dumps(cfg, sort_keys=True))
+                mixv = ""
+                if cfg["strategy"] == "mix":                                                   # a replaced mix is a new run (2026-10-24): its content keys the cache
+                    import mix as _mix
+                    mixv = json.dumps(_mix.every().get(cfg.get("name") or ""), sort_keys=True)
+                key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv)
                 out = _BT_CACHE.get(key)
                 if out is None:
                     try:
