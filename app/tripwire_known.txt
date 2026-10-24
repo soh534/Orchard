@@ -2,14 +2,16 @@
 # by file and rule by rule, as it stands today. The gate goes red when the code's count for any line differs: a new mark refuses the change; a removed one asks for this
 # list to be lowered with `python app/tripwire.py --shrink`, which never raises a count. A line leaves when its count reaches 0; the
 # rebuild is done when this list is empty.
-# Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; day-api = the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time
+# Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; colour-literal = a colour written as a literal in code (the page's colours are tokens in its stylesheet, read through var() and tone()); day-api = the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time
 app/index.html                           day-list          19
 app/index.html                           day-word          47
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1
+app/selftest.js                          colour-literal    82
 app/serve.py                             day-api           10
 app/serve.py                             day-list           3
 app/serve.py                             day-word          11
+app/supervisor.py                        colour-literal    24
 app/trader.py                            day-api           12
 app/trader.py                            day-key            1
 app/trader.py                            day-list           2
@@ -39,6 +41,7 @@ library/dataset_query.py                 day-key            6
 library/dataset_query.py                 day-list           1
 library/dataset_query.py                 day-word           3
 library/dataset_reader.py                day-key            3
+library/deepnet.py                       colour-literal    11
 library/deepnet.py                       day-key            5
 library/deepnet.py                       day-list           6
 library/deepnet.py                       day-word          24
@@ -50,6 +53,7 @@ library/edgar_fin.py                     day-list           6
 library/edgar_fin.py                     day-word           3
 library/edgar_text.py                    day-list           1
 library/edgar_text.py                    day-word           3
+library/events.py                        colour-literal    12
 library/events.py                        day-list           8
 library/events.py                        day-word           8
 library/film.py                          day-api            3
@@ -76,6 +80,7 @@ library/sp500_universe.py                day-list           1
 library/sp500_universe.py                day-word           3
 library/strategy.py                      day-key            2
 library/swing_strategy.py                day-key            3
+library/tape.py                          colour-literal    28
 library/timeline.py                      day-api           22
 library/timeline.py                      day-key            1
 library/timeline.py                      day-word          12
