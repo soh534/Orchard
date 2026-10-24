@@ -845,6 +845,7 @@ const _askedNow = {};                              // pane -> the channels asked
 function taskTouch(channel, ok) {                 // the pane rendering now makes (or finds answered) an ask on this channel; ok = the answer at hand is a value, so no error of this channel stands
   if (!_askingPane) { return; }
   (_askedNow[_askingPane] || (_askedNow[_askingPane] = new Set())).add(channel);
+  (_touchedPass[channel] || (_touchedPass[channel] = new Set())).add(_askingPane);   // this pass's consumers of the channel (taskSweepPanes)
   if (ok && _paneErr[_askingPane]) { delete _paneErr[_askingPane][channel]; }
 }
 function asking(pane) { _askingPane = pane; if (pane && !_askedNow[pane]) { _askedNow[pane] = new Set(); } }   // a pane's render begins: what it asks (or finds cached) from here on is what its error line may speak of
@@ -869,6 +870,16 @@ const _taskQueue = [];                             // heavy tasks waiting for a 
 let _taskN = 0, _taskHeavyN = 0;
 function _taskNext() {                             // a heavy task landed: the next queued one goes out
   while (_taskHeavyN < TASK_HEAVY && _taskQueue.length) { const t = _taskQueue.pop(); if (t.queued) { t.queued = false; t.start(); } }
+}
+let _touchedPass = {};                             // channel -> the panes that asked (or found answered) it during the render pass under way (taskTouch); reset as a pass begins
+function taskSweepPanes(present) {
+  let n = 0;
+  for (const [ch, t] of Object.entries(_tasks)) {
+    if (!t.pane || present[t.pane] !== false) { continue; }
+    const heir = [...(_touchedPass[ch] || [])].find(p => present[p] !== false);
+    if (heir) { t.pane = heir; } else { taskCancel(ch); n++; }
+  }
+  return n;
 }
 function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
   const t = _tasks[channel]; if (!t) { return; }
@@ -6690,6 +6701,7 @@ function _cmvHoldEnd() { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold
 function paneFrameReady() { return _worldGate(worldEnsure()).ready; }   // the gate in question form, for the play loop
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 function render() {
+  _touchedPass = {};                               // a render pass begins: what the panes ask from here on is what keeps a task alive (taskSweepPanes at the pass's end)
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
   { // the co-move pane's own cursor: its own moment (the live edge until it is moved) every render)
@@ -7597,6 +7609,7 @@ function render() {
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
   if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || held("SPY"), i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || held("SPY"), i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
+  taskSweepPanes(dockPresent);                    // a pane not present keeps no work in flight that no present pane asked for in this pass
   _askingPane = null; paneErrShow();              // every pane's error line from the layer's record
 }
 

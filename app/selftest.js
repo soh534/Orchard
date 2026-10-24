@@ -4967,6 +4967,26 @@
   // tiling/colour metric (the map's standing "null never draws" law), the macro atoms among them; (b) the
   // fundamentals a fund cannot have are not offered, and a size left on market cap moves to dollar volume;
   // (c) the tree drawn is the WORLD's tree (its own key); (d) restoring the S&P brings the options back.
+  await step("a closed pane keeps no work in flight: the treemap's frame asked at a fresh cursor is in flight on its pane; closing the pane cancels it at once - no task of the pane, no job bar, no new treemap request afterwards", async () => {
+    const wasOpen = _dockOpen.map, curWas = _cur.map, dockWas = { ..._dockOpen };
+    let note = "", ok = false;
+    try {
+      _dockOpen.map = true; _dockKey = ""; paint();
+      const framesSince = t_ => performance.getEntriesByType("resource").filter(e => /\/derive\?/.test(e.name) && e.startTime > t_).length;   // the treemap's own frames (size / colour / price) STARTED after a moment: no other pane asks them; a cancelled ask lands its entry when its connection ends, so what was in flight is not counted
+      const inFlight = () => Object.values(_tasks).filter(x => x.pane === "map").length;
+      let k = 2, flying = 0;
+      while (k < 60 && !flying) { paneSet("map", _calT.post[_KD - k]); paint(); flying = inFlight(); k += 3; }   // a cursor whose frame is not cached yet: its size / colour derive goes out on the map's pane
+      const barBefore = ($("status")._jobActive || 0) > 0 || /tiling|color /.test($("status").textContent), tClose = performance.now();
+      closePanel("map");                                                    // THE INPUT: the pane closed - its work made pointless
+      const after = inFlight();
+      await new Promise(r => setTimeout(r, 1500));
+      const started = framesSince(tClose), afterWait = inFlight(), barAfter = ($("status")._jobActive || 0) > 0;   // the bar stops as the aborted asks settle (a tick later), so read it after the wait
+      ok = flying > 0 && after === 0 && afterWait === 0 && !barAfter && started === 0;
+      note = "in flight on the map's pane before closing=" + flying + " (cursor " + (k - 3) + " kept days back; a bar up=" + barBefore + ") · after closing: tasks of the pane=" + after + ", 1.5 s later=" + afterWait + ", a job bar then=" + barAfter + ", frame requests started since=" + started;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { Object.assign(_dockOpen, dockWas); _dockOpen.map = wasOpen; paneSet("map", curWas); _dockKey = ""; paint(); }
+    log(ok, "a closed pane keeps no work in flight: the treemap's frame asked at a fresh cursor is in flight on its pane; closing the pane cancels it at once - no task of the pane, no job bar, no new treemap request afterwards", note);
+  });
   await step("treemap: the world universe draws every served atom, funds included", async () => {
     const wasU = $("mapUniverse").value, wasG = $("mapGroup").value, wasS = $("sizeMetric").value;
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
