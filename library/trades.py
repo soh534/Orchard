@@ -281,7 +281,11 @@ def value_slots(placed, closes, n, slots):
                 continue
             t_["e0"] = size
             cash -= size
-            open_.append(t_)
+            for p in t_["parts"]:                                         # a part given back on the opening candle itself (a trade inside one candle of the grid): its sale comes back now
+                if p["b"] <= k:
+                    cash += size * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
+            if h_at(t_, k) > FLAT:
+                open_.append(t_)
             taken.append(t_)
         pos, w = 0.0, {}
         for t_ in open_:
@@ -430,6 +434,14 @@ def _selftest():
     chk("ONE SLOT: X takes the whole book at candle 1, Y's signal at candle 2 finds no free slot and is NOT TAKEN - the book 1.1 at candle 2, 1.2 from the sale on; Y alone among the trades not taken",
         all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(v1, [1.0, 1.0, 1.1, 1.2, 1.2, 1.2])) and [t_["key"] for t_ in taken1] == ["X"] and [t_["key"] for t_ in skipped1] == ["Y"] and h1[4] is None, (v1, [t_["key"] for t_ in skipped1]))
     chk("THE SLOTS ARE A COUNT, 1 OR MORE: 0 and 'many' refused by name", raises(lambda: value_slots([], clw, 6, 0)) and raises(lambda: value_slots([], clw, 6, "many")))
+    # A TRADE INSIDE ONE CANDLE OF THE GRID (2026-10-24, found at month candles): bought at 100 and sold at 110 on candle 2 - its slot (1/2 of the book)
+    # comes back with its gain on that candle; the book 1.05 from candle 2, a second slot free for Y at candle 3
+    fz = [F(2, "BUY", 1.0, 100.0, off=10), F(2, "SELL", 1.0, 110.0, off=20)]
+    ocz = on_candles([("X", fz), ("Y", [F(3, "BUY", 1.0, 50.0)])], stw, stw + 10 ** 9, clw)
+    vz, hz, takenz, skippedz = value_slots(ocz["trades"], clw, 6, 2)
+    chk("A TRADE OPENED AND GIVEN BACK ON ONE CANDLE keeps its money: X's half slot bought at 100 and sold at 110 on candle 2 - the book 1.05 from there, nothing held of X at that close, Y's slot at candle 3 a half of 1.05; both trades taken",
+        all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(vz, [1.0, 1.0, 1.05, 1.05 + 0.525 * (52 / 50 - 1), 1.05 + 0.525 * (54 / 50 - 1), 1.05 + 0.525 * (55 / 50 - 1)])) and hz[2] is None and set(hz[3]) == {"Y"}
+        and [t_["key"] for t_ in takenz] == ["X", "Y"] and not skippedz, (vz, hz, [t_["key"] for t_ in takenz]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
