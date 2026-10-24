@@ -1932,9 +1932,17 @@ let _machines = {};                                  // what each indicator is f
 fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; srcCtl();
   if ((METRICS[document.getElementById("sizeMetric").value] || {}).spec || (METRICS[document.getElementById("colorMetric").value] || {}).spec) { _stockKey = ""; render(); } }).catch(() => {});   // a preset with a number asks its spec of the language's templates: ask again once they land
 savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
+function indSizeOf(d) {
+  if (!d) { return null; }
+  if (d.sres) { return d.sres; }
+  if (d.key === "ratio") { const sz = v => v === "price" ? null : indSizeOf(lineById(v)); const a = sz(d.a), b = sz(d.b); return a && a === b ? a : null; }   // a price side carries the ratio's own size (its sres, read above)
+  if (d.ofLine) { return indSizeOf(d.ofLine); }
+  if (d.ofId != null) { return indSizeOf(lineById(d.ofId)); }
+  return null;
+}
 function ruleLabel(x) {
   if (!x) { return "(removed)"; }
-  return indLabel(x) + (!SRC_NOT.includes(x.key) && !x.sres ? " \u00b7 as the chart" : "");
+  return indLabel(x) + (!SRC_NOT.includes(x.key) && !indSizeOf(x) ? " \u00b7 as the chart" : "");
 }
 function refWords(r) {                               // A LINE IN A ROW IN WORDS (2026-10-16): the candle's part - another security's named by its ticker - with its candles, or the indicator; and where it is read
   if (!r || r.chip == null) { return "(a line)"; }
@@ -1943,7 +1951,7 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
     const metric = r.chip === "gline" ? "line" : r.chip === "breadth" ? "breadth above own SMA " + (r.period || "?") : indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "");
     const g = GROUP_KINDS.find(k => k[0] === (r.grp || {}).g) || ["?", "group", "groups"];
     const head = r.rank === "gamong" ? metric + " \u00b7 " + grpWords(r.grp) + "'s rank among " + g[2] : grpWords(r.grp) + "'s " + metric;
-    return head + " \u00b7 " + ((r.res || (x && x.sres)) ? sizeWords(r.res || x.sres) : "as the chart") + spanWords(r);
+    return head + " \u00b7 " + ((r.res || indSizeOf(x)) ? sizeWords(r.res || indSizeOf(x)) : "as the chart") + spanWords(r);
   }
   const rankWords = r_ => r_.rank === "gin" ? " \u00b7 rank inside " + grpWords(r_.grp) : r_.rank ? " \u00b7 rank in " + uniName(r_.rank) : "";
   if (r.chip === "candle") { return (r.on ? tickerOf(r.on) + "'s " : "") + (r.part ? partWords(r.part) : "(a part)") + rankWords(r) + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }
@@ -1952,7 +1960,7 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
   if (r.chip === "breadth") { return (r.uni ? uniName(r.uni) + "'s " : "(a universe's) ") + "breadth above own SMA " + (r.period || "?") + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }   // a universe's metric (2026-10-22)
   const x = activeInds.find(y => y.id === r.chip);
   if (!r.on && !r.res && !r.rank) { return ruleLabel(x) + spanWords(r); }   // the chip as the chart names it
-  return (r.on ? tickerOf(r.on) + "'s " : "") + indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "") + rankWords(r) + " \u00b7 " + ((r.res || (x && x.sres)) ? sizeWords(r.res || x.sres) : "as the chart") + spanWords(r);   // under the row's subject, candles or read-as (2026-10-22)
+  return (r.on ? tickerOf(r.on) + "'s " : "") + indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "") + rankWords(r) + " \u00b7 " + ((r.res || indSizeOf(x)) ? sizeWords(r.res || indSizeOf(x)) : "as the chart") + spanWords(r);   // under the row's subject, candles or read-as (2026-10-22)
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads

@@ -1814,6 +1814,50 @@ def _place_on(sub, base, spec_in, K, n, before=-1):
     return out
 
 
+def _ratio_of_sources(sides, outers, dist=False):
+    """THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (pure; the engine's own rule, rule_strategy.Sourced.advance): `sides` = two {candle
+    end: value}; the ratio at the ends both have (a candle one side never had - it did not trade - is no ratio), each indicator of it
+    stepped once per ratio, in order (inside out). -> (ends, values)."""
+    ends = sorted(set(sides[0]) & set(sides[1]))
+    col = _ratio_cols([sides[0][e] for e in ends], [sides[1][e] for e in ends], dist)
+    for om in outers:
+        col = [om.step(v) for v in col]
+    return ends, col
+
+
+def _ratio_on_source(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
+    """A RATIO WHOSE SIDES READ ONE CANDLE SIZE (2026-10-24: an indicator's own candle size is set from its source - the SMA
+    of XLE/QQQ at 1-day candles is a 1-day line on any chart): each side computed on its own series at that size (from its first candle
+    to the chart's end), the ratio and the indicators of it at those candles (_ratio_of_sources - the engine's rule), placed on the
+    chart's candles by the one rule (candles.known_index) - never divided or averaged over the chart's own candles."""
+    eth = "0"
+    outers = []
+    for o in reversed(rt[0]):
+        om, okind, ofan = machine(o)
+        if okind != "c" or ofan:
+            raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+        outers.append(om)
+    sides = []
+    for part in rt[1:]:
+        m_ = _OPERAND.match(part)
+        base_, tk_, _r = split_source(m_.group(1))
+        src = {"ticker": tk_, "group": None, "own": None} if tk_ else {"ticker": ticker, "group": group, "own": own}
+        scands = series_candles(src["ticker"], src["group"], s_res, None, t1, eth, src["own"])
+        K = _c.known_index(scands, cands)
+        sub = indicators([base_], ticker=src["ticker"], group=src["group"], res=s_res, t0=None, t1=t1, eth=eth, i0=None,
+                         i1=(K[int(i1)] if i1 is not None and 0 <= int(i1) < len(K) else None), own=src["own"])
+        err_ = ((sub.get("meta") or {}).get(base_) or {}).get("error")
+        if err_:
+            raise ValueError(err_)
+        key_ = base_ + ((":" + m_.group(2)) if m_.group(2) else "")
+        if key_ not in sub["cols"]:
+            raise ValueError("a ratio reads one column: %r gives %s" % (part, sorted(sub["cols"])))
+        sides.append({c["tEnd"]: v for c, v in zip(scands, sub["cols"][key_])})
+    ends, col = _ratio_of_sources(sides, outers, ratio_sep(spec_in) == DIST_SEP)
+    K = _c.known_index([{"tEnd": e} for e in ends], cands)
+    return [col[k] if k is not None else None for k in K]
+
+
 def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i0, i1, own):
     """`base` computed on its source - another ticker (at the chart's candle size, or a set one), or this series at a set size - and
     placed on the chart's candles (candles.known_index, _place_on). A strategy, a ratio and the tape's window shapes read the chart's
@@ -1928,7 +1972,10 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
         rt = split_ratio(spec_in)
         if rt is not None:
             try:
-                split_source(spec_in)                            # both sides one candle size, or refused
+                _rb, _rtk, r_res = split_source(spec_in)         # both sides one candle size, or refused
+                if r_res is not None:
+                    cols[spec_in] = _ratio_on_source(spec_in, rt, r_res, cands, ticker, group, t1, i1, own)
+                    continue
                 sides = []
                 for part in rt[1:]:
                     m_ = _OPERAND.match(part)
@@ -2144,6 +2191,16 @@ def _selftest():
     wb = [{"o": 9, "c": None}, {"o": 8, "c": 10}, {"o": 11, "c": 12}, {"o": 12, "c": None}, {"o": 14, "c": 15}, None]
     chk("the window gain: the first priced close 10 to the last priced close 15 (+50 %); from the open, the first priced bar's open 8 (+87.5 %); nothing priced = none",
         window_gain(wb) == 0.5 and window_gain(wb, True) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}], True) is None, str(window_gain(wb)))
+    # THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (2026-10-24), by hand: A's candles end at 1, 2, 3, 4 (10, 20, 30, 40), B's at 1, 2, 3, 5
+    # (5, 5, 10, 10) - the ratio at the ends both have, 1..3: 2, 4, 3 (A's 4 and B's 5 are no ratio); SMA 2 of it, once per ratio: -, 3, 3.5;
+    # on a chart whose candles end at 0, 2, 4, 6: nothing by 0, 3 by 2, 3.5 by 4 and by 6 (the last ratio ended by each candle's end)
+    rs_ends, rs_col = _ratio_of_sources([{1: 10.0, 2: 20.0, 3: 30.0, 4: 40.0}, {1: 5.0, 2: 5.0, 3: 10.0, 5: 10.0}], [machine("sma:2")[0]])
+    rs_K = _c.known_index([{"tEnd": e} for e in rs_ends], [{"tEnd": e} for e in (0, 2, 4, 6)])
+    rs_chart = [rs_col[k] if k is not None else None for k in rs_K]
+    rs_dist = _ratio_of_sources([{1: 10.0, 2: 20.0, 3: 30.0}, {1: 5.0, 2: 5.0, 3: 10.0}], [], True)[1]
+    chk("THE RATIO OF TWO SOURCES AT ITS OWN CANDLES: at the ends both have (1, 2, 3 - A's 4 and B's 5 dropped), 2 / 4 / 3; SMA 2 once per ratio -, 3, 3.5; "
+        "on the chart's candles (ending 0, 2, 4, 6) none, 3, 3.5, 3.5; the distance form 1, 3, 2",
+        rs_ends == [1, 2, 3] and rs_col == [None, 3.0, 3.5] and rs_chart == [None, 3.0, 3.5, 3.5] and rs_dist == [1.0, 3.0, 2.0], str((rs_ends, rs_col, rs_chart, rs_dist)))
     wg = window_gains([{"c": 10}, {"c": 11}], [None, {"c": 100}])
     wg2 = window_gains([{"c": 10}, {"c": 11}], [{"c": 100}, {"c": 105}])
     chk("the window gains: SPY over the bars it has a candle for (one bar here = no move); the excess the difference, none without both",
