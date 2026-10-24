@@ -95,15 +95,20 @@ def warm(log=print):
 
 def warm_server(port, log=print):
     """What the world steps read, asked of the test server before the page opens (2026-10-24): the world set's dollar volume and return
-    at the last kept candle, its tree over the clustering window, the S&P beta ranking and derive at the ranked-baskets step's cursor
-    (60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
+    at the last kept day's close (the page's cursor on a kept day is its 1-day slot's end, the session's close - not the candle's end at
+    midnight: the ask must carry the step's own `b` or the server's cache never serves the step), its tree over the clustering window,
+    the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
     a failure is logged, never fatal - the step will say so itself."""
     import urllib.request
     import urllib.parse
     import dataset_query as dq
+    import exchange_time as XT
     mx = dq._load()["matrix"]
     ends = mx["ends"]
-    b_last, b_rank = int(ends[-1]) // 1_000_000, int(ends[-60]) // 1_000_000
+    _pre, _op, cl, post = XT.day_parts(XT.Calendar.xnys())
+    day_of = {int(p_) // 1_000_000: k for k, p_ in enumerate(post)}             # a kept day by its candle's end (midnight after it)
+    at_close = lambda e: int(cl[day_of[int(e) // 1_000_000]]) // 1_000_000     # THE STEP'S MOMENT: the page's day cursor is the 1-day slot's end, the session's close (16:00 New York) - the warm asks there, or the server's cache (keyed on b) never serves the step
+    b_last, b_rank = at_close(ends[-1]), at_close(ends[-60])
     asks = [("the world's dollar volume", "/derive?name=dollarvol&set=world&b=%d&win=-21&res=1D" % b_last),
             ("the world's return", "/derive?name=return&set=world&b=%d&win=-21&res=1D" % b_last),
             ("the world's tree", "/world?set=world&win=126&res=1D&b=%d" % b_last),
