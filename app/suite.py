@@ -169,7 +169,7 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
-            pg = b.new_context(viewport={"width": 1600, "height": 1000}).new_page()
+            pg = b.new_context(viewport={"width": 1600, "height": 1000}, color_scheme="dark").new_page()   # THE SUITE TESTS THE DARK SCENE (2026-10-25): the page follows the system's colour scheme and Playwright's default is light; the steps read the scene the app was built in, and the colour-scheme step puts the light one on by itself
             from urllib.parse import quote
             pg.goto("http://127.0.0.1:%d/index.html?selftest=1&v=%d%s" % (port, int(time.time()), "&only=" + quote(only) if only else ""), wait_until="domcontentloaded", timeout=120000)   # --only <text>: the steps whose name holds it
             t0 = time.time()

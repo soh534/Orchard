@@ -4292,6 +4292,17 @@
       click("save");
       await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
       const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === resetPick && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
+      const MIX2 = MIX + " renamed";
+      set('[data-mf="name"]', MIX2);
+      const renameBtn = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"), saysRename = !!renameBtn && renameBtn.textContent.trim() === "rename";
+      if (renameBtn) { renameBtn.click(); }
+      await until(() => _savedMixes[MIX2] && !_savedMixes[MIX] && $("strategy").value === "mix:" + MIX2, 15000);
+      const moved = !!_savedMixes[MIX2] && !_savedMixes[MIX] && JSON.stringify(_savedMixes[MIX2]) === JSON.stringify(saved) && $("strategy").value === "mix:" + MIX2;
+      mixEdRender(); set('[data-mf="name"]', MIX);
+      const back = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"); if (back) { back.click(); }
+      await until(() => _savedMixes[MIX] && !_savedMixes[MIX2] && $("strategy").value === "mix:" + MIX, 15000);
+      const renamedOk = saysRename && moved && !!_savedMixes[MIX] && !_savedMixes[MIX2];
+      mixEdRender();
       panelOpen = true; _dockOpen.chart = true; render();                                     // the strategy side panel open: it draws the pick's record
       const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
@@ -4322,8 +4333,8 @@
       click("delete");
       await until(() => !_savedMixes[MIX], 10000);
       const deleted = !_savedMixes[MIX] && ![...$("strategy").options].some(o => o.value === "mix:" + MIX);
-      ok = unfinished0 && orderOk && oneRow && savedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && headOk && rowsName && deleted;
-      note = "unfinished until typed " + unfinished0 + " \u00b7 the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " \u00b7 saved as typed " + savedOk + " \u00b7 " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
+      ok = unfinished0 && orderOk && oneRow && savedOk && renamedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && headOk && rowsName && deleted;
+      note = "unfinished until typed " + unfinished0 + " \u00b7 the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " \u00b7 saved as typed " + savedOk + " · renamed and back (the button says rename, the mix moved) " + renamedOk + " \u00b7 " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
         + " \u00b7 a line per sleeve = its own run " + sleevesOwn + " \u00b7 trades " + M.legs.length + " each with its sleeve " + legsOk + " \u00b7 ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " \u00b7 the pane: " + headOk + " (" + head.slice(0, 80) + ") \u00b7 ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") \u00b7 deleted " + deleted;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
     finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; _listKey = ""; render(); }
@@ -4807,7 +4818,7 @@
       const lateK = dayIx(late.first), a = Math.max(0, lateK - 200), b = dates.length - 1, spec = "swturnwig:2~xnext_open/resting";
       const d = await fetch("/backtest?strategy=signal&W=21&t0=" + _calT.pre[a] + "&t1=" + _calT.post[b] + "&res=1D&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close").then(r => r.json());   // the window two moments at a size; the record comes back per candle of it
       if (d.error) { throw new Error(d.error); }
-      const eq = d.bt.spyEq, first = eq.findIndex(v => v != null);
+      const eq = d.bt.benchEq, first = eq.findIndex(v => v != null);
       ok = first >= 0 && d.bt.starts[first] >= late.first && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
       note = late.t + " listed " + dates[lateK] + ", window from " + dates[a] + ": buy & hold starts " + (first >= 0 ? nyDate(d.bt.starts[first]) : "never") + " at " + (first >= 0 ? eq[first] : "-") + ", drawdown served=" + !!d.bt.ddBench;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
@@ -4986,6 +4997,35 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { Object.assign(_dockOpen, dockWas); _dockOpen.map = wasOpen; paneSet("map", curWas); _dockKey = ""; paint(); }
     log(ok, "a closed pane keeps no work in flight: the treemap's frame asked at a fresh cursor is in flight on its pane; closing the pane cancels it at once - no task of the pane, no job bar, no new treemap request afterwards", note);
+  });
+  await step("the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", async () => {
+    const skWas = $("strategy").value, pickWas = $("benchPick").value, viewWas = { ...view };
+    let note = "", ok = false;
+    try {
+      setView({ res: "1D" }, true); paint();
+      if (!panelOpen) { click($("dockStrat")); }
+      _dockFocusPanel = "strategy"; _dockKey = ""; paint();
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const D = _slots["1D"], a = D.starts[D.n - 400], b = D.ends[D.n - 1];                  // the window: the last 400 one-day slots, two moments
+      const read = async pick => {
+        $("benchPick").value = pick; $("benchPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
+        const A = btArgs("netflow", 21, a, b, "1D"), url = _btS.url(...A);
+        const d = await fetch(url).then(r => r.json());
+        if (d.error) { throw new Error(d.error); }
+        const eq = d.bt.benchEq, k1 = eq.length - 1;
+        const tk = Object.keys(INSTR).find(k => k.startsWith(pick + "@"));
+        const cs = await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=1D&t0=" + d.t0 + "&t1=" + d.t1).then(r => r.json());
+        const C = cs.candles, c0 = C.find(c => c.c != null), cN = [...C].reverse().find(c => c.c != null);
+        const said = await until(() => _benchLabel === pick && $("chartLegend").textContent.includes("— " + pick), 15000);
+        return { pick, served: eq[k1], own: cN.c / c0.c, label: _benchLabel, legend: said, head: $("benchHead").textContent, url: url.includes("bench=" + pick) };
+      };
+      const q = await read("QQQ"), sp = await read("SPY");
+      const near = (x, y) => Math.abs(x - y) < 1e-9;
+      ok = q.url && sp.url && near(q.served, q.own) && near(sp.served, sp.own) && q.legend && sp.legend && q.label === "QQQ" && sp.label === "SPY" && q.head === "equity vs" && !near(q.served, sp.served);
+      note = "QQQ: served end " + q.served.toFixed(6) + " vs its closes " + q.own.toFixed(6) + " (asked with bench=QQQ " + q.url + ", legend names it " + q.legend + ", head '" + q.head + "') · SPY: " + sp.served.toFixed(6) + " vs " + sp.own.toFixed(6) + " (" + sp.legend + ") · the two differ " + !near(q.served, sp.served);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("benchPick").value = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); setView(viewWas, true); _stockKey = ""; paint(); }
+    log(ok, "the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", note);
   });
   await step("the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the system's scene returns when it is removed; the stylesheet holds no colour literal outside its token blocks", async () => {
     let note = "", ok = false;
