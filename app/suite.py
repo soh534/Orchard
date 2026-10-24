@@ -93,6 +93,34 @@ def warm(log=print):
     log("warm: %.0f s" % (time.time() - t0))
 
 
+def warm_server(port, log=print):
+    """What the world steps read, asked of the test server before the page opens (2026-10-24): the world set's dollar volume and return
+    at the last kept candle, its tree over the clustering window, the S&P beta ranking and derive at the ranked-baskets step's cursor
+    (60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
+    a failure is logged, never fatal - the step will say so itself."""
+    import urllib.request
+    import urllib.parse
+    import dataset_query as dq
+    mx = dq._load()["matrix"]
+    ends = mx["ends"]
+    b_last, b_rank = int(ends[-1]) // 1_000_000, int(ends[-60]) // 1_000_000
+    asks = [("the world's dollar volume", "/derive?name=dollarvol&set=world&b=%d&win=-21&res=1D" % b_last),
+            ("the world's return", "/derive?name=return&set=world&b=%d&win=-21&res=1D" % b_last),
+            ("the world's tree", "/world?set=world&win=126&res=1D&b=%d" % b_last),
+            ("the S&P beta ranking", "/ranking?set=sp500&as_of=%d&measure=beta&window=21&res=1D" % b_rank),
+            ("the S&P beta derive", "/derive?name=beta&set=sp500&b=%d&win=-21&res=1D" % b_rank)]
+    t0 = time.time()
+    for what, path in asks:
+        t1 = time.time()
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d%s&job=warm-%s" % (port, path, urllib.parse.quote(what)), timeout=900) as r:
+                n = len(r.read())
+            log("warm %s: %d B in %.0f s" % (what, n, time.time() - t1))
+        except Exception as ex:
+            log("warm %s: %s" % (what, str(ex)[:120]))
+    log("warm the server: %.0f s" % (time.time() - t0))
+
+
 def polygon_key_from_live(log=print):
     """A worktree has no .env: the key lives beside the live checkout, the parent of the shared ORCHARD_LOCAL. Set into this process's
     environment (never logged) so the warm-up and the verify server inherit it; nothing to do when the environment already has it."""
@@ -132,6 +160,7 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
         if not wait_up(port):
             log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
             return False
+        warm_server(port, log)                                   # the world steps' reads, asked before any timed step (2026-10-24)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
