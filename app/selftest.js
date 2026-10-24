@@ -4316,7 +4316,7 @@
       const resetPick = "1D";                                                                   // the reset at the pane's own candle size (the size every request of this step runs at): a reset at every candle, so the rule by hand needs no grouping (the month boundary is mix.py's own rig)
       if (![...ed.querySelectorAll('[data-mf="reset"] option')].some(o => o.value === resetPick)) { throw new Error("the reset select does not offer the pane's size"); }
       set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
-      const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing";
+      const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
       const oneRow = [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
       click("save");
       await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
