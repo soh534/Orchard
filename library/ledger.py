@@ -82,9 +82,9 @@ def equity_curve(name, capital, records, mark):
     for k, r in enumerate(records):
         if r["kind"] == "done":
             st = replay(name, capital, records[:k + 1])
-            vals = {tk: mark(tk, r["t"]) for tk in st.positions}
+            vals = {p.ticker: mark(p.ticker, r["t"]) for p in st.positions.values()}
             unknown = any(v is None for v in vals.values())
-            out.append([r["t"], None if unknown else round(st.cash + sum(p.qty * vals[tk] for tk, p in st.positions.items()), 2)])
+            out.append([r["t"], None if unknown else round(st.cash + sum(p.qty * vals[p.ticker] for p in st.positions.values()), 2)])
     return out
 
 
@@ -134,13 +134,19 @@ def replay(name, capital, records):
         k = r["kind"]
         if k == "fill":
             tk, q, px, coid = r["ticker"], int(r["qty"]), float(r["price"]), str(r.get("coid") or "")
+            sleeve = str(r.get("sleeve") or "")
+            key = lot_key(tk, sleeve)                                # A MIX BOOK'S LOT IS ITS SLEEVE'S (2026-10-25): two sleeves may hold one ticker, each its own lot; a book of one strategy keys by the ticker as before
+            if sleeve:
+                sl = st.sleeves.setdefault(sleeve, {"cash": 0.0, "base": 0.0})
+                sl["cash"] -= float(r.get("fee") or 0.0)
+                sl["cash"] += (q * px if r["side"] == "SELL" else -q * px)   # the sleeve's own cash moves with its fills; the book's below
             st.cash -= float(r.get("fee") or 0.0)                   # THE FEE (2026-09-26): the broker's commission on this execution leaves the cash - equity is net of fees; a record without one (the sim's, the old ones) costs nothing
-            held = st.positions.get(tk)
+            held = st.positions.get(key)
             if r["side"] == "BUY":
                 if held is not None and held.qty > 0 and (not coid or held.coid != coid) and r.get("why") not in ("resize", "flatten"):   # a resize buy adds to a held position under its own id (the capital command)
                     raise ValueError("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
                 if held is None:
-                    st.positions[tk] = Position(tk, q, px, r["t"], r.get("why", "turn"), coid)
+                    st.positions[key] = Position(tk, q, px, r["t"], r.get("why", "turn"), coid, sleeve)
                 elif held.qty > 0:
                     held.entry = (held.qty * held.entry + q * px) / (held.qty + q); held.qty += q
                 elif q <= -held.qty:                                   # covering a short (the account layer's flatten): the short shrinks, its entry stays
@@ -150,7 +156,7 @@ def replay(name, capital, records):
                 st.cash -= q * px
             elif r["side"] == "SELL":
                 if held is None:                                       # nothing held: a short opens - the broker did it under this book's ids
-                    st.positions[tk] = Position(tk, -q, px, r["t"], r.get("why", "turn"), coid)
+                    st.positions[key] = Position(tk, -q, px, r["t"], r.get("why", "turn"), coid, sleeve)
                 elif held.qty < 0:                                     # more short, at the volume-weighted price
                     held.entry = (-held.qty * held.entry + q * px) / (-held.qty + q); held.qty -= q
                 elif held.qty >= q:
@@ -160,8 +166,8 @@ def replay(name, capital, records):
                 st.cash += q * px
             else:
                 raise ValueError("ledger %s: a fill with side %r" % (name, r["side"]))
-            if tk in st.positions and st.positions[tk].qty == 0:
-                del st.positions[tk]
+            if key in st.positions and st.positions[key].qty == 0:
+                del st.positions[key]
         elif k == "pick":
             st.names = list(r["names"]); st.picked_on = r["t"]
         elif k == "cmd":
@@ -180,6 +186,11 @@ def replay(name, capital, records):
         elif k == "capital":                                          # THE ALLOCATION MOVES (2026-09-28, the capital command): the difference enters or leaves the cash
             new = float(r["capital"])
             st.cash += new - st.capital; st.capital = new
+        elif k == "reset":                                            # A MIX BOOK'S RESET (2026-10-25): at the first session of a new candle of the mix's reset size the sleeves are handed their allocations of the equity - each sleeve's cash and base as the trader computed them from the marks then (the facts; the arithmetic is library/mixbook.py's)
+            for sleeve, v in r["sleeves"].items():
+                st.sleeves[sleeve] = {"cash": float(v["cash"]), "base": float(v["base"])}
+        elif k == "interest":                                         # THE SIM MIRROR'S BORROWING COST (2026-10-25): the mix's rate on the net debit over the night, taken from the book's cash (the mix's rule: the base pays, every sleeve's money untouched until the next reset)
+            st.cash -= float(r["amount"])
         elif k == "fee":                                              # A FACT LEARNED LATER (2026-09-26): the commission of a fill recorded before fees were read - appended once per execution, taken from cash
             st.cash -= float(r.get("fee") or 0.0)
         elif k == "done":
@@ -197,12 +208,29 @@ def replay(name, capital, records):
     return st
 
 
+def sleeves_by_coid(records):
+    """A MIX BOOK'S SLEEVE PER CLIENT ID (2026-10-25): every orders record names the sleeve of each order it placed; a fill echoes the
+    id, so the fill's sleeve is read here - from the ledger's own words, never parsed out of the id."""
+    out = {}
+    for r in records:
+        if r["kind"] == "orders":
+            for od in r.get("orders", []):
+                if od.get("coid") and od.get("sleeve"):
+                    out[od["coid"]] = od["sleeve"]
+    return out
+
+
+def lot_key(ticker, sleeve=""):
+    """The key a position is kept under: the ticker for a book of one strategy; the sleeve's own lot of the ticker in a mix book."""
+    return ticker if not sleeve else "%s/%s" % (sleeve, ticker)
+
+
 def schema():
     """THE STATE'S SHAPE (2026-09-28): the BookState fields in order. A snapshot carries the shape it was written under, so one from
     older code is known to be OLDER, not wrong - the sim SPHB book's Friday snapshot, without the capital field added on Sunday, was
     refused as a disagreement every round for twenty hours."""
     from dataclasses import fields
-    return "v2:" + "|".join(f.name for f in fields(BookState))   # v2 (2026-09-29): the snapshot also carries the count of records it was replayed from
+    return "v3:" + "|".join(f.name for f in fields(BookState))   # v3 (2026-10-25): the sleeves   # v2 (2026-09-29): the snapshot also carries the count of records it was replayed from
 
 
 def snapshot(root, name, st, n=None):

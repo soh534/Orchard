@@ -64,8 +64,8 @@ def others_holdings(books_, root, book):
             st = L.replay(b.name, b.capital, L.read(root, b.name))
         except Exception as ex:
             raise Waiting("%s: its ledger cannot be replayed (%s: %s) - the account's positions cannot be attributed" % (b.name, type(ex).__name__, str(ex)[:160]))
-        for tk, p in st.positions.items():
-            out[tk] = out.get(tk, 0) + p.qty
+        for p in st.positions.values():                           # by ticker: a mix book's lots of one name summed (2026-10-25)
+            out[p.ticker] = out.get(p.ticker, 0) + p.qty
     return out
 
 

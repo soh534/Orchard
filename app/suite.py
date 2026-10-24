@@ -156,6 +156,13 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
     mixes = Path(env["ORCHARD_STATE"]) / "mixes.json"            # THE TEST SERVER'S OWN SAVED MIXES (2026-10-24): the same throwaway rule
     mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
     env["ORCHARD_MIXES"] = str(mixes)
+    bdefs = Path(env["ORCHARD_STATE"]) / "books_defs"            # THE TEST SERVER'S OWN BOOKS (2026-10-25): a throwaway copy of the repo's books/*.json - a book made from the pane in a test never reaches git
+    bdefs.mkdir(parents=True, exist_ok=True)
+    for f in bdefs.glob("*.json"):
+        f.unlink()
+    for f in (ROOT / "books").glob("*.json"):
+        (bdefs / f.name).write_bytes(f.read_bytes())
+    env["ORCHARD_BOOKS"] = str(bdefs)
     slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
     srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))

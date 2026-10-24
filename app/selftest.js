@@ -2857,6 +2857,35 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; a paper book's mirror comes right after it with the gap; unknown book or command refused", note);
   });
+  await step("a paper book from the Strategy pane (2026-10-25): a saved mix's editor offers 'paper trade' (its capital, its mode); pressed, /books/new writes books/<slug>.json and the Books pane opens on the new book - a mix book, running, its sleeves named; pressed again it is refused (the name is taken)", async () => {
+    let ok = false, note = "";
+    const stratWas = $("strategy").value, wasOpen = _dockOpen.books;
+    try {
+      const mixes = await fetch("/mixes").then(r => r.json());
+      const name = Object.keys(mixes.mixes || {})[0];
+      if (!name) { throw new Error("no saved mix on the test server"); }
+      $("strategy").value = "mix:" + name; setStrategy($("strategy").value); mixEdRender();
+      const modeSel = $("mixEd").querySelector('select[data-mf="bookMode"]'); modeSel.value = "sim"; modeSel.dispatchEvent(new Event("change", { bubbles: true }));
+      const btn = $("mixEd").querySelector('button[data-mact="trade"]');
+      const offered = !!btn && !btn.disabled;
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+      const before = await fetch("/books").then(r => r.json());
+      const had = (before.books || []).some(b => b.name === slug);
+      _mixSay = ""; btn.click();
+      for (let i = 0; i < 100 && !_mixSay; i++) { await new Promise(res => setTimeout(res, 100)); }   // the press answers (the server validates the mix's sleeves and writes the file)
+      for (let i = 0; i < 100 && !$("booksBody").querySelector(`.bookrow[data-book="${slug}"]`); i++) { await new Promise(res => setTimeout(res, 100)); }   // the Books pane reads /books
+      const after = await fetch("/books").then(r => r.json());
+      const b = (after.books || []).find(x => x.name === slug);
+      const made = !had && !!b && b.mode === "sim" && b.rule === "mix:" + name && b.mix === name && b.status === "running" && String(b.rule_words).startsWith("the mix " + name) && b.fills === 0 && b.sleeves !== null && b.list && !("names" in b.list);
+      const opened = _dockOpen.books && !!$("booksBody").querySelector(`.bookrow[data-book="${slug}"]`) && $("booksBody").querySelector(`.bookrow[data-book="${slug}"]`).textContent.includes("no reset yet");
+      const again = await fetch("/books/new?mix=" + encodeURIComponent(name) + "&capital=100000&mode=sim", { method: "POST" }).then(r => r.status === 400);
+      const said = String(_mixSay).includes("paper book " + slug);
+      ok = offered && made && opened && again && said;
+      note = "mix " + name + " offered=" + offered + " book " + slug + " made, running=" + made + " Books pane opened on it=" + opened + " a second press refused=" + again + " the editor says so=" + said + (made ? "" : " | " + JSON.stringify({ had, b: b && { mode: b.mode, rule: b.rule, mix: b.mix, status: b.status, words: b.rule_words, fills: b.fills, sleeves: b.sleeves } }) + " say=" + _mixSay);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    $("strategy").value = stratWas; setStrategy(stratWas); _dockOpen.books = wasOpen; render();
+    log(ok, "a paper book from the Strategy pane: 'paper trade' on a saved mix writes the book; the Books pane opens on it; the name taken is refused", note);
+  });
   await step("memo after a loss: a checkbox for swing turn only (not for swing break); the spec ends in memo and the chip says so; on the served chart every memo entry sits at a confirmed low times one plus the average of the legs since the loss, every trade after a loss is a memo entry or none, and a win returns the reader to plain turns", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, memoWas = $("indMemo").checked;
     let ok = false, note = "";

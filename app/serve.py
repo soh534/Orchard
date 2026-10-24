@@ -59,6 +59,63 @@ def _books_root():
     return paths.books_dir()
 
 
+def _books_defs():
+    """Every book defined under the books' folder (paths.BOOKS, 2026-10-25: one home) - none when the folder is absent."""
+    import books as B, paths as _paths
+    return B.load(str(_paths.BOOKS)) if _paths.BOOKS.exists() else []
+
+
+def _lots_by_ticker(st):
+    """A book's holdings by ticker, {ticker: (qty, entry)} - a mix book's lots of one name summed, the entry volume-weighted (2026-10-25)."""
+    out = {}
+    for p in st.positions.values():
+        q0, e0 = out.get(p.ticker, (0, 0.0))
+        out[p.ticker] = (q0 + p.qty, (e0 * q0 + p.entry * p.qty) / (q0 + p.qty) if q0 + p.qty else 0.0)
+    return out
+
+
+def _sleeves_view(st, marks):
+    """A MIX BOOK'S SLEEVES as the pane shows them (2026-10-25): each sleeve's cash (negative = borrowed), its base (the money handed at the
+    last reset), its money now (cash + its lots at the marks; None when a lot has no mark) and its lots."""
+    import mixbook as MB
+    out = {}
+    for name, v in st.sleeves.items():
+        m = MB.money(st, name, marks)
+        out[name] = {"cash": round(v["cash"], 2), "base": round(v["base"], 2), "money": None if m is None else round(m, 2), "lots": sorted(p.ticker for p in st.positions.values() if p.sleeve == name)}
+    return out
+
+
+def _books_new(q):
+    """A BOOK FROM THE PANE (2026-10-25: paper trading triggered from the Strategy pane, the book added by itself):
+    /books/new?mix=<a saved mix>&capital=<dollars>&mode=sim|ibkr-paper writes books/<slug>.json - a mix book (rule mix:<name>, the name
+    books.slug_of's) - once the mix is whole (books.validate: the saved mix exists; mixbook.definition: every sleeve a saved strategy with
+    a universe, its rows naming their candles); the trader, reading the books every round, trades it from its next round. A name already
+    a book is refused: the Books pane removes one."""
+    import books as B, mix as _mix, mixbook as MB, paths as _paths
+    name = (q.get("mix") or "").strip()
+    if not name:
+        raise ValueError("new book: the saved mix's name")
+    try:
+        capital = float(q.get("capital") or 0)
+    except ValueError:
+        raise ValueError("capital: a number of dollars")
+    if not (0 < capital <= 100_000_000):
+        raise ValueError("capital: a positive number of dollars")
+    mode = (q.get("mode") or "ibkr-paper").strip()
+    if mode not in ("sim", "ibkr-paper"):
+        raise ValueError("mode: sim or ibkr-paper (a live book is written by hand)")
+    slug = B.slug_of(name)
+    d = {"name": slug, "rule": B.MIX_RULE + name, "capital": capital, "mode": mode}
+    bk = B.validate(d, mixes=_mix.every())
+    MB.definition(bk)
+    p = _paths.BOOKS / (slug + ".json")
+    if p.exists() or any(b.name == slug for b in _books_defs()):
+        raise ValueError("a book named %r exists already (%s) - remove it from the Books pane first" % (slug, p.name))
+    _paths.BOOKS.mkdir(parents=True, exist_ok=True)
+    fileio.write_json(p, d, indent=1)
+    return {"ok": True, "name": slug, "mode": mode, "capital": capital, "note": "the trader takes it within a round" + (" - its mirror beside it" if mode != "sim" else "")}
+
+
 def _books_remote():
     """The trader machine this app shows the books OF: `.local/books_remote.json` = {"url": "http://desktop:8770"} on a viewer
     (the laptop); absent on the trader machine, which serves its own. Per machine, never in git."""
@@ -169,39 +226,41 @@ def _books_view():
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
     import books as B, ledger as L, dataset_query as _dq
     from brokers.sim import view_of as _sim_view
-    bdir = HERE.parent / "books"
+    import paths as _paths
+    bdir = _paths.BOOKS
     if not bdir.exists():
         return {"books": [], "root": str(_books_root())}
     out = []
     fills_by = {}
-    for bk in B.with_mirrors(B.load(str(bdir))):                    # every IBKR book with its mirror right after it (2026-09-29)
+    for bk in B.with_mirrors(_books_defs()):                        # every IBKR book with its mirror right after it (2026-09-29)
         try:
             recs = L.read(str(_books_root()), bk.name)
             fills_by[bk.name] = [r for r in recs if r["kind"] == "fill"]
             st = L.replay(bk.name, bk.capital, recs)
             mark_of = lambda tk, d: _dq.close_asof(_dq.named_on(tk, d), d)   # THE LEDGER SPEAKS THE BROKER'S TICKERS (2026-10-08): a position is priced as the security its ticker named on the date
             curve = L.equity_curve(bk.name, bk.capital, recs, mark_of)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
-            marks = {tk: (mark_of(tk, st.last_t) if st.last_t else None) for tk in st.positions}
+            marks = {p.ticker: (mark_of(p.ticker, st.last_t) if st.last_t else None) for p in st.positions.values()}   # by ticker (a mix book's lots are keyed by sleeve, 2026-10-25)
             if curve:
                 equity = curve[-1][1]                                # AT THE LAST CLOSE = the equity at the last completed date (None: a held name has no price yet - said, never guessed)
             else:
-                vals = {tk: mark_of(tk, XT.today()) for tk in st.positions}
-                equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[tk] for tk, p in st.positions.items())
+                vals = {p.ticker: mark_of(p.ticker, XT.today()) for p in st.positions.values()}
+                equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[p.ticker] for p in st.positions.values())
             last_orders = L.last_orders(recs)
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
-                        "positions": [{"ticker": tk, "sid": _dq.named_on(tk, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk), "mark_pct": _pct(marks.get(tk), p.entry)} for tk, p in st.positions.items()],
+                        "positions": [{"ticker": p.ticker, "sid": _dq.named_on(p.ticker, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(p.ticker), "mark_pct": _pct(marks.get(p.ticker), p.entry), "sleeve": p.sleeve} for p in st.positions.values()],
+                        "mix": bk.mix, "sleeves": _sleeves_view(st, marks) if bk.mix is not None else None,   # A MIX BOOK (2026-10-25): the mix it trades and its sleeves' money
                         "list_tickers": {sid: _dq.ticker_on(sid, XT.today()) for sid in (bk.list.get("names") or []) if sid in _dq._load()["by_t"]},   # the book's list names securities by id; the pane shows the tickers they carry
                         "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "pending": L.pending_commands(str(_books_root()), bk.name, recs),
                         "curve": curve, "maxdd": L.max_drawdown(curve), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-                bv = _broker_view(bk.mode, stand_in=(_sim_view({tk: (p.qty, p.entry) for tk, p in st.positions.items()}, [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name)
+                bv = _broker_view(bk.mode, stand_in=(_sim_view(_lots_by_ticker(st), [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name)
                 waits = None
                 if "error" not in bv:                                   # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28) - the account layer's one rule
                     import account as _A
                     try:
-                        others = _A.others_holdings(B.load(str(bdir)), _books_root(), bk)
+                        others = _A.others_holdings(_books_defs(), _books_root(), bk)
                     except _A.Waiting as w:                       # a mate whose ledger cannot be replayed: this book WAITS, as the trader says - its own ledger is whole (2026-10-03)
                         waits, others = str(w), None
                     if others is not None:
@@ -212,17 +271,18 @@ def _books_view():
                                 pos[tk] = dict(p, qty=q)
                         bv = dict(bv, positions=pos)
                 today_ny = XT.today()
-                vd = None if waits else B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if "error" not in bv else None
+                vd = None if waits else B.broker_verdict(out[-1]["resting"], st.by_ticker(), bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if "error" not in bv else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd, "waiting": waits}   # waiting: the mate whose ledger cannot be replayed, in the trader's words
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
             elif bk.mode == "sim" and _books_remote() is None and (_ibkr_dir() / "paper.json").exists():
                 if not st.positions:
                     out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
                 else:
-                    q = _broker_quote(sorted(st.positions))
-                    if all(q.get(tk) is not None for tk in st.positions):
-                        out[-1]["equity_now"] = round(st.cash + sum(p.qty * q[tk] for tk, p in st.positions.items()), 2)
-                        out[-1]["marks_now"] = {tk: q[tk] for tk in st.positions}
+                    held_ = st.by_ticker()
+                    q = _broker_quote(sorted(held_))
+                    if all(q.get(tk) is not None for tk in held_):
+                        out[-1]["equity_now"] = round(st.cash + sum(qty * q[tk] for tk, qty in held_.items()), 2)
+                        out[-1]["marks_now"] = {tk: q[tk] for tk in held_}
         except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
                         "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
@@ -304,19 +364,19 @@ def _account_cmd(q):
         if not _re.match(r"^[A-Za-z0-9.\-]{1,10}$", tk):
             raise ValueError("flatten: a ticker")
         book = (q.get("book") or "").strip()
-        if book and not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
+        if book and not any(b.name == book for b in _books_defs()):
             raise ValueError("no book named %r" % book)
         line = {"cmd": "flatten", "ticker": tk, "book": book} if book else {"cmd": "flatten", "ticker": tk}
     elif cmd == "assign":
         book = (q.get("book") or "").strip(); coid = (q.get("coid") or "").strip()
-        if not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
+        if not any(b.name == book for b in _books_defs()):
             raise ValueError("no book named %r" % book)
         if not _re.match(r"^[A-Za-z0-9_.\-]{4,80}$", coid):
             raise ValueError("assign: a client id")
         line = {"cmd": "assign", "book": book, "coid": coid}
     elif cmd == "repair":
         book = (q.get("book") or "").strip(); day = (q.get("date") or "").strip()
-        if not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
+        if not any(b.name == book for b in _books_defs()):
             raise ValueError("no book named %r" % book)
         if not _re.match(r"^\d{4}-\d{2}-\d{2}$", day):
             raise ValueError("repair: a date YYYY-MM-DD")
@@ -365,7 +425,7 @@ def _books_cmd(name, cmd):
         raise ValueError("command %r (pause | resume | remove | capital:<dollars>)" % cmd)
     if name.endswith(B.MIRROR):
         raise ValueError("a mirror takes the commands of its book - address %s" % name[:-len(B.MIRROR)])
-    bk = next((b for b in B.load(str(HERE.parent / "books")) if b.name == name), None)
+    bk = next((b for b in _books_defs() if b.name == name), None)
     if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or bk is None:
         raise ValueError("no book named %r" % name)
     targets = [name] + ([name + B.MIRROR] if bk.mode in ("ibkr-paper", "ibkr-live") else [])   # ONE COMMAND, TWO QUEUES (2026-09-29): the book's and its mirror's
@@ -574,7 +634,15 @@ _hb_lock = Lock()
 
 
 def _ec_words(bk):
-    """A book's rule in words (library/engine_chart.describe) and its candle size: what the Books pane says."""
+    """A book's rule in words (library/engine_chart.describe) and its candle size: what the Books pane says. A MIX BOOK'S (2026-10-25): the
+    mix's sleeves with their allocations, its reset and its borrowing, as saved."""
+    if bk.mix is not None:
+        import mix as _mix
+        M = _mix.every().get(bk.mix)
+        if M is None:
+            return "the mix %s - not among the saved mixes" % bk.mix
+        return "the mix %s: %s · reset %s · borrowing %g %% a year" % (bk.mix, ", ".join("%s × %g" % (s["name"], s["allocation"]) for s in M["sleeves"]),
+                                                                        "never" if M["reset"] == _mix.NEVER else "at each %s candle" % XT.words(M["reset"]), 100 * float(M["borrowing"]))
     import engine_chart
     return "%s · %s candles" % (engine_chart.describe(bk.rule), XT.words(bk.res))
 
@@ -891,6 +959,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             try:
                 self._reply(json.dumps(_account_cmd({k: v[0] for k, v in q.items()})).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
+        if self.path.startswith("/books/new"):             # A BOOK FROM THE PANE (2026-10-25): books/<slug>.json written for a saved mix; the trader trades it from its next round
+            remote = _books_remote()
+            if remote and not self.headers.get("X-Orchard-Forwarded"):
+                d = _books_forward(remote, self.path, "POST")
+                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
+                return
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                self._reply(json.dumps(_books_new({k: v[0] for k, v in q.items()})).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return

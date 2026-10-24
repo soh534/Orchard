@@ -398,8 +398,13 @@ def _shape_ok(b, o, h, l, ctx):
     live = [od for od in b.orders if _reachable(od, o, h, l, ctx)]
     if not live:
         return True
-    entries = [od for od in live if _adds(od, b.pos)]
-    exits = [od for od in live if not _adds(od, b.pos)]
+    market = [od for od in live if trig(od) == 0 and not od.children]   # SETTLED BY THE OPENING PRINT (2026-10-25): a market order with no exits born from it fills at the open on every path, in placement order - no shape; the rest is judged as if it had (two sleeves of a mix book buying one name at the same open)
+    pos = b.pos + sum((od.qty if od.side == "BUY" else -od.qty) for od in market)
+    live = [od for od in live if not any(od is m for m in market)]
+    if not live:
+        return True
+    entries = [od for od in live if _adds(od, pos)]
+    exits = [od for od in live if not _adds(od, pos)]
     if len(entries) > 1 or (entries and exits):
         return False
     if entries:
