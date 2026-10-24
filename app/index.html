@@ -80,7 +80,7 @@
          opacity: 0; transition: opacity .08s; z-index: 9; }
   #tip b { color: #fff; }
   .muted { color: #6b7480; }
-  #side { flex: 1 1 auto; height: 100%; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box;
+  #side { flex: 1 1 auto; height: 100%; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; box-sizing: border-box;   /* the panel scrolls as a whole (the mix editor pushed the lists out of sight) */
           background: #15181d; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
@@ -90,8 +90,8 @@
   #sideBusy { height: 15px; line-height: 15px; font-size: 11px; color: #e0a52e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
   #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
   #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
-  #sideDD { flex: 1 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
-  #sideTrades { flex: 2 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
+  #sideDD { flex: 1 1 0; min-height: 150px; overflow-y: auto; scrollbar-gutter: stable; }     /* the drawdowns and the list keep a usable height; a tall editor scrolls the panel instead of squeezing them */
+  #sideTrades { flex: 2 1 0; min-height: 260px; overflow-y: auto; scrollbar-gutter: stable; }
   #vsplit { flex: 0 0 6px; cursor: row-resize; background: #1b1f25; display: none; }
   #vsplit:hover { background: #3a4452; }
   #stockpane { flex: 1 1 auto; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
@@ -205,9 +205,13 @@
   .trow .pnl.down { color: #f0455a; }
   .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
   #bktRange { margin: 4px 0 2px; }
-  .bktrow { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  .bktrow { display: flex; align-items: center; gap: 6px; margin: 2px 0; min-width: 0; }
   .bktrow input[type=range] { flex: 1; min-width: 0; }
-  .bklbl { color: #9aa3ad; width: 28px; }
+  .bktrow select, .bktrow input[type=number], .bktrow input[type=text] { min-width: 0; }
+  .bklbl { color: #9aa3ad; width: 62px; flex: none; }                                       /* the label column: room for 'strategy', 'borrowing' (it clipped at 28px) */
+  #mixEd .bktrow { flex-wrap: wrap; }                                                       /* a narrow panel wraps a row rather than crushing its boxes */
+  #mixEd .bktrow select.grow { flex: 1 1 200px; min-width: 140px; overflow: hidden; text-overflow: ellipsis; }   /* a sleeve's name takes the room left on its row; the allocation stays beside it */
+  #mixEd .mixnote { color: #9aa3ad; font-size: 11px; }
   .bkdate { color-scheme: dark; box-sizing: border-box; width: 120px; background: #20242b; color: #cfd6de; border: 1px solid #313842; border-radius: 4px; font: inherit; font-size: 11px; padding: 1px 2px; }
   .bkfix { color: #9aa3ad; font-size: 11px; }
   #chartHead { display: flex; justify-content: space-between; align-items: center; color: #9aa3ad; margin-top: 8px; }
@@ -1207,6 +1211,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
   const _basket = bt.basket;
   const g = (bt.eq[i] - 1) * 100;
   const _c = E.check;                              // the server's self-audit: held days vs the strategy's own signal, trades, one-day churn
+  const _sk = $("strategy").value;
   const _name = _c.desc ? ({ macd: "MACD", fmacd: "flow-MACD", frate: "flow-MACD-rate" })[_c.desc.key] + " " + (_c.lens || []).join("/") : "";
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
@@ -1215,9 +1220,8 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "turnover days" + (stratOf($("strategy").value).cadence ? " · " + stratOf($("strategy").value).cadence : (stratOf($("strategy").value).reb ? " · rebalanced " + stratOf($("strategy").value).reb : "")) + (stratOf($("strategy").value).volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`);
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket && !_sk.startsWith("mix:") ? "turnover days" + (stratOf($("strategy").value).cadence ? " · " + stratOf($("strategy").value).cadence : (stratOf($("strategy").value).reb ? " · rebalanced " + stratOf($("strategy").value).reb : "")) + (stratOf($("strategy").value).volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`);
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:#ffb454">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
-  const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
     const sd = activeInds.find(d => d.id === signalIndId);
@@ -4365,7 +4369,7 @@ function mixEdFor(sk) {
 function mixWhy(m) {                                 // why the mix cannot be saved yet (null: it can)
   if (!m.sleeves.length) { return "add a sleeve"; }
   for (const x of m.sleeves) { if (!x.name || !_savedStrats[x.name]) { return "a sleeve names a saved strategy"; } if (!(x.allocation > 0)) { return "a sleeve's allocation is above 0"; } }
-  if (m.reset !== "month" && m.reset !== "never") { return "choose the reset"; }
+  if (!m.reset) { return "choose the reset"; }
   if (m.borrowing == null || !(m.borrowing >= 0)) { return "type the borrowing (0 for none)"; }
   if (!m.name.trim()) { return "name it"; }
   return null;
@@ -4376,14 +4380,14 @@ function mixEdRender() {
   const m = mixEdFor(sk), esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const opt = (v, t, cur) => `<option value="${esc(v)}"${String(v) === String(cur == null ? "" : cur) ? " selected" : ""}>${esc(t)}</option>`;
   const names = Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe);   // a sleeve names what it trades
-  let h = `<div class="rline"><span class="rword">mix</span><input data-mf="name" value="${esc(m.name)}" placeholder="its name" style="width:220px"></div>`;
-  m.sleeves.forEach((x, i) => { h += `<div class="rline"><span class="rword">sleeve</span><select data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="rword">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:60px" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"><button data-mact="del" data-i="${i}" title="remove this sleeve">\u2715</button></div>`; });
-  h += `<div class="rline"><button data-mact="add">+ sleeve</button></div>`;
-  h += `<div class="rline"><span class="rword">reset</span><select data-mf="reset">${opt("", "choose ...", m.reset) + opt("month", "to the allocations at the first candle of each month", m.reset) + opt("never", "never", m.reset)}</select></div>`;
-  h += `<div class="rline"><span class="rword">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:60px"><span class="rword">% a year, on the positions beyond the equity; idle cash earns nothing</span></div>`;
+  let h = `<div class="bktrow"><span class="bklbl">mix</span><input data-mf="name" value="${esc(m.name)}" placeholder="its name" style="flex:1 1 auto"></div>`;
+  m.sleeves.forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><select class="grow" data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
+  h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="add">+ sleeve</button></div>`;
+  h += `<div class="bktrow"><span class="bklbl">reset</span><select class="grow" data-mf="reset">${opt("", "choose ...", m.reset) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, "to the allocations at the first candle of each " + o.textContent + " candle", m.reset)).join("") + opt("never", "never", m.reset)}</select></div>`;
+  h += `<div class="bktrow"><span class="bklbl">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:52px;flex:none"><span class="mixnote">% a year, on the positions beyond the equity \u00b7 idle cash earns nothing</span></div>`;
   const sum = m.sleeves.reduce((a, x) => a + (+x.allocation || 0), 0), why = mixWhy(m);
-  h += `<div class="rline muted" style="font-size:11px">the allocations sum to ${sum.toFixed(2)}${sum > 1 ? " \u00b7 the excess is borrowed" : ""}${why ? " \u00b7 unfinished: " + esc(why) : _savedMixes[m.name] && canon(_savedMixes[m.name]) !== canon({ sleeves: m.sleeves, reset: m.reset, borrowing: m.borrowing }) ? " \u00b7 edited: replace it to run the edit" : ""}</div>`;
-  h += `<div class="rline"><button data-mact="save"${why ? " disabled" : ""}>${_savedMixes[m.name] ? "replace" : "save"}</button>${_savedMixes[m.name] ? ` <button data-mact="delete">delete</button>` : ""}<span class="muted" style="font-size:11px"> ${esc(_mixSay)}</span></div>`;
+  h += `<div class="bktrow"><span class="bklbl"></span><span class="mixnote">the allocations sum to ${sum.toFixed(2)}${sum > 1 ? " \u00b7 the excess is borrowed" : ""}${why ? " \u00b7 unfinished: " + esc(why) : _savedMixes[m.name] && canon(_savedMixes[m.name]) !== canon({ sleeves: m.sleeves, reset: m.reset, borrowing: m.borrowing }) ? " \u00b7 edited: replace it to run the edit" : ""}</span></div>`;
+  h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="save"${why ? " disabled" : ""}>${_savedMixes[m.name] ? "replace" : "save"}</button>${_savedMixes[m.name] ? ` <button data-mact="delete">delete</button>` : ""}<span class="mixnote"> ${esc(_mixSay)}</span></div>`;
   box.innerHTML = h; box.style.display = "";
 }
 $("mixEd").addEventListener("change", e => {

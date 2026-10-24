@@ -6,7 +6,7 @@ the Strategy pane: the same record as one strategy's (what is held at each candl
 sleeve, the ledger reconciled to the curve less the interest) and each sleeve's own path beside the mix's.
 
   A SAVED MIX (library/data/saved_mixes.json beside the saved strategies - paths.MIXES; one reader, one writer, written whole):
-  {name: {"sleeves": [{"name": a saved strategy's name, "allocation": 1.0}, ...], "reset": "month" | "never", "borrowing": 0.06}}
+  {name: {"sleeves": [{"name": a saved strategy's name, "allocation": 1.0}, ...], "reset": a candle size (1M: each month) | "never", "borrowing": 0.06}}
   (borrowing: a rate a year). A sleeve is a saved strategy that trades a universe, run as the chart would run it from the spec the page
   built when it was saved (recipe["spec"] - the page is the one builder of a rule's spec); its book is the slot book (strategy.account),
   every sleeve on ONE grid of candles of the pane's size over the window.
@@ -14,8 +14,9 @@ sleeve, the ledger reconciled to the curve less the interest) and each sleeve's 
   handed allocation x 1; between resets a sleeve's money follows its own book - money = allocation x base x V(k) / V(k at the last
   reset); the money in positions = the sum of each sleeve's money x its invested share; a candle's interest = borrowing x the years
   elapsed since the candle before x max(0, positions - the equity at the candle before), taken from the base; the equity = the base +
-  the sum over sleeves of (money - allocation x base); at a reset (the first candle whose trading day lies in a new month - a calendar
-  unit, the same at every size) the base becomes the equity at the candle before and every sleeve is handed allocation x base again.
+  the sum over sleeves of (money - allocation x base); at a reset (the first candle of each candle of the reset's size - a month's, read
+  with the calendar's size API, the same rule at every size) the base becomes the equity at the candle before and every sleeve is
+  handed allocation x base again.
   THE LEDGER is exact: each sleeve's trades are read per reset segment (trades.in_window from the segment's base to its end, results in
   units of the sleeve's value at the base, times the sleeve's allocation of that segment), a part's result carrying its share of the
   earlier segments' open results; realized + open - interest = the curve, residual 0.
@@ -37,7 +38,7 @@ import fileio
 import paths
 import trades as T
 
-RESETS = ("month", "never")
+NEVER = "never"                                    # the reset's other choice: a candle size (1M: the first candle of each month - the research's), or never
 _LOCK = threading.Lock()
 
 
@@ -64,8 +65,11 @@ def check(m):
             raise ValueError("a sleeve is a saved strategy's name and its allocation: %r" % (s,))
         if not isinstance(s["allocation"], (int, float)) or isinstance(s["allocation"], bool) or not (s["allocation"] > 0):
             raise ValueError("a sleeve's allocation is a number above 0 (1 = the whole equity): %r" % (s["allocation"],))
-    if m.get("reset") not in RESETS:
-        raise ValueError("a mix resets to its allocations monthly or never: %r" % (m.get("reset"),))
+    if m.get("reset") != NEVER:
+        try:
+            XT.size_of(m.get("reset"))                                            # a candle size (the first candle of each one), or never
+        except ValueError:
+            raise ValueError("a mix resets to its allocations at the first candle of each candle of a size (1M: each month), or never: %r" % (m.get("reset"),))
     if not isinstance(m.get("borrowing"), (int, float)) or isinstance(m["borrowing"], bool) or m["borrowing"] < 0:
         raise ValueError("a mix's borrowing is a rate a year, 0 or more: %r" % (m.get("borrowing"),))
     return m
@@ -117,11 +121,10 @@ def _weights(h):
     return {k: float(x) for k, x in h.items()}
 
 
-def _month(cal, starts, k):
-    """The month of the trading day the candle lies in - the calendar's own fact (never the month of a moment's wall clock: a day's last
-    candle ends after midnight in Tokyo)."""
-    d = int(XT.days_of(cal, np.array([int(starts[k])], dtype=np.int64))[0])
-    return cal.dates[d][:7] if d >= 0 else None
+def _unit(cal, starts, k, size):
+    """The candle of the reset's size holding this candle's start (its start, nanoseconds): a reset falls on the first candle of a new one."""
+    sp = XT.span(cal, int(starts[k]), size)
+    return int(sp[0]) if sp is not None else None
 
 
 def combine(G, sleeves, a, b, reset, borrowing):
@@ -145,7 +148,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
         vals[s][a] = alloc[s]
     yr = 365.25 * 86400 * 1e9
     for k in range(a + 1, b + 1):
-        if reset == "month" and _month(cal, starts, k) != _month(cal, starts, k - 1):
+        if reset != NEVER and _unit(cal, starts, k, reset) != _unit(cal, starts, k - 1, reset):
             base = eq[k - 1]
             alloc = [x * base for x in allocs]
             k_reset = k - 1
@@ -361,7 +364,7 @@ def _selftest():
     acctB = S.account(G, [("Y", [F(2, "BUY", 50, "turn")])], 6, ("slots", 1))
     sleeves = [{"name": "A", "allocation": 1.0, "acct": acctA}, {"name": "B", "allocation": 1.0, "acct": acctB}]
     # no borrowing, never reset: the mix = 1 + (A - 1) + (B - 1) with A = X / 100 while held then 1.2, B = Y / 50 from candle 2
-    bt0, led0, _x = combine(G, sleeves, 0, 6, "never", 0.0)
+    bt0, led0, _x = combine(G, sleeves, 0, 6, NEVER, 0.0)
     want0 = [1.0, 1.0, 1.1, 1.15 + 0.04, 1.2 + 0.08, 1.2 + 0.10, 1.2 + 0.12]
     chk("TWO SLEEVES, NO BORROWING, NEVER RESET: the mix's equity = 1 + (A's path - 1) + (B's path - 1) at every close; both names held at candle 3 with their share of the mix; X gone from candle 4",
         all(abs(x - y) < 1e-12 for x, y in zip(bt0["eq"], want0)) and set(bt0["held"][3]) == {"X", "Y"} and abs(bt0["held"][3]["X"] - 1.15 / want0[3]) < 1e-12 and abs(bt0["held"][3]["Y"] - 1.04 / want0[3]) < 1e-12
@@ -370,18 +373,18 @@ def _selftest():
         abs(led0["realized"] - 0.2) < 1e-12 and abs(led0["openPnl"] - 0.12) < 1e-12 and abs(led0["resid"]) < 1e-12 and led0["interest"] == 0.0
         and all(e.get("sleeve") in ("A", "B") for e in led0["ev"]) and [L["sleeve"] for L in bt0["legs"]] == ["A", "B"], (led0["realized"], led0["openPnl"], led0["resid"]))
     # borrowing 50 % a year, never reset: at candle 2 the positions are 1.1 + 1.0 = 2.1 against an equity of 1.0 at candle 1 -> interest 0.5 x dt x 1.1
-    bt1, led1, _x = combine(G, sleeves, 0, 6, "never", 0.5)
+    bt1, led1, _x = combine(G, sleeves, 0, 6, NEVER, 0.5)
     yr = 365.25 * 86400 * 1e9
     dt2 = (int(ends[2]) - int(ends[1])) / yr
     i2 = 0.5 * dt2 * (2.1 - 1.0)
     chk("BORROWING ON THE NET DEBIT: candle 2's interest = the rate x the days elapsed x (positions 2.1 - the equity 1.0 the candle before), taken from the equity; the ledger's interest total; realized + open - interest = the curve",
         abs(bt1["eq"][2] - (1.1 - i2)) < 1e-12 and bt1["interest"] > i2 and abs(led1["resid"]) < 1e-12 and abs(led1["realized"] + led1["openPnl"] - led1["interest"] - (bt1["eq"][6] - 1.0)) < 1e-12, (bt1["eq"][2], 1.1 - i2, led1))
     # a monthly reset: 02-03 is the first candle of February (index 4): the base becomes the equity at candle 3 and each sleeve is handed 1 x that again
-    bt2, led2, _x = combine(G, sleeves, 0, 6, "month", 0.0)
+    bt2, led2, _x = combine(G, sleeves, 0, 6, "1M", 0.0)
     e3 = want0[3]
     # from candle 4 on: A's money = e3 x (120 / 115), B's money = e3 x (54 / 52) at candle 4 -> equity = e3 + (A - e3) + (B - e3)
     want4 = e3 + e3 * (120 / 115 - 1) + e3 * (54 / 52 - 1)
-    chk("A MONTHLY RESET at the first candle of February: the base is the equity at the candle before, each sleeve handed its allocation x the base again - the equity at candle 4 by hand; the ledger still reconciles exactly across the reset (a part's result carries its earlier segment's open move)",
+    chk("A RESET AT THE FIRST CANDLE OF EACH 1M CANDLE (February's first): the base is the equity at the candle before, each sleeve handed its allocation x the base again - the equity at candle 4 by hand; the ledger still reconciles exactly across the reset (a part's result carries its earlier segment's open move)",
         dates[4] >= "2025-02-01" and dates[3] < "2025-02-01" and abs(bt2["eq"][4] - want4) < 1e-12 and abs(led2["resid"]) < 1e-12 and abs(led2["realized"] + led2["openPnl"] - (bt2["eq"][6] - 1.0)) < 1e-12
         and abs(sum(led2["pnl"]) - (bt2["eq"][6] - 1.0)) < 1e-12, (bt2["eq"], want4, led2["resid"]))
     chk("EACH SLEEVE'S OWN PATH beside the mix: A = its book alone (1.2 at the end), B = Y / 50; and its money in the mix at each close",
@@ -393,15 +396,16 @@ def _selftest():
             return False
         except ValueError:
             return True
-    chk("A MIX IS CHECKED: no sleeves, a sleeve without its allocation, an allocation of 0, a reset the mix has not, a negative borrowing - refused by name; the whole accepted",
-        refused(lambda: check({"sleeves": [], "reset": "month", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a"}], "reset": "month", "borrowing": 0.06}))
-        and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 0}], "reset": "month", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "week", "borrowing": 0.06}))
-        and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "never", "borrowing": -1})) and check({"sleeves": [{"name": "a", "allocation": 1.5}], "reset": "never", "borrowing": 0}) is not None)
+    chk("A MIX IS CHECKED: no sleeves, a sleeve without its allocation, an allocation of 0, a reset that is no size, a negative borrowing - refused by name; the whole accepted (a size, or never)",
+        refused(lambda: check({"sleeves": [], "reset": "1M", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a"}], "reset": "1M", "borrowing": 0.06}))
+        and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 0}], "reset": "1M", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "month", "borrowing": 0.06}))
+        and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": NEVER, "borrowing": -1})) and check({"sleeves": [{"name": "a", "allocation": 1.5}], "reset": NEVER, "borrowing": 0}) is not None
+        and check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "1W", "borrowing": 0}) is not None)
     import tempfile
     from pathlib import Path
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "mixes.json"
-        m = {"sleeves": [{"name": "frontier · ibs", "allocation": 1.0}, {"name": "bear", "allocation": 0.5}], "reset": "month", "borrowing": 0.06}
+        m = {"sleeves": [{"name": "frontier · ibs", "allocation": 1.0}, {"name": "bear", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}
         save("the frontier", m, p)
         got = every(p)
         chk("THE STORE: a mix saved under its name, read back whole, deleted by name; a nameless save refused", got == {"the frontier": m} and delete("the frontier", p) == {} and refused(lambda: save("", m, p)), got)

@@ -4269,8 +4269,8 @@
   // monthly, no borrowing - saved, run through the Strategy pane; the mix's equity by hand from the two sleeves' own paths (the research's rule:
   // each sleeve handed its allocation x the base at the first candle of each month, the equity = base + sum of (money - allocation x base));
   // every trade and event names its sleeve; the ledger reconciles; a line per sleeve served; the mix deleted at the end
-  await step("the mix: two saved sleeves with allocations 1 and 1 through the editor, reset monthly, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted", async () => {
-    const NAME = "the mix: two saved sleeves with allocations 1 and 1 through the editor, reset monthly, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted";
+  await step("the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted", async () => {
+    const NAME = "the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted";
     const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite \u00b7 two sleeves";
     let ok = false, note = "";
     try {
@@ -4284,11 +4284,14 @@
       const unfinished0 = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "save").disabled;          // nothing typed: unfinished, cannot be saved
       set('[data-mf="name"]', MIX);
       for (let i = 0; i < 2; i++) { click("add"); set('[data-mf="sleeve"][data-i="' + i + '"]', names[i]); set('[data-mf="allocation"][data-i="' + i + '"]', "1"); }
-      set('[data-mf="reset"]', "month"); set('[data-mf="borrowing"]', "0");
+      const resetPick = "1D";                                                                   // the reset at the pane's own candle size (the size every request of this step runs at): a reset at every candle, so the rule by hand needs no grouping (the month boundary is mix.py's own rig)
+      if (![...ed.querySelectorAll('[data-mf="reset"] option')].some(o => o.value === resetPick)) { throw new Error("the reset select does not offer the pane's size"); }
+      set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
       const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing";
+      const oneRow = [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
       click("save");
       await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
-      const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === "month" && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
+      const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === resetPick && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
       panelOpen = true; _dockOpen.chart = true; render();                                     // the strategy side panel open: it draws the pick's record
       const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
@@ -4297,19 +4300,20 @@
       const M = J.bt, n = M.eq.length;
       const singles = await Promise.all(names.map(nm => { const R = _savedStrats[nm]; return bt("signal", "&ticker=" + encodeURIComponent(R.universe.list[0]) + "&spec=" + encodeURIComponent(R.spec) + "&col=" + encodeURIComponent(R.spec) + "&exec=open"); }));
       const sameN = singles.every(s => s.bt.eq.length === n) && M.sleeves.length === 2 && M.sleeves.every((sl, i) => sl.eq.length === n && sl.name === names[i]);
-      // by hand: the research's rule over the two sleeves' own paths (the pane's served singles), reset at the first candle of each month, no borrowing
-      const month = k => nyLabel(M.starts[k]).slice(0, 7);
+      // by hand: the research's rule over the two sleeves' own paths (the pane's served singles), reset at every candle (the reset's size is the pane's), no borrowing:
+      // each candle the base is the equity before, each sleeve handed that base, so the equity = base x (1 + the sum of the sleeves' moves over the candle)
       let base = 1.0, alloc = [1.0, 1.0], kr = 0; const hand = [1.0];
       for (let k = 1; k < n; k++) {
-        if (month(k) !== month(k - 1)) { base = hand[k - 1]; alloc = [base, base]; kr = k - 1; }
+        base = hand[k - 1]; alloc = [base, base]; kr = k - 1;
         const vals = singles.map((s, i) => alloc[i] * s.bt.eq[k] / s.bt.eq[kr]);
         hand.push(base + vals.reduce((a, v, i) => a + v - alloc[i], 0));
       }
-      let maxDiff = 0; for (let k = 0; k < n && sameN; k++) { maxDiff = Math.max(maxDiff, Math.abs(M.eq[k] - hand[k])); }
+      let maxDiff = 0, kFirst = null; for (let k = 0; k < n && sameN; k++) { const d_ = Math.abs(M.eq[k] - hand[k]); maxDiff = Math.max(maxDiff, d_); if (kFirst == null && d_ > 1e-9) { kFirst = k; } }
+      const whereDiff = kFirst == null ? "" : " (first at " + kFirst + " " + nyLabel(M.starts[kFirst]) + ": served " + M.eq[kFirst].toFixed(6) + " by hand " + hand[kFirst].toFixed(6) + "; reset " + saved.reset + ")";
       const sleevesOwn = sameN && singles.every((s, i) => Math.abs(s.bt.eq[n - 1] - M.sleeves[i].eq[n - 1]) < 1e-9);   // the served per-sleeve line IS the sleeve's own run
       const legsOk = M.legs.length === singles.reduce((a, s) => a + s.bt.legs.length, 0) && M.legs.every(L => names.includes(L.sleeve)) && M.legs.length > 4;
       const Ld = J.ledger, ledgerOk = Math.abs(Ld.resid) < 1e-9 && Ld.ev.every(e => names.includes(e.sleeve)) && Ld.interest === 0 && Math.abs(Ld.realized + Ld.openPnl - (M.eq[n - 1] - 1)) < 1e-9;
-      const resets = [...new Set(M.starts.map((_s, k) => month(k)))].length - 1;
+      const resets = n - 1;
       // the pane itself: the pick runs, the summary names the mix
       await until(() => { render(); const h = ($("sideHead") || {}).textContent; return /mix/.test(h) && h.includes(MIX) && !/backtesting|computing/.test(h); }, 120000);   // the pane's own run (its own window) lands
       const head = ($("sideHead") || {}).textContent.replace(/\s+/g, " "), headOk = /mix/.test(head) && head.includes(MIX) && /2 sleeves/.test(head);
@@ -4318,8 +4322,8 @@
       click("delete");
       await until(() => !_savedMixes[MIX], 10000);
       const deleted = !_savedMixes[MIX] && ![...$("strategy").options].some(o => o.value === "mix:" + MIX);
-      ok = unfinished0 && orderOk && savedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && resets > 50 && headOk && rowsName && deleted;
-      note = "unfinished until typed " + unfinished0 + " \u00b7 the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + " \u00b7 saved as typed " + savedOk + " \u00b7 " + n + " candles, " + resets + " monthly resets, the mix vs the rule by hand max diff " + maxDiff.toExponential(1)
+      ok = unfinished0 && orderOk && oneRow && savedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && headOk && rowsName && deleted;
+      note = "unfinished until typed " + unfinished0 + " \u00b7 the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " \u00b7 saved as typed " + savedOk + " \u00b7 " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
         + " \u00b7 a line per sleeve = its own run " + sleevesOwn + " \u00b7 trades " + M.legs.length + " each with its sleeve " + legsOk + " \u00b7 ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " \u00b7 the pane: " + headOk + " (" + head.slice(0, 80) + ") \u00b7 ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") \u00b7 deleted " + deleted;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
     finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; _listKey = ""; render(); }
