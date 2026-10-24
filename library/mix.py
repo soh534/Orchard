@@ -291,8 +291,9 @@ def run(cfg):
     spy = dq.holder_of("SPY", ds)
     names = [tk for _sl, _c, books, _h, _o in runs for tk, _f in books] + ([spy] if spy else [])
     g0 = XT.back(cal, t0, 2, res)
-    res_b = S.book_res(cal, res, [own for _sl, _c, _b, _h, own in runs])   # THE MIX'S BOOK CANDLES (2026-10-24): the finest of its sleeves' own and the chart's
-    G, Gb = S.grids(names, res, res_b, g0, int(ds["matrix"]["starts"][0]), t1)   # the chart's candles (the view, the pane's span) and the book's (the record, the whole history)
+    owns = [own for _sl, _c, _b, _h, own in runs]
+    own_m, res_b = S.own_res(cal, owns), S.book_res(cal, res, owns)       # THE MIX'S OWN CANDLES (the finest of its sleeves') and its book's inside the span (the finer of those and the chart's) - 2026-10-24
+    G, Gb = S.grids(names, res, own_m, res_b, g0, int(ds["matrix"]["starts"][0]), t1)   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(res))
