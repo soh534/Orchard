@@ -2090,7 +2090,7 @@ function ruleTradesHtml(d, esc) {
     + [["", "this chart"], ...UNIVERSES(), ["list", "a list ..."]].map(([v, t]) => `<option value="${v}"${uk === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>`
     + (uk === "list" ? `<input data-p="rule" data-f="universeList" placeholder="tickers, comma-separated" style="width:260px" value="${esc([...(u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))), ...(d.unknownTickers || [])].join(", "))}" title="the names, as tickers: each resolved to the security holding it now">`
       + ((d.unknownTickers || []).length ? `<span style="color:#ff4dd2;font-size:11px"> no security holds ${esc(d.unknownTickers.join(", "))} now</span>` : "") : "")   // a typed name no security holds stays in the box and is said (chip state, so a redraw keeps it)
-    + (uk ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">names${d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : ""}</span>` : "")
+    + (uk ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">${d.slots === 1 ? "name at a time" : "names" + (d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : "")}</span>` : "")
     + `</div></div>`;
 }
 function ruleExecHtml(d, esc) {                      // the editor's execution row: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides
@@ -2182,7 +2182,7 @@ function ruleText(d) {                               // the rule as one line of 
   const R = d.rule; if (!R) { return "(no rule)"; }
   if (ruleOld(d)) { return ruleOldWhy(d) + " - remove it and add it again"; }
   const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(ruleLineWords).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
-  return (d.universe ? "on " + universeWords(d) + (d.slots >= 1 ? " \u00b7 up to " + d.slots + " names, 1/" + d.slots + " each" : "") + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
+  return (d.universe ? "on " + universeWords(d) + (d.slots === 1 ? " \u00b7 one name at a time" : d.slots >= 1 ? " \u00b7 up to " + d.slots + " names, 1/" + d.slots + " each" : "") + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
 let _ruleEdId = null;                                // the strategy chip whose editor is open
 function ruleEdRender() {
