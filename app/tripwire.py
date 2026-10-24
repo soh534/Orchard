@@ -66,6 +66,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("built-in-unit", "market time converted through a built-in minute, or a session's minutes as a number",
      r"[*/]\s*60_?000\b|\b60_?000\s*[*/]|\b390\b|\b1440\b"
      r"|\b60\s*\*\s*(?:XT\.)?NS\b|\b(?:XT\.)?NS\s*\*\s*60\b|\b60\s*\*\s*1_?000\b|\b60_?000_?000_?000\b", False),   # the minute in other spellings: never a disguise
+    ("colour-literal", "a colour written as a literal in code (the page's colours are tokens in its stylesheet, read through var() and tone())",
+     r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\brgba?\(\s*\d", True),
     ("day-api", "the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date",
      _CAL + r"(?:index|has|open|close|moc_cutoff|parts|part_arrays|opens|closes|dates|period_last|schedule|first_open_after"
      r"|first_cutoff_at_or_after|last_opened|last_closed|session_at|overlapping)\b"

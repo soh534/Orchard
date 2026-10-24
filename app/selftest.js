@@ -4987,6 +4987,25 @@
     finally { Object.assign(_dockOpen, dockWas); _dockOpen.map = wasOpen; paneSet("map", curWas); _dockKey = ""; paint(); }
     log(ok, "a closed pane keeps no work in flight: the treemap's frame asked at a fresh cursor is in flight on its pane; closing the pane cancels it at once - no task of the pane, no job bar, no new treemap request afterwards", note);
   });
+  await step("the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the dark one returns when it is removed; the stylesheet holds no colour literal outside its token blocks", async () => {
+    let note = "", ok = false;
+    const lum = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c); return m ? (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255 : NaN; };
+    try {
+      const darkUp = tone("up"), darkBg = getComputedStyle(document.body).backgroundColor, darkMid = PALETTE(0.5);
+      document.documentElement.dataset.theme = "light"; themeApply(); paint();
+      const cs = getComputedStyle(document.body), lightBg = cs.backgroundColor, lightInk = cs.color, lightUp = tone("up"), lightMid = PALETTE(0.5);
+      const groundLight = lum(lightBg) > 0.85, inkDark = lum(lightInk) < 0.3, rebuilt = lightUp !== darkUp && lightMid !== darkMid && SLEEVE_PAL[2] === lightUp;
+      const legbar = lum(getComputedStyle($("legbar")).backgroundColor) > 0.8;              // a styled element repainted from the tokens
+      let literals = 0, rules = 0;                                                            // the stylesheet: no literal outside the token blocks
+      for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch (e) { continue; } for (const r of rs) { if (r.selectorText && /^:root/.test(r.selectorText)) { continue; } if (r.cssRules) { for (const rr of r.cssRules) { if (rr.selectorText && /^:root/.test(rr.selectorText)) { continue; } rules++; if (/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\(\s*\d/i.test(rr.cssText.replace(/var\([^)]*\)/g, ""))) { literals++; } } continue; } rules++; if (/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\(\s*\d/i.test((r.cssText || "").replace(/var\([^)]*\)/g, ""))) { literals++; } } }
+      delete document.documentElement.dataset.theme; themeApply(); paint();
+      const back = getComputedStyle(document.body).backgroundColor === darkBg && tone("up") === darkUp;
+      ok = groundLight && inkDark && rebuilt && legbar && literals === 0 && rules > 50 && back;
+      note = "light: ground " + lightBg + " ink " + lightInk + " up " + lightUp + " ramp mid " + lightMid + " (dark up " + darkUp + ") · legbar light=" + legbar + " · stylesheet rules " + rules + ", literals outside the token blocks " + literals + " · back to dark=" + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { delete document.documentElement.dataset.theme; themeApply(); paint(); }
+    log(ok, "the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the dark one returns when it is removed; the stylesheet holds no colour literal outside its token blocks", note);
+  });
   await step("treemap: the world universe draws every served atom, funds included", async () => {
     const wasU = $("mapUniverse").value, wasG = $("mapGroup").value, wasS = $("sizeMetric").value;
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
