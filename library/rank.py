@@ -16,6 +16,7 @@ machine), and a name's rank is its place: 1 = the largest. The one rule at every
   split(spec) -> (kind, line) or None (not a rank spec)      is_spec(spec)
 
 Run: python rank.py (rigs on a matrix built in memory)."""
+import functools
 import re
 import sys
 
@@ -32,8 +33,10 @@ _SPEC = re.compile(r"^rank~u([a-z0-9]+)\((.+)\)$")
 _TABLES = {}                                      # (spec, size, parts, the world's mtime) -> the table: the whole history, once per process
 
 
+@functools.lru_cache(maxsize=None)
 def split(spec):
-    """'rank~usp500(sma:50(dollars))' -> ('sp500', 'sma:50(dollars)'); None when not a rank spec; a bad universe or line refused by name."""
+    """'rank~usp500(sma:50(dollars))' -> ('sp500', 'sma:50(dollars)'); None when not a rank spec; a bad universe or line refused by name.
+    A pure reading of the string, memoized (2026-10-24: the engine asked it at every candle fetch)."""
     m = _SPEC.match(spec) if isinstance(spec, str) else None
     if m is None:
         return None

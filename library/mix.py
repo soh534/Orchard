@@ -196,6 +196,9 @@ def combine(G, sleeves, a, b, reset, borrowing):
             legs.append(L)
     order = sorted(range(len(legs)), key=lambda i: (legs[i]["inIdx"], i))
     legs = [legs[i] for i in order]
+    leg_at = {}                                                   # (sleeve, ticker, entry candle, entry price) -> the first leg with that key (one lookup per trade, never a search over every leg)
+    for i, L in enumerate(legs):
+        leg_at.setdefault((L["sleeve"], L["ticker"], L["inIdx"], L["inPrice"]), i)
     # THE LEDGER, exact per reset segment: a sleeve's trades read from each segment's base to its end in units of the sleeve's value
     # there, times the sleeve's allocation of that segment; a part sold later carries its share of the earlier segments' open results
     ev, pnl_by_leg, realized, open_pnl = [], {}, 0.0, 0.0
@@ -223,7 +226,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
                         rec["open"] += f * x["open"] * (still / h_e)
         for rec in per_trade.values():
             t_ = rec["trade"]
-            k_leg = next((i for i, L in enumerate(legs) if L["sleeve"] == sleeves[s]["name"] and L["ticker"] == t_["key"] and L["inIdx"] == t_["a"] and L["inPrice"] == t_["p0"]), None)
+            k_leg = leg_at.get((sleeves[s]["name"], t_["key"], t_["a"], t_["p0"]))
             side = t_["side"]
             e0 = rec["e0"] if rec["e0"] is not None else 0.0
             k_at = max(t_["a"], a)

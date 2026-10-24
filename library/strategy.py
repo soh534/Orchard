@@ -338,12 +338,25 @@ _RUNS_MAX = 16
 _RUNS_LOCK = threading.Lock()
 
 
+def reads_key(cfg):
+    """THE CANDLE SIZES A RUN READS, as the key its kept run is found by (2026-10-24): a rule's are its rows' own, the chart's only where a
+    row says 'as the chart' (rule_strategy.read_sizes) - so a rule whose rows all name their candles has one run for every chart size,
+    as its fills are one; any other strategy walks at the chart's candles, so the chart's."""
+    spec = str(cfg.get("spec") or "")
+    if cfg.get("strategy") == "signal" and spec.startswith("rule:"):
+        import indicators as I
+        import rule_strategy as RS
+        import rules as RL
+        return "|".join(RS.read_sizes(RL.decode(I.split_costs(spec)[0]), cfg["res"]))
+    return str(cfg["res"])
+
+
 def _engine_run(cfg):
     """The strategy run by the engine over all the data (the books, the halt and the candle size it decided at - the finest its rows read,
     the chart's when they name none; 2026-10-24), kept per config: the engine reads no candle before it closes, so the run through the
     data's end holds, up to any window end, exactly the fills of the run cut there."""
     import timeline as TL
-    key = (dq._load()["mtime"],) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "res", "own"))
+    key = (dq._load()["mtime"], ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "own"))
     with _RUNS_LOCK:
         hit = _RUNS.get(key)
         if hit is not None:
@@ -681,6 +694,11 @@ def _selftest():
             and [(L_["inT"], L_["outT"]) for L_ in btV["legs"]] == [(L_["inT"], L_["outT"]) for L_ in btB["legs"]] and (btV["a"], btV["b"]) == (0, 3)
             and sorted((e["kind"], e["idx"]) for e in ldV["ev"]) == sorted([("buy", 0), ("sell", 1), ("buy", 2), ("sell", 2)]) and [e["at"] for e in ldV["ev"]] == [e["at"] for e in ldB["ev"]],
             (btV["eq"], want_eq, [(L_["inIdx"], L_["outIdx"]) for L_ in btV["legs"]], [(e["kind"], e["idx"]) for e in ldV["ev"]]))
+        import base64 as _b64b, json as _jsonb
+        spec_d = "rule:" + _b64b.urlsafe_b64encode(_jsonb.dumps({"buy": [{"exec": "next_open", "while": [{"src": "close~s/" + DAY_, "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close~s/" + DAY_, "what": "below", "obj": {"num": 0}}]}]}).encode()).decode()
+        rk = lambda sp, r_: reads_key({"strategy": "signal", "spec": sp, "res": r_})
+        chk("THE RUN'S KEY IS WHAT IT READS: a rule whose rows name 1-day candles has one key on a 1-day and on a 1-month chart; a rule reading 'as the chart' has the chart's; another strategy the chart's",
+            rk(spec_d, DAY_) == rk(spec_d, MO_) and rk(spec_u, DAY_) != rk(spec_u, MO_) and reads_key({"strategy": "netflow", "res": MO_}) == MO_, (rk(spec_d, DAY_), rk(spec_d, MO_), rk(spec_u, DAY_), rk(spec_u, MO_)))
         btI, _l = view(btB, G, G, None)
         chk("the same candles over the same span: the view is the record itself", btI["eq"] == btB["eq"] and btI["legs"] == btB["legs"] and (btI["a"], btI["b"]) == (btB["a"], btB["b"]))
         st2 = np.arange(6, N, 3, dtype=np.int64) * 10 ** 9

@@ -15,6 +15,7 @@ treemap's own (dataset_query.umask: sp500, sp500macro, expanded, world) and thei
   split(spec) -> (n, kind) or None (not a breadth spec)      KINDS - the universes a breadth may be of
 
 Run: python breadth.py (rigs on a matrix built in memory)."""
+import functools
 import re
 import sys
 
@@ -31,9 +32,10 @@ _SPEC = re.compile(r"^breadth:([1-9][0-9]*)~u([a-z0-9]+)$")
 NAME = "breadth"
 
 
+@functools.lru_cache(maxsize=None)
 def split(spec):
     """(n, kind) of a breadth spec - 'breadth:50~usp500' -> (50, 'sp500') - or None when the spec is not one. A universe the treemap does
-    not have is refused by name."""
+    not have is refused by name. A pure reading of the string, memoized (2026-10-24)."""
     if not isinstance(spec, str):
         return None
     m = _SPEC.match(spec)

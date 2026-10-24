@@ -16,6 +16,7 @@ its size is only a parameter value).
   causal_series  runs a series function on the data cut at k and on the full data: the first k values must agree - a leak is caught.
 
 Run: python timeline.py"""
+import functools
 import bisect
 import sys
 
@@ -420,9 +421,11 @@ class WithLines(Source):
         self._in, self._lines = inner, {}
 
     @staticmethod
+    @functools.lru_cache(maxsize=None)
     def _line(name):
         """A universe's line under its own name (breadth), or a security's rank in a universe under the rank's spec tagged with the
-        security ('rank~usp500(sma:50(dollars))~sAAPL@2018-01-02', 2026-10-21)."""
+        security ('rank~usp500(sma:50(dollars))~sAAPL@2018-01-02', 2026-10-21). A pure reading of the string, memoized (2026-10-24: it
+        was re-read at every candle fetch of every source - 8 million times in a cold mix run)."""
         import breadth as _br
         import indicators as _ind
         import rank as _rk
