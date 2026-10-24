@@ -7216,7 +7216,7 @@ function render() {
   const sk = $("strategy").value;
   mixEdRender();                                     // the mix editor under the select, for a mix pick (2026-10-24)
   const stratActive = sk !== "none" && !!stratOf(sk);   // the registry (server metadata) knows every strategy; "none" is the empty state
-  { const bp = $("benchPick"); if (bp) { if (bp.value) { _benchPick = bp.value; } bp.style.display = sk === "signal" ? "none" : ""; } }   // the select, when mounted, holds the choice (a restored view lands in it); hidden for a Signal test
+  { const bp = $("benchPick"); if (bp) { if (bp.value) { _benchPick = bp.value; } bp.style.visibility = sk === "signal" ? "hidden" : "visible"; } }   // the select, when mounted, holds the choice (a restored view lands in it); for a Signal test it is hidden but keeps its box - the header's height never jolts the panel (the suite pins the pixels)
   _benchLabel = sk === "signal" ? "buy & hold" : _benchPick;   // the benchmark line's name: the chosen security (2026-10-25), or the test's own stock held
   // A VISIBLE KNOB THE STRATEGY IGNORES IS A LIE ("if you saw the ui yourself, you wouldn't think it would
   // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
@@ -8052,7 +8052,7 @@ function render() {
     else if (panelState === "computing") { panelBlank(`<b style="color:var(--amber)">backtesting ${stratOf(sk) ? stratOf(sk).label : sk}${sk === "signal" ? " on " + _sigStock : ""} · ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }   // the Signal test names its subject while it computes: the test IS "this rule on this stock" (2026-09-28: the head said only "Signal test" until the numbers landed, so the stock the test took was invisible for the whole first run)
     else if (panelState === "empty") {           // panel open, NO strategy: an honest empty state (the selector row above it is the invitation)
       panelBlank('<span class="muted">no strategy — pick one above to backtest it</span>');
-      if ($("benchHead")) { $("benchHead").textContent = "equity"; } if ($("benchPick")) { $("benchPick").style.display = "none"; }   // the words alone: the header's first child holds the benchmark choice too (2026-10-25 - writing its text wiped the select, and the next render read a null)
+      if ($("benchHead")) { $("benchHead").textContent = "equity"; } if ($("benchPick")) { $("benchPick").style.visibility = "hidden"; }   // the words alone: the header's first child holds the benchmark choice too (2026-10-25 - writing its text wiped the select, and the next render read a null)
     }
   }
   if (stratActive && bt) {
