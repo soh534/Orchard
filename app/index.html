@@ -5096,7 +5096,7 @@ $("rankBody").addEventListener("click", e => {
   else { exitSectors(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
-$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(rankCursor(), rankWin()); } });   // find filters the table live without a full app re-render
+$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(rankCursor(), rankWin()); asking(null); } });   // find filters the table live without a full app re-render
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
@@ -5421,7 +5421,7 @@ const _gsS = lazyStore(
   (kind, sw, metric, j, w, set, res) => "/gderive?name=" + metric + "&kind=" + kind + "&" + structQ(sw) + "&b=" + j + "&" + (String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)) + "&set=" + (set || "sp500") + (res ? "&res=" + encodeURIComponent(res) : ""),   // metric as its tiles) — /gderive per (partition = a structure {win, res, b} as structKey writes it, measure window, metric, size): comove.group_scores
   d => ({ undef: !!d.undef, values: d.values || {} }),
   () => { _stockKey = ""; render(); });              // a landed score set is a frame input: repaint resolves the held frame
-function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
+function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); asking(null); } }   // render() reaches both panes; the pane alone repaints itself
 function _cmvPulse(sel) {
   if (sel.empty()) { return; }
   const s0 = sel.attr("stroke"), w0 = sel.attr("stroke-width");
@@ -5994,7 +5994,7 @@ function _cursorFlush() {
   _cmvScrub = p2.scrub;
   try {
     if (p2.map) { render(); }                      // render() repaints the pane and the List too when their docks are open
-    else { if (p2.pane) { drawComoveView(); } if (p2.rank && _dockOpen.rank && paneSlots("rank")) { renderRankPanel(rankCursor(), rankWin()); } }
+    else { if (p2.pane) { drawComoveView(); } if (p2.rank && _dockOpen.rank && paneSlots("rank")) { renderRankPanel(rankCursor(), rankWin()); } asking(null); }
   } finally { _cmvScrub = false; }
   if (p2.save) { queueSave(); }
 }
@@ -6701,7 +6701,7 @@ function _cmvHoldEnd() { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold
 function paneFrameReady() { return _worldGate(worldEnsure()).ready; }   // the gate in question form, for the play loop
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 function render() {
-  _touchedPass = {};                               // a render pass begins: what the panes ask from here on is what keeps a task alive (taskSweepPanes at the pass's end)
+  _touchedPass = {}; asking(null);                 // a render pass begins under no pane: what the panes ask from here on is what keeps a task alive (taskSweepPanes at the pass's end); each pane's scope ends where its render returns
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
   { // the co-move pane's own cursor: its own moment (the live edge until it is moved) every render)
@@ -6804,7 +6804,7 @@ function render() {
 
   if (dockPresent.rank && paneSlots("rank")) {
     if (applyCursorRange("rank").moved) { rankAtSync(); }
-    renderRankPanel(rankCursor(), rankWin());
+    renderRankPanel(rankCursor(), rankWin()); asking(null);   // the List's asks end with its render: what follows in the pass is no pane's
   }
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }
@@ -7545,7 +7545,8 @@ function render() {
     _mapSub = false; _mapWaitSince = 0; setBar($("status"), null);
     if (!$("status")._jobPoll) { $("status").textContent = (_pickNote && performance.now() - _pickNote.at < 8000) ? _pickNote.text : ""; }
   }
-  if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
+  asking(null);                                    // the treemap's asks end here
+  if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); asking(null); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
 
   asking("strategy");
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
@@ -7606,6 +7607,7 @@ function render() {
   } else if (stratActive && !bt && !(E && (E.err || E.empty)) && _btHeldLegs && _btHeldLegs.sk === sk && _btHeldLegs.tk === stockT && _btHeldLegs.sig === (sk === "signal" ? signalIndId : null)) {
     stockLegs = _btHeldLegs.legs; stockAdds = _btHeldLegs.adds;
   }
+  asking(null);                                    // the Strategy pane's asks end here: the chart's are no pane's of the layer (the stores' own wanted-set sweep governs them)
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
   if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || held("SPY"), i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || held("SPY"), i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
