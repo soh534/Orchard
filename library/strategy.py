@@ -197,7 +197,7 @@ def view(bt, Gb, G, led=None):
     at = lambda k: k if k is None or k < 0 else (-1 if k <= before else first[k])
     per = lambda arr: [arr[k] if k is not None and k < len(arr) else None for k in K]
     out = dict(bt)
-    for key in ("held", "eq", "spyEq"):
+    for key in ("held", "eq", "benchEq"):
         if bt.get(key) is not None:
             out[key] = per(bt[key])
     for key in ("dd", "ddBench"):
@@ -453,7 +453,7 @@ def _shares_of(cfg):
 
 
 def backtest(G, cfg, books, a, b, bench=None):
-    """The accounting of the engine's books over the grid's candles a..b -> (the browser's bt object (JSON-ready): held / eq / spyEq / PF /
+    """The accounting of the engine's books over the grid's candles a..b -> (the browser's bt object (JSON-ready): held / eq / benchEq / PF /
     dd / ddBench / legs / basket / a / b, the book's account). The equity is the book's value relative to its value at a's close; every
     position is marked at the candle's close, a fill at its own price. `bench` the benchmark's id (the stock itself for a Signal test, SPY
     otherwise)."""
@@ -469,16 +469,16 @@ def backtest(G, cfg, books, a, b, bench=None):
     held = [_held_of(acct["held"][i]) for i in range(b + 1)] + [None] * (N - b - 1)
     for i in range(b + 1, N):
         held[i] = held[b]
-    spyEq = [None] * N
+    benchEq = [None] * N
     # listed after the window's first candle has no price at `a`; the line is normalised at the first priced candle in the window instead
     # of being dropped whole, and its drawdown runs from there
     ser = G["px"].get(bench) if bench else None
     a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
     if a0 is not None:
         for i in range(a0, b + 1):
-            spyEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
+            benchEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
     legs = [_leg(G, x["trade"], a) for x in T.in_window(acct["trades"], acct["closes"], val, a, b)]
-    bt = {"held": held, "eq": eq, "spyEq": spyEq, "PF": "px", "dd": drawdown_tracks(G, eq, a, b), "ddBench": drawdown_tracks(G, spyEq, a0, b) if a0 is not None else None,
+    bt = {"held": held, "eq": eq, "benchEq": benchEq, "PF": "px", "dd": drawdown_tracks(G, eq, a, b), "ddBench": drawdown_tracks(G, benchEq, a0, b) if a0 is not None else None,
           "legs": legs, "basket": bool(strat.get("basket")), "a": a, "b": b, "benchStart": a0}
     return bt, acct
 
@@ -555,7 +555,7 @@ def _slice(bt, a, b):
     """The bt object over the window's candles alone: every per-candle array cut to a..b, every index relative to a."""
     cut = lambda arr: arr[a:b + 1]
     out = dict(bt)
-    out["held"] = cut(bt["held"]); out["eq"] = cut(bt["eq"]); out["spyEq"] = cut(bt["spyEq"])
+    out["held"] = cut(bt["held"]); out["eq"] = cut(bt["eq"]); out["benchEq"] = cut(bt["benchEq"])
     out["dd"] = {k: {kk: cut(v) for kk, v in d.items()} for k, d in bt["dd"].items()}
     out["ddBench"] = None if bt["ddBench"] is None else {k: {kk: cut(v) for kk, v in d.items()} for k, d in bt["ddBench"].items()}
     out["legs"] = [dict(L, inIdx=L["inIdx"] - a, outIdx=L["outIdx"] - a, **({"parts": [dict(p, outIdx=p["outIdx"] - a) for p in L["parts"]]} if "parts" in L else {}))
@@ -582,8 +582,8 @@ def run(cfg):
         if cfg["ticker"] not in ds["by_t"]:
             raise ValueError("no record for %s" % cfg["ticker"])
     books, halted, own = _engine_run(cfg)
-    spy = dq.holder_of("SPY", ds)
-    bench = cfg["ticker"] if cfg["strategy"] == "signal" else spy
+    bench_id = dq.holder_of(cfg.get("bench") or "SPY", ds)                # THE BENCHMARK (2026-10-25): the security holding the chosen ticker today (SPY, QQQ), as SPY was resolved before
+    bench = cfg["ticker"] if cfg["strategy"] == "signal" else bench_id
     names = [tk for tk, _f in books] + ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"])                     # the candle before the window's first: the position held there is priced from it
     res_b = book_res(cal, cfg["res"], [own])                        # THE BOOK'S CANDLES (2026-10-24): the finer of the strategy's own and the chart's

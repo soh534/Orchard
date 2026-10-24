@@ -980,7 +980,7 @@
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
   </div>
-  <div id="chartHead"><span>equity vs SPY</span><label><input type="checkbox" id="chartLog" checked> log</label></div>
+  <div id="chartHead"><span><span id="benchHead">equity vs</span> <select id="benchPick" title="THE BENCHMARK LINE (2026-10-25): the security held outright over the same candles - SPY or QQQ; a Signal test's benchmark is its own stock"><option value="SPY">SPY</option><option value="QQQ">QQQ</option></select></span><label><input type="checkbox" id="chartLog" checked> log</label></div>
   <svg id="chart"></svg>
   <div id="chartLegend"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
   <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
@@ -1628,7 +1628,7 @@ let _mixEd = null, _mixSay = "";                   // the mix editor's model (fo
 function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); } }).catch(() => {}); }
 function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; } let h = 0; for (const ch of canon(M)) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; } return h.toString(36); }   // the saved mix's content in the request: a replaced mix is a new run
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
-  (sk, W, t0, t1, res, tk, spec, col, ex, own, side) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res
+  (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + "&bench=" + encodeURIComponent(bench || "SPY")
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res }),
   () => { _listKey = ""; _stockKey = ""; render(); },
@@ -1655,7 +1655,7 @@ function signalCfg() {                              // the Signal test's subject
 }
 function btArgs(sk, W, t0, t1, res) {               // the request = every knob the strategy consumes (the server ignores what it does not); the window two moments at the chart's candle size
   const sc = sk === "signal" ? signalCfg() : null;
-  return [sk, W, t0, t1, res, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.own : null, sc ? sc.side : ""];
+  return [sk, W, t0, t1, res, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.own : null, sc ? sc.side : "", _benchPick];   // the benchmark's ticker (2026-10-25): part of the ask
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
   const st = stratOf(sk); if (!st || !st.warmup) { return 0; }
@@ -1861,7 +1861,7 @@ function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; curso
   if (key !== _chartKey) {                    // redraw lines only when data/log/width change
     svg.selectAll("*").remove();
     const ser = [];
-    for (let t = a; t <= b; t++) { if (bt.eq[t] != null) { ser.push(bt.eq[t]); } if (bt.spyEq[t] != null) { ser.push(bt.spyEq[t]); } for (const sl of (bt.sleeves || [])) { if (sl.eq[t] != null) { ser.push(sl.eq[t]); } } }
+    for (let t = a; t <= b; t++) { if (bt.eq[t] != null) { ser.push(bt.eq[t]); } if (bt.benchEq[t] != null) { ser.push(bt.benchEq[t]); } for (const sl of (bt.sleeves || [])) { if (sl.eq[t] != null) { ser.push(sl.eq[t]); } } }
     let lo = d3.min(ser) || 1, hi = d3.max(ser) || 1;
     if (lo === hi) { hi = lo * 1.01 + 1e-6; }
     const y = logY ? d3.scaleLog().domain([Math.max(lo, 1e-6), hi]).range([H0 - pad, pad])
@@ -1871,7 +1871,7 @@ function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; curso
       svg.append("line").attr("x1", pad).attr("x2", W0 - pad).attr("y1", y(1)).attr("y2", y(1))
          .attr("stroke", tone("border-2")).attr("stroke-dasharray", "2,2");
     }
-    svg.append("path").attr("d", pathOf(bt.spyEq)).attr("fill", "none").attr("stroke", tone("ink-4")).attr("stroke-width", 1);
+    svg.append("path").attr("d", pathOf(bt.benchEq)).attr("fill", "none").attr("stroke", tone("ink-4")).attr("stroke-width", 1);
     (bt.sleeves || []).forEach((sl, j) => { svg.append("path").attr("d", pathOf(sl.eq)).attr("fill", "none").attr("stroke", SLEEVE_PAL[j % SLEEVE_PAL.length]).attr("stroke-width", 0.8).attr("opacity", 0.85); });   // each sleeve's own path beside the mix (2026-10-24)
     svg.append("path").attr("d", pathOf(bt.eq)).attr("fill", "none").attr("stroke", tone("blue")).attr("stroke-width", 1.5);
     svg.append("line").attr("id", "chartCursor").attr("y1", pad).attr("y2", H0 - pad)
@@ -1889,8 +1889,8 @@ $("chart").addEventListener("mousemove", e => {
   const bt = _chartCtx.bt;
   const idx = Math.max(bt.a, Math.min(bt.b, Math.round(_chartCtx.x.invert(mx))));
   const pct = v => v != null ? ((v - 1) * 100 >= 0 ? "+" : "") + ((v - 1) * 100).toFixed(1) + "%" : "—";
-  tip.innerHTML = `<b>${nyLabel(bt.starts[idx])}</b><br><span style="color:var(--blue)">${bt.sleeves ? "mix" : _benchLabel === "SPY" ? "strategy" : "signal"}</span>: ${pct(bt.eq[idx])}` +
-    `<br><span style="color:var(--ink-4)">${_benchLabel}</span>: ${pct(bt.spyEq[idx])}` + (bt.sleeves || []).map((sl, j) => `<br><span style="color:${SLEEVE_PAL[j % SLEEVE_PAL.length]}">${sl.name}</span>: ${pct(sl.eq[idx])}`).join("");
+  tip.innerHTML = `<b>${nyLabel(bt.starts[idx])}</b><br><span style="color:var(--blue)">${bt.sleeves ? "mix" : _benchLabel === "buy & hold" ? "signal" : "strategy"}</span>: ${pct(bt.eq[idx])}` +
+    `<br><span style="color:var(--ink-4)">${_benchLabel}</span>: ${pct(bt.benchEq[idx])}` + (bt.sleeves || []).map((sl, j) => `<br><span style="color:${SLEEVE_PAL[j % SLEEVE_PAL.length]}">${sl.name}</span>: ${pct(sl.eq[idx])}`).join("");
   placeTip(e);
 });
 $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
@@ -2149,6 +2149,7 @@ $("navBackBtn").addEventListener("click", () => { navBack(); });   // the button
 $("navFwdBtn").addEventListener("click", () => { navFwd(); });
 let SUBSECTORS = {}, SUBSEC_OF = {};              // curated subsector peer groups (viz/subsectors.json) — filled at boot; the server reads the same file for the composite/residual indicators
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
+let _benchPick = "SPY";                            // THE BENCHMARK CHOSEN (2026-10-25): a page fact - the select shows and sets it; read here, never from the element (the pane's markup may not be mounted when the chart's trades chip asks)
 let signalIndId = null, _sigStock = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, THE TEST'S OWN STOCK (set by setSigStock alone: from the chart when the test starts, moved by a pin while it runs, cleared when it ends), the stock the chart shows, chart benchmark label
 function setSigStock(tk) { if (tk !== _sigStock) { _sigStock = tk || null; _stockKey = ""; } }   // THE ONE WRITER of the Signal test's stock (2026-09-14): the test is "this rule on this stock" and the stock is the test's own state, never read off the chart's pin at request time
 let signalSide = "long";
@@ -4861,7 +4862,8 @@ function mixEdRender() {
   h += `<div class="bktrow"><span class="bklbl">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:52px;flex:none"><span class="mixnote">% a year, on the positions beyond the equity \u00b7 idle cash earns nothing</span></div>`;
   const sum = m.sleeves.reduce((a, x) => a + (+x.allocation || 0), 0), why = mixWhy(m);
   h += `<div class="bktrow"><span class="bklbl"></span><span class="mixnote">the allocations sum to ${sum.toFixed(2)}${sum > 1 ? " \u00b7 the excess is borrowed" : ""}${why ? " \u00b7 unfinished: " + esc(why) : _savedMixes[m.name] && canon(_savedMixes[m.name]) !== canon({ sleeves: m.sleeves, reset: m.reset, borrowing: m.borrowing }) ? " \u00b7 edited: replace it to run the edit" : ""}</span></div>`;
-  h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="save"${why ? " disabled" : ""}>${_savedMixes[m.name] ? "replace" : "save"}</button>${_savedMixes[m.name] ? ` <button data-mact="delete">delete</button>` : ""}<span class="mixnote"> ${esc(_mixSay)}</span></div>`;
+  const opened = m.for.slice(4), renaming = !!(opened && _savedMixes[opened] && m.name.trim() !== opened);   // the saved mix the editor was opened on; its name changed = a rename (2026-10-25)
+  h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="${renaming ? "rename" : "save"}"${why ? " disabled" : ""}>${renaming ? "rename" : _savedMixes[m.name.trim()] ? "replace" : "save"}</button>${opened && _savedMixes[opened] ? ` <button data-mact="delete">delete</button>` : ""}<span class="mixnote"> ${esc(_mixSay)}</span></div>`;
   box.innerHTML = h; box.style.display = "";
 }
 $("mixEd").addEventListener("change", e => {
@@ -4879,13 +4881,14 @@ $("mixEd").addEventListener("click", async e => {
   const m = mixEdFor($("strategy").value);
   if (act === "add") { m.sleeves.push({ name: "", allocation: null }); mixEdRender(); return; }
   if (act === "del") { m.sleeves.splice(+e.target.dataset.i, 1); mixEdRender(); return; }
-  if (act === "save" || act === "delete") {
-    const name = m.name.trim(), body = { sleeves: m.sleeves.map(x => ({ name: x.name, allocation: +x.allocation })), reset: m.reset, borrowing: +m.borrowing };
+  if (act === "save" || act === "rename" || act === "delete") {
+    const name = m.name.trim(), opened = m.for.slice(4), body = { sleeves: m.sleeves.map(x => ({ name: x.name, allocation: +x.allocation })), reset: m.reset, borrowing: +m.borrowing };
+    const target = act === "delete" ? opened : name;                                           // delete removes the mix the editor was opened on, whatever the name box says now
     try {
-      const j = await fetch("/mixes?do=" + act + "&name=" + encodeURIComponent(name), { method: "POST", body: act === "save" ? JSON.stringify(body) : "" }).then(r => r.json());
+      const j = await fetch("/mixes?do=" + act + "&name=" + encodeURIComponent(target) + (act === "rename" ? "&from=" + encodeURIComponent(opened) : ""), { method: "POST", body: act === "delete" ? "" : JSON.stringify(body) }).then(r => r.json());
       if (j.error) { _mixSay = j.error; mixEdRender(); return; }
-      _savedMixes = j.mixes || {}; _mixSay = act === "save" ? "saved" : "deleted"; _mixEd = null;
-      populateStrategySelect(); $("strategy").value = act === "save" ? "mix:" + name : "none"; setStrategy($("strategy").value);
+      _savedMixes = j.mixes || {}; _mixSay = act === "save" ? "saved" : act === "rename" ? "renamed" : "deleted"; _mixEd = null;
+      populateStrategySelect(); $("strategy").value = act === "delete" ? "none" : "mix:" + name; setStrategy($("strategy").value);
     } catch (ex) { _mixSay = String(ex); mixEdRender(); }
   }
 });
@@ -5296,12 +5299,13 @@ $("bktStartDate").addEventListener("change", () => { const ix = dateToIdx($("bkt
 $("bktEndDate").addEventListener("change", () => { const ix = dateToIdx($("bktEndDate").value); if (ix != null) { $("bktEnd").value = ix; onBkt("end", true); } });
 $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; lastB = +$("bktEnd").value; });
 $("chartLog").addEventListener("change", render);
+$("benchPick").addEventListener("change", () => { _benchPick = $("benchPick").value || "SPY"; _listKey = ""; _stockKey = ""; render(); queueSave(); });   // the benchmark chosen: the pane asks again (the engine's run is kept; the accounting re-reads the line)
 
 // panel sizing is handled by the dock splitters (dockSplit) now — the old fixed map/chart/side splitters are gone
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["benchPick", "sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
@@ -7212,7 +7216,8 @@ function render() {
   const sk = $("strategy").value;
   mixEdRender();                                     // the mix editor under the select, for a mix pick (2026-10-24)
   const stratActive = sk !== "none" && !!stratOf(sk);   // the registry (server metadata) knows every strategy; "none" is the empty state
-  _benchLabel = sk === "signal" ? "buy & hold" : "SPY";
+  { const bp = $("benchPick"); if (bp) { if (bp.value) { _benchPick = bp.value; } bp.style.display = sk === "signal" ? "none" : ""; } }   // the select, when mounted, holds the choice (a restored view lands in it); hidden for a Signal test
+  _benchLabel = sk === "signal" ? "buy & hold" : _benchPick;   // the benchmark line's name: the chosen security (2026-10-25), or the test's own stock held
   // A VISIBLE KNOB THE STRATEGY IGNORES IS A LIE ("if you saw the ui yourself, you wouldn't think it would
   // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
   // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
@@ -8047,7 +8052,7 @@ function render() {
     else if (panelState === "computing") { panelBlank(`<b style="color:var(--amber)">backtesting ${stratOf(sk) ? stratOf(sk).label : sk}${sk === "signal" ? " on " + _sigStock : ""} · ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }   // the Signal test names its subject while it computes: the test IS "this rule on this stock" (2026-09-28: the head said only "Signal test" until the numbers landed, so the stock the test took was invisible for the whole first run)
     else if (panelState === "empty") {           // panel open, NO strategy: an honest empty state (the selector row above it is the invitation)
       panelBlank('<span class="muted">no strategy — pick one above to backtest it</span>');
-      if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
+      if ($("benchHead")) { $("benchHead").textContent = "equity"; } if ($("benchPick")) { $("benchPick").style.display = "none"; }   // the words alone: the header's first child holds the benchmark choice too (2026-10-25 - writing its text wiped the select, and the next render read a null)
     }
   }
   if (stratActive && bt) {
@@ -8062,7 +8067,7 @@ function render() {
       else if (_listKey !== _btKeyNow) { renderTradeList(bt); _listKey = _btKeyNow; }   // a basket without a list pick falls back to the plain trade list (the study replays that used to live here were removed 2026-08-23 — their blobs were lost)
       drawChart(bt, bt.b, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
-      $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
+      if ($("benchHead")) { $("benchHead").textContent = "equity vs" + (sk === "signal" ? " " + _benchLabel : ""); }   // the title agrees with the benchmark line; the choice beside it names the security
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
     if (stockT && bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.tk === stockT && a2.price != null) { stockAdds.push({ t: +di, v: a2.price, stage: a2.stage }); } } } }

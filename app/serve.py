@@ -934,8 +934,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     got = _mix.save(name, json.loads(self._body.decode("utf-8") or "null"))
                 elif do == "delete":
                     got = _mix.delete(name)
+                elif do == "rename":                                                        # the mix moves to its new name, the edited content with it (2026-10-25)
+                    got = _mix.rename((q.get("from") or [""])[0], name, json.loads(self._body.decode("utf-8") or "null"))
                 else:
-                    raise ValueError("/mixes?do=save or do=delete, with a name")
+                    raise ValueError("/mixes?do=save, do=rename (with from=<the old name>) or do=delete, with a name")
                 self._reply(json.dumps({"mixes": got}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
@@ -1624,7 +1626,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "t0": t0, "t1": t1,
                        "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "res": g1("res"),                                                   # the chart's candle size
-                       "own": g1("own") or None, "name": g1("name", "") or ""}            # name: a saved mix's (strategy=mix, 2026-10-24)
+                       "own": g1("own") or None, "name": g1("name", "") or "",            # name: a saved mix's (strategy=mix, 2026-10-24)
+                       "bench": g1("bench", "SPY") or "SPY"}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
                 cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw window clamps HERE, and the cache key is the effective window

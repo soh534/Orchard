@@ -102,6 +102,22 @@ def delete(name, path=None):
     return every(path)
 
 
+def rename(old, new, m, path=None):
+    """THE MIX MOVES TO ITS NEW NAME (2026-10-25: a save under a new name kept the old one beside it): the edited content
+    under the new name, the old name gone, one write; a new name already taken, or an old name not saved, refused by name."""
+    o, n = _name(old), _name(new)
+    check(m)
+    got = every(path)
+    if o not in got:
+        raise ValueError("no saved mix named %r to rename" % o)
+    if n != o and n in got:
+        raise ValueError("a mix named %r exists already: delete it first, or choose another name" % n)
+    del got[o]
+    got[n] = m
+    fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
+    return every(path)
+
+
 # ---------------------------------------------------------------- the arithmetic
 def _inv(h):
     """A sleeve's invested share at a close from what its book holds there: 0 flat; a slot book's {key: share}; one book's {.., w}."""
@@ -291,7 +307,7 @@ def run(cfg):
         books, halted, own = S._engine_run(cfg_s)
         runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
-    spy = dq.holder_of("SPY", ds)
+    spy = dq.holder_of(cfg.get("bench") or "SPY", ds)                       # THE BENCHMARK (2026-10-25): the security holding the chosen ticker (SPY, QQQ)
     names = [tk for _sl, _c, books, _h, _o in runs for tk, _f in books] + ([spy] if spy else [])
     g0 = XT.back(cal, t0, 2, res)
     owns = [own for _sl, _c, _b, _h, own in runs]
@@ -318,16 +334,16 @@ def run(cfg):
             notes.append("%s: %d signals not taken: no free slot (up to %d names, 1/%d each)" % (sl["name"], acct["skipped"], acct["slots"], acct["slots"]))
     bt, ledger, extra = combine(Gb, sleeves, ab, bb, M["reset"], float(M["borrowing"]))
     Nb = len(Gb["starts"])
-    spyEq = [None] * Nb
+    benchEq = [None] * Nb
     ser = Gb["px"].get(spy) if spy else None
     a0 = next((i for i in range(ab, bb + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
     if a0 is not None:
         for i in range(a0, bb + 1):
-            spyEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
-    bt["spyEq"] = spyEq
+            benchEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
+    bt["benchEq"] = benchEq
     bt["PF"] = "px"
     bt["dd"] = S.drawdown_tracks(Gb, bt["eq"], ab, bb)
-    bt["ddBench"] = S.drawdown_tracks(Gb, spyEq, a0, bb) if a0 is not None else None
+    bt["ddBench"] = S.drawdown_tracks(Gb, benchEq, a0, bb) if a0 is not None else None
     bt["benchStart"] = a0
     bt["notes"] = notes
     hb = bt["held"][bb]
@@ -416,7 +432,12 @@ def _selftest():
         m = {"sleeves": [{"name": "frontier · ibs", "allocation": 1.0}, {"name": "bear", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}
         save("the frontier", m, p)
         got = every(p)
-        chk("THE STORE: a mix saved under its name, read back whole, deleted by name; a nameless save refused", got == {"the frontier": m} and delete("the frontier", p) == {} and refused(lambda: save("", m, p)), got)
+        m2 = dict(m, borrowing=0.05)
+        moved = rename("the frontier", "the frontier 2", m2, p)
+        save("other", m, p)
+        chk("THE STORE: a mix saved under its name, read back whole; RENAMED it moves - the edited content under the new name, the old gone - in one write; a rename onto a saved name, or of a mix not saved, refused by name; deleted by name; a nameless save refused",
+            got == {"the frontier": m} and moved == {"the frontier 2": m2} and refused(lambda: rename("the frontier 2", "other", m2, p)) and refused(lambda: rename("nobody", "x", m2, p))
+            and delete("the frontier 2", p) == {"other": m} and delete("other", p) == {} and refused(lambda: save("", m, p)), (got, moved))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
