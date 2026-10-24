@@ -4987,24 +4987,34 @@
     finally { Object.assign(_dockOpen, dockWas); _dockOpen.map = wasOpen; paneSet("map", curWas); _dockKey = ""; paint(); }
     log(ok, "a closed pane keeps no work in flight: the treemap's frame asked at a fresh cursor is in flight on its pane; closing the pane cancels it at once - no task of the pane, no job bar, no new treemap request afterwards", note);
   });
-  await step("the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the dark one returns when it is removed; the stylesheet holds no colour literal outside its token blocks", async () => {
+  await step("the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the system's scene returns when it is removed; the stylesheet holds no colour literal outside its token blocks", async () => {
     let note = "", ok = false;
     const lum = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c); return m ? (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255 : NaN; };
+    const bg = () => getComputedStyle(document.body).backgroundColor;
     try {
-      const darkUp = tone("up"), darkBg = getComputedStyle(document.body).backgroundColor, darkMid = PALETTE(0.5);
+      const sysBg = bg(), sysUp = tone("up");                                               // the system's scene (the suite's browser gives its own; the page follows it)
+      document.documentElement.dataset.theme = "dark"; themeApply(); paint();                 // the dark scene pinned: the values the light ones are compared with
+      const darkUp = tone("up"), darkMid = PALETTE(0.5), darkBar = getComputedStyle($("bar")).backgroundColor;
       document.documentElement.dataset.theme = "light"; themeApply(); paint();
-      const cs = getComputedStyle(document.body), lightBg = cs.backgroundColor, lightInk = cs.color, lightUp = tone("up"), lightMid = PALETTE(0.5);
+      const cs = getComputedStyle(document.body), lightBg = cs.backgroundColor, lightInk = cs.color, lightUp = tone("up"), lightMid = PALETTE(0.5), lightBar = getComputedStyle($("bar")).backgroundColor;
       const groundLight = lum(lightBg) > 0.85, inkDark = lum(lightInk) < 0.3, rebuilt = lightUp !== darkUp && lightMid !== darkMid && SLEEVE_PAL[2] === lightUp;
-      const legbar = lum(getComputedStyle($("legbar")).backgroundColor) > 0.8;              // a styled element repainted from the tokens
-      let literals = 0, rules = 0;                                                            // the stylesheet: no literal outside the token blocks
-      for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch (e) { continue; } for (const r of rs) { if (r.selectorText && /^:root/.test(r.selectorText)) { continue; } if (r.cssRules) { for (const rr of r.cssRules) { if (rr.selectorText && /^:root/.test(rr.selectorText)) { continue; } rules++; if (/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\(\s*\d/i.test(rr.cssText.replace(/var\([^)]*\)/g, ""))) { literals++; } } continue; } rules++; if (/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\(\s*\d/i.test((r.cssText || "").replace(/var\([^)]*\)/g, ""))) { literals++; } } }
+      const barLight = lum(lightBar) > 0.85 && lum(darkBar) < 0.2;                           // a styled element repainted from its token in both scenes
+      const sheets = [], LIT = /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\(\s*\d/i;                   // the stylesheet: no literal outside the token blocks
+      let literals = 0, rules = 0;
+      for (const sh of document.styleSheets) {
+        let rs; try { rs = sh.cssRules; } catch (e) { sheets.push("x"); continue; }
+        let n = 0;
+        const read = r => { if (r.selectorText && /^:root/.test(r.selectorText)) { return; } if (r instanceof CSSGroupingRule) { for (const rr of r.cssRules) { read(rr); } return; } n++; if (LIT.test((r.cssText || "").replace(/var\([^)]*\)/g, ""))) { literals++; } };   // a grouping rule (@media) holds rules; a style rule's own (empty) nested list is not one (CSS nesting gives every style rule a cssRules)
+        for (const r of rs) { read(r); }
+        sheets.push(n); rules += n;
+      }
       delete document.documentElement.dataset.theme; themeApply(); paint();
-      const back = getComputedStyle(document.body).backgroundColor === darkBg && tone("up") === darkUp;
-      ok = groundLight && inkDark && rebuilt && legbar && literals === 0 && rules > 50 && back;
-      note = "light: ground " + lightBg + " ink " + lightInk + " up " + lightUp + " ramp mid " + lightMid + " (dark up " + darkUp + ") · legbar light=" + legbar + " · stylesheet rules " + rules + ", literals outside the token blocks " + literals + " · back to dark=" + back;
+      const back = bg() === sysBg && tone("up") === sysUp;
+      ok = groundLight && inkDark && rebuilt && barLight && literals === 0 && rules > 50 && back;
+      note = "light: ground " + lightBg + " ink " + lightInk + " up " + lightUp + " ramp mid " + lightMid + " (dark up " + darkUp + ", dark bar " + darkBar + ", light bar " + lightBar + ") · stylesheet rules " + rules + " (" + sheets.join("/") + "), literals outside the token blocks " + literals + " · the system's scene back=" + back;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { delete document.documentElement.dataset.theme; themeApply(); paint(); }
-    log(ok, "the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the dark one returns when it is removed; the stylesheet holds no colour literal outside its token blocks", note);
+    log(ok, "the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the system's scene returns when it is removed; the stylesheet holds no colour literal outside its token blocks", note);
   });
   await step("treemap: the world universe draws every served atom, funds included", async () => {
     const wasU = $("mapUniverse").value, wasG = $("mapGroup").value, wasS = $("sizeMetric").value;
