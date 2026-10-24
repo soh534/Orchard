@@ -531,6 +531,7 @@
   <div id="sideBusy"></div><!-- the panel is recomputing: names the window being computed, so the STALE numbers below can never read as settled -->
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
+    <div id="mixEd" style="display:none"></div>
     <div class="bktrow" id="lookbackRow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
     <div class="bktrow" id="momRow" style="visibility:hidden" title="basket controls. 12-1 momentum: rank by the lookback return ending 1 month ago, top N equal-weight, monthly. EMA trend: rank by normalized slow-EMA slope (slow=lookback, fast=1/3, slope gate ~13%/yr, no entries >3 vol-units above trend), top N inverse-vol-weighted, weekly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
@@ -1151,8 +1152,13 @@ function fmt(metricKey, v) {
 const CASH = "$CASH";
 const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
 let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
+function stratOf(sk) { return STRATEGIES[sk] || (typeof sk === "string" && sk.startsWith("mix:") ? STRATEGIES.mix : undefined); }   // the registry's entry for a pick: a saved mix's key is 'mix:<name>' (2026-10-24), its entry the registry's one 'mix'
+let _savedMixes = {};
+let _mixEd = null, _mixSay = "";                   // the mix editor's model (for the pick it was opened on) and what its last save or delete said
+function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); } }).catch(() => {}); }
+function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; } let h = 0; for (const ch of canon(M)) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; } return h.toString(36); }   // the saved mix's content in the request: a replaced mix is a new run
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
-  (sk, W, t0, t1, res, tk, spec, col, ex, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res
+  (sk, W, t0, t1, res, tk, spec, col, ex, own, side) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res }),
   () => { _listKey = ""; _stockKey = ""; render(); },
@@ -1182,12 +1188,13 @@ function btArgs(sk, W, t0, t1, res) {               // the request = every knob 
   return [sk, W, t0, t1, res, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.own : null, sc ? sc.side : ""];
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
-  const st = STRATEGIES[sk]; if (!st || !st.warmup) { return 0; }
+  const st = stratOf(sk); if (!st || !st.warmup) { return 0; }
   const k = [1, 5, 21, 63, 126, 252].indexOf(+W);
   return k >= 0 ? st.warmup[k] : st.warmup[2];
 }
 function btNow(sk, W, t0, t1, res) {                // the served backtest for a config, or null while it computes / on error (the callers show that state)
   if (sk === "signal" && !signalCfg()) { return { empty: true }; }
+  if (sk.startsWith("mix:") && !_savedMixes[sk.slice(4)]) { return { empty: true }; }   // a mix not saved yet runs nothing: save it first
   const A = btArgs(sk, W, t0, t1, res), e = _btS.ensure(...A);
   if (e.loading) { return null; }
   if (e.err) { return { err: e.err }; }
@@ -1208,7 +1215,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "turnover days" + (STRATEGIES[$("strategy").value].cadence ? " · " + STRATEGIES[$("strategy").value].cadence : (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "")) + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`);
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "turnover days" + (stratOf($("strategy").value).cadence ? " · " + stratOf($("strategy").value).cadence : (stratOf($("strategy").value).reb ? " · rebalanced " + stratOf($("strategy").value).reb : "")) + (stratOf($("strategy").value).volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`);
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:#ffb454">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   const _sk = $("strategy").value;
   let _line1;
@@ -1218,12 +1225,17 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:#f0455a">short</span>' : '<span style="color:#13c08a">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
       ` <span class="muted">${sigIsReader(sd) ? "@ its own fills" : "@" + (signalExec === "close" ? "close" : "open") + " &middot; " + (signalSide === "both" ? "bidirectional" : signalSide + " only")}</span></div>`;
+  } else if (_sk.startsWith("mix:")) {         // self-label: "mix · <name> · N names · M% invested · interest paid" (2026-10-24)
+    const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + Math.abs(w), 0) : 0, nS = (bt.sleeves || []).length;
+    _line1 = `<div><span class="muted">mix</span> &middot; <b>${_sk.slice(4)}</b> &middot; <span class="muted">${nS} sleeve${nS === 1 ? "" : "s"}</span> &middot; ` +
+      ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') +
+      (bt.interest ? ` <span class="muted">· interest paid ${(bt.interest * 100).toFixed(2)}% of the start</span>` : "") + `</div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
-    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
+    _line1 = `<div><span class="muted">${stratOf(_sk).label}</span> &middot; ` +
       ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') + `</div>`;
   } else {
-    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
+    _line1 = `<div><span class="muted">${stratOf(_sk).label}</span> &middot; ` +
       (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`) + `</div>`;
   }
   $("sideHead").innerHTML = _line1 +
@@ -1247,6 +1259,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
   $("ddBody").innerHTML = rows;
 }
 
+const SLEEVE_PAL = ["#ffb454", "#b07cff", "#13c08a", "#ff8fab", "#4cc9f0", "#f4a261"];   // a line per sleeve on the mix's graph (2026-10-24)
 const fmtP = v => v == null ? "—" : v.toFixed(2);
 function legParts(L) {                            // a trade sold in parts (2026-10-18): each part its share, moment and price; what is still held at its mark
   const held = 1 - L.parts.reduce((t, p) => t + p.share, 0);
@@ -1260,7 +1273,7 @@ function renderTradeList(bt) {
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
     const pct = L.pct == null ? "—" : (L.pct >= 0 ? "+" : "") + L.pct.toFixed(1) + "%";
-    html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
+    html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"><span class="tk">${L.sleeve ? `<span class="muted">${L.sleeve} \u00b7 </span>` : ""}${tickerOf(L.ticker)}</span>` +
       `<span class="pnl ${cls}">${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
       `<div class="tmeta">${L.short ? "short · " : ""}${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}</div></div>`;
   }
@@ -1292,23 +1305,24 @@ function renderLedger(E) {                     // the served ledger: every buy/s
     + `<div>realized <b style="color:${L.realized >= 0 ? "#13c08a" : "#f0455a"}">${money(L.realized)}</b> `
     + `<span class="muted">+ open</span> <b style="color:${L.openPnl >= 0 ? "#13c08a" : "#f0455a"}">${money(L.openPnl)}</b> `
     + `<span class="muted">=</span> <b>${money(L.realized + L.openPnl)}</b></div>`
+    + (L.interest ? `<div class="muted">interest paid <b style="color:#f0455a">${money(-L.interest)}</b> <span class="muted">on the positions beyond the equity</span></div>` : "")
     + `<div class="muted">equity curve says ${money(L.curve)} · ${okResid ? "reconciles exactly" : "RESIDUAL " + money(L.resid) + " — the ledger does NOT explain the curve"}</div>`
     + `<div class="muted">${L.nLegs} trades, ${L.nOpen} still open · first trade ${L.ev.length ? nyLabel(L.ev[L.ev.length - 1].at) : "—"}</div>`
     + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? nyLabel(shown[shown.length - 1].at) : "—"})</div></div>`;
   for (const e of shown) {
     if (e.kind === "add") {
-      html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="staged buy ${e.stage}: the position EARNED this increment by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled block, filled at the touch candle's close (v1). Click: center this candle."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.tk}</span>`
+      html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="staged buy ${e.stage}: the position EARNED this increment by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled block, filled at the touch candle's close (v1). Click: center this candle."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.sleeve ? `<span class="muted">${e.sleeve} \u00b7 </span>` : ""}${tickerOf(e.tk)}</span>`
         + `<span class="pnl muted">${cost(e)}$${fmtP(e.price)}</span><div class="tmeta">${nyLabel(e.at)} · increment ${e.stage}</div></div>`;
     } else if (e.kind === "buy") {
       html += e.carried
-        ? `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="already held when the backtest window opens — its true entry, before the window (shown here); the ledger counts its result inside the window from where the window found it (the window's first close). Widen the start slider to see the whole trade. Click: center this candle in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
+        ? `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="already held when the backtest window opens — its true entry, before the window (shown here); the ledger counts its result inside the window from where the window found it (the window's first close). Widen the start slider to see the whole trade. Click: center this candle in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.sleeve ? `<span class="muted">${e.sleeve} \u00b7 </span>` : ""}${tickerOf(e.tk)}</span>`
           + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${nyLabel(e.at)} · held before window</div></div>`
-        : `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "short" : "buy"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#ff4dd2" : "#22d3ee"}">${e.short ? "SHORT" : "BUY"}</span> <span class="tk">${e.tk}</span>`
+        : `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "short" : "buy"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#ff4dd2" : "#22d3ee"}">${e.short ? "SHORT" : "BUY"}</span> <span class="tk">${e.sleeve ? `<span class="muted">${e.sleeve} \u00b7 </span>` : ""}${tickerOf(e.tk)}</span>`
           + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${nyLabel(e.at)}</div></div>`;
     } else {
       const up = e.pnl >= 0;
       const book = e.book;
-      html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "cover" : "sell"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.tk}</span>`
+      html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "cover" : "sell"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.sleeve ? `<span class="muted">${e.sleeve} \u00b7 </span>` : ""}${tickerOf(e.tk)}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
         + `<div class="tmeta">${nyLabel(e.at)} ${e.share != null && e.share < 1 ? (e.share * 100).toFixed(0) + "% of the position " : ""}${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.candles} candles</div></div>`;   /* a part given back says its share (2026-10-18) */
     }
@@ -1377,7 +1391,7 @@ function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; curso
   if (key !== _chartKey) {                    // redraw lines only when data/log/width change
     svg.selectAll("*").remove();
     const ser = [];
-    for (let t = a; t <= b; t++) { if (bt.eq[t] != null) { ser.push(bt.eq[t]); } if (bt.spyEq[t] != null) { ser.push(bt.spyEq[t]); } }
+    for (let t = a; t <= b; t++) { if (bt.eq[t] != null) { ser.push(bt.eq[t]); } if (bt.spyEq[t] != null) { ser.push(bt.spyEq[t]); } for (const sl of (bt.sleeves || [])) { if (sl.eq[t] != null) { ser.push(sl.eq[t]); } } }
     let lo = d3.min(ser) || 1, hi = d3.max(ser) || 1;
     if (lo === hi) { hi = lo * 1.01 + 1e-6; }
     const y = logY ? d3.scaleLog().domain([Math.max(lo, 1e-6), hi]).range([H0 - pad, pad])
@@ -1388,6 +1402,7 @@ function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; curso
          .attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2");
     }
     svg.append("path").attr("d", pathOf(bt.spyEq)).attr("fill", "none").attr("stroke", "#8a93a0").attr("stroke-width", 1);
+    (bt.sleeves || []).forEach((sl, j) => { svg.append("path").attr("d", pathOf(sl.eq)).attr("fill", "none").attr("stroke", SLEEVE_PAL[j % SLEEVE_PAL.length]).attr("stroke-width", 0.8).attr("opacity", 0.85); });   // each sleeve's own path beside the mix (2026-10-24)
     svg.append("path").attr("d", pathOf(bt.eq)).attr("fill", "none").attr("stroke", "#4db8ff").attr("stroke-width", 1.5);
     svg.append("line").attr("id", "chartCursor").attr("y1", pad).attr("y2", H0 - pad)
        .attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", .55);
@@ -1404,8 +1419,8 @@ $("chart").addEventListener("mousemove", e => {
   const bt = _chartCtx.bt;
   const idx = Math.max(bt.a, Math.min(bt.b, Math.round(_chartCtx.x.invert(mx))));
   const pct = v => v != null ? ((v - 1) * 100 >= 0 ? "+" : "") + ((v - 1) * 100).toFixed(1) + "%" : "—";
-  tip.innerHTML = `<b>${nyLabel(bt.starts[idx])}</b><br><span style="color:#4db8ff">${_benchLabel === "SPY" ? "strategy" : "signal"}</span>: ${pct(bt.eq[idx])}` +
-    `<br><span style="color:#8a93a0">${_benchLabel}</span>: ${pct(bt.spyEq[idx])}`;
+  tip.innerHTML = `<b>${nyLabel(bt.starts[idx])}</b><br><span style="color:#4db8ff">${bt.sleeves ? "mix" : _benchLabel === "SPY" ? "strategy" : "signal"}</span>: ${pct(bt.eq[idx])}` +
+    `<br><span style="color:#8a93a0">${_benchLabel}</span>: ${pct(bt.spyEq[idx])}` + (bt.sleeves || []).map((sl, j) => `<br><span style="color:${SLEEVE_PAL[j % SLEEVE_PAL.length]}">${sl.name}</span>: ${pct(sl.eq[idx])}`).join("");
   placeTip(e);
 });
 $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
@@ -1980,7 +1995,7 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     return o;
   };
   const line = ln => { const o = { when: row(ln.when), while: (ln.while || []).map(row), exec: ln.exec || null }; if ("part" in ln) { o.part = ln.part; } if (ln.off) { o.off = true; } return o; };   // each line its execution, a sell line its share
-  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, indicators: inds };
+  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, spec: indSpec(d, 0, 10), indicators: inds };
 }
 function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
 function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null; return !!R && recipeKey(recipeOf(d)) !== recipeKey(R); }   // derived each time: the chip against its saved recipe
@@ -3791,7 +3806,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const rowsOf = [];
   for (const d of activeInds) {
     if (d.hide) { continue; }
-    if (d.key === "trades" && d.auto && panelOpen) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (STRATEGIES[$("strategy").value] || {}).label || $("strategy").value), col: d.color }); }
+    if (d.key === "trades" && d.auto && panelOpen) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (stratOf($("strategy").value) || {}).label || $("strategy").value), col: d.color }); }
     else if ((d.key === "swbreak" || d.key === "swturn" || d.key === "rule") && !d.on) { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color, state: (!ind || ind.pending || !ind.landed) ? "working" : (ind.landed.get(d.id) || "working") }); }   // UNKNOWN IS NOT ZERO (2026-10-07): a run not landed yet (or held from the last window while the next one loads) is "working", never "no trades here"   // a strategy on QQQ / SPY draws its trades on that pane
   }
   if (trs.length || rowsOf.length) {
@@ -4314,7 +4329,7 @@ $("indMode").addEventListener("change", () => { $("indType").dispatchEvent(new E
 $("stratWindow").addEventListener("change", renderChips);   // relabel "· strat" MACD chips when lookback changes
 function syncStrategyInd() {                                // ensure the chart shows the strategy's OWN MACD (auto-added — so you never have to guess which to add)
   activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
-  const strat = STRATEGIES[$("strategy").value];
+  const strat = stratOf($("strategy").value);
   if (strat && strat.ind) { activeInds.unshift({ key: strat.ind.key, mode: strat.ind.mode, auto: true, id: _indSeq++, color: "#e6e6e6" }); }   // the strategy's OWN signal (server metadata) — the chart shows what it trades on
   if (strat && $("strategy").value !== "none") { activeInds.unshift({ key: "trades", auto: true, id: _indSeq++, color: "#22d3ee" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
   renderChips();
@@ -4339,7 +4354,63 @@ function setStrategy(v) {
   sigExecShow();
   _stockKey = ""; render();                        // keep the current period/zoom - never auto-reset it
 }
-$("strategy").addEventListener("change", () => { setStrategy($("strategy").value); });
+$("strategy").addEventListener("change", () => { _mixEd = null; _mixSay = ""; setStrategy($("strategy").value); });
+// equity), its reset (to the allocations at the first candle of each month, or never) and its borrowing (a rate a year on the positions beyond the
+// equity). Typed, never assumed: a mix is unfinished until each is set; it runs through the pane once saved (the server reads the saved mix).
+function mixEdFor(sk) {
+  const name = sk.slice(4), M = _savedMixes[name];
+  if (!_mixEd || _mixEd.for !== sk) { _mixEd = M ? { for: sk, name, sleeves: M.sleeves.map(x => ({ name: x.name, allocation: x.allocation })), reset: M.reset, borrowing: M.borrowing } : { for: sk, name: "", sleeves: [], reset: "", borrowing: null }; }
+  return _mixEd;
+}
+function mixWhy(m) {                                 // why the mix cannot be saved yet (null: it can)
+  if (!m.sleeves.length) { return "add a sleeve"; }
+  for (const x of m.sleeves) { if (!x.name || !_savedStrats[x.name]) { return "a sleeve names a saved strategy"; } if (!(x.allocation > 0)) { return "a sleeve's allocation is above 0"; } }
+  if (m.reset !== "month" && m.reset !== "never") { return "choose the reset"; }
+  if (m.borrowing == null || !(m.borrowing >= 0)) { return "type the borrowing (0 for none)"; }
+  if (!m.name.trim()) { return "name it"; }
+  return null;
+}
+function mixEdRender() {
+  const sk = $("strategy").value, box = $("mixEd");
+  if (!sk.startsWith("mix:")) { box.style.display = "none"; box.innerHTML = ""; return; }
+  const m = mixEdFor(sk), esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const opt = (v, t, cur) => `<option value="${esc(v)}"${String(v) === String(cur == null ? "" : cur) ? " selected" : ""}>${esc(t)}</option>`;
+  const names = Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe);   // a sleeve names what it trades
+  let h = `<div class="rline"><span class="rword">mix</span><input data-mf="name" value="${esc(m.name)}" placeholder="its name" style="width:220px"></div>`;
+  m.sleeves.forEach((x, i) => { h += `<div class="rline"><span class="rword">sleeve</span><select data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="rword">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:60px" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"><button data-mact="del" data-i="${i}" title="remove this sleeve">\u2715</button></div>`; });
+  h += `<div class="rline"><button data-mact="add">+ sleeve</button></div>`;
+  h += `<div class="rline"><span class="rword">reset</span><select data-mf="reset">${opt("", "choose ...", m.reset) + opt("month", "to the allocations at the first candle of each month", m.reset) + opt("never", "never", m.reset)}</select></div>`;
+  h += `<div class="rline"><span class="rword">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:60px"><span class="rword">% a year, on the positions beyond the equity; idle cash earns nothing</span></div>`;
+  const sum = m.sleeves.reduce((a, x) => a + (+x.allocation || 0), 0), why = mixWhy(m);
+  h += `<div class="rline muted" style="font-size:11px">the allocations sum to ${sum.toFixed(2)}${sum > 1 ? " \u00b7 the excess is borrowed" : ""}${why ? " \u00b7 unfinished: " + esc(why) : _savedMixes[m.name] && canon(_savedMixes[m.name]) !== canon({ sleeves: m.sleeves, reset: m.reset, borrowing: m.borrowing }) ? " \u00b7 edited: replace it to run the edit" : ""}</div>`;
+  h += `<div class="rline"><button data-mact="save"${why ? " disabled" : ""}>${_savedMixes[m.name] ? "replace" : "save"}</button>${_savedMixes[m.name] ? ` <button data-mact="delete">delete</button>` : ""}<span class="muted" style="font-size:11px"> ${esc(_mixSay)}</span></div>`;
+  box.innerHTML = h; box.style.display = "";
+}
+$("mixEd").addEventListener("change", e => {
+  const f = e.target.dataset.mf; if (!f) { return; }
+  const m = mixEdFor($("strategy").value), v = e.target.value, i = +e.target.dataset.i;
+  if (f === "name") { m.name = v; }
+  else if (f === "sleeve") { m.sleeves[i].name = v; }
+  else if (f === "allocation") { m.sleeves[i].allocation = v === "" ? null : +v; }
+  else if (f === "reset") { m.reset = v; }
+  else if (f === "borrowing") { m.borrowing = v === "" ? null : +v / 100; }
+  mixEdRender();
+});
+$("mixEd").addEventListener("click", async e => {
+  const act = e.target.dataset.mact; if (!act) { return; }
+  const m = mixEdFor($("strategy").value);
+  if (act === "add") { m.sleeves.push({ name: "", allocation: null }); mixEdRender(); return; }
+  if (act === "del") { m.sleeves.splice(+e.target.dataset.i, 1); mixEdRender(); return; }
+  if (act === "save" || act === "delete") {
+    const name = m.name.trim(), body = { sleeves: m.sleeves.map(x => ({ name: x.name, allocation: +x.allocation })), reset: m.reset, borrowing: +m.borrowing };
+    try {
+      const j = await fetch("/mixes?do=" + act + "&name=" + encodeURIComponent(name), { method: "POST", body: act === "save" ? JSON.stringify(body) : "" }).then(r => r.json());
+      if (j.error) { _mixSay = j.error; mixEdRender(); return; }
+      _savedMixes = j.mixes || {}; _mixSay = act === "save" ? "saved" : "deleted"; _mixEd = null;
+      populateStrategySelect(); $("strategy").value = act === "save" ? "mix:" + name : "none"; setStrategy($("strategy").value);
+    } catch (ex) { _mixSay = String(ex); mixEdRender(); }
+  }
+});
 $("sigPick").addEventListener("change", () => {                               // turn an indicator into a single-stock long/flat backtest
   const v = $("sigPick").value;
   setSignalInd(v === "" ? null : +v);              // the picked chip is hidden, the one left is shown again
@@ -4674,10 +4745,15 @@ let panelOpen = false;
 function populateStrategySelect() {                // the strategy picker lists the SERVER's registry (labels from /strategies) — filled once the metadata lands at boot, before the saved view restores its pick
   const cur = $("strategy").value; $("strategy").innerHTML = "";
   for (const [k, s] of Object.entries(STRATEGIES)) {
+    if (k === "mix") {                                                   // the saved mixes under the registry's one entry (2026-10-24), and a new one
+      for (const name of Object.keys(_savedMixes)) { const o = document.createElement("option"); o.value = "mix:" + name; o.textContent = "mix \u00b7 " + name; $("strategy").appendChild(o); }
+      const o = document.createElement("option"); o.value = "mix:"; o.textContent = "mix \u00b7 a new mix \u2026"; $("strategy").appendChild(o);
+      continue;
+    }
     const o = document.createElement("option"); o.value = k; o.textContent = s.label;
     $("strategy").appendChild(o);
   }
-  $("strategy").value = STRATEGIES[cur] ? cur : "none";
+  $("strategy").value = stratOf(cur) && [...$("strategy").options].some(o => o.value === cur) ? cur : "none";
 }
 populateStrategySelect();
 // THE PANE'S WINDOW IS TWO MOMENTS (step 4c): _bkt = { t0, t1 } (epoch ms; t1 null = through the newest candle), shown on the two sliders as
@@ -6647,14 +6723,15 @@ function render() {
 
   // side panel visibility set BEFORE the treemap measures the map, so it reflows around the panel
   const sk = $("strategy").value;
-  const stratActive = sk !== "none" && !!STRATEGIES[sk];   // the registry (server metadata) knows every strategy; "none" is the empty state
+  mixEdRender();                                     // the mix editor under the select, for a mix pick (2026-10-24)
+  const stratActive = sk !== "none" && !!stratOf(sk);   // the registry (server metadata) knows every strategy; "none" is the empty state
   _benchLabel = sk === "signal" ? "buy & hold" : "SPY";
   // A VISIBLE KNOB THE STRATEGY IGNORES IS A LIE ("if you saw the ui yourself, you wouldn't think it would
   // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
   // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
   // A KNOB THE STRATEGY IGNORES IS NOT SHOWN — and (2026-08-20, no jitter) its ROW KEEPS ITS SPACE: visibility, not
   // display, so switching strategies never moves the readout, the equity chart, the drawdowns or the trades below.
-  $("lookbackRow").style.visibility = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : !!STRATEGIES[sk].usesW)) ? "" : "hidden";
+  $("lookbackRow").style.visibility = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : !!stratOf(sk).usesW)) ? "" : "hidden";
   const showSide = panelOpen;                    // the panel opens with NO strategy too — the selector lives inside it now, so "none" must be reachable
   if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
@@ -6669,9 +6746,9 @@ function render() {
   $("dockBooks").classList.toggle("on", dockPresent.books);
   $("dockStrat").classList.toggle("on", dockPresent.strategy);
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
-  const isBasket = stratActive && STRATEGIES[sk].basket;
-  $("momRow").style.visibility = (isBasket && STRATEGIES[sk].knobN) ? "" : "hidden";   // basket-size select only for the strategies that READ it (none today: the panel keeps the Signal test and Net-flow follow) — the frozen composites take no knobs (row space kept: no jitter)
-  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.visibility = (STRATEGIES[sk] && STRATEGIES[sk].volTarget) ? "" : "hidden"; }   // the vol-target checkbox belongs to its OWNER alone
+  const isBasket = stratActive && stratOf(sk).basket;
+  $("momRow").style.visibility = (isBasket && stratOf(sk).knobN) ? "" : "hidden";   // basket-size select only for the strategies that READ it (none today: the panel keeps the Signal test and Net-flow follow) — the frozen composites take no knobs (row space kept: no jitter)
+  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.visibility = (stratOf(sk) && stratOf(sk).volTarget) ? "" : "hidden"; }   // the vol-target checkbox belongs to its OWNER alone
   if (!stratActive && sk !== "none") { $("strategy").value = "none"; }   // a saved pick the registry no longer knows -> the honest empty state   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
   // EACH WINDOW OWNS ITS SLIDER (2026-08-20): [a,bEnd] is the PANEL's window — it does not bound the map's
@@ -7476,10 +7553,10 @@ function render() {
     $("side").classList.toggle("recomputing", panelState === "recomputing");
     $("sideBusy").textContent = panelState !== "recomputing" ? ""
       : _btShownSk === sk ? `recomputing ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"} — the numbers below are still the previous window`
-      : `computing ${STRATEGIES[sk].label} on the server — the numbers below are still ${STRATEGIES[_btShownSk] ? STRATEGIES[_btShownSk].label : _btShownSk}'s`;
+      : `computing ${stratOf(sk).label} on the server — the numbers below are still ${stratOf(_btShownSk) ? stratOf(_btShownSk).label : _btShownSk}'s`;
     if (panelState === "failed") { panelBlank(`<span style="color:#f0455a">backtest failed: ${E.err}</span>`); }
     else if (panelState === "nothing") { panelBlank('<span class="muted">Signal test — pin a stock and pick a signal chip</span>'); }
-    else if (panelState === "computing") { panelBlank(`<b style="color:#e0a52e">backtesting ${STRATEGIES[sk] ? STRATEGIES[sk].label : sk}${sk === "signal" ? " on " + _sigStock : ""} · ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }   // the Signal test names its subject while it computes: the test IS "this rule on this stock" (2026-09-28: the head said only "Signal test" until the numbers landed, so the stock the test took was invisible for the whole first run)
+    else if (panelState === "computing") { panelBlank(`<b style="color:#e0a52e">backtesting ${stratOf(sk) ? stratOf(sk).label : sk}${sk === "signal" ? " on " + _sigStock : ""} · ${BS ? nyLabel(BS.starts[a]) : "?"} → ${BS ? nyLabel(BS.starts[bEnd]) : "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }   // the Signal test names its subject while it computes: the test IS "this rule on this stock" (2026-09-28: the head said only "Signal test" until the numbers landed, so the stock the test took was invisible for the whole first run)
     else if (panelState === "empty") {           // panel open, NO strategy: an honest empty state (the selector row above it is the invitation)
       panelBlank('<span class="muted">no strategy — pick one above to backtest it</span>');
       if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
@@ -7905,6 +7982,7 @@ async function boot() {
   const bench = await fetch("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
   SUBSECTORS = subs.groups || {}; SUBSEC_OF = {}; for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
+  await mixesLoad();                                                   // the saved mixes before the select is filled (2026-10-24)
   populateStrategySelect();
   if (!uni || uni.error || !uni.life) {                         // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
     const why = (uni && uni.error) || (uni ? "no life" : "server unreachable (restarting?) — this page retries by itself");

@@ -27,6 +27,7 @@ CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed
 SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
 WATCHLIST = DATA / "watchlist.txt"        # every watched name (watchlist.py)
 STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (LOCAL.parent / "library" / "data" / "saved_strategies_4.json")).resolve()
+MIXES = Path(os.environ.get("ORCHARD_MIXES") or (LOCAL.parent / "library" / "data" / "saved_mixes.json")).resolve()
 
 
 def books_dir(state=None):
