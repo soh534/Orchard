@@ -31,6 +31,7 @@ session, and a fresh session's first orders snapshot is often empty - polled up 
 One book per IBKR account: the account's positions are the book's; two books on one account cannot be reconciled apart."""
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -96,6 +97,24 @@ def _row_level(r):
 def _why(coid):
     f = coid.split("_")
     return f[-1] if len(f) >= 4 else ""
+
+
+_CLASS = re.compile(r"^([A-Z]+)[-.]([A-Z])$")                     # a share class after its base: BRK-B, BF-B (the data's spelling; a dot is the same word)
+_CLASS_IBKR = re.compile(r"^([A-Z]+) ([A-Z])$")                    # IBKR's: BRK B, BF B
+
+
+def ibkr_symbol(ticker):
+    """OUR TICKER IN IBKR'S WORDS (2026-10-25, the frontier's first night: IBKR answered BRK-B with nothing): a share class is spelled
+    with a space at IBKR - BRK-B is BRK B; any other ticker is itself."""
+    m = _CLASS.match(ticker)
+    return "%s %s" % (m.group(1), m.group(2)) if m else ticker
+
+
+def our_ticker(symbol):
+    """IBKR'S SYMBOL IN OUR WORDS: the inverse - BRK B is BRK-B, as the data and the ledger spell it."""
+    s = str(symbol or "")
+    m = _CLASS_IBKR.match(s)
+    return "%s-%s" % (m.group(1), m.group(2)) if m else s
 
 
 def _answers():
@@ -175,8 +194,9 @@ class Ibkr(Broker):
         """IBKR's contract id for a US-listed stock or ETF, asked once and kept."""
         if ticker in self.mem["conids"]:
             return self.mem["conids"][ticker]
-        res = self.client().security_stocks_by_symbol(ticker).data
-        rows = res.get(ticker) or res.get(ticker.upper()) or []
+        sym = ibkr_symbol(ticker)                                 # the lookup in IBKR's words; the memory in ours
+        res = self.client().security_stocks_by_symbol(sym).data
+        rows = res.get(sym) or res.get(sym.upper()) or []
         pick = None
         for r in rows:
             for c in r.get("contracts", []):
@@ -291,7 +311,7 @@ class Ibkr(Broker):
             if st in ("filled", "cancelled", "inactive"):
                 continue
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
-            out.append(Order(ticker=str(r.get("ticker") or ""), side=str(r.get("side") or "").upper(), type=str(r.get("orderType") or r.get("origOrderType") or ""), level=_row_level(r),
+            out.append(Order(ticker=our_ticker(r.get("ticker") or ""), side=str(r.get("side") or "").upper(), type=str(r.get("orderType") or r.get("origOrderType") or ""), level=_row_level(r),
                              qty=int(float(r.get("remainingQuantity") or r.get("totalSize") or 0)), why=_why(coid), coid=coid))
         return out
 
@@ -301,7 +321,7 @@ class Ibkr(Broker):
         too (the first night, 2026-09-25: a bracket IBKR held inactive on an unanswered question sat there blocking its client id;
         the cancel's answer "Order is inactive" means it is gone)."""
         c = self.client(); want = set(tickers)
-        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled") and str(r.get("ticker") or "") in want]   # THE ROW'S TICKER (2026-09-29): a parse of the client id read the book name's second word as the ticker for sphb_paper and cancelled nothing - the double sell of 09-28
+        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled") and our_ticker(r.get("ticker") or "") in want]   # THE ROW'S TICKER (2026-09-29): a parse of the client id read the book name's second word as the ticker for sphb_paper and cancelled nothing - the double sell of 09-28
         for r in sorted(rows, key=lambda r: 1 if r.get("parentId") else 0):
             try:
                 c.cancel_order(str(r["orderId"]), self.account)
@@ -338,7 +358,7 @@ class Ibkr(Broker):
                 continue
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else ""
-            out.append({"id": ex, "coid": coid, "t": day, "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "ticker": str(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
+            out.append({"id": ex, "coid": coid, "t": day, "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "ticker": our_ticker(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
                         "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)), "why": _why(coid), "fee": abs(float(r.get("commission") or 0)),
                         "fields": sorted(r.keys())})                     # the row's own field names: when no commission shows up, the log says what IBKR did send
         return out
@@ -358,7 +378,7 @@ class Ibkr(Broker):
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else t
             side = "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL"
-            new.append(Fill(t=day, ticker=str(r.get("symbol") or r.get("ticker") or ""), side=side, price=float(r.get("price") or 0), qty=int(float(r.get("size") or 0)), why=_why(coid), coid=coid,
+            new.append(Fill(t=day, ticker=our_ticker(r.get("symbol") or r.get("ticker") or ""), side=side, price=float(r.get("price") or 0), qty=int(float(r.get("size") or 0)), why=_why(coid), coid=coid,
                             fee=abs(float(r.get("commission") or 0)), at=str(r.get("trade_time") or r.get("tradeTime") or "")))   # THE FEE, as IBKR reports it per execution (2026-09-26); THE TIME it stamps
             self.mem["seen"].append(ex)
         self.mem["seen"] = self.mem["seen"][-2000:]; self._save()
@@ -436,8 +456,9 @@ class Ibkr(Broker):
         for tk in tickers:
             cid = self.mem["conids"].get(tk) or cache.get(tk)
             if cid is None:
-                res = c.security_stocks_by_symbol(tk).data
-                rows = res.get(tk) or res.get(tk.upper()) or []
+                sym = ibkr_symbol(tk)
+                res = c.security_stocks_by_symbol(sym).data
+                rows = res.get(sym) or res.get(sym.upper()) or []
                 for r in rows:
                     for ct in r.get("contracts", []):
                         if ct.get("isUS", True) and (ct.get("exchange") in ("NYSE", "NASDAQ", "ARCA", "AMEX", "BATS", "SMART", None)):
@@ -474,7 +495,7 @@ class Ibkr(Broker):
         for r in rows or []:
             q = int(float(r.get("position") or 0))
             if q:
-                out[str(r.get("ticker") or r.get("contractDesc") or "")] = (q, float(r.get("avgCost") or r.get("avgPrice") or 0))
+                out[our_ticker(r.get("ticker") or r.get("contractDesc") or "")] = (q, float(r.get("avgCost") or r.get("avgPrice") or 0))
         return out
 
 
@@ -510,7 +531,7 @@ class _FakeClient:
     class _R:
         def __init__(self, d): self.data = d
     def receive_brokerage_accounts(self): return self._R({"accounts": ["ABC000000"]})
-    def security_stocks_by_symbol(self, q): return self._R({q: ([{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}] if q == "SPHB" else [])})   # IBKR answers an unknown symbol with nothing
+    def security_stocks_by_symbol(self, q): return self._R({q: ([{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}] if q == "SPHB" else [{"contracts": [{"conid": 72063691, "exchange": "NYSE", "isUS": True}]}] if q == "BRK B" else [])})   # IBKR answers an unknown symbol with nothing; Berkshire's class B only by its own spelling (2026-10-25)
     def place_order(self, reqs, answers, account_id=None):
         rows = []
         for r in reqs:
@@ -549,6 +570,12 @@ def _selftest():
     chk("a bracketed buy goes to IBKR as a BUY STP at the level (2 dp), GTC, with two STP children by parentId: the entry day's protection at max(level x (1 - 0.94 %), the floor 150) = 150.72, and the swing-end at 147.82 (IBKR attaches no trail to a stop-market parent)",
         kinds == [("STP", "BUY", 152.15, None, None, None, "GTC"), ("STP", "SELL", 150.72, None, None, buy.coid, "GTC"), ("STP", "SELL", 147.82, None, None, buy.coid, "GTC")], str(kinds))
     chk("the conid was asked once and kept; IBKR's order ids are kept by our client ids", b.mem["conids"] == {"SPHB": 273950} and set(b.mem["orders"]) >= {buy.coid} and store.exists())
+    cidB = b.conid("BRK-B")
+    fake.pos_rows.append({"ticker": "BRK B", "position": "4", "avgCost": "500.0"})
+    chk("A SHARE CLASS IN IBKR'S WORDS (2026-10-25): BRK-B is looked up as BRK B and kept under our ticker; IBKR's rows spell it BRK B and come back as BRK-B (positions); BF-B / BF B the same; HOOD is itself both ways",
+        cidB == 72063691 and b.mem["conids"].get("BRK-B") == 72063691 and "BRK B" not in b.mem["conids"] and b.positions().get("BRK-B") == (4, 500.0) and "BRK B" not in b.positions()
+        and ibkr_symbol("BF-B") == "BF B" and our_ticker("BF B") == "BF-B" and ibkr_symbol("BRK.B") == "BRK B" and ibkr_symbol("HOOD") == "HOOD" and our_ticker("HOOD") == "HOOD", str((cidB, b.mem["conids"], b.positions())))
+    fake.pos_rows.pop()
     held = [Order(ticker="SPHB", side="SELL", type="TRAIL", level=151.0, qty=657, why="trail", pct=0.0094, coid="sphb_SPHB_20260924_trail"), Order(ticker="SPHB", side="SELL", type="STP", level=149.5, qty=657, why="turn-exit", coid="sphb_SPHB_20260924_turnexit")]
     n_before = len(fake.cancelled); fake.placed = []
     b.place("2026-09-24", held, "20260101-16:00:00")
