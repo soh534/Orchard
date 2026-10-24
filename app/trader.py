@@ -239,6 +239,17 @@ def mix_money(book, st, t, end, root, log=say):
     return st
 
 
+_MODELS = {}                                                      # ONE MODEL PER ROUND (2026-10-25): (a sleeve's spec, a name, the moment) -> (rows, holds); a mirror's models are its book's - cleared at each round's start (one_round, replay_from)
+
+
+def _model_at(book, sl, sid, src, end, cal):
+    """A sleeve's model of a name at a moment, computed once per round (mixbook.model is pure over them; the data as it stands this round)."""
+    key = (sl["spec"], sid, int(end))
+    if key not in _MODELS:
+        _MODELS[key] = MB.model(book, sl, sid, src, end, cal)
+    return _MODELS[key]
+
+
 def derive_orders_mix(book, st, t, end, data, ledger, log=say):
     """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: paper-trade the frontier from the Strategy pane). The mix's sleeves
     (mixbook.definition: each a saved strategy with its universe and its slots), each run by the rule engine over every name of its
@@ -254,13 +265,16 @@ def derive_orders_mix(book, st, t, end, data, ledger, log=say):
     marks, ids, _n = mix_marks(book, st, t, end, mixdef, log=log)
     src = id_data()
     models = {}
-    for sl in mixdef["sleeves"]:
-        models[sl["name"]] = {}
-        for sid in sl["names"]:
-            tk = next((k for k, v in ids.items() if v == sid), None)
-            if tk is None or tk in unseen:
-                continue
-            models[sl["name"]][tk] = MB.model(book, sl, sid, src, end, cal)
+    todo = [(sl, sid) for sl in mixdef["sleeves"] for sid in sl["names"]]
+    beat = time.time()
+    for i, (sl, sid) in enumerate(todo):
+        models.setdefault(sl["name"], {})
+        tk = next((k for k, v in ids.items() if v == sid), None)
+        if tk is None or tk in unseen:
+            continue
+        models[sl["name"]][tk] = _model_at(book, sl, sid, src, end, cal)
+        if time.time() - beat > 30:                                   # THE MARKER IS THE HEARTBEAT (2026-10-25): the supervisor's probe reads it; a run of hundreds of models says where it is
+            mark_round("cycle", t, {book.name: "models %d of %d" % (i + 1, len(todo))}); beat = time.time()
     orders = []
     for tk in sorted(unseen):                                         # FILLED SINCE THAT CLOSE: the rows stand as placed (the same ids; a filled one is a fact the broker never takes twice)
         for od in (last or {}).get("orders", []):
@@ -853,6 +867,7 @@ def one_round(books_, brokers, root, ready=gateway_ready, log=say):
     silently); THE COMMANDS (after the cycle: a command decides from the close it just handled); THE INTRADAY (the fills as they
     arrive, then the reconcile - which brings the broker to a command's record this same round). Returns the newest close."""
     src = id_data()
+    _MODELS.clear()                                                   # this round's models (a book's and its mirror's are one)
     t = min((d for d in (latest_date(b, src) for b in books_) if d), default=None)
     mark_round("starting", t, {})
     gw = ready(books_)
@@ -917,6 +932,7 @@ def replay_from(books_, root, start, log=say):
         if last is None:
             continue
         for t in cal.dates[bisect.bisect_left(cal.dates, start):cal.index(last) + 1]:
+            _MODELS.clear()
             cycle(book, t, make_broker(book, brokers, root), ticker_data, root, XT.stamp(XT.moment(day_end(t))), log=log)
     return brokers
 
@@ -1670,13 +1686,16 @@ def _selftest():
     rowsX = [{"date": d, "o": (110.0 if d >= "2026-01-07" else 100.0), "h": (111.0 if d >= "2026-01-07" else 101.0), "l": (109.0 if d >= "2026-01-07" else 99.0), "c": (110.0 if d >= "2026-01-07" else 100.0)} for d in sessM]
     rowsY = [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0} for d in sessM]
     tapeM = tape_of({"X": rowsX, "Y": rowsY})
-    mixdefM = {"name": "m", "reset": "1M", "borrowing": 0.06, "sleeves": [{"name": "a", "allocation": 1.0, "rule": {}, "slots": 2, "names": ["X", "Y"], "spec": ""},
-                                                                           {"name": "b", "allocation": 0.5, "rule": {}, "slots": 1, "names": ["X"], "spec": ""}]}
+    mixdefM = {"name": "m", "reset": "1M", "borrowing": 0.06, "sleeves": [{"name": "a", "allocation": 1.0, "rule": {}, "slots": 2, "names": ["X", "Y"], "spec": "rule:a"},
+                                                                           {"name": "b", "allocation": 0.5, "rule": {}, "slots": 1, "names": ["X"], "spec": "rule:b"}]}   # each sleeve its own spec: a model is the sleeve's rule over a name at a moment
     buyM = [{"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn", "children": []}]
     sellM = [{"side": "SELL", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn-exit", "children": []}]
     saysM = {("a", "X"): {"2026-01-05": (buyM, False), "2026-01-07": (sellM, True)}, ("a", "Y"): {"2026-01-05": (buyM, False)}, ("b", "X"): {"2026-01-05": (buyM, False)}}   # by (sleeve, name): what the model says at that close; before its first word flat, after it holding, after a sell flat
 
+    callsM = []
+
     def model_m(book_, sleeve, sid, src, end, cal=None):
+        callsM.append((sleeve["name"], sid, int(end)))
         d = XT.wall(int(end) - 1)[:10]                                       # the session that ended at `end` (its last moment's date; `end` itself is the next day's midnight)
         said = saysM[(sleeve["name"], sid)]
         if d in said:
@@ -1732,6 +1751,13 @@ def _selftest():
         act_commands([bookM], brokersM, rootM, "2026-02-02", _cmd_at("2026-02-02"), log=quiet, data=tapeM, newest_of=lambda b: "2026-01-30")
         stP = L.replay("mb", 100000, L.read(rootM, "mb")); lastP = L.last_orders(L.read(rootM, "mb"))
         chk("A COMMAND on a mix book goes through the one derivation: paused from the pane, its orders derived again from 01-30's close (nothing to place - the lots stay, no entries), the book paused", stP.status == "paused" and lastP["from"] == "2026-01-30" and lastP["t"] == "2026-02-02" and lastP["orders"] == [], str((stP.status, lastP)))
+        n0 = len(callsM); _MODELS.clear()
+        bookM2 = B.validate({"name": "mb2", "rule": "mix:m", "capital": 50000, "mode": "sim"}, mixes={"m": {"sleeves": [{"name": "a", "allocation": 1.0}, {"name": "b", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}})
+        rootM2 = Path(tempfile.mkdtemp(prefix="orchard-mixbook2-"))
+        cycle(bookM, "2026-02-02", make_broker(bookM, brokersM, rootM, data=tapeM), tapeM, rootM, _at("2026-02-02"), log=quiet)
+        n1 = len(callsM)
+        cycle(bookM2, "2026-02-02", make_broker(bookM2, {}, rootM2, data=tapeM), tapeM, rootM2, _at("2026-02-02"), log=quiet)
+        chk("ONE MODEL PER ROUND: a second book of the same mix cycled at the same close (a mirror's case) asks the engine for nothing - the three models were computed once", n1 - n0 == 3 and len(callsM) == n1, str((n0, n1, len(callsM))))
     finally:
         MB.definition, MB.model = _defM, _modM
         globals()["id_data"], globals()["ticker_of"] = _idM, _tkM
