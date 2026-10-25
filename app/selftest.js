@@ -1760,7 +1760,8 @@
       $("mapCurRes").value = [...$("mapCurRes").options].find(o => o.value !== wasRes).value; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
       okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the scrub unit is not an input to a name (the moment stays)
       $("mapCurRes").value = wasRes; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      notes.push(boxes.length + " boxes named by the registry's own name=" + okFlat + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
+      const flatBad = boxes.filter(c => !(own[c.data.id].includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain)).slice(0, 4).map(c => c.data.id + ":" + c.data.name + (own[c.data.id].includes(c.data.name) ? "" : " not an own atom") + (ent.names[c.data.id] ? (c.data.name === ent.names[c.data.id].own ? "" : " registry own " + ent.names[c.data.id].own) : " no registry entry") + (c.data.chain ? "" : " no chain"));   // which law each failing box breaks (a bare false is undiagnosable, 2026-10-26)
+      notes.push(boxes.length + " boxes named by the registry's own name=" + okFlat + (flatBad.length ? " (failing: " + flatBad.join("; ") + ")" : "") + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
       // CONTINUITY across one weekly step: the boxes matched to the previous frame keep their name and chain; under the continuity
       // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
       const chains0 = new Map(boxes.map(c => [c.data.chain, c.data.name]));
@@ -1775,7 +1776,7 @@
       const reshaped = c => { const ev = cluEvent(c.data.nd, ent2); return !!(ev && (ev.split || ev.merged)); };   // a lineage reshaped this frame (a fragment born out of its predecessor, or predecessors merged) is named anew by the server's rule
       const renamed = kept.filter(c => c.data.name !== chains0.get(c.data.chain) && stayed(c) && !reshaped(c));   // a kept lineage renamed while its bearer stayed and nothing reshaped it: the law broken
       const okCont = !!(ent2 && ent2.events) && kept.length > boxes2.length / 2 && renamed.length === 0;
-      if (renamed.length) { notes.push("renamed with the bearer inside (frames b0=" + wm.b + " b1=" + comoveWindow("map").b + ", set " + $("mapUniverse").value + ", win " + wm.win + " " + wm.res + "): " + renamed.slice(0, 6).map(c => chains0.get(c.data.chain) + "->" + c.data.name + "@" + c.data.id + "[own " + ((c.data.nd && c.data.nd.atoms) || []).length + "]").join(" ")); }   // a kept chain keeps its name unless the bearer left (then the registry re-named it, by the rule)
+      if (renamed.length) { notes.push("renamed with the bearer inside (frames b0=" + wm.b + " b1=" + comoveWindow("map").b + ", set " + $("mapUniverse").value + ", win " + wm.win + " " + wm.res + "): " + renamed.slice(0, 6).map(c => chains0.get(c.data.chain) + "->" + c.data.name + "@" + c.data.id + "[own " + ((c.data.nd && c.data.nd.atoms) || []).length + ", lineage parent " + ((ent2.lineage || {})[c.data.id]) + " named " + ((ent.names[(ent2.lineage || {})[c.data.id]] || {}).own) + "]").join(" ")); }   // a kept chain keeps its name unless the bearer left (then the registry re-named it, by the rule)
       const slot1 = boxes2.map(c => c.data.chain).filter(ch => chains0.has(ch));
       const okSlots = slot1.join() === slot0.filter(ch => slot1.includes(ch)).join();   // the kept lineages sit in the same relative order
       const marks = boxes2.filter(c => c.data.mark).length, born = boxes2.filter(c => cluEvent(c.data.nd, ent2) && !cluEvent(c.data.nd, ent2).prev).length;
