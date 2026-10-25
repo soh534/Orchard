@@ -394,7 +394,9 @@ class Struct:
         self.hand = M is not None
         if M is None:
             import world as _world
-            M = _world.matrix(kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.b, self.parts)
+            import dataset_query as _dq
+            with _dq.as_of_moment(self.b):
+                M = _world.matrix(kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.b, self.parts)
         self.M = M
         self.j0, self.j1 = M.slots(self.a, self.b)
         self.ids = list(M.ids)
