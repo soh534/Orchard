@@ -1,7 +1,7 @@
 """THE SELECTION LAYER (2026-10-08: model the world, then make wrong impossible): a group of names a strategy trades -
 a ranked basket, a co-move cluster, a GICS sector - is a FACT born at a moment: the top names by a measure, a node of the clustering, a
 sector's members, each of the universe as it stood then. It enters as its RECIPE and is computed here inside the world as of the
-moment it is chosen from (dataset_query.as_of_moment): nothing after that moment can reach it - not checked, impossible. The page names
+moment it is chosen from (dataset_query.world_at, the world as known then, handed down as a value): nothing after that moment can reach it - not checked, impossible. The page names
 the recipe; it never hands over a list of names. EVERYTHING IS A POINT IN TIME (2026-10-11) AND ONE RULE AT EVERY SIZE
 (2026-10-13, step 4b): the recipe names a MOMENT (`as_of`, epoch ms) and a CANDLE SIZE (`res`, the candles it is chosen from); the
 group is chosen from the candles of that size ENDED by the moment (a candle is known once it has ended - chosen), it exists from that
@@ -121,9 +121,10 @@ def ranking(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
         raise ValueError("co-move weight is the ego frame's share, not a measure of the universe: nothing to rank by")
     res = res or dq.SIZE
     b = chosen({"kind": "rank", "set": set_kind, "as_of": int(as_of), "measure": measure, "window": window, "res": res, "lo": 1, "hi": 1})
-    with dq.as_of_moment(b) as ds:
+    ds = dq.world_at(b)                                               # THE WORLD AS KNOWN AT THE RECIPE'S MOMENT, a value handed to everything below (2026-10-26)
+    if True:
         a = XT.back(XT.Calendar.xnys(), b, int(window), res or dq.SIZE)   # the recipe's window: its count of candles of its size ending at the moment
-        vals = dv.compute(measure, set_kind, dq.FLOOR, res, a, b, cw=cw, cwres=cwres)
+        vals = dv.compute(measure, set_kind, dq.FLOOR, res, a, b, cw=cw, cwres=cwres, ds=ds)
         vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
         inside = _world.members_of(ds, set_kind, dq.FLOOR)[:, len(ds["ends"]) - 1]   # in the universe at the world's last kept candle (the membership is laid over the whole matrix's slots; a world as of a moment reaches its own last)
         order = [m["t"] for i, m in enumerate(ds["recs"]) if inside[i] and _num(vals.get(m["t"]))]
@@ -201,11 +202,15 @@ def _members(recipe):
     r = check(recipe)
     if r["kind"] == "rank":
         return [t for t, _v in ranking(r["set"], r["as_of"], r["measure"], r["window"], r.get("cw"), r.get("res"), r.get("cwres"))[int(r["lo"]) - 1:int(r["hi"])]]
-    with dq.as_of_moment(chosen(r)) as ds:
+    ds = dq.world_at(chosen(r))                                       # THE WORLD AS KNOWN AT THE RECIPE'S MOMENT, a value (2026-10-26); a cluster's structure derives the same world from the same moment
+    if True:
         if r["kind"] == "cluster":
             import comove as cm
             S = cm.Struct(r["set"], dq.FLOOR, r["res"], r["window"], int(r["as_of"]) * 1_000_000)   # the structure the pane showed: its set over its window of its candles ending at the recipe's moment, in the world as it stood then
-            nd = _node(cm.world_tree(S)["root"], r["node"])
+            tree = cm.world_tree(S)
+            if r.get("tree") is not None and tree.get("key") != r["tree"]:
+                raise ValueError("the box's clustering is not the clustering this moment's world gives (the tree's key moved: the world's facts changed under the page) - reload the page")
+            nd = _node(tree["root"], r["node"])
             if nd is None:
                 raise ValueError("no cluster %r in the %s clustering over %s of %s candles ending %s" % (r["node"], r["set"], r["window"], r["res"], XT.wall(S.b)))
             return list(nd.get("atoms") or []) if r["own"] else cm._wt_members(nd)[nd["id"]]
@@ -247,8 +252,7 @@ def _selftest():
     try:
         dq._load_full = lambda: full
 
-        def fake_compute(name, kind, floor, res, a0, b0, job=None, cw=None, eth="0", cwres=None):     # the 3-session return as of b0, read through the world it runs in
-            ds = dq._load()
+        def fake_compute(name, kind, floor, res, a0, b0, job=None, cw=None, eth="0", cwres=None, *, ds):     # the 3-session return as of b0, read in the world handed in (2026-10-26: the world is a value)
             i = int(np.searchsorted(ds["matrix"]["starts"], b0, side="left")) - 1       # the last slot begun before the moment
             out = {}
             for m in ds["recs"]:

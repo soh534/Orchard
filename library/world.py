@@ -574,11 +574,11 @@ def _own_full(ds, m):
     return full
 
 
-def fit(kind, floor, size, a, b, parts, ids=None):
+def fit(ds, kind, floor, size, a, b, parts, ids=None):
     """What the matrix of the set at `size` over [a, b) would be, without building it: (names, slots, bytes, view) - the names in the set
-    on any trading day the stretch touches, the slots of the one cut, the cube's bytes (a view of the kept cube costs none)."""
-    import dataset_query as dq
-    ds = dq._load()
+    on any trading day the stretch touches, the slots of the one cut, the cube's bytes (a view of the kept cube costs none). `ds`: the
+    world it is laid from (dataset_query._load(), the world as it stands; world_at(t), the world as known at a moment), handed in by the
+    reader that owns the moment (2026-10-26)."""
     mx = ds["matrix"]
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
@@ -599,14 +599,14 @@ def _trim():
         held -= M.nbytes
 
 
-def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
-    """THE MATRIX OF A SET AT A SIZE OVER [a, b) (moments, nanoseconds): `kind` / `floor` the set (dq.umask's universes: sp500, sp500macro,
-    expanded, world, full) or `ids` a named list (the watchlist, a benchmark - their own cells, member or not); `parts` the parts of the
-    trading day the candles lie in; `flow`: with each candle's money-flow volume and its lit volume (the accessor's flow columns). The
-    kept size: a view of the kept cube; any other: built through the accessor (settled candles) and kept in memory."""
+def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
+    """THE MATRIX OF A SET AT A SIZE OVER [a, b) (moments, nanoseconds), LAID FROM THE WORLD `ds` (dataset_query._load(), the world as
+    it stands, or world_at(t), the world as known at a moment - handed in by the reader that owns the moment, never fetched here;
+    2026-10-26): `kind` / `floor` the set (dq.umask's universes: sp500, sp500macro, expanded, world, full) or `ids` a named list (the
+    watchlist, a benchmark - their own cells, member or not); `parts` the parts of the trading day the candles lie in; `flow`: with each
+    candle's money-flow volume and its lit volume (the accessor's flow columns). The kept size: a view of the kept cube; any other: built
+    through the accessor (settled candles) and kept in memory, keyed by the world's own identity."""
     import candles
-    import dataset_query as dq
-    ds = dq._load()
     mx = ds["matrix"]
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
@@ -614,10 +614,10 @@ def matrix(kind, floor, size, a, b, parts, ids=None, flow=False):
     kept_end = int(mx["ends"][-1])
     s_end = XT.slot_at(XT.Calendar.xnys(), b - 1, size, parts)
     if s_end is not None and a < s_end[0] and s_end[0] < b < s_end[1]:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
-        return Joined(matrix(kind, floor, size, a, s_end[0], parts, ids, flow), matrix(kind, floor, size, s_end[0], b, parts, ids, flow))
+        return Joined(matrix(ds, kind, floor, size, a, s_end[0], parts, ids, flow), matrix(ds, kind, floor, size, s_end[0], b, parts, ids, flow))
     kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
-        return Joined(matrix(kind, floor, size, a, kept_end, parts, ids, flow), matrix(kind, floor, size, kept_end, b, parts, ids, flow))
+        return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow))
     key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"])
     hit = _KEPT.get(key)
     if hit is not None:

@@ -38,7 +38,6 @@ library/comove.py                        day-key            1
 library/dataset_meta.py                  day-api            2
 library/dataset_meta.py                  day-word           4
 library/dataset_query.py                 day-key            6
-library/dataset_query.py                 day-list           1
 library/dataset_query.py                 day-word           3
 library/dataset_reader.py                day-key            3
 library/deepnet.py                       colour-literal    11

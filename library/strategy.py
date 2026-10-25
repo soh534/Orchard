@@ -112,7 +112,7 @@ def grid(names, res, a, b):
     named ids (each security's own cells)."""
     import world as _world
     ids = [t for t in dict.fromkeys(names) if t]
-    M = _world.matrix("full", dq.FLOOR, res, int(a), int(b), _c.SESSION, ids=ids) if ids else None
+    M = _world.matrix(dq._load(), "full", dq.FLOOR, res, int(a), int(b), _c.SESSION, ids=ids) if ids else None   # the engine's candles in the world as it stands (its door says what each moment may read)
     nn = lambda row: [None if x != x else float(x) for x in row.tolist()]
     out = {"starts": np.asarray(M.starts, dtype=np.int64) if M is not None else np.zeros(0, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64) if M is not None else np.zeros(0, dtype=np.int64), "px": {}, "o": {}}
     if M is not None and M.m:

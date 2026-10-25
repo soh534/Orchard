@@ -163,7 +163,7 @@ def table(g, size, parts=_c.SESSION):
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
-    M = (MATRIX or W.matrix)(g["set"], dq.FLOOR, size, first, reach, parts)
+    M = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
     group = {"cluster": lambda: _cluster(g, M), "basket": lambda: _basket(g, M, size, parts), "sector": lambda: _sector(g, M)}[g["g"]]()
     hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
            "group": group, "count": [int(group[:, j].max()) + 1 if (group[:, j] >= 0).any() else 0 for j in range(M.m)]}
@@ -213,7 +213,7 @@ def _selftest():
     M = _M()
     load_was = dq._load
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0, "by_t": {}}
-    MATRIX = lambda kind, floor, size, a, b, parts: M
+    MATRIX = lambda ds, kind, floor, size, a, b, parts: M
     _f.MATRIX = MATRIX
     try:
         _TABLES.clear(); _f._TABLES.clear()

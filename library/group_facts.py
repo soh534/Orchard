@@ -115,7 +115,7 @@ def _group_line(spec, g, size, parts):
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
-    M = (_g.MATRIX or _f.MATRIX or W.matrix)(g["set"], dq.FLOOR, size, first, reach, parts)
+    M = (_g.MATRIX or _f.MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
     if list(M.ids) != G["ids"] or M.m != len(G["ends"]):
         raise RuntimeError("the group table and the set's matrix disagree on names or slots")
     C = np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64)
@@ -318,7 +318,7 @@ def _selftest():
     M = _M()
     load_was = dq._load
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0, "by_t": {}}
-    _g.MATRIX = _f.MATRIX = lambda kind, floor, size, a, b, parts: M
+    _g.MATRIX = _f.MATRIX = lambda ds, kind, floor, size, a, b, parts: M
     # the hand tree: {A, B} one node and {C, D} another before slot 3; from slot 3 {A, C, E} one node, B and D the root's own
     _g.TREE = lambda end_ns, ids_: ({"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1"} if end_ns < int(en_[3]) else {"A": "r.0", "C": "r.0", "E": "r.0"})
     g = {"g": "cluster", "set": "sp500", "window": 3, "res": "1D"}

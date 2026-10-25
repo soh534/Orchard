@@ -5289,20 +5289,25 @@
         for (const el of cands.slice(0, 6)) {
           const r = el.querySelector("tspan").getBoundingClientRect();
           const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-          if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; }
+          if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return el; }
         }
-        return false;
+        return null;
       } finally { box.style.pointerEvents = ""; }
     };
     const clickDepth = async sel => {
-      if (!hitClick(grpTexts(sel))) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
+      const el = hitClick(grpTexts(sel));
+      if (!el) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
+      const dat = d3.select(el).datum(), want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(dat.data.nd);   // THE BOX'S MEMBERS, from the tree the page drew
       paint();
       const key = selectedTicker || "";
       await groupLanded(key, 120000);                 // the members arrive with the server's reply to the group's recipe
       const ci = INSTR[key];
-      const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("clusters");   // the mass's FULL membership, named for the window it was cut over
+      const served = ci && ci.members ? ci.members.slice().sort().join(",") : "";
+      const same = served.length > 0 && served === (dat.data.own ? (dat.data.nd.atoms || []) : want).slice().sort().join(",");
+      const titled = !!ci && ci.name.includes(" served: ");   // the title names what was served, never the box's label
+      const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
       if (ci) { delete INSTR[key]; }
-      return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + ")" };
+      return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
     };
     const d1 = await clickDepth("text.sector-label"), d2 = await clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
     delete INSTR["⌀rig grp"];

@@ -24,7 +24,7 @@ import dataset_query as dq
 import exchange_time as XT
 import world as W
 
-MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
+MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix) - the same call: (the world, the set, the floor, the size, a, b, the parts)
 _TABLES = {}
 _KEEP = 16                                        # tables kept in memory per process (the newest)
 
@@ -108,7 +108,7 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
-    M = (matrix or MATRIX or W.matrix)(kind, dq.FLOOR, size, first, reach, parts)
+    M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, first, reach, parts)   # the world handed in (2026-10-26): the evaluator's tables are read in the world as it stands; the door says what each moment may see
     hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64),
            "ends": np.asarray(M.ends, dtype=np.int64), "vals": _values(M, spec), "member": np.asarray(M.member, dtype=bool)}
     while len(_TABLES) >= _KEEP:
@@ -182,7 +182,7 @@ def _selftest():
         abs(sm[1, 2] - 56.0) < 1e-9 and abs(sm[1, 3] - 52.0) < 1e-9 and abs(sm[0, 1] - 44.0) < 1e-9, sm.tolist())
     global MATRIX
     load_was = dq._load
-    MATRIX = lambda kind, floor, size, a, b, parts: M
+    MATRIX = lambda ds, kind, floor, size, a, b, parts: M
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0}
     try:
         _TABLES.clear()

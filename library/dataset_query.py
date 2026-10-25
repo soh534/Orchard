@@ -5,19 +5,21 @@ the matrix, labels and splits as dates derived from the facts' moments, earn as 
 the one accessor's numbers (real units, every known split applied). Every universe is a FILTER computed here, at query time, and cached;
 the caches start afresh when the matrix changes. The browser is a pure consumer: it asks for a universe's membership, never a price array.
 
-THE WORLD AS IT STOOD AT A MOMENT (2026-10-08: model the world, then make wrong impossible; a moment since 2026-10-12):
-inside `with as_of(date):` (the edge where a person's date becomes the end of that trading day) or `as_of_moment(t)` every load - so every
-read, every universe, every measure and clustering built on it - is the world of that moment: the slots ended by it, a security listed
-later does not exist, each record's cells end there, only the splits, ticker labels and earnings releases known by then apply - a cell is
-put back in the units of that moment by dividing out the splits after it - and the one-tile-per-issuer choice is made from what had traded
-by then. A fact derived inside the block cannot have seen what came after - not checked, impossible. The facts the store holds without a
-date (shares, the GICS sector, the latest EPS) are today's. Each world keeps its own caches.
+THE WORLD AS IT STOOD AT A MOMENT (2026-10-08: model the world, then make wrong impossible; a moment since 2026-10-12;
+A VALUE since 2026-10-26): world_at(t) is the world as known at the moment t - the sessions CLOSED by t (a trading day's facts are
+known at its close), a security listed later does not exist, each record's cells end there, only the splits, ticker labels and earnings
+releases known by then apply - a cell is put back in the units of that moment by dividing out the splits after it - and the
+one-tile-per-issuer choice is made from what had traded by then. It is HANDED DOWN as a value by the reader that owns the moment (a
+structure from its own b, a recipe from its own as_of) to everything it reads: the matrix, the measures, the membership. Nothing below
+the edges obtains a world by itself, so a fact derived at t cannot have seen what came after - not checked, impossible. (Until 2026-10-26
+an ambient block switched what _load() returned; a structure built outside the block and the same structure built inside it were two
+trees, and a circle's chart drew another circle's line.) The facts the store holds without a date (shares, the GICS sector, the latest
+EPS) are today's. Each world keeps its own caches.
 
 Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated float64 bins], universe-masked.
 """
 
 import bisect
-import contextvars
 import fileio
 import json
 import struct
@@ -25,7 +27,6 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -46,7 +47,6 @@ LOOK = 63          # trailing sessions for the dollar-volume median
 MIN_OBS = 30       # need this many observed sessions to judge liquidity
 
 _ds = {"mtime": None}
-_AS_OF = contextvars.ContextVar("orchard_dataset_as_of", default=None)   # the close a block of code sees the world as of (as_of)
 _WORLDS = OrderedDict()                            # (dataset mtime, date) -> the world as of that close (a few kept)
 _WORLDS_MAX = 6
 _WORLDS_LOCK = threading.Lock()
@@ -82,29 +82,24 @@ META_KEYS = ("t", "label", "holder", "name", "sector", "sector_src", "gics", "si
 
 
 def _load():
-    """The dataset this code may see: the whole of it, or - inside `with as_of(date):` - the world as it stood at that close."""
-    full = _load_full()
-    d = _AS_OF.get()
-    return full if d is None else _world_as_of(full, d)
+    """THE WORLD AS IT STANDS: the whole dataset, every fact the store holds now. A reader that needs the world as known at a moment asks
+    world_at(t) and hands what it is given to everything it reads (2026-10-26: a fact is derived where it is born, never handed
+    in by the room it is called from - the ambient as-of block that once switched this call is gone)."""
+    return _load_full()
 
 
-@contextmanager
-def as_of(date):
-    """Everything inside the block sees the world as it stood at the END OF THE TRADING DAY `date` (the last session on or before it) -
-    THE EDGE where a person's date becomes a moment (exchange_time.stretch). A thread the block starts does not carry it."""
-    with as_of_moment(XT.stretches(XT.Calendar.xnys(), [(date, date)])[0][1]) as w:
-        yield w
+def world_at(t):
+    """THE WORLD AS KNOWN AT THE MOMENT t (nanoseconds): the sessions closed by t and the facts known by then (see the module head) - a
+    value, derived by whoever owns the moment and handed down; cached per moment."""
+    return _world_as_of(_load_full(), int(t))
 
 
-@contextmanager
-def as_of_moment(t):
-    """Everything inside the block sees the world as it stood at the moment t (nanoseconds): the slots ended by then, the facts known
-    by then. Yields that world."""
-    tok = _AS_OF.set(int(t))
-    try:
-        yield _load()
-    finally:
-        _AS_OF.reset(tok)
+def _slot_closes(full):
+    """THE MOMENT EACH SLOT'S FACTS ARE KNOWN: the session close of each kept trading day (a moment per slot), computed once per world."""
+    cache = _cache(full, "slot_closes")
+    if "v" not in cache:
+        cache["v"] = XT.closes_at(XT.Calendar.xnys(), full["matrix"]["starts"])   # the calendar's own answer: the close of the session each slot lies in
+    return cache["v"]
 
 
 def _world_as_of(full, date):
@@ -174,9 +169,9 @@ def _cut(full, t):
     mx = full["matrix"]
     if mx is None:
         raise ValueError("the world matrix is not built yet: no world as of a moment")
-    H = int(np.searchsorted(mx["ends"], t, side="right")) - 1
+    H = int(np.searchsorted(_slot_closes(full), t, side="right")) - 1   # THE SESSIONS CLOSED BY t (2026-10-26): a trading day's facts are known at its close, not at its slot's end (midnight) - as of a session's close the world held everything but that session
     if H < 0:
-        raise ValueError("no candle ended by %s: the world holds nothing as of then" % XT.wall(t))
+        raise ValueError("no session closed by %s: the world holds nothing as of then" % XT.wall(t))
     recs = []
     for m in full["recs"]:
         if m["first"] > H:
@@ -706,10 +701,12 @@ def _selftest():
     real_full = _load_full
     try:
         _load_full = lambda: full
-        with as_of(week[2]) as w:
-            inside = _load()
-            ok_ctx = inside is w and inside["dates"][-1] == week[2] and _load()["by_t"]["A"]["last"] == 2
-        ok_ctx = ok_ctx and _load() is full
+        w = world_at(XT.stretches(XT.Calendar.xnys(), [(week[2], week[2])])[0][1])   # the world as known at the end of that trading day (the rig speaks days; the function takes the moment)
+        inside = w
+        ok_ctx = inside["dates"][-1] == week[2] and w["by_t"]["A"]["last"] == 2 and world_at(XT.stretches(XT.Calendar.xnys(), [(week[2], week[2])])[0][1]) is w   # the same moment, the same world (cached)
+        ok_ctx = ok_ctx and _load() is full                                    # the world as it stands is untouched: nothing ambient
+        cl2 = int(XT.closes_at(XT.Calendar.xnys(), [XT.stretches(XT.Calendar.xnys(), [(week[2], week[2])])[0][0]])[0])   # the session's close
+        ok_ctx = ok_ctx and world_at(cl2)["dates"][-1] == week[2] and world_at(cl2 - 1)["dates"][-1] == week[1]   # A SESSION IS KNOWN AT ITS CLOSE (2026-10-26): as of the close the day is in; a moment before it, the day before is the last known
         _cache(inside, "masks")["x"] = 1
         ok_ctx = ok_ctx and "x" not in _cache(full, "masks")
     finally:

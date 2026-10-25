@@ -176,15 +176,16 @@ class _Ctx:
     """What a measure may read beside the matrix: the calendar, the stretch, the size and parts, the benchmarks (raw closes over the
     same slots, never masked - a name is measured AGAINST the whole index series)."""
 
-    def __init__(self, cal, kind, floor, res, parts, a, b, M, cw=None, cwres=None):
+    def __init__(self, cal, kind, floor, res, parts, a, b, M, cw=None, cwres=None, *, ds):
         self.cal, self.kind, self.floor, self.res, self.parts, self.a, self.b, self.M, self.cw, self.cwres = cal, kind, floor, res, parts, int(a), int(b), M, cw, cwres
+        self.ds = ds                                              # THE WORLD the measures read (2026-10-26): handed in by the entry that owns the moment; a rig's hand context passes None and reads no world
 
     def bench(self, ticker, j0, j1):
         """The benchmark's closes over the matrix's slots [j0, j1), or None when the world has no such security."""
-        sid = dq.holder_of(ticker)
+        sid = dq.holder_of(ticker, self.ds)
         if sid is None:
             return None
-        B = _world.matrix("full", 0.0, self.res, self.M.a, self.M.b, self.parts, ids=[sid])
+        B = _world.matrix(self.ds, "full", 0.0, self.res, self.M.a, self.M.b, self.parts, ids=[sid])
         if not B.ids:
             return None
         return B.vals("c", j0, j1, masked=False)[0]
@@ -231,7 +232,7 @@ def _m_price(M, j0, j1, X):
 def _m_marketcap(M, j0, j1, X):
     """shares x the last close; a sibling CLASS of a multi-class issuer carries nothing on a trading day its PRIMARY listing trades (one
     tile per company), and carries the company's cap itself when the primary is not in this view that day (compute's second pass)."""
-    ds = dq._load()
+    ds = X.ds
     px = M.col("c", j1 - 1)
     k = int(M.kept[j1 - 1]) if 0 <= j1 - 1 < M.m else None
     out = np.full(M.n, np.nan)
@@ -536,7 +537,7 @@ _METRICS = {                                                           # per-nam
 def _pe(M, j0, j1, X, job=None):
     """P/E: the last close / TTM eps (eps > 0, a close present); colour = log2(pe / the sector's median P/E) - a sector's median needs 5
     positive-P/E members (close > 0), the upper middle of the sorted list. {id: {"v", "c"}} or None where undefined."""
-    ds = dq._load()
+    ds = X.ds
     px = M.col("c", j1 - 1)
     by_sector = {}
     rows = []
@@ -574,8 +575,8 @@ def _ego(M, j1, X, look):
     size = X.cwres or M.size
     if size != M.size:
         a0 = _reach_crowd(X.cal, X.b, X.b, size, X.parts, look)
-        C = _world.matrix(X.kind, X.floor, size, a0, X.b, X.parts)
-        eg = _ego(C, C.slots(a0, X.b)[1], _Ctx(X.cal, X.kind, X.floor, size, X.parts, a0, X.b, C, look), look)
+        C = _world.matrix(X.ds, X.kind, X.floor, size, a0, X.b, X.parts)
+        eg = _ego(C, C.slots(a0, X.b)[1], _Ctx(X.cal, X.kind, X.floor, size, X.parts, a0, X.b, C, look, ds=X.ds), look)
         if eg is None:
             return None
         idx = np.array([C.row.get(t, -1) for t in M.ids], dtype=np.int64)
@@ -618,7 +619,7 @@ def _focal_corr(eg, ti):
     return corr, n
 
 
-def ego_neighbors(kind, floor, ticker, res, b, look=None, eth="0"):
+def ego_neighbors(kind, floor, ticker, res, b, look=None, eth="0", *, ds):
     """One focal name's neighbourhood as of b: peers with corr >= PAIR_CUT over >= CLU_MIN_OVERLAP shared candles of the crowd window
     (`look`, a size - the map's crowd window), sorted by corr desc. `at` / `lo`: the window's last candle's end and first candle's start
     (epoch ms)."""
@@ -626,9 +627,9 @@ def ego_neighbors(kind, floor, ticker, res, b, look=None, eth="0"):
     parts, _pool = _c.parts_of_eth(eth)
     b = int(b)
     a0 = _reach_crowd(cal, b, b, res, parts, (int(look), res) if look else None)
-    M = _world.matrix(kind, float(floor), res, a0, b, parts)
+    M = _world.matrix(ds, kind, float(floor), res, a0, b, parts)
     j1 = M.slots(a0, b)[1]
-    eg = _ego(M, j1, _Ctx(cal, kind, floor, res, parts, a0, b, M, look), look)
+    eg = _ego(M, j1, _Ctx(cal, kind, floor, res, parts, a0, b, M, look, ds=ds), look)
     if eg is None or ticker not in M.row:
         return {"focus": ticker, "list": []}
     idx = M.row[ticker]
@@ -687,10 +688,10 @@ def _align_matrix(X, wmax, job=None):
     candles carry, NaN until EVERY EMA is seeded). Built once per (set, size, ladder, world) and cached - align and its slope /
     concavity readers share it. -> (the matrix of the whole history, al[name, candle])."""
     import indicators as I
-    ds = dq._load()
+    ds = X.ds
     key = (X.kind, float(X.floor), X.res, tuple(X.parts), wmax, ds["mtime"])
     if key not in _align_cache:
-        W = _world.matrix(X.kind, X.floor, X.res, _whole_start(ds), int(ds["matrix"]["ends"][-1]), X.parts)
+        W = _world.matrix(ds, X.kind, X.floor, X.res, _whole_start(ds), int(ds["matrix"]["ends"][-1]), X.parts)
         PX = W.vals("c", 0, W.m)
         N, T = PX.shape
         ps = I.spectrum_periods(wmax)
@@ -818,17 +819,17 @@ _WHOLE = {                                                             # cross-s
 }
 
 
-def _reach(name, cal, a, b, res, parts, cw):
+def _reach(name, cal, a, b, res, parts, cw, ds):
     r = REACH.get(name, _reach_one)
-    return _whole_start(dq._load()) if r is None else r(cal, int(a), int(b), res, parts, cw)
+    return _whole_start(ds) if r is None else r(cal, int(a), int(b), res, parts, cw)
 
 
-def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=None, cw=None, eth="0", cwres=None):
+def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=None, cw=None, eth="0", cwres=None, *, ds):
     """A named derivation for every name of the set over [a, b) (epoch ns) at the candle size `res`, cached + versioned to the world.
     `cw` = the crowd window (a size; rscrowd alone: who the peers are) and `cwres` its candle size; `eth` the parts of the trading day
-    the candles lie in."""
+    the candles lie in. `ds`: THE WORLD it is computed in (2026-10-26) - the world as it stands (dataset_query._load()) or as known at a
+    moment (world_at) - handed in by the caller that owns the moment, never fetched here."""
     cal = _cal()
-    ds = dq._load()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
     key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"])
@@ -855,11 +856,11 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     if name not in _WHOLE and name not in _METRICS:
         raise ValueError(f"unknown derivation {name!r}")
     try:
-        M = _world.matrix(kind, floor, res, _reach(name, cal, a, b, res, parts, cw_), b, parts)
+        M = _world.matrix(ds, kind, floor, res, _reach(name, cal, a, b, res, parts, cw_, ds), b, parts)
         j0, j1 = M.slots(a, b)
         if j1 <= j0:
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
-        X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw, cwres)
+        X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw, cwres, ds=ds)
         if name in _WHOLE:
             out = _WHOLE[name](M, j0, j1, X, job)
         else:
@@ -879,16 +880,16 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     return out
 
 
-def bench_ret(ticker, res, a, b, eth="0"):
+def bench_ret(ticker, res, a, b, eth="0", *, ds):
     """A benchmark's plain window return - the last close inside [a, b) over the close before a, minus one (the legend's "SPY +x%"
     beside the return measure); None without the security or a close."""
     cal = _cal()
     parts, _pool = _c.parts_of_eth(eth)
-    sid = dq.holder_of(ticker)
+    sid = dq.holder_of(ticker, ds)
     if sid is None:
         return None
     a, b = int(a), int(b)
-    B = _world.matrix("full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts, ids=[sid])
+    B = _world.matrix(ds, "full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts, ids=[sid])
     if not B.ids:
         return None
     j0, j1 = B.slots(a, b)
@@ -898,19 +899,18 @@ def bench_ret(ticker, res, a, b, eth="0"):
     return None if np.isnan(r) else float(r)
 
 
-def drawdowns(thresh=0.10):
+def drawdowns(thresh=0.10, *, ds):
     """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) over SPY's whole history of 1-day candles - the
     timeline's bands. [{s, t, dep}] = the moment the peak's candle starts and the moment the trough's ends (epoch ms), the trough depth
-    (negative, 3dp)."""
-    ds = dq._load()
+    (negative, 3dp). `ds`: the world (handed in, 2026-10-26)."""
     key = ("drawdowns", float(thresh), ds["mtime"])
     if key in _cache:
         return _cache[key]
     mx = ds["matrix"]
-    sid = dq.holder_of("SPY")
+    sid = dq.holder_of("SPY", ds)
     eps = []
     if sid is not None:
-        W = _world.matrix("full", 0.0, "1D", int(mx["starts"][0]), int(mx["ends"][-1]), XT.EVERY_PART, ids=[sid])
+        W = _world.matrix(ds, "full", 0.0, "1D", int(mx["starts"][0]), int(mx["ends"][-1]), XT.EVERY_PART, ids=[sid])
         spy = W.vals("c", 0, W.m, masked=False)[0] if W.ids else None
         if spy is not None:
             cmax = None
@@ -1061,20 +1061,20 @@ def _rankrows(M, j0, j1, X, job=None):
     return out
 
 
-def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None, job=None, eth="0"):
+def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None, job=None, eth="0", *, ds):
     """The rank / List panel rows over [a, b) at `res` - a universe (kind / floor) or an explicit `names` list (the watchlist: the names'
-    own cells, unmasked; [] = an empty list, never the universe). {"rows": {id: row}, "red": the window's SPY-down candles}."""
+    own cells, unmasked; [] = an empty list, never the universe). {"rows": {id: row}, "red": the window's SPY-down candles}. `ds`: the
+    world (handed in, 2026-10-26)."""
     cal = _cal()
-    ds = dq._load()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
     key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), res, a, b, eth, ds["mtime"])
     if key in _rankrows_cache:
         return _rankrows_cache[key]
     try:
-        M = _world.matrix(kind, floor, res, _whole_start(ds), b, parts, ids=names)
+        M = _world.matrix(ds, kind, floor, res, _whole_start(ds), b, parts, ids=names)
         j0, j1 = M.slots(a, b)
-        X = _Ctx(cal, kind, floor, res, parts, a, b, M)
+        X = _Ctx(cal, kind, floor, res, parts, a, b, M, ds=ds)
         rows = _rankrows(M, j0, j1, X, job) if j1 - j0 >= 1 and j0 >= 1 else {}
         _r, sr = _rets(M, j0, j1, X) if j1 - j0 >= 1 else (None, None)
     finally:
@@ -1084,12 +1084,11 @@ def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None,
     return out
 
 
-def marketrows(res="1D", a=None, b=None, tier=None, eth="0"):
+def marketrows(res="1D", a=None, b=None, tier=None, eth="0", *, ds):
     """The whole US market (optionally one cap tier) over [a, b): every name with a close at both ends, >= $2 and >= $2M traded in the
     last candle, ret / dvol / volD / impact / depth from the two end candles. Cap tiers are STOCK tiers (CS / ADRC), cap = shares x the
-    last close (the treemap's market cap, one definition)."""
+    last close (the treemap's market cap, one definition). `ds`: the world (handed in, 2026-10-26)."""
     cal = _cal()
-    ds = dq._load()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
     if tier and tier not in CAP_TIERS:
@@ -1098,7 +1097,7 @@ def marketrows(res="1D", a=None, b=None, tier=None, eth="0"):
     if key in _list_cache:
         return _list_cache[key]
     lo, hi = CAP_TIERS[tier] if tier else (0.0, math.inf)
-    M = _world.matrix("full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts)
+    M = _world.matrix(ds, "full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts)
     j0, j1 = M.slots(a, b)
     c, c0 = M.col("c", j1 - 1), M.col("c", j0 - 1)
     v, vw = M.col("v", j1 - 1), M.col("vw", j1 - 1)
@@ -1128,12 +1127,11 @@ def marketrows(res="1D", a=None, b=None, tier=None, eth="0"):
     return out
 
 
-def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None, tier=None, job=None, eth="0"):
+def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None, tier=None, job=None, eth="0", *, ds):
     """OFF-EXCHANGE share over [a, b), each name against itself: sum max(0, volume - lit) / sum volume over its traded candles, lit = the
     volume of the candle's own 1-minute candles (the accessor's flow columns; a candle without them counts in the denominator alone).
-    The S&P, the watchlist, or a cap tier's TOP-N most-liquid names (the tier's market rows)."""
+    The S&P, the watchlist, or a cap tier's TOP-N most-liquid names (the tier's market rows). `ds`: the world (handed in, 2026-10-26)."""
     cal = _cal()
-    ds = dq._load()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
     if tier and tier not in CAP_TIERS:
@@ -1144,9 +1142,9 @@ def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None
     try:
         ids = names
         if tier:
-            top = sorted(marketrows(res, a, b, tier, eth)["rows"], key=lambda r: -r["dvol"])[:OFFEX_TIER_N]
+            top = sorted(marketrows(res, a, b, tier, eth, ds=ds)["rows"], key=lambda r: -r["dvol"])[:OFFEX_TIER_N]
             ids = [r["t"] for r in top]
-        M = _world.matrix(kind, floor, res, _reach_one(cal, a, b, res, parts, None), b, parts, ids=ids, flow=True)
+        M = _world.matrix(ds, kind, floor, res, _reach_one(cal, a, b, res, parts, None), b, parts, ids=ids, flow=True)
         j0, j1 = M.slots(a, b)
         c = M.vals("c", j0 - 1, j1)
         v, vw, lit = M.vals("v", j0, j1), M.vals("vw", j0, j1), M.vals("lit", j0, j1)
@@ -1186,7 +1184,7 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
         if r is not None:
             cube[1, k] = r                                             # B: no candle in the third slot
     M = _w.Matrix("full", 0.0, "1D", (True, True, True), 100, 140, ["A", "B"], starts, ends, _w.FIELDS, cube, None, 0, np.ones((2, 4), dtype=bool), np.arange(4), False)
-    X = _Ctx(None, "full", 0.0, "1D", (True, True, True), 110, 140, M)
+    X = _Ctx(None, "full", 0.0, "1D", (True, True, True), 110, 140, M, ds=None)   # the rig's hand context reads no world
     fails = []
 
     def chk(cond, msg):
