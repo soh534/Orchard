@@ -57,6 +57,7 @@ CLU_CUT = 0.80
 PAIR_CUT = 0.38
 CLU_MIN_OVERLAP = 30
 CLU_MIN_GROUP = 3
+WTREE = "wtree14"
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 
 from paths import DERIVED
@@ -264,18 +265,27 @@ def _zscores(R, remove_mkt=True):
 
 
 def _corr_matrix(Z, NF, min_overlap):
-    """index.html 4449-4460 / 3145-3155: for every pair a<b, dot = Σ_t za[t]*zb[t] (sequential over t), n2 = the
-    overlap count; cc = clamp(dot/n2, -1, 1) if n2 >= min_overlap else 0. -> the DOUBLE cc matrix (symmetric,
-    diagonal 1 — the callers round it as their Float32Array did)."""
+    """HOW OFTEN TWO NAMES MAKE THE SAME MOVE (2026-10-26, after the MSFT box): for every pair a<b, over the candles both have,
+    the share of candles their residual moves (Z: the market's or the parent composite's move removed) point the same way less the
+    share they point apart - the agreement (same - apart) / overlap, in [-1, 1] - placed on the correlation's own scale as
+    sin(pi x agreement / 2): for a pair whose moves are jointly normal that is exactly their correlation, so the cut, the cohesion,
+    the medoid and the pane's words read it as before. A candle's SIZE no longer counts, only its direction: an earnings jump is one
+    candle like any other, and one shared announcement day cannot glue strangers (MSFT with BAX, HII and WTW over 2026-07..10: 0.6 by
+    the mean product of the moves, 0.25 without that one day). Before: the mean product of the z-scores (Pearson's), the page's old
+    arithmetic. 0 below min_overlap shared candles. -> the DOUBLE matrix (symmetric, diagonal 1).
+    THE SCALE IS THE SHARE ITSELF (the first cut tried sin(pi a / 2), the correlation of a jointly normal pair with that agreement: it
+    stretches small chance values by half again - noise crossed the merge cut and strangers glued by chance; removed): the merge cut
+    CLU_CUT = 0.80 on 1 - agreement now says 'the same way on at least 60 % of the candles they share', the ink thresholds 67.5 % and
+    37.5 %, each a frequency a person can check on the chart."""
     M, T = Z.shape
     C = np.eye(M)
+    S = np.where(NF, np.sign(Z), 0.0)                                   # +1 up, -1 down against the composite; 0 where missing (or exactly flat)
     NFi = NF.astype(np.int64)
     for a in range(M - 1):
-        prod = Z[a][None, :] * Z[a + 1:]
-        dot = _seqsum(prod, axis=1)
+        agree = _seqsum(S[a][None, :] * S[a + 1:], axis=1)              # the same way counts +1, apart -1
         n2 = (NFi[a][None, :] & NFi[a + 1:]).sum(axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
-            cc = np.where(n2 >= min_overlap, np.clip(dot / np.maximum(n2, 1), -1.0, 1.0), 0.0)
+            cc = np.where(n2 >= min_overlap, np.clip(agree / np.maximum(n2, 1), -1.0, 1.0), 0.0)
         C[a, a + 1:] = cc
         C[a + 1:, a] = cc
     return C
@@ -403,7 +413,7 @@ class Struct:
 
     @property
     def chain_key(self):
-        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains2"
+        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains2|{WTREE}"   # a lineage is a lineage of one tree's nodes: the chains restart with the tree's version (2026-10-26)
 
     def prev(self, prev_b):
         """The same window ending at another moment (the previously shown one): the structure continuity is read against."""
@@ -793,6 +803,25 @@ def _selftest():
     chk("0d ... without a direct bearer the larger membership keeps the seat", res1 == {"P": "20:P", "Q": "9:Z"} and cut1 and al1 == {"22:Q": "9:Z"}, f"{res1} alias {al1}")
     chk("0d the seam refuses a merge that would put one id on two nodes of a frame at hand",
         not _chain_merge_ok("12:B", "10:A", {"A": "10:A", "B": "12:B"}, {"P": "10:A"}) and _chain_merge_ok("12:B", "10:A", {"B": "12:B"}, {"P": "10:A"}))
+
+    # (0a) HOW OFTEN THE SAME MOVE (2026-10-26): the measure by construction
+    rg0 = np.random.default_rng(7)
+    x0, y0 = rg0.standard_normal(60), rg0.standard_normal(60)
+    xj, yj = x0.copy(), y0.copy(); xj[30] += 12.0; yj[30] += 12.0                   # two strangers sharing one jump day
+    pear = lambda u, v: float(np.corrcoef(u, v)[0, 1])
+    nf = np.ones((2, 60), dtype=bool)
+    z_ = lambda u, v: np.vstack([(u - u.mean()) / u.std(), (v - v.mean()) / v.std()])
+    c_same = _corr_matrix(z_(xj, yj), nf, 40)[0, 1]
+    chk("0a two strangers sharing one jump day: the mean product of their moves says %.2f, how often they move the same way says %.2f (the one day counts once)" % (pear(xj, yj), c_same),
+        pear(xj, yj) > 0.5 and abs(c_same) < 0.25)
+    f0 = rg0.standard_normal(60); xa, ya = f0 + 0.8 * rg0.standard_normal(60), f0 + 0.8 * rg0.standard_normal(60)   # a pair with a shared factor
+    c_f = _corr_matrix(z_(xa, ya), nf, 40)[0, 1]
+    chk("0a a pair with a real shared factor keeps its glue either way (%.2f by product, %.2f by direction: the same way on %.0f %% of candles)" % (pear(xa, ya), c_f, 50 * (1 + c_f)), c_f > 0.2)
+    fb = rg0.standard_normal(20000); xb, yb = fb + rg0.standard_normal(20000) * np.sqrt(3), fb + rg0.standard_normal(20000) * np.sqrt(3)   # a normal pair at correlation 0.25
+    c_n = _corr_matrix(z_(xb, yb), np.ones((2, 20000), dtype=bool), 40)[0, 1]
+    chk("0a the share is its own scale: a jointly normal pair at correlation %.3f moves the same way on %.1f %% of candles (agreement %.3f = 2/pi x arcsin, %.3f expected)" % (pear(xb, yb), 50 * (1 + c_n), c_n, 2 / np.pi * np.arcsin(pear(xb, yb))),
+        abs(c_n - 2 / np.pi * np.arcsin(pear(xb, yb))) < 0.02)
+    chk("0a below the overlap floor the pair reads 0", _corr_matrix(z_(xa, ya), nf, 61)[0, 1] == 0.0)
 
     # (0) the JS-arithmetic helpers, by known values
     chk("toFixed ties away from zero (0.125 -> 0.13, -0.125 -> -0.13), 1.005 -> 1.00 (binary below the tie)",
@@ -1523,7 +1552,7 @@ class _building:
 def world_tree(S):
     """The full measured hierarchy of the structure's set over its window's candles; cached (memory + disk), built ONCE per key per
     process (concurrent askers wait for the build in progress and read the cache)."""
-    key = S.key + "|wtree12"   # wtree12: over the candles of a window at a size (step 3; wtree11 carried xy: fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
+    key = S.key + "|" + WTREE   # wtree14 (2026-10-26): co-movement = how often the same move, the share its own scale (wtree13 carried it on a sine map, briefly); wtree12: over the candles of a window at a size (step 3; wtree11 carried xy: fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
@@ -1759,7 +1788,7 @@ def cluster_names_resolved(S, prev_b=None):
     alias = _chain_aliases(S)
     changed = False
     if prev_b is not None and int(prev_b) != S.b:
-        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE
+        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE + "|" + WTREE
         prev_names = _NAMES.get(pkey)
         if prev_names:
             for cid, pid in world_lineage(S, prev_b).items():
@@ -1798,7 +1827,7 @@ def cluster_names(S, prev_b=None):
     """THE NAME REGISTRY for the structure's tree: {nodeId: {"own": t|None, "all": t, "chain": str}} for every non-root node - fixed
     at the first arrival (memory + disk), computed then by continuity from the registered names at the previously shown window when
     there are any (the matched node keeps its name while the bearer is still inside; the chain is inherited), else by the leaders."""
-    key = S.key + "|names1|" + LEADER_RULE
+    key = S.key + "|names1|" + LEADER_RULE + "|" + WTREE   # the names are a tree's: they live and die with its version
     hit = _NAMES.get(key)
     if hit is not None:
         return hit
@@ -1829,7 +1858,7 @@ def cluster_names(S, prev_b=None):
         return md if md in live else min(live)
     prev_names, match = {}, {}
     if prev_b is not None and int(prev_b) != S.b:
-        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE
+        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE + "|" + WTREE
         prev_names = _NAMES.get(pkey) or {}
         if not prev_names and DISK_CACHE:
             pf = CACHE_DIR / ("names_" + hashlib.sha1(pkey.encode()).hexdigest()[:16] + ".json")
