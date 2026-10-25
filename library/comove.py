@@ -392,11 +392,11 @@ class Struct:
             raise ValueError("a clustering's window is a count of candles of its size (2026-10-14): %r" % (win,))
         self.a = XT.back(cal, self.b, int(str(win).lstrip("-")), res, self.parts)   # the window's n candles ending at b, the one holding b as it stands there
         self.hand = M is not None
+        self.world = None                                             # THE WORLD THIS STRUCTURE IS READ FROM: as known at its own moment (a rig's hand matrix has none)
         if M is None:
             import world as _world
-            import dataset_query as _dq
-            with _dq.as_of_moment(self.b):
-                M = _world.matrix(kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.b, self.parts)
+            self.world = dq.world_at(self.b)                          # ONE TREE PER MOMENT (2026-10-26): the structure derives its world from its own moment and hands it to everything it reads - the treemap's tree and the tree a cluster recipe resolves against are one object with one key (built from the world as it stands, the two once differed and every node id named another circle)
+            M = _world.matrix(self.world, kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.b, self.parts)
         self.M = M
         self.j0, self.j1 = M.slots(self.a, self.b)
         self.ids = list(M.ids)
@@ -424,7 +424,7 @@ class Struct:
     def facts(self):
         """id -> {sector, shares} for the structure's names."""
         if self._facts is None:
-            by = dq._load()["by_t"]
+            by = (self.world if self.world is not None else dq._load())["by_t"]   # a rig's hand structure has no world of its own: its facts are given, or read as they stand
             self._facts = {t: {"sector": (by.get(t) or {}).get("sector"), "shares": (by.get(t) or {}).get("shares")} for t in self.ids}
         return self._facts
 
@@ -436,7 +436,7 @@ class Struct:
         import exchange_time as XT
         import world as _world
         cal = XT.Calendar.xnys()
-        return _world.matrix(self.kind if ids is None else "full", self.floor if ids is None else 0.0, res, XT.back(cal, am, 1, res, self.parts), bm, self.parts, ids=ids)
+        return _world.matrix(self.world, self.kind if ids is None else "full", self.floor if ids is None else 0.0, res, XT.back(cal, am, 1, res, self.parts), bm, self.parts, ids=ids)
 
     def measure(self, ids, am, bm, res=None):
         """The closes of `ids` over the measure stretch [am, bm) at the size `res` (this structure's when none) with the candle before it
@@ -699,18 +699,18 @@ def own_series(tk, kind, res, progress=None):
     a = int(mx["starts"][0])
     spy = dq.holder_of("SPY", ds)
     ids = [tk] + ([spy] if spy and spy != tk else [])
-    M1 = _world.matrix("full", dq.FLOOR, res, a, reach, _c.SESSION, ids=ids)
+    M1 = _world.matrix(ds, "full", dq.FLOOR, res, a, reach, _c.SESSION, ids=ids)
     px = _nn(M1.vals("c", 0, M1.m)[M1.row[tk]]) if tk in M1.row else []
     base = {"kind": kind, "t": tk, "res": res, "starts": np.asarray(M1.starts, dtype=np.int64), "ends": np.asarray(M1.ends, dtype=np.int64),
             "vol": M1.vals("v", 0, M1.m)[M1.row[tk]] if tk in M1.row else None}
     if kind == "rspy":
         r = own_rspy(px, _nn(M1.vals("c", 0, M1.m)[M1.row[spy]])) if (spy is not None and spy in M1.row) else {"none": "no SPY series"}
     else:
-        _n, _m, nbytes, _view = _world.fit("sp500", dq.FLOOR, res, a, reach, _c.SESSION)
+        _n, _m, nbytes, _view = _world.fit(ds, "sp500", dq.FLOOR, res, a, reach, _c.SESSION)
         if nbytes > _world.KEPT_BUDGET // 2:
             r = {"none": "the peers' candles of %s over the history would take %.1f GB - more than the matrix keeps" % (XT.words(res), nbytes / 1e9)}
         else:
-            M2 = _world.matrix("sp500", dq.FLOOR, res, a, reach, _c.SESSION)         # the same stretch at the same size: the same slots as M1's
+            M2 = _world.matrix(ds, "sp500", dq.FLOOR, res, a, reach, _c.SESSION)         # the same stretch at the same size: the same slots as M1's
             keep = [i for i, t_ in enumerate(M2.ids) if t_ != tk]
             r = own_rpair(px, M2.vals("c", 0, M2.m)[keep], [M2.ids[i] for i in keep])
     r.update(base)
@@ -1047,12 +1047,12 @@ def _selftest():
             self.ds = {"mtime": ("rig", id(self)), "matrix": {"starts": np.asarray(base_.starts), "ends": np.asarray(base_.ends), "size": day_sz}, "dates": list(rig_days),
                        "by_t": {t_: {"t": t_} for t_ in own_px}, "recs": [{"t": t_} for t_ in own_px]}
 
-        def matrix(self, kind, floor, size, a, b, parts, ids=None, flow=False):
+        def matrix(self, ds, kind, floor, size, a, b, parts, ids=None, flow=False):   # the world handed in (ds) is the rig's own
             names_ = list(ids) if ids is not None else list(self.set_px)
             src = self.own_px if ids is not None else self.set_px
             return rig_M([n_ for n_ in names_ if n_ in src], [src[n_] for n_ in names_ if n_ in src], size)
 
-        def fit(self, kind, floor, size, a, b, parts, ids=None):
+        def fit(self, ds, kind, floor, size, a, b, parts, ids=None):
             return len(self.set_px), N, 0, True
 
         def __enter__(self):
@@ -1242,7 +1242,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
                 out[k2] = ((1 + rc) / (1 + rb) - 1.0) if (rc is not None and rb is not None and rb > -1) else None
     elif metric in ("dollarvol", "marketcap"):
         import derivations
-        vals = derivations.compute(metric, S.kind, S.floor, res, am, bm, eth=S.eth)
+        vals = derivations.compute(metric, S.kind, S.floor, res, am, bm, eth=S.eth, ds=S.world if S.world is not None else dq._load())   # the structure's own world; a rig's hand structure reads the world as it stands
         for k2, ids in terr.items():
             got = [vals.get(t) for t in ids]
             got = [v for v in got if isinstance(v, (int, float))]
@@ -1570,7 +1570,7 @@ def _world_tree_build(S, key):
     fpath = CACHE_DIR / ("wtree_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
-            out = fileio.read_json(fpath)
+            out = dict(fileio.read_json(fpath), key=key)          # the tree's identity is the ask's, whichever store answers (a file written before trees carried their key)
             if len(_WTREE) >= 4:
                 _WTREE.pop(next(iter(_WTREE)))
             _WTREE[key] = out
@@ -1585,7 +1585,7 @@ def _world_tree_build(S, key):
     with np.errstate(invalid="ignore"):
         dv = np.nan_to_num(CL[:, 1:]).sum(axis=1)        # crude window activity for the topdv fallback name
     root = _wt_node(CL, tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world (every node checks the asking job)
-    out = {"a": S.a // 1_000_000, "b": S.b // 1_000_000, "win": S.win, "res": S.res, "N": len(tk), "root": root, "ms": round((time.time() - t0) * 1000)}
+    out = {"a": S.a // 1_000_000, "b": S.b // 1_000_000, "win": S.win, "res": S.res, "N": len(tk), "root": root, "ms": round((time.time() - t0) * 1000), "key": key}   # key: THE TREE'S IDENTITY (2026-10-26) - the hash of what it is made of; a circle is (this key, a node id), and a recipe naming another key names another tree
     if DISK_CACHE:
         _sweep_dead(time.time())                    # housekeeping before the first new file lands (once per process per day)
         try:

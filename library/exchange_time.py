@@ -234,6 +234,15 @@ def day_parts(cal):
     return _day_arrays(cal)
 
 
+def closes_at(cal, ts):
+    """THE MOMENT THE SESSION HOLDING EACH MOMENT CLOSES (2026-10-26): for moments `ts` (nanoseconds, an array), the close of the trading
+    day each lies in - the moment that day's facts are known. The world as of a moment holds the sessions closed by it (dataset_query)."""
+    import numpy as _np
+    _pre, _op, cl, post = _day_arrays(cal)
+    k = _np.searchsorted(post, _np.asarray(ts, dtype=_np.int64), side="right")   # the first day whose end is after the moment: the day holding it
+    return _np.asarray(cl, dtype=_np.int64)[_np.minimum(k, len(cl) - 1)]
+
+
 def stretch(cal, first=None, last=None):
     """THE EDGE WHERE A DATE BECOMES TIME: the moments (t0, t1) from the start of the trading day `first` (an ISO date - the next trading
     day when it is none) to the end of the trading day `last` (the one before when it is none); an absent end is open (None). The only

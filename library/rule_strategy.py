@@ -1390,7 +1390,7 @@ def _selftest():
         def vals(self, field, j0, j1, masked=True):
             return self._c[:, j0:j1]
 
-    _rk.MATRIX = lambda kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
+    _rk.MATRIX = lambda ds, kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
     _rk._TABLES.clear()
     load_was2 = _dq2._load
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0}
@@ -1412,7 +1412,7 @@ def _selftest():
     # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by the mean SMA 2 ({A, T} 12.25 above B's 12 at slot 4 alone)
     import groups as _grp
     import group_facts as _gf
-    _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = lambda kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
+    _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = lambda ds, kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
     _grp.TREE = lambda end_ns, ids_: {"A": "r.0", "T": "r.0", "B": "r.1"}
     _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0, "by_t": {}}
@@ -1459,7 +1459,7 @@ def _selftest():
         def vals(self, field, j0, j1, masked=True):
             return self._c[:, j0:j1]
 
-    def fake_matrix(kind, floor, size, a, b, parts):
+    def fake_matrix(ds, kind, floor, size, a, b, parts):
         return _FakeMatrix(size, a, b, parts)
     _br.MATRIX = fake_matrix
     _facts._TABLES.clear()

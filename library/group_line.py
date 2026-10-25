@@ -46,10 +46,11 @@ def _ffill_index(C):
     return np.maximum.accumulate(idx, axis=1) if m else idx
 
 
-def _cells(ids, size, a, b, parts):
+def _cells(ds, ids, size, a, b, parts):
     """The members' own candles of `size` over [a, b) as (starts, ends, opens n x m, closes n x m, the ids found) - the world matrix over
-    the named ids (a stretch reaching past the kept cube's end is the matrix's own business: the settled stretch kept, the tail built)."""
-    M = _world.matrix("full", dq.FLOOR, size, int(a), int(b), parts, ids=list(ids))
+    the named ids in the world `ds` (a stretch reaching past the kept cube's end is the matrix's own business: the settled stretch kept,
+    the tail built)."""
+    M = _world.matrix(ds, "full", dq.FLOOR, size, int(a), int(b), parts, ids=list(ids))
     if not M.m:
         return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros((0, 0)), np.zeros((0, 0)), []
     return np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64), M.vals("o", 0, M.m), M.vals("c", 0, M.m), list(M.ids)
@@ -74,8 +75,9 @@ class Path:
         self.ids = sel.members(r)
         self.hold = bool(hold)
         self.bought_at = sel.bought(r)
-        mx = dq._load()["matrix"]
-        self.starts, self.ends, self.O, self.C, self.names = _cells(self.ids, r["res"], int(mx["starts"][0]), b, parts)
+        ds = dq._load()                                               # the line's candles in the world as it stands (today's units; the members were chosen as of the recipe's moment)
+        mx = ds["matrix"]
+        self.starts, self.ends, self.O, self.C, self.names = _cells(ds, self.ids, r["res"], int(mx["starts"][0]), b, parts)
         C, O = self.C, self.O
         n, m = C.shape
         prev, cur = C[:, :-1], C[:, 1:]
@@ -172,7 +174,7 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
     s0 = XT.span(cal, lo, size)
     if s0 is not None:
         a = min(a, int(s0[0]))                                        # and from the start of the candle of `size` holding lo (a coarser one may begin before it)
-    starts, ends, _O, C, _names = _cells(P.ids, size, a, b, parts)
+    starts, ends, _O, C, _names = _cells(dq._load(), P.ids, size, a, b, parts)
     if not len(starts):
         return _closes_only(none, none, np.zeros(0))
     show = starts < (b if t1 is None else int(t1))                      # the candles begun in the window asked - the one rule (2026-10-14): the candle holding its end as it stands there (an open start: every candle from the line's first)
@@ -297,7 +299,7 @@ def _selftest():
     q15 = [s for s, _e in XT.slots(cal, open15, close15, "15m", _c.SESSION)]
     rows15 = {"A": {q15[1]: (21.0, 22.0), q15[3]: (18.0, 18.0)}, "B": {q15[2]: (48.0, 46.0)}, "C": {}}
     try:
-        _world.matrix = lambda kind, floor, size, a, b, parts, ids=None, flow=False: _rig_matrix(list(ids), size, a, b, parts, (lambda nm: rows15.get(nm, {})) if XT.nests(cal, size, day) and size != day else (lambda nm: fold(nm, size)))
+        _world.matrix = lambda ds, kind, floor, size, a, b, parts, ids=None, flow=False: _rig_matrix(list(ids), size, a, b, parts, (lambda nm: rows15.get(nm, {})) if XT.nests(cal, size, day) and size != day else (lambda nm: fold(nm, size)))
         dq._load = lambda: fake_ds
         dq._load_full = lambda: fake_ds
         R = {"kind": "sector", "set": "sp500", "as_of": D[1][1] // 1_000_000, "name": "x", "res": day}   # chosen at 01-03's end: bought at 01-06's open

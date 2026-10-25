@@ -1243,7 +1243,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 for size in [x for x in (g1("sizes") or _dq.SIZE).split(",") if x]:
                     a, b = _stretch(q, size, eth)
                     slots = _XT.count(cal, a, b, size, parts, pool)                   # the window's own candles of this size: those begun in it
-                    n, m, nbytes, view = _world.fit(kind, floor, size, derivations._reach(name, cal, a, b, size, parts, (cw[0], cw[1] or size) if cw else None), b, parts)
+                    n, m, nbytes, view = _world.fit(_dq._load(), kind, floor, size, derivations._reach(name, cal, a, b, size, parts, (cw[0], cw[1] or size) if cw else None, _dq._load()), b, parts)
                     why = None
                     if slots < 1:
                         why = "no candle of this size lies in the window"
@@ -1516,7 +1516,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 key = ("setups", _dq._load()["mtime"], res, a_, b_, tuple(names or []))
                 out = _BT_CACHE.get(key)
                 if out is None:
-                    M = _world.matrix("full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
+                    M = _world.matrix(_dq._load(), "full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
                     j0, j1 = M.slots(a_, b_)
                     rows = _tape.setup_screen(M, j0, j1 - 1, names) if j1 > j0 else []
                     out = json.dumps({"rows": rows, **_laid(res, a_, b_, "0")}).encode()
@@ -1546,7 +1546,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     ck = ("wallcase", ds["mtime"], t)
                     cc = _BT_CACHE.get(ck)
                     if cc is None:
-                        M = _world.matrix("full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
+                        M = _world.matrix(ds, "full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
                         cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _BT_CACHE[ck] = cc
                     cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
                     if not cases:
@@ -1582,7 +1582,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 parts, pool = _candles.parts_of_eth("0")
                 ms_ = lambda t_: int(t_) // 1_000_000
                 size = mx_["size"]
-                whole = lambda ids=None, kind="sp500": _world.matrix(kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
+                whole = lambda ids=None, kind="sp500": _world.matrix(_dq._load(), kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
                 horizon = lambda cut_ns: _XT.forward(cal, cut_ns, n_, size, parts, pool)   # the moment the horizon ends: the next n whole candles of the kept size
                 tk = (q.get("ticker") or [""])[0]
                 if tk:                                                              # score
@@ -1735,7 +1735,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/drawdowns"):
             import derivations
             try:
-                out = derivations.drawdowns()
+                out = derivations.drawdowns(ds=_dq._load())
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
@@ -1817,19 +1817,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 a, b = _stretch(q, res, eth)              # THE STRETCH [a, b) the measure runs over (moments): b as of, a given or laid from b by the signed window
                 if name == "rankrows":                    # the List's general rows: universe (set) OR an explicit names list (watchlist); + the window's SPY-red-candle count (the rsred gate)
-                    rr = derivations.rankrows(kind, floor, res, a, b, names, job, eth)
+                    rr = derivations.rankrows(kind, floor, res, a, b, names, job, eth, ds=_dq._load())
                     self._reply(json.dumps({"name": name, "set": kind, "values": rr["rows"], "red": rr["red"], **_laid(res, a, b, eth)}).encode(), code=200)
                     return
                 if name == "marketrows":                  # the whole US market / one cap tier over the stretch (every name)
-                    out = derivations.marketrows(res, a, b, tier, eth)
+                    out = derivations.marketrows(res, a, b, tier, eth, ds=_dq._load())
                     self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
                     return
                 if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (the accessor's flow columns)
-                    out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth)
+                    out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth, ds=_dq._load())
                     self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
                     return
-                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres)
-                extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
+                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres, ds=_dq._load())
+                extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth, ds=_dq._load())} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
                 if name not in derivations.LANGUAGE and name not in derivations._METRICS and name not in derivations._WHOLE:
                     import facts as _facts
                     extra["signed"] = _facts.signed(name)             # a custom measure (a spec of the language): whether its colour centres on zero
@@ -1964,7 +1964,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             res = (q.get("res") or [""])[0] or _dq.SIZE
             look = (q.get("look") or [""])[0] or None             # the map's crowd window (a size: the calendar's unit back from the last candle); absent = the default
             try:
-                out = derivations.ego_neighbors(kind, floor, tk, res, b, look, (q.get("eth") or ["0"])[0])
+                out = derivations.ego_neighbors(kind, floor, tk, res, b, look, (q.get("eth") or ["0"])[0], ds=_dq._load())
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return

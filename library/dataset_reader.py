@@ -52,7 +52,8 @@ def load(kind="sp500", floor=dq.FLOOR):
 
 def _drawdowns():
     try:
-        return derivations.drawdowns()
+        import dataset_query as _dq
+        return derivations.drawdowns(ds=_dq._load())
     except Exception:
         return []
 
