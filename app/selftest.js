@@ -1079,18 +1079,19 @@
       lawOk = v1.accounted === v1.root && v8.accounted === v8.root && v8.k === 8 && v8.rings > v1.rings;
       notes.push("partition " + v1.accounted + "=" + v8.accounted + "=" + v1.root + " atoms @ k=1,8 · rings " + v1.rings + "→" + v8.rings + " · edges " + v8.edges);
       // CARRY, SERVER-SIDE: step the pane one week back; the next tree must arrive with a lineage against the shown window and most masses must continue
-      const cur = +$("cmSlider").value, want = Math.max(0, cur - 5);
+      const cur = +$("cmSlider").value, want = Math.max(0, cur - 5), b0 = comoveWindow("pane").b;
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input"));
+      const b1 = comoveWindow("pane").b;         // the stepped-back window's end (a slot's end, five notches back)
       const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === _calT.post[cur]) break; await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === b0) break; await new Promise(r => setTimeout(r, 400)); }
       const v3 = { ...window.__worldVis };
-      const linOk = v3.prevB === _calT.post[cur] && v3.continued >= 3;
+      const linOk = v3.prevB === b0 && v3.continued >= 3;
       lawOk = lawOk && linOk;
-      notes.push("carry: " + v3.continued + " nodes continue the shown window (server lineage vs wb " + cur + ")" + (linOk ? "" : " WRONG"));
+      notes.push("carry: " + v3.continued + " nodes continue the shown window (server lineage " + v3.prevB + " vs the shown window's end " + b0 + (b0 === _edge ? ", the live edge" : "") + ", wb " + cur + ")" + (linOk ? "" : " WRONG"));   // the moments named: a WRONG without them is undiagnosable
       $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input"));
       {
         const t3 = Date.now();
-        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === _calT.post[want]) break; await new Promise(r => setTimeout(r, 400)); }
+        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
         const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; drawComoveView(); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
