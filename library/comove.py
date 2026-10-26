@@ -390,15 +390,17 @@ class Struct:
         cal = XT.Calendar.xnys()
         if not str(win).lstrip("-").isdigit() or int(str(win).lstrip("-")) < 1:
             raise ValueError("a clustering's window is a count of candles of its size (2026-10-14): %r" % (win,))
-        self.a = XT.back(cal, self.b, int(str(win).lstrip("-")), res, self.parts)   # the window's n candles ending at b, the one holding b as it stands there
+        last = XT.ended_by(cal, self.b, res, self.parts)
+        self.end = int(last[1]) if last is not None else self.b     # the structure's last candle's end: its window ends here, its key names it
+        self.a = XT.back(cal, self.end, int(str(win).lstrip("-")), res, self.parts)   # the window's n whole candles ended by self.end
         self.hand = M is not None
         self.world = None                                             # THE WORLD THIS STRUCTURE IS READ FROM: as known at its own moment (a rig's hand matrix has none)
         if M is None:
             import world as _world
             self.world = dq.world_at(self.b)                          # ONE TREE PER MOMENT (2026-10-26): the structure derives its world from its own moment and hands it to everything it reads - the treemap's tree and the tree a cluster recipe resolves against are one object with one key (built from the world as it stands, the two once differed and every node id named another circle)
-            M = _world.matrix(self.world, kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.b, self.parts)
+            M = _world.matrix(self.world, kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.end, self.parts)   # to the last ended candle: nothing under way is read
         self.M = M
-        self.j0, self.j1 = M.slots(self.a, self.b)
+        self.j0, self.j1 = M.slots(self.a, self.end)
         self.ids = list(M.ids)
         self.closes = M.vals("c", self.j0 - 1, self.j1)
         self._facts = facts
@@ -410,7 +412,7 @@ class Struct:
             import exchange_time as XT
             h = hashlib.sha1(np.ascontiguousarray(self.closes).tobytes())
             h.update("|".join(self.ids).encode())
-            self._key = f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|{XT.wall(self.b)}|{h.hexdigest()[:16]}"
+            self._key = f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|{XT.wall(self.end)}|{h.hexdigest()[:16]}"   # the end of the last candle it is made of (2026-10-27): every moment inside the next candle names the same structure
         return self._key
 
     @property
@@ -859,6 +861,11 @@ def _selftest():
     chk("a tree's key is its window's content: the same under a change outside the window, another under a change inside; the chain registry's home the set, the size and the window",
         _rig_struct(_Ua, 0, 30).key == _rig_struct(_Ub, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Uc, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Ua, 0, 31).key
         and _rig_struct(_Ua, 0, 30).chain_key == _rig_struct(_Uc, 0, 30).chain_key and _rig_struct(_Ua, 0, 30).chain_key != _rig_struct(_Ua, 0, 31).chain_key and price_fp(_Ua) != price_fp(_Ub))
+    _S30 = _rig_struct(_Ua, 0, 30); _M30 = _S30.M                                  # A STRUCTURE IS MADE OF ENDED CANDLES (2026-10-27)
+    _Sin = Struct("rig", 0.0, "1D", 31, int(_M30.ends[30]) - 3_600_000_000_000, "0", M=_M30, facts=_S30._facts)   # a moment an hour before the 31st candle's end: inside it
+    _S29 = Struct("rig", 0.0, "1D", 31, int(_M30.ends[29]), "0", M=_M30, facts=_S30._facts)
+    chk("a structure at a moment inside a candle under way is made of the candles ended by then: its end, key and closes are the previous candle's end's; another structure once that candle has ended",
+        _Sin.end == int(_M30.ends[29]) and _Sin.key == _S29.key and _Sin.closes.shape == _S29.closes.shape and np.array_equal(_Sin.closes, _S29.closes, equal_nan=True) and _Sin.key != _S30.key and _S30.end == int(_M30.ends[30]) and _S29.end == int(_M30.ends[29]))
     _Sw = _rig_struct(_Ua, 5, 30)
     chk("a structure's closes: the window's candles with the candle before it first; the first return is that candle's",
         _Sw.closes.shape == (6, 27) and _Sw.closes[0, 0] == _Ua["stocks"][0]["px"][4] and _Sw.closes[0, -1] == _Ua["stocks"][0]["px"][30] and _Sw.j1 - _Sw.j0 == 26
