@@ -1748,11 +1748,14 @@
       for (let w8 = 0; w8 < 8; w8++) { click($("back")); }   // eight weeks back first: the frame stepped INTO must be one this page has not named yet (names are fixed at first arrival - a frame first seen at the live edge keeps its leaders' names), and from the live edge nothing lies ahead
       paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 120000); paint();
+      const topOf = () => { const lv = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = lv.length ? lv[0].ancestors().pop() : null; return rootD ? rootD.children : []; };
+      const idsOf = e0 => { const s0 = new Set(); const w0 = nd => { s0.add(nd.id); for (const c2 of (nd.children || [])) { w0(c2); } }; if (e0 && e0.root) { w0(e0.root); } return s0; };
+      const drawnIs = e0 => { const ids = idsOf(e0), tb = topOf(); return !!e0 && tb.length > 10 && tb.every(c => ids.has(c.data.id)); };   // THE DRAWN BOXES ARE THE ADOPTED TREE'S (2026-10-27): the paint coalesces, so right after a land the DOM can still show the frame before while mapTree() already answers the new one - read together, a box was judged against a registry it was not drawn from (84 boxes named...=false once; a TypeError once)
+      await until(() => { paint(); const mt0 = mapTree(); return !!mt0 && drawnIs(mt0.tree); }, 60000);
       const wm = comoveWindow("map"), ent = mapTree().tree;   // the map's own adopted entry (it carries the prev it was matched against)
       const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = nd.atoms || []; } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
-      const topOf = () => { const lv = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = lv.length ? lv[0].ancestors().pop() : null; return rootD ? rootD.children : []; };
       const boxes = topOf().filter(c => c.data.own);
-      okFlat = !!(ent && ent.names) && boxes.length > 10 && boxes.every(c => own[c.data.id].includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain);
+      okFlat = !!(ent && ent.names) && boxes.length > 10 && boxes.every(c => (own[c.data.id] || []).includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain);
       const hov = boxes.length ? cluHover(boxes[0].data.nd, ent, "own") : "";
       okHover = /lineage since \d{4}-\d{2}-\d{2}/.test(hov);
       okLeg = /names: by continuity/.test($("legClu").textContent);
@@ -1760,7 +1763,7 @@
       $("mapCurRes").value = [...$("mapCurRes").options].find(o => o.value !== wasRes).value; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
       okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the scrub unit is not an input to a name (the moment stays)
       $("mapCurRes").value = wasRes; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const flatBad = boxes.filter(c => !(own[c.data.id].includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain)).slice(0, 4).map(c => c.data.id + ":" + c.data.name + (own[c.data.id].includes(c.data.name) ? "" : " not an own atom") + (ent.names[c.data.id] ? (c.data.name === ent.names[c.data.id].own ? "" : " registry own " + ent.names[c.data.id].own) : " no registry entry") + (c.data.chain ? "" : " no chain"));   // which law each failing box breaks (a bare false is undiagnosable, 2026-10-26)
+      const flatBad = boxes.filter(c => !((own[c.data.id] || []).includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain)).slice(0, 4).map(c => c.data.id + ":" + c.data.name + (own[c.data.id] ? ((own[c.data.id] || []).includes(c.data.name) ? "" : " not an own atom") : " not in the adopted tree") + (ent.names[c.data.id] ? (c.data.name === ent.names[c.data.id].own ? "" : " registry own " + ent.names[c.data.id].own) : " no registry entry") + (c.data.chain ? "" : " no chain"));   // which law each failing box breaks (a bare false is undiagnosable, 2026-10-26)
       notes.push(boxes.length + " boxes named by the registry's own name=" + okFlat + (flatBad.length ? " (failing: " + flatBad.join("; ") + ")" : "") + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
       // CONTINUITY across one weekly step: the boxes matched to the previous frame keep their name and chain; under the continuity
       // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
@@ -1770,6 +1773,7 @@
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
       click($("fwd")); paint();                     // one week on
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").b > wm.b && /^\d+ stocks/.test($("status").textContent), 120000); paint();
+      await until(() => { paint(); const mt1 = mapTree(); return !!mt1 && mt1.b > wm.b && drawnIs(mt1.tree); }, 60000);   // the next frame's boxes drawn from the next frame's tree (the same race, one week on)
       const ent2 = mapTree().tree, boxes2 = topOf().filter(c => c.data.own);
       const kept = boxes2.filter(c => chains0.has(c.data.chain));
       const stayed = c => ((c.data.nd && c.data.nd.atoms) || []).includes(chains0.get(c.data.chain));   // the old bearer is still among the node's OWN atoms in THIS frame (the own name is the largest own atom; a bearer sunk into a child has left)
