@@ -400,7 +400,7 @@ class Ibkr(Broker):
         for r in self._live():
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
             price = _row_level(r)                                                                  # one reader of the row's level (2026-09-29)
-            orders.append({"coid": coid, "ibkr_id": r.get("orderId"), "parent": r.get("parentId"), "ticker": str(r.get("ticker") or ""), "side": str(r.get("side") or "").upper(),
+            orders.append({"coid": coid, "ibkr_id": r.get("orderId"), "parent": r.get("parentId"), "ticker": our_ticker(r.get("ticker") or ""), "side": str(r.get("side") or "").upper(),   # in OUR words (2026-10-27): the view is read against the ledger - 'BRK B' left a buy unmatched, subtracted twice
                            "type": str(r.get("orderType") or r.get("origOrderType") or ""), "level": float(price) if price not in (None, "") else None,
                            "qty": int(float(r.get("totalSize") or r.get("remainingQuantity") or 0)), "filled": int(float(r.get("filledQuantity") or 0)),
                            "avg": float(r["avgPrice"]) if r.get("avgPrice") not in (None, "") else None, "status": str(r.get("status") or ""), "why": _why(coid)})
@@ -410,7 +410,7 @@ class Ibkr(Broker):
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
             if not str(r.get("trade_time") or r.get("tradeTime") or "").startswith(today) or not self.mine(coid):
                 continue
-            fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": str(r.get("symbol") or r.get("ticker") or ""),
+            fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": our_ticker(r.get("symbol") or r.get("ticker") or ""),
                           "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
                           "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid), "fee": abs(float(r.get("commission") or 0))})
         pos = {}
@@ -418,7 +418,7 @@ class Ibkr(Broker):
             q = int(float(r.get("position") or 0))
             if q:
                 mk = r.get("mktPrice")
-                pos[str(r.get("ticker") or r.get("contractDesc") or "")] = {"qty": q, "avg": float(r.get("avgCost") or r.get("avgPrice") or 0),
+                pos[our_ticker(r.get("ticker") or r.get("contractDesc") or "")] = {"qty": q, "avg": float(r.get("avgCost") or r.get("avgPrice") or 0),
                                                                           "mark": float(mk) if mk not in (None, "") else None,
                                                                           "unrealized": float(r["unrealizedPnl"]) if r.get("unrealizedPnl") not in (None, "") else None}
         summ = c.portfolio_summary(self.account).data or {}                     # the account's values as IBKR marks them (portfolio/{account}/summary: {key: {amount, currency}})
@@ -609,6 +609,14 @@ def _selftest():
         and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2, "mark": 153.47, "unrealized": 834.4}}, str(v)[:300])
     chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
     chk("view() carries the fee per execution", v["fills"][0]["fee"] == 3.285)
+    _bc = buy.coid.replace("SPHB", "BRK-B")                                          # A SHARE CLASS IN IBKR'S WORDS, in the view too (2026-10-27: the frontier's first day read -1.9 % for +0.4 %)
+    fake.orders_rows = fake.orders_rows + [{"orderId": 9, "order_ref": _bc, "ticker": "BRK B", "side": "BUY", "orderType": "MKT", "price": "", "totalSize": "4", "filledQuantity": "4", "avgPrice": "542.75", "status": "Filled"}]
+    fake.trade_rows = fake.trade_rows + [{"execution_id": "e4", "order_ref": _bc, "trade_time": _today + "-13:30:12", "side": "B", "symbol": "BRK B", "price": "542.75", "size": "4", "commission": "1.0"}]
+    fake.pos_rows = fake.pos_rows + [{"ticker": "BRK B", "position": "4", "avgCost": "543.0", "mktPrice": "545.9", "unrealizedPnl": "11.6"}]
+    v2 = b.view()
+    chk("view() speaks our tickers: IBKR's 'BRK B' on an order row, an execution and a position reads BRK-B everywhere (the verdict matches it to the ledger)",
+        [o["ticker"] for o in v2["orders"] if o["coid"] == _bc] == ["BRK-B"] and [f["ticker"] for f in v2["fills"] if f["id"] == "e4"] == ["BRK-B"] and "BRK-B" in v2["positions"] and "BRK B" not in v2["positions"] and v2["positions"]["BRK-B"]["qty"] == 4, str(v2["positions"])[:200])
+    fake.orders_rows, fake.trade_rows, fake.pos_rows = fake.orders_rows[:-1], fake.trade_rows[:-1], fake.pos_rows[:-1]   # the share-class rows leave: the cases below read the account as it was
     ex = b.executions(3)
     chk("executions(): every listed execution as a plain fact, reported or not, with its fee and its day", [(e["id"], e["t"], e["fee"]) for e in ex] == [("e1", "2026-09-24", 3.285), ("e2", "2026-09-24", 3.29), ("e3", _today[:4] + "-" + _today[4:6] + "-" + _today[6:8], 3.285)], str(ex)[:200])
     chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
