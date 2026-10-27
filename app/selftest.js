@@ -5102,7 +5102,7 @@
     $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const curWasW = _cur.map; paneSet("map", _calT.post[_KD - 1]); paint();                                                                // the cursor on the last KEPT day: at the live edge during a session the day under way is not yet a kept day (found 2026-10-22 00:11 JST, the US session open)
     const i2 = +$("slider").value;
-    await until(() => setMembers("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 180000);   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
+    await until(() => setMembers("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 400000);   // the heavy steps' budget (2026-10-27): the world universe's frame is 1,400 names tiled by their masses; cold it ran 170-181 s in the gates and fell over the old 180 s   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
     paint();
     const served = (setMembers("world", _calT.post[i2]) || []).map(r => r.t), rowsN = +mapStamp("rows");
     const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
