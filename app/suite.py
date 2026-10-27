@@ -164,6 +164,7 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
     for f in (ROOT / "books").glob("*.json"):
         (bdefs / f.name).write_bytes(f.read_bytes())
     env["ORCHARD_BOOKS"] = str(bdefs)
+    env["ORCHARD_RING"] = str(Path(env["ORCHARD_STATE"]) / "ring_machine")   # THE TEST SERVER'S OWN MACHINE RING (2026-10-28): its marks and video never reach the machine's (a suite's mark would pin the desktop's screen a week)
     slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
     srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))

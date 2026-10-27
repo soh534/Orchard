@@ -107,7 +107,7 @@ def now_s():
 
 def log_files():
     """Every log the status page can show: the supervisor's captures and the two the processes write themselves."""
-    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision", "dev")}
+    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision", "dev", "capture")}
     d["gateway"] = logs_dir() / "gateway.log"            # the session owner's narration (app/gateway.py --own, the supervisor's child)
     d["gateway-java"] = LOCAL / "ibkr" / "gateway-java.log"   # the Java's console, written by the owner
     d["trader-own"] = LOCAL / "state" / "trader.log"
@@ -487,6 +487,8 @@ def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     dv = dev_child(live, sup_pid)
     if dv is not None:
         kids.append(dv)
+    kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,
+                      blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
     return kids
 
 
