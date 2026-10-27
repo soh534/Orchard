@@ -56,9 +56,10 @@
   const click = el => { if (!el) { throw new Error("element missing"); } el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); };
   const key = (k, alt) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true }));
   const paint = () => { _stockKey = ""; render(); };
-  const groupLanded = async (key, ms) => (await until(() => !!(INSTR[key] && INSTR[key].members), ms || 60000)) ? INSTR[key].members : null;   // a group's members, once the server's reply carried them   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
+  const sgm = key => (servedGroup(key) || {});   // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a group's members / birth / purchase from the landed entry of its recipe; {} until one lands
+  const groupLanded = async (key, ms) => (await until(() => !!sgm(key).members, ms || 60000)) ? sgm(key).members : null;   // a group's members, once the server's reply carried them (the entry's, never the record's)
   // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
-  // as of a close; the server computes them and its reply carries them onto the group's record (INSTR[key].members, .born, .from - dates)
+  // as of a close; the server computes them and its reply carries them onto the group's record (sgm(key).members, .born, .from - dates)
   const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: 21, res: "1D", lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
   const RX = (d, entry, exit) => { for (const ln of d.rule.buy) { ln.exec = entry; } for (const ln of d.rule.sell) { ln.exec = exit; } return d; };   // a strategy chip whose buy lines act `entry` and sell lines `exit` (each line states its execution, 2026-10-17)
   const specExec = sp => { const m = /^rule:([A-Za-z0-9_-]+)$/.exec(sp || ""); if (!m) { return null; } const j = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))); return [...new Set(j.buy.map(l => l.exec))].join(",") + "/" + [...new Set(j.sell.map(l => l.exec))].join(","); };   // a strategy chip's spec -> its buy lines' executions / its sell lines'
@@ -574,7 +575,7 @@
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
       const shownForGroup = $("groupAvg").style.display !== "none";
-      const mem = await groupLanded(key), bv = _shownBv, bought = INSTR[key].bought, kLast = (() => { let k = bv.n - 1; while (k > 0 && bv.candles[k].forming) { k--; } return k; })(), lastT = bv.candles[kLast].t, k0 = bv.candles.findIndex(c => c.t === bought);   // bought at the open of the candle beginning at the moment the server names; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
+      const mem = await groupLanded(key), bv = _shownBv, bought = sgm(key).bought, kLast = (() => { let k = bv.n - 1; while (k > 0 && bv.candles[k].forming) { k--; } return k; })(), lastT = bv.candles[kLast].t, k0 = bv.candles.findIndex(c => c.t === bought);   // bought at the open of the candle beginning at the moment the server names; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
       const own = {};
       for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.t, c])); }
       const want = 100 * mem.reduce((m, t) => m + own[t].get(lastT).c / own[t].get(bought).o, 0) / mem.length, got = bv.c[kLast];   // bought at the purchase candle's OPENS (2026-10-11: the open of the candle after the last one it was chosen from)
@@ -606,16 +607,16 @@
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indAdd").click();
       const k = 100, handOf = x => x.bv.c.slice(k - 19, k + 1).reduce((m, v) => m + v, 0) / 20, ownOf = x => Math.abs(x.sma[k] - handOf(x)) < 1e-9 * handOf(x);
-      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && INSTR[key].members && x.sma.length === x.bv.n && ownOf(x); }, 30000);
-      const first = drawn(), nA = first.bv.n, memA = INSTR[key].members.join(" ");
+      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && sgm(key).members && x.sma.length === x.bv.n && ownOf(x); }, 30000);
+      const first = drawn(), nA = first.bv.n, memA = sgm(key).members.join(" ");
       chartGroupAvg("rig same name", rigRecipe(dates.length - 1300, 6, 8), "suite");   // the same name, other members, another close (its address is its recipe: the entries part by it)
-      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && INSTR[key].members && x.sma.length === x.bv.n && ownOf(x) && Math.abs(first.sma[k] - x.sma[k]) > 1e-6; }, 30000);
+      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && sgm(key).members && x.sma.length === x.bv.n && ownOf(x) && Math.abs(first.sma[k] - x.sma[k]) > 1e-6; }, 30000);
       const second = drawn(), bv = second.bv;
       const hand = handOf(second);
-      const own = second.sma.length === bv.n && ownOf(second) && (INSTR[key].members || []).join(" ") !== memA;
+      const own = second.sma.length === bv.n && ownOf(second) && (sgm(key).members || []).join(" ") !== memA;
       const other = Math.abs(first.sma[k] - second.sma[k]) > 1e-6;   // the test can tell the two baskets apart
       ok = nA > 0 && own && other;
-      note = "first basket (" + memA + "): " + nA + " candles · second (same name, " + (INSTR[key].members || []).join(" ") + "): " + bv.n + " candles from " + bv.candles[0].date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
+      note = "first basket (" + memA + "): " + nA + " candles · second (same name, " + (sgm(key).members || []).join(" ") + "): " + bv.n + " candles from " + bv.candles[0].date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "two group averages with one name: the second basket's chart draws its own SMA 20, never the first basket's", note);
@@ -1910,7 +1911,7 @@
       const g1 = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && g.__data__.depth === 1 && g.__data__.leaves().some(L => L.data && L.data.row && L.data.row.cl != null));   // the mean law on one box, recomputed from the rows the map holds
       let lawOk = false, lawNote = "no box";
       if (g1) { const d = g1.__data__, vals = d.leaves().filter(L => L.data && L.data.row && L.data.row.cl != null && isFinite(L.data.row.cl)).map(L => L.data.row.cl); const m = d3.mean(vals); const f = st.fills.find(x => x.id === (d.data.id || d.data.name)); lawOk = !!f && Math.abs(f.mean - m) < 1e-12; lawNote = (d.data.name || "?") + ": mean of " + vals.length + " members " + (100 * m).toFixed(2) + "% \u00b7 the box's " + (f ? (100 * f.mean).toFixed(2) + "%" : "?"); }
-      const gOpen = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && !g.__data__.data.container && g.__data__.children && g.__data__.children.length > 1 && !g.querySelector("text"));   // an open, headed box: its fill must be exactly its members' footprint, below the header strip
+      const gOpen = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && !g.__data__.data.container && g.__data__.children && g.__data__.children.length > 1 && !g.querySelector("text") && !!g.querySelector("rect.solidbg"));   // an open, headed box: its fill must be exactly its members' footprint, below the header strip (the page draws the solidbg for an open box alone - a collapsed box too narrow for its header has no text either, and the first such box in the frame is the data's to choose: found 2026-10-27, NFLX 13 px wide)
       let footOk = false, footNote = "no open box";
       if (gOpen) { const d = gOpen.__data__, r = gOpen.querySelector("rect.solidfill"); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const c2 of d.children) { x0 = Math.min(x0, c2.x0); y0 = Math.min(y0, c2.y0); x1 = Math.max(x1, c2.x1); y1 = Math.max(y1, c2.y1); } footOk = Math.abs(+r.getAttribute("width") - (x1 - x0)) < 1e-6 && Math.abs(+r.getAttribute("height") - (y1 - y0)) < 1e-6 && Math.abs(+r.getAttribute("y") - (y0 - d.y0)) < 1e-6 && (y0 - d.y0) > 0 && !!gOpen.querySelector("rect.solidbg"); footNote = (d.data.name || "?") + ": fill " + Math.round(+r.getAttribute("width")) + "x" + Math.round(+r.getAttribute("height")) + " = its members' footprint, header strip " + Math.round(y0 - d.y0) + "px kept dark"; }
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();   // all clusters, solid: every box one tile, the "other" container included
@@ -3100,7 +3101,7 @@
       const sp = indSpec(d, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));   // the chart's own address: its averaging included
       const [r, line] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json())]);
       if (r.error || line.error) { throw new Error(r.error || line.error); }
-      const R = (r.rects || {})[sp] || [], x = R.find(t => t.why !== "open"), mem = INSTR[key].members || [], born = INSTR[key].born;
+      const R = (r.rects || {})[sp] || [], x = R.find(t => t.why !== "open"), mem = sgm(key).members || [], born = sgm(key).born;
       const afterBorn = R.length > 0 && R.every(t => line.candles[t.a].t >= born);   // every entry's candle begins at or after the moment the basket exists   // THE ENGINE REFUSES THE BASKET BEFORE IT EXISTS (2026-10-08): its line's past is drawn, never traded
       const day = {};
       for (const t of mem) { day[t] = {}; for (const c of (await fetch("/candles?ticker=" + t + "&res=1D").then(y => y.json())).candles) { day[t][c.date] = c; } }
@@ -5161,10 +5162,10 @@
       const lbl = [...$("map").querySelectorAll("text.sector-label")].find(t2 => { const d2 = d3.select(t2).datum(); return d2 && d2.data && d2.data.rank && d2.data.ord === 0; });
       lbl.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       const key = "\u2300" + top.name, landed = await groupLanded(key), inst = INSTR[key];
-      const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && inst.born === _calT.post[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
+      const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && sgm(key).born === _calT.post[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
       ok = shown && cut20 && ranked && named && cap && reshaped && seamOk && charted;
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
-      note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && inst.born) + ": " + charted;
+      note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && sgm(key).born) + ": " + charted;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("mapGroup").value = gWas; $("rankN").value = nWas; thumb("slider", sliderWas); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
@@ -5180,7 +5181,7 @@
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
       setView(days(dates.length - 5, dates.length - 1, "15m"), true);
       const drawnOk = await until(() => { const W = drawn(); return selectedTicker === key && !!W && W.bv.n > 20; }, 60000);
-      const mem = await groupLanded(key), s0 = dates[dates.length - 6], bought = INSTR[key].bought;
+      const mem = await groupLanded(key), s0 = dates[dates.length - 6], bought = sgm(key).bought;
       const addr = seriesQuery(key, "15m", _calT.pre[_dayIdx.get(s0)], undefined, undefined, "hold");
       const [g, gd, ...ms] = await Promise.all([fetch("/candles?" + addr).then(x => x.json()), fetch("/candles?" + seriesQuery(key, "1D", undefined, undefined, undefined, "hold")).then(x => x.json()),
         ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&t0=" + _calT.pre[_dayIdx.get(s0)] + "&eth=0").then(x => x.json())), ...mem.map(t => fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()))]);
@@ -5210,6 +5211,28 @@
     log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own", note);
   });
 
+  // new record, the reply already held - THE SERVED FACTS ARE THE REPLY'S, so nothing has to land again for the title and the lines.
+  await step("a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", async () => {
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const key = "\u2300rig again", R = rigRecipe(dates.length - 40, 1, 3);
+      chartGroupAvg("rig again", R, "suite");
+      const mem = await groupLanded(key);
+      const first = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && +$("priceChart").dataset.members === (mem || []).length; }, 60000);
+      chartGroupAvg("rig other", rigRecipe(dates.length - 60, 1, 3), "suite");
+      await groupLanded("\u2300rig other");
+      await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === "\u2300rig other"; }, 60000);
+      chartGroupAvg("rig again", R, "suite");                      // the same recipe: a new record, the entry already in the store - nothing lands again
+      const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /served:/.test($("stockTk").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockTk").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
+      ok = !!mem && mem.length >= 2 && first && again;
+      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: title says served=" + /served:/.test($("stockTk").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockTk").querySelectorAll("span[data-mem]").length;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); render(); }
+    log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);
+  });
+
   await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % is the members' average move from the entry candle's open to the exit candle's open, by hand from their own 15-minute candles", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
@@ -5223,7 +5246,7 @@
       activeInds.push(mc, d); renderChips(); _stockKey = ""; render();
       const legend = () => $("priceChart").textContent;
       const drawnOk = await until(() => { paint(); return selectedTicker === key && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 90000);
-      const mem = INSTR[key].members || [], s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", _calT.pre[_dayIdx.get(s0)], undefined, undefined, groupLens(key));
+      const mem = sgm(key).members || [], s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", _calT.pre[_dayIdx.get(s0)], undefined, undefined, groupLens(key));
       const [r, line, ...mc15] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
         ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&t0=" + _calT.pre[_dayIdx.get(s0)] + "&eth=0").then(x => x.json()))]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
@@ -5265,11 +5288,11 @@
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
     await groupLanded("⌀rig grp");
     const fromD = dates[dates.length - 300 + 1], g0 = gc.findIndex(c => c.date === fromD);
-    const rmem = INSTR["⌀rig grp"].members || [], rown = {};
+    const rmem = sgm("⌀rig grp").members || [], rown = {};
     for (const t of rmem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); rown[t] = new Map(d.candles.map(c => [c.date, c])); }
     const prevD = dates[dates.length - 300], mean = f => rmem.reduce((m, t) => m + f(rown[t].get(fromD), rown[t].get(prevD)), 0) / rmem.length;
     const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) / mean((b, p) => b.o / p.c) : null;   // REBALANCED, 100 AT ITS FIRST DAY'S OPEN (2026-10-11): its value there is the previous close's level x the mean of open / previous close - so its first close reads 100 x mean(close / previous close) / mean(open / previous close)
-    const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].bought === _calT.pre[dates.length - 300 + 1]
+    const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && sgm("⌀rig grp").bought === _calT.pre[dates.length - 300 + 1]
       && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
     thumb("slider", sliderWas);
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
@@ -5311,13 +5334,14 @@
       paint();
       const key = selectedTicker || "";
       await groupLanded(key, 120000);                 // the members arrive with the server's reply to the group's recipe
-      const ci = INSTR[key];
-      const served = ci && ci.members ? ci.members.slice().sort().join(",") : "";
+      const ci = INSTR[key], sv = sgm(key);         // the record (its recipe) and the served facts (the reply's)
+      paint();
+      const served = sv.members ? sv.members.slice().sort().join(",") : "";
       const same = served.length > 0 && served === (dat.data.own ? (dat.data.nd.atoms || []) : want).slice().sort().join(",");
-      const titled = !!ci && ci.name.includes(" served: ");   // the title names what was served, never the box's label
-      const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
+      const titled = $("stockTk").textContent.includes(" served: ");   // the title names what was served, never the box's label (the header the page drew from the reply)
+      const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
       if (ci) { delete INSTR[key]; }
-      return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
+      return { ok, note: key + " (" + (sv.members ? sv.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
     };
     const d1 = await clickDepth("text.sector-label"), d2 = await clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
     delete INSTR["⌀rig grp"];
@@ -5349,12 +5373,12 @@
         return null;
       };
       await until(() => { drawComoveView(); return _cmw.uni === "sp500" && el.clientWidth > 0 && !!target(); }, 400000);
-      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.k;
+      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.k, wbMs = _cmw.b;   // the pane's OWN moment: at the live edge the latest traded moment, not the day's slot end (the carry step's lesson, 2026-10-26; this step passed in full runs only because earlier steps had left the pane's cursor in the past)
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
       const key = selectedTicker || "", got = await groupLanded(key, 400000), inst = INSTR[key] || {};   // a cluster's members as of a past day are computed cold on the server (minutes for the whole index - the owed cost noted 2026-10-12): the wait the tree itself gets
-      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && inst.born === _calT.post[wb];
-      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the mass's own " + (got ? got.length : "-") + ": " + (!!got && got.slice().sort().join() === want) + " | born " + inst.born + " = the pane's tree close " + dates[wb];
+      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && sgm(key).born === wbMs;
+      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the mass's own " + (got ? got.length : "-") + ": " + (!!got && got.slice().sort().join() === want) + " | born " + sgm(key).born + " = the pane's tree close " + dates[wb];
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", note);
