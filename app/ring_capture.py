@@ -2,23 +2,35 @@
 THAT SHOWS ORCHARD - a top-level window of a browser process (chrome, msedge, brave, firefox, chromium, opera, vivaldi) whose title
 begins with the page's own title, "Orchard" ("Orchard - Google Chrome"), visible and not minimized; the foreground one when several
 (the title alone once matched the Claude desktop app's own window, named after this project, and recorded it: the process decides) -
-with ffmpeg at a few frames a second, scaled to a readable width, into ten-second
-segments, and posts each finished segment to an Orchard server (POST /ring/video?machine=&name=), which keeps the machine's rolling four
-hours (library/ring.py). Nothing else on the screen is recorded, and nothing at all
-while no Orchard window is open: the recorder watches for one every two seconds, starts when it appears, stops when it goes, and
-starts again when the window moves or is resized (a short gap). Runs on every machine a person looks at the app from: on the desktop as the
-supervisor's `capture` child posting to the live server; on the laptop by hand -
+with ffmpeg at a few frames a second, scaled to a readable width, into ten-second segments, and posts each finished segment to an
+Orchard server (POST /ring/video?machine=&name=), which keeps the machine's rolling four hours (library/ring.py). Nothing else on the
+screen is recorded, and nothing at all while no Orchard window is open: the recorder watches for one every two seconds, starts when it
+appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs on every machine a person looks at the
+app from: on the desktop as the supervisor's `capture` child posting to the live server; on the laptop by hand -
     python ring_capture.py --to http://192.168.200.5:8770
-(needs ffmpeg on PATH: winget install Gyan.FFmpeg). A segment is named by the wall clock it covers, <start ms>-<length ms>.mp4, read off
-the file's close time and its own duration (ffprobe), so a laptop's clock and the server's compare directly; the server notes the skew.
-If the server is away, finished segments wait here and go when it answers (at most 120 kept, the oldest dropped). If ffmpeg ends on its
-own, it is started again. The cursor is drawn (gdigrab's default): a symptom often lives where the hand was.
+(needs ffmpeg on PATH: winget install Gyan.FFmpeg).
+
+THE GRAB IS THE DESKTOP DUPLICATION API (ffmpeg's ddagrab, 2026-10-28 05:00): the window's
+frame is read out of its monitor's own frame buffer, the cursor drawn from the pointer shape the system reports; the first night's
+recorder grabbed with GDI (gdigrab), whose capture blit hides and reshows the real cursor on every frame - the cursor blinked eight
+times a second, sixteen with two grabbers - so GDI is gone. The API captures one monitor at a time: the window is recorded on the
+monitor that holds it, clipped to that monitor's edge.
+
+THE RECORDER OWNS ITS FFMPEG: every grabber is put in a job that ends with this process (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), so however
+the recorder goes - the supervisor's terminate at a restart, a crash - Windows ends its grabber with it. An ffmpeg outliving its
+recorder is impossible (the first night's recorder left one behind at the 03:04 restart; it grabbed the window beside the new one, and
+the ring took both their segments).
+
+A segment is named by the wall clock it covers, <start ms>-<length ms>.mp4, read off the file's close time and its own duration
+(ffprobe), so a laptop's clock and the server's compare directly; the server notes the skew. If the server is away, finished segments
+wait here and go when it answers (at most 120 kept, the oldest dropped). If ffmpeg ends on its own, it is started again.
 
   --to URL          the server (required)         --machine NAME   this machine's name (default: the computer name)
   --title TEXT      the window title's beginning to record (default: Orchard)
   --fps 8  --width 1920  --seg 10                 frames a second, the picture's width in pixels, seconds a segment
   --selftest        record the window for three seconds (the primary screen when there is none) into a temporary folder and check a
-                    playable segment came out; needs a screen"""
+                    playable segment came out, that the grabber sits in the recorder's job, and that a recorder ended the way the
+                    supervisor ends it takes its grabber with it; needs a screen"""
 import ctypes
 import ctypes.wintypes as wt
 import json
@@ -34,6 +46,17 @@ from pathlib import Path
 
 _user32 = ctypes.windll.user32
 _dwm = ctypes.windll.dwmapi
+_k32 = ctypes.windll.kernel32
+_k32.CreateJobObjectW.restype = wt.HANDLE
+_k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_k32.SetInformationJobObject.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD]
+_k32.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
+_k32.IsProcessInJob.argtypes = [wt.HANDLE, wt.HANDLE, ctypes.POINTER(wt.BOOL)]
+_k32.OpenProcess.restype = wt.HANDLE
+_k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+_k32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+_k32.CloseHandle.argtypes = [wt.HANDLE]
+_user32.MonitorFromWindow.restype = wt.HANDLE
 
 
 def log(msg):
@@ -41,7 +64,7 @@ def log(msg):
 
 
 def _dpi_aware():
-    """This process sees the screen's own pixels (not the scaled ones), as ffmpeg's gdigrab does."""
+    """This process sees the screen's own pixels (not the scaled ones), the pixels the frame buffer holds."""
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
@@ -49,7 +72,7 @@ def _dpi_aware():
 
 
 def _rect(hwnd):
-    """The window's visible frame in screen pixels, (x, y, w, h) from the primary monitor's top-left corner (what gdigrab's offsets count from)."""
+    """The window's visible frame in screen pixels, (x, y, w, h) from the primary monitor's top-left corner."""
     r = wt.RECT()
     if _dwm.DwmGetWindowAttribute(wt.HWND(hwnd), ctypes.c_uint(9), ctypes.byref(r), ctypes.sizeof(r)) != 0:   # 9 = DWMWA_EXTENDED_FRAME_BOUNDS: the frame as seen, without the invisible resize border
         _user32.GetWindowRect(wt.HWND(hwnd), ctypes.byref(r))
@@ -63,17 +86,17 @@ def _process_image(hwnd):
     """The file name of the process that owns the window (lower case), or "" when it cannot be read."""
     pid = wt.DWORD(0)
     _user32.GetWindowThreadProcessId(wt.HWND(hwnd), ctypes.byref(pid))
-    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+    h = _k32.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
         return ""
     try:
         buf = ctypes.create_unicode_buffer(1024)
         n = wt.DWORD(1024)
-        if not ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+        if not _k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
             return ""
         return buf.value.rsplit("\\", 1)[-1].lower()
     finally:
-        ctypes.windll.kernel32.CloseHandle(h)
+        _k32.CloseHandle(h)
 
 
 def app_window(title="Orchard"):
@@ -108,18 +131,96 @@ def app_window(title="Orchard"):
     return max(found, key=lambda f: f[2][2] * f[2][3])
 
 
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD), ("szDevice", wt.WCHAR * 32)]
+
+
+def monitor_of(hwnd):
+    """The monitor holding (most of) the window: (its Desktop Duplication output index, its (x, y, w, h) in screen pixels). The API
+    numbers outputs as Windows numbers displays, less one: \\\\.\\DISPLAY2 is output 1."""
+    hmon = _user32.MonitorFromWindow(wt.HWND(hwnd), 2)    # MONITOR_DEFAULTTONEAREST
+    mi = _MONITORINFOEXW()
+    mi.cbSize = ctypes.sizeof(mi)
+    _user32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+    r = mi.rcMonitor
+    return int(mi.szDevice.rsplit("DISPLAY", 1)[1]) - 1, (r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+
+def region_of(hwnd, rect):
+    """What is recorded: the window's frame clipped to its monitor, as (output index, x, y, w, h) with x and y from that monitor's own
+    top-left corner - the Desktop Duplication API reads one monitor at a time."""
+    idx, (mx, my, mw, mh) = monitor_of(hwnd)
+    x0, y0 = max(rect[0], mx), max(rect[1], my)
+    x1, y1 = min(rect[0] + rect[2], mx + mw), min(rect[1] + rect[3], my + mh)
+    return (idx, x0 - mx, y0 - my, max(0, x1 - x0), max(0, y1 - y0))
+
+
 def primary_screen():
-    return (0, 0, _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1))
+    return (0, 0, 0, _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1))
 
 
-def ffmpeg_cmd(rect, fps, width, seg, out_dir):
-    x, y, w, h = rect
+def ffmpeg_cmd(region, fps, width, seg, out_dir):
+    idx, x, y, w, h = region
     w -= w % 2; h -= h % 2   # an even picture for the encoder
-    return ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin",
-            "-f", "gdigrab", "-framerate", str(fps), "-offset_x", str(x), "-offset_y", str(y), "-video_size", "%dx%d" % (w, h), "-i", "desktop",
-            "-vf", "scale=%d:-2" % min(width, w), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p",
+    grab = "ddagrab=output_idx=%d:offset_x=%d:offset_y=%d:video_size=%dx%d:framerate=%d:draw_mouse=1" % (idx, x, y, w, h, fps)
+    return ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-init_hw_device", "d3d11va",
+            "-filter_complex", grab + ",hwdownload,format=bgra,scale=%d:-2" % min(width, w),
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p",
             "-g", str(fps * seg), "-force_key_frames", "expr:gte(t,n_forced*%d)" % seg,
             "-f", "segment", "-segment_time", str(seg), "-reset_timestamps", "1", str(Path(out_dir) / "seg_%06d.mp4")]
+
+
+class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wt.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wt.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wt.DWORD), ("SchedulingClass", wt.DWORD)]
+
+
+class _IO_COUNTERS(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount", "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+
+class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", _IO_COUNTERS), ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+
+_JOB = None
+
+
+def own_job():
+    """The job every grabber of this process is put in. Its one handle is this process's, so it closes when this process ends, however it
+    ends - and Windows then ends every process in it (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)."""
+    global _JOB
+    if _JOB is None:
+        job = _k32.CreateJobObjectW(None, None)
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x2000    # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not job or not _k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # 9 = JobObjectExtendedLimitInformation
+            raise OSError("the grabbers' job could not be made (error %d)" % _k32.GetLastError())
+        _JOB = job
+    return _JOB
+
+
+def owned(p):
+    """Put the process in this recorder's job; True once Windows confirms it is in."""
+    if not _k32.AssignProcessToJobObject(own_job(), wt.HANDLE(p._handle)):
+        return False
+    b = wt.BOOL(0)
+    return bool(_k32.IsProcessInJob(wt.HANDLE(p._handle), own_job(), ctypes.byref(b))) and bool(b.value)
+
+
+def alive(pid):
+    """Whether a process with this id is still running."""
+    h = _k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        code = wt.DWORD(0)
+        _k32.GetExitCodeProcess(h, ctypes.byref(code))
+        return code.value == 259   # STILL_ACTIVE
+    finally:
+        _k32.CloseHandle(h)
 
 
 def duration_s(path):
@@ -171,7 +272,7 @@ def ship(out_dir, to, machine, sent, recording, log=log):
 
 
 class Recorder:
-    """One ffmpeg over one window rectangle; stopped and started as the window comes, goes, moves or is resized."""
+    """One ffmpeg over one window region, in this process's job; stopped and started as the window comes, goes, moves or is resized."""
 
     def __init__(self, fps, width, seg, out_dir):
         self.fps, self.width, self.seg, self.out_dir = fps, width, seg, out_dir
@@ -181,11 +282,14 @@ class Recorder:
     def running(self):
         return self.p is not None and self.p.poll() is None
 
-    def start(self, key, rect, why):
-        self.p = subprocess.Popen(ffmpeg_cmd(rect, self.fps, self.width, self.seg, self.out_dir), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    def start(self, key, region, why):
+        self.p = subprocess.Popen(ffmpeg_cmd(region, self.fps, self.width, self.seg, self.out_dir), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                   creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        if not owned(self.p):   # a grabber this recorder cannot take with it must not run
+            self.p.kill()
+            raise OSError("the grabber could not be put in the recorder's job (error %d)" % _k32.GetLastError())
         self.key = key
-        log("recording %s %dx%d at %d,%d (%s) - ffmpeg pid %d" % (why, rect[2], rect[3], rect[0], rect[1], "%d fps, %d px wide, %d s segments" % (self.fps, self.width, self.seg), self.p.pid))
+        log("recording %s %dx%d at %d,%d on output %d (%s) - ffmpeg pid %d" % (why, region[3], region[4], region[1], region[2], region[0], "%d fps, %d px wide, %d s segments" % (self.fps, self.width, self.seg), self.p.pid))
 
     def stop(self, why):
         if self.p is not None and self.p.poll() is None:
@@ -229,7 +333,7 @@ def run(to, machine, title="Orchard", fps=8, width=1920, seg=10):
             elif seen is not None and seen != rec.key and stable >= 1:
                 if rec.key is not None:
                     rec.stop("the window moved or changed")
-                rec.start(seen, w[2], "'%s'" % w[1])
+                rec.start(seen, region_of(w[0], w[2]), "'%s'" % w[1])
             ship(out_dir, to, machine, sent, rec.running())
             time.sleep(2)
     except KeyboardInterrupt:
@@ -241,22 +345,36 @@ def run(to, machine, title="Orchard", fps=8, width=1920, seg=10):
     return 0
 
 
+def _record_until_ended(out_dir):
+    """The self-test's stand-in for a running recorder: start a grabber over the window (the primary screen when none), say its pid,
+    then wait to be ended the way the supervisor ends a child."""
+    _dpi_aware()
+    w = app_window()
+    region = region_of(w[0], w[2]) if w else primary_screen()
+    rec = Recorder(8, 960, 10, out_dir)
+    rec.start(("selftest", region), region, "the self-test's window")
+    print("grabber %d" % rec.p.pid, flush=True)
+    while True:
+        time.sleep(1)
+
+
 def _selftest():
-    """Three seconds of the app's window (the primary screen when none is open) into a temporary folder: segments come out, play, and
-    the newest is never shipped while recording."""
+    """Three seconds of the app's window (the primary screen when none is open) into a temporary folder: segments come out, play, the
+    newest is never shipped while recording; the grabber sits in the recorder's job; a recorder ended as the supervisor ends it takes its
+    grabber with it."""
     if not shutil.which("ffmpeg"):
         print("FAIL ffmpeg is not on PATH"); print("RESULT: 1 FAIL"); return False
     _dpi_aware()
     fails = []
     w = app_window()
-    rect, what = (w[2], "the window '%s'" % w[1]) if w else (primary_screen(), "the primary screen (no Orchard window open)")
+    region, what = (region_of(w[0], w[2]), "the window '%s'" % w[1]) if w else (primary_screen(), "the primary screen (no Orchard window open)")
     with tempfile.TemporaryDirectory() as td:
-        cmd = ffmpeg_cmd(rect, 8, 960, 1, td)
+        cmd = ffmpeg_cmd(region, 8, 960, 1, td)
         cmd[-1:-1] = ["-t", "3.5"]   # an output option: before the output path (after it, it binds to nothing and the recording never ends)
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         files = sorted(Path(td).glob("seg_*.mp4"))
         ok = len(files) >= 2 and all(f.stat().st_size > 2000 and b"ftyp" in f.read_bytes()[:64] for f in files[:-1])
-        print(("PASS " if ok else "FAIL ") + "ffmpeg records %s %dx%d into one-second segments (%d files%s)" % (what, rect[2], rect[3], len(files), "" if ok else "; " + r.stderr[-300:]))
+        print(("PASS " if ok else "FAIL ") + "ffmpeg records %s %dx%d on output %d into one-second segments (%d files%s)" % (what, region[3], region[4], region[0], len(files), "" if ok else "; " + r.stderr[-300:]))
         if not ok:
             fails.append("record")
         d = duration_s(files[0]) if files else None
@@ -269,6 +387,41 @@ def _selftest():
         print(("PASS " if ok3 else "FAIL ") + "the newest file is never shipped while recording (%d finished of %d); all of them once stopped (%d)" % (len(fin), len(files), len(fin_stopped)))
         if not ok3:
             fails.append("finished")
+    with tempfile.TemporaryDirectory() as td:
+        rec = Recorder(8, 960, 10, td)
+        rec.start(("selftest", region), region, "the self-test's window")
+        b = wt.BOOL(0)
+        _k32.IsProcessInJob(wt.HANDLE(rec.p._handle), own_job(), ctypes.byref(b))
+        ok4 = rec.running() and bool(b.value)
+        print(("PASS " if ok4 else "FAIL ") + "a started grabber sits in the recorder's job (pid %d)" % rec.p.pid)
+        if not ok4:
+            fails.append("job")
+        rec.stop("the self-test")
+    with tempfile.TemporaryDirectory() as td:
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # as the supervisor starts a child
+        child = subprocess.Popen([sys.executable, __file__, "--record-until-ended", td], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        pid = None
+        for _ in range(20):   # the child logs its start first, then says its grabber's pid
+            line = child.stdout.readline().decode("utf-8", "replace").strip()
+            if not line or line.startswith("grabber "):
+                pid = int(line.split()[1]) if line else None
+                break
+        was = pid is not None and alive(pid)
+        child.terminate()   # as the supervisor ends a child
+        child.wait(timeout=10)
+        gone_at = None
+        t0 = time.time()
+        while time.time() - t0 < 5:
+            if pid is not None and not alive(pid):
+                gone_at = time.time() - t0
+                break
+            time.sleep(0.1)
+        ok5 = was and gone_at is not None
+        print(("PASS " if ok5 else "FAIL ") + "a recorder ended as the supervisor ends it takes its grabber with it (grabber %s was running: %s; gone %s)" % (pid, was, "%.1f s after" % gone_at if gone_at is not None else "NEVER - an orphan"))
+        if not ok5:
+            fails.append("orphan")
+            if pid is not None and alive(pid):
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
@@ -277,6 +430,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if "--selftest" in a:
         sys.exit(0 if _selftest() else 1)
+    if "--record-until-ended" in a:
+        _record_until_ended(a[a.index("--record-until-ended") + 1])
     if "--to" not in a:
         print(__doc__); sys.exit(2)
     arg = lambda k, d: a[a.index(k) + 1] if k in a else d
