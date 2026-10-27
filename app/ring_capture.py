@@ -1,8 +1,10 @@
 """THE VIDEO RING'S RECORDER (2026-10-28; the correction the same night: the ring must look at the Orchard app, not the screen). Records THE BROWSER WINDOW
-THAT SHOWS ORCHARD - the top-level window whose title begins with the page's own title, "Orchard" ("Orchard - Google Chrome"), visible
-and not minimized; the foreground one when several - with ffmpeg at a few frames a second, scaled to a readable width, into ten-second
+THAT SHOWS ORCHARD - a top-level window of a browser process (chrome, msedge, brave, firefox, chromium, opera, vivaldi) whose title
+begins with the page's own title, "Orchard" ("Orchard - Google Chrome"), visible and not minimized; the foreground one when several
+(the title alone once matched the Claude desktop app's own window, named after this project, and recorded it: the process decides) -
+with ffmpeg at a few frames a second, scaled to a readable width, into ten-second
 segments, and posts each finished segment to an Orchard server (POST /ring/video?machine=&name=), which keeps the machine's rolling four
-hours and, around a mark pressed on the page (m), a week (library/ring.py). Nothing else on the screen is recorded, and nothing at all
+hours (library/ring.py). Nothing else on the screen is recorded, and nothing at all
 while no Orchard window is open: the recorder watches for one every two seconds, starts when it appears, stops when it goes, and
 starts again when the window moves or is resized (a short gap). Runs on every machine a person looks at the app from: on the desktop as the
 supervisor's `capture` child posting to the live server; on the laptop by hand -
@@ -54,9 +56,30 @@ def _rect(hwnd):
     return (r.left, r.top, r.right - r.left, r.bottom - r.top)
 
 
+BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "chromium.exe", "opera.exe", "vivaldi.exe"}   # the processes whose windows show web pages
+
+
+def _process_image(hwnd):
+    """The file name of the process that owns the window (lower case), or "" when it cannot be read."""
+    pid = wt.DWORD(0)
+    _user32.GetWindowThreadProcessId(wt.HWND(hwnd), ctypes.byref(pid))
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        n = wt.DWORD(1024)
+        if not ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return ""
+        return buf.value.rsplit("\\", 1)[-1].lower()
+    finally:
+        ctypes.windll.kernel32.CloseHandle(h)
+
+
 def app_window(title="Orchard"):
-    """The browser window showing the app: top-level, visible, not minimized, its title beginning with the page's own ("Orchard - Google
-    Chrome"); the foreground one when several, else the largest. -> (hwnd, title, rect) or None."""
+    """The browser window showing the app: a top-level window of a browser process, visible, not minimized, its title beginning with the
+    page's own ("Orchard - Google Chrome"); the foreground one when several, else the largest. -> (hwnd, title, rect) or None. The title
+    alone is not enough: the Claude desktop app's window is named after this project too."""
     found = []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
@@ -69,7 +92,7 @@ def app_window(title="Orchard"):
         buf = ctypes.create_unicode_buffer(n + 1)
         _user32.GetWindowTextW(h, buf, n + 1)
         t = buf.value
-        if t.startswith(title) and " - " in t:   # the page's title, then the browser's name
+        if t.startswith(title) and " - " in t and _process_image(h) in BROWSERS:   # the page's title, then the browser's name - and a browser's own window
             x, y, w, hh = _rect(h)
             if w >= 200 and hh >= 200:
                 found.append((h, t, (x, y, w, hh)))

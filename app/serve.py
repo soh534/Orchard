@@ -953,7 +953,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
-                name = _ring.write(q.get("browser", ""), self._body, marked=q.get("mark") == "1", page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0], origin=self.headers.get("Host") or "")
+                name = _ring.write(q.get("browser", ""), self._body, page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0])
                 self._reply(json.dumps({"name": name}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
@@ -1115,7 +1115,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
-        if self.path.startswith("/ring/video"):            # THE VIDEO RING, read back (2026-10-28): /ring/video -> {machines, marks}; /ring/video?machine=<name>[&from=<ms>&to=<ms>] -> {segments}; /ring/video?machine=<name>&segment=<name> -> the MP4 itself
+        if self.path.startswith("/ring/video"):            # THE VIDEO RING, read back (2026-10-28): /ring/video -> {machines}; /ring/video?machine=<name>[&from=<ms>&to=<ms>] -> {segments}; /ring/video?machine=<name>&segment=<name> -> the MP4 itself
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -1130,12 +1130,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if q.get("machine"):
                     d = {"machine": _ring.machines().get(q["machine"]), "segments": _ring.video_segments(q["machine"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
                 else:
-                    d = {"machines": _ring.machines(), "marks": _ring.marks(int(time.time() * 1000) - _ring.KEEP_MARKED)}
+                    d = {"machines": _ring.machines()}
                 self._reply(json.dumps(d).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
-        if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING, read back (2026-10-27): /ring -> {browsers}; /ring?browser=<id>[&from=<ms>&to=<ms>][&marks=1] -> {browser, frames}; /ring?browser=<id>&frame=<name> -> the frame itself (library/ring.py; app/ring.html lays one out)
+        if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING, read back (2026-10-27): /ring -> {browsers}; /ring?browser=<id>[&from=<ms>&to=<ms>] -> {browser, frames}; /ring?browser=<id>&frame=<name> -> the frame itself (library/ring.py; app/ring.html lays one out)
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -1143,7 +1143,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if q.get("frame"):
                     d = _ring.read(q.get("browser", ""), q["frame"])
                 elif q.get("browser"):
-                    d = {"browser": _ring.browsers().get(q["browser"]), "frames": _ring.frames(q["browser"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None, marks=q.get("marks") == "1")}
+                    d = {"browser": _ring.browsers().get(q["browser"]), "frames": _ring.frames(q["browser"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
                 else:
                     d = {"browsers": _ring.browsers()}
                 self._reply(json.dumps(d).encode(), code=200)

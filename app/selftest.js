@@ -5741,35 +5741,31 @@
     log(!bad.length, "data chip: setup / building / current / failed states render from the status shape", bad.length ? bad.join(" | ") : "live=" + (live && live.state) + " store " + (live && live.store && live.store.present) + "/" + (live && live.store && live.store.expected));
   });
 
-  // THE RING (2026-10-27): the mark posts the frame the page shows, flagged; the server lists it for this browser and hands it back whole.
-  await step("the ring: the mark key posts the frame the page shows, flagged, and the server lists it for this browser", async () => {
+  // THE RING (2026-10-27; no mark since 2026-10-28): the page posts the frame it shows once the picture settles; the server lists it for this browser and hands it back whole.
+  await step("the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole", async () => {
     let ok = false, note = "";
     try {
       const drawnMap = await until(() => $("map").querySelectorAll("rect").length > 50, 180000);   // a picture worth recording: the treemap's boxes drawn (the step runs first under --only, while the boot's asks are still in flight)
       const shown = _RING_PANES.filter(id => $(id) && $(id).getClientRects().length);
-      const f0 = ringMark();                                                          // the mark's own function: the frame at the press, kept here to compare with what the server hands back
-      const t0m = f0.t;
-      const marks = async () => ((await fetch("/ring?browser=" + _ringId + "&marks=1").then(r => r.json())).frames || []).filter(x => x.marked && x.page === _pageId && x.t >= t0m - 5000);
-      let fr = null;
-      for (let i = 0; i < 80 && !fr; i++) { fr = (await marks())[0] || null; if (!fr) { await new Promise(r => setTimeout(r, 250)); } }
-      const f = fr ? await fetch("/ring?browser=" + _ringId + "&frame=" + encodeURIComponent(fr.name)).then(r => r.json()) : null;
+      const t0r = Date.now();
+      $("map").dataset.ringProbe = String(t0r);                                   // a change the page settles on (an attribute on a pane, outside the quiet set) - then no paint() for a while: the recorder's 400 ms pass and it posts
+      await new Promise(r => setTimeout(r, 900));
       const rects = s => (s || "").split("<rect").length - 1;
-      const shapes = f ? shown.map(id => [id, rects((f.panes || {})[id]), rects(f0.panes[id]), $(id).querySelectorAll("rect").length]) : [];
+      let fr = null;
+      for (let i = 0; i < 80 && !fr; i++) { const lst = (await fetch("/ring?browser=" + _ringId).then(r => r.json())).frames || []; fr = lst.filter(x => x.page === _pageId && x.t >= t0r - 2000).pop() || null; if (!fr) { await new Promise(r => setTimeout(r, 250)); } }
+      const f = fr ? await fetch("/ring?browser=" + _ringId + "&frame=" + encodeURIComponent(fr.name)).then(r => r.json()) : null;
+      const shapes = f ? shown.map(id => [id, rects((f.panes || {})[id]), $(id).querySelectorAll("rect").length]) : [];
       const panesOk = !!f && shown.length > 0 && shown.every(id => typeof f.panes[id] === "string" && f.panes[id].startsWith("<svg")) && shapes.every(([, a, b]) => a === b);
-      const ctlOk = !!f && f.controls.sizeMetric === $("sizeMetric").value && Object.keys(f.controls).length > 50 && f.marked === true && f.browser === _ringId && Array.isArray(f.asks) && Array.isArray(f.errors);
-      const flash = !!$("ringMark") && $("ringMark").textContent.startsWith("marked ");
-      key("m");
-      let n2 = 0;
-      for (let i = 0; i < 80 && n2 < 2; i++) { n2 = (await marks()).length; if (n2 < 2) { await new Promise(r => setTimeout(r, 250)); } }
+      const ctlOk = !!f && f.controls.sizeMetric === $("sizeMetric").value && Object.keys(f.controls).length > 50 && f.browser === _ringId && Array.isArray(f.asks) && Array.isArray(f.errors);
       const me = ((await fetch("/ring").then(r => r.json())).browsers || {})[_ringId];
-      ok = drawnMap && panesOk && ctlOk && flash && n2 >= 2 && !!me && me.marks >= 2 && shapes.some(([, a]) => a > 50);
-      note = "map drawn=" + drawnMap + " · marked frame " + (fr ? fr.name + " (" + fr.size + " B gz)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b, c]) => id + " rects served/pressed/now " + a + "/" + b + "/" + c + " (" + ((f.panes || {})[id] || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · flash=" + flash + " · the key's own mark listed=" + (n2 >= 2) + " · browser record: " + JSON.stringify(me);
+      ok = drawnMap && panesOk && ctlOk && !!me && me.frames >= 1 && shapes.some(([, a]) => a > 50);
+      note = "map drawn=" + drawnMap + " · frame " + (fr ? fr.name + " (" + fr.size + " B gz, " + (fr.t - t0r) + " ms after the change)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b]) => id + " rects served/now " + a + "/" + b + " (" + ((f && f.panes[id]) || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · browser record: " + JSON.stringify(me);
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
-    log(ok, "the ring: the mark key posts the frame the page shows, flagged, and the server lists it for this browser", note);
+    log(ok, "the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole", note);
   });
 
-  // THE VIDEO RING (2026-10-28): a recorder's segment posts and lists; the page's mark is on the machine's list with who pressed it.
-  await step("the video ring: a machine's segment posts, lists with its clock skew, reads back whole; the page's mark is on the machine's list", async () => {
+  // THE VIDEO RING (2026-10-28): a recorder's segment posts, lists with its clock skew and reads back whole; a bad name is refused.
+  await step("the video ring: a machine's segment posts, lists with its clock skew, reads back whole, and a bad name is refused", async () => {
     let ok = false, note = "";
     try {
       const start = Date.now() - 10000, name = start + "-10000.mp4";
@@ -5779,15 +5775,13 @@
       const seg = (listed.segments || []).find(s => s.name === name);
       const back = await fetch("/ring/video?machine=suite-rig&segment=" + name);
       const bytes = new Uint8Array(await back.arrayBuffer());
-      ringMark();                                                                      // the page's own mark, pressed here (a step stands alone): it must reach the machine's list
-      let all = null, mine = [];
-      for (let i = 0; i < 40 && !mine.length; i++) { all = await fetch("/ring/video").then(r => r.json()); mine = (all.marks || []).filter(m => m.browser === _ringId); if (!mine.length) { await new Promise(r => setTimeout(r, 250)); } }
+      const all = await fetch("/ring/video").then(r => r.json());
       const refused = await fetch("/ring/video?machine=suite-rig&name=nope.mp4", { method: "POST", body, headers: { "Content-Type": "video/mp4" } }).then(r => r.json());
       ok = posted.name === name && !!seg && seg.start === start && seg.end === start + 10000 && seg.size === 200 && bytes.length === 200 && bytes[4] === 0x66
-        && !!all.machines["suite-rig"] && typeof all.machines["suite-rig"].skew_ms === "number" && mine.length >= 1 && !!refused.error;
-      note = "posted " + JSON.stringify(posted) + " · listed " + JSON.stringify(seg) + " · read back " + bytes.length + " B · machine " + JSON.stringify(all.machines["suite-rig"]) + " · this browser's marks on the machine's list " + mine.length + " · a bad name refused: " + (refused.error || "NOT REFUSED");
+        && !!all.machines["suite-rig"] && typeof all.machines["suite-rig"].skew_ms === "number" && !!refused.error;
+      note = "posted " + JSON.stringify(posted) + " · listed " + JSON.stringify(seg) + " · read back " + bytes.length + " B · machine " + JSON.stringify(all.machines["suite-rig"]) + " · a bad name refused: " + (refused.error || "NOT REFUSED");
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
-    log(ok, "the video ring: a machine's segment posts, lists with its clock skew, reads back whole; the page's mark is on the machine's list", note);
+    log(ok, "the video ring: a machine's segment posts, lists with its clock skew, reads back whole, and a bad name is refused", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
