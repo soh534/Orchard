@@ -5188,7 +5188,7 @@
       const G = g.candles, today = G[G.length - 1].date, M15 = ms.slice(0, mem.length).map(x => x.candles), MD = ms.slice(mem.length).map(x => x.candles);
       const bp = MD.map(D => (D.find(c => c.t === bought) || {}).o);   // bought at the purchase candle's OPEN (2026-10-11: the open of the candle after the last one it was chosen from)
       const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null);
-      let n = 0, bad = 0;
+      let n = 0, bad = 0, badM = 0, mSeen = 0;
       const sessions = new Set();
       for (const c of G) {
         if (c.date >= today || c.t < bought) { continue; }   // every candle since the purchase, the session's last one too (2026-10-13, one rule at every size: the line's 15-minute candles say what the members' 15-minute candles say; the 1-day candle, ending at midnight, is its own record and the two are never forced equal)
@@ -5197,10 +5197,14 @@
         const want = 100 * px.reduce((acc, v, i) => acc + v / bp[i], 0) / mem.length;
         n++; sessions.add(c.date);
         if (Math.abs(c.c - want) > 1e-6 * want) { bad++; }
+        if (!c.m || c.m.length !== mem.length) { badM++; continue; }   // EACH MEMBER'S OWN LINE (2026-10-27): the reply's m, one level per member in the members' order
+        mem.forEach((_t, i) => { const own = M15[i].find(x => x.t === c.t), w = own ? 100 * own.c / bp[i] : null; if ((w == null) !== (c.m[i] == null) || (w != null && Math.abs(c.m[i] - w) > 1e-6 * w)) { badM++; } else if (w != null) { mSeen++; } });   // by hand: 100 x its own 15-minute close in this candle over its purchase open; no point where it has no candle
       }
       const dayLine = gd.candles.filter(c => c.t >= bought).length >= 3;   // the 1-day line stands over the same stretch (its own candles, by the members' 1-day closes)
-      ok = drawnOk && closesOnly && n > 50 && bad === 0 && sessions.size >= 3 && dayLine;
+      const memberLines = (() => { paint(); return $("priceChart").dataset.ylog === "1" && $("stockTk").querySelectorAll("span[data-mem]").length === mem.length; })();   // drawn: the title's coloured names, the logarithmic axis
+      ok = drawnOk && closesOnly && n > 50 && bad === 0 && sessions.size >= 3 && dayLine && badM === 0 && mSeen > 50 && memberLines;
       note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " 15-minute closes over " + sessions.size + " sessions by hand from the members' own 15-minute closes, mismatches " + bad + " | the 1-day line over the stretch=" + dayLine;
+      note += " | each member's own line: 100 x its 15-minute close / its purchase open at " + mSeen + " points, none where it has no candle, by hand: " + (badM === 0) + " | drawn: coloured names in the title and a logarithmic axis=" + memberLines;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
     log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own", note);
