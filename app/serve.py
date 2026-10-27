@@ -938,12 +938,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
+        if self.path.startswith("/ring/video"):
+            from urllib.parse import urlparse, parse_qs
+            import ring as _ring
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                name = _ring.video_write(q.get("machine", ""), q.get("name", ""), self._body, ip=self.client_address[0])
+                self._reply(json.dumps({"name": name}).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         if self.path == "/ring" or self.path.startswith("/ring?"):
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
-                name = _ring.write(q.get("browser", ""), self._body, marked=q.get("mark") == "1", page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0])
+                name = _ring.write(q.get("browser", ""), self._body, marked=q.get("mark") == "1", page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0], origin=self.headers.get("Host") or "")
                 self._reply(json.dumps({"name": name}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
@@ -1105,6 +1115,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
+        if self.path.startswith("/ring/video"):            # THE VIDEO RING, read back (2026-10-28): /ring/video -> {machines, marks}; /ring/video?machine=<name>[&from=<ms>&to=<ms>] -> {segments}; /ring/video?machine=<name>&segment=<name> -> the MP4 itself
+            from urllib.parse import urlparse, parse_qs
+            import ring as _ring
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                if q.get("segment"):
+                    segs = {s["name"]: s for s in _ring.video_segments(q.get("machine", ""))}
+                    if q["segment"] not in segs:
+                        raise ValueError("no segment %s of machine %s" % (q["segment"], q.get("machine")))
+                    body = (_ring.video_root() / q["machine"] / q["segment"]).read_bytes()
+                    self.send_response(200); self.send_header("Content-Type", "video/mp4"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    return
+                if q.get("machine"):
+                    d = {"machine": _ring.machines().get(q["machine"]), "segments": _ring.video_segments(q["machine"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
+                else:
+                    d = {"machines": _ring.machines(), "marks": _ring.marks(int(time.time() * 1000) - _ring.KEEP_MARKED)}
+                self._reply(json.dumps(d).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING, read back (2026-10-27): /ring -> {browsers}; /ring?browser=<id>[&from=<ms>&to=<ms>][&marks=1] -> {browser, frames}; /ring?browser=<id>&frame=<name> -> the frame itself (library/ring.py; app/ring.html lays one out)
             from urllib.parse import urlparse, parse_qs
             import ring as _ring

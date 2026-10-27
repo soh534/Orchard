@@ -5768,6 +5768,28 @@
     log(ok, "the ring: the mark key posts the frame the page shows, flagged, and the server lists it for this browser", note);
   });
 
+  // THE VIDEO RING (2026-10-28): a recorder's segment posts and lists; the page's mark is on the machine's list with who pressed it.
+  await step("the video ring: a machine's segment posts, lists with its clock skew, reads back whole; the page's mark is on the machine's list", async () => {
+    let ok = false, note = "";
+    try {
+      const start = Date.now() - 10000, name = start + "-10000.mp4";
+      const body = new Uint8Array(200); body.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);   // an MP4 head (ftyp) and nothing else: the store checks the head, never plays
+      const posted = await fetch("/ring/video?machine=suite-rig&name=" + name, { method: "POST", body, headers: { "Content-Type": "video/mp4" } }).then(r => r.json());
+      const listed = await fetch("/ring/video?machine=suite-rig").then(r => r.json());
+      const seg = (listed.segments || []).find(s => s.name === name);
+      const back = await fetch("/ring/video?machine=suite-rig&segment=" + name);
+      const bytes = new Uint8Array(await back.arrayBuffer());
+      ringMark();                                                                      // the page's own mark, pressed here (a step stands alone): it must reach the machine's list
+      let all = null, mine = [];
+      for (let i = 0; i < 40 && !mine.length; i++) { all = await fetch("/ring/video").then(r => r.json()); mine = (all.marks || []).filter(m => m.browser === _ringId); if (!mine.length) { await new Promise(r => setTimeout(r, 250)); } }
+      const refused = await fetch("/ring/video?machine=suite-rig&name=nope.mp4", { method: "POST", body, headers: { "Content-Type": "video/mp4" } }).then(r => r.json());
+      ok = posted.name === name && !!seg && seg.start === start && seg.end === start + 10000 && seg.size === 200 && bytes.length === 200 && bytes[4] === 0x66
+        && !!all.machines["suite-rig"] && typeof all.machines["suite-rig"].skew_ms === "number" && mine.length >= 1 && !!refused.error;
+      note = "posted " + JSON.stringify(posted) + " · listed " + JSON.stringify(seg) + " · read back " + bytes.length + " B · machine " + JSON.stringify(all.machines["suite-rig"]) + " · this browser's marks on the machine's list " + mine.length + " · a bad name refused: " + (refused.error || "NOT REFUSED");
+    } catch (e) { note = "THREW: " + ((e && e.message) || e); }
+    log(ok, "the video ring: a machine's segment posts, lists with its clock skew, reads back whole; the page's mark is on the machine's list", note);
+  });
+
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
   // callbacks and the chart's rAF/700ms backstop fire AFTER the last check — so run this AFTER they have had a
   // chance to throw, or a real async error escapes the assertion (the audit's false-pass). This drain also

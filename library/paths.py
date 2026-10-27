@@ -28,6 +28,7 @@ SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
 WATCHLIST = DATA / "watchlist.txt"        # every watched name (watchlist.py)
 STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (LOCAL.parent / "library" / "data" / "saved_strategies_4.json")).resolve()
 BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (ROOT / "books")).resolve()   # THE BOOKS' DEFINITIONS (2026-10-25, one home): books/*.json in git - the trader reads them every round, the server lists them and writes a new one from the pane; a test server is given a throwaway copy (ORCHARD_BOOKS, set by the suite)
+RING = Path(os.environ.get("ORCHARD_RING") or (LOCAL / "ring")).resolve()
 MIXES = Path(os.environ.get("ORCHARD_MIXES") or (LOCAL.parent / "library" / "data" / "saved_mixes.json")).resolve()
 
 
