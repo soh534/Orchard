@@ -677,6 +677,30 @@ def empty_before(first_ms, size, t0, eth="0"):
     return sorted({(int(a) // 1_000_000, int(b) // 1_000_000) for a, b, k in zip(s.tolist(), e.tolist(), keep.tolist()) if k and b <= first})
 
 
+def first_moment(sid, size, parts=SESSION, pool=False):
+    """A SECURITY'S FIRST CANDLE OF A SIZE (2026-10-28, the drag's left wall): the start (epoch ms) of the first candle of `size`, over
+    the parts of the day shown, that its records can build - the record that holds the security's earliest day (Record.first: its own
+    days, inside the security's life - a reused ticker's file holds earlier rows that are not this security's), that day's stored rows
+    read whole (Record.read), the candles of `size` over their moments through the one accessor, the first one's start; a first day
+    whose candles all lie outside the parts shown yields nothing, so the next held days are tried. A fact of the security and the size,
+    the same whatever stretch a chart shows (the reply's `empty` slots end at the stretch's first row, which is this candle only when
+    the stretch reaches it). None when none."""
+    cal = _cal()
+    recs = [r for r in store_records(sid, dq._load(), cal, None) if serves(r, size, cal)]
+    firsts = [(r.first(), r) for r in recs if r.first() is not None]
+    if not firsts:
+        return None
+    k, r = min(firsts, key=lambda x: x[0])
+    for kk in sorted(r.held(k, k + 5))[:5]:
+        got = r.read(kk, kk)
+        if not len(got["start"]):
+            continue
+        out = rows(sid, size, int(got["start"][0]), int(got["end"][-1]), parts, pool)
+        if len(out["start"]):
+            return int(out["start"][0]) // 1_000_000
+    return None
+
+
 def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=None, own=None, forming=True):
     """A SECURITY'S CANDLES OF ANY SIZE for the chart, the indicators, the engine (2026-10-11: one path for every size): the one
     accessor's candles over the moments [t0, t1) (nanoseconds; None = open) as dicts, the same at every size - t, tEnd (start and end,
