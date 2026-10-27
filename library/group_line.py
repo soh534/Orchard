@@ -96,6 +96,15 @@ class Path:
         self.base = np.full(n, np.nan)
         self.scale = 1.0
         L = eq.copy()
+        at_open = float("nan")                                        # the line's value at the purchase open before any scaling: the previous end's level x the mean of open / previous close
+        if self.p is not None:
+            at_open = eq[p]
+            if p >= 1 and eq[p - 1] == eq[p - 1]:
+                oko = (C[:, p - 1] > 0) & (O[:, p] > 0) & (C[:, p] > 0)
+                ratio = _mean_ratio(O[:, p:p + 1], C[:, p - 1:p], oko[:, None])[0]
+                if ratio == ratio:
+                    at_open = eq[p - 1] * ratio
+        open_level = at_open                                          # the line's value at the purchase open as drawn (100 once scaled)
         if self.p is not None:
             if self.hold:
                 bought = (O[:, p] > 0) & (C[:, p] > 0)
@@ -109,17 +118,30 @@ class Path:
                     if eq[p] == eq[p] and held[0] == held[0]:
                         self.scale = held[0] / eq[p]                   # the past meets the held line at the purchase candle's end
                     L = np.concatenate([eq[:p] * self.scale, held])
+                    open_level = 100.0                                # equal dollars at the purchase opens: the held line is 100 there
             else:
-                at_open = eq[p]
-                if p >= 1 and eq[p - 1] == eq[p - 1]:
-                    oko = (C[:, p - 1] > 0) & (O[:, p] > 0) & (C[:, p] > 0)
-                    ratio = _mean_ratio(O[:, p:p + 1], C[:, p - 1:p], oko[:, None])[0]
-                    if ratio == ratio:
-                        at_open = eq[p - 1] * ratio                   # the line's value at the purchase open: the previous end's level x the mean of open / previous close
                 if at_open == at_open and at_open > 0:
                     self.scale = 100.0 / at_open
+                    open_level = 100.0
                 L = eq * self.scale
         self.L = L
+        # price scaled to meet the line at the moment the line takes it on - the purchase open, where every member bought is worth the
+        # line's value there (100), or, before any purchase, the first candle's end at which it is priced and the line has a level.
+        # mbase: that price; mref: the line's value there; NaN for a member the line never takes on (no open at the purchase). Its level
+        # at any size is mref x close / mbase - the line's own arithmetic, so after a purchase, bought and held, the line IS their mean.
+        self.mbase = np.full(n, np.nan)
+        self.mref = np.full(n, np.nan)
+        if self.p is not None and open_level == open_level and open_level > 0 and bool((O[:, p] > 0).any()):   # the purchase has opened: the line took them on there
+            self.mbase = np.where(O[:, p] > 0, O[:, p], np.nan)
+            self.mref[:] = open_level
+        elif valid.any():                                                 # no purchase yet (none begun by b, or its candle has not opened): each member where the line first took it on
+            k0 = int(np.argmax(valid))
+            for i in range(n):
+                ks = np.flatnonzero((C[i, k0:] > 0) & ~np.isnan(L[k0:]))
+                if len(ks):
+                    k = k0 + int(ks[0])
+                    self.mbase[i] = C[i, k]
+                    self.mref[i] = L[k]
 
     def inside(self, q, px, traded):
         """The value inside candle q of the recipe's size: `px` each member's last price (n x k), `traded` whether it counts (n x k)."""
@@ -202,20 +224,31 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
                 inside[sel_] = P.inside(int(qq), px[:, sel_], traded[:, sel_])
         vals = np.where(under, inside, vals)
     keep = show & ~np.isnan(vals)
-    return _closes_only(starts[keep], ends[keep], vals[keep])
+    lev = np.zeros((0, len(starts)))
+    if C.shape[0] == len(P.mbase):
+        with np.errstate(invalid="ignore", divide="ignore"):
+            lev = np.where(C > 0, P.mref[:, None] * C / P.mbase[:, None], np.nan)   # each member's own line in the line's units (Path.mbase / mref) at this size's closes: a point where it has a candle
+    return _closes_only(starts[keep], ends[keep], vals[keep], lev[:, keep])
 
 
-def _closes_only(starts, ends, c):
+def _closes_only(starts, ends, c, m=None):
     n = len(starts)
     nan = np.full(n, np.nan)
     return {"start": np.asarray(starts, dtype=np.int64), "end": np.asarray(ends, dtype=np.int64), "o": nan.copy(), "h": nan.copy(), "l": nan.copy(),
-            "c": np.asarray(c, dtype=np.float64), "v": nan.copy(), "vw": nan.copy(), "n": np.zeros(n)}
+            "c": np.asarray(c, dtype=np.float64), "v": nan.copy(), "vw": nan.copy(), "n": np.zeros(n),
+            "m": np.zeros((0, n)) if m is None else np.asarray(m, dtype=np.float64)}   # m: the members' own lines (members x candles), NaN where a member has no candle
 
 
 def candles(recipe, hold, size, t0=None, t1=None, eth="0"):
     """The line's candles of `size` over [t0, t1) as the one candle dict (candles.dicts), the parts of the trading day the chart shows."""
     parts, _pool = _c.parts_of_eth(eth)
-    return _c.dicts(columns(recipe, hold, size, t0, t1, parts))
+    cols = columns(recipe, hold, size, t0, t1, parts)
+    rows = _c.dicts(cols)
+    M = cols["m"]
+    if M.shape[0] and M.shape[1] == len(rows):
+        for j, row in enumerate(rows):
+            row["m"] = [None if v != v else float(v) for v in M[:, j].tolist()]   # EACH MEMBER'S OWN LINE (2026-10-27): its level at this candle's end, in the members' order (the reply names them)
+    return rows
 
 
 def records(recipe, hold):
@@ -322,6 +355,28 @@ def _selftest():
         past = [v * held[0] / eq[2] for v in eq[:2]]                 # the past meets the held line at the purchase candle's end (eq there 120)
         chk("bought and held: equal dollars at the purchase opens, a member without a candle kept at its last close, the past scaled to meet it",
             [round(v, 9) for v in hc] == [round(v, 9) for v in past + held], hc)
+        # EACH MEMBER'S OWN LINE (2026-10-27): bought and held from 01-06's opens (A 20, B 50, C 5), a member's level is 100 x its close / its purchase
+        # open at every candle - 01-02: A 50, B 100, C 100; 01-06: A 50, B 100, C 120 (their mean 90 = the line); 01-07: C has no candle, no point
+        hm = columns(R, True, day, None, b_end, _c.SESSION)["m"]
+        mA = [100 * c / 20 for _o, c in px["A"]]; mB = [100 * c / 50 for _o, c in px["B"]]; mC = [100 * v[1] / 5 if v else None for v in px["C"]]
+        got_m = [[None if x != x else round(x, 9) for x in col] for col in hm.T.tolist()]
+        chk("each member's own line, bought and held: 100 x its close over its purchase open at every candle, none where it has no candle; their mean is the line where all are priced",
+            got_m == [[round(a_, 9), round(b_, 9), None if c_ is None else round(c_, 9)] for a_, b_, c_ in zip(mA, mB, mC)]
+            and all(abs(float(np.sum(hm[:, k])) / 3 - hc[k]) < 1e-9 for k in (2, 5)), (got_m, hc))
+        rm = columns(R, False, day, None, b_end, _c.SESSION)["m"]
+        chk("rebalanced, the members' lines are the same (the line is 100 at the purchase open either way)", np.array_equal(np.nan_to_num(rm, nan=-1.0), np.nan_to_num(hm, nan=-1.0)))
+        nxt = XT.begun_from(cal, D[5][1], day)[0]                         # a recipe chosen at 01-10's end: bought at the next open, a candle the data has not opened
+        R2 = dict(R, as_of=D[5][1] // 1_000_000); sel.bought = lambda r: nxt
+        um = columns(R2, True, day, None, b_end, _c.SESSION)["m"]
+        sel.bought = lambda r: S[2]
+        chk("before the purchase has opened, each member meets the line where the line first took it on (01-02's end, 100): A 100 x close / 10 = 150 at 01-10, B 88; their mean at 01-03 is the line's 133.33",
+            abs(um[0, 5] - 150.0) < 1e-9 and abs(um[1, 5] - 88.0) < 1e-9 and abs(float(np.sum(um[:, 1])) / 3 - 100 * 4 / 3) < 1e-9, um)
+        m15 = columns(R, True, "15m", S[2], D[2][1], _c.SESSION)
+        by_m = dict(zip(m15["start"].tolist(), [list(col) for col in m15["m"].T.tolist()]))
+        isn = lambda v: v != v
+        chk("inside the purchase candle at 15 minutes: a member's point where it has a candle (A 110 then 90, B 92), none elsewhere, C never",
+            isn(by_m[q15[0]][0]) and isn(by_m[q15[0]][1]) and abs(by_m[q15[1]][0] - 110.0) < 1e-9 and isn(by_m[q15[1]][1]) and abs(by_m[q15[2]][1] - 92.0) < 1e-9
+            and isn(by_m[q15[2]][0]) and abs(by_m[q15[3]][0] - 90.0) < 1e-9 and all(isn(v[2]) for v in by_m.values()), by_m)
         # INSIDE A CANDLE: 15-minute candles of 01-06 (eq at 01-03's end 133.33 x scale; C's previous close 5, A's 20, B's 50)
         sc = 100.0 / at_open
         c15 = columns(R, False, "15m", S[2], D[2][1], _c.SESSION)

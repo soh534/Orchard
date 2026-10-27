@@ -2263,7 +2263,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res[,,,,own]) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => { const g = INSTR[d.ticker]; if (g && g.synth && d.recipe === g.recipe) { g.members = d.members || []; g.born = d.born || null; g.bought = d.bought || null; g.chosen = d.chosen || null; g.name = "equal-weight avg of " + g.members.length + " served: " + g.members.slice(0, 8).map(tickerOf).join(" ") + (g.members.length > 8 ? " \u2026" : "") + " · " + (g.src || ""); } /* THE TITLE NAMES WHAT WAS SERVED (2026-10-26): the members the server computed, never the box's own label */ return { ticker: d.ticker, res: d.res, candles: d.candles || [], empty: d.empty, newest: !!d.newest, own: d.own || null }; },   // a ⌀ group's reply carries what the server computed from its recipe (its members, the close it was chosen at, its first session) onto its record; a reply for an older recipe of the same name is not its
+  d => { const g = INSTR[d.ticker]; if (g && g.synth && d.recipe === g.recipe) { g.members = d.members || []; g.born = d.born || null; g.bought = d.bought || null; g.chosen = d.chosen || null; g.name = groupTitle(g, false); } /* THE TITLE NAMES WHAT WAS SERVED (2026-10-26): the members the server computed, never the box's own label */ return { ticker: d.ticker, res: d.res, candles: d.candles || [], empty: d.empty, newest: !!d.newest, own: d.own || null }; },   // a ⌀ group's reply carries what the server computed from its recipe (its members, the close it was chosen at, its first session) onto its record; a reply for an older recipe of the same name is not its
   (tk, res, a, b, eth, own) => {                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
   },
@@ -3313,6 +3313,13 @@ function candleColUp(C, O, t) {                    // is bar t "up" per the acti
   if (candleNet()) { for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { return C[t] >= C[k]; } } return (O && O[t] != null) ? C[t] >= O[t] : true; }
   return (O && O[t] != null) ? C[t] >= O[t] : true;
 }
+function yTicks(y, n, log) {                       // the gridlines' values: d3's on a linear axis; on a logarithmic one the 1-2-5 mantissas, thinned to about n (d3 hands every integer mantissa of each decade)
+  let t = y.ticks(n);
+  const mant = v => v / Math.pow(10, Math.floor(Math.log10(v)));
+  if (log && t.length > n + 2) { t = t.filter(v => [1, 2, 5].some(k => Math.abs(mant(v) - k) < 1e-9)); }
+  if (log && t.length > n + 2) { t = t.filter(v => Math.abs(mant(v) - 1) < 1e-9); }
+  return t;
+}
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
   const svg = d3.select(svgEl), W0 = svgEl.clientWidth || 256, H0 = svgEl.clientHeight || 80;
@@ -3327,8 +3334,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
   if (opts.curves) { const cv = opts.curves; for (let t = a; t <= b; t++) { if (cv.h[t] != null) { vals.push(cv.h[t]); } if (cv.l[t] != null) { vals.push(cv.l[t]); } } }   // so must the curvy strokes
   if (opts.profile && !opts.profile.peaks) { vals.push(opts.profile.lo, opts.profile.hi); }   // window-scoped profiles must fit the price axis; the all-history LEDGERS must NOT stretch it (their lo/hi span years — the axis would look y-locked to the all-time range), they clip to the visible window instead
-  let lo = d3.min(vals), hi = d3.max(vals);
-  if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
+  const vv = opts.log ? vals.filter(v => v > 0) : vals;   // a logarithmic axis holds positive values alone
+  let lo = d3.min(vv), hi = d3.max(vv);
+  if (lo == null) { lo = opts.log ? 1 : 0; hi = lo + 1; } if (lo === hi) { hi = lo + 1; }
   if (opts.yLock) { lo = opts.yLock.lo; hi = opts.yLock.hi; }   // y-axis lock: keep the frozen price range while scrubbing (out-of-range content clips at the pane edge)
   if (svgEl.id === "priceChart") { _lastPriceDom = { lo, hi }; }   // remembered so the lock button can capture "what's on screen now"
   if (svgEl.id === "volChart") { _lastVolDom = { lo, hi }; }
@@ -3338,9 +3346,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const xr = gut ? xrDiv - 7 : xrDiv;              // bar centers stop half a bar short of the divider, so the last candle doesn't straddle it
   svgEl.dataset.vpdiv = gut ? xrDiv : "";          // let the pane's mouse handlers know where the divider is (drag-to-resize, cursor semantics)
   const x = d3.scaleLinear().domain([a, b]).range([pl, xr]);
-  const y = d3.scaleLinear().domain([lo, hi]).range([H0 - pb, pt]);
+  const y = (opts.log ? d3.scaleLog() : d3.scaleLinear()).domain([lo, hi]).range([H0 - pb, pt]);   // opts.log (2026-10-27): a logarithmic axis - a group's chart, its members beside it
+  svgEl.dataset.ylog = opts.log ? "1" : "";         // the frame says which axis it drew (the suite reads it)
   const nyt = Math.max(3, Math.min(10, Math.round((H0 - pt - pb) / 45)));   // height-adaptive y-gridlines (~1 per 45px): tall price panes get fine steps (85/90/95...), small subpanes stay at 3
-  if (!opts.heat) { const tks = y.ticks(nyt), dec = tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null; for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
+  if (!opts.heat) { const tks = yTicks(y, nyt, !!opts.log), dec = tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null; for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", tone("control"));
     svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", tone("ink-5")).attr("font-size", 9).text(yfmt(v, dec));
   } }
@@ -4276,8 +4285,16 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const pinCb = bar => togglePin({ t0: bv.candles[bar].t, t1: bv.candles[bar].tEnd });   // the stretch of time the candle covers
   const pinSpan = pinSpanFor(bv);
   const lines = ((useCandle || useCurves) ? [] : [{ name: vm === "vwap" ? "VWAP" : "price", arr: vm === "vwap" ? inst.vw : px, color: tone("ink-2"), w: 1.2 }]).concat(ind ? ind.lines : []);
+  if (inst.synth) {
+    const ids = (INSTR[t] && INSTR[t].members) || [];
+    if (ids.length && bv.candles.some(c => c.m)) {
+      const cols = memberColors(ids.length);
+      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: bv.candles.map(c => (c.m && c.m[j] != null) ? c.m[j] : null), color: cols[j], w: 1 }));
+    }
+  }
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                   : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
+  priceOpts.log = !!inst.synth;                   // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
   priceOpts.xlabels = labelArr; priceOpts.yLock = yLock; priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
   const mk = ((ind && ind.markers) || []).concat((tr && tr.markers) || []), vl = ((ind && ind.vlines) || []).concat((tr && tr.vlines) || []), trs = ((ind && ind.trades) || []).concat((tr && tr.trades) || []);
   if (mk.length) { priceOpts.markers = mk; }      // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles + the strategy's trades — server-computed, bar space
@@ -4378,7 +4395,7 @@ function drawStock(t, i, a, b, legs, adds) {
   const ownE = own ? (r.src || null) : null;                       // the drawn entry carries the lens's facts (the badge)
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:var(--yellow)" title="quiz — name hidden until you answer">???</span>`
-    : tickerOf(t) + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced at each candle of the size it was chosen from, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+    : tickerOf(t) + (inst.synth && inst.members ? "  " + groupTitle(inst, true) : inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced at each candle of the size it was chosen from, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : tickerOf(t) + (inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (inst.members ? inst.members.length + " members chosen from the candles to " + nyLabel(inst.chosen) + (inst.bought != null && inst.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(inst.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + inst.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   $("groupAvg").style.display = inst.synth ? "" : "none";   // the group's averaging switch: only beside a group average (the conjuring law)
@@ -8332,6 +8349,16 @@ $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJ
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
 let _fetchWant = null, _fetchErr = null;           // in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
+function groupTitle(g, colored) {
+  const ids = g.members || [], cols = colored ? memberColors(ids.length) : null;
+  const nm = (id, j) => colored ? `<span data-mem="${j}" style="color:${cols[j]}">${tickerOf(id)}</span>` : tickerOf(id);
+  return "equal-weight avg of " + ids.length + " served: " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + (g.src || "");
+}
+function memberColors(n) {                        // a member's line colour: the indicator palette, the colours no visible chip wears first, in the members' order - one answer for the title and the pane
+  const used = new Set(activeInds.filter(d => !d.hide).map(d => d.color)), free = IND_COLORS.filter(c => !used.has(c)), pool = free.length ? free : IND_COLORS, out = [];
+  for (let j = 0; j < n; j++) { out.push(pool[j % pool.length]); }
+  return out;
+}
 function chartGroupAvg(name, recipe, srcLbl) {
   const key = "⌀" + name;                         // its recipe names a MOMENT (2026-10-11): the end of the trading day the pane shows - the server derives the day it is chosen from, its birth and the open it is bought at
   INSTR[key] = { t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters",
