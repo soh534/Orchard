@@ -6,7 +6,7 @@
 <!-- THE RING'S VIEWER (2026-10-27): one frame the page recorded of itself, laid out under the page's own stylesheet, exactly as drawn.
      /ring.html                                   the browsers that posted to this server
      /ring.html?browser=<id>                      its newest frame
-     /ring.html?browser=<id>&frame=<name>         one frame; &mark=1 the last marked one (&mark=2 the one before); &at=HH:MM[:SS] the nearest
+     /ring.html?browser=<id>&frame=<name>         one frame; &at=HH:MM[:SS] the nearest to a wall time
      The facts above the panes: when, the page, what is shown, the window and cursor, the asks in flight, the errors met, every control. -->
 <style>
   :root { color-scheme: dark light; }
@@ -30,7 +30,7 @@
     const d = await fetch("/ring").then(r => r.json());
     const rows = Object.entries(d.browsers || {});
     host.innerHTML = "<h3>the ring: browsers that posted to this server</h3>" + (rows.length ? rows.map(([id, b]) =>
-      `<div><a href="?browser=${esc(id)}">${esc(id)}</a> · ${esc(b.ip)} · ${b.frames} frames, ${b.marks} marked, ${(b.bytes / 1e6).toFixed(1)} MB · first ${when(b.first)} · last ${when(b.last)} · ${esc(b.ua)}</div>`).join("") : "<div>none yet</div>");
+      `<div><a href="?browser=${esc(id)}">${esc(id)}</a> · ${esc(b.ip)} · ${b.frames} frames, ${(b.bytes / 1e6).toFixed(1)} MB · first ${when(b.first)} · last ${when(b.last)} · ${esc(b.ua)}</div>`).join("") : "<div>none yet</div>");
     return;
   }
   const lst = await fetch("/ring?browser=" + encodeURIComponent(browser)).then(r => r.json());
@@ -38,7 +38,6 @@
   if (!fr.length) { host.textContent = "no frames for " + browser + (lst.error ? ": " + lst.error : ""); return; }
   let i = fr.length - 1;
   if (q.get("frame")) { i = Math.max(0, fr.findIndex(f => f.name === q.get("frame"))); }
-  else if (q.get("mark")) { const mk = fr.map((f, k) => f.marked ? k : -1).filter(k => k >= 0); const n = +q.get("mark") || 1; if (mk.length) { i = mk[Math.max(0, mk.length - n)]; } }
   else if (q.get("at")) {   // HH:MM[:SS] on this browser's clock: the frame nearest that wall time, read against the newest frame's own calendar day
     const [h, m, s] = q.get("at").split(":").map(Number).concat([0, 0]);
     const d0 = new Date(fr[i].t); d0.setHours(h, m, s || 0, 0);
@@ -48,10 +47,10 @@
   const f = await fetch("/ring?browser=" + encodeURIComponent(browser) + "&frame=" + encodeURIComponent(fr[i].name)).then(r => r.json());
   const href = k => `?browser=${esc(browser)}&frame=${esc(fr[k].name)}`;
   const link = (k, label) => k >= 0 && k < fr.length ? `<a href="${href(k)}">${label}</a>` : `<span style="opacity:.4">${label}</span>`;
-  const strip = fr.slice(Math.max(0, i - 8), i + 9).map(x => { const k = fr.indexOf(x); return `<a href="${href(k)}" style="${k === i ? "font-weight:bold;text-decoration:underline" : ""}">${x.marked ? "● " : ""}${when(x.t)}</a>`; }).join(" · ");
+  const strip = fr.slice(Math.max(0, i - 8), i + 9).map(x => { const k = fr.indexOf(x); return `<a href="${href(k)}" style="${k === i ? "font-weight:bold;text-decoration:underline" : ""}">${when(x.t)}</a>`; }).join(" · ");
   const text = f.text || {}, asks = f.asks || [], errs = f.errors || [];
   const facts = [
-    ["when", esc(when(fr[i].t)) + (f.marked ? "  <b>MARKED</b>" : "") + " · frame " + (i + 1) + " of " + fr.length + " · " + esc(fr[i].name) + " · the page's clock " + esc(when(f.t))],
+    ["when", esc(when(fr[i].t)) + " · frame " + (i + 1) + " of " + fr.length + " · " + esc(fr[i].name) + " · the page's clock " + esc(when(f.t))],
     ["page", esc(f.href) + " · " + esc(f.w) + "x" + esc(f.h) + " " + esc(f.theme)],
     ["shown", esc(f.selected) + " · " + esc(text.stockTk) + " · " + esc(text.stockRange)],
     ["window", esc(JSON.stringify(f.view))], ["cursor", esc(JSON.stringify(f.cursor))],
@@ -62,7 +61,7 @@
     ["candles loading", esc((f.candles || []).join(" | ")) || "none"],
     ["errors met", errs.map(e => esc(when(e.t) + " " + e.m)).join("<br>") || "none"],
     ["controls", Object.entries(f.controls || {}).map(([k, v]) => esc(k + "=" + v)).join(", ")]];
-  host.innerHTML = `<div class="hdr">${link(i - 1, "◀ before")} ${link(i + 1, "after ▶")} · <a href="?browser=${esc(browser)}&mark=1">last mark</a> · <a href="?">browsers</a> · ${strip}</div>`
+  host.innerHTML = `<div class="hdr">${link(i - 1, "◀ before")} ${link(i + 1, "after ▶")} · <a href="?">browsers</a> · ${strip}</div>`
     + `<div class="facts">${facts.map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join("")}</div>`;
   // The panes under the page's own stylesheet, in a document of their own: the SVGs' classes and colour tokens resolve exactly as the
   const page = await fetch("/index.html").then(r => r.text());
