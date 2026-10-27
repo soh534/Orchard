@@ -424,7 +424,9 @@
   await step("a List row charts its name and keeps the window; sync puts the chart at the List's date; a forward drag on a window in the past walks toward today", async () => {
     const iPast = dates.length - 200;
     let ok = false, note = "";
+    const rankWas = _dockOpen.rank;
     try {
+      _dockOpen.rank = true; _dockKey = ""; paint();   // the step sets its own stage (2026-10-28): the List it reads rows from is open whether or not an earlier step opened it (run alone, none has)
       setView(days(dates.length - 165, dates.length - 40, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
@@ -440,20 +442,23 @@
       const placed = atClose(iPast);
       setView(days(iPast, iPast, "5m"), true); paint();
       await until(() => { const W = drawn(); return !!W && W.b >= 0; }, 30000);
+      await until(() => slotsOf(view.res), 15000);   // the size's slots, asked by its first draw: what the drag moves over
       const pc = $("priceChart"), rc = pc.getBoundingClientRect(), div = +pc.dataset.vpdiv || 0, area = div || rc.width;   // the candle area ends at the profile column's divider (a press there pans nothing, by design)
       const x0 = Math.round(area * 0.8), x1 = Math.max(60, x0 - 300);   // pressed inside the candle area by construction, dragged left (= forward)
       pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + x0, clientY: rc.top + 60 }));
       const panned = !!_panS;
       window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + x1, clientY: rc.top + 60 }));
       window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
+      const movedAtOnce = view.b !== "live" && view.b > _calT.post[iPast];   // THE DRAG IS OVER THE CALENDAR'S SLOTS (2026-10-28): the window has moved the moment the hand lets go, before any candle lands
       paint(); await until(() => { paint(); const e = lastDrawnMs(); return e != null && e > _calT.post[iPast]; }, 20000); paint();   // the dragged window's candles land from the server (a fixed 400 ms lost this race once on the gate's loaded machine: the live server rebuilding its world after a promotion, 2026-10-14)
       const endT = lastDrawnMs();
-      const dragAt = "pressed at " + x0 + " of " + Math.round(rc.width) + "px (profile divider " + div + "), a pan began=" + panned;
+      const dragAt = "pressed at " + x0 + " of " + Math.round(rc.width) + "px (profile divider " + div + "), a pan began=" + panned + ", the window moved at once=" + movedAtOnce;
       const fwdOk = view.b !== "live" && endT != null && endT > _calT.post[iPast] && endT <= _calT.post[Math.min(dates.length - 1, iPast + 60)];   // walked forward, still in the past - not today
-      ok = kept && stayed && placed && fwdOk;
+      ok = kept && stayed && placed && movedAtOnce && fwdOk;
       note = "row " + tkc + " charted, the window the same=" + kept + " | the List's slider leaves the chart=" + stayed + " | sync puts the chart's middle at " + dates[iPast] + "'s close (off by " + Math.round((drawnMidMs() - _calT.post[iPast]) / 1000) + " s) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at " + (endT == null ? "none" : new Date(endT).toISOString()) + " (" + view.b + "; " + dragAt + ") =" + fwdOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
+      _dockOpen.rank = rankWas; _dockKey = "";
       $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
       setView(days(dates.length - 126, dates.length - 1, "1D"), true); paint();   // the chart back to a 6M window at the live edge for the remaining checks
     }
@@ -2719,7 +2724,7 @@
     const drag = async (dxs, after) => {                                 // the real handlers: a press, moves - each letting the stretch it reaches land, as a hand's motion does (the page re-anchors the drag on it) - a release
       const r = box(), x0 = r.left + r.width / 2, y = r.top + r.height / 2;
       $("priceChart").dispatchEvent(new MouseEvent("mousedown", { clientX: x0, clientY: y, bubbles: true, button: 0 }));
-      for (const dx of dxs) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + dx, clientY: y, bubbles: true })); after(); await landed(); }
+      for (const dx of dxs) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + dx, clientY: y, bubbles: true })); await landed(); after(); }   // THE DRAG IS OVER THE CALENDAR'S SLOTS (2026-10-28): a move may outrun the loaded candles - the slots on screen are counted once its stretch has landed
       _dragAsk = null; window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
       if (_dragAsk) { await _dragAsk; }                                      // a release on a live window asks the window's slot count
     };
@@ -5226,8 +5231,11 @@
       await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === "\u2300rig other"; }, 60000);
       chartGroupAvg("rig again", R, "suite");                      // the same recipe: a new record, the entry already in the store - nothing lands again
       const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /served:/.test($("stockTk").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockTk").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
-      ok = !!mem && mem.length >= 2 && first && again;
-      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: title says served=" + /served:/.test($("stockTk").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockTk").querySelectorAll("span[data-mem]").length;
+      const strokes = [...$("priceChart").querySelectorAll("path")].map(p => p.getAttribute("stroke") || "").filter(s => s.startsWith("oklch("));   // the members' lines: the only oklch strokes on the page
+      const names = [...$("stockTk").querySelectorAll("span[data-mem]")].map(sp => sp.style.color);
+      const wheel = strokes.length === (mem || []).length && new Set(strokes).size === strokes.length && names.length === strokes.length && new Set(names).size === names.length;   // A MEMBER'S COLOUR IS ITS PLACE ON THE WHEEL (2026-10-28): every member its own hue, in the pane and in the title
+      ok = !!mem && mem.length >= 2 && first && again && wheel;
+      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: title says served=" + /served:/.test($("stockTk").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockTk").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); render(); }
     log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);

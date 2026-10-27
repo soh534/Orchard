@@ -139,6 +139,34 @@ def polygon_key_from_live(log=print):
     log("polygon key: none in the environment, no .env here or beside the live data - minute fetches will fail")
 
 
+def live_hold(port, secs, log=print):
+    """A SUITE ON THE LIVE MACHINE'S DATA HOLDS THE LIVE SERVER'S DATA WORK (2026-10-28, the market-lock night: a hand-run suite after the
+    close read the whole-market store while the live server's refresh was bringing it up - a backtest, the live sync and two steps
+    died waiting on one lock). The gate already takes this hold; a suite run by hand beside a live server now takes the same one
+    (POST /hold?by=suite), waits until no pass is under way, and releases it when it ends. Returns the holder to release, or None: no
+    live server beside this run, or its data work already held by another (the gate's run - its hold covers this one, and a release
+    here would end it)."""
+    import supervisor as sup
+    if int(port) == sup.SERVER_PORT or not sup.port_answers(sup.SERVER_PORT):
+        return None
+    import urllib.request
+    try:
+        st = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/datastatus" % sup.SERVER_PORT, timeout=30).read()).get("hold") or {}
+    except Exception as ex:
+        log("the live server's hold could not be read (%s): this run does not hold its data work" % str(ex)[:80])
+        return None
+    if st.get("held") and st.get("by") not in ("", "suite"):
+        log("the live server's data work is held by '%s' already: this run is covered by that hold" % st.get("by"))
+        return None
+    live = sup.LiveServer(sup.SERVER_PORT, lambda: True)
+    w = sup.quiet_wait(lambda: live.hold("suite", secs), 900)
+    if w is None:
+        log("the live server's data work did not go quiet in 900 s: this run goes on beside it (its hold stays, released at the end)")
+    else:
+        log("the live server's data work held for this run (quiet after %.0f s)" % w)
+    return live
+
+
 def run(port=8795, keep=False, timeout=2400, log=print, only=None):
     busy = busy_ports(port)
     if busy:
@@ -146,6 +174,7 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
         return False
     polygon_key_from_live(log)
     env = dict(os.environ)
+    held = live_hold(port, timeout + 900, log)                   # before the warm-up: it reads the shared data too
     warm(log)
     import paths
     env.setdefault("ORCHARD_STATE", str(paths.verify_state(ROOT)))
@@ -226,6 +255,12 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
                 except Exception:
                     pass
         slog.close()
+        if held is not None:
+            try:
+                held.release("suite")
+                log("the live server's data work released")
+            except Exception as ex:
+                log("the live server's hold could not be released (%s) - it lapses at its deadline" % str(ex)[:80])
 
 
 def _selftest():

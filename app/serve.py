@@ -1434,7 +1434,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if not tk:
                         raise RuntimeError("no ticker")
                     rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
                     return
                 if group is not None:
                     import group_line as _gl
@@ -1445,7 +1445,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not tk:
                     raise RuntimeError("no ticker")
                 rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth)}).encode(), code=200)   # the time before its first candle as the cut lays it: the chart's empty slots
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)   # the time before its first candle as the cut lays it: the chart's empty slots
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
