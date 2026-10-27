@@ -661,6 +661,7 @@
 #alertBar { background: var(--alert-bg); color: var(--on-alert); padding: 4px 10px; font-size: 12px; line-height: 1.5; }
 #alertBar .ab-why { opacity: 0.9; font-style: italic; }
 .paneErr { color: var(--down); font-size: 11px; padding: 2px 8px; background: var(--err-bg); border-bottom: 1px solid var(--err-line); white-space: pre-wrap; }   /* an ask the server could not honour: its own words, at the pane that asked */
+  .ringMark { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 100001; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--ink); font: 13px/1.4 Consolas, monospace; padding: 6px 12px; border-radius: 6px; pointer-events: none; }   /* THE RING's mark, flashed where the person pressed it */
 </style>
 
 <div id="alertBar" hidden title="the trader machine's alerts (the supervisor's) - each says what happened and what resumes it; it disappears when the condition ends"></div>
@@ -1349,7 +1350,7 @@ function task(channel, key, url, opts) {           // -> { key, job, ctrl, promi
   if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
   if (old) { taskCancel(channel); }
   const job = o.job || ("t" + _pageId + "-" + (++_taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
-  const me = { key, job, ctrl, heavy, queued: false, pane: _askingPane };
+  const me = { key, job, ctrl, heavy, queued: false, pane: _askingPane, url, since: Date.now() };   /* url + since: the ring's frame names the asks in flight and their age */
   let settle, fail;
   me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
   me.settle = settle;
@@ -8599,5 +8600,64 @@ async function boot() {
     const pt = document.createElement("script"); pt.src = "parity.js?v=" + Date.now(); document.body.appendChild(pt);
   }
 }
+// is recorded as the desktop's is; library/ring.py keeps the frames under the server's own state, app/ring.html lays one out). A FRAME
+// range / status / rank lines and the panes' error lines, the window, the cursor, the dock, the asks in flight as the task layer holds
+// them and the candle loads under way, the errors met since the page loaded, the theme and the viewport, with the page's clock. It is
+// posted, gzipped here, to the server this page came from once the page has changed and settled (400 ms with no change outside the
+// with no text field focused (the mark: "the one I marked"; a flash says when). The browser's own id is made once and kept in its
+// storage, so two machines' rings never mix; the server names each frame by its own clock and this page life (_pageId).
+const _ringErrs = [];
+function _ringErr(m) { _ringErrs.push({ t: Date.now(), m: String(m).slice(0, 300) }); if (_ringErrs.length > 30) { _ringErrs.shift(); } }
+window.addEventListener("error", e => _ringErr(e.message || e.error));
+{ const ce = console.error.bind(console); console.error = (...a) => { _ringErr(a.map(x => (x && x.message) || x).join(" ")); ce(...a); }; }
+const _ringId = (() => { let id = null; try { id = localStorage.getItem("orchard.ring.browser"); } catch (e) {} if (!id) { id = Math.random().toString(36).slice(2, 10); try { localStorage.setItem("orchard.ring.browser", id); } catch (e) {} } return id; })();
+const _RING_PANES = ["map", "map2", "comovemap", "comovemap2", "qqqChart", "spyChart", "priceChart", "volChart", "chart"];
+const _RING_TEXT = ["status", "stockTk", "stockRange", "rankInfo"];
+const _RING_QUIET = new Set(["status", "bootErr", "ringMark"]);   // a change under these is no new picture: the job bar's ticking seconds, the crash banner, the mark's own flash
+function ringFrame(marked) {
+  const panes = {}, sizes = {}, controls = {}, text = {};
+  for (const id of _RING_PANES) { const el = $(id); if (el && el.getClientRects().length) { const r = el.getBoundingClientRect(); panes[id] = el.outerHTML; sizes[id] = [Math.round(r.width), Math.round(r.height)]; } }
+  for (const el of document.querySelectorAll("input[id], select[id]")) { controls[el.id] = (el.type === "checkbox" || el.type === "radio") ? el.checked : el.value; }
+  for (const id of _RING_TEXT) { const el = $(id); if (el) { text[id] = el.textContent; } }
+  text.paneErr = [...document.querySelectorAll(".paneErr")].map(e => e.textContent).filter(Boolean);
+  let cursor = null; try { cursor = { map: paneT("map"), pane: paneT("pane") }; } catch (e) {}
+  const asks = Object.entries(_tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
+  const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
+  return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, href: location.href, marked: !!marked, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
+    selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes };
+}
+function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.selected, f.view, f.dock, f.cursor]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
+const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ringPosted = 0;
+function ringPost(marked) {                        // a frame now, posted unless it is the picture posted last (a mark always is) -> the frame
+  const f = ringFrame(marked), hsh = _ringHash(f);
+  if (!marked && hsh === _ringLast) { return null; }
+  _ringLast = hsh; _ringQ.push(f);
+  if (_ringQ.length > 20) { const k = _ringQ.findIndex(x => !x.marked); if (k >= 0) { _ringQ.splice(k, 1); } }   // the wire behind: the oldest unmarked frame yields, a mark never
+  if (!_ringBusy) { _ringDrain(); }
+  return f;
+}
+async function _ringDrain() {
+  _ringBusy = true;
+  while (_ringQ.length) {
+    const f = _ringQ.shift();
+    try {
+      const gz = await new Response(new Blob([JSON.stringify(f)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+      await fetch("/ring?browser=" + _ringId + "&page=" + _pageId + (f.marked ? "&mark=1" : ""), { method: "POST", body: gz, headers: { "Content-Type": "application/gzip" } });
+      _ringPosted++;
+    } catch (e) { _ringErr("ring: " + ((e && e.message) || e)); }
+  }
+  _ringBusy = false;
+}
+function _ringSchedule() { if (_ringTimer) { clearTimeout(_ringTimer); } _ringTimer = setTimeout(() => { _ringTimer = null; ringPost(false); }, 400); }
+new MutationObserver(recs => { for (const m of recs) { let n = m.target.nodeType === 1 ? m.target : m.target.parentElement, quiet = false; while (n) { if (_RING_QUIET.has(n.id)) { quiet = true; break; } n = n.parentElement; } if (!quiet) { _ringSchedule(); return; } } }).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+function ringMark() {                              // the mark: this frame, flagged, posted now; a flash says when
+  const f = ringPost(true);
+  let el = $("ringMark");
+  if (!el) { el = document.createElement("div"); el.id = "ringMark"; el.className = "ringMark"; document.body.appendChild(el); }
+  el.textContent = "marked " + new Date(f.t).toTimeString().slice(0, 8); el.style.display = "";
+  clearTimeout(el._hide); el._hide = setTimeout(() => { el.style.display = "none"; }, 1800);
+  return f;
+}
+document.addEventListener("keydown", e => { if (e.key !== "m" || e.ctrlKey || e.altKey || e.metaKey) { return; } const ae = document.activeElement; if (ae && ["INPUT", "SELECT", "TEXTAREA"].includes(ae.tagName)) { return; } ringMark(); });
 boot();
 </script>
