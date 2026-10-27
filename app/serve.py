@@ -938,6 +938,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
+        if self.path == "/ring" or self.path.startswith("/ring?"):
+            from urllib.parse import urlparse, parse_qs
+            import ring as _ring
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                name = _ring.write(q.get("browser", ""), self._body, marked=q.get("mark") == "1", page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0])
+                self._reply(json.dumps({"name": name}).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         if self.path.startswith("/admin/relaunch"):        # THE MACHINE RESTARTED FROM ELSEWHERE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
             remote = _books_remote()
             if remote and not self.headers.get("X-Orchard-Forwarded"):
@@ -1095,6 +1105,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
+        if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING, read back (2026-10-27): /ring -> {browsers}; /ring?browser=<id>[&from=<ms>&to=<ms>][&marks=1] -> {browser, frames}; /ring?browser=<id>&frame=<name> -> the frame itself (library/ring.py; app/ring.html lays one out)
+            from urllib.parse import urlparse, parse_qs
+            import ring as _ring
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                if q.get("frame"):
+                    d = _ring.read(q.get("browser", ""), q["frame"])
+                elif q.get("browser"):
+                    d = {"browser": _ring.browsers().get(q["browser"]), "frames": _ring.frames(q["browser"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None, marks=q.get("marks") == "1")}
+                else:
+                    d = {"browsers": _ring.browsers()}
+                self._reply(json.dumps(d).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         if self.path.startswith("/edge"):
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT

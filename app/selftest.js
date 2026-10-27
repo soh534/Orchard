@@ -5741,6 +5741,33 @@
     log(!bad.length, "data chip: setup / building / current / failed states render from the status shape", bad.length ? bad.join(" | ") : "live=" + (live && live.state) + " store " + (live && live.store && live.store.present) + "/" + (live && live.store && live.store.expected));
   });
 
+  // THE RING (2026-10-27): the mark posts the frame the page shows, flagged; the server lists it for this browser and hands it back whole.
+  await step("the ring: the mark key posts the frame the page shows, flagged, and the server lists it for this browser", async () => {
+    let ok = false, note = "";
+    try {
+      const drawnMap = await until(() => $("map").querySelectorAll("rect").length > 50, 180000);   // a picture worth recording: the treemap's boxes drawn (the step runs first under --only, while the boot's asks are still in flight)
+      const shown = _RING_PANES.filter(id => $(id) && $(id).getClientRects().length);
+      const f0 = ringMark();                                                          // the mark's own function: the frame at the press, kept here to compare with what the server hands back
+      const t0m = f0.t;
+      const marks = async () => ((await fetch("/ring?browser=" + _ringId + "&marks=1").then(r => r.json())).frames || []).filter(x => x.marked && x.page === _pageId && x.t >= t0m - 5000);
+      let fr = null;
+      for (let i = 0; i < 80 && !fr; i++) { fr = (await marks())[0] || null; if (!fr) { await new Promise(r => setTimeout(r, 250)); } }
+      const f = fr ? await fetch("/ring?browser=" + _ringId + "&frame=" + encodeURIComponent(fr.name)).then(r => r.json()) : null;
+      const rects = s => (s || "").split("<rect").length - 1;
+      const shapes = f ? shown.map(id => [id, rects((f.panes || {})[id]), rects(f0.panes[id]), $(id).querySelectorAll("rect").length]) : [];
+      const panesOk = !!f && shown.length > 0 && shown.every(id => typeof f.panes[id] === "string" && f.panes[id].startsWith("<svg")) && shapes.every(([, a, b]) => a === b);
+      const ctlOk = !!f && f.controls.sizeMetric === $("sizeMetric").value && Object.keys(f.controls).length > 50 && f.marked === true && f.browser === _ringId && Array.isArray(f.asks) && Array.isArray(f.errors);
+      const flash = !!$("ringMark") && $("ringMark").textContent.startsWith("marked ");
+      key("m");
+      let n2 = 0;
+      for (let i = 0; i < 80 && n2 < 2; i++) { n2 = (await marks()).length; if (n2 < 2) { await new Promise(r => setTimeout(r, 250)); } }
+      const me = ((await fetch("/ring").then(r => r.json())).browsers || {})[_ringId];
+      ok = drawnMap && panesOk && ctlOk && flash && n2 >= 2 && !!me && me.marks >= 2 && shapes.some(([, a]) => a > 50);
+      note = "map drawn=" + drawnMap + " · marked frame " + (fr ? fr.name + " (" + fr.size + " B gz)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b, c]) => id + " rects served/pressed/now " + a + "/" + b + "/" + c + " (" + ((f.panes || {})[id] || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · flash=" + flash + " · the key's own mark listed=" + (n2 >= 2) + " · browser record: " + JSON.stringify(me);
+    } catch (e) { note = "THREW: " + ((e && e.message) || e); }
+    log(ok, "the ring: the mark key posts the frame the page shows, flagged, and the server lists it for this browser", note);
+  });
+
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
   // callbacks and the chart's rAF/700ms backstop fire AFTER the last check — so run this AFTER they have had a
   // chance to throw, or a real async error escapes the assertion (the audit's false-pass). This drain also
