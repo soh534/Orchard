@@ -1497,6 +1497,59 @@
   // (e) the map's adopted tree IS the pane store's entry for the same window and universe (agreement by construction);
   // (f) the cursor's legal range includes the clustering window;
   // (g) the legend counts what the frame shows; the saved view carries the select; sectors restore cleanly.
+  // window so far, as they stand at the cursor's moment; a set is FIXED - standing at an earlier moment, it has the same members and the
+  // same birth there; a box is named by its leader with its birth; its header charts its recipe, which the server resolves to
+  // exactly the box's names; every name is drawn once, the rest in "alone"; the clustering window is the grouping's own control.
+  await step("superclusters: every box a set never apart in any tree of the window so far, fixed across moments, named by its leader, its header charting its recipe, the rest alone", async () => {
+    const wasG = $("mapGroup").value, wasS = $("slider").value, wasR = rankOn(), tkWas = selectedTicker, viewWas = { ...view };   // the chart's subject and view, restored after (the step charts a set; the steps after it read a stock)
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false; _dockKey = "";
+    let notes = [], okCtl = false, okBoxes = false, okOnce = false, okAlone = false, okSame = false, okChart = false;
+    const topOf = () => { const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = leaves.length ? leaves[0].ancestors().pop() : null; return rootD ? (rootD.children || []) : []; };
+    const tilesN = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).length;
+    const setCur = async k => { $("slider").value = k; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); return until(() => mapStamp("asof") === slotLabel("map", +$("slider").value) && _mapSuper && _mapSuper.landed && !_mapSuper.err, 1500000); };
+    const boxes = () => topOf().filter(c => c.data.sup).map(c => ({ name: String(c.data.name), since: String(c.data.name).split(" since ")[1], recipe: c.data.recipe, members: c.leaves().filter(L => L.data.row).map(L => L.data.row.s.t).sort() }));
+    try {
+      if (wasR) { setRank(false); }
+      $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      okCtl = $("cmWinGrp").style.display !== "none" && $("rankNGrp").style.display === "none";
+      const last = dates.length - 1, cur0 = last - 10, cur1 = cur0 - 60;
+      const t0 = performance.now(); const landed0 = await setCur(cur0); paint();
+      notes.push("the sets at " + dates[cur0] + " landed=" + landed0 + " in " + Math.round(performance.now() - t0) / 1000 + " s" + (_mapSuper && _mapSuper.err ? " (" + _mapSuper.err + ")" : ""));
+      if ($("mapAlone").checked) { $("mapAlone").click(); paint(); }
+      const B0 = boxes(), top0 = topOf(), tilesOff = tilesN();
+      okBoxes = mapStamp("group") === "super" && B0.length >= 1 && B0.every(b => b.members.length >= 2 && b.recipe && b.recipe.kind === "super" && typeof b.recipe.as_of === "number" && b.recipe.window >= 2 && !!b.recipe.res
+                && b.members.includes(b.recipe.name) && b.name === tickerOf(b.recipe.name) + " \u00b7 " + b.members.length + " \u00b7 since " + b.since && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(b.since));
+      const inBoxes = B0.reduce((a, b) => a + b.members.length, 0), distinct = new Set(B0.flatMap(b => b.members)).size === inBoxes;
+      const aloneCtl = $("aloneGrp").style.display !== "none" && !$("mapAlone").checked, noAlone = !top0.some(c => c.data.container), legOff = /not drawn/.test($("legClu").textContent);   // THE ALONE CHECKBOX: the grouping's own control, off by default - the sets' names alone are drawn, the legend says the alone are not drawn
+      $("mapAlone").click(); paint();                                            // on: the alone names in their container, last
+      const topOn = topOf(), aloneBox = topOn.find(c => c.data.container && c.data.name === "alone"), aloneN = aloneBox ? aloneBox.leaves().filter(L => L.data.row).length : 0, tilesOn = tilesN();
+      okOnce = tilesOn > 50 && inBoxes + aloneN === tilesOn && distinct && tilesOff === inBoxes && noAlone;   // off: exactly the sets' names; on: every name once, in its set or alone
+      okAlone = aloneCtl && legOff && !!aloneBox && topOn.slice(-1)[0] === aloneBox && aloneN > 0;
+      $("mapAlone").click(); paint();                                            // off again
+      notes.push(B0.length + " sets of " + inBoxes + " names, " + aloneN + " alone; the largest " + (B0[0] ? B0[0].name : "-"));
+      notes.push("alone checkbox under the grouping and off=" + aloneCtl + ", the legend says not drawn=" + legOff + ", on draws the container last with " + aloneN + " tiles=" + !!aloneBox);
+      const landed1 = await setCur(cur1); paint();
+      const B1 = boxes(), day1 = dates[cur1], stood = B0.filter(b => b.since.slice(0, 10) < day1);   // born at or before the earlier moment: it stood there, the same set
+      okSame = landed1 && stood.length >= 1 && stood.every(b => B1.some(c => c.since === b.since && c.members.join() === b.members.join()));
+      notes.push(stood.length + " of them stood 60 slots earlier (" + day1 + ", " + B1.length + " sets then): the same members and birth there=" + okSame);
+      const b0 = B0[0], key = "\u2300" + b0.name;
+      chartGroupAvg(b0.name, b0.recipe, "suite"); paint();
+      const mem = await groupLanded(key, 120000);
+      okChart = !!mem && mem.slice().sort().join() === b0.members.join();   // the header's recipe resolves on the server to exactly the box's names
+      notes.push("the header's recipe served " + (mem ? mem.length : 0) + " members, the box's own=" + okChart);
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
+      $("slider").value = wasS; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
+      if (wasR) { setRank(true); }
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; selectedTicker = tkWas; view = viewWas; _applyView(); _stockKey = ""; paint();   // the stock charted before is charted again (the group-average step's restore)
+    }
+    log(okCtl && okBoxes && okOnce && okAlone && okSame && okChart, "superclusters: every box a set never apart in any tree of the window so far, fixed across moments, named by its leader, its header charting its recipe, the rest alone",
+        "control=" + okCtl + " \u00b7 boxes=" + okBoxes + " \u00b7 every name once=" + okOnce + " \u00b7 alone checkbox=" + okAlone + " \u00b7 fixed across moments=" + okSame + " \u00b7 header charts the set=" + okChart + " \u00b7 " + notes.join(" \u00b7 "));
+  });
+
   await step("treemap: the tree nests, conserves the universe, collapses by room", async () => {
     const wasG = $("mapGroup").value, wasT = orderIs(), wasE = rankOn();
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;

@@ -551,6 +551,8 @@ def members_of(ds, kind, floor):
     key = (kind, float(floor))
     cache = dq._cache(ds, "membership")
     hit = cache.get(key)
+    if hit is None and "_full" in ds:                                        # THE WORLD AS OF A MOMENT IS A VIEW (2026-10-29): its membership is the one world's over the slots closed by the moment, the records listed by then - a day's membership is that day's fact
+        hit = cache[key] = members_of(ds["_full"], kind, floor)[:, :ds["_H"] + 1][ds["_born"]]
     if hit is None:
         mx = ds["matrix"]
         hit = np.zeros((len(ds["recs"]), len(mx["starts"])), dtype=bool)

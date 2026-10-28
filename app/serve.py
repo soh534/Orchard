@@ -1840,6 +1840,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
         # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
+        if self.path.startswith("/superclusters"):
+            from urllib.parse import urlparse, parse_qs
+            import numpy as np
+            import groups as _g
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                as_of, res = int(g1("as_of")), g1("res")
+                grp = _g.check({"g": "super", "set": g1("set", "sp500"), "window": int(g1("window") or 0), "res": res})
+                G = _g.table(grp, res)
+                j = int(np.searchsorted(G["starts"], as_of * 1_000_000, side="left")) - 1   # the last slot begun before the moment: a cursor at a slot's start (the end of the day before) reads the sets as of that end
+                self._reply(json.dumps({"as_of": as_of, "sets": _g.sets_at(G, grp, j) if j >= 0 else []}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/ranking"):               # THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): the universe's names on a close, by a measure, highest first - computed as of that close (library/selection.py); the treemap's ranked boxes are this list
             from urllib.parse import urlparse, parse_qs
             import selection as _sel

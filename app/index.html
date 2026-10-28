@@ -723,11 +723,12 @@
   </div>
   <div class="grp">
     <label>group</label>
-    <select id="mapGroup" title="how the treemap territories divide. NONE = no grouping at all: one flat plane, every tile placed purely by its size metric — cross-sectional structure with no container imposed. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). No market cap, no GICS in any grouping or naming decision.">
+    <select id="mapGroup" title="how the treemap territories divide. NONE = no grouping at all: one flat plane, every tile placed purely by its size metric — cross-sectional structure with no container imposed. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). SUPERCLUSTERS (2026-10-28) = the sets never apart in the top-level circles of ANY tree of the clustering window so far: fixed - a set only splits, never gains; a box per set, named by its leader with its birth; the names in no set sit in 'alone'. No market cap, no GICS in any grouping or naming decision.">
       <option value="ego">ego — charted stock's crowd</option>
       <option value="sector" selected>GICS sectors</option>
       <option value="tree">cluster tree</option>
       <option value="flat">all clusters</option>
+      <option value="super">superclusters</option>
       <option value="none">none (flat)</option>
       <option value="rank">ranked baskets</option>
     </select>
@@ -752,7 +753,10 @@
     </select>
   </div>
   <div class="grp" id="unheldGrp" style="display:none">
-    <label title="the day's names the clustering window's tree never held (a member on too few of its sessions to be measured): checked, they draw as their own container; unchecked, the treemap shows exactly the population the clustering pane shows. The legend counts them either way. This control exists only while the grouping is clusters and the frame has such names."><input type="checkbox" id="mapUnheld" checked> not in the tree</label>
+    <label title="the day's names the clustering window's tree never held (a member on too few of its sessions to be measured): checked, they draw as their own container; unchecked, the treemap shows exactly the population the clustering pane shows. The legend counts them either way. This control exists only while the grouping is clusters and the frame has such names."><input type="checkbox" id="mapUnheld"> not in the tree</label>
+  </div>
+  <div class="grp" id="aloneGrp" style="display:none">
+    <label title="SUPERCLUSTERS (2026-10-29): the names in no set at the cursor's moment. Checked, they draw as their own container, 'alone'; unchecked, the treemap shows the sets alone. The legend counts them either way. OFF unless you turn it on (2026-10-29: what does not belong to the grouping is not drawn by default - the tree's 'not in the tree' box alike); the choice is the view's own."><input type="checkbox" id="mapAlone"> alone names</label>
   </div>
   <div class="grp" id="clusterTileGrp" style="display:none">
     <span>cluster tile</span>
@@ -1413,6 +1417,25 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
   return null;
 }
 const _basketRankCache = {};
+const _superCache = {};
+function superGet(set, i, win, res) {
+  const k = [set, curKey(i), win, res].join("|"), hit = _superCache[k];
+  const ch = "super";
+  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err); return hit; }
+  taskTouch(ch);                            // one ask at a time: a moved cursor supersedes the one in flight at once
+  if (_tasks[ch] && _tasks[ch].key === k) { return null; }
+  task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`).promise
+    .then(d => {
+      if (d && d.aborted) { return; }              // superseded: not a failure, nothing kept
+      _superCache[k] = d.error ? { err: d.error, sets: [] } : { sets: d.sets };
+      render();
+    })
+    .catch(e => {
+      _superCache[k] = { err: "the superclusters did not arrive (" + String(e && e.message || e) + ")", sets: [], retryAt: performance.now() + 4000 };   // said, and asked again after 4 s
+      render();
+    });
+  return null;
+}
 function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): /ranking - the universe's names on the close with the measure, highest first, computed AS OF that close (library/selection.py) -> {names, vals: {t: value}} | {err, names: [], vals: {}} once landed, else null (the frame holds). A scrub asks once the cursor settles (deriveGet's rule)
   const k = [set, curKey(i), measure, w, cw || 0, res || "", cwres || ""].join("|"), hit = _basketRankCache[k];
   const ch = "ranking";
@@ -2352,17 +2375,17 @@ const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-"
 const CANDLE_PARTS = [["open", "open"], ["high", "high"], ["low", "low"], ["close", "close"], ["volume", "volume"], ["dollars", "dollar volume"]];
 const partWords = q => (CANDLE_PARTS.find(x => x[0] === q) || [q, q])[1];
 const PART_RE = new RegExp("^(" + CANDLE_PARTS.map(x => x[0]).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
-const GROUP_KINDS = [["cluster", "cluster", "clusters"], ["basket", "basket", "baskets"], ["sector", "sector", "sectors"]];
+const GROUP_KINDS = [["cluster", "cluster", "clusters"], ["basket", "basket", "baskets"], ["sector", "sector", "sectors"], ["super", "supercluster", "superclusters"]];
 let _language = {};                                  // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE, served by /machines): {measure: its spec template, %d the number} - read by the treemap's presets and a basket's measure alike
 function grpDefault(g) {
   const set = $("mapUniverse").value || "sp500";
-  if (g === "cluster") { return { g, set, window: Math.abs(+$("cmWindow").value) || 126, res: $("cmWinRes").value || "1D" }; }
+  if (g === "cluster" || g === "super") { return { g, set, window: Math.abs(+$("cmWindow").value) || 126, res: $("cmWinRes").value || "1D" }; }   // a supercluster is read over the clustering window's trees (2026-10-28)
   if (g === "basket") { const ms = Object.keys(_language), m = ms.includes($("sizeMetric").value) ? $("sizeMetric").value : ms[0] || "return"; return { g, set, measure: m, n: Math.abs(+$("tileWindow").value) || 21, res: $("tileRes").value || "1D", per: Math.round(+$("rankN").value) || 20 }; }
   return { g, set };
 }
 function grpRecipe(grp) {                            // the server's form of a grouping (library/groups.py), or null while unfinished
   if (!grp || !grp.g || !grp.set) { return null; }
-  if (grp.g === "cluster") { return grp.window >= 2 && grp.res ? { g: "cluster", set: grp.set, window: Math.round(grp.window), res: grp.res } : null; }
+  if (grp.g === "cluster" || grp.g === "super") { return grp.window >= 2 && grp.res ? { g: grp.g, set: grp.set, window: Math.round(grp.window), res: grp.res } : null; }
   if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: t.replace("%d", String(Math.round(grp.n))), res: grp.res, per: Math.round(grp.per) } : null; }
   return grp.g === "sector" ? { g: "sector", set: grp.set } : null;
 }
@@ -2373,7 +2396,7 @@ function grpTag(grp) {                               // '~g<recipe>': the one re
 function grpWords(grp) {                             // the grouping in words: its kind and the treemap controls that define it
   if (!grp || !grp.g) { return "its (group)"; }
   const u = uniName(grp.set);
-  if (grp.g === "cluster") { return "its cluster (" + u + " \u00b7 " + (grp.window || "?") + " \u00d7 " + (grp.res ? sizeWords(grp.res) : "?") + ")"; }
+  if (grp.g === "cluster" || grp.g === "super") { return "its " + (grp.g === "super" ? "supercluster" : "cluster") + " (" + u + " \u00b7 " + (grp.window || "?") + " \u00d7 " + (grp.res ? sizeWords(grp.res) : "?") + ")"; }
   if (grp.g === "basket") { const m = METRICS[grp.measure]; return "its basket (" + u + " \u00b7 " + (m ? m.label.replace(" (window)", "") : grp.measure || "?") + " " + (grp.n || "?") + " \u00d7 " + (grp.res ? sizeWords(grp.res) : "?") + " \u00b7 " + (grp.per || "?") + " a box)"; }
   return "its sector (" + u + ")";
 }
@@ -2741,7 +2764,7 @@ function ruleEdRender() {
   const groupCtl = (r, p) => {
     const g = r.grp || {}, pre = "grp.";
     let h = sel(p, pre + "set", UNIVERSES().map(([u, t]) => opt(u, t, g.set || "", false)).join(""));
-    if (g.g === "cluster") {
+    if (g.g === "cluster" || g.g === "super") {
       h += `<span class="rword">clustered over</span>` + sel(p, pre + "window", WINDOWS.map(w => opt(w, w + " candles", g.window == null ? "" : String(g.window), false)).join("")) + resCtl({ res: g.res }, p, pre);
     } else if (g.g === "basket") {
       const ms = Object.keys(_language), m = METRICS[g.measure];
@@ -5357,7 +5380,7 @@ $("benchPick").addEventListener("change", () => { _benchPick = $("benchPick").va
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["benchPick", "sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["benchPick", "sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
@@ -5982,6 +6005,7 @@ function structKey(w) { return w.win + "|" + w.res + "|" + w.b; }   // a structu
 function structQ(sw) { const [win, res, b] = String(sw).split("|"); return "swin=" + encodeURIComponent(win) + "&sres=" + encodeURIComponent(res) + "&sb=" + b; }
 let _mapPrevPos = new Map();                       // the previous frame's tile places by ticker ("t:AAPL") - the slide starts there
 let _mapUnheld = new Set();
+let _mapSuper = null;                              // THE SUPERCLUSTERS THIS FRAME (2026-10-28): {sets, names, alone, err, landed, boxes: [{name, recipe, rows}]} - the legend and the suite read it
 let _mapRanked = null;                             // THE RANKED BASKETS THIS FRAME (2026-10-07): {n, names, hidden, err, baskets: [{name, recipe, rows}]} - the caption reads it, and the suite
 const _lblCtx = document.createElement("canvas").getContext("2d");   // the header fit's ruler: text widths measured off-DOM (clipLabels) - never a layout for a measurement                        // the drawn frame's names not in the tree (the search says "hidden by the checkbox" instead of "not on the map" when the container is unchecked)   // the MAP grouping's own adopted tree: its window into ITS cursor, its universe (mapUniverse) - the pane adopts its own from the same store
 function mapTree() {
@@ -7249,7 +7273,8 @@ function render() {
   // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
   $("tileWinGrp").style.display = sizeM.winFree && !sizeM.param ? "none" : "";                                              // a window-free preset has no window at all; a measure with a number keeps the group for its SIZE
   for (const id of ["tileWinLbl", "tileWindow"]) { $(id).style.display = sizeM.param ? "none" : ""; }
-  $("cmWinGrp").style.display = _grpClu ? "" : "none";   // the clustering window (and the freeze in it) exists while the grouping reads the tree
+  $("cmWinGrp").style.display = (_grpClu || _gv0 === "super") ? "" : "none";   // the clustering window (and the freeze in it) exists while the grouping reads the tree - or its trees (superclusters, 2026-10-28)
+  { const _fzl = $("mapFreeze").closest("label"); if (_fzl) { _fzl.style.display = _grpClu ? "" : "none"; } $("mapFreezeLbl").style.display = _grpClu ? "" : "none"; }   // the freeze belongs to the tree alone: a supercluster is never frozen, it is fixed
   $("orderGrp").style.display = (_gv0 === "sector" || _grpClu) ? "" : "none";
   if (!_grpClu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); queueSave(); }   // the freeze is consumed by the clusters: leaving the grouping releases it - no state behind a control that no longer exists
   { const _cm2 = colorM || {};
@@ -7351,6 +7376,8 @@ function render() {
   let _bandMark = null;                            // this frame's legBands EXTREME cohorts ({top:Set, bot:Set} of tickers — the top-20% and bottom-20% bands) — the tile highlight's one source, written by the readout
   let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
   const rankMode = $("mapGroup").value === "rank" && sizeKey !== "cmw";   // RANKED BASKETS (2026-10-08): the boxes AND the tile sizes are the server's ranking as of the cursor's close - the very list a basket's recipe is cut from, so what a box holds is what its header charts. today · LIVE is no close yet: there the boxes are a view of the snapshot, never a recipe (their headers chart nothing, as before)
+  const superMode = $("mapGroup").value === "super";   // SUPERCLUSTERS (2026-10-28): the sets as of the cursor, over the clustering window's own controls
+  const superR = superMode && !expWait ? superGet(uset, i, backCount($("cmWindow").value || "-126"), $("cmWinRes").value || "1D") : null;
   const rankR = rankMode && !expWait ? rankingGet(uset, i, sizeKey, sizeW, sizeKey === "rscrowd" ? backCount($("tileCrowdWin").value) : "", tileRes, sizeKey === "rscrowd" ? tileCwRes : "") : null;
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the universe's membership is landing: no values are asked for the wrong set */ }
@@ -7394,7 +7421,7 @@ function render() {
   // frames stay legacy (the snapshot serves no composites). "other" is a container, never scored.
   const _gm2 = $("mapGroup").value;
   let gsKinds = [], gsTile = null, gsColor = null, gsUndef = false, gsErr = false;
-  if (_dockOpen.map && _gm2 !== "none" && _gm2 !== "ego" && _gm2 !== "rank" && !expWait) {   // ranked baskets: the members' mean colours a box (no served composite)   // the treemap's territory scores are computed ONLY while the treemap is shown (2026-09-02: a closed map was still scoring its territories and clustering its window on the server — and with _mapSub now dock-gated, cw2 would be null here)
+  if (_dockOpen.map && _gm2 !== "none" && _gm2 !== "ego" && _gm2 !== "rank" && _gm2 !== "super" && !expWait) {   // superclusters too: the members' mean colours a box   // ranked baskets: the members' mean colours a box (no served composite)   // the treemap's territory scores are computed ONLY while the treemap is shown (2026-09-02: a closed map was still scoring its territories and clustering its window on the server — and with _mapSub now dock-gated, cw2 would be null here)
     const cw2 = _mapSub ? comoveWindow("map") : null;
     if (cw2) { fitSizes("cmWinRes", "cluster", uSet, cw2.b, "-" + cw2.win); }   // the greying of the map's clustering size menu
     gsKinds = _gm2 === "sector" ? [["sector", structKey({ win: String(sizeW).slice(1), res: tileRes, b: i })]] : _gm2 === "flat" ? [["own", structKey(cw2)]] : [["tree", structKey(cw2)]];   // all clusters: every circle scored over its OWN atoms - what the box draws is what is scored   // one kind per grouping: GICS sectors (the set's names over the tiling window), or EVERY node of the tree keyed by its id (the same score law at every depth)
@@ -7623,6 +7650,23 @@ function render() {
     _mapRanked = { n, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: out.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
     return out;
   };
+  _mapSuper = null;
+  const superTop = () => {
+    const sets = superR ? superR.sets : [], out = [], held = new Set();
+    const win = backCount($("cmWindow").value || "-126"), res = $("cmWinRes").value || "1D";
+    for (const s2 of sets) {
+      const rs = s2.members.map(t2 => rowOf.get(t2)).filter(Boolean);
+      if (!rs.length) { continue; }
+      const nm2 = tickerOf(s2.members[0]) + " \u00b7 " + s2.members.length + " \u00b7 since " + nyLabel(s2.since);   // its birth as the chart labels a candle: the start of the slot the set became itself
+      for (const r of rs) { tickerNode.set(r.s.t, nm2); held.add(r.s.t); }
+      out.push({ name: nm2, sup: true, ord: out.length, children: rs.map(r => ({ value: r.area, row: r })), recipe: { kind: "super", set: uset, as_of: i, window: win, res, name: s2.members[0] } });
+    }
+    const alone = rows.filter(r => !held.has(r.s.t)).map(r => ({ value: r.area, row: r })), aloneName = superR ? "alone" : "superclusters: computing the sets on the server\u2026";
+    for (const a2 of alone) { tickerNode.set(a2.row.s.t, aloneName); }
+    _mapSuper = { sets: out.length, names: out.reduce((a, b) => a + b.children.length, 0), alone: alone.length, err: (superR && superR.err) || null, landed: !!superR, boxes: out.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
+    if (alone.length && (!superR || $("mapAlone").checked)) { out.push({ name: aloneName, container: true, children: alone }); }
+    return out;
+  };
   const withContainers = kids => {                 // the two CONTAINERS, after the groups: "other" (the root's own atoms - joined no mass) and "not in the tree" (the day's names the window never held); not instruments: never scored, never charted, labelled with their fact
     const loose = (mT.tree.root.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(r => ({ value: r.area, row: r }));
     for (const a2 of loose) { tickerNode.set(a2.row.s.t, "other"); }
@@ -7641,6 +7685,7 @@ function render() {
          { ord: 2, name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
         ].filter(g => g.children.length)   // `ord` = READING ORDER, strongest evidence first. Without it the sort below ranks territories by AREA, so whichever band happens to carry more market cap lands leftmost — AMAT's 13 loose co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the weakest band read as the headline
     : gmode === "rank" ? rankTop()                  // RANKED BASKETS: every N names by the measure one box
+    : gmode === "super" ? superTop()                // SUPERCLUSTERS (2026-10-28): every set never apart in any tree of the window so far one box, the rest alone
     : gmode === "none"                             // NO grouping: one unnamed flat territory holding every tile — same depth shape as every other mode (headers skipped, padding collapsed via the `flat` marker), area and color alone carry the map
       ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
     : (gmode === "tree" && mT) ? treeTop()
@@ -7780,7 +7825,7 @@ function render() {
   const hdrAvg = d => {                            // header click -> chart the group's equal-weight average. A MASS charts its FULL membership (the economic object, sub-masses included); a sector charts its leaves as displayed; "other" and the unnamed loose blocks are containers, never averaged
     const nm = tickerOf(d.data.name); if (d.data.container || (d.data && d.data.flat)) { return; }   // the group's name as shown (a mass: its leader's ticker)
     if (d.data.rank && !d.data.recipe) { $("status").textContent = "⌀ " + nm + ": a basket is chosen at a close - today's session has not closed; move the cursor off today · LIVE to chart it"; return; }
-    if (d.data.recipe) { chartGroupAvg(nm, d.data.recipe, d.data.rank ? "ranked by " + (sizeM.label || sizeKey) : uniLabel(d.data.recipe.set) + " · GICS sector"); return; }   // a ranked basket or a sector: the recipe its box was built from (its close, its universe)
+    if (d.data.recipe) { chartGroupAvg(nm, d.data.recipe, d.data.rank ? "ranked by " + (sizeM.label || sizeKey) : d.data.sup ? "superclusters \u00b7 " + d.data.recipe.window + " \u00d7 " + sizeWords(d.data.recipe.res) : uniLabel(d.data.recipe.set) + " · GICS sector"); return; }   // a ranked basket or a sector: the recipe its box was built from (its close, its universe)
     if (d.data.nd && mT) { chartGroupAvg(nm, { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: d.data.nd.id, own: !!d.data.own, tree: mT.tree.key }, "clusters " + (mT.wlbl || "")); }   // tree: THE TREE'S KEY (2026-10-26) - a circle is (its tree, a node id); the server refuses a recipe naming another tree   // all clusters: the box's OWN atoms; the tree: the mass's whole membership - as that window's tree computes them
   };
   // with room for its children opens and shows them; one without draws as ONE tile wearing its composite return and its name.
@@ -7925,9 +7970,15 @@ function render() {
       const R = _mapRanked;
       el.style.display = ""; el.style.color = "";
       el.textContent = R.err ? "ranked baskets: " + R.err : "ranked baskets · " + R.names + " names by " + (sizeM.label || sizeKey) + ", highest first, " + (R.live ? "today · LIVE (a view of the snapshot: a basket is chosen at a close, so these headers chart nothing)" : "as of " + paneLabel("map", i) + " (computed as of that candle's end)") + " · " + R.baskets.length + " baskets of " + R.n + (R.names % R.n ? " (the last " + (R.names % R.n) + ")" : "") + (R.hidden ? " · " + R.hidden + " ranked names have no tile" : "") + (R.live ? "" : " · a header charts its basket");
+    } else if (gmode === "super" && _mapSuper) {
+      const U = _mapSuper;
+      el.style.display = ""; el.style.color = U.err ? tone("amber-2") : "";
+      el.textContent = U.err ? "superclusters: " + U.err : !U.landed ? "superclusters: computing the sets on the server (every tree of the clustering window so far - minutes the first time)\u2026"
+        : "superclusters \u00b7 " + U.sets + " sets of " + U.names + " names never apart in the top-level circles of any tree of the clustering window so far \u00b7 " + U.alone + " alone" + ($("mapAlone").checked ? "" : " (not drawn)") + " \u00b7 a box's header charts its set, fixed from its birth";
     } else { el.style.display = "none"; }
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
+  $("aloneGrp").style.display = gmode === "super" ? "" : "none";
   $("clusterTileGrp").style.display = (gmode === "tree" || gmode === "flat") ? "" : "none";
   _predShow();
   if (_mapSub && mT && _mfz && i < _mfz.b && !$("status")._jobPoll) { $("status").textContent += " · IN-SAMPLE: frozen as of " + _mfz.date + ", cursor before it - the colours lie inside the clustering window, not a forward test"; }
@@ -8138,7 +8189,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["mapCurRes", "rankCurRes", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "sizeMetric", "sizeParamN", "colorMetric", "colorParamN", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
+["mapCurRes", "rankCurRes", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "sizeMetric", "sizeParamN", "colorMetric", "colorParamN", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmCurRes", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); cmAtSync(); queueSave(); }); }
