@@ -2883,7 +2883,7 @@
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
       const before = await fetch("/books").then(r => r.json());
       const had = (before.books || []).some(b => b.name === slug);
-      _mixSay = ""; btn.click();
+      _mixSay = ""; $("mixEd").querySelector('button[data-mact="trade"]').click();   // the button as it stands NOW (2026-10-28, the gate red at 09:12): the chart's render draws the editor again whenever anything lands, and /books was awaited in between - a click on the button taken before it lands on a detached node and reaches no handler
       for (let i = 0; i < 100 && !_mixSay; i++) { await new Promise(res => setTimeout(res, 100)); }   // the press answers (the server validates the mix's sleeves and writes the file)
       for (let i = 0; i < 100 && !$("booksBody").querySelector(`.bookrow[data-book="${slug}"]`); i++) { await new Promise(res => setTimeout(res, 100)); }   // the Books pane reads /books
       const after = await fetch("/books").then(r => r.json());
