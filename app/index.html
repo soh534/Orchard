@@ -104,6 +104,7 @@
   --ind-lime: #a3e635;
   --ind-indigo: #93a7ff;
   --member-wheel: 0.80 0.13;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #b07cff;
   --sleeve-pink: #ff8fab;
   --sleeve-cyan: #4cc9f0;
@@ -214,6 +215,7 @@
   --ind-lime: #5e8f00;
   --ind-indigo: #3f55c9;
   --member-wheel: 0.50 0.16;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #6b3fd6;
   --sleeve-pink: #c93a62;
   --sleeve-cyan: #0f7fa8;
@@ -324,6 +326,7 @@
   --ind-lime: #5e8f00;
   --ind-indigo: #3f55c9;
   --member-wheel: 0.50 0.16;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #6b3fd6;
   --sleeve-pink: #c93a62;
   --sleeve-cyan: #0f7fa8;
@@ -434,6 +437,7 @@
   --ind-lime: #a3e635;
   --ind-indigo: #93a7ff;
   --member-wheel: 0.80 0.13;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #b07cff;
   --sleeve-pink: #ff8fab;
   --sleeve-cyan: #4cc9f0;
@@ -3566,7 +3570,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
     }
   }
-  for (const L of lines) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += pen ? (L.step ? "H" + x(t).toFixed(1) + "V" + y(vv).toFixed(1) : "L" + x(t).toFixed(1) + "," + y(vv).toFixed(1)) : "M" + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
+  for (const L of lines.filter(l => l.under).concat(lines.filter(l => !l.under))) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += pen ? (L.step ? "H" + x(t).toFixed(1) + "V" + y(vv).toFixed(1) : "L" + x(t).toFixed(1) + "," + y(vv).toFixed(1)) : "M" + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", L.dash || null); }   // L.under: drawn before the rest, beneath them (a group's members); L.op: its opacity   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
     const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
     if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
@@ -4306,8 +4310,8 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     const ids = (bv.src && bv.src.members) || [];   // the drawn entry's own members: the rows' m are in their order by construction
     $("priceChart").dataset.members = String(ids.length);   // the frame says how many members' lines it drew (the suite reads it)
     if (ids.length && bv.candles.some(c => c.m)) {
-      const cols = memberColors(ids.length);
-      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: bv.candles.map(c => (c.m && c.m[j] != null) ? c.m[j] : null), color: cols[j], w: 1 }));
+      const cols = memberColors(ids.length), op = +tone("member-line-opacity");
+      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: bv.candles.map(c => (c.m && c.m[j] != null) ? c.m[j] : null), color: cols[j], w: 1, op, under: true }));
     }
   }
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
