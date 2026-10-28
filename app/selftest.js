@@ -5157,6 +5157,7 @@
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
     $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
+    const unheldWas = $("mapUnheld").checked; if (!unheldWas) { $("mapUnheld").click(); }
     $("sizeMetric").value = "marketcap"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
     $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const curWasW = _cur.map; paneSet("map", _calT.post[_KD - 1]); paint();                                                                // the cursor on the last KEPT day: at the live edge during a session the day under way is not yet a kept day (found 2026-10-22 00:11 JST, the US session open)
@@ -5176,12 +5177,13 @@
     const legH = +(($("legClu").textContent.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const back = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => !o.hidden);
+    if ($("mapUnheld").checked !== unheldWas) { $("mapUnheld").click(); }
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); $("sizeMetric").value = wasS; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
     $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); _cur.map = curWasW;
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; paint();
     const ok = drawnOnce && macroValued.length >= 10 && macroOn.length === macroValued.length && macroNull.every(t2 => !on.has(t2)) && hidden && sizeOk && worldTree && back;
     log(ok, "treemap: the world universe draws every served atom, funds included",
-        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals hidden=" + hidden +
+        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window, the box on for the count) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals hidden=" + hidden +
         " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back);
   });
 
@@ -5209,7 +5211,8 @@
       // whole dataset - for a measure not in price units (beta) both must order the day's names the same, value for value
       const iC = dates.length - 60, wC = mapWin();   // the tiling window as the page names it (a signed size the server lays)
       await until(() => !!deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), 60000);   // the derive as of the moment the day ends
-      const dv = deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), byDerive = (setMembers("sp500", _calT.post[iC]) || stocks).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
+      await until(() => !!setMembers("sp500", _calT.post[iC]), 60000);   // THE SET AT THE MOMENT, LANDED (2026-10-29): never the boot list in its place - a name in the set during the window but gone at its end (EA: last traded 2026-08-04, out of the S&P at that close) has a beta over the window and no place in the ranking as of the close
+      const dv = deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), byDerive = setMembers("sp500", _calT.post[iC]).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
       const flat = B.flatMap(b => b.rows), seamOk = byDerive.length === flat.length && flat.every((r, k) => r.s.t === byDerive[k] || dv[r.s.t] === dv[byDerive[k]]) && flat.every(r => Math.abs(r.sz - dv[r.s.t]) < 1e-9);
       const ranked = vals.every((v, k) => k === 0 || Math.min(...vals[k - 1]) >= Math.max(...v));
       const named = B[0].name.startsWith("#1\u201320 ") && B[1].name.startsWith("#21\u201340 ");
