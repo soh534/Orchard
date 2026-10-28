@@ -3,7 +3,9 @@
 every candle size.
 
   THE PATH. The group was chosen from candles of its recipe's size (`res`) ended by its moment; THE CIRCLE IS BORN AT ITS CLOSE
-  (2026-10-28): the end of the last such candle is its birth, and its line is 100 there. Its line is REBALANCED AT EACH CANDLE
+  (2026-10-28): the candle holding that moment, or ending at it - the last one begun before it - is its birth candle, and its
+  line is 100 at that candle's end (a day's candle runs to midnight under the cut while its session closes at 16:00: the day the cursor
+  stands on is known at its close and is the birth, never the day before). Its line is REBALANCED AT EACH CANDLE
   OF THAT SIZE: at every candle's end the level is the previous end's level times the mean of the members' close / previous close over
   the members priced at both (fewer than two: no value; the next candle compounds from the level held), the whole path scaled so the
   birth candle's end reads 100 (the line carries its whole past: prices before the basket existed are not
@@ -93,7 +95,7 @@ class Path:
             eq[int(np.argmax(valid))] = 100.0                         # the compounding's own base: the end before the first step with two members priced
         self.eq = eq
         self.last = np.where(_ffill_index(C) >= 0, np.take_along_axis(C, np.maximum(_ffill_index(C), 0), axis=1), np.nan)   # each member's last close by each candle's end (NaN before its first)
-        b0 = int(np.searchsorted(self.ends, self.born_at, side="right")) - 1   # THE BIRTH: the last candle of the recipe's size ended by the moment the group was chosen
+        b0 = int(np.searchsorted(self.starts, self.born_at, side="left")) - 1   # THE BIRTH: the candle of the recipe's size holding the moment the group was chosen, or ending at it - the last one begun before it (a day's candle runs to midnight under the cut while its session closes at 16:00, and the moment is the session's close: the day the cursor stands on, known at its close, not the day before)
         self.b0 = b0 if 0 <= b0 < m else None
         self.base = np.full(n, np.nan)                                # held: each member's birth close (NaN: not priced at the birth - the line never takes it on)
         self.scale = float("nan")                                     # the rebalanced path's scale: 100 at the birth
