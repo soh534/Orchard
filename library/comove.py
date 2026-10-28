@@ -1558,6 +1558,27 @@ class _building:
         return False
 
 
+def cached_tree(key):
+    """THE TREE A STRUCTURE KEY NAMES, FROM THE CACHES ALONE (2026-10-29): memory, else disk; None when it must be built (world_tree(S)
+    then). A table walking every slot of the cut reads its trees this way - the key from its own matrix (groups._slot_key), no world
+    built at the slot."""
+    k = key + "|" + WTREE
+    hit = _WTREE.get(k)
+    if hit is not None:
+        return hit
+    fpath = CACHE_DIR / ("wtree_" + hashlib.sha1(k.encode()).hexdigest()[:16] + ".json")
+    if DISK_CACHE and fpath.exists():
+        try:
+            out = dict(fileio.read_json(fpath), key=k)
+            if len(_WTREE) >= 4:
+                _WTREE.pop(next(iter(_WTREE)))
+            _WTREE[k] = out
+            return out
+        except Exception:
+            return None
+    return None
+
+
 def world_tree(S):
     """The full measured hierarchy of the structure's set over its window's candles; cached (memory + disk), built ONCE per key per
     process (concurrent askers wait for the build in progress and read the cache)."""

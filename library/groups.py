@@ -12,6 +12,10 @@ grouping without its moment - a recipe, never a list:
            highest first, ties in the table's order), cut every N names (the treemap's ranked baskets, rankN: the top N one box, the next
            N another, the last taking what is left); a member without a value has no group
   sector   {"g": "sector", "set": kind}  - the set's members on the candle's trading day, by their sector (the world's record)
+  super    {"g": "super", "set": kind, "window": n, "res": size}  - SUPERCLUSTERS (2026-10-28): the names that sat in the same TOP-LEVEL circle (the circle under the root) of the cluster
+           grouping's tree at every measured slot of the cut so far - the running refinement of the trees' partitions (_super): a set can
+           only split, never gain; a name the tree does not place at a slot (outside the set, loose at the root, unmeasured) is NOT PLACED
+           there - no information; a set of one is no group; the table carries `since` (name x slot: the slot a name's set became itself)
   The set is one of the treemap's universes (dataset_query.umask); its membership per trading day is the one fact (world.members_of).
 
   AT EVERY SLOT OF THE CUT at a size: table(grouping, size, parts) -> {ids, row, starts, ends, group (name x slot, int32: the group's
@@ -25,38 +29,68 @@ grouping without its moment - a recipe, never a list:
   are the page's (it names the universes once, in its own box)
 
 Run: python groups.py (rigs on matrices built in memory)."""
+import hashlib
 import sys
+import threading
 
 import numpy as np
 
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import fileio
 import selection as sel
+from paths import DERIVED
+from pathlib import Path
 
-GROUPINGS = ("cluster", "basket", "sector")
+GROUPINGS = ("cluster", "basket", "sector", "super")
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 TREE = None                                       # rigs only: (ends[j], ids) -> {name: group label} in place of the co-move tree
 SECTORS = None                                    # rigs only: {id: sector} in place of the world's records
 _TABLES = {}
 _KEEP = 8
+TABLE_DIR = DERIVED / "groups"                    # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): a table on disk with its per-slot keys and running state, resumed from the first slot whose inputs changed; the rigs point it at a folder of their own, or None
+_MARKS_CALLS = 0                                  # the rigs count the slots whose marks were computed (a resumed table computes only the changed ones)
+_PERSIST_RIG = False                              # a rig's hand matrix never writes a table under the live folder unless the rig asks (its own folder)
+_BUILDING = {}                                    # ONE TABLE PER KEY PER PROCESS (2026-10-29): a header's recipe asked during the treemap's first build of the same grouping waits for it and reads the table, never builds a second one beside it (the super grouping's first build at a window is minutes)
+_BUILDING_GUARD = threading.Lock()
+
+
+class _building:
+    """The key's build lock, the asking job checked while waiting (comove._building's shape): a waiter whose ask was cancelled stops
+    waiting at once; the build goes on for whoever asked it."""
+    def __init__(self, key):
+        with _BUILDING_GUARD:
+            lk = _BUILDING.get(key)
+            if lk is None:
+                lk = _BUILDING[key] = threading.Lock()
+        self.lk = lk
+
+    def __enter__(self):
+        import derivations as _dv
+        while not self.lk.acquire(timeout=0.2):
+            _dv.check()
+        return self
+
+    def __exit__(self, *a):
+        self.lk.release()
 
 
 def check(g):
     if not isinstance(g, dict) or g.get("g") not in GROUPINGS:
         raise ValueError("a grouping is one of %s: %r" % (", ".join(GROUPINGS), g))
-    need = {"cluster": ("set", "window", "res"), "basket": ("set", "line", "res", "per"), "sector": ("set",)}[g["g"]]
+    need = {"cluster": ("set", "window", "res"), "basket": ("set", "line", "res", "per"), "sector": ("set",), "super": ("set", "window", "res")}[g["g"]]
     missing = [k for k in need if g.get(k) in (None, "")]
     if missing:
         raise ValueError("a %s grouping names %s: %r" % (g["g"], ", ".join(missing), g))
     import rules as RL
     if g["set"] not in RL.UNIVERSES:
         raise ValueError("a grouping's set is one of the treemap's universes %s: %r" % (", ".join(RL.UNIVERSES), g["set"]))
-    if g["g"] == "cluster" and not (isinstance(g["window"], int) and g["window"] >= 2):
-        raise ValueError("a cluster grouping's window is a count of candles (2 or more): %r" % (g["window"],))
+    if g["g"] in ("cluster", "super") and not (isinstance(g["window"], int) and g["window"] >= 2):
+        raise ValueError("a %s grouping's window is a count of candles (2 or more): %r" % (g["g"], g["window"]))
     if g["g"] == "basket" and not (isinstance(g["per"], int) and g["per"] >= 1):
         raise ValueError("a basket grouping's per is a count of names a box holds (1 or more): %r" % (g["per"],))
-    if g["g"] in ("cluster", "basket"):
+    if g["g"] in ("cluster", "basket", "super"):
         XT.size_of(g["res"])                                                  # a candle size, or refused naming it
     return g
 
@@ -83,15 +117,47 @@ def _label(groups_of):
     return out
 
 
-def _cluster_at(g, ids, end_ns):
-    """{name: node id} at one moment: the tree over the window ending there, each name's OWN node (comove._wt_own)."""
+def _slot_key(g, M, j):
+    """THE STRUCTURE'S KEY AT SLOT j, FROM THE TABLE'S OWN MATRIX (2026-10-29): the window of the grouping's candles ended by the slot,
+    one candle before it for the first return, its rows the names in the set on any of those candles, its closes masked by membership -
+    the bytes comove.Struct hashes - without building the world at the slot (the rig and the live check prove it equal to Struct.key).
+    Before the data holds a whole window the structure's first column is empty, as the structure reads it."""
+    win = int(g["window"])
+    jA = max(0, j - win)
+    member = np.asarray(M.member[:, jA:j + 1], dtype=bool)
+    rows = np.nonzero(member.any(axis=1))[0]
+    ids = [M.ids[i] for i in rows]
+    closes = np.asarray(M.vals("c", jA, j + 1), dtype=np.float64)[rows]
+    if j - win < 0:
+        closes = np.concatenate([np.full((len(rows), 1), np.nan), closes], axis=1)
+    h = hashlib.sha1(np.ascontiguousarray(closes).tobytes())
+    h.update("|".join(ids).encode())
+    return "%s|%r|%s|%s|%s|%s" % (g["set"], float(dq.FLOOR), g["res"], win, XT.wall(int(M.ends[j])), h.hexdigest()[:16])
+
+
+def _marks_at(g, M, j):
+    """{name: its own node id} at slot j: the tree over the window ending at the slot's end, each name's OWN node (comove._wt_own) - from
+    the caches by the slot's key when the cut's slots are the window's candles (no world built), else through the structure at the slot;
+    built only when no cache holds it. {} at a slot with too few returns behind it (the cut's first candles): no tree is known there."""
+    global _MARKS_CALLS
+    _MARKS_CALLS += 1
+    ids = list(M.ids)
     if TREE is not None:
-        return TREE(int(end_ns), ids)
+        return TREE(int(M.ends[j]), ids)
     import comove as cm
-    S = cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(end_ns))
-    if S.j1 - S.j0 - 1 < cm.CMV_MIN_OVERLAP:                                  # the window behind this candle holds too few returns for a correlation (the cut's first candles): no group is known there
-        return {}
-    own = cm._wt_own(cm.world_tree(S)["root"])
+    win = int(g["window"])
+    if getattr(M, "size", None) == g["res"]:
+        if (win - 1 if j >= win else j) < cm.CMV_MIN_OVERLAP:
+            return {}
+        tree = cm.cached_tree(_slot_key(g, M, j))
+        if tree is None:
+            tree = cm.world_tree(cm.Struct(g["set"], dq.FLOOR, g["res"], win, int(M.ends[j])))
+    else:
+        S = cm.Struct(g["set"], dq.FLOOR, g["res"], win, int(M.ends[j]))
+        if S.j1 - S.j0 - 1 < cm.CMV_MIN_OVERLAP:
+            return {}
+        tree = cm.world_tree(S)
+    own = cm._wt_own(tree["root"])
     out = {}
     for nid, atoms in own.items():
         for t in atoms:
@@ -99,19 +165,179 @@ def _cluster_at(g, ids, end_ns):
     return out
 
 
-def _cluster(g, M):
+def _slot_keys(g, M):
+    """Every slot's input key: the structure's key (or 'none' where no tree is known), and the day's membership of the set."""
+    import comove as cm
+    win = int(g["window"])
+    out = []
+    member = np.asarray(M.member, dtype=bool)
+    for j in range(M.m):
+        if TREE is not None:
+            sk = _slot_key(g, M, j)                                             # a rig's hand trees stand at every slot: the key is the hand matrix's content
+        elif getattr(M, "size", None) == g["res"] and (win - 1 if j >= win else j) >= cm.CMV_MIN_OVERLAP:
+            sk = _slot_key(g, M, j)
+        elif getattr(M, "size", None) == g["res"]:
+            sk = "none"
+        else:
+            sk = "slot|%d" % int(M.ends[j])
+        out.append(sk + "|m" + hashlib.sha1(member[:, j].tobytes()).hexdigest()[:12])
+    return out
+
+
+def _table_path(g, size, parts):
+    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|" + str(size) + "|" + repr(tuple(parts))).encode()).hexdigest()[:16])
+
+
+def _table_load(path, ids, starts):
+    """The kept table whose names and slots prefix are this matrix's, or None."""
+    try:
+        if not (path.with_suffix(".json").exists() and path.with_suffix(".npz").exists()):
+            return None
+        meta = fileio.read_json(path.with_suffix(".json"))
+        if meta.get("ids") != list(ids):
+            return None
+        z = np.load(str(path.with_suffix(".npz")))
+        st = z["starts"]
+        if len(st) > len(starts) or not np.array_equal(st, np.asarray(starts)[:len(st)]):
+            return None
+        return {"keys": meta["keys"], "group": z["group"], "since": z["since"] if "since" in z else None, "cls": z["cls"] if "cls" in z else None,
+                "born": z["born"] if "born" in z else None, "fresh": z["fresh"] if "fresh" in z else None}
+    except Exception:
+        return None
+
+
+def _table_save(path, ids, starts, keys, arrays):
+    TABLE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".npz.tmp")
+    with open(tmp, "wb") as f:
+        np.savez(f, starts=np.asarray(starts, dtype=np.int64), **{k: v for k, v in arrays.items() if v is not None})
+    fileio.replace(tmp, path.with_suffix(".npz"))
+    fileio.write_json(path.with_suffix(".json"), {"ids": list(ids), "keys": list(keys), "written": XT.now_ns() // 1_000_000})
+
+
+def _cluster(g, M, kept=None, keys=None):
     out = np.full((M.n, M.m), -1, dtype=np.int32)
     ids = list(M.ids)
     row = {t: i for i, t in enumerate(ids)}
     member = np.asarray(M.member, dtype=bool)
+    import derivations as _dv
     for j in range(M.m):
-        import derivations as _dv
         _dv.check()                                                           # the asking job's cancellation ends the walk here
-        lab = _label(_cluster_at(g, ids, M.ends[j]))
+        if kept is not None and j < len(kept["keys"]) and kept["keys"][j] == keys[j]:   # the slot's inputs unchanged: its groups are the kept table's
+            out[:, j] = kept["group"][:, j]
+            continue
+        lab = _label(_marks_at(g, M, j))
         for t, k in lab.items():
             i = row.get(t)
             if i is not None and member[i, j]:
                 out[i, j] = k
+    return out
+
+
+def _top_at(g, ids, end_ns):
+    """{name: the TOP-LEVEL circle it sits in} at one moment: each name's own node of the tree over the window ending there, lifted to the
+    circle under the root that holds it (r.3.2.1 -> r.3); a name among the root's own atoms, or unmeasured, has none. Empty when no tree
+    is known at the moment (the cut's first candles)."""
+    return {t: ".".join(nid.split(".")[:2]) for t, nid in _cluster_at(g, ids, end_ns).items()}
+
+
+def _super(g, M, kept=None, keys=None):
+    """SUPERCLUSTERS (2026-10-28; together = the same top-level circle; a later listing never joins an older set):
+    at every slot, the names whose MARKS agree at every measured slot of the cut so far. A slot is measured when its tree names a circle
+    (the cut's first candles, with too few returns behind them, are not: nothing is known there, nothing changes). At a measured slot a
+    name's mark is its top-level circle, or NOT PLACED - outside the set that day, among the root's own atoms, or too thin to measure: no
+    information about whom it moved with, one mark shared by all the unplaced (2026-10-29, after the live data: GOOG and GOOGL were both
+    loose at the root on 2026-01-13 - the tree makes no circle of a lone pair - and had never moved apart; "loose = alone" had parted them).
+    So two names unplaced together stay a set, names listed later may form a set of their own, and none of them joins an older set, whose
+    history it has not shared; a name unplaced while its mates sit in a circle is apart from them. The sets are the classes of the running
+    refinement (class at j = (class at j-1, mark at j)): a set can only split as the candles pass, never gain; a split ends it and its parts
+    live on. A set is born at its last split or, for names that had not shared a circle since then, when they first do (a set unplaced for
+    a slot keeps its birth). Returns (group: the set's label at the slot, -1 where the name is in no placed set of two or more; since: the
+    slot the name's set became itself, -1 where it has no group; cls / born / fresh: the running state after every slot - a kept table
+    resumes from the first slot whose inputs changed, with the state before it)."""
+    import derivations as _dv
+    n, m = M.n, M.m
+    ids = list(M.ids)
+    member = np.asarray(M.member, dtype=bool)
+    out = np.full((n, m), -1, dtype=np.int32)
+    since = np.full((n, m), -1, dtype=np.int32)
+    cls_h = np.full((n, m), -1, dtype=np.int32)                              # the running class after every slot (-1 before the first measured slot)
+    born_h = np.zeros((n, m), dtype=np.int32)
+    fresh_h = np.ones((n, m), dtype=bool)
+    cls = None                                                                # the running class of every name, None before the first measured slot
+    born = np.zeros(n, dtype=np.int32)                                        # the slot each name's set became itself
+    fresh = [True] * n                                                        # the name's class has not shared a circle since its birth
+    NONE = ("none",)
+    j0 = 0
+    if kept is not None and kept["cls"] is not None and keys is not None:
+        while j0 < min(m, len(kept["keys"])) and kept["keys"][j0] == keys[j0]:
+            j0 += 1
+        if j0 > 0:                                                            # the slots before j0 are the kept table's; the state before j0 resumes the walk
+            out[:, :j0] = kept["group"][:, :j0]; since[:, :j0] = kept["since"][:, :j0]
+            cls_h[:, :j0] = kept["cls"][:, :j0]; born_h[:, :j0] = kept["born"][:, :j0]; fresh_h[:, :j0] = kept["fresh"][:, :j0]
+            if (cls_h[:, j0 - 1] >= 0).any():
+                cls = [int(x) for x in cls_h[:, j0 - 1]]
+            born = born_h[:, j0 - 1].copy()
+            fresh = [bool(x) for x in fresh_h[:, j0 - 1]]
+    for j in range(j0, m):
+        _dv.check()                                                           # the asking job's cancellation ends the walk here
+        top = {t: ".".join(nid.split(".")[:2]) for t, nid in _marks_at(g, M, j).items()}   # each name's own node lifted to the circle under the root (r.3.2.1 -> r.3)
+        if top:
+            marks = [("c", top[t]) if (member[i, j] and t in top) else NONE for i, t in enumerate(ids)]
+            prev = cls if cls is not None else [0] * n
+            table, new = {}, [0] * n
+            for i in range(n):
+                new[i] = table.setdefault((prev[i], marks[i]), len(table))
+            if cls is None:
+                born[:] = j
+            else:
+                kids = {}
+                for i in range(n):
+                    kids.setdefault(prev[i], set()).add(new[i])
+                for i in range(n):
+                    if len(kids[prev[i]]) > 1:                                # the class parted here: every part is born now
+                        born[i] = j
+                        fresh[i] = True
+            cls = new
+            size = {}
+            for i in range(n):
+                size[new[i]] = size.get(new[i], 0) + 1
+            lab = {}
+            for i in range(n):
+                if marks[i] is NONE:
+                    continue
+                if fresh[i]:                                                  # the first circle shared since the birth: born now (names absent together before it)
+                    born[i] = j
+                    fresh[i] = False
+                if size[new[i]] >= 2:
+                    out[i, j] = lab.setdefault(new[i], len(lab))
+                    since[i, j] = born[i]
+        if cls is not None:
+            cls_h[:, j] = cls
+        born_h[:, j] = born
+        fresh_h[:, j] = fresh
+    return out, since, cls_h, born_h, fresh_h
+
+
+def sets_at(G, g, j, parts=_c.SESSION):
+    """THE SETS AT SLOT j, for the treemap: [{members, since}] - the members leader first (the largest dollar volume over the grouping's
+    window ending at the slot: the circles' naming law), `since` the start of the slot the set became itself (epoch ms: its day's label),
+    the largest set first, ties by leader. [] where no set stands."""
+    import world as W
+    grp = G["group"][:, j]
+    labels = sorted(set(int(k) for k in grp if k >= 0))
+    if not labels:
+        return []
+    j0 = max(0, j - int(g["window"]) + 1)
+    M = (MATRIX or W.matrix)(dq._load(), g["set"], dq.FLOOR, G["size"], int(G["starts"][j0]), int(G["ends"][j]), parts)
+    dollars = np.nansum(np.asarray(M.vals("v", 0, M.m), dtype=float) * np.asarray(M.vals("vw", 0, M.m), dtype=float), axis=1)
+    dv = {t: float(dollars[i]) for i, t in enumerate(M.ids)}
+    out = []
+    for k in labels:
+        rows = [int(i) for i in np.nonzero(grp == k)[0]]
+        mem = sorted((G["ids"][i] for i in rows), key=lambda t: (-dv.get(t, 0.0), t))
+        out.append({"members": mem, "since": int(G["starts"][int(G["since"][rows[0], j])]) // 1_000_000})
+    out.sort(key=lambda x: (-len(x["members"]), x["members"][0]))
     return out
 
 
@@ -158,19 +384,37 @@ def table(g, size, parts=_c.SESSION):
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
-    mx = ds["matrix"]
-    first = int(mx["starts"][0])
-    cal = XT.Calendar.xnys()
-    now = XT.now_ns()
-    reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
-    M = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
-    group = {"cluster": lambda: _cluster(g, M), "basket": lambda: _basket(g, M, size, parts), "sector": lambda: _sector(g, M)}[g["g"]]()
-    hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
-           "group": group, "count": [int(group[:, j].max()) + 1 if (group[:, j] >= 0).any() else 0 for j in range(M.m)]}
-    while len(_TABLES) >= _KEEP:
-        _TABLES.pop(next(iter(_TABLES)))
-    _TABLES[key] = hit
-    return hit
+    with _building(key):
+        hit = _TABLES.get(key)                                                # built by whoever held the lock before us
+        if hit is not None:
+            return hit
+        mx = ds["matrix"]
+        first = int(mx["starts"][0])
+        cal = XT.Calendar.xnys()
+        now = XT.now_ns()
+        reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
+        M = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
+        since = None
+        if g["g"] in ("super", "cluster"):                                   # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table on disk, resumed from the first slot whose inputs changed
+            keys = _slot_keys(g, M)
+            path = _table_path(g, size, parts) if TABLE_DIR is not None and (MATRIX is None or _PERSIST_RIG) else None
+            kept = _table_load(path, M.ids, M.starts) if path is not None else None
+            if g["g"] == "super":
+                group, since, cls_h, born_h, fresh_h = _super(g, M, kept, keys)
+                arrays = {"group": group, "since": since, "cls": cls_h, "born": born_h, "fresh": fresh_h}
+            else:
+                group = _cluster(g, M, kept, keys)
+                arrays = {"group": group}
+            if path is not None:
+                _table_save(path, M.ids, M.starts, keys, arrays)
+        else:
+            group = {"basket": lambda: _basket(g, M, size, parts), "sector": lambda: _sector(g, M)}[g["g"]]()
+        hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
+               "group": group, "count": [int(group[:, j].max()) + 1 if (group[:, j] >= 0).any() else 0 for j in range(M.m)], "since": since, "size": size}
+        while len(_TABLES) >= _KEEP:
+            _TABLES.pop(next(iter(_TABLES)))
+        _TABLES[key] = hit
+        return hit
 
 
 def members_at(G, name, j):
@@ -193,7 +437,11 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    global MATRIX, TREE, SECTORS
+    global MATRIX, TREE, SECTORS, TABLE_DIR, _MARKS_CALLS, _PERSIST_RIG
+    import tempfile as _tf
+    import shutil as _sh
+    table_dir_was = TABLE_DIR
+    TABLE_DIR = None
     C = np.array([[10, 12, 14, 16, 18, 20], [30, 28, np.nan, 26, 24, 22], [11, 13, 16, 16, 30, 30], [5, 5, 5, 5, 5, 5], [1, 2, 3, 4, 5, 6]], dtype=float)
     member = np.ones((5, 6), dtype=bool); member[1, 4] = False
     S = 86_400 * 10 ** 9
@@ -204,6 +452,7 @@ def _selftest():
     class _M:
         n, m, fields = 5, 6, ["c", "v", "vw"]
         starts, ends = st_, en_
+        size = "1D"
 
         def __init__(self):
             self.ids, self.member = list(ids), member
@@ -241,11 +490,87 @@ def _selftest():
             s_[0, 0] == s_[2, 0] and s_[1, 0] == s_[4, 0] and s_[0, 0] != s_[1, 0] and s_[3, 0] == -1 and s_[1, 4] == -1 and s_[1, 5] == s_[4, 5], s_.tolist())
         chk("A GROUPING IS CHECKED: an unknown kind, a missing field, a set not the treemap's, a window below 2",
             _refused(lambda: check({"g": "tribe", "set": "sp500"})) and _refused(lambda: check({"g": "cluster", "set": "sp500", "res": "1D"})) and _refused(lambda: check({"g": "sector", "set": "nasdaq"}))
-            and _refused(lambda: check({"g": "cluster", "set": "sp500", "window": 1, "res": "1D"})))
+            and _refused(lambda: check({"g": "cluster", "set": "sp500", "window": 1, "res": "1D"})) and _refused(lambda: check({"g": "super", "set": "sp500", "res": "1D"})))
+        # SUPERCLUSTERS (2026-10-28/29): six names over seven slots, E and F listed at slot 3; the trees by hand - slot 0 none (unmeasured); slots 1-2 A and B in
+        # two sub-circles of ONE top-level circle, C and D one circle; slot 3 C and D part (D a circle of its own), E and F enter A's circle; slot 4 C and D
+        # together again; slot 5 A and B both unplaced (loose at the root); slot 6 A and B back in one circle, F unplaced while E sits in a circle
+        S7 = 7
+        st7, en7 = np.arange(S7, dtype=np.int64) * S, np.arange(S7, dtype=np.int64) * S + S
+        member6 = np.ones((6, S7), dtype=bool); member6[4, :3] = False; member6[5, :3] = False
+        C6 = np.array([[10, 12, 14, 16, 18, 20, 22], [30, 28, 26, 26, 24, 22, 20], [11, 13, 16, 16, 30, 30, 30], [5, 5, 5, 5, 5, 5, 5],
+                       [np.nan, np.nan, np.nan, 4, 5, 6, 7], [np.nan, np.nan, np.nan, 2, 2, 2, 2]], dtype=float)
+        F6 = {"c": C6, "v": np.where(np.isnan(C6), np.nan, 2e6), "vw": C6.copy()}
+
+        class _M6:
+            n, m, fields = 6, S7, ["c", "v", "vw"]
+            starts, ends = st7, en7
+            size = "1D"
+
+            def __init__(self):
+                self.ids, self.member = ["A", "B", "C", "D", "E", "F"], member6
+
+            def vals(self, field, j0, j1, masked=True):
+                return F6[field][:, j0:j1]
+        M6 = _M6()
+        MATRIX = lambda ds, kind, floor, size, a, b, parts: M6
+        trees7 = {1: {"A": "r.0.1", "B": "r.0.2", "C": "r.1", "D": "r.1"}, 2: {"A": "r.0.1", "B": "r.0.2", "C": "r.1", "D": "r.1"},
+                  3: {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.2", "E": "r.0", "F": "r.0"}, 4: {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"},
+                  5: {"C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"}, 6: {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0"}}
+        TREE = lambda end_ns, ids_: trees7.get(int(end_ns // S) - 1, {})
+        gs = {"g": "super", "set": "sp500", "window": 2, "res": "1D"}
+        G6 = table(gs, "1D")
+        u, w = G6["group"], G6["since"]
+        chk("SUPERCLUSTERS AT EVERY SLOT: slot 0 unmeasured (no group); slots 1-2 A and B one set (two sub-circles of ONE top-level circle), C and D another, E and F absent; slot 3 C and D parted for good (together again at slot 4, still apart), E and F a set of their own (in A's circle, never A's set); slot 5 A and B both unplaced - no group shown, the set survives; slot 6 A and B one set again, F unplaced while E sits in a circle - E F parted",
+            (u[:, 0] == -1).all() and u[0, 1] == u[1, 1] >= 0 and u[2, 1] == u[3, 1] >= 0 and u[0, 1] != u[2, 1] and u[4, 1] == -1 and u[5, 1] == -1
+            and u[0, 3] == u[1, 3] >= 0 and u[2, 3] == -1 and u[3, 3] == -1 and u[4, 3] == u[5, 3] >= 0 and u[4, 3] != u[0, 3]
+            and u[2, 4] == -1 and u[3, 4] == -1 and u[0, 4] == u[1, 4] >= 0 and u[4, 4] == u[5, 4] >= 0
+            and u[0, 5] == -1 and u[1, 5] == -1 and u[4, 5] == u[5, 5] >= 0
+            and u[0, 6] == u[1, 6] >= 0 and u[4, 6] == -1 and u[5, 6] == -1 and u[2, 6] == -1
+            and G6["count"][0] == 0 and G6["count"][1] == 2 and G6["count"][3] == 2 and G6["count"][5] == 1 and G6["count"][6] == 1
+            and members_at(G6, "A", 3) == ["A", "B"] and members_at(G6, "E", 4) == ["E", "F"] and members_at(G6, "C", 4) == [] and members_at(G6, "A", 6) == ["A", "B"] and members_at(G6, "E", 6) == [], u.tolist())
+        chk("SINCE: the slot a set became itself - A B since slot 1, still at slot 4 and at slot 6 (the unplaced slot 5 did not end it); E F since slot 3 (listed at 3, never A's set); none where there is no group",
+            w[0, 1] == 1 and w[0, 4] == 1 and w[1, 4] == 1 and w[0, 6] == 1 and w[1, 6] == 1 and w[4, 3] == 3 and w[5, 5] == 3 and w[2, 3] == -1 and w[0, 0] == -1 and w[0, 5] == -1, w.tolist())
+        s3 = sets_at(G6, gs, 3)
+        chk("THE SETS AT A SLOT for the treemap: largest first (ties by leader), the leader first inside (the largest dollar volume: B over A, E over F), since the start of the slot the set became itself; one set at slot 6; none at an unmeasured slot",
+            [x["members"] for x in s3] == [["B", "A"], ["E", "F"]] and s3[0]["since"] == int(st7[1]) // 1_000_000 and s3[1]["since"] == int(st7[3]) // 1_000_000
+            and [x["members"] for x in sets_at(G6, gs, 6)] == [["B", "A"]] and sets_at(G6, gs, 0) == [], s3)
+        chk("THE SUPER TAG ROUND TRIP", of_tag(tag(gs)) == gs, tag(gs))
+        # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table kept on disk, resumed from the first slot whose inputs changed
+        TABLE_DIR = Path(_tf.mkdtemp(prefix="orchard-groups-")); _PERSIST_RIG = True
+        try:
+            _TABLES.clear(); _MARKS_CALLS = 0
+            G7 = table(gs, "1D")
+            built = _MARKS_CALLS
+            _TABLES.clear(); _MARKS_CALLS = 0
+            G7b = table(gs, "1D")
+            chk("THE TABLE KEPT ON DISK: the same world asked again after the process forgot computes no slot's marks and reads the same table",
+                built == S7 and _MARKS_CALLS == 0 and np.array_equal(G7b["group"], G7["group"]) and np.array_equal(G7b["since"], G7["since"]) and G7b["count"] == G7["count"], (built, _MARKS_CALLS))
+            C6[0, 5] = 99.0                                                                    # the world changes at slot 5: A's close there, and the tree there places A and B
+            trees7[5] = {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"}
+            _TABLES.clear(); _MARKS_CALLS = 0
+            G7c = table(gs, "1D")
+            resumed = _MARKS_CALLS
+            _sh.rmtree(TABLE_DIR, ignore_errors=True); TABLE_DIR.mkdir()
+            _TABLES.clear(); _MARKS_CALLS = 0
+            G7d = table(gs, "1D")
+            chk("RESUMED FROM THE FIRST CHANGED SLOT: a close changed at slot 5 - the slots from 5 on are computed again (2 of 7), the ones before are the kept table's, and the result is the table built from nothing (A and B one set through slot 5 now, since slot 1)",
+                resumed == 2 and _MARKS_CALLS == S7 and np.array_equal(G7c["group"], G7d["group"]) and np.array_equal(G7c["since"], G7d["since"]) and G7c["group"][0, 5] == G7c["group"][1, 5] >= 0 and G7c["since"][0, 5] == 1,
+                (resumed, _MARKS_CALLS, G7c["group"].tolist(), G7d["group"].tolist()))
+            gc = {"g": "cluster", "set": "sp500", "window": 2, "res": "1D"}
+            _TABLES.clear(); _MARKS_CALLS = 0
+            Gc1 = table(gc, "1D"); b1 = _MARKS_CALLS
+            C6[2, 3] = 77.0                                                                    # C's close at slot 3: the windows ending at 3 and 4 change
+            _TABLES.clear(); _MARKS_CALLS = 0
+            Gc2 = table(gc, "1D")
+            chk("THE CLUSTER GROUPING'S TABLE, KEPT TOO: a changed close recomputes the slots whose window holds it alone - the window of two candles and the one before it: 3 of 7", b1 == S7 and _MARKS_CALLS == 3 and Gc2["group"].shape == Gc1["group"].shape, (b1, _MARKS_CALLS))
+        finally:
+            _sh.rmtree(TABLE_DIR, ignore_errors=True)
+            TABLE_DIR = None; _PERSIST_RIG = False
     finally:
         MATRIX = None; TREE = None; SECTORS = None; _f.MATRIX = None
         dq._load = load_was
         _TABLES.clear(); _f._TABLES.clear()
+        TABLE_DIR = table_dir_was
     print("groups: ALL PASS" if not fails else "groups: %d FAILED" % len(fails))
     return not fails
 

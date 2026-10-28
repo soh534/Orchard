@@ -14,6 +14,9 @@ moment (born - never stamped at a close), and it is bought at the open of the fi
            calendar's unit back from the moment) of `res` candles ending at the moment; node = its id there; own = the node's own
            atoms (the "all clusters" box), else its whole membership
   sector   {"kind": "sector", "set", "as_of", "name", "res"}  - the universe's members at the moment whose sector is `name`
+  super    {"kind": "super", "set", "as_of", "window", "res", "name"}  - SUPERCLUSTERS (2026-10-28): the set holding `name` at the moment -
+           the names never apart from it in the top-level circles of the trees over the `window` of `res` candles at any slot so far
+           (groups.py `super`), read at the slot of its size holding the moment
   The universe is `set` with the dataset's one dollar-volume floor (dataset_query.FLOOR) - nobody chooses it, so no recipe names it.
 
   members(recipe) -> [ids]      chosen(recipe) -> the moment it is chosen at (nanoseconds): the candles as they stand there
@@ -33,7 +36,7 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 
-KINDS = ("rank", "cluster", "sector")
+KINDS = ("rank", "cluster", "sector", "super")
 
 
 def packed(obj):
@@ -59,13 +62,13 @@ def check(r):
     if not isinstance(r, dict) or r.get("kind") not in KINDS:
         raise ValueError("a group's recipe is one of %s: %r" % (", ".join(KINDS), r))
     need = {"rank": ("set", "as_of", "measure", "window", "res", "lo", "hi"), "cluster": ("set", "as_of", "window", "res", "node", "own"),
-            "sector": ("set", "as_of", "name", "res")}[r["kind"]]
+            "sector": ("set", "as_of", "name", "res"), "super": ("set", "as_of", "window", "res", "name")}[r["kind"]]
     missing = [k for k in need if r.get(k) is None]
     if missing:
         raise ValueError("a %s recipe names %s: %r" % (r["kind"], ", ".join(missing), r))
     if r["kind"] == "rank" and not (1 <= int(r["lo"]) <= int(r["hi"])):
         raise ValueError("ranks run 1 ..: %r" % r)
-    if r["kind"] in ("rank", "cluster"):
+    if r["kind"] in ("rank", "cluster", "super"):
         try:
             if not str(r["window"]).isdigit() or int(r["window"]) < 1:        # the window is a count of candles of the recipe's size (2026-10-14; a recipe saved with a size is refused: make it again)
                 raise ValueError("count")
@@ -202,6 +205,15 @@ def _members(recipe):
     r = check(recipe)
     if r["kind"] == "rank":
         return [t for t, _v in ranking(r["set"], r["as_of"], r["measure"], r["window"], r.get("cw"), r.get("res"), r.get("cwres"))[int(r["lo"]) - 1:int(r["hi"])]]
+    if r["kind"] == "super":                                          # SUPERCLUSTERS (2026-10-28): the set holding the name, as the running refinement of the trees stands at the slot of its size holding the moment (the candle as it stands there: chosen); every tree inside is built in the world as known at its own end
+        import numpy as np
+        import groups as _g
+        G = _g.table({"g": "super", "set": r["set"], "window": int(r["window"]), "res": str(r["res"])}, str(r["res"]))
+        j = int(np.searchsorted(G["starts"], chosen(r), side="left")) - 1    # the last slot BEGUN BEFORE the moment (group_line.Path's b0): a moment at a slot's start reads the slot ended there, never the one with nothing in it yet
+        mem = _g.members_at(G, r["name"], j) if j >= 0 else []
+        if not mem:
+            raise ValueError("%s is in no supercluster of %s over %s x %s at %s" % (r["name"], r["set"], r["window"], XT.words(str(r["res"])), XT.wall(chosen(r))))
+        return mem
     ds = dq.world_at(chosen(r))                                       # THE WORLD AS KNOWN AT THE RECIPE'S MOMENT, a value (2026-10-26); a cluster's structure derives the same world from the same moment
     if True:
         if r["kind"] == "cluster":
@@ -244,6 +256,8 @@ def _selftest():
                 cube[row, k, :] = float(v)
         recs.append({"t": t, "row": row, "first": first, "last": 5, "split_moments": [], "stretches": [[t, int(starts[first]), int(ends[5])]],
                      "sp": [[int(starts[first]), int(ends[5])]], "earn": [], "sector": "Tech" if t in "AD" else "Energy", "kind": "stock", "type": "CS"})
+    for m_ in recs:
+        m_.update(dq._names(m_["stretches"], m_["split_moments"]))              # a record carries its labels and splits as dates, made once - the world's own shape (dataset_query._record)
     mx = {"cube": cube, "starts": starts, "ends": ends, "row": {m["t"]: m["row"] for m in recs}, "ids": [m["t"] for m in recs], "size": "1D"}
     full = {"mtime": 1.0, "dates": dates, "ends": ends, "matrix": mx, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}, "coverage": {}}
     real = dq._load_full
@@ -297,6 +311,25 @@ def _selftest():
             except ValueError:
                 pass
         chk("a recipe incomplete or unknown is refused, never filled in (a sector names its candle size too)", not bad and decode(encode(R)) == R, bad)
+        # SUPERCLUSTERS (2026-10-28): the recipe read through a hand table - A and B one set through slot 4, none at slot 5; C in no set
+        import groups as _g
+        table_was = _g.table
+        try:
+            G6 = {"ids": ["A", "B", "C"], "row": {"A": 0, "B": 1, "C": 2}, "starts": starts, "ends": ends, "group": np.array([[0, 0, 0, 0, 0, -1], [0, 0, 0, 0, 0, -1], [-1] * 6], dtype=np.int32), "count": [1, 1, 1, 1, 1, 0]}
+            _g.table = lambda g, size, parts=None: G6
+            SU = {"kind": "super", "set": "sp500", "as_of": E(dates[4]), "window": 3, "res": "1D", "name": "A"}
+
+            def refused(fn):
+                try:
+                    fn()
+                    return False
+                except ValueError:
+                    return True
+            chk("a supercluster as of a moment: the set holding the name at the last slot of its size begun before the moment (A with B at 01-08's end, and at the very start of 01-10's slot - the slot ended there, not the one with nothing in it yet); where the set has ended (01-10) or the name is in no set (C), refused saying so; a recipe without its name refused",
+                members(SU) == ["A", "B"] and members(dict(SU, as_of=int(starts[5]) // 1_000_000)) == ["A", "B"] and refused(lambda: members(dict(SU, as_of=E(dates[5])))) and refused(lambda: members(dict(SU, name="C"))) and refused(lambda: check({k: v for k, v in SU.items() if k != "name"}))
+                and born(SU) == E(dates[4]) * 1_000_000 and bought(SU) == int(starts[5]), (members(SU), XT.wall(bought(SU))))
+        finally:
+            _g.table = table_was
     finally:
         dq._load_full = real
         dv.compute = real_compute

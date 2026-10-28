@@ -20,6 +20,7 @@ Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated flo
 """
 
 import bisect
+from collections.abc import Mapping
 import fileio
 import json
 import struct
@@ -102,6 +103,131 @@ def _slot_closes(full):
     return cache["v"]
 
 
+_CUT_KEYS = frozenset(("last", "unadjust", "split_moments", "splits", "shares", "class_shares", "eps", "stretches", "labels", "label", "earn", "sp"))
+
+
+class RecordAsOf(Mapping):
+    """A SECURITY'S RECORD AS KNOWN AT A MOMENT (2026-10-29): the one record, read through the moment - never a copy. The fields the
+    moment changes are derived on first read and kept (last: the slots closed by the moment; the splits not yet in force divided out of
+    the undated facts and recorded as unadjust; the labels, releases and index stretches cut at the moment); every other field is the
+    record's own; issuer_primary is the world's choice as of the moment (_primaries). Read-only: a world as of a moment is a value."""
+    __slots__ = ("_m", "_w", "_cut")
+
+    def __init__(self, m, w):
+        self._m, self._w, self._cut = m, w, None
+
+    def _fields(self):
+        if self._cut is None:
+            m, w = self._m, self._w
+            t, H = w["_t"], w["_H"]
+            c = {"last": min(m["last"], H)}
+            later = 1.0                                          # the splits not yet in force at the moment (a split applies from its trading day's START)
+            kept, keptl = [], []
+            for sp, lab in zip(m["split_moments"], m["splits"]):
+                if sp[0] >= t:
+                    later *= sp[1]
+                else:
+                    kept.append(sp); keptl.append(list(lab))
+            c["unadjust"], c["split_moments"], c["splits"] = later, kept, keptl
+            if later != 1.0:
+                for k in ("shares", "class_shares"):
+                    if m.get(k) is not None:
+                        c[k] = m[k] * later
+                if m.get("eps") is not None:
+                    c["eps"] = m["eps"] / later
+            st = [[lab, a, min(b, t)] for lab, a, b in m["stretches"] if a < t]
+            if st:
+                c["stretches"] = st
+                c["labels"] = [[lab, la, (lb if b <= t else w["_tlab"])] for (lab, a, b), (_l, la, lb) in zip(m["stretches"], m["labels"]) if a < t]
+                c["label"] = st[-1][0]
+            E = m["earn"]
+            if E:
+                es = _cache(w["_full"], "earn_sorted")
+                flag = es.get(m["t"])
+                if flag is None:
+                    flag = es[m["t"]] = all(E[k] <= E[k + 1] for k in range(len(E) - 1))
+                c["earn"] = E[:bisect.bisect_right(E, t)] if flag else [e for e in E if e <= t]
+            else:
+                c["earn"] = []
+            c["sp"] = [[a, min(b, t)] for a, b in m["sp"] if a < t]
+            self._cut = c
+        return self._cut
+
+    def __getitem__(self, k):
+        if k in _CUT_KEYS:
+            c = self._fields()
+            return c[k] if k in c else self._m[k]
+        if k == "issuer_primary":
+            return _primaries(self._w).get(self._m["t"])
+        return self._m[k]
+
+    def __iter__(self):
+        for k in self._m:
+            yield k
+        if "unadjust" not in self._m:
+            yield "unadjust"
+
+    def __len__(self):
+        return len(self._m) + (0 if "unadjust" in self._m else 1)
+
+    def __contains__(self, k):
+        return k in self._m or k == "unadjust"
+
+
+def _born_by(full, H):
+    """The rows of the world's records listed by the slot H (first <= H), computed once per world per H."""
+    cache = _cache(full, "born_by")
+    hit = cache.get(H)
+    if hit is None:
+        firsts = cache.get("firsts")
+        if firsts is None:
+            firsts = cache["firsts"] = np.array([m["first"] for m in full["recs"]], dtype=np.int64)
+        hit = cache[H] = np.nonzero(firsts <= H)[0]
+    return hit
+
+
+def _primaries(w):
+    """THE ONE-TILE-PER-ISSUER CHOICE AS OF THE MOMENT: among an issuer's listings known by then, the most traded by then (the cells
+    up to the moment, in its units - dataset_meta.issuer_primaries); made on the first ask of a record's issuer_primary and kept with
+    the world."""
+    p = w.get("_prim")
+    if p is None:
+        liq = {}
+        recs = w["recs"]
+        for cik, ms in _dm.issuer_groups(recs).items():
+            for m in ms:
+                px = series(w, m, "px"); vol = series(w, m, "vol")
+                ok = ~np.isnan(px) & ~np.isnan(vol)
+                liq[m["t"]] = float(np.sum(px[ok] * vol[ok])) if ok.any() else 0.0
+        p = w["_prim"] = _dm.issuer_primaries(recs, liq)
+    return p
+
+
+def _view(full, t):
+    """THE WORLD AS OF THE MOMENT t AS A VIEW (2026-10-29): the one world read through the
+    moment. Its slots are those closed by t (a trading day's facts are known at its close); its records are the one world's listed by
+    then, each read through the moment (RecordAsOf); its membership is the one world's, truncated (world.members_of); its caches are its
+    own. Nothing is copied record by record: a walk over every slot of the cut pays milliseconds a moment, not a fifth of a second (the
+    cut as a copy, _cut_as_before, stays in the rig as the proof the two are one world). Its membership has the world's own width, the
+    slots closed by the moment, as its calendar does (the copy's carried the whole matrix's width, False past the moment: no reader
+    indexes a world as of a moment past its last close - a window ends at a candle ended by the moment)."""
+    mx = full["matrix"]
+    if mx is None:
+        raise ValueError("the world matrix is not built yet: no world as of a moment")
+    H = int(np.searchsorted(_slot_closes(full), t, side="right")) - 1   # THE SESSIONS CLOSED BY t (2026-10-26): a trading day's facts are known at its close, not at its slot's end (midnight)
+    if H < 0:
+        raise ValueError("no session closed by %s: the world holds nothing as of then" % XT.wall(t))
+    born = _born_by(full, H)
+    w = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole world carries over
+    for k in ("dates", "ends"):                              # the slots closed by the moment, and their labels
+        w[k] = full[k][:H + 1]
+    w.update(mtime=(full["mtime"], "as of", int(t)), as_of=int(t), _full=full, _H=H, _t=int(t), _tlab=XT.wall(int(t) - 1)[:10], _born=born)
+    recs = [RecordAsOf(full["recs"][i], w) for i in born]
+    w["recs"] = recs
+    w["by_t"] = {r._m["t"]: r for r in recs}
+    return w
+
+
 def _world_as_of(full, date):
     key = (full["mtime"], date)
     with _WORLDS_LOCK:
@@ -109,7 +235,7 @@ def _world_as_of(full, date):
         if w is not None:
             _WORLDS.move_to_end(key)
             return w
-    w = _cut(full, date)
+    w = _view(full, date)
     with _WORLDS_LOCK:
         _WORLDS[key] = w
         while len(_WORLDS) > _WORLDS_MAX:
@@ -162,29 +288,41 @@ def identity_of(inputs):
                      for t, holder, stretches, split_moments in inputs["securities"]}}
 
 
-def _cut(full, t):
-    """The world as of the moment t (see the module head) - pure. Its slots are those ended by t; a record's cells are put back in the
-    units of that moment (divided by the splits after it), its labels and releases cut there; the one-tile-per-issuer choice made from
-    what had traded by then."""
+def _cut_as_before(full, t):
+    """THE WORLD AS OF A MOMENT AS A COPY - the cut as it was until 2026-10-29, kept for the rig alone: the proof that the view
+    (_view) is the same world, record for record. Its slots are those ended by t; a record's cells are put back in the units of that
+    moment (divided by the splits after it), its labels and releases cut there; the one-tile-per-issuer choice made from what had traded
+    by then."""
     mx = full["matrix"]
     if mx is None:
         raise ValueError("the world matrix is not built yet: no world as of a moment")
     H = int(np.searchsorted(_slot_closes(full), t, side="right")) - 1   # THE SESSIONS CLOSED BY t (2026-10-26): a trading day's facts are known at its close, not at its slot's end (midnight) - as of a session's close the world held everything but that session
     if H < 0:
         raise ValueError("no session closed by %s: the world holds nothing as of then" % XT.wall(t))
+    t_lab = XT.wall(t - 1)[:10]                              # the day an open stretch is cut at, as a label - once per cut, not once per record (2026-10-29)
+    es = _cache(full, "earn_sorted")                         # whether a record's releases are in order (checked once per record per world): cut by bisection then
     recs = []
     for m in full["recs"]:
         if m["first"] > H:
             continue                                         # listed later: it does not exist yet
-        c = {k: v for k, v in m.items() if k != "issuer_primary"}
+        c = dict(m)
+        c.pop("issuer_primary", None)
         c["last"] = min(m["last"], H)
-        later = 1.0                                          # the splits not yet in force at the moment (a split applies from its trading day's START - at the previous day's end, the same instant, it is not yet): the cells and the undated per-share facts (today's) in that moment's units
-        for at, factor in m["split_moments"]:
-            if at >= t:
-                later *= factor
+        sm = m["split_moments"]
+        later = 1.0                                          # the splits not yet in force at the moment (a split applies from its trading day's START - at the previous day's end, the same instant, it is not yet): the cells and the undated facts (shares, eps) are put back in the units of the moment
+        if sm:
+            kept, keptl = [], []
+            for sp, lab in zip(sm, m["splits"]):             # the split's label is the record's own (_names), made once when the world loaded
+                if sp[0] >= t:
+                    later *= sp[1]
+                else:
+                    kept.append(sp); keptl.append(list(lab))
+            c["split_moments"] = kept
+            c["splits"] = keptl
+        else:
+            c["split_moments"] = []
+            c["splits"] = []
         c["unadjust"] = later
-        c["split_moments"] = [sp for sp in m["split_moments"] if sp[0] < t]
-        c["splits"] = [[XT.wall(a)[:10], f] for a, f in c["split_moments"]]
         if later != 1.0:
             for k in ("shares", "class_shares"):
                 if c.get(k) is not None:
@@ -194,9 +332,16 @@ def _cut(full, t):
         st = [[lab, a, min(b, t)] for lab, a, b in m["stretches"] if a < t]
         if st:
             c["stretches"] = st
-            c["labels"] = [[lab, XT.wall(a)[:10], XT.wall(b - 1)[:10]] for lab, a, b in st]
+            c["labels"] = [[lab, la, (lb if b <= t else t_lab)] for (lab, a, b), (_l, la, lb) in zip(m["stretches"], m["labels"]) if a < t]   # a stretch's labels are the record's own; an open one ends at the moment
             c["label"] = st[-1][0]
-        c["earn"] = [e for e in m["earn"] if e <= t]
+        E = m["earn"]
+        if E:
+            flag = es.get(m["t"])
+            if flag is None:
+                flag = es[m["t"]] = all(E[k] <= E[k + 1] for k in range(len(E) - 1))
+            c["earn"] = E[:bisect.bisect_right(E, t)] if flag else [e for e in E if e <= t]
+        else:
+            c["earn"] = []
         c["sp"] = [[a, min(b, t)] for a, b in m["sp"] if a < t]
         recs.append(c)
     world = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole world carries over
@@ -326,6 +471,8 @@ def _sp_mask(ds, m):
 def umask(ds, m, kind, floor):
     """Per-window boolean membership mask for one record in a universe — the ONE place universe
     membership is decided, shared by slice-serving AND the derivation layer so they can't drift."""
+    if "_full" in ds:                                             # THE WORLD AS OF A MOMENT IS A VIEW (2026-10-29): a record's membership there is the one world's over its window, up to the slots closed by the moment (a day's membership, floor and type are facts of that day and before)
+        return umask(ds["_full"], m._m, kind, floor)[:max(0, m["last"] - m["first"] + 1)]
     w = m["last"] - m["first"] + 1
     if kind == "full":
         return np.ones(w, dtype=bool)
@@ -688,8 +835,21 @@ def _selftest():
     # that world, outside it the whole dataset; each world keeps its own caches
     recs[0].update(stretches=[["OLDA", int(starts[0]), int(ends[2])], ["A", int(starts[3]), int(ends[4])]], label="A", earn=[int(starts[1]) + 1, int(starts[3]) + 1])
     cC = {"t": "C", "row": 1, "first": 3, "last": 4, "split_moments": [], "stretches": [["C", int(starts[3]), int(ends[4])]], "sp": [], "earn": []}
+    for m_ in recs + [cC]:
+        m_.update(_names(m_["stretches"], m_["split_moments"]))              # a record carries its labels and splits as dates, made once (the world's own shape)
     full = dict(ds, mtime=1.0, recs=recs + [cC], by_t={m["t"]: m for m in recs + [cC]})
-    w2 = _cut(full, int(ends[2]))
+    same = True
+    for t_ in (int(ends[0]), int(ends[1]), int(ends[2]), int(ends[2]) - 1, int(starts[3]), int(starts[3]) + 1, int(ends[3]), int(ends[4]), int(ends[4]) + 10 ** 12):
+        H_ = int(np.searchsorted(_slot_closes(full), t_, side="right")) - 1
+        if H_ < 0:
+            continue
+        v_, c_ = _view(full, t_), _cut_as_before(full, t_)
+        same = same and [dict(r) for r in v_["recs"]] == c_["recs"] and list(v_["by_t"]) == list(c_["by_t"]) and v_["dates"] == c_["dates"] and np.array_equal(v_["ends"], c_["ends"]) \
+            and v_["as_of"] == c_["as_of"] and v_["mtime"] == c_["mtime"] and np.array_equal(_world.members_of(v_, "full", 0), _world.members_of(c_, "full", 0)[:, :v_["_H"] + 1]) and not _world.members_of(c_, "full", 0)[:, v_["_H"] + 1:].any() \
+            and [r["issuer_primary"] for r in v_["recs"]] == [r["issuer_primary"] for r in c_["recs"]]
+    if not same:
+        fails.append("THE WORLD AS OF A MOMENT IS A VIEW (2026-10-29): the view differs from the cut as a copy at some moment - records, names, calendar, membership or issuer choice")
+    w2 = _view(full, int(ends[2]))
     a2 = series(w2, w2["by_t"]["A"], "px")
     ok_cut = (w2["dates"] == week[:3] and "C" not in w2["by_t"] and len(a2) == 3 and abs(a2[0] - 0.31 * 100) < 1e-9
               and abs(a2[1] - 0.45) < 1e-12 and np.isnan(a2[2]) and value(w2, w2["by_t"]["A"], "px", 3) is None
