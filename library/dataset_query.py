@@ -104,6 +104,7 @@ def _slot_closes(full):
 
 
 _CUT_KEYS = frozenset(("last", "unadjust", "split_moments", "splits", "shares", "class_shares", "eps", "stretches", "labels", "label", "earn", "sp"))
+_VIEW_KEYS = ("unadjust", "issuer_primary")                 # THE FIELDS THE MOMENT GIVES EVERY RECORD AS OF IT (2026-10-29): listed by the view's record whether or not the record carries them itself - a loaded record carries issuer_primary, a rig's hand record may not; a reader enumerating the record sees the same fields either way
 
 
 class RecordAsOf(Mapping):
@@ -164,14 +165,15 @@ class RecordAsOf(Mapping):
     def __iter__(self):
         for k in self._m:
             yield k
-        if "unadjust" not in self._m:
-            yield "unadjust"
+        for k in _VIEW_KEYS:
+            if k not in self._m:
+                yield k
 
     def __len__(self):
-        return len(self._m) + (0 if "unadjust" in self._m else 1)
+        return len(self._m) + sum(1 for k in _VIEW_KEYS if k not in self._m)
 
     def __contains__(self, k):
-        return k in self._m or k == "unadjust"
+        return k in self._m or k in _VIEW_KEYS
 
 
 def _born_by(full, H):
