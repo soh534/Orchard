@@ -5235,8 +5235,11 @@
       const strokes = [...$("priceChart").querySelectorAll("path")].map(p => p.getAttribute("stroke") || "").filter(s => s.startsWith("oklch("));   // the members' lines: the only oklch strokes on the page
       const names = [...$("stockTk").querySelectorAll("span[data-mem]")].map(sp => sp.style.color);
       const wheel = strokes.length === (mem || []).length && new Set(strokes).size === strokes.length && names.length === strokes.length && new Set(names).size === names.length;   // A MEMBER'S COLOUR IS ITS PLACE ON THE WHEEL (2026-10-28): every member its own hue, in the pane and in the title
-      ok = !!mem && mem.length >= 2 && first && again && wheel;
-      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: title says served=" + /served:/.test($("stockTk").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockTk").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel;
+      const paths = [...$("priceChart").querySelectorAll("path")], memIx = paths.map((p, i) => (p.getAttribute("stroke") || "").startsWith("oklch(") ? i : -1).filter(i => i >= 0);   // THE MEMBERS ARE THE CONTEXT (2026-10-28): every member's line at the token's opacity, every one drawn before the group's own line
+      const veiled = memIx.length > 0 && memIx.every(i => paths[i].getAttribute("stroke-opacity") === tone("member-line-opacity"));
+      const lineIx = paths.map((p, i) => p.getAttribute("stroke") === tone("ink-2") ? i : -1).filter(i => i >= 0), beneath = lineIx.length > 0 && Math.max(...memIx) < Math.max(...lineIx);
+      ok = !!mem && mem.length >= 2 && first && again && wheel && veiled && beneath;
+      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: title says served=" + /served:/.test($("stockTk").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockTk").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel + " · every member's line at the token's opacity=" + veiled + ", drawn beneath the group's line=" + beneath;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); render(); }
     log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);
