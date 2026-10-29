@@ -32,8 +32,8 @@
   window.__forceSync = true;                        // tests draw the stock chart SYNCHRONOUSLY: rAF is FROZEN in a hidden/headless tab, so the rAF-scheduled chart draw never lands and every chart check would stall. Real users never set this; teardown restores it to false.
   const savedView = localStorage.getItem(VIEWKEY);   // restored at the end — the test's clicks must not overwrite the user's saved layout
   if (window.__bootWindow) { await window.__bootWindow; }   // the boot's default window has landed: no step races its reply
-  const _KD = (() => { const S = _slots["1D"]; let n = S.n; while (n > 0 && S.ends[n - 1] > _life[1]) { n--; } return n; })();   // the kept trading days: the 1-day slots ended by the kept data's end - the slots themselves reach the live edge (2026-10-15), whose day is no kept day
-  const dates = Array.from(_slots["1D"].starts.subarray(0, _KD), nyDate), _calT = { pre: _slots["1D"].starts.subarray(0, _KD), post: _slots["1D"].ends.subarray(0, _KD) };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them
+  const _KD = (() => { const S = _slots[slotKey("1D")]; let n = S.n; while (n > 0 && S.ends[n - 1] > _life[1]) { n--; } return n; })();   // the kept trading days: the 1-day slots ended by the kept data's end - the slots themselves reach the live edge (2026-10-15), whose day is no kept day
+  const dates = Array.from(_slots[slotKey("1D")].starts.subarray(0, _KD), nyDate), _calT = { pre: _slots[slotKey("1D")].starts.subarray(0, _KD), post: _slots[slotKey("1D")].ends.subarray(0, _KD) };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them
   const thumb = (id, k) => { $(id).value = k; $(id).dispatchEvent(new Event("input", { bubbles: true })); };   // the rig's hand on a slider: a set or a restore is a move (the cursor is a moment; the thumb alone holds nothing)
   const layerState = () => "layer{heavy " + _taskHeavyN + ", queued " + _taskQueue.length + " [" + _taskQueue.map(t => String(t.key).slice(0, 40)).join("|") + "], tasks [" + Object.keys(_tasks).map(k => k.slice(0, 40)).join("|") + "], candles loading " + Object.entries(_candleS.map).filter(([k2, e]) => e && e.loading).map(([k2]) => k2.slice(0, 50)).join("|") + ", drawn " + (_drawnWin ? (_drawnWin.pending ? "pending" : "ok n=" + (_drawnWin.bv && _drawnWin.bv.n)) : "none") + "}";   // the task layer as it stands, for a note
   const slotLabel = (kind, k) => { const S = paneSlots(kind); return S ? nyLabel(S.ends[Math.max(0, Math.min(S.n - 1, k))]) : ""; };   // a cursor set at the slider's notch k reads as the moment that slot ends (the cursor is a moment)
@@ -164,9 +164,11 @@
     $("colorOffset").value = "+5"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
     const drew = await until(() => $("legAt").style.display !== "none" && /5 candles forward/.test($("legAt").textContent), 10000);   // the legend says the window as the server words it
     const noBanner = !document.getElementById("bootErr");
+    const bPast = _calT.post[dates.length - 30], d = await fetch("/gderive?name=return&kind=own&swin=126&sres=1D&sb=" + bPast + "&b=" + bPast + "&win=%2B5&set=sp500&res=1D").then(r => r.json()).catch(e => ({ error: String(e) }));
+    const served = !d.error && !d.undef && Object.keys(d.values || {}).length >= 5;
     $("colorOffset").value = was; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    log(drew && noBanner, "positive color offset renders (lead-lag branch)",
-        "legAt: \"" + $("legAt").textContent.slice(0, 40) + "\" · no error banner: " + noBanner);
+    log(drew && noBanner && served, "positive color offset renders (lead-lag branch)",
+        "legAt: \"" + $("legAt").textContent.slice(0, 40) + "\" · no error banner: " + noBanner + " · the circles' forward return at a past cursor served=" + served + (d.error ? " (" + String(d.error).slice(0, 80) + ")" : " (" + Object.keys(d.values || {}).length + " values)"));
   });
 
   // 2 — open the chart THROUGH the UI: dock tab if parked, then a real tile click.
@@ -313,7 +315,7 @@
       const W = svg.clientWidth;
       const bp = [...svg.querySelectorAll("path")].find(p => ["#13c08a", "#f0455a"].includes(p.getAttribute("fill")) && (p.getAttribute("d") || "").includes("Z"));
       const seg = bp ? (bp.getAttribute("d") || "").match(/M([\d.]+),[\d.]+L([\d.]+),/) : null;
-      const rows = [...svg.querySelectorAll("rect")].filter(r => +r.getAttribute("x") > W * 0.7 && ["#13c08a", "#f0455a"].includes(r.getAttribute("fill")));
+      const rows = [...svg.querySelectorAll("rect")].filter(r => !r.classList.contains("lasttag") && +r.getAttribute("x") > W * 0.7 && ["#13c08a", "#f0455a"].includes(r.getAttribute("fill")));   // the last close's tag on the axis is no ledger row (2026-10-29)
       const heights = [...new Set(rows.map(r => (+r.getAttribute("height")).toFixed(1)))];
       return { body: seg ? +seg[2] - +seg[1] : null, h: rows.length ? +rows[0].getAttribute("height") : null, heights, n: rows.length };
     };
@@ -342,10 +344,10 @@
     await until(() => chartFloor(selectedTicker) != null, 15000);      // the name's first session: the oracle for where "start" must land
     const first = chartFloor(selectedTicker), ivWas = $("stockInterval").value, W0 = drawn(), widthWas = W0 ? W0.b - W0.a + 1 : null;
     click($("stepStart")); paint();
-    await until(() => { const W = drawn(); return !!W && !W.pending && W.a < 0 && W.b >= 0; }, 30000);   // the birth view landed: emptiness left of the first candle
+    await until(() => { const W = drawn(); return !!W && !W.pending && W.b > W.a && W.bv.candleFrom(W.a) === 0 && W.b === W.bv.sk[0]; }, 30000);   // the birth view landed: the window ends with the first candle's slot, the slots left of it empty (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29)
     const W = drawn(), okIv = $("stockInterval").value === ivWas;     // candle size SURVIVES
     const endT = lastDrawnMs();
-    const okAnchor = !!W && W.a < 0 && W.b >= 0 && endT != null && endT > first && endT <= _calT.post[dayIx(first)];   // the window ends with the first slot: its last drawn candle there, emptiness to its left (first = the life's start, a moment)
+    const okAnchor = !!W && W.b > W.a && W.bv.candleFrom(W.a) === 0 && W.b === W.bv.sk[0] && endT != null && endT > first && endT <= _calT.post[dayIx(first)];   // the window ends with the first slot: its last drawn candle there, emptiness to its left (first = the life's start, a moment)
     const okSpan = view.b !== "live";
     const width = W ? W.b - W.a + 1 : null;
     const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));   // THE PERIOD LENGTH IN SLOTS NEVER CHANGES
@@ -575,12 +577,12 @@
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; paint();
       await until(() => _shownBv && _shownBv.t === ID.AAPL, 20000); paint();
       const hiddenForStock = $("groupAvg").style.display === "none";
-      const key = "\u2300suite basket";
+      const key = "⌀suite basket";
       chartGroupAvg("suite basket", rigRecipe(dates.length - 260, 1, 4), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
       const shownForGroup = $("groupAvg").style.display !== "none";
-      const mem = await groupLanded(key), bv = _shownBv, bought = sgm(key).bought, born = sgm(key).born, kLast = (() => { let k = bv.n - 1; while (k > 0 && bv.candles[k].forming) { k--; } return k; })(), lastT = bv.candles[kLast].t, k0 = bv.candles.findIndex(c => c.t === bought);   // bought at the open of the candle beginning at the moment the server names; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
+      const mem = await groupLanded(key), bv = _shownBv, bought = sgm(key).bought, born = sgm(key).born, kLast = (() => { let k = bv.n - 1; while (k > 0 && (!bv.candles[k] || bv.candles[k].forming)) { k--; } return k; })(), lastT = bv.candles[kLast].t, k0 = bv.candles.findIndex(c => c && c.t === bought);   // bought at the open of the candle beginning at the moment the server names; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
       const own = {};
       for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.t, c])); }
       const birth = t => [...own[t].values()].find(c => c.tEnd === born);   // A CIRCLE IS BORN AT ITS CLOSE (2026-10-28): the member's candle ending at the moment the group was chosen - one unit of each, worth 100 there
@@ -588,8 +590,8 @@
       const want0 = 100 * mem.reduce((m, t) => m + own[t].get(bought).c / birth(t).c, 0) / mem.length;   // the first candle after the birth: the units' close-to-close move
       const rebal = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), rLast = (rebal.candles.find(c => c.t === lastT) || rebal.candles[rebal.candles.length - 1]).c;
       ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(rLast - got) > 1e-6;
-      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 " + (mem || []).join(" ") + " bought " + nyLabel(bought) + " (" + k0 + " candles of its past before it): the drawn line ends " + nyLabel(lastT) + " at " + got.toFixed(4)
-        + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the rebalanced line ends at " + rLast.toFixed(4);
+      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " · " + (mem || []).join(" ") + " bought " + nyLabel(bought) + " (" + k0 + " candles of its past before it): the drawn line ends " + nyLabel(lastT) + " at " + got.toFixed(4)
+        + ", the members' own closes say " + want.toFixed(4) + " · the rebalanced line ends at " + rLast.toFixed(4);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; view = viewWas; _applyView(); _stockKey = ""; paint(); }
     log(ok, "group average: the switch shows beside a group only, and bought and held draws the basket's value", note);
@@ -604,11 +606,11 @@
       const bv = _shownBv; if (!bv || !bv.src || !bv.src._args) { return null; }
       const A = bv.src._args;
       const e = _indS.map[_indS.key(A[0], A[1], A[2], A[3], A[4], A[5], "sma:20")];   // the SMA's own request (one per indicator, 2026-10-11)
-      return e && !e.loading && e.cols && e.cols["sma:20"] ? { bv, sma: e.cols["sma:20"] } : null;
+      return e && !e.loading && e.cols && e.cols["sma:20"] ? { bv, sma: onSlots(e, bv).cols["sma:20"] } : null;   // the served array on the pane's slots, as the chart draws it (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29)
     };
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig same name";
+      const key = "⌀rig same name";
       chartGroupAvg("rig same name", rigRecipe(dates.length - 900, 1, 5), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indAdd").click();
@@ -622,7 +624,7 @@
       const own = second.sma.length === bv.n && ownOf(second) && (sgm(key).members || []).join(" ") !== memA;
       const other = Math.abs(first.sma[k] - second.sma[k]) > 1e-6;   // the test can tell the two baskets apart
       ok = nA > 0 && own && other;
-      note = "first basket (" + memA + "): " + nA + " candles · second (same name, " + (sgm(key).members || []).join(" ") + "): " + bv.n + " candles from " + bv.candles[0].date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
+      note = "first basket (" + memA + "): " + nA + " candles · second (same name, " + (sgm(key).members || []).join(" ") + "): " + bv.n + " slots from " + (bv.entryCandles[bv.candleFrom(0)] || {}).date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "two group averages with one name: the second basket's chart draws its own SMA 20, never the first basket's", note);
@@ -879,7 +881,7 @@
       };
       exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; _stockKey = "";
       click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);
-      await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!W.bv.candles[W.bv.n - 1].forming; }, 20000);
+      await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!(W.bv.candles[W.bv.n - 1] || {}).forming; }, 20000);
       L = drawn(); rangeL = $("stockRange").textContent;
       setView(days(dates.length - 463, dates.length - 337)); paint();                // a window in the past, its stretch ending long before today
       await until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && W.bv.src._args[3] != null; }, 20000);
@@ -890,12 +892,12 @@
       selectedTicker = wasTk; _stockKey = ""; setView(days(dates.length - 126, dates.length - 1, "1D"), true);
     }
     const liveAsk = urls.some(u => u.indexOf("t1=") < 0);
-    const shown = !!L && L.b === L.bv.n - 1 && !!L.bv.candles[L.bv.n - 1].forming;
-    const lastSettled = L ? (() => { for (let k = L.bv.n - 2; k >= 0; k--) { if (L.bv.candles[k].date <= dates[dates.length - 1]) { return k; } } return -1; })() : -1;   // the newest candle of a settled day (the day under way may hold several candles already)
-    const fakeT = L ? L.bv.candles[L.bv.n - 1].t : null;
+    const shown = !!L && L.b === L.bv.n - 1 && !!(L.bv.candles[L.bv.n - 1] || {}).forming;
+    const lastSettled = L ? (() => { for (let k = L.bv.n - 2; k >= 0; k--) { if (L.bv.candles[k] && L.bv.candles[k].date <= dates[dates.length - 1]) { return k; } } return -1; })() : -1;   // the newest candle of a settled day (the day under way may hold several candles already)
+    const fakeT = L ? (L.bv.candles[L.bv.n - 1] || {}).t : null;
     const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) === (fakeT >= _life[1] ? null : dayOf(fakeT)) && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;   // the candle under way takes its day from its own moment (none past the kept life) - never the last settled day by a clamp; between a close and the next open the fake candle begins inside the last kept day and reads that day
     const said = /last candle under way \(the feed runs 15 minutes behind\)/.test(rangeL);   // the header's note on a candle under way (its end ahead of the clock)
-    const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c.forming) && !P2.bv.candles.some(c => c.forming);
+    const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c && c.forming) && !P2.bv.candles.some(c => c && c.forming);
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
         (liveAsk ? "asked with no end" : "EVERY ASK BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
         + (shown ? " · drawn at the right edge" : " · NOT DRAWN at the live edge")
@@ -1520,7 +1522,7 @@
       if ($("mapAlone").checked) { $("mapAlone").click(); paint(); }
       const B0 = boxes(), top0 = topOf(), tilesOff = tilesN();
       okBoxes = mapStamp("group") === "super" && B0.length >= 1 && B0.every(b => b.members.length >= 2 && b.recipe && b.recipe.kind === "super" && typeof b.recipe.as_of === "number" && b.recipe.window >= 2 && !!b.recipe.res
-                && b.members.includes(b.recipe.name) && b.name === tickerOf(b.recipe.name) + " \u00b7 " + b.members.length + " \u00b7 since " + b.since && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(b.since));
+                && b.members.includes(b.recipe.name) && b.name === tickerOf(b.recipe.name) + " · " + b.members.length + " · since " + b.since && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(b.since));
       const inBoxes = B0.reduce((a, b) => a + b.members.length, 0), distinct = new Set(B0.flatMap(b => b.members)).size === inBoxes;
       const aloneCtl = $("aloneGrp").style.display !== "none" && !$("mapAlone").checked, noAlone = !top0.some(c => c.data.container), legOff = /not drawn/.test($("legClu").textContent);   // THE ALONE CHECKBOX: the grouping's own control, off by default - the sets' names alone are drawn, the legend says the alone are not drawn
       $("mapAlone").click(); paint();                                            // on: the alone names in their container, last
@@ -1534,7 +1536,7 @@
       const B1 = boxes(), day1 = dates[cur1], stood = B0.filter(b => b.since.slice(0, 10) < day1);   // born at or before the earlier moment: it stood there, the same set
       okSame = landed1 && stood.length >= 1 && stood.every(b => B1.some(c => c.since === b.since && c.members.join() === b.members.join()));
       notes.push(stood.length + " of them stood 60 slots earlier (" + day1 + ", " + B1.length + " sets then): the same members and birth there=" + okSame);
-      const b0 = B0[0], key = "\u2300" + b0.name;
+      const b0 = B0[0], key = "⌀" + b0.name;
       chartGroupAvg(b0.name, b0.recipe, "suite"); paint();
       const mem = await groupLanded(key, 120000);
       okChart = !!mem && mem.slice().sort().join() === b0.members.join();   // the header's recipe resolves on the server to exactly the box's names
@@ -1547,7 +1549,7 @@
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; selectedTicker = tkWas; view = viewWas; _applyView(); _stockKey = ""; paint();   // the stock charted before is charted again (the group-average step's restore)
     }
     log(okCtl && okBoxes && okOnce && okAlone && okSame && okChart, "superclusters: every box a set never apart in any tree of the window so far, fixed across moments, named by its leader, its header charting its recipe, the rest alone",
-        "control=" + okCtl + " \u00b7 boxes=" + okBoxes + " \u00b7 every name once=" + okOnce + " \u00b7 alone checkbox=" + okAlone + " \u00b7 fixed across moments=" + okSame + " \u00b7 header charts the set=" + okChart + " \u00b7 " + notes.join(" \u00b7 "));
+        "control=" + okCtl + " · boxes=" + okBoxes + " · every name once=" + okOnce + " · alone checkbox=" + okAlone + " · fixed across moments=" + okSame + " · header charts the set=" + okChart + " · " + notes.join(" · "));
   });
 
   await step("treemap: the tree nests, conserves the universe, collapses by room", async () => {
@@ -1804,7 +1806,7 @@
     try {
       $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      $("mapCurRes").value = "1W"; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); await until(() => _slots["1W"], 20000);   // the unit a press moves by: one week
+      $("mapCurRes").value = "1W"; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); await until(() => _slots[slotKey("1W")], 20000);   // the unit a press moves by: one week
       for (let w8 = 0; w8 < 8; w8++) { click($("back")); }   // eight weeks back first: the frame stepped INTO must be one this page has not named yet (names are fixed at first arrival - a frame first seen at the live edge keeps its leaders' names), and from the live edge nothing lies ahead
       paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 120000); paint();
@@ -1969,7 +1971,7 @@
       const deeper = st.fills.filter(f => f.depth >= 2).length;
       const g1 = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && g.__data__.depth === 1 && g.__data__.leaves().some(L => L.data && L.data.row && L.data.row.cl != null));   // the mean law on one box, recomputed from the rows the map holds
       let lawOk = false, lawNote = "no box";
-      if (g1) { const d = g1.__data__, vals = d.leaves().filter(L => L.data && L.data.row && L.data.row.cl != null && isFinite(L.data.row.cl)).map(L => L.data.row.cl); const m = d3.mean(vals); const f = st.fills.find(x => x.id === (d.data.id || d.data.name)); lawOk = !!f && Math.abs(f.mean - m) < 1e-12; lawNote = (d.data.name || "?") + ": mean of " + vals.length + " members " + (100 * m).toFixed(2) + "% \u00b7 the box's " + (f ? (100 * f.mean).toFixed(2) + "%" : "?"); }
+      if (g1) { const d = g1.__data__, vals = d.leaves().filter(L => L.data && L.data.row && L.data.row.cl != null && isFinite(L.data.row.cl)).map(L => L.data.row.cl); const m = d3.mean(vals); const f = st.fills.find(x => x.id === (d.data.id || d.data.name)); lawOk = !!f && Math.abs(f.mean - m) < 1e-12; lawNote = (d.data.name || "?") + ": mean of " + vals.length + " members " + (100 * m).toFixed(2) + "% · the box's " + (f ? (100 * f.mean).toFixed(2) + "%" : "?"); }
       const gOpen = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && !g.__data__.data.container && g.__data__.children && g.__data__.children.length > 1 && !g.querySelector("text") && !!g.querySelector("rect.solidbg"));   // an open, headed box: its fill must be exactly its members' footprint, below the header strip (the page draws the solidbg for an open box alone - a collapsed box too narrow for its header has no text either, and the first such box in the frame is the data's to choose: found 2026-10-27, NFLX 13 px wide)
       let footOk = false, footNote = "no open box";
       if (gOpen) { const d = gOpen.__data__, r = gOpen.querySelector("rect.solidfill"); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const c2 of d.children) { x0 = Math.min(x0, c2.x0); y0 = Math.min(y0, c2.y0); x1 = Math.max(x1, c2.x1); y1 = Math.max(y1, c2.y1); } footOk = Math.abs(+r.getAttribute("width") - (x1 - x0)) < 1e-6 && Math.abs(+r.getAttribute("height") - (y1 - y0)) < 1e-6 && Math.abs(+r.getAttribute("y") - (y0 - d.y0)) < 1e-6 && (y0 - d.y0) > 0 && !!gOpen.querySelector("rect.solidbg"); footNote = (d.data.name || "?") + ": fill " + Math.round(+r.getAttribute("width")) + "x" + Math.round(+r.getAttribute("height")) + " = its members' footprint, header strip " + Math.round(y0 - d.y0) + "px kept dark"; }
@@ -1978,7 +1980,7 @@
       const flatBoxes = window.__solidTiles.boxes, flatLeaves = $("map").querySelectorAll("g.leaf").length;
       const otherG = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && g.__data__.data.container), otherOk = !otherG || !!otherG.querySelector("rect.solidfill");   // the "other" container is a box like any other: one tile, never a black hole
       ok = hiddenUnderSectors && leavesBefore > 10 && leavesSolid === 0 && fillsOk && orderOk && deeper > 0 && valued > 3 && lawOk && footOk && flatBoxes > 3 && flatLeaves === 0 && otherOk;
-      note = "hidden under GICS=" + hiddenUnderSectors + " \u00b7 tree: " + leavesBefore + " member tiles -> " + leavesSolid + " \u00b7 " + st.boxes + " solid boxes (" + valued + " valued, " + deeper + " nested), fills=" + fillsOk + ", children after parents=" + orderOk + " \u00b7 " + lawNote + " \u00b7 " + footNote + " \u00b7 all clusters: " + flatBoxes + " boxes, " + flatLeaves + " member tiles, other filled=" + otherOk;
+      note = "hidden under GICS=" + hiddenUnderSectors + " · tree: " + leavesBefore + " member tiles -> " + leavesSolid + " · " + st.boxes + " solid boxes (" + valued + " valued, " + deeper + " nested), fills=" + fillsOk + ", children after parents=" + orderOk + " · " + lawNote + " · " + footNote + " · all clusters: " + flatBoxes + " boxes, " + flatLeaves + " member tiles, other filled=" + otherOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("clusterTile").value = wasT; $("clusterTile").dispatchEvent(new Event("input")); $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", note);
@@ -2039,7 +2041,7 @@
         && d2.unit !== "atr" && d2.period === 1.5 && indSpec(d2, 0, 10) === "swings:1.5" && d3.unit === "atr" && d3.period === 2
         && d4.unit === "wig" && d4.period === 1 && indSpec(d4, 0, 10) === "swingswig:1" && /1\u00d7wiggle/.test(indLabel(d4))
         && /1\u00d7ATR/.test(indLabel(d1)) && /1\.5%/.test(indLabel(d2)) && lblAtr === "k" && lblPct === "thr" && lblWig === "k" && unitTxt() === "\u00d7wiggle";   // THE UNIT COMES FIRST (b20a5f5): the dropdown names it (\u00d7ATR / \u00d7wiggle / %), the box carries only its letter - k on a unit, thr on a percent
-      note = "added " + (activeInds.length - n0) + ": " + [d1, d2, d3, d4].map(indLabel).join(" \u00b7 ") + " \u00b7 specs " + [indSpec(d1, 0, 10), indSpec(d2, 0, 10), indSpec(d3, 0, 10), indSpec(d4, 0, 10)].join(",") + " \u00b7 box labels " + lblAtr + " / " + lblPct + " / " + lblWig;
+      note = "added " + (activeInds.length - n0) + ": " + [d1, d2, d3, d4].map(indLabel).join(" · ") + " · specs " + [indSpec(d1, 0, 10), indSpec(d2, 0, 10), indSpec(d3, 0, 10), indSpec(d4, 0, 10)].join(",") + " · box labels " + lblAtr + " / " + lblPct + " / " + lblWig;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", note);
@@ -2069,8 +2071,8 @@
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const cols = r && r.cols ? Object.keys(r.cols) : [];
       const answered = cols.includes(spec + ":sig") && cols.includes(spec + ":stop") && !!(r.meta && r.meta[spec] && r.meta[spec].stop === "trail");
-      ok = stopHiddenUnderSwings && stopShown && boxesHiddenUnderNone && distShown && barsShown && !!d && spec === "swturnwigtrailatr:2,1.5~xnext_open/resting/replaced" && /swing turn 2\u00d7wiggle on highs and lows \u00b7 trailing 1\.5\u00d7ATR/.test(indLabel(d)) && brought && answered;
-      note = "stop conjured under a reader=" + stopShown + " (hidden under swings=" + stopHiddenUnderSwings + ") \u00b7 boxes: none->" + boxesHiddenUnderNone + " trailing->" + distShown + " time->" + barsShown + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 swings chip brought=" + brought + " \u00b7 server answered=" + answered + " (" + cols.length + " cols)";
+      ok = stopHiddenUnderSwings && stopShown && boxesHiddenUnderNone && distShown && barsShown && !!d && spec === "swturnwigtrailatr:2,1.5~xnext_open/resting/replaced" && /swing turn 2\u00d7wiggle on highs and lows · trailing 1\.5\u00d7ATR/.test(indLabel(d)) && brought && answered;
+      note = "stop conjured under a reader=" + stopShown + " (hidden under swings=" + stopHiddenUnderSwings + ") · boxes: none->" + boxesHiddenUnderNone + " trailing->" + distShown + " time->" + barsShown + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · swings chip brought=" + brought + " · server answered=" + answered + " (" + cols.length + " cols)";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing readers: the stop conjures with a reader, its boxes with the stop; a reader brings its swings chip; the spec composes and the server answers with the state and the stop", note);
@@ -2117,11 +2119,11 @@
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D" + winQ("2025-06-02", "2026-09-30") + "&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, rects = (r.rects || {})[spec] || [], m2 = (r.meta || {})[spec2] || {};
       ok = inputShown && closesFixed && freed && waits && refused && noCloseExit && noIbkr && flagshipClear && asks && refused2
-        && spec === "swturnwigtrailwig:2,0.5~xresting/resting/trailing/hit" && /resting buy \u00b7 exits resting \u00b7 IBKR trailing stop \u00b7 unclear minute: stop hit/.test(indLabel(d))
-        && spec2 === "swturnwigtrailwig:2,0.5~xnext_open/resting/replaced" && /buy at the next open \u00b7 exits resting \u00b7 stop replaced at each decision/.test(indLabel(d2)) && !/unclear/.test(indLabel(d2))
+        && spec === "swturnwigtrailwig:2,0.5~xresting/resting/trailing/hit" && /resting buy · exits resting · IBKR trailing stop · unclear minute: stop hit/.test(indLabel(d))
+        && spec2 === "swturnwigtrailwig:2,0.5~xnext_open/resting/replaced" && /buy at the next open · exits resting · stop replaced at each decision/.test(indLabel(d2)) && !/unclear/.test(indLabel(d2))
         && m.engine === true && m.reads === "decides at each candle's close, on the whole candle" && !m.error && rects.length > 0 && m2.engine === true && !m2.error;
       note = "input=" + inputShown + " closesFixed=" + closesFixed + " freed=" + freed + " waits=" + waits + " refused=" + refused + " noCloseExit=" + noCloseExit + " noIbkr=" + noIbkr + " flagshipClear=" + flagshipClear + " asks=" + asks + " refused2=" + refused2
-        + " \u00b7 specs " + spec + " / " + spec2 + " \u00b7 labels '" + (d ? indLabel(d) : "?") + "' / '" + (d2 ? indLabel(d2) : "?") + "' \u00b7 engine=" + m.engine + "/" + m2.engine + " reads '" + m.reads + "' errors=" + m.error + "/" + m2.error + " trades " + rects.length + " \u00b7 unclear says '" + uText() + "' decides '" + $("indDecides").textContent + "'";
+        + " · specs " + spec + " / " + spec2 + " · labels '" + (d ? indLabel(d) : "?") + "' / '" + (d2 ? indLabel(d2) : "?") + "' · engine=" + m.engine + "/" + m2.engine + " reads '" + m.reads + "' errors=" + m.error + "/" + m2.error + " trades " + rects.length + " · unclear says '" + uText() + "' decides '" + $("indDecides").textContent + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).value = v; }); $("indReenter").checked = reWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, EXEC_STEP, note);
@@ -2154,8 +2156,8 @@
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {}, f = followsTurns((r.rects || {})[spec] || [], (r.marks || {})[specW] || []);
       ok = offered && fixed && spec === "swturnvwwig:2~xnext_open/next_open" && specW === "swingsvwwig:2" && /on VWAP/.test(indLabel(d)) && /on VWAP/.test(indLabel(sw))
         && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok;
-      note = "offered=" + offered + " fixed=" + fixed + " specs " + spec + " / " + specW + " \u00b7 labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' \u00b7 engine=" + m.engine + " vwap=" + m.vwap + "/" + mw.vwap
-        + " errors=" + m.error + "/" + mw.error + " turn size " + m.thrLast + " = " + mw.thrLast + " \u00b7 " + f.n + " closed trades, each one bar after its turn=" + f.ok;
+      note = "offered=" + offered + " fixed=" + fixed + " specs " + spec + " / " + specW + " · labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' · engine=" + m.engine + " vwap=" + m.vwap + "/" + mw.vwap
+        + " errors=" + m.error + "/" + mw.error + " turn size " + m.thrLast + " = " + mw.thrLast + " · " + f.n + " closed trades, each one bar after its turn=" + f.ok;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).value = v; }); $("indReenter").checked = reWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, VW_STEP, note);
@@ -2259,7 +2261,7 @@
         res.push({ S, ok: !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok, n: f.n, thr: [m.thrLast, mw.thrLast], err: m.error || mw.error });
       }
       ok = cut && res.every(x => x.ok);
-      note = "cut=" + cut + " (" + cs.slice(0, 7).map(c => wallHM(c.t) + "-" + wallHM(c.tEnd)).join(", ") + ") \u00b7 " + res.map(x => x.S + ": " + x.n + " closed trades, follows=" + x.ok + " turn " + x.thr.join(" = ") + (x.err ? " ERR " + x.err : "")).join(" \u00b7 ");
+      note = "cut=" + cut + " (" + cs.slice(0, 7).map(c => wallHM(c.t) + "-" + wallHM(c.tEnd)).join(", ") + ") · " + res.map(x => x.S + ": " + x.n + " closed trades, follows=" + x.ok + " turn " + x.thr.join(" = ") + (x.err ? " ERR " + x.err : "")).join(" · ");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, CUT_STEP, note);
   });
@@ -2286,8 +2288,8 @@
       const alternate = rects.every((x, i2) => i2 === 0 || x.side !== rects[i2 - 1].side) && rects.every((x, i2) => i2 === 0 || x.a === rects[i2 - 1].b + 1);   // bidirectional under the law (2026-09-30): the sides alternate and every rect opens at the open of the candle after the last one's exit (the turn that ended one side is the other side's trigger; its entry is the next open)
       _stockKey = ""; paint();
       const hatched = await until(() => document.querySelector("#priceChart rect[fill^='url(#hatch-']"), 60000);
-      ok = sideHiddenUnderSwings && sideShown && !!d && d.side === "both" && spec === "swturnbothwig:2~xnext_open/resting" && /swing turn 2\u00d7wiggle on highs and lows \u00b7 bidirectional/.test(indLabel(d)) && vals.has(1) && vals.has(-1) && sides.has("long") && sides.has("short") && gainOk && alternate && hatched;
-      note = "side conjured under a reader=" + sideShown + " (hidden under swings=" + sideHiddenUnderSwings + ") \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 position values " + [...vals].join(",") + " \u00b7 " + rects.length + " rects, sides " + [...sides].join(",") + ", gains right=" + gainOk + ", alternating and contiguous=" + alternate + " \u00b7 short boxes hatched=" + hatched;
+      ok = sideHiddenUnderSwings && sideShown && !!d && d.side === "both" && spec === "swturnbothwig:2~xnext_open/resting" && /swing turn 2\u00d7wiggle on highs and lows · bidirectional/.test(indLabel(d)) && vals.has(1) && vals.has(-1) && sides.has("long") && sides.has("short") && gainOk && alternate && hatched;
+      note = "side conjured under a reader=" + sideShown + " (hidden under swings=" + sideHiddenUnderSwings + ") · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · position values " + [...vals].join(",") + " · " + rects.length + " rects, sides " + [...sides].join(",") + ", gains right=" + gainOk + ", alternating and contiguous=" + alternate + " · short boxes hatched=" + hatched;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indSide").value = sideWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
     log(ok, "swing readers: the side select conjures with a reader; bidirectional composes into the spec and the label; the server answers a position of both sides with long and short rects, a short's gain the fall; the short boxes are hatched on the chart", note);
@@ -2323,7 +2325,7 @@
   await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
     const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
     let ok = false, note = "";
-    const head = () => { const m = $("stockRange").textContent.match(/^(.+?) \u2192 (.+?) \u00b7 (\d+) candles/); return m ? m[1] + " \u2192 " + m[2] : null; };   // the window's first and last candle, as the readout says them
+    const head = () => { const m = $("stockRange").textContent.match(/^(.+?) \u2192 (.+?) · (\d+) candles/); return m ? m[1] + " \u2192 " + m[2] : null; };   // the window's first and last candle, as the readout says them
     const landed = t => until(() => { const W = drawn(); return !!W && !!W.bv.src && W.bv.src._args[0] === t && !W.bv.src.loading && !!head(); }, 30000);
     try {
       selectedTicker = ID.AAPL; setView(days(dates.length - 385, dates.length - 260, "1D"), true); paint();
@@ -2348,7 +2350,7 @@
       ok = daily && still && dragged;
       note = "daily: the header, a stock, another after the date moved - the window the same=" + daily + " | 2-hour at " + dates[dates.length - 400] + ": " + h0 + ", after four clicks " + hs.join(" / ") + " =" + still + " | dragged to " + hd + ", a click: " + hd2 + " =" + dragged;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { thumb("slider", sliderWas); delete INSTR["\u2300rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    finally { thumb("slider", sliderWas); delete INSTR["⌀rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, "a click charts the name, nothing else: the window stays through a basket's header, stock clicks and a moved treemap date; on a 2-hour chart in the past four clicks leave it in place and a dragged window stays through a click", note);
   });
 
@@ -2433,7 +2435,7 @@
       const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwigfixedpct:2,0.5~xnext_open/resting"] || []).length;
       const wait = (r.cols || {})[spec + ":wait"] || [], waiting = wait.filter(v => v != null).length, m = r.meta && r.meta[spec];
       ok = hiddenWithoutStop && hiddenWithTime && shownWithFixed && !!d && d.reenter === true && spec === "swturnwigfixedpctre:2,0.5~xnext_open/resting" && /fixed 0\.5% \u2192 re-enter/.test(indLabel(d)) && n > nPlain && waiting > 0 && !!m && m.re === true && m.reentries > 0 && n === nPlain + m.reentries;
-      note = "re-enter: hidden without a stop=" + hiddenWithoutStop + ", hidden with time=" + hiddenWithTime + ", shown with fixed=" + shownWithFixed + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rects " + n + " = " + nPlain + " without the option + " + (m && m.reentries) + " re-entries \u00b7 " + waiting + " bars with a resting level";
+      note = "re-enter: hidden without a stop=" + hiddenWithoutStop + ", hidden with time=" + hiddenWithTime + ", shown with fixed=" + shownWithFixed + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · rects " + n + " = " + nPlain + " without the option + " + (m && m.reentries) + " re-entries · " + waiting + " bars with a resting level";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indReenter").checked = reWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing turn: re-enter conjures with a stop that can stop out; fixed 0.5 % -> re-enter composes into the spec and the label; the server re-enters after stop-outs and serves the resting level while it waits", note);
@@ -2460,7 +2462,7 @@
       turns.forEach(x => { if (down[x.b] && Math.abs(x.p1 - down[x.b].lvl) < 1e-6) { atLevel++; } else if (down[x.b] && Math.abs(x.p1 - openR(x.b)) < 1e-6 && down[x.b].lvl >= openR(x.b) - 1e-9) { atOpenThrough++; } else if (down[x.b - 1]) { atOpen++; } else { stray++; } });   // THE ONE READING (2026-09-30): the entry is the open; a bar that opened through the confirmation level takes the position out at that open at once
       const flagged = rects.filter(x => x.re === true).length;
       ok = waiting > 0 && against === 0 && !!m && m.reentries > 0 && turns.length > 0 && stray === 0 && flagged === m.reentries;
-      note = waiting + " bars with a resting level, " + against + " against the leg \u00b7 " + (m && m.reentries) + " re-entries, " + flagged + " boxes flagged \u00b7 " + turns.length + " swing-end exits: " + atLevel + " at the confirmation level, " + atOpenThrough + " at the open the bar opened through it, " + atOpen + " at the next open, " + stray + " stray";
+      note = waiting + " bars with a resting level, " + against + " against the leg · " + (m && m.reentries) + " re-entries, " + flagged + " boxes flagged · " + turns.length + " swing-end exits: " + atLevel + " at the confirmation level, " + atOpenThrough + " at the open the bar opened through it, " + atOpen + " at the next open, " + stray + " stray";
     } catch (e) { note = "error: " + e; }
     log(ok, "re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up; a re-entered position leaves with its swing; the box says it is a re-entry", note);
   });
@@ -2489,7 +2491,7 @@
       const mb = rb.meta && rb.meta["swbreakwiglate:1,2~xnext_open/resting"], nb = ((rb.rects || {})["swbreakwiglate:1,2~xnext_open/resting"] || []).length, nb0 = ((rb0.rects || {})["swbreakwig:1~xnext_open/resting"] || []).length, hollowB = ((rb.marks || {})["swbreakwiglate:1,2~xnext_open/resting"] || []).filter(x => x.hollow && /late|no turn/.test(x.note || ""));
       ok = boxForBreak && hiddenForEma && conjuredChecked && !!d && d.late === 2 && spec === "swturnwiglate:1,2~xnext_open/resting" && /delay \u2264 2 candles/.test(indLabel(d)) && !!m && m.late === 2 && m.lateSkipped > 0 && hollow.length === m.lateSkipped && n < nPlain
         && !!mb && mb.late === 2 && mb.lateSkipped > 0 && hollowB.length === mb.lateSkipped && nb < nb0;
-      note = "the checkbox alone for the break=" + boxForBreak + ", nothing for an EMA=" + hiddenForEma + ", checked conjures the number=" + conjuredChecked + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 turn: " + (m && m.lateSkipped) + " refused (" + hollow.length + " hollow), rects " + n + " vs " + nPlain + " \u00b7 break: " + (mb && mb.lateSkipped) + " refused (" + hollowB.length + " hollow), rects " + nb + " vs " + nb0;
+      note = "the checkbox alone for the break=" + boxForBreak + ", nothing for an EMA=" + hiddenForEma + ", checked conjures the number=" + conjuredChecked + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · turn: " + (m && m.lateSkipped) + " refused (" + hollow.length + " hollow), rects " + n + " vs " + nPlain + " · break: " + (mb && mb.lateSkipped) + " refused (" + hollowB.length + " hollow), rects " + nb + " vs " + nb0;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indLate").value = lateWas; $("indLateOn").checked = onWas; $("indLateOn").dispatchEvent(new Event("change")); $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing turn and break: the max delay is a checkbox on both readers that conjures its number (a count of candles); delay <= 2 candles composes into the spec, the params and the label; the server refuses the turns confirmed late and the breaks that came late after their turn, marks them hollow", note);
@@ -2513,7 +2515,7 @@
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /last low/.test(x.note || ""));
       const plainAt = new Set(plain.map(x => x.a)), subset = rects.every(x => plainAt.has(x.a));
       ok = hiddenForBreak && shownForTurn && !!d && d.trend === true && spec === "swturnwigtrend:2~xnext_open/resting" && /higher low/.test(indLabel(d)) && !!m && m.trend === true && m.trendSkipped > 0 && hollow.length === m.trendSkipped && hollow.every(x => x.lvl != null) && rects.length > 0 && rects.length < plain.length && subset;
-      note = "box: hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.trendSkipped) + " refused (" + hollow.length + " hollow), rects " + rects.length + " of the plain " + plain.length + ", every taken turn a plain one=" + subset;
+      note = "box: hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · " + (m && m.trendSkipped) + " refused (" + hollow.length + " hollow), rects " + rects.length + " of the plain " + plain.length + ", every taken turn a plain one=" + subset;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indTrend").checked = trendWas; $("indLate").value = lateWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", note);
@@ -2544,7 +2546,7 @@
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /^skipped: leg /.test(x.note || ""));
       const armedOk = rects.every(x => wait[x.a] == null || (x.side === "long" ? x.p0 >= wait[x.a] - 1e-9 : x.p0 <= wait[x.a] + 1e-9));
       ok = hiddenForEma && shownForTurn && shownForBreak && numbersHidden && numbersShown && !!d && !!d.rng && d.rng.m === 1.5 && d.rng.n === 4 && spec === "swbreakwigrng:2,1.5,4~xnext_open/resting" && /skip ranges 1\.5\u00d7 the last 4 legs/.test(indLabel(d)) && !!m && Array.isArray(m.rng) && m.rng[0] === 1.5 && m.rng[1] === 4 && m.rngSkipped > 0 && hollow.length === m.rngSkipped && m.rngArmed > 0 && armedOk;
-      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the turn=" + shownForTurn + ", for the break=" + shownForBreak + ", numbers only while checked=" + (numbersHidden && numbersShown) + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.rngSkipped) + " refused (" + hollow.length + " hollow), " + (m && m.rngArmed) + " armed fills, each at or beyond its resting level=" + armedOk + " \u00b7 rects " + rects.length;
+      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the turn=" + shownForTurn + ", for the break=" + shownForBreak + ", numbers only while checked=" + (numbersHidden && numbersShown) + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · " + (m && m.rngSkipped) + " refused (" + hollow.length + " hollow), " + (m && m.rngArmed) + " armed fills, each at or beyond its resting level=" + armedOk + " · rects " + rects.length;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indRng").checked = rngWas; $("indRng").dispatchEvent(new Event("change")); $("indBB").checked = bbWas; $("indLateOn").checked = lateWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "skip ranges: the checkbox conjures for both readers and brings up its margin and legs; checked, the two numbers compose into the spec after the band's and the chip says them; the server refuses the entries whose leg has not outgrown the waves, hollow with the leg and the waves, arms them, and every armed fill sits at or beyond its resting level", note);
@@ -2569,7 +2571,7 @@
       let onClose = 0, spikes = 0;
       for (let t = 1; t + 1 < zc.length; t++) { if (zc[t] != null && zc[t - 1] != null && zc[t + 1] != null && (zc[t] - zc[t - 1]) * (zc[t + 1] - zc[t]) < 0) { spikes++; if (Math.abs(zc[t] - bars[t].c) < 1e-6) { onClose++; } } }
       ok = viewFree && oldSays && /on closes/.test(indLabel(sdC)) && /on highs and lows/.test(indLabel(sdW)) && !!mc && mc.closes === true && !!mw && mw.closes !== true && mc.thrLast === mw.thrLast && spikes > 20 && onClose === spikes && pc.length > 0 && JSON.stringify(pc.map(x => x.t)) !== JSON.stringify(pw.map(x => x.t));
-      note = "specs in candles " + w1 + " / " + c1 + ", on the line " + w2 + " / " + c2 + " \u00b7 a chip from before: spec " + indSpec(old, 0, 10) + ", label '" + indLabel(old) + "' \u00b7 turn size " + (mw && mw.thrLast) + " = " + (mc && mc.thrLast) + " \u00b7 " + spikes + " pivots on closes, " + onClose + " of them at the bar's close \u00b7 turns " + pw.length + " on highs and lows, " + pc.length + " on closes";
+      note = "specs in candles " + w1 + " / " + c1 + ", on the line " + w2 + " / " + c2 + " · a chip from before: spec " + indSpec(old, 0, 10) + ", label '" + indLabel(old) + "' · turn size " + (mw && mw.thrLast) + " = " + (mc && mc.thrLast) + " · " + spikes + " pivots on closes, " + onClose + " of them at the bar's close · turns " + pw.length + " on highs and lows, " + pc.length + " on closes";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("viewMode").value = viewWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, the turn size is the same as on the highs and lows; a chip made before the input asks for nothing and says so", note);
@@ -2583,7 +2585,7 @@
       const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&at=" + _calT.post[last]).then(x => x.json())));
       const S = new Set(sp.names), M = new Set(mx.names), W = new Set(wd.names), extra = [...M].filter(t => !S.has(t));
       ok = optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
-      note = "map options " + optsOf("mapUniverse") + " \u00b7 pane options " + optsOf("cmUniverse") + " \u00b7 last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) \u00b7 label '" + uniLabel("sp500macro") + "'";
+      note = "map options " + optsOf("mapUniverse") + " · pane options " + optsOf("cmUniverse") + " · last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) · label '" + uniLabel("sp500macro") + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", note);
   });
@@ -2611,7 +2613,7 @@
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const m = r.meta && r.meta[spec], hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && x.note === "waiting for the small turn");
       ok = hiddenUnderAuto && closedHidden && guardHiddenWithoutRe && guardShownWithRe && /wiggle/.test(unitEcho) && !!d && !!d.small && d.small.k === 1 && d.small.e === true && d.small.r === true && spec === "swturnwigtrailwigresmesmr:3,1,1~xnext_open/resting/replaced" && /small swing 1\u00d7wiggle times the entry, guards the re-entry/.test(indLabel(d)) && brought === "1,3" && !!m && m.small === 1 && m.smallWaited > 0 && hollow.length === m.smallWaited && m.smallArmed > 0 && m.smallArmed <= m.smallWaited;
-      note = "hidden under auto=" + hiddenUnderAuto + ", number and rules only while checked=" + closedHidden + ", the guard only with re-enter=" + (guardHiddenWithoutRe && guardShownWithRe) + " \u00b7 unit echo '" + unitEcho + "' \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 swings chips brought " + brought + " \u00b7 " + (m && m.smallWaited) + " events waited (" + hollow.length + " hollow), " + (m && m.smallArmed) + " filled at a small turn";
+      note = "hidden under auto=" + hiddenUnderAuto + ", number and rules only while checked=" + closedHidden + ", the guard only with re-enter=" + (guardHiddenWithoutRe && guardShownWithRe) + " · unit echo '" + unitEcho + "' · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · swings chips brought " + brought + " · " + (m && m.smallWaited) + " events waited (" + hollow.length + " hollow), " + (m && m.smallArmed) + " filled at a small turn";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).checked = v; }); $("indStop").value = stopWas; $("indStop").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "the small swing: its checkbox conjures the size (the reader's own unit echoed as text) and the two rules, the re-entry's guard only while re-enter is on, none of it under an auto unit; both rules compose into the spec after skip ranges with one number; the reader brings the small swings chip; the server arms every event and fills at a small turn", note);
@@ -2639,7 +2641,7 @@
       const csA = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json()), openA = i => (csA.candles[i] || {}).o;
       const brkOk = brk.every(x => wait[x.a - 1] != null && Math.abs(x.p0 - openA(x.a)) < 1e-6);   // THE ONE READING (2026-09-30): the break level rested the day before, the entry is that day's open (a market-on-open)
       ok = hiddenForEma && shownForBreak && shownForTurn && !!d && d.alb === true && spec === "swturnwigtrailwigrealb:2,1~xnext_open/resting/replaced" && /after a loss, only a break/.test(indLabel(d)) && !!m && m.alb === true && m.albSkipped > 0 && hollow.length === m.albSkipped && hollow.every(x => x.lvl != null) && m.albBreaks > 0 && brk.length === m.albBreaks && brkOk && rects.length < plain.length;
-      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the break=" + shownForBreak + ", for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.albSkipped) + " turns refused (" + hollow.length + " hollow), " + (m && m.albBreaks) + " break entries (" + brk.length + " flagged boxes, each the open after the day its level rested=" + brkOk + ") \u00b7 rects " + rects.length + " vs the plain " + plain.length;
+      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the break=" + shownForBreak + ", for the turn=" + shownForTurn + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · " + (m && m.albSkipped) + " turns refused (" + hollow.length + " hollow), " + (m && m.albBreaks) + " break entries (" + brk.length + " flagged boxes, each the open after the day its level rested=" + brkOk + ") · rects " + rects.length + " vs the plain " + plain.length;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).checked = v; }); $("indStop").value = stopWas; $("indStop").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at the open after the day the level was reached", note);
@@ -2679,7 +2681,7 @@
       saveView(); const saved = JSON.parse(localStorage.getItem(VIEWKEY));
       const carried = !!saved.cur && saved.cur.rank === paneSlots("rank").ends[iL];   // the List's cursor saved as its moment
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
-      note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " \u00b7 sync puts the panes at the List's date=" + adopted + " \u00b7 a later map scrub leaves the List=" + mirrored + " \u00b7 layout carries the scrubbed cursor=" + carried;
+      note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " · sync puts the panes at the List's date=" + adopted + " · a later map scrub leaves the List=" + mirrored + " · layout carries the scrubbed cursor=" + carried;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { thumb("slider", sWas); thumb("cmSlider", cWas); cmAtSync(); thumb("rankSlider", rWas); rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
@@ -2701,8 +2703,8 @@
       const cl = c.candles.map(k => k.c), t = cl.length - 1, w = cl.slice(t - 19, t + 1), m = w.reduce((s2, v) => s2 + v, 0) / 20, sd = Math.sqrt(w.reduce((s2, v) => s2 + (v - m) * (v - m), 0) / 20);
       const mid = r.cols[spec + ":mid"], up = r.cols[spec + ":up"], lo = r.cols[spec + ":lo"];
       const math = Math.abs(mid[t] - m) < 1e-6 && Math.abs(up[t] - (m + 2 * sd)) < 1e-6 && Math.abs(lo[t] - (m - 2 * sd)) < 1e-6 && mid[18] == null && mid[19] != null;
-      ok = hiddenForSma && opened && !!d && d.sigma === 2 && spec === "boll:20,2" && indLabel(d) === "Bollinger 20 \u00b7 2\u03c3" && math;
-      note = "sigma box hidden for SMA=" + hiddenForSma + ", Bollinger opens at window 20 / sigma 2=" + opened + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 last bar mid " + mid[t].toFixed(2) + " up " + up[t].toFixed(2) + " lo " + lo[t].toFixed(2) + " = the closes' own mean +- 2 sd: " + math;
+      ok = hiddenForSma && opened && !!d && d.sigma === 2 && spec === "boll:20,2" && indLabel(d) === "Bollinger 20 · 2\u03c3" && math;
+      note = "sigma box hidden for SMA=" + hiddenForSma + ", Bollinger opens at window 20 / sigma 2=" + opened + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · last bar mid " + mid[t].toFixed(2) + " up " + up[t].toFixed(2) + " lo " + lo[t].toFixed(2) + " = the closes' own mean +- 2 sd: " + math;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
@@ -2794,9 +2796,9 @@
         const wentBack = view.b !== "live";
         await drag([-200, -800, -2000, -4000, -8000], () => cnt.push(slots()));   // and far past the newest candle: it stops there, live (during the session the stretches it crosses land as it moves)
         if (!cnt.every(x => x === n0) || !wentBack || view.b !== "live") { bad.push(size + ": a drag back then past the newest candle - " + cnt.join(",") + " slots of " + n0 + ", back=" + wentBack + ", " + (view.b === "live" ? "live" : "not live")); }
-        const W = _drawnWin, lab = W.bv.candles.slice(Math.max(0, W.a), W.b + 1).filter(c => c.label !== startOf(c));
+        const W = _drawnWin, lab = W.bv.candles.slice(Math.max(0, W.a), W.b + 1).filter(c => c && c.label !== startOf(c));
         if (lab.length) { bad.push(size + ": labels not the candle's start - " + lab.slice(0, 2).map(c => c.label + " for " + startOf(c)).join(", ")); }
-        const ticks = [...document.querySelectorAll("#priceChart text")].filter(t => /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(t.textContent)).map(t => t.getBBox()).sort((p, q) => p.x - q.x);
+        const ticks = [...document.querySelectorAll("#priceChart text.xtick")].map(t => t.getBBox()).sort((p, q) => p.x - q.x);   // the time axis's ticks (THE AXES AS IBKR SHOWS THEM, 2026-10-29)
         if (ticks.some((t, i) => i > 0 && t.x < ticks[i - 1].x + ticks[i - 1].width)) { bad.push(size + ": axis labels overlap"); }
         const uW = async r => fetch("/window?res=" + r + "&n=1&end=live&eth=0").then(x => x.json());   // the newest slot of a size (its start `a`) and the latest traded moment (`now`)
         const same = async (u, r) => (await uW(r)).a === u.a;                 // the newest slot is still the one it was: a forward landing is judged live only then (a minute can tick between two presses)
@@ -2821,15 +2823,15 @@
         const S = _drawnWin, pa = Math.max(0, S.a) + 2, pb = Math.min(S.b, pa + 20), ca = S.bv.candles[pa], cb = S.bv.candles[pb];
         if (!ca || !cb || pb - pa < 5) { bad.push(size + ": too few candles to select from (" + S.a + ".." + S.b + ")"); continue; }
         applySelZoom(pa, pb); await until(() => slots() === pb - pa + 1, 300000); await landed();
-        const D = _drawnWin, got = D.bv.candles.slice(Math.max(0, D.a), D.b + 1);
+        const D = _drawnWin, got = D.bv.candles.slice(Math.max(0, D.a), D.b + 1).filter(Boolean);
         if (!got.length || got[0].t !== ca.t || got[got.length - 1].t !== cb.t) { bad.push(size + ": a selection of candles " + ca.label + " .. " + cb.label + " drew " + (got.length ? got[0].label + " .. " + got[got.length - 1].label : "nothing")); }
         await past();
         n0 = slots();
-        stepToStart(); await until(() => _drawnWin && _drawnWin.a < 0 && !_drawnWin.pending, 300000); await landed();
-        if (slots() !== N || _drawnWin.b !== 0) { bad.push(size + ": start - " + slots() + " slots of " + N + ", the last drawn slot " + _drawnWin.b + " (the first candle is 0)"); }
+        stepToStart(); await until(() => _drawnWin && !_drawnWin.pending && _drawnWin.bv.candleFrom(0) === 0 && _drawnWin.b === _drawnWin.bv.sk[0], 300000); await landed();
+        if (slots() !== N || _drawnWin.b !== _drawnWin.bv.sk[0]) { bad.push(size + ": start - " + slots() + " slots of " + N + ", the last drawn slot " + _drawnWin.b + " (the first candle's slot is " + _drawnWin.bv.sk[0] + ")"); }
         const back = [];
         await drag([200, 800, 2000], () => back.push(slots()));
-        if (!back.every(x => x === N) || _drawnWin.b < 0) { bad.push(size + ": a drag past the first candle - " + back.join(",") + " slots of " + N + ", the last drawn slot " + _drawnWin.b); }
+        if (!back.every(x => x === N) || _drawnWin.bv.candleTo(_drawnWin.b) < 0) { bad.push(size + ": a drag past the first candle - " + back.join(",") + " slots of " + N + ", the last drawn slot " + _drawnWin.b + " holds or follows no candle"); }
       }
       ok = bad.length === 0;
       note = ok ? "every size held to the same result" : bad.join(" | ");
@@ -2997,7 +2999,7 @@
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres);   // the first swings indicator a rule can read - the step's own, or one a restored layout holds (one on another source is not)
       const words = await until(() => [sw0, sw, q].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);   // the words are the server's: asked when the editor opens
-      const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: at the moment " + ruleLabel(sw0) + " turns up   \u00b7   sell: at the moment " + ruleLabel(sw0) + " turns down";
+      const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: at the moment " + ruleLabel(sw0) + " turns up   ·   sell: at the moment " + ruleLabel(sw0) + " turns down";
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
       const set = (p2, f, v) => { const e2 = el(p2, f); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
@@ -3066,7 +3068,7 @@
       set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s20.id));
       execUI(set, d, "next_open", "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d);
-      const textOk = text === "buy: at the moment " + ruleLabel(mc) + " line crosses above the signal, if close \u00b7 as the chart is above " + ruleLabel(s20) + "   \u00b7   sell: at the moment " + ruleLabel(mc) + " line crosses below the signal";
+      const textOk = text === "buy: at the moment " + ruleLabel(mc) + " line crosses above the signal, if close · as the chart is above " + ruleLabel(s20) + "   ·   sell: at the moment " + ruleLabel(mc) + " line crosses below the signal";
       const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10);
       const [r, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -3113,7 +3115,7 @@
       set("buy.0.when", "obj", String(s200.id));
       set("sell.0.while.0", "chip", String(e50.id)); set("sell.0.while.0", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
       execUI(set, d, "next_open", "next_open");
-      const text = ruleText(d), textOk = text === "buy: at the moment " + ruleLabel(e50) + " crosses above " + ruleLabel(s200) + "   \u00b7   sell: at the moment " + ruleLabel(e50) + " crosses below " + ruleLabel(s200);
+      const text = ruleText(d), textOk = text === "buy: at the moment " + ruleLabel(e50) + " crosses above " + ruleLabel(s200) + "   ·   sell: at the moment " + ruleLabel(e50) + " crosses below " + ruleLabel(s200);
       const cj = await fetch("/candles?ticker=" + encodeURIComponent(tk0) + "&res=1D").then(x => x.json());
       const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle
       const judge = async other => {                 // the rule's trades against the served lines: entries the open after an up-cross, exits after a down-cross
@@ -3147,7 +3149,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig strategy";
+      const key = "⌀rig strategy";
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, at = { key: "atr", id: _indSeq++, color: "#b07cff", period: 14 };
       const d = RX({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }, "next_open", "next_open");
       const d2 = RX({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [{ chip: at.id, what: "above", obj: { num: 1 }, not: false }] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }, "next_open", "next_open");
@@ -3184,7 +3186,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig swing";
+      const key = "⌀rig swing";
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig", win: 20 };
       const st = { key: "swturn", side: "both", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" } };
       const tw = RX({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] } }, "next_open", "next_open");
@@ -3219,7 +3221,7 @@
       $("indOn").value = ID.SPY; $("indSres").value = src; $("indPeriod").value = "3"; 
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
-      const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 week") && $("showSpy").checked;
+      const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" · SPY · 1 week") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10);
       const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()),
@@ -3359,7 +3361,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig qqq rule";
+      const key = "⌀rig qqq rule";
       chartGroupAvg("rig qqq rule", rigRecipe(dates.findIndex(d => d >= "2022-06-14"), 5, 8), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20, on: ID.QQQ, sres: "1D" };
@@ -3402,7 +3404,7 @@
       $("indOn").value = ID.SPY; $("indSres").value = src; $("indPeriod").value = "3"; 
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
-      const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
+      const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" · SPY · 1 hour") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
@@ -3639,7 +3641,7 @@
       set("sell.0.while.0", "chip", String(sw.id)); set("sell.0.while.0", "what", "down_swing");
       execUI(set, d, "next_open", "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d), turn = "swturnwig:2~xnext_open/next_open";
-      const textOk = text === "buy: whenever " + ruleLabel(sw) + " is in an up-swing   \u00b7   sell: whenever " + ruleLabel(sw) + " is in a down-swing";
+      const textOk = text === "buy: whenever " + ruleLabel(sw) + " is in an up-swing   ·   sell: whenever " + ruleLabel(sw) + " is in a down-swing";
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, turn].map(encodeURIComponent).join(",")).then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6);
@@ -3783,8 +3785,8 @@
       const fresh = rects.filter(x => !x.re && x.a >= 21), outside = fresh.every(x => c.candles[x.a - 1].h >= upAt(x.a - 1) - 1e-6);   // THE LAW (2026-09-30): the event's candle (the one before the entry) reached at or above the band known at its previous close - the break at once above it, or the armed order AT its edge (2026-09-18: the band arms, the price triggers); the entry is the next open
       const waitCol = (r.cols || {})[spec + ":wait"] || [], armedBars = waitCol.filter(v => v != null).length, atEdge = fresh.filter(x => waitCol[x.a - 1] != null && c.candles[x.a - 1].h >= waitCol[x.a - 1] - 1e-6).length;   // an armed order's trigger: its candle reached the edge it rested at; the entry is the next open
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /band/.test(x.note || ""));
-      ok = hiddenUnchecked && shownChecked && !!d && !!d.bb && d.bb.n === 20 && d.bb.k === 2 && spec === "swbreakwigbb:1,20,2~xnext_open/resting" && /outside Bollinger 20\u00b72\u03c3/.test(indLabel(d)) && !!m && m.bb[0] === 20 && m.bb[1] === 2 && m.bbSkipped > 0 && hollow.length === m.bbSkipped && fresh.length > 0 && outside && m.bbArmed > 0 && armedBars > 0 && atEdge > 0;
-      note = "boxes hidden unchecked=" + hiddenUnchecked + ", shown checked=" + shownChecked + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + rects.length + " trades vs " + nPlain + " ungated, " + (m && m.bbSkipped) + " refused (" + hollow.length + " hollow) \u00b7 every one of " + fresh.length + " fresh long fills at or above the band of the previous close=" + outside + " \u00b7 " + (m && m.bbArmed) + " armed orders filled (" + atEdge + " triggered at the band's edge), " + armedBars + " bars with a resting level";
+      ok = hiddenUnchecked && shownChecked && !!d && !!d.bb && d.bb.n === 20 && d.bb.k === 2 && spec === "swbreakwigbb:1,20,2~xnext_open/resting" && /outside Bollinger 20·2\u03c3/.test(indLabel(d)) && !!m && m.bb[0] === 20 && m.bb[1] === 2 && m.bbSkipped > 0 && hollow.length === m.bbSkipped && fresh.length > 0 && outside && m.bbArmed > 0 && armedBars > 0 && atEdge > 0;
+      note = "boxes hidden unchecked=" + hiddenUnchecked + ", shown checked=" + shownChecked + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · " + rects.length + " trades vs " + nPlain + " ungated, " + (m && m.bbSkipped) + " refused (" + hollow.length + " hollow) · every one of " + fresh.length + " fresh long fills at or above the band of the previous close=" + outside + " · " + (m && m.bbArmed) + " armed orders filled (" + atEdge + " triggered at the band's edge), " + armedBars + " bars with a resting level";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indBB").checked = bbWas; $("indBB").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills at or above the band known at the previous close, a refused break stays armed at the band's edge, refusals are hollow", note);
@@ -3812,7 +3814,7 @@
       let same = kB.length > 100; for (let t = 0; t < kB.length; t++) { if (kB[t] != null && kA[t] !== kB[t]) { same = false; break; } }
       const inLadder = kA.every(v => v == null || ladder.includes(v)), rungs = [...new Set(kA.filter(v => v != null))], m = rT.meta && rT.meta[spec];
       ok = hiddenForPct && shownForUnit && kShownByHand && kHiddenUnderAuto && !!d && d.autoK === true && !!sw && sw.autoK === true && spec === "swturnwig:0~xnext_open/resting" && sspec === "swingswig:0" && /auto\u00d7wiggle/.test(indLabel(d)) && inLadder && rungs.length >= 1 && same && !!m && m.auto === true;
-      note = "the number shows for %=" + hiddenForPct + ", auto sits in the unit dropdown=" + shownForUnit + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rungs used " + rungs.join(", ") + " \u00b7 the stair served as of 300 bars ago equals the same bars served today=" + same + " \u00b7 rung now " + (m && m.k) + ", " + ((rT.rects || {})[spec] || []).length + " trades";
+      note = "the number shows for %=" + hiddenForPct + ", auto sits in the unit dropdown=" + shownForUnit + " · chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " · rungs used " + rungs.join(", ") + " · the stair served as of 300 bars ago equals the same bars served today=" + same + " · rung now " + (m && m.k) + ", " + ((rT.rects || {})[spec] || []).length + " trades";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "auto k: auto is a choice of the unit dropdown and removes the number box; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", note);
@@ -3849,7 +3851,7 @@
       activeInds.splice(activeInds.indexOf(sw), 1);
       const orphan = indLabel(d).includes("(removed)") && indSpec(d, 0, 10) === null;
       ok = asks && boxHidden && refusedUnchosen && boxShown && !!d && d.back === 4 && d.src === sw.id && spec === "sweffwig:2,4" && inRange && matches && orphan && offFirst && onNow && offAgain;
-      note = "asks for a swings chip=" + asks + ", the number box waits=" + boxHidden + ", add refused with none chosen=" + refusedUnchosen + ", the box appears at 2 once chosen=" + boxShown + " \u00b7 spec " + spec + " (3 lifted to 4) \u00b7 " + vals.length + " values within -1..+1=" + inRange + " \u00b7 last " + (eff[t] != null ? eff[t].toFixed(3) : "?") + " = the chip's own pivots' progress over ground=" + matches + " \u00b7 its swings chip removed: says so, asks nothing=" + orphan + " \u00b7 the pane's absolute checkbox: off first=" + offFirst + ", a click turns it on and the chip says so=" + onNow + ", a click turns it off=" + offAgain;
+      note = "asks for a swings chip=" + asks + ", the number box waits=" + boxHidden + ", add refused with none chosen=" + refusedUnchosen + ", the box appears at 2 once chosen=" + boxShown + " · spec " + spec + " (3 lifted to 4) · " + vals.length + " values within -1..+1=" + inRange + " · last " + (eff[t] != null ? eff[t].toFixed(3) : "?") + " = the chip's own pivots' progress over ground=" + matches + " · its swings chip removed: says so, asks nothing=" + orphan + " · the pane's absolute checkbox: off first=" + offFirst + ", a click turns it on and the chip says so=" + onNow + ", a click turns it off=" + offAgain;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
     log(ok, "swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", note);
@@ -3885,7 +3887,7 @@
       const askedF = (W => indRequests(W ? W.a : 0, W ? W.b : 0))(_drawnWin).filter(r => r.kind !== "flow").map(r => r.spec), heldH = _indHeld.get(_indSeriesKey((_drawnWin && _drawnWin.bv.src && _drawnWin.bv.src._args) || [])), heldF = heldH ? heldH.specs.split(",") : [];   // the hold for the drawn series
       const holdF = heldH ? ("held layer: trades " + heldH.layer.trades.length + ", specs match=" + (heldH.specs === askedF.join(",")) + (heldH.specs === askedF.join(",") ? "" : " (held-only: " + heldF.filter(x => !askedF.includes(x)).join(";") + " | asked-only: " + askedF.filter(x => !heldF.includes(x)).join(";") + ")")) : "no held layer";   // forensics (2026-09-28): what the hold had to offer at the last move, and where its spec list parted from the ask
       const loadF = Object.keys(_indS.map).filter(k => _indS.map[k] && _indS.map[k].loading).map(k => k.slice(0, 80)).join(" | ");
-      note = "a request really in flight after each move=" + inFlight.join(",") + " \u00b7 the readers' bands held on the same candles (or a cached stretch drawn with its chips on their way)=" + heldOver.join(",") + " / the bands back once landed=" + bandsBack.join(",") + " \u00b7 the strip's rows in the same slots=" + rowsSame.join(",") + " \u00b7 rows read top to bottom as the chips left to right=" + rowOrder + " \u00b7 landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
+      note = "a request really in flight after each move=" + inFlight.join(",") + " · the readers' bands held on the same candles (or a cached stretch drawn with its chips on their way)=" + heldOver.join(",") + " / the bands back once landed=" + bandsBack.join(",") + " · the strip's rows in the same slots=" + rowsSame.join(",") + " · rows read top to bottom as the chips left to right=" + rowOrder + " · landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; setView(snap); renderChips(); _stockKey = ""; render(); }
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
@@ -3909,7 +3911,7 @@
       activeInds.splice(activeInds.indexOf(sml), 1);
       const orphan = /ground \(removed\)/.test(indLabel(d)) && indSpec(d, 0, 10) === null;
       ok = waits && offered && !!d && d.gnd === sml.id && spec === "sweffwiggwig:3,2,0.5" && both > 100 && within >= 0.97 * both && orphan;
-      note = "the ground picker waits for the swings chip=" + waits + ", then offers the same chip and the other one=" + offered + " \u00b7 spec " + spec + " \u00b7 never further from 0 than the plain measure on " + within + " of " + both + " bars \u00b7 its ground chip removed: says so, asks nothing=" + orphan;
+      note = "the ground picker waits for the swings chip=" + waits + ", then offers the same chip and the other one=" + offered + " · spec " + spec + " · never further from 0 than the plain measure on " + within + " of " + both + " bars · its ground chip removed: says so, asks nothing=" + orphan;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
     log(ok, "swing efficiency, ground from a finer zigzag: the ground picker appears with the number box and offers the other swings chips; the spec carries the second chip's unit and size; the served score is never further from 0 than the plain one", note);
@@ -3928,7 +3930,7 @@
       const onReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
       const legOn = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
       ok = offReqs === 0 && /^\u2610 off-exchange/.test(legOff) && onReqs >= 1 && /^\u2611 off-exchange/.test(legOn);
-      note = "off: " + offReqs + " off-exchange requests, legend '" + legOff + "' \u00b7 on: " + onReqs + " request(s), legend '" + legOn + "'";
+      note = "off: " + offReqs + " off-exchange requests, legend '" + legOff + "' · on: " + onReqs + " request(s), legend '" + legOn + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("volOffex").checked = was; $("volOffex").dispatchEvent(new Event("change")); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
@@ -4010,7 +4012,7 @@
       click("addc", "buy.0");
       const rowP = [...ed.querySelectorAll('[data-f="chip"]')].map(x => x.dataset.p).filter(p2 => /^buy\.0\.while\.\d+$/.test(p2)).pop();
       set(rowP, "chip", "candle"); set(rowP, "part", "close"); set(rowP, "sec", ID.SPY);
-      const spyWords = ruleText(d), spyNamed = spyWords.includes(tickerOf(ID.SPY) + "'s close \u00b7 as the chart") && !spyWords.includes("@");
+      const spyWords = ruleText(d), spyNamed = spyWords.includes(tickerOf(ID.SPY) + "'s close · as the chart") && !spyWords.includes("@");
       click("delc", rowP);
       execUI(set, d, "next_open", "next_open");
       const spec = indSpec(d, 0, 10);
@@ -4018,7 +4020,7 @@
       const err = r.error || ((r.meta || {})[spec] || {}).error || null, R = (r.rects || {})[spec] || [];
       const runs = !!spec && !err && R.length >= 1;
       const sr = JSON.stringify(ruleServer(d, 0, 10)), txt = ruleText(d);
-      const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume \u00b7 " + sizeWords("1D") + " is above 50 per " + sizeWords("1D") + " candle") && txt.includes(indLabel(sd) + " \u00b7 as the chart");
+      const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume · " + sizeWords("1D") + " is above 50 per " + sizeWords("1D") + " candle") && txt.includes(indLabel(sd) + " · as the chart");
       ok = offered && firsts && oneList && numUnit && objOk && greyOk && spyNamed && sizedOk && runs;
       note = "the candle offered once, the three lines gone=" + offered + " | its six parts, ticker and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume alone=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -4068,8 +4070,8 @@
         sell: [{ exec: "next_open", while: [{ src: "position:held~s/1D", what: "below", obj: { num: 5 }, not: true }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
       const txt = ruleText(d);
-      const said = txt.includes("close \u00b7 as the chart is above high \u00b7 as the chart \u00b7 the highest of the last 5 \u00b7 ending 1 back") && txt.includes("volume \u00b7 as the chart is above volume \u00b7 as the chart \u00b7 1 back + 0.15 \u00d7 volume \u00b7 as the chart \u00b7 1 back")
-        && txt.includes(ruleLabel(atr) + " \u00b7 1 back is below " + ruleLabel(sa)) && txt.includes(ruleLabel(s200) + " is above " + ruleLabel(s200) + " \u00b7 1 back");
+      const said = txt.includes("close · as the chart is above high · as the chart · the highest of the last 5 · ending 1 back") && txt.includes("volume · as the chart is above volume · as the chart · 1 back + 0.15 \u00d7 volume · as the chart · 1 back")
+        && txt.includes(ruleLabel(atr) + " · 1 back is below " + ruleLabel(sa)) && txt.includes(ruleLabel(s200) + " is above " + ruleLabel(s200) + " · 1 back");
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, S2, A, SA, SV].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
       const err = r.error || ((r.meta || {})[spec] || {}).error || null;
@@ -4133,7 +4135,7 @@
                { exec: "resting", part: 0.5, while: [{ src: "high", what: "above", obj: { src: "position:entry", add: add(2.25) } }, { src: "position:sold", what: "above", obj: { num: 0 }, not: true }] },
                { exec: "next_open", while: [{ src: "close", what: "below", obj: { src: S10 } }, { src: "position:sold", what: "above", obj: { num: 0 } }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
-      const txt = ruleText(d), said = txt.includes("sells 50% of what is held") && txt.includes("the position's entry price + 2.25 \u00d7 " + ruleLabel(atr) + " \u00b7 at entry") && txt.includes("not the position's share sold is above 0");
+      const txt = ruleText(d), said = txt.includes("sells 50% of what is held") && txt.includes("the position's entry price + 2.25 \u00d7 " + ruleLabel(atr) + " · at entry") && txt.includes("not the position's share sold is above 0");
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, A].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
       const err = r.error || ((r.meta || {})[spec] || {}).error || null;
@@ -4154,7 +4156,7 @@
       note = "the position offered in sell lines only=" + posOffered + " | resting offered to the reaching row alone=" + restOffer + " | the rows as written=" + asWritten + " | the words say the share, + k x line, at entry, the guard=" + said
         + " | " + R.length + " trades, " + parted.length + " sold in parts - half at the entry + 2.25 x the deciding close's ATR, parts summing to the whole, the gain their weighted sum=" + parts
         + " | the Signal test's " + legsIn.length + " trades inside its window are the chart's " + boxesIn.length + ", part for part, its ledger reconciling=" + seam + (seam ? "" : " (Signal test " + legsIn.slice(0, 2).join(" ; ") + " · chart " + boxesIn.slice(0, 2).join(" ; ") + ")");
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
   });
@@ -4187,7 +4189,7 @@
       const BR = "breadth:50~usp500~s/1D";
       const want = { buy: [{ exec: "next_open", while: [{ src: BR, what: "below", obj: { num: 0.2 } }] }], sell: [{ exec: "next_open", while: [{ src: BR, what: "above", obj: { num: 0.5 } }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
-      const txt = ruleText(d), said = txt.includes("S&P 500's breadth above own SMA 50 \u00b7 1 day is below 0.2") && txt.includes("is above 0.5");
+      const txt = ruleText(d), said = txt.includes("S&P 500's breadth above own SMA 50 · 1 day is below 0.2") && txt.includes("is above 0.5");
       const R0 = recipeOf(d), kept = subjOk && R0.rule.buy[0].while[0].uni === "sp500" && R0.rule.buy[0].while[0].period === 50 && R0.rule.buy[0].while[0].res === d.rule.buy[0].while[0].res && !(R0.indicators || []).some(x => x.def && x.def.key === "breadth");   // the recipe keeps the subject and its metric in the row, no chip beside it
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D&eth=0";
       const [r, cj, xj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, RT, BR].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.XLE) + "&res=1D&eth=0").then(x => x.json())]);
@@ -4265,7 +4267,7 @@
       const RK = "rank~usp500(sma:50(dollars))~s/1D";                                        // the chip's metric read as its rank: the spec the engine reads
       const want = { buy: [{ exec: "next_open", while: [{ src: RK, what: "top", obj: { num: 5 } }] }], sell: [{ exec: "next_open", while: [{ src: RK, what: "nottop", obj: { num: 5 } }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
-      const txt = ruleText(d), said = txt.includes("SMA 50 of dollar volume \u00b7 rank in S&P 500 \u00b7 1 day is within the top 5") && txt.includes("is outside the top 5");
+      const txt = ruleText(d), said = txt.includes("SMA 50 of dollar volume · rank in S&P 500 · 1 day is within the top 5") && txt.includes("is outside the top 5");
       const R1 = recipeOf(d), restored = R1.rule.buy[0].while[0].rank === "sp500" && R1.rule.buy[0].while[0].chipSpec === "sma:50(dollars)";   // the recipe keeps the read-as and the chip it reads
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj, rn, rs] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, RK].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json()),
@@ -4338,7 +4340,7 @@
       set("sell.0.while.0", "what", "nottop"); set("sell.0.while.0", "num", "30");
       execUI(set, d, "next_open", "next_open");
       const row = d.rule.buy[0].while[0], rowSpec = refSpec(row), spec = indSpec(d, 0, 10), srv = ruleServer(d, 0, 10);
-      const said = ruleText(d).includes("SMA 50 \u00b7 rank inside its sector (S&P 500) \u00b7 1 day is within the top 30") && ruleText(d).includes("is outside the top 30");
+      const said = ruleText(d).includes("SMA 50 · rank inside its sector (S&P 500) · 1 day is within the top 30") && ruleText(d).includes("is outside the top 30");
       const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, rowSpec].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -4354,10 +4356,10 @@
       const back = d2.rule.buy[0].while[0], kept = refSpec(back) === rowSpec && back.rank === "gin" && !!back.grp && back.grp.g === "sector" && !!R.rule.buy[0].while[0].grp;
       activeInds.splice(activeInds.indexOf(d2), 1);
       ok = subjOk && clusterOk && objOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
-      note = "the three group subjects offered after the universes " + subjOk + " \u00b7 cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")" + " \u00b7 its line above SMA 50 over the same cluster's line as the object " + objOk
-        + " \u00b7 basket: universe, measure, number, size, box count; ret:21 cut every 10 " + basketOk + " \u00b7 read as its rank inside its sector: the group's controls after the read-as " + gAfter + " \u00b7 as written " + !!srv + " \u00b7 said " + said
-        + " \u00b7 AAPL's place among " + peers.length + " " + mySec + " names by SMA 50: served " + served + " by hand " + hand + " " + placeOk + " \u00b7 trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " \u00b7 the recipe keeps the grouping " + kept;
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+      note = "the three group subjects offered after the universes " + subjOk + " · cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")" + " · its line above SMA 50 over the same cluster's line as the object " + objOk
+        + " · basket: universe, measure, number, size, box count; ret:21 cut every 10 " + basketOk + " · read as its rank inside its sector: the group's controls after the read-as " + gAfter + " · as written " + !!srv + " · said " + said
+        + " · AAPL's place among " + peers.length + " " + mySec + " names by SMA 50: served " + served + " by hand " + hand + " " + placeOk + " · trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " · the recipe keeps the grouping " + kept;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0, activeInds.length - n0); _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; renderChips(); ruleEdRender(); _stockKey = ""; render(); }
     log(ok, NAME, note);
   });
@@ -4366,7 +4368,7 @@
   // every trade and event names its sleeve; the ledger reconciles; a line per sleeve served; the mix deleted at the end
   await step("the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted", async () => {
     const NAME = "the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted";
-    const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite \u00b7 two sleeves";
+    const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · two sleeves";
     let ok = false, note = "";
     try {
       const names = Object.keys(_savedStrats).filter(n => _savedStrats[n].universe && _savedStrats[n].universe.list && _savedStrats[n].universe.list.length === 1 && _savedStrats[n].spec).slice(0, 2);
@@ -4429,9 +4431,9 @@
       await until(() => !_savedMixes[MIX], 10000);
       const deleted = !_savedMixes[MIX] && ![...$("strategy").options].some(o => o.value === "mix:" + MIX);
       ok = unfinished0 && orderOk && oneRow && savedOk && renamedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && headOk && rowsName && deleted;
-      note = "unfinished until typed " + unfinished0 + " \u00b7 the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " \u00b7 saved as typed " + savedOk + " · renamed and back (the button says rename, the mix moved) " + renamedOk + " \u00b7 " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
-        + " \u00b7 a line per sleeve = its own run " + sleevesOwn + " \u00b7 trades " + M.legs.length + " each with its sleeve " + legsOk + " \u00b7 ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " \u00b7 the pane: " + headOk + " (" + head.slice(0, 80) + ") \u00b7 ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") \u00b7 deleted " + deleted;
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
+      note = "unfinished until typed " + unfinished0 + " · the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " · saved as typed " + savedOk + " · renamed and back (the button says rename, the mix moved) " + renamedOk + " · " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
+        + " · a line per sleeve = its own run " + sleevesOwn + " · trades " + M.legs.length + " each with its sleeve " + legsOk + " · ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " · the pane: " + headOk + " (" + head.slice(0, 80) + ") · ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") · deleted " + deleted;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
     finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; _listKey = ""; render(); }
     log(ok, NAME, note);
   });
@@ -4463,7 +4465,7 @@
       set("rule", "universe", "sp500");
       const slotsUnfinished = ruleServer(d, 0, 10) === null && !!el("rule", "slots") && [...ed.querySelectorAll('[data-p="rule"]')].map(x => x.dataset.f).indexOf("slots") > [...ed.querySelectorAll('[data-p="rule"]')].map(x => x.dataset.f).indexOf("universe");   // THE SLOT (2026-10-24): asked after the universe, typed - unfinished until it is
       set("rule", "slots", "3");
-      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && ruleServer(d, 0, 10).slots === 3 && !el("rule", "universeList") && ruleText(d).startsWith("on S&P 500 \u00b7 up to 3 names, 1/3 each");
+      const kindOk = canon(ruleServer(d, 0, 10).universe) === canon({ kind: "sp500" }) && ruleServer(d, 0, 10).slots === 3 && !el("rule", "universeList") && ruleText(d).startsWith("on S&P 500 · up to 3 names, 1/3 each");
       set("rule", "universe", "list");
       const emptyUnfinished = ruleServer(d, 0, 10) === null && !!el("rule", "universeList");  // a list naming nothing is unfinished
       set("rule", "universeList", "AAPL, MSFT, NVDA, ZZZZQ");                                   // typed: the server names the holders; one no security holds
@@ -4471,7 +4473,7 @@
       await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000);
       const box = el("rule", "universeList"), unknownSaid = !!box && box.value.endsWith("ZZZZQ") && ed.textContent.includes("no security holds ZZZZQ now");   // the unknown name stays in the box and is said beside it
       const asWritten = canon(ruleServer(d, 0, 10).universe) === canon({ list: ids }) && ruleServer(d, 0, 10).slots === 3;
-      const said = ruleText(d).startsWith("on a list: AAPL, MSFT, NVDA \u00b7 up to 3 names, 1/3 each   \u00b7   buy: ");
+      const said = ruleText(d).startsWith("on a list: AAPL, MSFT, NVDA · up to 3 names, 1/3 each   ·   buy: ");
       const specU = indSpec(d, 0, 10);
       const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;                                     // from the run's first candle: every book worth 1 there, so the whole is the plain mean
@@ -4561,8 +4563,8 @@
                { exec: "next_open", while: [{ src: "close~s/1D", what: "below", obj: { src: "high~s/1D", take: "highest", since: "entry", add: atE(-2.5) } }] },
                { exec: "next_open", while: [{ src: "position:held~s/1D", what: "below", obj: { num: 10 }, not: true }] }] };
       const asWritten = canon(ruleServer(d, 0, 10)) === canon(want);
-      const txt = ruleText(d), said = txt.includes("close \u00b7 1 day is below open \u00b7 1 day \u00b7 on each of the last 3 candles") && txt.includes("high \u00b7 1 day \u00b7 the highest since entry + -2.5 \u00d7 " + ruleLabel(atr) + " \u00b7 at entry")
-        && txt.includes("not the position's candles held \u00b7 1 day is below 10");
+      const txt = ruleText(d), said = txt.includes("close · 1 day is below open · 1 day · on each of the last 3 candles") && txt.includes("high · 1 day · the highest since entry + -2.5 \u00d7 " + ruleLabel(atr) + " · at entry")
+        && txt.includes("not the position's candles held · 1 day is below 10");
       const spec = indSpec(d, 0, 10), q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, S50, A].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
       const err = r.error || ((r.meta || {})[spec] || {}).error || null;
@@ -4583,8 +4585,8 @@
       const got = ((r.rects || {})[spec] || []).filter(x => x.why !== "open").map(x => x.a + ">" + x.b);
       const same = got.length >= 3 && got.join() === hand.join();
       ok = asWritten && said && same;
-      note = "the rows as written=" + asWritten + " | the words say each, since entry, the candles held=" + said + " | " + got.length + " trades, each where the served candles say by hand=" + same + (same ? "" : " (engine " + got.slice(0, 6) + " \u00b7 by hand " + hand.slice(0, 6) + ")");
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+      note = "the rows as written=" + asWritten + " | the words say each, since entry, the candles held=" + said + " | " + got.length + " trades, each where the served candles say by hand=" + same + (same ? "" : " (engine " + got.slice(0, 6) + " · by hand " + hand.slice(0, 6) + ")");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
   });
@@ -4660,7 +4662,7 @@
       await until(() => rowVocab(d.rule.sell[0].while[0]) !== undefined, 15000); ruleEdRender();
       set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "num", "5"); set("sell.0.while.0", "not", true);
       execUI(set, d, "next_open", "next_open");
-      const text = ruleText(d), said = text.includes("not the position's candles held \u00b7 " + sizeWords("1D") + " is below 5");
+      const text = ruleText(d), said = text.includes("not the position's candles held · " + sizeWords("1D") + " is below 5");
       const spec = indSpec(d, 0, 10);
       const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&t0=" + (_life[1] - 200 * 86400000) + "&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
       const err = r.error || ((r.meta || {})[spec] || {}).error || null, R0 = ((r.rects || {})[spec] || []).filter(x => x.why !== "open"), R = R0.filter(x => x.a > 0);   // closed trades bought inside the window (one bought before it is drawn from the window's first candle)
@@ -4740,7 +4742,7 @@
       ok = hiddenR && cfgR && cfgR.ex === "close" && /^swturnwigtrailwig:2,2~/.test(cfgR.spec) && shownM && cfgM && cfgM.ex === signalExec && sideHidR && sideShown && sides.every(Boolean);
       note = "side: hidden for the reader=" + sideHidR + ", shown for MACD=" + sideShown + ", each side reaches the request=" + sides.join("/") + " | ";
       const note0 = note;
-      note = note0 + "reader: box hidden=" + hiddenR + ", ex=" + (cfgR && cfgR.ex) + ", spec " + (cfgR && cfgR.spec) + " \u00b7 MACD: box shown=" + shownM + ", ex=" + (cfgM && cfgM.ex);
+      note = note0 + "reader: box hidden=" + hiddenR + ", ex=" + (cfgR && cfgR.ex) + ", spec " + (cfgR && cfgR.spec) + " · MACD: box shown=" + shownM + ", ex=" + (cfgM && cfgM.ex);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; sigExecShow(); renderChips(); _stockKey = ""; paint(); }
     log(ok, "signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", note);
@@ -4790,7 +4792,7 @@
       $("sigPick").value = ""; $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));
       const a3 = r1.hide !== true && r2.hide !== true && signalIndId === null && $("strategy").value === "none";
       ok = a1 && closed && reopened && a2 && a3;
-      note = "pick the turn: hidden=" + (r1.hide === true) + ", trades on=" + activeInds.some(x => x.key === "trades" && x.auto && !x.hide) + " \u00b7 pane closed: chip back and no trades layer=" + closed + ", reopened: taken again=" + reopened + " \u00b7 pick the break: turn back=" + (r1.hide !== true) + ", break hidden=" + (r2.hide === true) + " \u00b7 none: both shown=" + a3;
+      note = "pick the turn: hidden=" + (r1.hide === true) + ", trades on=" + activeInds.some(x => x.key === "trades" && x.auto && !x.hide) + " · pane closed: chip back and no trades layer=" + closed + ", reopened: taken again=" + reopened + " · pick the break: turn back=" + (r1.hide !== true) + ", break hidden=" + (r2.hide === true) + " · none: both shown=" + a3;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; panelOpen = panelWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
     log(ok, "signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again; closing the strategy pane brings the chip back and its trades row, reopening takes it again", note);
@@ -4836,7 +4838,7 @@
       const listed = [...$("sigPick").options].some(o => o.value === String(d.id));
       $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker enters the Signal test
       const entered = $("strategy").value === "signal" && signalIndId === d.id && _sigStock === ID.AAPL && $("sigExec").style.display === "none";
-      const D = _slots["1D"], a = D.starts[D.n - 400], b = D.ends[D.n - 1], cfg = signalCfg();   // the window: the last 400 one-day slots, two moments
+      const D = _slots[slotKey("1D")], a = D.starts[D.n - 400], b = D.ends[D.n - 1], cfg = signalCfg();   // the window: the last 400 one-day slots, two moments
       const specOk = !!cfg && cfg.res === $("stockInterval").value && specExec(cfg.spec) === "next_open/next_open";
       const win = "&res=1D&t0=" + a + "&t1=" + b;
       const [bt, ch, cs] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b, "1D"))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + win + "&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + win).then(r => r.json())]);
@@ -4871,7 +4873,7 @@
       $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the test ends: its stock goes
       const a5 = _sigStock === null && signalIndId === null;
       ok = a1 && a2 && a3 && a4 && a5;
-      note = "select starts on the chart's stock=" + a1 + " \u00b7 chart closed, stock kept=" + a2 + " \u00b7 reopened, chart follows it=" + a3 + " \u00b7 a pin moves it=" + a4 + " \u00b7 ended, dropped=" + a5;
+      note = "select starts on the chart's stock=" + a1 + " · chart closed, stock kept=" + a2 + " · reopened, chart follows it=" + a3 + " · a pin moves it=" + a4 + " · ended, dropped=" + a5;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); signalIndId = sigWas; _sigStock = sigStockWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
     log(ok, "signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", note);
@@ -4965,7 +4967,7 @@
       const backOn = _stripMerge === true && document.querySelectorAll("#priceChart rect.tstrip").length === nOn;
       const merged = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => +el.getAttribute("data-n")), mergedOk = merged.every(n2 => n2 >= 1);   // a long-only reader rarely has touching reds: the count is checked, a streak is not demanded
       ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0 && totOk && noRedRun && mergedOk && switchOk && backOn && srcOk;
-      note = "every sum names its source (a square in the chip's colour, the chip's name on hover)=" + srcOk + " | the streak switch: off = one band per trade with the same totals=" + switchOk + ", back on=" + backOn + " \u00b7 streaks collapsed, gains and losses alike (neighbours always differ in colour)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands \u00b7 totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " \u00b7 " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows \u00b7 colour follows the sign=" + colourOk + " \u00b7 floor 0.5=" + floorOk + " \u00b7 each source's largest at full=" + fullOk + " \u00b7 numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + " wanted " + want.size + ")=" + numOk + numWhy + " \u00b7 rows 14 px apart=" + pitchOk;
+      note = "every sum names its source (a square in the chip's colour, the chip's name on hover)=" + srcOk + " | the streak switch: off = one band per trade with the same totals=" + switchOk + ", back on=" + backOn + " · streaks collapsed, gains and losses alike (neighbours always differ in colour)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands · totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " · " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows · colour follows the sign=" + colourOk + " · floor 0.5=" + floorOk + " · each source's largest at full=" + fullOk + " · numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + " wanted " + want.size + ")=" + numOk + numWhy + " · rows 14 px apart=" + pitchOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
     log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", note);
@@ -4976,7 +4978,7 @@
     const n0 = activeInds.length;
     let ok = false, note = "";
     try {
-      const d0 = 1000000, bv = { n: 40, res: "1D", src: null, c: Array.from({ length: 40 }, (_, m) => 100 + m), candles: Array.from({ length: 40 }, (_, m) => ({ t: d0 + m * 1000, tEnd: d0 + (m + 1) * 1000 })) };   // forty candles a second apart; a leg lands on the candle holding its moment
+      const d0 = 1000000, bv = { n: 40, res: "1D", src: null, c: Array.from({ length: 40 }, (_, m) => 100 + m), candles: Array.from({ length: 40 }, (_, m) => ({ t: d0 + m * 1000, tEnd: d0 + (m + 1) * 1000 })), starts: Float64Array.from({ length: 40 }, (_, m) => d0 + m * 1000), ends: Float64Array.from({ length: 40 }, (_, m) => d0 + (m + 1) * 1000) };   // the bar space is slots: starts and ends (2026-10-29)   // forty candles a second apart; a leg lands on the candle holding its moment
       activeInds.push({ key: "trades", id: _indSeq++, color: pickIndColor(), auto: true });
       const legs = [
         { ticker: "X", inT: d0 + 2000, outT: d0 + 5000, inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
@@ -5101,7 +5103,7 @@
       if (!panelOpen) { click($("dockStrat")); }
       _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      const D = _slots["1D"], a = D.starts[D.n - 400], b = D.ends[D.n - 1];                  // the window: the last 400 one-day slots, two moments
+      const D = _slots[slotKey("1D")], a = D.starts[D.n - 400], b = D.ends[D.n - 1];                  // the window: the last 400 one-day slots, two moments
       const read = async pick => {
         $("benchPick").value = pick; $("benchPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
         const A = btArgs("netflow", 21, a, b, "1D"), url = _btS.url(...A);
@@ -5223,7 +5225,7 @@
       const top = _mapRanked.baskets[0], mem = top.rows.map(r => r.s.t).sort().join();
       const lbl = [...$("map").querySelectorAll("text.sector-label")].find(t2 => { const d2 = d3.select(t2).datum(); return d2 && d2.data && d2.data.rank && d2.data.ord === 0; });
       lbl.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
-      const key = "\u2300" + top.name, landed = await groupLanded(key), inst = INSTR[key];
+      const key = "⌀" + top.name, landed = await groupLanded(key), inst = INSTR[key];
       const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && sgm(key).born === _calT.post[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
       ok = shown && cut20 && ranked && named && cap && reshaped && seamOk && charted;
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
@@ -5238,7 +5240,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig intraday";
+      const key = "⌀rig intraday";
       chartGroupAvg("rig intraday", rigRecipe(dates.length - 40, 1, 3), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
       setView(days(dates.length - 5, dates.length - 1, "15m"), true);
@@ -5279,13 +5281,13 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig again", R = rigRecipe(dates.length - 40, 1, 3);
+      const key = "⌀rig again", R = rigRecipe(dates.length - 40, 1, 3);
       chartGroupAvg("rig again", R, "suite");
       const mem = await groupLanded(key);
       const first = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && +$("priceChart").dataset.members === (mem || []).length; }, 60000);
       chartGroupAvg("rig other", rigRecipe(dates.length - 60, 1, 3), "suite");
-      await groupLanded("\u2300rig other");
-      await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === "\u2300rig other"; }, 60000);
+      await groupLanded("⌀rig other");
+      await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === "⌀rig other"; }, 60000);
       chartGroupAvg("rig again", R, "suite");                      // the same recipe: a new record, the entry already in the store - nothing lands again
       const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /served:/.test($("stockTk").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockTk").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
       const strokes = [...$("priceChart").querySelectorAll("path")].map(p => p.getAttribute("stroke") || "").filter(s => s.startsWith("oklch("));   // the members' lines: the only oklch strokes on the page
@@ -5301,12 +5303,150 @@
     log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);
   });
 
+  // wall is the series' first candle, SERVED - a ⌀ group's line has its past before its birth, so its first candle is the line's own,
+  // never the birth; "start" lands on that candle.
+  await step("a circle's chart scrolls back past its birth: the drag's wall is the line's served first candle, and start lands on it", async () => {
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const key = "⌀rig wall", R = rigRecipe(dates.length - 40, 1, 3);
+      setView(days(dates.length - 30, dates.length - 1, "1D"), true);
+      chartGroupAvg("rig wall", R, "suite");
+      const mem = await groupLanded(key);
+      await slotsLoad("1D");
+      await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && !W.pending && W.bv.first != null; }, 60000);
+      const sg = servedGroup(key), born = sg ? sg.born : null, first = sg ? sg.first : null, W0 = drawn();
+      const served = first != null && born != null && first < born;        // the reply's first candle lies before the birth: the line has its past
+      const wall = !!W0 && W0.bv.first === first;                            // the drawn series' wall is the served first candle, nothing else
+      const n0 = W0 ? W0.b - W0.a + 1 : 0;
+      const pc = $("priceChart"), r = pc.getBoundingClientRect(), y = r.top + r.height / 2, perBar = Math.max(0.4, ((pc.clientWidth || 700) - 50) / Math.max(1, n0)), x0 = r.left + 40;
+      pc.dispatchEvent(new MouseEvent("mousedown", { clientX: x0, clientY: y, bubbles: true }));
+      for (let k = 1; k <= 4; k++) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + Math.round(perBar * 20 * k), clientY: y, bubbles: true })); }   // 80 slots back: past the birth, 40 trading days back
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: x0 + Math.round(perBar * 80), clientY: y, bubbles: true }));
+      const back = await until(() => { paint(); const W = drawn(); return !!W && !W.pending && W.a >= 0 && W.b - W.a + 1 === n0 && view.b !== "live" && view.b < born; }, 30000);   // the window ended before the birth, its slots kept and drawn
+      const endedAt = view.b;
+      stepToStart();
+      const atStart = await until(() => { paint(); const W = drawn(); return !!W && !W.pending && view.b !== "live" && view.a <= first && first < view.b; }, 60000);   // the window ends with the line's first candle
+      ok = !!mem && served && wall && back && atStart;
+      note = (mem || []).length + " members · served first " + (first == null ? "none" : nyLabel(first)) + " before the birth " + (born == null ? "none" : nyLabel(born)) + "=" + served + " · the drawn wall is the served first=" + wall
+        + " · dragged 80 slots back: the window ends " + (endedAt === "live" ? "live" : nyLabel(endedAt)) + ", before the birth with its " + n0 + " slots drawn=" + back + " · start: the window holds the first candle=" + atStart;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { delete INSTR["⌀rig wall"]; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; render(); }
+    log(ok, "a circle's chart scrolls back past its birth: the drag's wall is the line's served first candle, and start lands on it", note);
+  });
+
+  // slots of the size's own list across the stretch asked; a drag past the loaded stretch keeps the window's slot count on screen with
+  // the slots still on their way empty, and the landing fills them without moving the axis; every drawn candle sits at its slot's start.
+  await step("a window never dilates: dragged past the loaded stretch it keeps its slot count while the candles are on their way, the landing moves no axis, every candle sits at its slot", async () => {
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; exitSectors(); selectedTicker = ID.AAPL;
+      setView(days(dates.length - 60, dates.length - 1, "1D"), true); _stockKey = ""; paint();
+      await slotsLoad("1D");
+      const landedHere = () => until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading && W.b >= W.a && W.bv.candleFrom(W.a) >= 0; }, 60000);
+      await landedHere();
+      const W0 = drawn(), n0 = W0.b - W0.a + 1, firstT0 = slotMs(W0.bv, W0.a)[0];
+      const pc = $("priceChart"), r = pc.getBoundingClientRect(), y = r.top + r.height / 2, perBar = Math.max(0.4, ((pc.clientWidth || 700) - 50) / Math.max(1, n0)), x0 = r.left + 40;
+      const back = n0 * 6;                                                   // six windows back: past the stretch asked for this window (its grid holds about one window on each side)
+      pc.dispatchEvent(new MouseEvent("mousedown", { clientX: x0, clientY: y, bubbles: true }));
+      for (let k = 1; k <= 6; k++) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 + Math.round(perBar * back * k / 6), clientY: y, bubbles: true })); }
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: x0 + Math.round(perBar * back), clientY: y, bubbles: true }));
+      paint();
+      const W1 = drawn(), aMs = view.a, bMs = view.b;                        // the frame the moment after the drag: the window's slots, the candles still on their way
+      const kept = !!W1 && W1.b - W1.a + 1 === n0 && slotMs(W1.bv, W1.a)[0] === aMs && slotMs(W1.bv, W1.b)[1] === bMs;   // the drawn axis IS the window asked, slot for slot
+      const loading = !!W1 && W1.pending;
+      const range1 = $("stockRange").textContent;
+      await landedHere();
+      const W2 = drawn();
+      const still = !!W2 && W2.b - W2.a + 1 === n0 && slotMs(W2.bv, W2.a)[0] === aMs && slotMs(W2.bv, W2.b)[1] === bMs && view.a === aMs && view.b === bMs;   // the landing moved nothing
+      let filled = 0, seated = 0;
+      for (let k = W2.a; k <= W2.b; k++) { const c = W2.bv.candles[k]; if (c) { filled++; if (c.t === W2.bv.starts[k]) { seated++; } } }
+      const every = filled === n0 && seated === n0 && W2.bv.misplaced === 0;
+      ok = kept && loading && still && every;
+      note = "window " + n0 + " slots at " + nyLabel(firstT0) + " · dragged " + back + " slots back to " + nyLabel(aMs) + ": the frame right after keeps " + (W1 ? W1.b - W1.a + 1 : "?") + " slots on the asked axis=" + kept + ", said loading=" + loading + " (range: " + range1.slice(0, 70) + ") · landed: axis unmoved=" + still + ", " + filled + " of " + n0 + " slots filled, " + seated + " seated at their slot's start, misplaced " + (W2 ? W2.bv.misplaced : "?");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; render(); }
+    log(ok, "a window never dilates: dragged past the loaded stretch it keeps its slot count while the candles are on their way, the landing moves no axis, every candle sits at its slot", note);
+  });
+
+  // decimals, the window's last close tagged on the axis with a dotted line across in the move's colour, the time axis in tiers - a tick
+  // names the smallest unit that turned since the tick before - and the crosshair as tags on both axes.
+  await step("the axes as IBKR shows them: price labels on the right at round steps with two decimals, the last close tagged on the axis with its line, the time axis in tiers naming the smallest unit that turned, the crosshair as tags on both axes", async () => {
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; exitSectors(); selectedTicker = ID.AAPL;
+      setView(days(dates.length - 126, dates.length - 1, "1D"), true); _stockKey = ""; paint();
+      await until(() => { const W = drawn(); return !!W && !W.pending && W.bv.candleFrom(W.a) >= 0 && $("priceChart").querySelectorAll("text.xtick").length > 0 && $("priceChart").querySelectorAll("text.lasttag").length > 0; }, 60000);
+      const W = drawn(), svg = $("priceChart"), Wpx = svg.clientWidth, texts = [...svg.querySelectorAll("text")];
+      const yl = texts.filter(t => t.classList.contains("ytick")), vals = yl.map(t => +t.textContent.replace(/,/g, "")).sort((p, q) => p - q);
+      const right = yl.length >= 3 && yl.every(t => +t.getAttribute("x") > Wpx * 0.85 && t.getAttribute("text-anchor") === "start");
+      const twoDec = yl.every(t => /\.\d\d$/.test(t.textContent));
+      const steps = vals.slice(1).map((v, i) => v - vals[i]), s0 = steps[0] || 0, mag = s0 > 0 ? Math.pow(10, Math.floor(Math.log10(s0))) : 1, mant = s0 / mag;
+      const roundSteps = steps.length > 0 && steps.every(s => Math.abs(s - s0) < 1e-6 * Math.max(1, s0)) && [1, 2, 2.5, 5].some(k => Math.abs(mant - k) < 1e-6);
+      const lk = W.bv.candleTo(W.b), lastC = lk >= 0 ? W.bv.entryCandles[lk].c : null, want = lastC == null ? "" : fmtNum(lastC, 2);
+      const tag = texts.find(t => t.classList.contains("lasttag")), tagOk = !!tag && tag.textContent === want && +tag.getAttribute("x") > Wpx * 0.85;
+      const line = [...svg.querySelectorAll("line.lastline")][0], lineOk = !!line && !!tag && Math.abs(+line.getAttribute("y1") - (+tag.getAttribute("y") - 3)) < 1.01 && line.getAttribute("stroke-dasharray") === "2,3";
+      const xt = texts.filter(t => t.classList.contains("xtick")), MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const forms = xt.length >= 3 && xt.every(t => /^(\d{4}|[A-Z][a-z]{2}|\d{1,2}|\d\d:\d\d)$/.test(t.textContent));
+      let tiers = 0, tierBad = [];
+      for (let i = 1; i < xt.length; i++) {                                   // by hand: the smallest unit that turned since the tick before, from the slots' own words
+        const s = W.bv.labelAt(+xt[i].dataset.bar), p = W.bv.labelAt(+xt[i - 1].dataset.bar);
+        const wantL = s.slice(0, 4) !== p.slice(0, 4) ? s.slice(0, 4) : s.slice(0, 7) !== p.slice(0, 7) ? MON[+s.slice(5, 7) - 1] : s.slice(0, 10) !== p.slice(0, 10) ? String(+s.slice(8, 10)) : s.slice(11, 16);
+        if (xt[i].textContent === wantL) { tiers++; } else { tierBad.push(xt[i].textContent + "!=" + wantL); }
+      }
+      const boxes = xt.map(t => t.getBBox()).sort((p, q) => p.x - q.x), apart = boxes.every((bx, i) => i === 0 || bx.x >= boxes[i - 1].x + boxes[i - 1].width);
+      const r = svg.getBoundingClientRect();
+      svg.dispatchEvent(new MouseEvent("mousemove", { clientX: r.left + r.width * 0.45, clientY: r.top + r.height * 0.5, bubbles: true }));
+      const g = svg.querySelector("g.axtags"), yt = g && g.querySelector("text.ytag"), xtg = g && g.querySelector("text.xtag");
+      const labels = new Set(); for (let k = W.a; k <= W.b; k++) { labels.add(W.bv.labelAt(k)); }
+      const tagsOn = !!g && g.getAttribute("opacity") === "1" && !!yt && /\d\.\d\d$/.test(yt.textContent) && !!xtg && labels.has(xtg.textContent);
+      svg.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+      const tagsOff = !!g && g.getAttribute("opacity") === "0";
+      const vl = [...$("volChart").querySelectorAll("text.ytick")], volRight = vl.length === 0 || vl.every(t => +t.getAttribute("x") > $("volChart").clientWidth * 0.85);
+      ok = right && twoDec && roundSteps && tagOk && lineOk && forms && tierBad.length === 0 && tiers >= 2 && apart && tagsOn && tagsOff && volRight;
+      note = yl.length + " price labels on the right=" + right + ", two decimals=" + twoDec + ", round steps of " + s0 + "=" + roundSteps + " · last close " + want + " tagged=" + tagOk + " with its dotted line=" + lineOk
+        + " · " + xt.length + " time ticks " + xt.map(t => t.textContent).join(" ") + ": forms=" + forms + ", " + tiers + " named by the unit that turned" + (tierBad.length ? " (BAD " + tierBad.slice(0, 3).join(", ") + ")" : "") + ", apart=" + apart
+        + " · crosshair tags " + (yt ? yt.textContent : "?") + " / " + (xtg ? xtg.textContent : "?") + " shown=" + tagsOn + ", hidden on leave=" + tagsOff + " · volume labels on the right=" + volRight;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; render(); }
+    log(ok, "the axes as IBKR shows them: price labels on the right at round steps with two decimals, the last close tagged on the axis with its line, the time axis in tiers naming the smallest unit that turned, the crosshair as tags on both axes", note);
+  });
+
+  // a plain symbol): the server stamps each earnings and dividend row with the id of the security holding its symbol today; the pane
+  // filters by id, labels by the record's name and charts on click.
+  await step("events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", async () => {
+    const univWas = $("evUniv").value, dataWas = _evData;
+    let ok = false, note = "";
+    try {
+      const d = await fetch("/events").then(r => r.json());
+      if (d.error) { throw new Error(d.error); }
+      const today = _nyLabel.format(Date.now()), end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
+      const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
+      const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
+      if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
+      else {
+        _evData = d; $("evUniv").value = "sp"; renderEventsPanel(); paint();
+        const r0 = rows.sort((x, y) => x.date.localeCompare(y.date))[0], row = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), inst = INSTR[r0.id];
+        const listed = !!row && !!inst && row.textContent.includes(inst.name) && row.textContent.includes(tickerOf(r0.id)) && row.textContent.includes("earnings");
+        $("evUniv").value = "market"; renderEventsPanel(); paint();
+        const rowM = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), sameUnderMarket = !!rowM && rowM.textContent.includes(inst.name);
+        ok = listed && sameUnderMarket;
+        note = total + " confirmed rows, " + stamped + " a security's, " + rows.length + " of the S&P's in the window · " + tickerOf(r0.id) + " on " + r0.date + " listed under S&P 500 by its id with its name and a chart link=" + listed + " · the same row under whole market=" + sameUnderMarket;
+      }
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("evUniv").value = univWas; _evData = dataWas; renderEventsPanel(); paint(); }
+    log(ok, "events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", note);
+  });
+
   await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % is the members' average move from the entry candle's open to the exit candle's open, by hand from their own 15-minute candles", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig 15m trade";
+      const key = "⌀rig 15m trade";
       chartGroupAvg("rig 15m trade", rigRecipe(dates.length - 30, 1, 3), "suite");
       setView(days(dates.length - 5, dates.length - 1, "15m"), true);
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" };
@@ -5515,8 +5655,8 @@
     if (rankOn() !== wasE) { setRank(wasE); }
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     log(ls.length > 50 && byBlock.size > 1 && blockUniform && spread <= 3.0 && owned, "EVEN keeps the mosaic: block grids agree on a cell size",
-        ls.length + " cells in " + byBlock.size + " blocks \u00b7 uniform within every block: " + blockUniform + " \u00b7 cross-block cell-area spread " + spread.toFixed(2) + "x (bound 3.0) \u00b7 " +
-        (hdrs.length - bare) + "/" + hdrs.length + " territories speak" + (noName ? " (" + noName + " number-only)" : "") + (bare ? " \u00b7 " + bare + " silent, said out loud: " + owned : ""));
+        ls.length + " cells in " + byBlock.size + " blocks · uniform within every block: " + blockUniform + " · cross-block cell-area spread " + spread.toFixed(2) + "x (bound 3.0) · " +
+        (hdrs.length - bare) + "/" + hdrs.length + " territories speak" + (noName ? " (" + noName + " number-only)" : "") + (bare ? " · " + bare + " silent, said out loud: " + owned : ""));
   });
 
   await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
@@ -5582,7 +5722,7 @@
     $("slider").value = sldWas; $("slider").dispatchEvent(new Event("input"));
     $("cmSlider").value = cmWas; $("cmSlider").dispatchEvent(new Event("input")); paint();
     log(own && mkOk && synced && enabled, "sync is a button: each slider its own, sync puts every pane at the date set last",
-        "each slider its own=" + own + " \u00b7 timeline marker follows the last touched=" + mkOk + " \u00b7 sync puts all three at the clustering pane's date=" + synced + " \u00b7 nothing disabled=" + enabled);
+        "each slider its own=" + own + " · timeline marker follows the last touched=" + mkOk + " · sync puts all three at the clustering pane's date=" + synced + " · nothing disabled=" + enabled);
   });
 
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income

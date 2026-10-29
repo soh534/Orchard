@@ -139,6 +139,8 @@ class Path:
 
 _PATHS = OrderedDict()                                           # (recipe, hold, parts, the moment reached, the dataset) -> its Path
 _LOCK = threading.Lock()
+_FIRSTS = OrderedDict()                                          # (recipe, hold, size, parts, the dataset) -> the line's first candle of that size (first_moment)
+_MISS = object()
 
 
 def path(recipe, hold, b, parts):
@@ -231,6 +233,47 @@ def candles(recipe, hold, size, t0=None, t1=None, eth="0"):
         for j, row in enumerate(rows):
             row["m"] = [None if v != v else float(v) for v in M[:, j].tolist()]   # EACH MEMBER'S OWN LINE (2026-10-27): its level at this candle's end, in the members' order (the reply names them)
     return rows
+
+
+def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
+    """THE LINE'S FIRST CANDLE OF A SIZE (2026-10-29, a chart that would not scroll back past a circle's birth): the start (epoch ms)
+    of the first candle of `size` with a level - the line's own first candle, by the one rule its candles are laid by (columns from the
+    history's start), the same whatever stretch a chart shows. A line has its past before its birth, so its first candle is never the
+    birth. Kept per recipe, hold, size and parts for the world as it stands. None when the line has no candle of that size.
+    WITHOUT A SECOND PASS (the same evening: a sector's reply computed its line twice): `rows` and `t0` are the caller's own reply and
+    the start it asked from - a reply that began at or before the history's start already holds the first candle; otherwise the rule
+    is run over a stretch from the history's start that doubles until a candle appears (cheap where the data begins early)."""
+    key = (sel.encode(recipe), bool(hold), size, tuple(parts), dq._load_full()["mtime"])
+    with _LOCK:
+        hit = _FIRSTS.get(key, _MISS)
+        if hit is not _MISS:
+            _FIRSTS.move_to_end(key)
+            return hit
+    cal = XT.Calendar.xnys()
+    now = XT.now_ns()
+    r = sel.check(recipe)
+    s_now = XT.span(cal, now, r["res"])
+    P = path(r, hold, now if s_now is None else max(now, int(s_now[1])), parts)
+    if rows is not None and len(P.starts) and (t0 is None or int(t0) <= int(P.starts[0])):
+        out = int(rows[0]["t"]) if len(rows) else None
+    else:
+        out = None
+        held = np.flatnonzero(~np.isnan(P.L))
+        if len(held):
+            a0, t1, end = int(P.starts[0]), int(P.ends[int(held[0])]) + 1, int(P.ends[-1])
+            while True:
+                cols = columns(recipe, hold, size, None, t1, parts)
+                if len(cols["start"]):
+                    out = int(cols["start"][0]) // 1_000_000
+                    break
+                if t1 >= end:
+                    break
+                t1 = min(end, a0 + 2 * (t1 - a0))
+    with _LOCK:
+        _FIRSTS[key] = out
+        while len(_FIRSTS) > 256:
+            _FIRSTS.popitem(last=False)
+    return out
 
 
 def records(recipe, hold):
@@ -370,6 +413,11 @@ def _selftest():
         wk = columns(R, False, "1W", None, b_end, _c.SESSION)
         chk("a coarser size reads the path's value at its candles' ends (the week of 01-02 .. 01-03 ends at 01-03's level, the next at 01-10's)",
             [round(v, 9) for v in wk["c"].tolist()] == [round(want[1], 9), round(want[5], 9)], wk["c"].tolist())
+        f_day, f_wk, f_15r, f_15h, f_r2 = first_moment(R, False, day, _c.SESSION), first_moment(R, False, "1W", _c.SESSION), first_moment(R, False, "15m", _c.SESSION), first_moment(R, True, "15m", _c.SESSION), first_moment(R2, True, day, _c.SESSION)
+        chk("THE LINE'S FIRST CANDLE OF A SIZE (first_moment): at the recipe's size the first candle with a level - 01-02, before the birth at 01-03's end (the line has its past); coarser, the week holding it; finer, the first candle of that size with a value (the rig's finer data begins on 01-06: rebalanced its third quarter-hour, held its first); a circle chosen at the latest close the same 01-02 - never the birth; each the whole history's first candle at that size",
+            f_day == S[0] // 1_000_000 and f_wk == int(wk["start"][0]) // 1_000_000 and f_15r == q15[2] // 1_000_000 == int(c15["start"][0]) // 1_000_000
+            and f_15h == q15[0] // 1_000_000 == int(columns(R, True, "15m", None, b_end, _c.SESSION)["start"][0]) // 1_000_000 and f_r2 == S[0] // 1_000_000,
+            (f_day, f_wk, f_15r, f_15h, f_r2, S[0] // 1_000_000, q15[0] // 1_000_000, q15[2] // 1_000_000))
         R15 = dict(R, res="15m", as_of=q15[2] // 1_000_000)        # chosen from quarter-hour candles to the third one of 01-06: born there
         c2 = columns(R15, False, "15m", S[2], D[2][1], _c.SESSION)
         chk("a recipe of quarter-hour candles makes a quarter-hour path: with no two members priced at consecutive candles there is no level (unknown is not zero)", not len(c2["c"]), c2["c"])
@@ -381,6 +429,7 @@ def _selftest():
     finally:
         _world.matrix, dq._load, dq._load_full, sel.members = real
         _PATHS.clear()
+        _FIRSTS.clear()
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
