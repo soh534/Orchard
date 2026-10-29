@@ -48,6 +48,7 @@ def _tree_scores(path):
     return (parse_qs(urlparse(path).query).get("kind") or ["sector"])[0] in ("tree", "own")
 
 
+_ENGINE_PORT = None
 _WORLD_PORT = None
 _COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
@@ -1112,6 +1113,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/ranking") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
             self._proxy(_COMPUTE_PORT)
             return
+        if _ENGINE_PORT and self.path.startswith("/backtest"):   # THE ENGINE'S OWN PROCESS (2026-10-29): a run never shares the serving worker's GIL with a chart's ask
+            self._proxy(_ENGINE_PORT)
+            return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
@@ -1434,18 +1438,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if not tk:
                         raise RuntimeError("no ticker")
                     rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
                     return
                 if group is not None:
                     import group_line as _gl
                     g = _group_of(q)
                     rows = _gl.candles(g["recipe"], g["hold"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "first": _gl.first_moment(g["recipe"], g["hold"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
                 rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "empty": _candles.empty_before(rows[0]["t"] if rows else None, res, t0, eth), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)   # the time before its first candle as the cut lays it: the chart's empty slots
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
@@ -1789,6 +1793,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
         if self.path.startswith("/drawdowns"):
             import derivations
+            import dataset_query as _dq                      # bound here: the method's other branches import it locally, which makes the name local to the whole method (the page's drawdown bands answered 500 since the alias moved, live and dev alike - 2026-10-29)
             try:
                 out = derivations.drawdowns(ds=_dq._load())
             except Exception as e:
@@ -1803,7 +1808,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import derivations
             q = parse_qs(urlparse(self.path).query)
             derivations.cancel_job((q.get("job") or [""])[0] or None)
-            for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []):   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
+            for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []) + ([_ENGINE_PORT] if _ENGINE_PORT else []):   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
                 try:
                     import urllib.request
                     urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read()
@@ -1821,7 +1826,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             missing = [j for j in jobs if not out[j]]
             if missing:                            # not ours (cold minute fetches run here) -> a job lives in exactly ONE child: ask each for the rest, at once
                 import urllib.request
-                for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []):
+                for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []) + ([_ENGINE_PORT] if _ENGINE_PORT else []):
                     try:
                         pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(missing), timeout=2).read() or b"{}")
                         for j, p in ((pj.get("jobs") or {}).items()):
@@ -2150,7 +2155,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
                     cf.write_text(json.dumps(cached))
                 import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
-                body = json.dumps({**cached, "macro": _ev.macro_schedule(XT.now_ns())}).encode()
+                import dataset_query as _dq
+                with_id = lambda rows: [dict(r, id=_dq.holder_of(r.get("t") or "")) for r in rows]   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id
+                body = json.dumps({**cached, "earnings": with_id(cached.get("earnings") or []), "divs": with_id(cached.get("divs") or []), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
@@ -2654,7 +2661,7 @@ class _Server(http.server.ThreadingHTTPServer):
 
 def _serve_compute(port):
     """The COMPUTE child: same code, its own interpreter and GIL, serving the heavy family the
-    worker proxies over (/derive, /setups, and their /progress + /cancel). Spawned and OWNED by
+    worker proxies over (/derive, /setups, and their /progress + /cancel); the third child the engine's /backtest (2026-10-29). Spawned and OWNED by
     the serving worker — ORCHARD_SUP_PID here is the WORKER's pid, so the orphan guard exits us
     the second it goes, and a code reload replaces us transitively (new worker -> new child).
     No refresh, no browser, no watchdog, no data worker: compute only. The dataset reloads by
@@ -2703,6 +2710,12 @@ def _serve():
         subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(wport)],
                          env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
         _WORLD_PORT = wport                          # same binary, second instance: the world family's GIL lives here
+        global _ENGINE_PORT
+        eport = PORT + 3
+        _free_port(eport)
+        subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(eport)],
+                         env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
+        _ENGINE_PORT = eport                         # the third instance: the engine's runs (/backtest) live here (2026-10-29)
     worker = "--worker" in sys.argv
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code

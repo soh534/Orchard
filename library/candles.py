@@ -656,26 +656,6 @@ def under(sid, size, t0=None, t1=None, parts=SESSION, progress=None):
     return _take(got, keep & (got["end"] > lo) & (got["start"] < hi) & ~np.isnan(got["c"]))
 
 
-def empty_before(first_ms, size, t0, eth="0"):
-    """THE TIME BEFORE A SERIES' FIRST CANDLE, LAID OUT AS ITS CANDLES ARE (2026-10-12, after a drag measured empty time in a
-    guessed candle length and stretched the window): the one cut's stretches of `size` from the moment t0 (ns) to the first candle's start
-    (epoch ms), over the parts of the day the chart shows, pooled as the candles are - the chart's empty slots. [(start ms, end ms)], in
-    order; none when t0 is open or not before the first candle."""
-    if t0 is None or first_ms is None:
-        return []
-    first = int(first_ms) * 1_000_000
-    if int(t0) >= first:
-        return []
-    cal = _cal()
-    parts, pool = parts_of_eth(eth)
-    sp = XT.spans(cal, int(t0), first, size, parts)
-    if not sp:
-        return []
-    st = np.array([a for a, _b in sp], dtype=np.int64)
-    en = np.array([b for _a, b in sp], dtype=np.int64)
-    s, e, keep = _keys(cal, st, en, size, parts, pool)
-    return sorted({(int(a) // 1_000_000, int(b) // 1_000_000) for a, b, k in zip(s.tolist(), e.tolist(), keep.tolist()) if k and b <= first})
-
 
 def first_moment(sid, size, parts=SESSION, pool=False):
     """A SECURITY'S FIRST CANDLE OF A SIZE (2026-10-28, the drag's left wall): the start (epoch ms) of the first candle of `size`, over

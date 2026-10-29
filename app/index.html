@@ -1519,7 +1519,7 @@ function edgeTick() {                              // THE EDGE FOLLOWED: asked o
     if (!(d.t > 0)) { return; }
     const moved = d.t !== _edge;
     _edge = d.t;
-    for (const res of Object.keys(_slots)) { const S = _slots[res]; if (S.ends[S.n - 1] < _edge) { slotsRelay(res); } }   // a size whose last laid slot the edge has passed (a slot begins at the edge only once the edge is past it - at a slot's very end nothing new has begun) (laid before the edge was known, or the edge moved on): laid again to the edge, swapped in whole when they land (a reader never meets a gap)
+    for (const sk of Object.keys(_slots)) { const S = _slots[sk]; if (S.ends[S.n - 1] < _edge) { slotsRelay(S.res, S.eth); } }   // a size whose last laid slot the edge has passed (a slot begins at the edge only once the edge is past it - at a slot's very end nothing new has begun) (laid before the edge was known, or the edge moved on): laid again to the edge, swapped in whole when they land (a reader never meets a gap)
     if (moved && Object.values(_cur).some(t => t == null)) { render(); }
   }).catch(() => {});
 }
@@ -1960,50 +1960,62 @@ let _viewSig = "";                                 // last applied mid|len|res|n
 // THE PANES ARE VIEWS (the world program's step 4, 2026-10-13): a day-pane's cursor is a SLOT of a candle size - its own size menu
 // (mapCurRes, cmCurRes, rankCurRes) - over the kept data's life, the slots laid by the server's one cut (/slots); its numbers are as of
 // the slot's end (paneB), its readout the slot's start as the chart labels a candle (paneLabel). The page holds no list of trading days.
-const _slots = {}, _slotsBusy = {};                // res -> { starts, ends (Float64Array, epoch ms), n }: the slots of a size over the life; absent while the server lays them
-function slotsLoad(res) {                          // the slots of a size: a promise of them (asked once per size; the land repaints)
-  if (_slots[res]) { return Promise.resolve(_slots[res]); }
-  if (!_slotsBusy[res]) {
-    _slotsBusy[res] = fetch("/slots?res=" + encodeURIComponent(res) + "&a=" + _life[0] + "&b=" + lifeEnd() + "&eth=0").then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+const _slots = {}, _slotsBusy = {};                // slotKey(res, eth) -> { starts, ends (Float64Array, epoch ms), n, res, eth }: the slots of a size over the life, over the parts of the day shown; absent while the server lays them
+function slotKey(res, eth) { return res + "|" + (eth || "0"); }   // THE SLOTS OF A SIZE ARE THE SLOTS OF ITS PARTS (2026-10-29): with extended hours shown a size has other slots - the chart's bar space, its drag and every pane read the list of the parts they show
+function _slotsUrl(res, eth, from) { return "/slots?res=" + encodeURIComponent(res) + "&a=" + (from != null ? Math.min(from, _life[0]) : _life[0]) + "&b=" + lifeEnd() + "&eth=" + (eth || "0"); }   // from: a moment before the kept data a window stands on (THE SLOT LIST REACHES WHERE A WINDOW STANDS, 2026-10-29) - the calendar's slots there, laid by the server
+function _slotsOf(all, res, eth, from) {           // THE KEPT DATA'S SLOTS ARE THE PANES' GRID; THE CHART READS THE WHOLE LAID SPAN (2026-10-29): a served list holds the kept data's slots as starts / ends / n - an index is a kept day, as every pane reads it - and the whole span it was laid over as ext (the chart's bar space, its drag, its stretch), from the moment `from` (the kept data's start, or a moment before it a window stood on)
+  const nAll = all.length / 2, allStarts = all.subarray(0, nAll), allEnds = all.subarray(nAll);
+  let life0 = 0; while (life0 < nAll && allStarts[life0] < _life[0]) { life0++; }
+  const f = from != null ? Math.min(from, _life[0]) : _life[0];
+  return { starts: allStarts.subarray(life0), ends: allEnds.subarray(life0), n: nAll - life0, res, eth: eth || "0", from: f, ext: { starts: allStarts, ends: allEnds, n: nAll, res, eth: eth || "0", from: f } };
+}
+function chartSlots(res, eth) { const L = slotsOf(res, eth); return L ? L.ext : null; }   // the chart's slots: the whole laid span of the size's list (or null while it lands)
+function slotsLoad(res, eth, from) {               // the slots of a size over the parts shown: a promise of them (asked once per size and parts; the land repaints); `from`: lay them from a moment before the kept data (a list already reaching it is kept)
+  const sk = slotKey(res, eth), S0 = _slots[sk];
+  if (S0 && (from == null || from >= S0.from)) { return Promise.resolve(S0); }   // laid from at or before the moment asked: the list reaches it (a weekend before its first slot included)
+  if (!_slotsBusy[sk]) {
+    _slotsBusy[sk] = fetch(_slotsUrl(res, eth, from)).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
       const all = new Float64Array(buf), n = all.length / 2;
-      _slots[res] = { starts: all.subarray(0, n), ends: all.subarray(n), n };
-      delete _slotsBusy[res];
-      if (n && _edge != null && all[2 * n - 1] < _edge) { slotsRelay(res); }   // laid before the edge was known (or the edge moved meanwhile): laid again to it, served meanwhile
+      _slots[sk] = _slotsOf(all, res, eth, from);
+      delete _slotsBusy[sk];
+      if (n && _edge != null && all[2 * n - 1] < _edge) { slotsRelay(res, eth); }   // laid before the edge was known (or the edge moved meanwhile): laid again to it, served meanwhile
       _stockKey = ""; render();
-      return _slots[res];
-    }).catch(e => { delete _slotsBusy[res]; throw e; });
+      return _slots[sk];
+    }).catch(e => { delete _slotsBusy[sk]; throw e; });
   }
-  return _slotsBusy[res];
+  return _slotsBusy[sk];
 }
-function slotsRelay(res) {                         // the slots of a size laid again to the live edge, the kept ones served until the new land
-  if (_slotsBusy[res]) { return; }
-  _slotsBusy[res] = fetch("/slots?res=" + encodeURIComponent(res) + "&a=" + _life[0] + "&b=" + lifeEnd() + "&eth=0").then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
-    const all = new Float64Array(buf), n = all.length / 2;
-    _slots[res] = { starts: all.subarray(0, n), ends: all.subarray(n), n };
-    delete _slotsBusy[res];
+function slotsRelay(res, eth) {                    // the slots of a size laid again to the live edge, the kept ones served until the new land
+  const sk = slotKey(res, eth);
+  if (_slotsBusy[sk]) { return; }
+  const S0 = _slots[sk];
+  _slotsBusy[sk] = fetch(_slotsUrl(res, eth, S0 ? S0.from : null)).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+    const all = new Float64Array(buf);
+    _slots[sk] = _slotsOf(all, res, eth, S0 ? S0.from : null);
+    delete _slotsBusy[sk];
     _stockKey = ""; render();
-  }).catch(() => { delete _slotsBusy[res]; });
+  }).catch(() => { delete _slotsBusy[sk]; });
 }
-function slotsOf(res) { if (!_slots[res] && _life && _edge != null) { slotsLoad(res).catch(() => {}); } return _slots[res] || null; }   // the slots of a size, or null while they land - asked only once the live edge is known (the life's end), so the first laying already holds the slot the edge stands in
+function slotsOf(res, eth) { const sk = slotKey(res, eth); if (!_slots[sk] && _life && _edge != null) { slotsLoad(res, eth).catch(() => {}); } return _slots[sk] || null; }   // the slots of a size, or null while they land - asked only once the live edge is known (the life's end), so the first laying already holds the slot the edge stands in
 function slotEndedBy(res, ms) {                    // the last slot of a size ended at or before a moment (a pane shows numbers as of a slot's end): 0 before any
-  const S = _slots[res]; if (!S) { return 0; }
+  const S = _slots[slotKey(res)]; if (!S) { return 0; }
   let lo = 0, hi = S.n - 1, k = 0;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (S.ends[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
   return k;
 }
 function slotBegunBy(res, ms) {                    // the last slot of a size begun at or before a moment (the slot holding it, or the one before a gap); -1 before the first
-  const S = _slots[res]; if (!S) { return -1; }
+  const S = _slots[slotKey(res)]; if (!S) { return -1; }
   let lo = 0, hi = S.n - 1, k = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (S.starts[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
   return k;
 }
 function slotHolding(res, ms) {                    // the slot of a size a moment stands in: the one begun before it and not yet ended (the candle under way at the edge), else the last ended by it (a slot's end is its own)
-  const S = _slots[res]; if (!S) { return 0; }
+  const S = _slots[slotKey(res)]; if (!S) { return 0; }
   const k = slotBegunBy(res, ms);
   return (k >= 0 && S.starts[k] < ms && ms < S.ends[k]) ? k : slotEndedBy(res, ms);
 }
 function slotEndingFrom(res, ms) {                 // the first slot of a size ending at or after a moment (the first cursor a trailing window laid from the life's start can honour)
-  const S = _slots[res]; if (!S) { return 0; }
+  const S = _slots[slotKey(res)]; if (!S) { return 0; }
   let lo = 0, hi = S.n - 1, k = S.n - 1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (S.ends[m] >= ms) { k = m; hi = m - 1; } else { lo = m + 1; } }
   return k;
@@ -2038,9 +2050,9 @@ function paneStep(kind, dir) {                     // the moment to the end of t
   paneSet(kind, to);
 }
 function paneLabel(kind, t) { return nyLabel(t == null ? paneT(kind) : t); }   // a cursor's moment as a person reads it
-function dayLabel(k) { const S = _slots["1D"]; return S ? nyDate(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // a kept trading day by its index, as a person reads it - the Strategy pane's and the backtest's day grid until step 4c
-function dayMid(k) { const S = _slots["1D"]; return S ? (S.starts[Math.max(0, Math.min(S.n - 1, k))] + S.ends[Math.max(0, Math.min(S.n - 1, k))]) / 2 : Date.now(); }   // the middle of a kept trading day (a trade or event row lands there)
-function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots["1D"]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
+function dayLabel(k) { const S = _slots[slotKey("1D")]; return S ? nyDate(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // a kept trading day by its index, as a person reads it - the Strategy pane's and the backtest's day grid until step 4c
+function dayMid(k) { const S = _slots[slotKey("1D")]; return S ? (S.starts[Math.max(0, Math.min(S.n - 1, k))] + S.ends[Math.max(0, Math.min(S.n - 1, k))]) / 2 : Date.now(); }   // the middle of a kept trading day (a trade or event row lands there)
+function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots[slotKey("1D")]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 let _sizeWords = {};                               // each of the chart's sizes as a person says it (/calendar words)
 const WINDOWS = [1, 5, 21, 63, 126, 252, 504];
 const WINDOW_MENUS = { tileWindow: { d: "-21" }, colorOffset: { forward: true, d: "-21" }, cmWindow: { d: "-126" }, cmPeriod: { d: "-126" }, cmColorWin: { forward: true, d: "-21" }, egoWin: { d: "-126" }, tileCrowdWin: { d: "-126" }, colCrowdWin: { d: "-126" }, rankWindow: { d: "-21" } };
@@ -2061,34 +2073,25 @@ function backCount(w) {                            // a window as the server's D
   return +w.slice(1);
 }
 fillWindows();                                     // the menus filled at once (the markup's selects are empty); relabelled when the words land
-function slotMs(bv, k) {                           // THE MOMENTS SLOT k COVERS [start, end] (epoch ms): candle k, or before the first candle the cut's empty stretch k (k < 0, the reply's `empty`) - clamped to the slots there are
-  const E = (bv.empty || []).length, kk = Math.max(-E, Math.min(bv.n - 1, k));
-  if (kk >= 0) { const c = bv.candles[kk]; return [c.t, c.tEnd]; }
-  const e = bv.empty[E + kk];
-  return [e[0], e[1]];
-}
+function slotMs(bv, k) { const kk = Math.max(0, Math.min(bv.n - 1, k)); return [bv.starts[kk], bv.ends[kk]]; }   // THE MOMENTS SLOT k COVERS [start, end] (epoch ms), clamped to the slots there are
 function slotsMs(bv, a, b) { return [slotMs(bv, a)[0], slotMs(bv, b)[1]]; }   // the stretch of moments slots a..b cover
-function momentPos(bv, ms) {                       // a moment as a fractional candle position: candle k spans [k - 0.5, k + 0.5) over its own moments; null outside the candles
-  if (!bv.n) { return null; }
-  let lo = 0, hi = bv.n - 1;
-  if (ms < bv.candles[0].t || ms > bv.candles[hi].tEnd) { return null; }
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bv.candles[m].t <= ms) { lo = m; } else { hi = m - 1; } }
-  const c = bv.candles[lo];
-  return lo - 0.5 + (c.tEnd > c.t ? Math.min(1, Math.max(0, (ms - c.t) / (c.tEnd - c.t))) : 0);
+function momentPos(bv, ms) {                       // a moment as a fractional slot position: slot k spans [k - 0.5, k + 0.5) over its own moments; null outside the slots
+  if (!bv.n || ms < bv.starts[0] || ms > bv.ends[bv.n - 1]) { return null; }
+  const k = Math.max(0, _slotBegunBy(bv, ms)), s0 = bv.starts[k], e0 = bv.ends[k];
+  return k - 0.5 + (e0 > s0 ? Math.min(1, Math.max(0, (ms - s0) / (e0 - s0))) : 0);
 }
 function eventAt(bv, ms) {
   if (!bv || !bv.n) { return null; }
   const t = momentPos(bv, ms);
   if (t == null) { return null; }
-  let lo = 0, hi = bv.n - 1, k = -1;
-  while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
-  const on = k >= 0 && ms < bv.candles[k].tEnd ? k : Math.min(bv.n - 1, k + 1);
+  const k = _slotBegunBy(bv, ms);
+  const on = k >= 0 && ms < bv.ends[k] ? k : Math.min(bv.n - 1, k + 1);
   return { t, on };
 }
-function _barAt(bv, ms) {                          // the first candle begun at or after the moment (bv.n when none)
-  let lo = 0, hi = bv.n;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t < ms) { lo = m + 1; } else { hi = m; } }
-  return lo;
+function _slotBegunBy(bv, ms) {                   // the last slot begun at or before the moment, -1 before the first
+  let lo = 0, hi = bv.n - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.starts[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
+  return k;
 }
 function winMs() {                                 // THE WINDOW [a, b) in moments for what the page works out itself: b "live" reads as now
   return [view.a, view.b === "live" ? Date.now() : view.b];
@@ -2153,9 +2156,9 @@ function dragTo(st, dd) {                          // A DRAG: the slots under th
   _applyView(); _stockKey = ""; redrawStock(); queueSave();
 }
 function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or fewer slots around the one under the cursor (frac of the way across), the count scaled by f - then the automatic size for the new window
-  const bv = W.bv, span = W.b - W.a + 1, ns = Math.max(10, Math.round(span * f)), E = (bv.empty || []).length;
+  const bv = W.bv, span = W.b - W.a + 1, ns = Math.max(10, Math.round(span * f));
   if (barLock && f > 1 && span > 3000) { return; }                           // a locked size zooms out no further once its window holds a few thousand candles
-  const na = Math.max(-E, -(ns - 1), Math.min(bv.n - ns, Math.round(W.a + frac * span - frac * ns))), nb = Math.min(bv.n - 1, na + ns - 1);   // never ending before the first candle
+  const na = Math.max(0, Math.min(bv.n - ns, Math.round(W.a + frac * span - frac * ns))), nb = Math.min(bv.n - 1, na + ns - 1);   // within the slots laid (the stretch regrows around the new window)
   const [a, b] = slotsMs(bv, na, nb), bb = _liveEnded(bv, nb) ? "live" : b;
   _drawnWin = { bv, a: na, b: nb, pending: true };                           // the next notch zooms from this one, before the frame is drawn
   view = { ...view, a, b: bb, period: null }; _winN = nb - na + 1; _applyView(); _stockKey = ""; redrawStock(); queueSave();
@@ -2303,7 +2306,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res[,,,,own]) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], empty: d.empty, newest: !!d.newest, first: d.first != null ? d.first : (d.born != null ? d.born : null), own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null }),
   (tk, res, a, b, eth, own) => {                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
   },
@@ -2321,7 +2324,7 @@ const _gainS = lazyStore(                             // THE WINDOW'S GAIN (2026
 const _gainHeld = {};                                 // per series: the last figures landed - drawn while a moved window's are on their way (the windowed chips' hold)
 function windowFig(entry, i0, i1, fromOpen) {         // a candle entry (its _args = the series) + the visible bars i0..i1 -> the served {gain, spy, ex}; fromOpen = from the first bar's open (intraday), else its close; null before any landed for the series or when the server said no
   const A = (entry && entry._args) || [];
-  if (!A.length || !(i0 <= i1)) { return null; }
+  if (!A.length || i0 < 0 || !(i0 <= i1)) { return null; }
   const e = _gainS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], (fromOpen ? "gain:1" : "gain"), i0, i1), sk = A.slice(0, 6).join("|");
   if (e.loading) { return _gainHeld[sk] || null; }
   if (e.err) { return null; }
@@ -2353,7 +2356,8 @@ const _profS = lazyStore(                             // THE profile source (L2)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // trading days the store lacks are asked cold - the store shows the server's real months-done bar; one profile load per name
 function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the server request for the profile column: {args} for _profS, or {note} when it is not requested. `src` = what to compute, always out of the finest candles stored under the visible ones (the server's one rule, 2026-10-12); the ledgers = the whole history through the last visible candle, at the client's dollar step (the pixel law: row height == candle body width — a rendering PARAMETER, the server bins)
   const sel = $("vpSrc").value;
-  const lb = vpLookback(), i1 = b, i0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a);   // profile lookback: the last N candles anchored at the right edge
+  const lb = vpLookback(), s0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a), i0 = bv.candleFrom(s0), i1 = bv.candleTo(b);   // profile lookback: the last N slots anchored at the right edge - the entry's candles inside them (the server bins candles)
+  if (i0 < 0 || i1 < i0) { return { note: "no candles in the window" }; }
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];
   if (A[5] && !(INSTR[A[0]] && INSTR[A[0]].synth)) { return { note: "no profile on an own-moves chart: volume-at-price and the ledgers are RAW-price facts — they cannot sit on a residual axis (switch the ÷ lens to price)" }; }   // the server refuses the same request; the column says why instead of asking
   if (_isLedger(sel)) {
@@ -3027,26 +3031,41 @@ function _indHold(A, reqs) {                       // what to draw while the nex
   for (const r of reqs) { if (r.kind === "pane" && r.d && !live.has(r.d.id)) { live.add(r.d.id); const held = H ? H.layer.panes.find(p2 => p2.d && p2.d.id === r.d.id) : null; frames.push(held || { d: r.d, opts: { lines: [{ name: indLabel(r.d) + " …", arr: [], color: r.d.color, w: 1 }] } }); } }
   return Object.assign(blank, { panes: frames });
 }
+function onSlots(e, bv) {                          // A SERVED LAYER ON THE PANE'S SLOTS (2026-10-29): an indicator entry's arrays and bar positions are per candle of the series it was computed on; the pane's bars are the slots - mapped once per entry and bar space (bv.sk: candle index -> slot; a position outside the slots laid is dropped)
+  if (!e || !e.cols) { return e; }
+  if (e._onBv === bv) { return e._on; }
+  const sk = bv.sk, n = bv.n, cs = bv.entryCandles || [];
+  const arr = a => { const out = new Array(n); if (a) { for (let j = 0; j < a.length && j < sk.length; j++) { const k = sk[j]; if (k >= 0) { out[k] = a[j]; } } } return out; };   // a slot without a candle stays unset
+  const at = j => (j < 0 ? j : j >= sk.length ? n : (sk[j] >= 0 ? sk[j] : (cs[j] && cs[j].t < bv.starts[0] ? -1 : n)));   // a candle index as a slot: a negative stays (the server's "before this series"); a candle outside the slots laid lies before them (-1) or after (n) - the pane clips to the window either way
+  const pos = (o, f) => { const r = { ...o }; for (const fld of f) { if (typeof o[fld] === "number") { r[fld] = at(o[fld]); } } return r; };
+  const list = (L, f) => (L || []).map(o => pos(o, f));
+  const bySpec = (M, f) => { const out = {}; for (const sp in (M || {})) { out[sp] = list(M[sp], f); } return out; };
+  const cols = {}; for (const sp in e.cols) { cols[sp] = arr(e.cols[sp]); }
+  const on = Object.assign({}, e, { cols, marks: bySpec(e.marks, ["t"]), vlines: bySpec(e.vlines, ["t"]), rects: bySpec(e.rects, ["a", "b"]), ghosts: bySpec(e.ghosts, ["a", "b"]), shades: bySpec(e.shades, ["a", "b"]), rays: bySpec(e.rays, ["a", "b"]), ribbon: bySpec(e.ribbon, ["t"]) });
+  e._on = on; e._onBv = bv;
+  return on;
+}
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
   const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
   reqs = reqs.filter(r => r.kind !== "flow");
+  const ia = Math.max(0, bv.candleFrom(a)), ib = Math.max(ia, bv.candleTo(b));   // the window's slots a..b as the entry's candle indices (a windowed ask names candles)
   const holdReqs = reqs;                          // THE CHIPS AS ASKED (2026-09-21): the one list the hold compares and the landed layer records - the list below is narrowed on the way (the volume requests leave it), and recording the narrowed one meant the hold never matched
   const ent = new Map(), ekey = r => r.spec + (r.windowed ? "|w" : "");
-  for (const r of reqs) { if (!ent.has(ekey(r))) { ent.set(ekey(r), r.windowed ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], r.spec, Math.max(0, a), b) : _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], r.spec)); } }
+  for (const r of reqs) { if (!ent.has(ekey(r))) { ent.set(ekey(r), r.windowed ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], r.spec, ia, ib) : _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], r.spec)); } }
   if (flow.length) {                              // the charted series' offex is the ONLY one allowed in flight: a cold build is ~10-60s of minute-months, and stale ones (stocks/windows you already left) were queueing AHEAD of the current chart — flipping through cold names waited on every departed build ("waiting forever", 2026-08-25)
-    const myFlowKey = _indS.key(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b);
+    const myFlowKey = _indS.key(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), ia, ib);
     for (const k of Object.keys(_indS.map)) {
       if (k !== myFlowKey && k.includes("offex:") && _indS.map[k] && _indS.map[k].loading) { _indS.abandon(k); }
     }
   }
-  const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
+  const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), ia, ib) : null;
   const E0 = { cols: {}, marks: {}, vlines: {}, rects: {}, ghosts: {}, meta: {}, shades: {}, rays: {}, ribbon: {}, events: {} };
   const ready = e => !!e && !e.loading && !e.err && !!e.cols;
   if ([...ent.values()].some(e => e.loading) && ![...ent.values()].some(ready)) { return _indHold(A, holdReqs); }   // nothing landed yet: hold, never blank (the panes stay, the layout stays)
   const skey = _indSeriesKey(A), lastOf = r => _indLanded.get(skey + "|" + r.spec);   // THE HOLD, PER INDICATOR: its last reply on these same candles draws while its next one is on its way (a strategy re-asked as the window moves keeps its trades on screen)
-  const src = r => { const e = ent.get(ekey(r)); if (ready(e)) { _indLanded.set(skey + "|" + r.spec, e); return e; } if (e && e.loading && lastOf(r)) { return lastOf(r); } return (e && e.err) ? Object.assign({}, E0, { meta: { [r.spec]: { error: e.err } } }) : E0; };   // an indicator the server refused says so on its own chip
+  const src = r => onSlots(_srcRaw(r), bv), _srcRaw = r => { const e = ent.get(ekey(r)); if (ready(e)) { _indLanded.set(skey + "|" + r.spec, e); return e; } if (e && e.loading && lastOf(r)) { return lastOf(r); } return (e && e.err) ? Object.assign({}, E0, { meta: { [r.spec]: { error: e.err } } }) : E0; };   // an indicator the server refused says so on its own chip
   const col = r => src(r).cols, waiting = r => { const e = ent.get(ekey(r)); return !!e && !!e.loading && !lastOf(r); };
   while (_indLanded.size > 400) { _indLanded.delete(_indLanded.keys().next().value); }
   const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
@@ -3054,7 +3073,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   if (st3) {
     if (st3.loading) { vol.offexNote = "loading"; vol.offexProg = st3.prog || null; }
     else if (st3.err) { vol.offexNote = "err"; }
-    else if (st3.cols) { vol.offexFrac = st3.cols["offex:20:frac"] || null; vol.offexHot = st3.cols["offex:20:hot"] || null; }
+    else if (st3.cols) { const s3 = onSlots(st3, bv); vol.offexFrac = s3.cols["offex:20:frac"] || null; vol.offexHot = s3.cols["offex:20:hot"] || null; }
   }
   reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
@@ -3254,34 +3273,41 @@ const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : 
 // THE normalizer the single render path consumes: any /candles response (1D..1M, 1m..4h) -> the ONE
 // barsView shape (n, bar-space o/h/l/c/v/vw/mfm, labelAt, dateIndexOf->global). Resolution differences
 // live HERE and only here; renderCandles below is resolution-blind. c = close, v = millions of shares.
-function barsViewFromCandles(cd) {
-  if (cd._bv) { return cd._bv; }                    // memo per store entry (entries are replaced on land/refresh, never mutated — the memo can't go stale)
-  const cs = cd.candles || [], n = cs.length;
-  const o = new Array(n), h = new Array(n), l = new Array(n), c = new Array(n),
-        v = new Array(n), vw = new Array(n), mfm = new Array(n), di = new Array(n), lab = new Array(n),
-        offEx = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const k = cs[i];
-    o[i] = k.o; h[i] = k.h; l[i] = k.l; c[i] = k.c; v[i] = k.v; vw[i] = k.vw;
-    mfm[i] = (k.h != null && k.l != null && k.c != null && k.h !== k.l) ? ((k.c - k.l) - (k.h - k.c)) / (k.h - k.l) : null;
-    di[i] = (k.di != null) ? k.di : dayOf(k.t);   // daily/weekly/monthly carry di (the FORMING bar/bucket carries di:null and maps by its date); intraday -> ET-date lookup. STRICT: a bar past the settled calendar (today, live/forming) belongs to NO global day — di null, so every day-indexed overlay (legs, earn marks, daily columns) skips it instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday onto today)
-    lab[i] = k.label;                                               // the moment the candle starts (the server's words, YYYY-MM-DD HH:MM)
-    offEx[i] = (k.offExchFrac != null) ? k.offExchFrac : null;
+function barsOver(cd, S, k0, k1) {
+  if (cd._bv && cd._bvS === S && cd._bvK0 === k0 && cd._bvK1 === k1) { return cd._bv; }   // memo per entry and span (entries are replaced on land/refresh, never mutated)
+  const n = Math.max(0, k1 - k0 + 1), cs = cd.candles || [], starts = S.starts.subarray(k0, k0 + n), ends = S.ends.subarray(k0, k0 + n);
+  const o = new Array(n).fill(null), h = new Array(n).fill(null), l = new Array(n).fill(null), c = new Array(n).fill(null), v = new Array(n).fill(null), vw = new Array(n).fill(null), mfm = new Array(n).fill(null), offEx = new Array(n).fill(null);
+  const candles = new Array(n).fill(null), ci = new Int32Array(n).fill(-1), sk = new Int32Array(cs.length).fill(-1);
+  let misplaced = 0;
+  for (let j = 0; j < cs.length; j++) {
+    const kk = cs[j], k = slotIx(S, kk.t) - k0;
+    if (k < 0 || k >= n || kk.t < S.starts[0]) { continue; }     // begun outside this span
+    if (starts[k] !== kk.t) { misplaced++; }                     // a candle begun inside a slot, not at its start: the cut and the candle disagree (the suite counts these; the slot holding it draws it)
+    candles[k] = kk; ci[k] = j; sk[j] = k;
+    o[k] = kk.o; h[k] = kk.h; l[k] = kk.l; c[k] = kk.c; v[k] = kk.v; vw[k] = kk.vw;
+    mfm[k] = (kk.h != null && kk.l != null && kk.c != null && kk.h !== kk.l) ? ((kk.c - kk.l) - (kk.h - kk.c)) / (kk.h - kk.l) : null;
+    offEx[k] = (kk.offExchFrac != null) ? kk.offExchFrac : null;
   }
-  const bv = { kind: "candles", t: cd.ticker, res: cd.res, n, o, h, l, c, v, vw, mfm, offEx, empty: cd.empty, newest: !!cd.newest, first: cd.first != null ? cd.first : null,   // newest: the reply's last candle is the security's newest   // empty: the time before its first candle as the cut lays it ([start, end] ms) - the slots before slot 0
-           labelAt: i => lab[i], dateIndexOf: i => di[i], dayStartOf: i => (cs[i].diStart != null ? cs[i].diStart : di[i]),   // dayStartOf: a W/M candle's FIRST day (di is its last); daily/intraday: the same day
-           candles: cs };
+  const di0 = k => dayOf(starts[k]);                // the kept trading day a slot begins in (none past the kept days)
+  const bv = { kind: "candles", t: cd.ticker, res: cd.res, n, k0, S, starts, ends, o, h, l, c, v, vw, mfm, offEx, candles, ci, sk, misplaced, newest: !!cd.newest, first: cd.first != null ? cd.first : null,   // newest: the reply's last candle is the security's newest; first: the series' first candle, served (the drag's left wall)
+           labelAt: k => (candles[k] ? candles[k].label : nyLabel(starts[k])),                                       // the slot's start as a person reads it: the candle's words, the same words for a slot without one
+           dateIndexOf: k => (candles[k] && candles[k].di != null) ? candles[k].di : di0(k),                // a W/M candle carries di (its last day); the forming one and an empty slot map by their start
+           dayStartOf: k => (candles[k] && candles[k].diStart != null) ? candles[k].diStart : di0(k),       // a W/M candle's FIRST day
+           lastCandle: () => { for (let k = n - 1; k >= 0; k--) { if (ci[k] >= 0) { return k; } } return -1; },     // the last slot holding a candle (-1: none)
+           candleFrom: a => { for (let k = Math.max(0, a); k < n; k++) { if (ci[k] >= 0) { return ci[k]; } } return -1; },   // the entry's index of the first candle at or after slot a (-1: none)
+           candleTo: b => { for (let k = Math.min(n - 1, b); k >= 0; k--) { if (ci[k] >= 0) { return ci[k]; } } return -1; },   // ... of the last candle at or before slot b (-1: none)
+           entryCandles: cs };
   bv.src = cd;                                      // the store entry these bars came from (its _args = the series address; dependent requests mirror it)
-  if (cd.candles) { cd._bv = bv; }                  // (a loading/err entry has no candles and is never memoized)
+  if (cd.candles) { cd._bv = bv; cd._bvS = S; cd._bvK0 = k0; cd._bvK1 = k1; }   // (a loading/err entry has no candles and is never memoized)
   return bv;
 }
 function bvLabels(bv) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { out[k] = bv.labelAt(k); } return out; }   // x-axis labels for plotPane, in bar space
-function bvOwnCol(bv, ownM, arr) { const by = new Map(); (ownM.starts || []).forEach((s0, i) => by.set(s0, arr[i])); const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = by.get(bv.candles[k].t); out[k] = v == null ? null : v; } return out; }   // a served per-candle column (the lens's, keyed by the candle's start) -> this bv's bar space
+function bvOwnCol(bv, ownM, arr) { const by = new Map(); (ownM.starts || []).forEach((s0, i) => by.set(s0, arr[i])); const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = by.get(bv.starts[k]); out[k] = v == null ? null : v; } return out; }   // a served per-candle column (the lens's, keyed by the candle's start) -> this bv's bar space
 function bvDayCol(bv, arr) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = arr[bv.dateIndexOf(k)]; out[k] = v == null ? null : v; } return out; }   // a full-calendar (day-indexed) served column -> this bv's bar space (a W/M bar reads the value at its LAST day)
 function pinSpanFor(bv) {                          // the pinned stretch of time on THIS bv's candles -> [a,b] (plotPane's shape) or null. ONE RULE AT EVERY SIZE (2026-10-11): the candles whose stretch [t, tEnd) overlaps the pinned candle's - a finer one's candles inside it, a coarser one's that holds it
   if (!_pin || !bv.n) { return null; }
   let a = -1, b = -1;
-  for (let k = 0; k < bv.n; k++) { const c = bv.candles[k]; if (c.tEnd > _pin.t0 && c.t < _pin.t1) { if (a < 0) { a = k; } b = k; } }
+  for (let k = 0; k < bv.n; k++) { if (bv.ends[k] > _pin.t0 && bv.starts[k] < _pin.t1) { if (a < 0) { a = k; } b = k; } }
   return a < 0 ? null : [a, b];
 }
 function barContaining(bv, g) {                    // the bar whose day-span holds global day g (last bar with dayStart <= g, and g <= its last day); -1 when none — before the first bar, or in a gap. Coarse bars (W/M) span days, so "the bar for day g" is NOT the last bar ending <= g (that is the PREVIOUS bucket for a mid-week day)
@@ -3367,7 +3393,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
   const svg = d3.select(svgEl), W0 = svgEl.clientWidth || 256, H0 = svgEl.clientHeight || 80;
   drawnAt(svgEl, svgEl.clientWidth, svgEl.clientHeight);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
-  const pt = 14, pb = 14, pl = 44, pr = 30;        // pr gives the last candle real breathing room off the monitor edge (mirrors the left label gutter's air)
+  const pt = 14, pb = 14, pl = 8, pr = 46;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
@@ -3392,31 +3418,44 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const y = (opts.log ? d3.scaleLog() : d3.scaleLinear()).domain([lo, hi]).range([H0 - pb, pt]);   // opts.log (2026-10-27): a logarithmic axis - a group's chart, its members beside it
   svgEl.dataset.ylog = opts.log ? "1" : "";         // the frame says which axis it drew (the suite reads it)
   const nyt = Math.max(3, Math.min(10, Math.round((H0 - pt - pb) / 45)));   // height-adaptive y-gridlines (~1 per 45px): tall price panes get fine steps (85/90/95...), small subpanes stay at 3
-  if (!opts.heat) { const tks = yTicks(y, nyt, !!opts.log), dec = tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null; for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
+  const yDec = d0 => (d0 == null ? d0 : (yfmt === fmtNum ? Math.max(d0, 2) : d0));   // a price axis reads two decimals at least (IBKR's way); a pane with its own unit (volume) keeps its own digits
+  if (!opts.heat) { const tks = yTicks(y, nyt, !!opts.log), dec = yDec(tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null); for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", tone("control"));
-    svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", tone("ink-5")).attr("font-size", 9).text(yfmt(v, dec));
+    if (y(v) > H0 - pb - 6 || y(v) < pt + 6) { continue; }
+    svg.append("text").attr("class", "ytick").attr("x", W0 - pr + 4).attr("y", y(v) + 3).attr("text-anchor", "start").attr("fill", tone("ink-5")).attr("font-size", 9).text(yfmt(v, dec));
   } }
   const _slot = (xr - pl) / Math.max(1, b - a + 1);    // px per bar (price region only — excludes the profile gutter)
   if (_slot >= 9) {                                // a faint gridline per bar -> each bar its own column; ONLY when bars are wide (dense views got 150 vertical lines of noise behind the candles — the sparse separators above replace them)
     for (let t = a; t <= b; t++) { const xx = x(t); svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("grid-1")); }
   }
   const lblAt = t => (opts.xlabels ? opts.xlabels[t] : dayLabel(t));
-  let _lc = 0;
-  for (let t = a; t <= b; t++) { const s = lblAt(t); if (s != null) { _lc = Math.max(_lc, String(s).length); } }
-  const _ls = Math.max(1, Math.ceil((_lc * 5.4 + 12) / _slot));   // a label every so many candles that the widest label shown fits beside the next (9px text)
-  if (_slot < 9) {                                 // dense views: a faint separator at each labelled candle instead of the per-bar column noise above
-    for (let t = a + _ls; t <= b; t += _ls) { const xx = x(t); svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("grid-2")); }
+  // the month, the day, the hour, the moment - at the finest tier whose turns fit the width (the finer tier thinned to every k-th turn
+  // when the fitting one leaves the axis bare); a tick is named by the smallest unit that turned since the tick drawn before it: "2026"
+  // where the year turns, else "Oct", else "28", else "13:30". The labels are the chart's own words (YYYY-MM-DD HH:MM): no clock arithmetic.
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], CUT = [4, 7, 10, 13, 16];
+  const keyAt = (s, tr) => s.slice(0, CUT[tr]);
+  const nameAt = (s, tr) => tr === 0 ? s.slice(0, 4) : tr === 1 ? (MON[+s.slice(5, 7) - 1] || s.slice(5, 7)) : tr === 2 ? String(+s.slice(8, 10)) : s.slice(11, 16);
+  const turnsAt = tr => { const out = []; let prev = a > 0 ? lblAt(a - 1) : null; for (let t = a; t <= b; t++) { const s = lblAt(t); if (s == null) { continue; } if (prev == null || keyAt(s, tr) !== keyAt(prev, tr)) { out.push(t); } prev = s; } return out; };
+  const room = Math.max(1, Math.floor((xr - pl) / 36));   // ticks that fit: a name is at most five characters of 9 px type, plus air
+  let tier = 4, ticks = turnsAt(4);
+  while (tier > 0 && ticks.length > room) { tier--; ticks = turnsAt(tier); }
+  if (ticks.length > room) { const k = Math.ceil(ticks.length / room); ticks = ticks.filter((_t, i) => i % k === 0); }   // even the years are too many: every k-th
+  else if (tier < 4 && ticks.length * 3 < room) { const fine = turnsAt(tier + 1), k = Math.ceil(fine.length / room); ticks = fine.filter((_t, i) => i % k === 0); tier++; }
+  const nameOf = (s, p) => p == null ? nameAt(s, Math.min(tier, 2)) : keyAt(s, 0) !== keyAt(p, 0) ? nameAt(s, 0) : keyAt(s, 1) !== keyAt(p, 1) ? nameAt(s, 1) : keyAt(s, 2) !== keyAt(p, 2) ? nameAt(s, 2) : nameAt(s, 3);
+  if (_slot < 9) {                                 // dense views: a faint separator at each tick instead of the per-bar column noise above
+    for (const t of ticks) { if (t === a) { continue; } const xx = x(t); svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("grid-2")); }
   }
-  let _lr = -Infinity;                             // the right end of the last label drawn: a label is drawn only where it clears it
-  for (let t = a; t <= b; t += _ls) {
-    const lbl = lblAt(t);
-    if (lbl == null) { continue; }                 // pre-data emptiness (negative window start on birth views) has no dates to print
-    const anc = t === a ? "start" : (t + _ls > b ? "end" : "middle");
-    const lx = Math.min(Math.max(x(t), pl), xr), w = String(lbl).length * 5.4;
+  let _lr = -Infinity, _lp = a > 0 ? lblAt(a - 1) : null;   // the right end of the last tick drawn, and its words: a tick is drawn only where it clears the one before, and named against it
+  for (const t of ticks) {
+    const s = lblAt(t);
+    if (s == null) { continue; }
+    const lbl = nameOf(s, _lp);
+    const anc = t === a ? "start" : (t === ticks[ticks.length - 1] && x(t) > xr - 24 ? "end" : "middle");
+    const lx = Math.min(Math.max(x(t), pl), xr), w = lbl.length * 5.4;
     const left = anc === "start" ? lx : anc === "end" ? lx - w : lx - w / 2;
     if (left < _lr + 6) { continue; }
-    _lr = left + w;
-    svg.append("text").attr("x", lx).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", tone("ink-5")).attr("font-size", 9).text(lbl);
+    _lr = left + w; _lp = s;
+    svg.append("text").attr("class", "xtick").attr("data-bar", t).attr("x", lx).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", tone("ink-5")).attr("font-size", 9).text(lbl);
   }
   if (gut) { svg.append("line").attr("x1", xrDiv).attr("x2", xrDiv).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("border-2")).attr("stroke-width", 1); }   // divider between the price region and the profile column
   if (opts.heat) {                                 // HEAT-STRIP pane: rows = horizons, x = time, color = the value — the spectrum view. Each row is
@@ -3433,7 +3472,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           .attr("fill", m >= 0 ? tone("up") : tone("down")).attr("opacity", 0.10 + 0.80 * Math.abs(m));
         cell.append("title").text(R.label + ": " + (v >= 0 ? "+" : "") + v.toFixed(1) + "%");
       }
-      svg.append("text").attr("x", pl - 4).attr("y", yTop + bandH / 2 + 3).attr("text-anchor", "end").attr("fill", tone("ink-5")).attr("font-size", 9).text(R.label);
+      svg.append("text").attr("x", W0 - pr + 4).attr("y", yTop + bandH / 2 + 3).attr("text-anchor", "start").attr("fill", tone("ink-5")).attr("font-size", 9).text(R.label);
     }
     if (opts.heat.name) { const ht = svg.append("text").attr("x", pl + 4).attr("y", pt - 3).attr("fill", tone("ink-3")).attr("font-size", 10).text(opts.heat.name); if (opts.heat.tip) { ht.style("cursor", "help").append("title").text(opts.heat.tip); } }
   }
@@ -3831,9 +3870,26 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (t >= a && t <= b) { opts.onBarClick(t); }
     });
   }
+  if (opts.last && opts.last.v != null && opts.last.v >= lo && opts.last.v <= hi) {
+    const ly = y(opts.last.v), lc = opts.last.up ? tone("up") : tone("down");
+    svg.append("line").attr("class", "lastline").attr("x1", pl).attr("x2", W0 - pr).attr("y1", ly).attr("y2", ly).attr("stroke", lc).attr("stroke-dasharray", "2,3").attr("opacity", 0.8);
+    svg.append("rect").attr("class", "lasttag").attr("x", W0 - pr + 1).attr("y", ly - 7).attr("width", pr - 2).attr("height", 14).attr("rx", 2).attr("fill", lc);
+    svg.append("text").attr("class", "lasttag").attr("x", W0 - pr + 4).attr("y", ly + 3).attr("fill", tone("bar")).attr("font-size", 9).text(yfmt(opts.last.v, 2));
+  }
+  const tags = svg.append("g").attr("class", "axtags").attr("opacity", 0);   // THE CROSSHAIR AS TAGS (2026-10-29): the price under the pointer on the right axis, the bar's moment at the bottom
+  const tyr = tags.append("rect").attr("x", W0 - pr + 1).attr("width", pr - 2).attr("height", 14).attr("rx", 2).attr("fill", tone("ink-2"));
+  const tyt = tags.append("text").attr("class", "ytag").attr("x", W0 - pr + 4).attr("fill", tone("bar")).attr("font-size", 9);
+  const txr = tags.append("rect").attr("y", H0 - 13).attr("height", 13).attr("rx", 2).attr("fill", tone("ink-2"));
+  const txt = tags.append("text").attr("class", "xtag").attr("y", H0 - 3).attr("text-anchor", "middle").attr("fill", tone("bar")).attr("font-size", 9);
   svg.append("line").attr("class", "scursor").attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("ink")).attr("stroke-width", 1).attr("opacity", .5);
   svg.on("mousemove", function (e) {              // hover readout: exact date + each series value (to verify the math)
     const ptr = d3.pointer(e, this), isPrice = svgEl.id === "priceChart";
+    if (ptr[0] >= pl && ptr[0] <= xr && ptr[1] >= pt && ptr[1] <= H0 - pb) {   // inside the bars: the tags follow the pointer
+      const tb = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0])))), xl = String(lblAt(tb) || ""), xw = xl.length * 5.4 + 8, xc = Math.min(Math.max(x(tb), pl + xw / 2), xr - xw / 2);
+      tyr.attr("y", ptr[1] - 7); tyt.attr("y", ptr[1] + 3).text(yfmt(y.invert(ptr[1]), yDec(2)));
+      txr.attr("x", xc - xw / 2).attr("width", xw); txt.attr("x", xc).text(xl);
+      tags.attr("opacity", 1);
+    } else { tags.attr("opacity", 0); }
     if (isPrice && !_panS && !_gutDrag) {          // cursor semantics: crosshair while shift is held (area-select zoom), col-resize on the divider, normal in the profile column, grab in the price area
       this.style.cursor = e.shiftKey ? "crosshair" : (gut ? (Math.abs(ptr[0] - xrDiv) < 6 ? "col-resize" : (ptr[0] > xrDiv ? "default" : "grab")) : "grab");
     }
@@ -3905,7 +3961,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (opts.profile) { const s = lvl(); if (s) { html += `<br>${s}`; } }
     }
     tip.innerHTML = html; placeTip(e);
-  }).on("mouseleave", () => { tip.style.opacity = 0; });
+  }).on("mouseleave", () => { tip.style.opacity = 0; tags.attr("opacity", 0); });
   return x;
 }
 function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
@@ -4096,7 +4152,7 @@ function _ledgerBinStep(inst, a2, b2, nBars) {     // bin DOLLAR-step sized so o
   if (!isFinite(vLo) || vHi <= vLo) { return 0; }
   const el = $("priceChart"), H = el.clientHeight || 480, W = el.clientWidth || 900;
   window.__lbsHW = H + "x" + W;                    // observability: the geometry this step was computed at (the suite's mirror check reads it)
-  const pl = 44, pr = 30;                          // plotPane's paddings + gutter geometry, mirrored: the slot must be the one the candles actually get
+  const pl = 8, pr = 46;                           // plotPane's paddings + gutter geometry, mirrored: the slot must be the one the candles actually get
   const gut = Math.max(40, Math.min(Math.round(W * 0.5), vpGutW || Math.min(170, Math.max(80, Math.round((W - pl - pr) * 0.16)))));
   const slot = (W - pr - gut - 7 - pl) / Math.max(1, nBars);
   const bw = Math.max(1, Math.round(Math.max(1, Math.min(slot * 0.62, 13))));   // == the integer-snapped candle BODY width (plotPane's cwW)
@@ -4126,7 +4182,7 @@ function _stretchMs(sk) {
   return [S0p, fence == null ? t1p : t1p == null ? fence : Math.min(t1p, fence)];
 }
 const _heldSeries = {};                            // a series (name|size|hours|lens) -> the last candle entry drawn for it: it holds while the next stretch loads
-function seriesAt(t, res, lens) {                  // the candles to draw for a series in the window: { src, bv, rawVa, va, vb, pending } or { wait, err }
+function seriesAt(t, res, lens) {                  // the candles to draw for a series in the window: { src, bv, va, vb, pending } or { wait, err } - va..vb slots of bv
   const eth = ethSrv(), sk = [t, res, eth, lens || ""].join("|"), [t0, t1] = _stretchMs(sk);
   const st = ensureCandles(t, res, t0, t1, eth, lens || undefined);
   if (!st.loading && !st.err && st.candles && st.candles.length) {          // THE STRETCH HOLDS CANDLES ON BOTH SIDES OF THE WINDOW: a side that landed bare is asked wider (the drag's clamp sits at the stretch's first and last candle)
@@ -4141,20 +4197,24 @@ function seriesAt(t, res, lens) {                  // the candles to draw for a 
     if (_heldSeries[sk]) { src = _heldSeries[sk]; }
     else { return { wait: st.err ? "candles: " + st.err : "loading candles…" + (st.prog ? " (" + st.prog.done + "/" + st.prog.total + ")" : ""), err: !!st.err }; }
   } else { _heldSeries[sk] = st; }
-  const bv = barsViewFromCandles(src);
+  const S = chartSlots(res, eth), [s0, s1] = _stretchMs(sk);
+  if (!S) { return { wait: "laying the slots of " + res + "\u2026" }; }
+  if (s0 != null && s0 < S.from) { slotsLoad(res, eth, s0).catch(() => {}); return { wait: "laying the slots before the kept data\u2026" }; }   // THE SLOT LIST REACHES WHERE A WINDOW STANDS (2026-10-29): a window laid before the kept data (the start view of a name first traded on its first day) - the list is laid from there, the frame drawn when it lands, never clipped meanwhile
+  const k0 = s0 == null ? 0 : slotIx(S, s0), k1 = s1 == null ? S.n - 1 : Math.max(k0, slotIx(S, s1 - 1));   // THE BAR SPACE IS THE STRETCH'S SLOTS (2026-10-29): laid from the slots the page holds, whatever has landed - the held entry's candles sit at their slots while the next stretch is on its way, so a window never dilates
+  const bv = barsOver(src, S, k0, k1);
   return Object.assign({ src, bv, pending: src !== st }, barsInWindow(bv));
 }
-function _slotFrom(bv, ms) {                      // the first slot (an empty one before the first candle, or a candle) begun at or after the moment - from -E to bv.n (none)
-  const E = (bv.empty || []).length;
-  for (let k = -E; k < 0; k++) { const [s0] = slotMs(bv, k); if (s0 >= ms) { return k; } }
-  return _barAt(bv, ms);
+function _slotFrom(bv, ms) {                      // the first slot begun at or after the moment - 0 .. bv.n (none)
+  let lo = 0, hi = bv.n;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (bv.starts[m] < ms) { lo = m + 1; } else { hi = m; } }
+  return lo;
 }
-function barsInWindow(bv) {                        // the slots begun in the window [a, b) - the one rule (2026-10-14): the candle holding b drawn as it stands there; the cut's empty slots before the first candle (rawVa < 0) and the candles; a live window ends with the newest candle
-  if (!bv.n) { return { rawVa: 0, va: 0, vb: -1 }; }
+function barsInWindow(bv) {                        // the slots begun in the window [a, b) - the one rule (2026-10-14): the slot holding b drawn as it stands there; a live window ends with the slot under way
+  if (!bv.n) { return { va: 0, vb: -1 }; }
   const live = view.b === "live" && !(_quiz && !_quiz.revealed);
-  const a = view.a == null ? bv.candles[0].t : view.a, bMs = live ? bv.candles[bv.n - 1].tEnd : view.b;
-  const rawVa = Math.min(_slotFrom(bv, a), bv.n - 1), vb = live ? bv.n - 1 : Math.min(_slotFrom(bv, bMs) - 1, bv.n - 1);   // a live window ends WITH the newest candle (one that spans no trading time - an after-hours candle - included)
-  return { rawVa, va: Math.max(0, rawVa), vb };
+  const a = view.a == null ? bv.starts[0] : view.a, bMs = live ? bv.ends[bv.n - 1] : view.b;
+  const va = Math.min(_slotFrom(bv, a), bv.n - 1), vb = live ? bv.n - 1 : Math.min(_slotFrom(bv, bMs) - 1, bv.n - 1);
+  return { va, vb };
 }
 const _gainHtml = (lbl, g) => g == null ? "" : ` <span style="color:var(--ink-5)">${lbl}</span> <span style="color:${g >= 0 ? tone("up") : tone("down")}">${g >= 0 ? "+" : ""}${(g * 100).toFixed(1)}%</span>`;
 
@@ -4184,7 +4244,7 @@ function drawSectorPanes() {
       const svg = e.target.closest("svg"); if (!svg) { return; }
       e.preventDefault();
       const w = svg.clientWidth || 800;
-      const S = slotsOf(view.res); if (!S || !_secRef) { return; }
+      const S = chartSlots(view.res, ethSrv()); if (!S || !_secRef) { return; }
       _secPan = { x0: e.clientX, st: panState(S, _secRef.bv), ppb: Math.max(0.4, (w - 50) / Math.max(1, _slotsShown() || 1)), dd: 0 };
       document.body.style.userSelect = "none";
     });
@@ -4215,8 +4275,8 @@ function drawSectorPanes() {
     if (q.wait) { r.wait = q.wait; return r; }
     r.st = q.src;                                    // the pane's candle entry (its _args = the series address the macro lines are requested on)
     if (!q.bv.n || q.vb < q.va) { r.wait = "no candles in this window"; return r; }
-    r.bv = q.bv; r.a = q.rawVa; r.b = q.vb;
-    r.fig = windowFig(q.src, q.va, q.vb, true);      // THE WINDOW'S GAIN, served: the first candle's open -> the last close, SPY's over the same candles and the excess
+    r.bv = q.bv; r.a = q.va; r.b = q.vb;
+    r.fig = windowFig(q.src, q.bv.candleFrom(q.va), q.bv.candleTo(q.vb), true);      // THE WINDOW'S GAIN, served: the first candle's open -> the last close, SPY's over the same candles and the excess
     r.g = r.fig ? r.fig.gain : null;
     return r;
   });
@@ -4245,7 +4305,7 @@ function drawSectorPanes() {
     const bv = r.bv;
     const src = bv && { o: bv.o, h: bv.h, l: bv.l, c: bv.c, vw: bv.vw, v: bv.v, a: r.a, b: r.b, xlabels: bvLabels(bv) };
     if (!src) { continue; }
-    const pinCb = t => togglePin({ t0: bv.candles[t].t, t1: bv.candles[t].tEnd });   // a pane pins the stretch of time its candle covers; every pane highlights its own candles overlapping it
+    const pinCb = t => { const [p0, p1] = slotMs(bv, t); togglePin({ t0: p0, t1: p1 }); };   // a pane pins the stretch of time its candle covers; every pane highlights its own candles overlapping it
     const pinSpan = pinCb ? pinSpanFor(bv) : null;
     const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.shown === "SPY" ? 150 : 110)));
     const psvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -4297,11 +4357,7 @@ const BENCH_PANES = [
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
 // profiles, subpanes, SPY/QQQ companion panes, off-exchange) is DEFERRED to the next pass — where those
 // derivations move server-side — and is CLEARED here so nothing stale shows.
-function barHolding(bv, ms) {                        // the bar whose stretch [t, tEnd) holds a moment (a leg's candle start): -1 before the first bar or past the last
-  let lo = 0, hi = bv.n - 1, res = -1;
-  while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t <= ms) { res = m; lo = m + 1; } else { hi = m - 1; } }
-  return (res >= 0 && ms < bv.candles[res].tEnd) ? res : -1;
-}
+function barHolding(bv, ms) { const k = _slotBegunBy(bv, ms); return (k >= 0 && ms < bv.ends[k]) ? k : -1; }   // the slot whose stretch [start, end) holds a moment (a leg's candle start): -1 before the first slot or past the last
 function tradesLayer(bv, legs, adds) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs carry their candles' moments (inT / outT); each lands on the bar whose stretch holds it (one rule at every size) -> ▲/▼ marks, outcome rects
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
   if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
@@ -4325,21 +4381,22 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && hasHL, useCurves = vm === "curves" && hasHL;
   const labelArr = bvLabels(bv);
-  const pinCb = bar => togglePin({ t0: bv.candles[bar].t, t1: bv.candles[bar].tEnd });   // the stretch of time the candle covers
+  const pinCb = bar => { const [p0, p1] = slotMs(bv, bar); togglePin({ t0: p0, t1: p1 }); };   // the stretch of time the candle covers
   const pinSpan = pinSpanFor(bv);
   const lines = ((useCandle || useCurves) ? [] : [{ name: vm === "vwap" ? "VWAP" : "price", arr: vm === "vwap" ? inst.vw : px, color: tone("ink-2"), w: 1.2 }]).concat(ind ? ind.lines : []);
   $("priceChart").dataset.members = "";
   if (inst.synth) {
     const ids = (bv.src && bv.src.members) || [];   // the drawn entry's own members: the rows' m are in their order by construction
     $("priceChart").dataset.members = String(ids.length);   // the frame says how many members' lines it drew (the suite reads it)
-    if (ids.length && bv.candles.some(c => c.m)) {
+    if (ids.length && bv.candles.some(c => c && c.m)) {
       const cols = memberColors(ids.length), op = +tone("member-line-opacity");
-      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: bv.candles.map(c => (c.m && c.m[j] != null) ? c.m[j] : null), color: cols[j], w: 1, op, under: true }));
+      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: bv.candles.map(c => (c && c.m && c.m[j] != null) ? c.m[j] : null), color: cols[j], w: 1, op, under: true }));
     }
   }
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                   : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   priceOpts.log = !!inst.synth;                   // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
+  { let lk = b; while (lk >= a && px[lk] == null) { lk--; } if (lk >= a) { priceOpts.last = { v: px[lk], up: candleColUp(px, inst.o, lk) }; } }   // THE LAST CLOSE ON THE AXIS (2026-10-29): the window's last close, its colour the candle's own rule
   priceOpts.xlabels = labelArr; priceOpts.yLock = yLock; priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
   const mk = ((ind && ind.markers) || []).concat((tr && tr.markers) || []), vl = ((ind && ind.vlines) || []).concat((tr && tr.vlines) || []), trs = ((ind && ind.trades) || []).concat((tr && tr.trades) || []);
   if (mk.length) { priceOpts.markers = mk; }      // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles + the strategy's trades — server-computed, bar space
@@ -4409,7 +4466,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     }
     const idx = new Map(st.candles.map((c, j) => [keyOf(c), j]));
     const O = new Array(bv.n).fill(null), H = O.slice(), L = O.slice(), C = O.slice();
-    for (let k = 0; k < bv.n; k++) { const j = idx.get(keyOf(bv.candles[k])); if (j != null) { const c = st.candles[j]; O[k] = c.o; H[k] = c.h; L[k] = c.l; C[k] = c.c; } }
+    for (let k = 0; k < bv.n; k++) { if (!bv.candles[k]) { continue; } const j = idx.get(keyOf(bv.candles[k])); if (j != null) { const c = st.candles[j]; O[k] = c.o; H[k] = c.h; L[k] = c.l; C[k] = c.c; } }
     const BI = (ind && ind.bench && ind.bench[p.tk]) || null;   // the indicators that live on this ticker (2026-10-06): the server's arrays, already on the chart's candles
     const bopts = useCandle ? { lines: [{ name: p.tk + " (own scale)", arr: [], color: p.color, w: 1 }].concat(BI ? BI.lines : []), candles: { o: O, h: H, l: L, c: C }, hollow: vm === "hollow", gapless: vm === "gapless" }
                           : { lines: [{ name: p.tk + " (own scale)", arr: C, color: p.color, w: 1.2 }].concat(BI ? BI.lines : []) };
@@ -4455,31 +4512,31 @@ function drawStock(t, i, a, b, legs, adds) {
     wa.title = _persisted ? ("remove " + t + " from the watchlist (library/data/watchlist.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
                           : "add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, git-synced across machines. Failures are loud (NOT SAVED), never a silent local-only save.";
   }
-  const vm = $("viewMode").value;
+  const vm = $("viewMode").value, bare = !!(r.bv && r.bv.n) && (r.vb < r.va || r.bv.candleFrom(r.va) < 0 || r.bv.candleFrom(r.va) > r.bv.candleTo(r.vb));   // no candle in the window's slots (the name's history lies wholly outside it, or nothing has landed yet)
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, r.src ? JSON.stringify(r.src._args) + ":" + (r.bv ? r.bv.n : 0) : r.wait, r.rawVa, r.vb, r.pending, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showNdq").checked, $("showSpy").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, panelOpen].join("|");
+  const key = [t, r.src ? JSON.stringify(r.src._args) + ":" + (r.bv ? r.bv.n : 0) : r.wait, r.va, r.vb, r.pending, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showNdq").checked, $("showSpy").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, panelOpen].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     if (r.wait) { renderChartLoading(r.wait); }
     else if (own && r.src.own && r.src.own.none) { renderChartLoading("÷ " + ownLabel(own) + " is undefined for " + t + ": " + r.src.own.none + " — pick another lens, or price"); }   // the lens has nothing to draw for this name: said in the pane, nothing substituted
     else if (!r.bv.n) { renderChartLoading(own ? "÷ " + ownLabel(own) + ": a line of one value a trading day has no candles inside a day - pick a candle size of whole trading days, or price" : "no candles for " + tickerOf(t) + " in this stretch of time"); }
-    else if (r.pending && (r.vb < 0 || r.va > r.vb)) { renderChartLoading("loading the candles of this window…"); }   // the next stretch on its way and the last one holds nothing here: said, never an empty frame
-    else if (r.vb < 0 || r.va > r.vb) {
-      const n = r.bv.n, endMs = r.bv.candles[n - 1].tEnd, before = view.a != null && endMs <= view.a;
+    else if (r.pending && bare) { renderChartLoading("loading the candles of this window…"); }   // the next stretch on its way and the last one holds nothing here: said, never an empty frame
+    else if (bare) {
+      const kl = r.bv.lastCandle(), endMs = kl >= 0 ? r.bv.ends[kl] : null, before = endMs != null && view.a != null && endMs <= view.a;
       _endedJump = before ? { tk: t, t: endMs } : null;
-      renderChartLoading(before ? tickerOf(t) + " — history ends " + r.bv.labelAt(n - 1) + " (delisted / acquired). Click the chart to jump to its final candles — span & candle size stay put; ⟨ returns." : "no candles for " + tickerOf(t) + " in this window yet");
+      renderChartLoading(before ? tickerOf(t) + " — history ends " + r.bv.labelAt(kl) + " (delisted / acquired). Click the chart to jump to its final candles — span & candle size stay put; ⟨ returns." : "no candles for " + tickerOf(t) + " in this window yet");
     }
-    else { _endedJump = null; renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv), tradesLayer(r.bv, legs, adds)); }
+    else { _endedJump = null; renderCandles(t, r.bv, instFromBv(r.bv, inst), r.va, r.vb, yLock, r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.src, indRequests(r.va, r.vb), r.va, r.vb, r.bv), tradesLayer(r.bv, legs, adds)); }
     _stockKey = key;
   }
   chartBusy(t, interval);                        // AFTER the frame issued its requests (before them nothing is in flight yet, and nothing re-renders during the wait); the bar ticks itself and each store's onLand redraws, which clears it
   if (r.bv && r.bv.n && r.vb >= r.va) {          // the visible-window readout: always know exactly what you're looking at
-    const bv = r.bv, fig = windowFig(r.src, r.va, r.vb, true);   // THE WINDOW'S GAIN, served: the first candle's open -> the last close, and SPY's over the same candles (matched by the server's candle keys)
-    const liveTail = !!bv.candles[bv.n - 1].forming && r.vb === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
+    const bv = r.bv, fig = windowFig(r.src, bv.candleFrom(r.va), bv.candleTo(r.vb), true);   // THE WINDOW'S GAIN, served: the first candle's open -> the last close, and SPY's over the same candles (matched by the server's candle keys)
+    const lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && r.vb === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
     $("stockRange").innerHTML = bv.labelAt(r.va) + " → " + bv.labelAt(r.vb) + " · " + (r.vb - r.va + 1) + " candles" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
       + (liveTail ? ' <span style="color:var(--amber)">· last candle under way (the feed runs 15 minutes behind)</span>' : "");
   } else { $("stockRange").textContent = (r.wait || r.pending) ? "loading…" : ""; }
-  _drawnWin = r.bv && r.bv.n ? { bv: r.bv, a: r.rawVa, b: r.vb, pending: !!r.pending } : null;
+  _drawnWin = r.bv && r.bv.n ? { bv: r.bv, a: r.va, b: r.vb, pending: !!r.pending } : null;
   const cpos = _shownBv && _shownBv.n ? momentPos(_shownBv, cursorMoment()) : null;   // THE CURSOR AT ITS MOMENT: a fractional candle position at every size
   const setCur = (el, xf) => { const c = d3.select(el).select(".scursor"), dm = xf.domain(), inWin = cpos != null && cpos >= dm[0] - 0.5 && cpos <= dm[1] + 0.5; if (inWin) { c.attr("x1", xf(cpos)).attr("x2", xf(cpos)).attr("opacity", 0.5); } else { c.attr("opacity", 0); } };
   if (_spx) { setCur($("priceChart"), _spx); }
@@ -4487,7 +4544,7 @@ function drawStock(t, i, a, b, legs, adds) {
   for (const s of _subxs) { setCur(s.svg, s.x); }
   highlightPeriod();
 }
-let _drawnWin = null;                              // the candles the price pane draws and the window over them { bv, a, b } (a < 0: emptiness before the first candle)
+let _drawnWin = null;                              // the bars the price pane draws and the window over them { bv, a, b }: slot indices of bv (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29)
 function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
   if (conv && fine) { conv.color = tone("blue-2"); fine.color = tone("amber-2"); }   // conventional = blue, fine = amber
@@ -5153,9 +5210,12 @@ function earnLine(rec, react) {                  // PURE formatter: one earnings
   }
   return "Earnings" + (rec.fq ? " " + rec.fq : "") + eps + rev + ni + pe + guid + rs;
 }
-function chartFloor(t) {                         // the name's FIRST moment (its life's start, ms) — the record's `first`, UNMASKED (the universe mask nulls values, it never moves the life); a ⌀ group's line has its whole past (the kept data's start); null: not known yet
+function chartFloor(t) {                         // the name's FIRST moment (its life's start, ms) - the record's `first`, UNMASKED (the universe mask nulls values, it never moves the life); a ⌀ group's: its line's first candle as the server laid it, read from a landed entry of its recipe (THE SERVED FACTS ARE THE REPLY'S; the line has its past before its birth, so the birth is no first - 2026-10-29); null: not known yet
   const s = INSTR[t];
-  return s ? (s.first != null ? s.first : s.synth ? _life[0] : null) : null;
+  if (!s) { return null; }
+  if (s.first != null) { return s.first; }
+  if (s.synth) { const sg = servedGroup(t); return sg && sg.first != null ? sg.first : null; }
+  return null;
 }
 function chartCeil(t) {                          // the name's LAST moment (its life's end, ms) — chartFloor's mirror: for living names the live edge itself, for delisted / acquired names their final candle's end, which is what "live" MEANS for them
   const s = t ? INSTR[t] : null;
@@ -5219,9 +5279,9 @@ $("priceChart").addEventListener("mousedown", e => {
     return;
   }
   if (view.a == null || !_drawnWin) { return; }
-  const S = slotsOf(view.res);
-  _panS = { x0: e.clientX, lastX: e.clientX, st: S ? panState(S, _drawnWin.bv) : null, bv: _drawnWin.bv, res: view.res, perBar: Math.max(0.4, (($("priceChart").clientWidth || 700) - 50) / Math.max(1, _slotsShown() || 1)), dd: 0, moved: false };   // pixels a slot: the window's own slot count across the candle area
-  if (!S) { slotsLoad(view.res).then(() => { if (_panS && !_panS.st && _panS.res === view.res) { panMove(_panS.lastX); } }).catch(() => {}); }   // the size's slots still landing (its first draw asked them): the drag goes on the moment they do
+  const S = chartSlots(view.res, ethSrv());
+  _panS = { x0: e.clientX, lastX: e.clientX, st: S ? panState(S, _drawnWin.bv) : null, bv: _drawnWin.bv, res: view.res, eth: ethSrv(), perBar: Math.max(0.4, (($("priceChart").clientWidth || 700) - 50) / Math.max(1, _slotsShown() || 1)), dd: 0, moved: false };   // pixels a slot: the window's own slot count across the candle area
+  if (!S) { slotsLoad(view.res, ethSrv()).then(() => { if (_panS && !_panS.st && _panS.res === view.res) { panMove(_panS.lastX); } }).catch(() => {}); }   // the size's slots still landing (its first draw asked them): the drag goes on the moment they do
   $("priceChart").style.cursor = "grabbing"; document.body.style.userSelect = "none";
 });
 window.addEventListener("mousemove", e => {                                  // drag the profile divider -> resize the profile column
@@ -5254,7 +5314,7 @@ function applySelZoom(pa, pb) {                    // zoom the window to the sel
 function panMove(x) {                              // THE HAND AT x: the window moves by the slots between the hand's place and x - over the size's own slots, so nothing has to be loaded first; the draw asks the candles for where the window is now
   if (!_panS) { return; }
   _panS.lastX = x;
-  if (!_panS.st) { const S = slotsOf(_panS.res); if (!S) { return; } _panS.st = panState(S, _panS.bv); }
+  if (!_panS.st) { const S = chartSlots(_panS.res, _panS.eth); if (!S) { return; } _panS.st = panState(S, _panS.bv); }
   const dd = Math.round((x - _panS.x0) / _panS.perBar);
   if (dd === _panS.dd) { return; }
   _panS.dd = dd; _panS.moved = true;
@@ -5335,7 +5395,7 @@ function bktSet(a, b) {                          // the handles -> the moments
   _bkt.t0 = S.starts[Math.max(0, Math.min(S.n - 1, a))]; _bkt.t1 = b >= S.n - 1 ? null : S.ends[Math.max(0, Math.min(S.n - 1, b))];
 }
 function dateToIdx(str) {                       // a typed date -> the handle's slot: the chart size's slot begun by that day's start (the 1-day slots name the days)
-  const D = _slots["1D"], S = bktSlots();
+  const D = _slots[slotKey("1D")], S = bktSlots();
   if (!str || !D || !S) { return null; }
   let lo = 0, hi = D.n - 1;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nyDate(D.starts[mid]) <= str) { lo = mid; } else { hi = mid - 1; } }
@@ -5734,7 +5794,7 @@ function renderEventsPanel() {
   const past7 = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
   const ev = ((_evData && _evData.macro) || []).map(e => ({ ...e, date: nyDate(e.at) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
-  for (const r of ((_evData && _evData.earnings) || [])) { if (r.t && r.date && (!cal[r.t] || r.date < cal[r.t].date)) { cal[r.t] = r; } }
+  for (const r of ((_evData && _evData.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
   const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector
   const wl = () => [..._permWatch].map(t => INSTR[t]).filter(Boolean);
   const uni = evU === "watch" ? wl() : evU === "sp" ? stocks : evU === "both" ? stocks.concat(wl()) : null;   // null = whole market (every confirmed name)
@@ -5743,7 +5803,7 @@ function renderEventsPanel() {
   if (uni) {
     for (const s of uni) { if (!s || seenE.has(s.t)) { continue; } seenE.add(s.t); const c = cal[s.t]; if (!c || c.date < today || c.date > end) { continue; } pushE(s.t, s.name, c); }
   } else {                                           // whole market: every confirmed name in the window (tracked -> click-to-chart, untracked -> plain text)
-    for (const t in cal) { const c = cal[t]; if (c.date < today || c.date > end) { continue; } const inst = INSTR[t]; pushE(inst ? t : null, (inst && inst.name) || t, c); }
+    for (const t in cal) { const c = cal[t]; if (c.date < today || c.date > end) { continue; } const inst = c.id ? INSTR[c.id] : null; pushE(inst ? c.id : null, (inst && inst.name) || c.t, c); }
   }
   if (_evData) {
     let tba = 0;
@@ -5754,7 +5814,7 @@ function renderEventsPanel() {
     }
     for (const r of (_evData.divs || [])) {
       if (!r.date || r.date > end) { continue; }
-      ev.push({ date: r.date, badge: "DIV", color: tone("amber"), tk: r.t, label: "ex-dividend $" + r.amt + (r.pay ? " · pays " + r.pay : "") });
+      ev.push({ date: r.date, badge: "DIV", color: tone("amber"), tk: r.id || null, label: (r.id ? "" : r.t + " ") + "ex-dividend $" + r.amt + (r.pay ? " · pays " + r.pay : "") });
     }
   }
   ev.sort((x, y) => x.date === "TBA" ? 1 : y.date === "TBA" ? -1 : x.date.localeCompare(y.date) || x.badge.localeCompare(y.badge));
@@ -5767,7 +5827,7 @@ function renderEventsPanel() {
     }
     html += `<div class="erow" ${e.past ? `style="opacity:.45"` : ""} ${e.tk ? `data-tk="${e.tk}"` : ""} ${e.tk ? `title="click to chart ${e.tk}"` : ""}>` +
       `<span style="display:inline-block;width:42px;text-align:center;border:1px solid ${e.color};color:${e.color};border-radius:3px;font-size:10px;margin-right:8px">${e.badge}</span>` +
-      (e.tk ? `<b style="color:var(--ink);margin-right:6px">${e.tk}</b>` : "") + `<span style="color:var(--ink-3)">${e.label}${e.past ? " · released" : ""}</span></div>`;
+      (e.tk ? `<b style="color:var(--ink);margin-right:6px">${tickerOf(e.tk)}</b>` : "") + `<span style="color:var(--ink-3)">${e.label}${e.past ? " · released" : ""}</span></div>`;
   }
   if (_evData && _evData.err) { html = `<div style="padding:8px;color:var(--down)">${_evData.err}</div>` + html; }
   if (!_evData) { html += `<div style="padding:8px;color:var(--ink-5)">loading IPOs + dividends…</div>`; }

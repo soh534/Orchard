@@ -438,7 +438,8 @@ class Struct:
         import exchange_time as XT
         import world as _world
         cal = XT.Calendar.xnys()
-        return _world.matrix(self.world, self.kind if ids is None else "full", self.floor if ids is None else 0.0, res, XT.back(cal, am, 1, res, self.parts), bm, self.parts, ids=ids)
+        w = self.world if am < self.b else dq.world_at(bm)        # A MEASURE PAST THE STRUCTURE'S MOMENT READS THE WORLD AS OF ITS OWN END (2026-10-29): a stretch that BEGINS at or after the structure's moment (the forward colour window); a stretch that ends inside the candle under way keeps the structure's own world - A STRUCTURE IS MADE OF ENDED CANDLES: a stretch's return is known at bm, and the world as of the structure's moment has no slot after it - the treemap's forward colour window ("+1") met "cannot reshape array of size 498 into shape (498,2)" there; the names stay the structure's own
+        return _world.matrix(w, self.kind if ids is None else "full", self.floor if ids is None else 0.0, res, XT.back(cal, am, 1, res, self.parts), bm, self.parts, ids=ids)
 
     def measure(self, ids, am, bm, res=None):
         """The closes of `ids` over the measure stretch [am, bm) at the size `res` (this structure's when none) with the candle before it

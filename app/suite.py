@@ -9,12 +9,12 @@ own record is read back: one line per step, the exit code the verdict.
                                            to the live data and ORCHARD_STATE to the worktree's own; the minute store locks its writes across
                                            processes)
 THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): it refuses to run when its port (or the compute children's,
-N+1 and N+2) already answers - a server already there would answer the readiness check in its place and then be killed by the new
+N+1 .. N+3) already answers - a server already there would answer the readiness check in its place and then be killed by the new
 one's start (serve._free_port), the page landing in the gap; worse, a page served by it would test other code. Run: python app/suite.py
 --selftest
 Before the browser, the runner WARMS the minute months of the names the suite's chart is likely to pick (the largest full-history
 names and SPY, the last seven months): a cold multi-month fetch inside a 30-second step was a red gate on a fresh machine.
-  options: --port N (default 8795; the server's compute children take N+1 and N+2)  --keep (leave the server up afterwards)
+  options: --port N (default 8795; the server's compute children take N+1 .. N+3)  --keep (leave the server up afterwards)
            --timeout S (the suite's budget, default 2400 - the one long step, every gesture at every size, is ~630 s of its own client waits; the gate's colder server took the whole run past the old 1500 on 2026-10-13)
 
 KNOWN FAILURES: app/suite_known.txt lists steps that fail today (a line = a step's name or its beginning). They are printed as KNOWN and
@@ -58,8 +58,8 @@ def port_taken(port):
 
 
 def busy_ports(port):
-    """The suite's ports already in use: the server's and its compute children's (N+1, N+2)."""
-    return [p for p in (port, port + 1, port + 2) if port_taken(p)]
+    """The suite's ports already in use: the server's and its compute children's (N+1 .. N+3: derive, world, engine)."""
+    return [p for p in (port, port + 1, port + 2, port + 3) if port_taken(p)]
 
 
 def wait_up(port, secs=180):
