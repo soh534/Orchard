@@ -180,7 +180,7 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
     s0 = XT.span(cal, lo, size)
     if s0 is not None:
         a = min(a, int(s0[0]))                                        # and from the start of the candle of `size` holding lo (a coarser one may begin before it)
-    starts, ends, _O, C, _names = _cells(dq._load(), P.ids, size, a, b, parts)
+    starts, ends, _O, C, names = _cells(dq._load(), P.ids, size, a, b, parts)
     if not len(starts):
         return _closes_only(none, none, np.zeros(0))
     show = starts < (b if t1 is None else int(t1))                      # the candles begun in the window asked - the one rule (2026-10-14): the candle holding its end as it stands there (an open start: every candle from the line's first)
@@ -212,27 +212,33 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
     if C.shape[0] == len(P.mbase):
         with np.errstate(invalid="ignore", divide="ignore"):
             lev = np.where(C > 0, P.mref[:, None] * C / P.mbase[:, None], np.nan)   # each member's own line in the line's units (Path.mbase / mref) at this size's closes: a point where it has a candle
-    return _closes_only(starts[keep], ends[keep], vals[keep], lev[:, keep])
+    return _closes_only(starts[keep], ends[keep], vals[keep], lev[:, keep], names if lev.shape[0] == len(names) else [])
 
 
-def _closes_only(starts, ends, c, m=None):
+def _closes_only(starts, ends, c, m=None, ids=()):
     n = len(starts)
     nan = np.full(n, np.nan)
     return {"start": np.asarray(starts, dtype=np.int64), "end": np.asarray(ends, dtype=np.int64), "o": nan.copy(), "h": nan.copy(), "l": nan.copy(),
             "c": np.asarray(c, dtype=np.float64), "v": nan.copy(), "vw": nan.copy(), "n": np.zeros(n),
-            "m": np.zeros((0, n)) if m is None else np.asarray(m, dtype=np.float64)}   # m: the members' own lines (members x candles), NaN where a member has no candle
+            "m": np.zeros((0, n)) if m is None else np.asarray(m, dtype=np.float64), "ids": list(ids)}   # m: the members' own lines (members x candles) in the ids' order, NaN where a member has no candle
 
 
 def candles(recipe, hold, size, t0=None, t1=None, eth="0"):
-    """The line's candles of `size` over [t0, t1) as the one candle dict (candles.dicts), the parts of the trading day the chart shows."""
+    """The line's candles of `size` over [t0, t1) as the one candle dict (candles.dicts), the parts of the trading day the chart shows.
+    THE MEMBERS' LINES ARE A LAYER (2026-10-30): a candle reply is candles; the members' lines are served by member_lines on the same
+    arguments (the single chart's context, asked by it alone - a stack of eighty circles asks for the lines alone)."""
+    parts, _pool = _c.parts_of_eth(eth)
+    return _c.dicts(columns(recipe, hold, size, t0, t1, parts))
+
+
+def member_lines(recipe, hold, size, t0=None, t1=None, eth="0"):
+    """THE MEMBERS' LINES (EACH MEMBER'S LINE BESIDE THE AVERAGE, 2026-10-27; a layer of its own 2026-10-30): each member's own line in the
+    line's units at the candles of `size` over [t0, t1) - the same columns `candles` hands back for these arguments, so the arrays align
+    with the candles by construction. {"members": the ids in the arrays' order, "m": [[the level or None per candle] per member]}."""
     parts, _pool = _c.parts_of_eth(eth)
     cols = columns(recipe, hold, size, t0, t1, parts)
-    rows = _c.dicts(cols)
     M = cols["m"]
-    if M.shape[0] and M.shape[1] == len(rows):
-        for j, row in enumerate(rows):
-            row["m"] = [None if v != v else float(v) for v in M[:, j].tolist()]   # EACH MEMBER'S OWN LINE (2026-10-27): its level at this candle's end, in the members' order (the reply names them)
-    return rows
+    return {"members": list(cols["ids"]), "m": [[None if v != v else float(v) for v in M[j].tolist()] for j in range(M.shape[0])]}
 
 
 def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):

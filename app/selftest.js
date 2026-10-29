@@ -126,7 +126,7 @@
   // snapshot lands, and a restored SECTORS view makes every chart step assert against the wrong
   // pane. Start from 1M, sectors off; the saved view (whatever it was) is restored at the end.
   $("tileWindow").value = "-21"; $("tileWindow").dispatchEvent(new Event("change"));
-  if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
+  if (typeof stackMode !== "undefined" && stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }   // the stack steps aside: the pressed source pressed again
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
   if ($("mapUniverse").value !== "sp500") { $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved WORLD view put 1088 names and a cold 26-frame naming under every early chart / events check (2026-09-06: five reds from one leftover view); 15g2 exercises the world universe itself
@@ -294,7 +294,7 @@
     const young = Object.values(INSTR).filter(s2 => s2.first != null && dayIx(s2.first) > dates.length - 100 && !s2.synth).sort((p2, q2) => q2.first - p2.first)[0];   // the youngest name in the data
     if (!young) { log(true, "short history: 6M click lights Max", "no short-history name in the data — skipped"); return; }
     const avail = dates.length - dayIx(young.first), tkWas = selectedTicker, was = { ...view };
-    exitSectors(); selectedTicker = young.t; _dockOpen.chart = true; setView(days(dates.length - 21, dates.length - 1, "1D"), true);   // a live window on it
+    exitStack(); selectedTicker = young.t; _dockOpen.chart = true; setView(days(dates.length - 21, dates.length - 1, "1D"), true);   // a live window on it
     click(periodBtn("6M")); paint();
     await until(() => { const l = [...document.querySelectorAll("#stockPeriod button")].find(b => b.classList.contains("on")); return !!l && l.textContent === "Max"; }, 15000);
     const lit = [...document.querySelectorAll("#stockPeriod button")].find(b => b.classList.contains("on"));
@@ -547,7 +547,7 @@
     const tkWas = selectedTicker;
     if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }
     if ($("secStack")) { $("secStack").innerHTML = ""; }
-    if (!sectorsMode) { click($("sectorsBtn")); } paint();
+    if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
     const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
     const figs = h => (h.textContent.match(/[+-][0-9.]+%/g) || []);
     const order = () => hdrs().map(h => h.querySelector("b").dataset.tk);
@@ -572,7 +572,7 @@
       paint();
       atOnce = atOnce || { blank: false, held: false, noted: false, never: true };
       const landed = full() && range() !== rangeBefore, after = order();
-      const ex = h => { const m = /vs SPY ([+-][0-9.]+)%/.exec(h.textContent); return m ? +m[1] : null; };
+      const ex = h => { const m = /([+-][0-9.]+)% vs SPY/.exec(h.textContent); return m ? +m[1] : null; };   // THE GAP VS SPY READS AS A GAP (2026-10-30): the number, then what it is against
       const exs = hdrs().slice(1).map(ex);
       const orderOk = after.length === 12 && after[0] === held("SPY") && exs.every((v, k) => v != null && (k === 0 || exs[k - 1] >= v));
       const iv = $("stockInterval").value;
@@ -589,7 +589,7 @@
     finally {
       const r0 = range(); click($("stepFwd")); paint();                                   // back where the window was - laid by the server: the step ends only once it has landed and the ranking with it
       await until(() => range() !== r0, 10000); await until(() => !/ranking|loading/.test(range()), 30000);
-      if (sectorsMode) { click($("sectorsBtn")); paint(); } selectedTicker = tkWas; _stockKey = ""; render(); paint();
+      if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); paint(); } selectedTicker = tkWas; _stockKey = ""; render(); paint();
     }
     log(ok, "sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", note);
   });
@@ -610,7 +610,8 @@
     const iv = $("stockInterval").value;
     const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // the pane's own candles over the window, read through the one loader
     const forming = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || !q.bv.n) { return false; } for (let k = q.vb; k >= q.va; k--) { if (q.bv.c[k] != null) { const lc = q.bv.candles[k]; return !!(lc && lc.forming); } } return false; };   // the pane's last drawn candle under way: the header and the candles are two reads of a moving edge (2026-10-29)
-    const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: shown(h.textContent, "vs SPY"), want: truth(tk), forming: forming(tk) }; });
+    const gap = txt => { const m = /([+-]?[0-9.]+)% vs SPY/.exec(txt); return m ? +m[1] : null; };   // the gap: the number, then "vs SPY" (2026-10-30)
+    const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: gap(h.textContent), want: truth(tk), forming: forming(tk) }; });
     const spyRow = rowsG.find(r2 => r2.shown === "SPY"), etfs = rowsG.filter(r2 => r2.shown !== "SPY");
     const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= (r2.forming ? 0.5 : 0.051));
     const exOk = !!spyRow && etfs.length === 11 && etfs.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
@@ -620,6 +621,137 @@
     log(okPanes && back && gainOk && exOk && orderOk, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart")
       + " · the served gains equal the candles' over the window (" + iv + ")=" + gainOk + ", each excess = its gain less SPY's=" + exOk + ", in order of excess=" + orderOk
       + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.shown !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
+  });
+
+  // at all clusters, the clusters button stacks every circle of the treemap's tree - SPY's pane first, then a pane per circle drawing
+  // its line alone (no volume pane: a line has no traded volume), each header the circle's gain and its excess vs SPY from the one
+  // /gains reply, the rows in order of excess; a circle's header charts it at the cursor; the button exists while the grouping is all
+  // clusters and is gone under another grouping
+  await step("clusters stack: every circle of the all-clusters tree as a pane of its line, ranked by excess vs SPY; the stack stays under another grouping and is the reader's to close; a header charts the circle", async () => {
+    let ok = false, note = "";
+    const tkWas = selectedTicker, grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, modeWas = stackMode;
+    const setGroup = g => { $("mapGroup").value = g; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); paint(); };
+    const unb64 = b => JSON.parse(decodeURIComponent(escape(atob(b.replace(/-/g, "+").replace(/_/g, "/")))));
+    try {
+      if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }   // the view is the chart area's: a name charted when the step runs alone
+      setGroup("flat");
+      const btnOn = $("clustersBtn").style.display !== "none";
+      if ($("secStack")) { $("secStack").innerHTML = ""; }
+      click($("clustersBtn")); paint();
+      const treeUp = await until(() => { const T2 = mapTree(); return !!(T2 && T2.tree && T2.tree.root); }, 120000); paint();
+      const T = mapTree(), circles = T ? ownCircles(T.tree) : [], n = circles.length;
+      const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length === n + 1, 120000);
+      const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
+      const shown = (txt, lbl) => { const m = new RegExp(lbl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
+      const gainUp = h => { const b = h.querySelector("b"); return !!b && shown(h.textContent, b.textContent) != null; };
+      const landed = await until(() => hdrs().length === n + 1 && hdrs().every(gainUp) && hdrs().filter(h => /vs SPY/.test(h.textContent)).length === n, 120000); paint();
+      const iv = $("stockInterval").value;
+      const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k] != null ? bv.o[k] : bv.c[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // THE WINDOW'S GAIN OF A LINE: the first candle's open, or its level when it has none, to the last close
+      const forming = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || !q.bv.n) { return false; } for (let k = q.vb; k >= q.va; k--) { if (q.bv.c[k] != null) { const lc = q.bv.candles[k]; return !!(lc && lc.forming); } } return false; };
+      const gap = txt => { const m = /([+-]?[0-9.]+)% vs SPY/.exec(txt); return m ? +m[1] : null; };   // the gap: the number, then "vs SPY" (2026-10-30)
+      const rowsG = hdrs().map(h => { const b = h.querySelector("b"), tk = b.dataset.tk; return { tk, shown: b.textContent, g: shown(h.textContent, b.textContent), ex: gap(h.textContent), want: truth(tk), forming: forming(tk), synth: !!(INSTR[tk] && INSTR[tk].synth), vols: h.parentElement.querySelectorAll("svg.secvol").length, svgs: h.parentElement.querySelectorAll("svg").length }; });
+      const spyRow = rowsG[0], cRows = rowsG.slice(1);
+      const spyFirst = !!spyRow && spyRow.shown === "SPY" && !spyRow.synth && spyRow.vols === 1;
+      const everyCircle = n > 0 && cRows.length === n && cRows.every(r2 => r2.synth) && new Set(cRows.map(r2 => r2.tk)).size === n;
+      const names = new Set(circles.map(nd => tickerOf(cluName(nd, T.tree, "own")))), nodes = new Set(circles.map(nd => String(nd.id)));
+      const namesOk = cRows.every(r2 => names.has(r2.shown));
+      const recipesOk = cRows.every(r2 => { const rc = unb64(INSTR[r2.tk].recipe); return rc.kind === "cluster" && rc.own === true && nodes.has(String(rc.node)) && rc.tree === T.tree.key && rc.as_of === T.b && rc.window === T.win && rc.res === T.res; });
+      const lineAlone = cRows.every(r2 => r2.vols === 0 && r2.svgs === 1);
+      const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= (r2.forming ? 0.5 : 0.051));
+      const exOk = cRows.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
+      const orderOk = cRows.every((r2, k) => k === 0 || cRows[k - 1].ex >= r2.ex);
+      const titleOk = /^CLUSTERS/.test($("stockTk").textContent) && $("stockTk").textContent.includes(n + " circles");
+      // A STACK THE READER OPENED IS THEIRS TO CLOSE: another grouping on the treemap leaves the stack and its button standing
+      setGroup("tree"); paint();
+      const stays = stackMode === "clusters" && $("clustersBtn").style.display !== "none" && $("secStack").style.display !== "none" && $("secStack").querySelectorAll(".secpane").length === n + 1;
+      // pressed off with nothing selected, the chart area shows SPY, never a blank under a stale title
+      selectedTicker = null; _stockKey = ""; click($("clustersBtn")); paint();
+      const spyShown = await until(() => !stackMode && $("priceChart").style.display !== "none" && /^SPY\b/.test($("stockTk").textContent) && $("priceChart").querySelector("path") && (!$("secStack") || $("secStack").style.display === "none"), 20000);
+      const gone = $("clustersBtn").style.display === "none";   // off the stack, under the tree grouping the button is gone
+      setGroup("flat"); paint(); click($("clustersBtn")); paint();
+      await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length === n + 1 && hdrs().every(gainUp), 120000); paint();
+      // a circle's header charts it at the cursor: the stack steps aside, the circle is the chart
+      const first = cRows[0];
+      click($("secStack").querySelectorAll(".sechdr b")[1]); paint();
+      const charted = await until(() => !!first && selectedTicker === first.tk && !stackMode && $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 8000);
+      ok = btnOn && treeUp && okPanes && landed && spyFirst && everyCircle && namesOk && recipesOk && lineAlone && gainOk && exOk && orderOk && titleOk && stays && spyShown && gone && charted;
+      note = "button under all clusters=" + btnOn + " · tree=" + treeUp + " · " + (n + 1) + " panes=" + okPanes + " · gains landed=" + landed + " · SPY first with volume=" + spyFirst + " · every circle once=" + everyCircle + " (" + n + ")"
+        + " · named by its leader=" + namesOk + " · each pane the circle's recipe (tree, node, moment, window)=" + recipesOk + " · line alone, no volume=" + lineAlone
+        + " · each gain = its own candles' first price -> last close (" + iv + ")=" + gainOk + " · excess = gain less SPY's=" + exOk + " · in order of excess=" + orderOk + " · title=" + titleOk
+        + " · stays under another grouping=" + stays + " · pressed off with nothing selected the chart shows SPY=" + spyShown + " · off the stack, gone under the tree grouping=" + gone + " · a header charts the circle=" + charted
+        + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > (r2.forming ? 0.5 : 0.051)).slice(0, 4)));
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally {
+      setGroup(grpWas);
+      stackMode = modeWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; render(); paint();
+    }
+    log(ok, "clusters stack: every circle of the all-clusters tree as a pane of its line, ranked by excess vs SPY; the stack stays under another grouping and is the reader's to close; a header charts the circle", note);
+  });
+
+  // live entry's refresh asks the server from its first candle under way (else from its last candle's end), keeps the head and takes the
+  // reply's tail and facts; a reply of another version of the data refuses the merge and the whole stretch is asked once
+  await step("a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", async () => {
+    let ok = false, note = "";
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, fetch0 = window.fetch;
+    const asked = [];
+    try {
+      setView({ a: null, b: "live", res: "1D", period: "6M" }, true);
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = held("SPY"); _stockKey = ""; render(); paint();
+      const landed0 = await until(() => { paint(); return !!(_shownBv && _shownBv.src && _shownBv.src._args && !_shownBv.src.loading && _shownBv.src.candles && _shownBv.src.candles.length > 20); }, 60000);
+      const A = _shownBv.src._args.slice();
+      delete _candleS.map[_candleS.key(...A)]; _stockKey = ""; render(); paint();   // A FRESH LANDING RIGHT BEFORE THE REFRESH: an entry landed minutes earlier in a full run is of an older data version (the version moves during the session), and its tail is rightly refused - the step proves the merge, so its head must be of the version now
+      const landed = landed0 && await until(() => { const e = _candleS.map[_candleS.key(...A)]; return !!(e && !e.loading && e.candles && e.candles.length > 20); }, 60000);
+      const old = _candleS.map[_candleS.key(...A)];
+      const cs = old.candles, k = cs.findIndex(c => c && c.t >= old.settled), from = k >= 0 ? cs[k].t : cs[cs.length - 1].tEnd;   // the reply's settled moment: the start of the trading day the store can still write
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/candles?")) { asked.push(su); } return fetch0(u, o); };   // the candle asks alone (the page's progress poll rides fetch too)
+      _candleS.refresh(...A);
+      const settled = await until(() => _candleS.map[_candleS.key(...A)] !== old && !_candleS.map[_candleS.key(...A)].loading, 30000);
+      const fresh = _candleS.map[_candleS.key(...A)];
+      const u1 = asked[0] || "", q1 = new URLSearchParams(u1.split("?")[1] || "");
+      const tailAsked = asked.length === 1 && u1.startsWith("/candles?") && q1.get("t0") === String(from) && (A[3] == null ? !q1.has("t1") : q1.get("t1") === String(A[3]));
+      const head = cs.filter(c => c.t < from), headKept = fresh.candles.length >= head.length && head.every((c, i) => fresh.candles[i].t === c.t && fresh.candles[i].c === c.c && fresh.candles[i].o === c.o);
+      const tailTaken = fresh.candles.slice(head.length).every(c => c.t >= from) && fresh.candles.length - head.length <= cs.length - head.length + 2 && fresh.v === old.v && fresh.v != null && fresh._args && fresh._args.length === A.length;
+      // another version of the data: the merge refused, the whole stretch asked once
+      asked.length = 0;
+      const fresh1 = _candleS.map[_candleS.key(...A)]; fresh1.v = "another version";
+      _candleS.refresh(...A);
+      const settled2 = await until(() => _candleS.map[_candleS.key(...A)] !== fresh1 && !_candleS.map[_candleS.key(...A)].loading, 30000);
+      const fresh2 = _candleS.map[_candleS.key(...A)];
+      const q2 = asked.map(u => new URLSearchParams(u.split("?")[1] || ""));
+      const wholeAsked = asked.length === 2 && q2[0].get("t0") === String(from) && (A[2] == null ? !q2[1].has("t0") : q2[1].get("t0") === String(A[2])) && fresh2.candles.length >= cs.length - 1 && fresh2.v !== "another version" && fresh2.candles[0].t === cs[0].t;
+      ok = landed && settled && tailAsked && headKept && tailTaken && settled2 && wholeAsked;
+      note = "landed=" + landed + " · settled=" + old.settled + " · the refresh asked the tail alone from " + (k >= 0 ? "the first candle of the day the store can still write" : "the last end") + " (" + from + ")=" + tailAsked + " · head of " + head.length + " candles kept=" + headKept + " · the tail " + (fresh.candles.length - head.length) + " candles taken with the reply's facts, one version=" + tailTaken
+        + " · another version: the tail refused and the whole stretch asked once=" + wholeAsked + (ok ? "" : " asked=" + JSON.stringify(asked.map(u => u.slice(0, 90))));
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally { window.fetch = fetch0; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
+    log(ok, "a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", note);
+  });
+
+  // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land
+  await step("a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", async () => {
+    let ok = false, note = "";
+    const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, superGet0 = superGet;
+    const topOf = () => { const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = leaves.length ? leaves[0].ancestors().pop() : null; return rootD ? (rootD.children || []) : []; };
+    try {
+      _dockOpen.map = true; _dockKey = ""; render(); paint();
+      superGet = () => null;                            // RIGGED: the sets never land while this stands - the waiting frame is the only frame (a fetch that lands in a second would race the tiles' first frame)
+      $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await until(() => $("map").querySelectorAll("g.leaf").length > 50, 60000); paint();   // the frame with tiles
+      const top = topOf(), leaves = [...$("map").querySelectorAll("g.leaf")];
+      const oneWaiting = top.length === 1 && !!(top[0].data && top[0].data.waiting && top[0].data.container) && /^superclusters: .*computing on the server/.test(top[0].data.name || "");
+      const allUnder = leaves.length > 50 && leaves.every(g => { const d = d3.select(g).datum(); return d && d.parent === top[0]; });
+      const dimmed = leaves.length > 0 && leaves.every(g => g.getAttribute("opacity") === tone("waiting-opacity"));
+      const legendWaits = !!(_mapSuper && _mapSuper.landed === false) && /computing/.test($("legClu").textContent);   // the clustering statement in the legend row
+      superGet = superGet0; for (const k of Object.keys(_superCache)) { delete _superCache[k]; }   // the sets may land now (asked afresh)
+      const landed = await until(() => { paint(); return !!(_mapSuper && _mapSuper.landed && _mapSuper.sets > 0); }, 180000); paint();
+      const top2 = topOf(), leaves2 = [...$("map").querySelectorAll("g.leaf")];
+      const boxesLanded = landed && top2.length === _mapSuper.sets + (($("mapAlone").checked && _mapSuper.alone) ? 1 : 0) && top2.every(d => !(d.data && d.data.waiting)) && leaves2.every(g => g.getAttribute("opacity") == null);
+      ok = oneWaiting && allUnder && dimmed && legendWaits && boxesLanded;
+      note = "first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the legend says computing=" + legendWaits
+        + " · landed=" + landed + ": " + (_mapSuper ? _mapSuper.sets : "?") + " sets as boxes, nothing waiting, tiles undimmed=" + boxesLanded;
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally { superGet = superGet0; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; render(); paint(); }
+    log(ok, "a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", note);
   });
 
   // THE GROUP'S AVERAGE, BOUGHT AND HELD (2026-10-04): the switch shows beside a group average only; on "bought and held" the drawn line
@@ -901,7 +1033,7 @@
   // the chart blanked to SPY. Window/period were already kept; now the NAME is too.
   await step("strategy pick: the charted stock stays charted", async () => {
     const wasTk = selectedTicker, wasSk = $("strategy").value;
-    exitSectors(); selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; paint();
+    exitStack(); selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; paint();
     const pinned = selectedTicker;
     if (!panelOpen) { click($("dockStrat")); paint(); }
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
@@ -935,7 +1067,7 @@
         }
         return realFetch.apply(this, arguments);
       };
-      exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; _stockKey = "";
+      exitStack(); selectedTicker = fresh; _dockOpen.chart = true; _stockKey = "";
       click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);
       await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!(W.bv.candles[W.bv.n - 1] || {}).forming; }, 20000);
       L = drawn(); rangeL = $("stockRange").textContent;
@@ -5308,24 +5440,26 @@
       if (g.error) { throw new Error(g.error); }
       const G = g.candles, today = G[G.length - 1].date, M15 = ms.slice(0, mem.length).map(x => x.candles), MD = ms.slice(mem.length).map(x => x.candles);
       const bp = MD.map(D => (D.find(c => c.tEnd === born) || {}).c);   // A CIRCLE IS BORN AT ITS CLOSE (2026-10-28): each member's 1-day close at the moment the group was chosen - one unit of each, worth 100 there
-      const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null);
+      const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null && c.m === undefined);   // a candle reply is candles: the members' lines are a layer of their own (2026-10-30)
+      const ML = await fetch("/indicators?" + addr + "&ind=members").then(x => x.json());   // THE MEMBERS' LINES ARE A LAYER: on the same address as the candles, aligned by construction
+      const mcol = mem.map(t2 => (ML.cols || {})["members:" + t2] || null), layerOk = !ML.error && Array.isArray(ML.members) && ML.members.length === mem.length && mem.every(t2 => ML.members.includes(t2)) && mcol.every(a2 => Array.isArray(a2) && a2.length === G.length);
       let n = 0, bad = 0, badM = 0, mSeen = 0;
       const sessions = new Set();
-      for (const c of G) {
+      for (const [kc, c] of G.entries()) {
         if (c.date >= today || c.t < bought) { continue; }   // every candle since the purchase, the session's last one too (2026-10-13, one rule at every size: the line's 15-minute candles say what the members' 15-minute candles say; the 1-day candle, ending at midnight, is its own record and the two are never forced equal)
         const px = M15.map(C => { let v = null; for (const x of C) { if (x.t <= c.t) { v = x.c; } } return v; });   // each member's last 15-minute close by this candle (its own close when it traded in it)
         if (px.some(v => v == null) || bp.some(v => v == null)) { continue; }
         const want = 100 * px.reduce((acc, v, i) => acc + v / bp[i], 0) / mem.length;
         n++; sessions.add(c.date);
         if (Math.abs(c.c - want) > 1e-6 * want) { bad++; }
-        if (!c.m || c.m.length !== mem.length) { badM++; continue; }   // EACH MEMBER'S OWN LINE (2026-10-27): the reply's m, one level per member in the members' order
-        mem.forEach((_t, i) => { const own = M15[i].find(x => x.t === c.t), w = own ? 100 * own.c / bp[i] : null; if ((w == null) !== (c.m[i] == null) || (w != null && Math.abs(c.m[i] - w) > 1e-6 * w)) { badM++; } else if (w != null) { mSeen++; } });   // by hand: 100 x its own 15-minute close in this candle over its purchase open; no point where it has no candle
+        if (!layerOk) { badM++; continue; }   // EACH MEMBER'S OWN LINE (2026-10-27): the layer's array per member, one level per candle
+        mem.forEach((_t, i) => { const own = M15[i].find(x => x.t === c.t), w = own ? 100 * own.c / bp[i] : null, v2 = mcol[i][kc]; if ((w == null) !== (v2 == null) || (w != null && Math.abs(v2 - w) > 1e-6 * w)) { badM++; } else if (w != null) { mSeen++; } });   // by hand: 100 x its own 15-minute close in this candle over its purchase open; no point where it has no candle
       }
       const dayLine = gd.candles.filter(c => c.t >= bought).length >= 3;   // the 1-day line stands over the same stretch (its own candles, by the members' 1-day closes)
       const memberLines = (() => { paint(); return $("priceChart").dataset.ylog === "1" && $("stockTk").querySelectorAll("span[data-mem]").length === mem.length; })();   // drawn: the title's coloured names, the logarithmic axis
       ok = drawnOk && closesOnly && n > 50 && bad === 0 && sessions.size >= 3 && dayLine && badM === 0 && mSeen > 50 && memberLines;
       note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " 15-minute closes over " + sessions.size + " sessions by hand from the members' own 15-minute closes, mismatches " + bad + " | the 1-day line over the stretch=" + dayLine;
-      note += " | each member's own line: 100 x its 15-minute close / its birth close at " + mSeen + " points, none where it has no candle, by hand: " + (badM === 0) + " | drawn: coloured names in the title and a logarithmic axis=" + memberLines;
+      note += " | each member's own line (the members layer on the same address, " + (layerOk ? "aligned" : "NOT aligned") + "): 100 x its 15-minute close / its birth close at " + mSeen + " points, none where it has no candle, by hand: " + (badM === 0) + " | drawn: coloured names in the title and a logarithmic axis=" + memberLines;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
     log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own", note);
@@ -5398,7 +5532,7 @@
     const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; exitSectors(); selectedTicker = ID.AAPL;
+      _dockOpen.chart = true; _dockKey = ""; exitStack(); selectedTicker = ID.AAPL;
       setView(days(dates.length - 60, dates.length - 1, "1D"), true); _stockKey = ""; paint();
       await slotsLoad("1D");
       const landedHere = () => until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading && W.b >= W.a && W.bv.candleFrom(W.a) >= 0; }, 60000);
@@ -5433,7 +5567,7 @@
     const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; exitSectors(); selectedTicker = ID.AAPL;
+      _dockOpen.chart = true; _dockKey = ""; exitStack(); selectedTicker = ID.AAPL;
       setView(days(dates.length - 126, dates.length - 1, "1D"), true); _stockKey = ""; paint();
       await until(() => { const W = drawn(); return !!W && !W.pending && W.bv.candleFrom(W.a) >= 0 && $("priceChart").querySelectorAll("text.xtick").length > 0 && $("priceChart").querySelectorAll("text.lasttag").length > 0; }, 60000);
       const W = drawn(), svg = $("priceChart"), Wpx = svg.clientWidth, texts = [...svg.querySelectorAll("text")];

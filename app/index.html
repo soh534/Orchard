@@ -104,6 +104,7 @@
   --ind-lime: #a3e635;
   --ind-indigo: #93a7ff;
   --member-wheel: 0.80 0.13;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
   --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #b07cff;
   --sleeve-pink: #ff8fab;
@@ -215,6 +216,7 @@
   --ind-lime: #5e8f00;
   --ind-indigo: #3f55c9;
   --member-wheel: 0.50 0.16;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
   --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #6b3fd6;
   --sleeve-pink: #c93a62;
@@ -326,6 +328,7 @@
   --ind-lime: #5e8f00;
   --ind-indigo: #3f55c9;
   --member-wheel: 0.50 0.16;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
   --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #6b3fd6;
   --sleeve-pink: #c93a62;
@@ -437,6 +440,7 @@
   --ind-lime: #a3e635;
   --ind-indigo: #93a7ff;
   --member-wheel: 0.80 0.13;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
+  --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
   --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
   --sleeve-violet: #b07cff;
   --sleeve-pink: #ff8fab;
@@ -625,9 +629,9 @@
   .subpane { flex: 2 1 0; min-height: 110px; width: 100%; display: block; border-top: 1px solid var(--control); }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: var(--splitter); }
   #stockPeriod, #stockStep { font-size: 11px; color: var(--ink-3); display: inline-flex; gap: 2px; align-items: center; }
-  #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn { background: var(--splitter); color: var(--ink-3); border: 1px solid var(--border-2); border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
-  #stockPeriod button:hover, #stockStep button:hover, #yLockBtn:hover, #barLockBtn:hover, #sectorsBtn:hover { color: var(--ink); border-color: var(--hover); }
-  #stockPeriod button.on, #yLockBtn.on, #barLockBtn.on, #sectorsBtn.on { color: var(--long); border-color: var(--long); }
+  #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn, #clustersBtn { background: var(--splitter); color: var(--ink-3); border: 1px solid var(--border-2); border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
+  #stockPeriod button:hover, #stockStep button:hover, #yLockBtn:hover, #barLockBtn:hover, #sectorsBtn:hover, #clustersBtn:hover { color: var(--ink); border-color: var(--hover); }
+  #stockPeriod button.on, #yLockBtn.on, #barLockBtn.on, #sectorsBtn.on, #clustersBtn.on { color: var(--long); border-color: var(--long); }
   #priceChart { cursor: grab; }
   #stockBody svg { user-select: none; -webkit-user-select: none; }   /* dragging to pan must not select the chart's text/elements */
   .hsplit:hover { background: var(--hover); }
@@ -902,6 +906,7 @@
     <label style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="show the NASDAQ-100 (QQQ) chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from QQQ's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showNdq"> QQQ</label>
     <label style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="show SPY (the S&amp;P 500) in its own pane above the stock, as the QQQ pane shows QQQ: same dates, its own price scale; an indicator added 'on SPY' draws there"><input type="checkbox" id="showSpy"> SPY</label>
     <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
+    <button id="clustersBtn" style="display:none" title="CLUSTERS view (2026-10-30) — the chart area becomes a stack: SPY on top, then every circle of the treemap's ALL CLUSTERS tree (the same tree the treemap draws, as of its cursor over its clustering window), each pane the circle's line over the SAME visible window. Sorted by excess return vs SPY, best first; each header shows the circle's gain and the gap vs SPY. A line has no traded volume, so no volume pane. Click a circle's name to chart it at the cursor. Exists while the treemap's grouping is all clusters.">clusters</button>
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <label style="display:none"><input type="checkbox" id="volEffort"> effort</label>   <!-- the effort highlight (heavy volume against its own recent median, record volume rimmed gold): OFF by default (its two server passes over the history cost every chart), toggled from the volume pane's legend -->
     <label style="display:none"><input type="checkbox" id="volOffex"> off-exchange</label>   <!-- the off-exchange split: OFF by default, toggled from the volume pane's legend; input kept here for state + persistence -->
@@ -2176,7 +2181,7 @@ function navPush() {
   _navFwd = []; navBtns();
 }
 function navApply(s2) {
-  if (s2.tk && s2.tk !== selectedTicker && INSTR[s2.tk]) { exitSectors(); selectedTicker = s2.tk; }   // the snapshot may live on another stock — restore the name first
+  if (s2.tk && s2.tk !== selectedTicker && INSTR[s2.tk]) { exitStack(); selectedTicker = s2.tk; }   // the snapshot may live on another stock — restore the name first
   _viewSig = "";                                   // force a re-derive
   view = { ...s2.v };
   _applyView();
@@ -2280,13 +2285,21 @@ function lazyStore(urlOf, land, onLand, opts) {
     taskCancel("store:" + key);                                            // the layer stops it: the fetch and the server's loop
     delete st.map[key]; st.seq++;
   };
-  st.refresh = (...args) => {                        // re-fetch a LANDED entry in the background (new bars may exist server-side); the old value keeps rendering until the new one settles
+  st.refresh = (...args) => {                        // re-ask a LANDED entry in the background (new candles may exist server-side); the old value keeps rendering until the new one settles. THE REFRESH ASKS WHAT CAN HAVE CHANGED (2026-10-30): with opts.tail the store asks the entry's tail (opts.tail(old, args) -> {args, merge}, null = the whole) and merges it onto the head; a merge refused (the data's version moved under the entry) asks the whole stretch
     const key = st.key(...args), old = st.map[key];
     if (!old || old.loading || old.err || old._refreshing) { return; }
     old._refreshing = true;
-    fetch(urlOf(...args)).then(r => r.json())
-      .then(d => { if (st.map[key] !== old) { return; } if (d && !d.error) { settle(key, land(d), args); } else { old._refreshing = false; } })
+    const ask = tail => fetch(urlOf(...(tail ? tail.args : args))).then(r => r.json())
+      .then(d => {
+        if (st.map[key] !== old) { return; }
+        if (!d || d.error) { old._refreshing = false; return; }
+        const fresh = land(d);
+        if (!tail) { settle(key, fresh, args); return; }
+        const merged = tail.merge(old, fresh);
+        if (merged) { settle(key, merged, args); } else { return ask(null); }   // the tail does not belong to this head: the whole, once
+      })
       .catch(() => { old._refreshing = false; });
+    ask(opts && opts.tail ? opts.tail(old, args) : null);
   };
   return st;
 }
@@ -2306,14 +2319,21 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res[,,,,own]) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null }),
   (tk, res, a, b, eth, own) => {                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
   },
-  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
+  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
+    tail: (old, args) => {                            // THE REFRESH ASKS WHAT CAN HAVE CHANGED (2026-10-30, eighty-two lines re-asked whole each minute): the candles from the entry's first candle begun in the trading day the store could still write at its landing (the reply's `settled`: the store rewrites that day's tail from the feed at each ask), else from its last candle's end - a candle begun before it cannot change within one version of the data; the merge keeps the head before the reply's first candle and takes the reply's facts; a reply of another version refuses the merge (the store then asks the whole stretch)
+      const cs = old.candles || []; if (!cs.length || old.settled == null) { return null; }
+      const k = cs.findIndex(c => c && c.t >= old.settled), from = k >= 0 ? cs[k].t : cs[cs.length - 1].tEnd;
+      if (from == null || (args[2] != null && from <= args[2])) { return null; }
+      return { args: [args[0], args[1], from, args[3], args[4], args[5]],
+               merge: (o, f) => { if (f.v !== o.v) { return null; } const cut = f.candles.length ? f.candles[0].t : from; return Object.assign({}, f, { candles: o.candles.filter(c => c.t < cut).concat(f.candles) }); } };
+    } });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, own, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {}, members: d.members || [] }),   // members: THE MEMBERS' LINES ARE A LAYER (2026-10-30): the ids whose lines ride cols as "members:<id>"
   () => { _stockKey = ""; redrawStock(); },
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one indicator load per name
 const _gainsS = lazyStore(
@@ -4134,7 +4154,7 @@ function _liveHours() {                            // can new bars exist right n
 }
 function candleTick() {                            // re-ask the candles drawn while new ones can exist: a window that reaches the newest candle, tab visible, market hours - the same series addresses the panes drew (a stretch reaching the newest session has no end, so the server answers through the newest candle); the window follows it (barsInWindow). A lensed series has no live meaning
   if ((_quiz && !_quiz.revealed) || document.hidden || !_liveHours() || view.b !== "live") { return; }
-  if (sectorsMode) { for (const e of _secShown) { _candleS.refresh(...e._args); } gainsTick(); return; }
+  if (stackMode) { for (const e of _secShown) { _candleS.refresh(...e._args); } gainsTick(); return; }
   if (!_shownStock || chartOwn(_shownStock) || !_shownBv || !_shownBv.src || !_shownBv.src._args) { return; }
   const A = _shownBv.src._args;
   _candleS.refresh(...A); gainsTick();
@@ -4219,17 +4239,22 @@ function barsInWindow(bv) {                        // the slots begun in the win
   return { va, vb };
 }
 const _gainHtml = (lbl, g) => g == null ? "" : ` <span style="color:var(--ink-5)">${lbl}</span> <span style="color:${g >= 0 ? tone("up") : tone("down")}">${g >= 0 ? "+" : ""}${(g * 100).toFixed(1)}%</span>`;
+const _gapHtml = ex => ex == null ? "" : ` <span style="color:${ex >= 0 ? tone("up") : tone("down")}">${ex >= 0 ? "+" : ""}${(ex * 100).toFixed(1)}%</span> <span style="color:var(--ink-5)">vs SPY</span>`;
 
 // ===== SECTOR ROTATION view: SPY + the 11 SPDR sector ETFs, stacked (price + volume each) =====
 const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "financials"], ["XLY", "consumer discretionary"], ["XLC", "communication services"], ["XLI", "industrials"], ["XLP", "consumer staples"], ["XLE", "energy"], ["XLU", "utilities"], ["XLRE", "real estate"], ["XLB", "materials"]];
-let sectorsMode = false;                           // the chart area shows the sector stack instead of the single stock (persisted)
+let stackMode = "";                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state and the mode's legality are the render's (syncStack)
+let _stackPanes = new Map();                        // THE PANES PERSIST (2026-10-30): the stack's panes by series, kept across frames (see drawStack)
 let _secH = {}, _secHv = 0;                        // per-pane price heights (drag the grip under a pane) + an edit counter for the redraw memo
 let _secPan = null;                                // drag-pan state for the sector stack (any pane pans the SHARED window)
 let _secOrder = [];                                // the stack's layout: the panes' securities in the order the window's ranking last served (the benchmark first) - kept while the next window's ranking is on its way, so a row moves only when the fact does
 let _secShown = [], _secRef = null;                // the sector panes' candle entries (the refresh tick re-asks them) and SPY's drawn candles (the stack's gestures move the window by them)
-function drawSectorPanes() {
+function drawStack() {
   const interval = $("stockInterval").value;
-  $("stockTk").innerHTML = `SECTOR ROTATION <span style="color:var(--ink-5)">· 11 SPDR ETFs vs SPY · best → worst</span>`;
+  let mT = null, circles = [];
+  if (stackMode === "clusters") { mT = mapTree() || null; circles = mT ? ownCircles(mT.tree) : []; }   // the treemap's own tree at its own window and cursor (mapTree asks for it when none is held); the circles in the tree's own order
+  $("stockTk").innerHTML = stackMode === "sectors" ? `SECTOR ROTATION <span style="color:var(--ink-5)">· 11 SPDR ETFs · ranked by the gap vs SPY · best → worst</span>`
+    : `CLUSTERS <span style="color:var(--ink-5)">· ${circles.length} circles of the treemap's all-clusters tree${mT ? " · " + mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst</span>`;
   $("stockTk").title = "";
   $("watchAdd").style.display = "none"; $("stockFollow").innerHTML = "";
   $("qqqChart").style.display = "none"; $("spyChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
@@ -4237,10 +4262,11 @@ function drawSectorPanes() {
   let stack = $("secStack");
   if (!stack) {
     stack = document.createElement("div"); stack.id = "secStack"; $("stockBody").appendChild(stack);
-    stack.addEventListener("click", e => {         // a pane's ticker opens that ETF as a normal chart
+    stack.addEventListener("click", e => {         // a pane's name charts it alone: an ETF as a normal chart, a circle at the cursor (as its treemap header does)
       const tb = e.target.closest("b[data-tk]"); if (!tb) { return; }
-      sectorsMode = false; $("sectorsBtn").classList.remove("on");
-      fetchTicker(tb.dataset.tk); queueSave();
+      stackMode = "";
+      if (INSTR[tb.dataset.tk] && INSTR[tb.dataset.tk].synth) { chartAtCursor(tb.dataset.tk); } else { fetchTicker(tb.dataset.tk); }
+      queueSave();
     });
     stack.addEventListener("mousedown", e => {     // a drag on ANY pane moves the shared window (by SPY's candles)
       if (e.button !== 0 || e.target.closest(".secgrip") || e.target.closest("b[data-tk]") || !_secRef) { return; }
@@ -4269,10 +4295,13 @@ function drawSectorPanes() {
     }, { passive: false });
   }
   stack.style.display = "block";
-  const want = [["SPY", "S&P 500"], ...SECTOR_ETFS];
+  const subjects = [["SPY", "S&P 500", held("SPY")], ...(stackMode === "sectors" ? SECTOR_ETFS.map(([shown, name]) => [shown, name, held(shown)]) : [])];   // [shown, name, the pane's series]: an ETF's pane is the security holding its ticker today
+  for (const nd of circles) {                        // a circle's pane is its RECIPE - the record the treemap's header click registers, through the one construction (groupInstr): the tree's node, as of the tree's moment, over the tree's window
+    const nm = tickerOf(cluName(nd, mT.tree, "own"));
+    subjects.push([nm, (nd.atoms || []).length + " names", groupInstr(nm, { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key }, "clusters " + (mT.wlbl || ""))]);
+  }
   // pass 1 — each pane's candles from the one loader at the shared window and size, + its window gain
-  const rows = want.map(([shown, name]) => {
-    const tk = held(shown);                          // the pane's security: the one holding the ETF's ticker today
+  const rows = subjects.map(([shown, name, tk]) => {
     const r = { tk, shown, name, bv: null, a: 0, b: 0, g: null, fig: null, wait: null, st: null };
     const q = seriesAt(tk, interval, null);
     if (q.wait) { r.wait = q.wait; return r; }
@@ -4292,71 +4321,95 @@ function drawSectorPanes() {
   for (const r of rows) { r.ex = (r.fig && r.shown !== "SPY") ? r.fig.ex : null; }   // each pane's excess over SPY on the same candles, served
   const ready = rows.filter(r => !!r.bv).length, R0 = rows[0];
   $("stockRange").innerHTML = (R0.bv ? R0.bv.labelAt(Math.max(0, R0.a)) + " → " + R0.bv.labelAt(R0.b) + " · " + (R0.b - Math.max(0, R0.a) + 1) + " candles · " + interval : "loading…") + _gainHtml("SPY", spyG)
-    + (ready < rows.length ? ` <span style="color:var(--yellow)">· loading candles ${ready}/${rows.length}… (first use fetches each ETF once)</span>` : "")
+    + (ready < rows.length ? ` <span style="color:var(--yellow)">· loading candles ${ready}/${rows.length}… (first use fetches each series once)</span>` : "")
     + (G ? "" : ' <span style="color:var(--yellow)">· ranking…</span>');
   highlightPeriod();
-  const key = ["SEC", rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainsS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
+  const key = ["SEC", stackMode, mT ? mT.tree.key : "", rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainsS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
   if (key === _stockKey) { return; }
   _stockKey = key;
-  stack.innerHTML = ""; _subxs = []; _spx = null; _svx = null; _shownBv = null;
+  _subxs = []; _spx = null; _svx = null; _shownBv = null;   // the single chart's crosshair state: none while the stack is shown
   if (G) { _secOrder = [rows[0].tk, ...G.order.map(i => rows[i].tk).filter(t => t !== rows[0].tk)]; }   // the served order, the benchmark's pane first (rotation read: leaders first, laggards last)
   const byTk = Object.fromEntries(rows.map(r => [r.tk, r])), secRows = _secOrder.map(t => byTk[t]).filter(r => r && r !== rows[0]);
   for (const r of rows.slice(1)) { if (!secRows.includes(r)) { secRows.push(r); } }   // a pane the kept order does not name yet (the first frame, a changed holder) takes its place at the end until the ranking lands
   const vm = $("viewMode").value, candleFam = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
   const macroOn = $("showMacro").checked;          // macro lines per pane: the server lands the calendar's moments on EACH pane's own candles (events._land); null while loading
-  for (const r of [rows[0], ...secRows]) {
-    const pane = document.createElement("div"); pane.className = "secpane"; stack.appendChild(pane);
-    const hdr = document.createElement("div"); hdr.className = "sechdr";
-    hdr.innerHTML = `<b data-tk="${r.tk}" title="open ${r.shown} as a normal chart">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
-      + (r.wait ? ` <span style="color:var(--ink-5)">${r.wait}</span>`
-                : _gainHtml(r.shown, r.g) + (r.shown === "SPY" ? "" : _gainHtml("vs SPY", r.ex)));
-    pane.appendChild(hdr);
-    const bv = r.bv;
-    const src = bv && { o: bv.o, h: bv.h, l: bv.l, c: bv.c, vw: bv.vw, v: bv.v, a: r.a, b: r.b, xlabels: bvLabels(bv) };
-    if (!src) { continue; }
-    const pinCb = t => { const [p0, p1] = slotMs(bv, t); togglePin({ t0: p0, t1: p1 }); };   // a pane pins the stretch of time its candle covers; every pane highlights its own candles overlapping it
-    const pinSpan = pinCb ? pinSpanFor(bv) : null;
-    const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.shown === "SPY" ? 150 : 110)));
-    const psvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    psvg.style.width = "100%"; psvg.style.height = hpx + "px"; psvg.style.display = "block";
-    pane.appendChild(psvg);
-    const opts = candleFam ? { lines: [], candles: { o: src.o, h: src.h, l: src.l, c: src.c, vw: src.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
-               : useCurves ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
-                           : { lines: [{ name: r.tk, arr: vm === "vwap" ? src.vw : src.c, color: tone("ink-2"), w: 1.2 }] };
-    let macroB = null;
-    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro"); macroB = (me.events && me.events["macro"]) ? me.events["macro"].macro.map(e => { const p = eventAt(bv, e.at); return p ? { ...e, ...p } : null; }).filter(Boolean) : null; }
-    opts.xlabels = src.xlabels; opts.macro = macroB; opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
-    plotPane(psvg, src.a, src.b, opts);
-    if (src.v) {
-      const vsvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      vsvg.setAttribute("class", "secvol");
-      pane.appendChild(vsvg);
-      plotPane(vsvg, src.a, src.b, { bars: { arr: volArr(src.v, src.vw, src.c), name: "", color: tone("hover"), oc: candleFam ? { o: src.o, c: src.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: src.xlabels, macro: macroB, pinSpan, onBarClick: pinCb });
+  const order = [rows[0], ...secRows], seen = new Set();
+  order.forEach((r, k) => {
+    seen.add(r.tk);
+    let Pn = _stackPanes.get(r.tk);
+    if (!Pn) {
+      Pn = { pane: document.createElement("div"), hdr: document.createElement("div"), grip: document.createElement("div"), psvg: null, vsvg: null, st: undefined, macroE: undefined, key: "", hdrHtml: "", src: null, opts: null };
+      Pn.pane.className = "secpane"; Pn.hdr.className = "sechdr"; Pn.grip.className = "secgrip";
+      Pn.pane.appendChild(Pn.hdr); Pn.pane.appendChild(Pn.grip);
+      Pn.grip.addEventListener("mousedown", e => {   // per-pane height, mouse-adjustable; persists with the view
+        e.preventDefault();
+        if (!Pn.psvg || !Pn.src) { return; }
+        const y0 = e.clientY, h0 = Pn.psvg.getBoundingClientRect().height;
+        let raf = 0;
+        const mv = ev => {
+          _secH[r.tk] = Math.max(60, Math.min(420, h0 + ev.clientY - y0));
+          if (!raf) { raf = requestAnimationFrame(() => { raf = 0; if (Pn.psvg && Pn.src) { Pn.psvg.style.height = _secH[r.tk] + "px"; plotPane(Pn.psvg, Pn.src.a, Pn.src.b, Pn.opts); } }); }
+        };
+        const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); _secHv++; queueSave(); };
+        document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up);
+      });
+      _stackPanes.set(r.tk, Pn);
     }
-    const grip = document.createElement("div"); grip.className = "secgrip"; grip.title = "drag to resize " + r.shown;
-    pane.appendChild(grip);
-    grip.addEventListener("mousedown", e => {      // per-pane height, mouse-adjustable; persists with the view
-      e.preventDefault();
-      const y0 = e.clientY, h0 = psvg.getBoundingClientRect().height;
-      let raf = 0;
-      const mv = ev => {
-        _secH[r.tk] = Math.max(60, Math.min(420, h0 + ev.clientY - y0));
-        if (!raf) { raf = requestAnimationFrame(() => { raf = 0; psvg.style.height = _secH[r.tk] + "px"; plotPane(psvg, src.a, src.b, opts); }); }
-      };
-      const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); _secHv++; queueSave(); };
-      document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up);
-    });
-  }
+    if (stack.children[k] !== Pn.pane) { stack.insertBefore(Pn.pane, stack.children[k] || null); }   // its place in the served order; a pane already in its place is left alone
+    Pn.grip.title = "drag to resize " + r.shown;
+    const hdrHtml = `<b data-tk="${r.tk}" title="${INSTR[r.tk] && INSTR[r.tk].synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
+      + (r.wait ? ` <span style="color:var(--ink-5)">${r.wait}</span>`
+                : _gainHtml(r.shown, r.g) + (r.shown === "SPY" ? "" : _gapHtml(r.ex)));
+    if (Pn.hdrHtml !== hdrHtml) { Pn.hdrHtml = hdrHtml; Pn.hdr.innerHTML = hdrHtml; }
+    const bv = r.bv;
+    if (!bv) {                                     // no candles yet, or none in the window: the header alone says so
+      if (Pn.psvg) { Pn.psvg.remove(); Pn.psvg = null; }
+      if (Pn.vsvg) { Pn.vsvg.remove(); Pn.vsvg = null; }
+      Pn.st = undefined; Pn.macroE = undefined; Pn.key = ""; Pn.src = null; Pn.opts = null;
+      return;
+    }
+    let macroE = null;
+    if (macroOn && r.st && r.st._args) { const A = r.st._args; macroE = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro"); }
+    const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.shown === "SPY" ? 150 : 110)));
+    const pkey = [r.a, r.b, interval, vm, macroOn, $("volDollar").checked, $("ethMode").value, hpx, _pin ? _pin.t0 + "." + _pin.t1 : "", stackMode].join("|");
+    if (Pn.st === r.st && Pn.macroE === macroE && Pn.key === pkey && Pn.psvg) { return; }   // this pane's picture stands: nothing of its own changed
+    Pn.st = r.st; Pn.macroE = macroE; Pn.key = pkey;
+    const src = { o: bv.o, h: bv.h, l: bv.l, c: bv.c, vw: bv.vw, v: bv.v, a: r.a, b: r.b, xlabels: bvLabels(bv) };
+    const pinCb = t => { const [p0, p1] = slotMs(bv, t); togglePin({ t0: p0, t1: p1 }); };   // a pane pins the stretch of time its candle covers; every pane highlights its own candles overlapping it
+    const pinSpan = pinSpanFor(bv);
+    if (!Pn.psvg) { Pn.psvg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); Pn.psvg.style.width = "100%"; Pn.psvg.style.display = "block"; Pn.pane.insertBefore(Pn.psvg, Pn.vsvg || Pn.grip); }
+    Pn.psvg.style.height = hpx + "px";
+    const hasHL = !!(src.h && src.h.some(v => v != null));   // a closes-only series (a circle's line: o/h/l null - unknown, not fabricated) draws as a LINE in every view mode, as the single chart draws it
+    const opts = (candleFam && hasHL) ? { lines: [], candles: { o: src.o, h: src.h, l: src.l, c: src.c, vw: src.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
+               : (useCurves && hasHL) ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
+                           : { lines: [{ name: r.tk, arr: vm === "vwap" ? src.vw : src.c, color: tone("ink-2"), w: 1.2 }] };
+    opts.log = !!(INSTR[r.tk] && INSTR[r.tk].synth);   // an index line's axis is logarithmic (the single chart's rule): equal moves are equal distances
+    const macroB = (macroE && macroE.events && macroE.events["macro"]) ? macroE.events["macro"].macro.map(e => { const p = eventAt(bv, e.at); return p ? { ...e, ...p } : null; }).filter(Boolean) : null;
+    opts.xlabels = src.xlabels; opts.macro = macroB; opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
+    Pn.src = src; Pn.opts = opts;
+    plotPane(Pn.psvg, src.a, src.b, opts);
+    if (src.v && src.v.some(x => x != null)) {       // a pane draws volume where its series has any: a line of levels (a circle's) has no traded volume
+      if (!Pn.vsvg) { Pn.vsvg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); Pn.vsvg.setAttribute("class", "secvol"); Pn.pane.insertBefore(Pn.vsvg, Pn.grip); }
+      plotPane(Pn.vsvg, src.a, src.b, { bars: { arr: volArr(src.v, src.vw, src.c), name: "", color: tone("hover"), oc: candleFam ? { o: src.o, c: src.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: src.xlabels, macro: macroB, pinSpan, onBarClick: pinCb });
+    } else if (Pn.vsvg) { Pn.vsvg.remove(); Pn.vsvg = null; }
+  });
+  for (const [tk, Pn] of _stackPanes) { if (!seen.has(tk)) { Pn.pane.remove(); _stackPanes.delete(tk); } }   // a row gone (the other source's rows, a circle no longer in the tree) takes its pane with it
 }
-function exitSectors() {                           // picking a SPECIFIC stock (List row, chip, tile, trade, quiz, search…) means "show me that stock" — the sector overview steps aside
-  if (sectorsMode) { sectorsMode = false; $("sectorsBtn").classList.remove("on"); _stockKey = ""; }
+function exitStack() {                             // picking a SPECIFIC stock (List row, chip, tile, trade, quiz, search…) means "show me that stock" — the stack steps aside
+  if (stackMode) { stackMode = ""; _stockKey = ""; }
 }
-$("sectorsBtn").addEventListener("click", () => {
-  sectorsMode = !sectorsMode;
-  $("sectorsBtn").classList.toggle("on", sectorsMode);
-  if (sectorsMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
-  _stockKey = ""; render(); queueSave();
-});
+for (const [id, mode] of [["sectorsBtn", "sectors"], ["clustersBtn", "clusters"]]) {   // ONE STACK, TWO SOURCES OF ROWS: the pressed source stacks; pressed again it steps aside
+  $(id).addEventListener("click", () => {
+    stackMode = stackMode === mode ? "" : mode;
+    if (stackMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
+    _stockKey = ""; render(); queueSave();
+  });
+}
+function syncStack() {
+  const cluOn = $("mapGroup").value === "flat" || stackMode === "clusters";
+  $("clustersBtn").style.display = cluOn ? "" : "none";
+  $("sectorsBtn").classList.toggle("on", stackMode === "sectors"); $("clustersBtn").classList.toggle("on", stackMode === "clusters");
+}
 const BENCH_PANES = [
   { box: "showNdq", el: "qqqChart", name: "QQQ", tk: null, color: tone("qqq-line") },   // tk: the id of the security holding the ticker, set at boot (HELD)
   { box: "showSpy", el: "spyChart", name: "SPY", tk: null, color: tone("spy-line") },
@@ -4395,11 +4448,12 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const lines = ((useCandle || useCurves) ? [] : [{ name: vm === "vwap" ? "VWAP" : "price", arr: vm === "vwap" ? inst.vw : px, color: tone("ink-2"), w: 1.2 }]).concat(ind ? ind.lines : []);
   $("priceChart").dataset.members = "";
   if (inst.synth) {
-    const ids = (bv.src && bv.src.members) || [];   // the drawn entry's own members: the rows' m are in their order by construction
+    const A = bv.src && bv.src._args, me = A ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;
+    const ML = (me && !me.loading && !me.err && me.cols) ? onSlots(me, bv) : null, ids = ML ? (ML.members || []) : [];
     $("priceChart").dataset.members = String(ids.length);   // the frame says how many members' lines it drew (the suite reads it)
-    if (ids.length && bv.candles.some(c => c && c.m)) {
+    if (ids.length) {
       const cols = memberColors(ids.length), op = +tone("member-line-opacity");
-      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: bv.candles.map(c => (c && c.m && c.m[j] != null) ? c.m[j] : null), color: cols[j], w: 1, op, under: true }));
+      ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: ML.cols["members:" + id] || [], color: cols[j], w: 1, op, under: true }));
     }
   }
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
@@ -4496,7 +4550,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   layoutChartPanes();
 }
 function drawStock(t, i, a, b, legs, adds) {
-  if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
+  if (stackMode && !(_quiz && !_quiz.revealed)) { drawStack(); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
   const inst = INSTR[t]; if (!inst || !chartable(t)) { return; }   // metadata (name/sector/earn/eps); the CANDLES the panes draw come only from /candles via renderCandles — raw, or through the chart's own-moves lens (the SERVER divides the tide out; the entry carries the lens's metadata)
@@ -4542,7 +4596,7 @@ function drawStock(t, i, a, b, legs, adds) {
   if (r.bv && r.bv.n && r.vb >= r.va) {          // the visible-window readout: always know exactly what you're looking at
     const bv = r.bv, G = r.src && r.src._args ? windowGains([seriesAddr(r.src._args)]) : null, fig = G ? G.rows[0] : null;   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29): the first candle's open -> the last close and SPY's over the same candles; nothing while the window's reply is on its way (NO HELD FIGURE)
     const lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && r.vb === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
-    $("stockRange").innerHTML = bv.labelAt(r.va) + " → " + bv.labelAt(r.vb) + " · " + (r.vb - r.va + 1) + " candles" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
+    $("stockRange").innerHTML = bv.labelAt(r.va) + " → " + bv.labelAt(r.vb) + " · " + (r.vb - r.va + 1) + " candles" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex)
       + (liveTail ? ' <span style="color:var(--amber)">· last candle under way (the feed runs 15 minutes behind)</span>' : "");
   } else { $("stockRange").textContent = (r.wait || r.pending) ? "loading…" : ""; }
   _drawnWin = r.bv && r.bv.n ? { bv: r.bv, a: r.va, b: r.vb, pending: !!r.pending } : null;
@@ -5348,7 +5402,7 @@ $("stockFollow").addEventListener("click", e => { if (e.target.classList.contain
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
-  exitSectors();
+  exitStack();
   if (row.dataset.at != null) {                        // LEDGER row: an EVENT click — center the row's own candle (the buy's on BUY rows, the sell's on SELL rows) in the
     const at0 = +row.dataset.at;
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
@@ -5465,7 +5519,7 @@ function saveView() {
   const v = { _at: Date.now() };
   _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.stackMode = stackMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v._paneFold = _paneFold;                                     // and each pane's fold
   v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
@@ -5526,7 +5580,7 @@ function loadView() {
   if (typeof v._impactLog === "boolean") { _impactLog = v._impactLog; }
   if (v._paneFold && typeof v._paneFold === "object") { for (const pid in FOLDS) { _paneFold[pid] = v._paneFold[pid] === true; } applyFolds(); }
   if (v.hdrCompact === true) { document.body.classList.add("hdrc"); $("hdrClps").textContent = "⌄"; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
-  if (typeof v.sectorsMode === "boolean") { sectorsMode = v.sectorsMode; $("sectorsBtn").classList.toggle("on", sectorsMode); }
+  if (typeof v.stackMode === "string") { stackMode = v.stackMode; }   // the buttons' lit state and the mode's legality are the render's (syncStack)
   if (v._secH && typeof v._secH === "object") { _secH = v._secH; }
   if (v.lastSet && typeof v.lastSet.t === "number") { _lastSet = { src: String(v.lastSet.src || "slider"), t: v.lastSet.t }; }
   if (v.chartView && typeof v.chartView === "object" && v.chartView.v && "a" in v.chartView.v && v.chartView.v.res) {   // the chart's window across refreshes ("live" follows new candles); one saved before the window was two moments is not converted - the default
@@ -5684,7 +5738,7 @@ function renderRankPanel(i, W) {
   _rankShow(rows, metric, dir, (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i)) + " · " + winWords(W) + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
 }
 function chartAtCursor(tk) {
-  exitSectors();
+  exitStack();
   selectedTicker = tk; _dockOpen.chart = true;
   _applyView();
   _stockKey = ""; render(); queueSave();
@@ -5696,7 +5750,7 @@ $("rankBody").addEventListener("click", e => {
     if (span) { $("showSetup").checked = true; }   // a setup row: the setup lens on, so the shading shows WHY it qualified (its own scale no longer forced: a click never changes the period)
     chartAtCursor(tk);                             // the name alone: the window stays (2026-10-09)
   }
-  else { exitSectors(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
+  else { exitStack(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
 $("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(rankCursor(), rankWin()); asking(null); } });   // find filters the table live without a full app re-render
@@ -5845,7 +5899,7 @@ function renderEventsPanel() {
 $("eventsBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
+  if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
 });
 $("evUniv").addEventListener("change", () => { render(); queueSave(); });
 
@@ -5998,7 +6052,7 @@ $("portRefresh").addEventListener("click", () => fetchPortfolio(true));
 $("portBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its mark and ATR come with every /portfolio poll regardless)
+  if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its mark and ATR come with every /portfolio poll regardless)
 });
 setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 
@@ -6054,6 +6108,12 @@ function worldFind(q) {
 function cluName(nd, tree, scope) {
   const r = tree && tree.names && tree.names[nd.id], t = r && (scope === "own" ? r.own : r.all);
   return t || (nd.medoid || nd.id);                // the name is a security (its leader, by id) - drawn as the ticker it carries (tickerOf)
+}
+function ownCircles(tree) {
+  const out = [];
+  const walk = (nd, depth) => { if (depth >= 1 && (nd.atoms || []).length) { out.push(nd); } for (const c2 of (nd.children || [])) { walk(c2, depth + 1); } };
+  if (tree && tree.root) { walk(tree.root, 0); }
+  return out;
 }
 function cluChain(nd, tree) { const r = tree && tree.names && tree.names[nd.id]; return r ? r.chain : null; }   // the lineage's id: a newborn starts one, a continued node inherits it - places and follow hang on it
 function cluEvent(nd, tree) { return (tree && tree.events && tree.events[nd.id]) || null; }   // against the previously shown window: {prev, shared, ofCur, ofPrev, split, merged}; null when nothing was shown before
@@ -6253,7 +6313,7 @@ let _dockShown = null;                             // the layout drawn: the open
 let _dockFocusPanel = null;                        // a pane to front at the next sync (a view button, a strategy opening)
 let _dockKey = "", _dockVer = 0, _dockDrawn = -1;  // what the dock DOM was drawn from: "" / a new version redraws it
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { if (sectorsMode) { return true; } return chartable(selectedTicker || _shownStock); }
+  if (id === "chart") { if (stackMode) { return true; } return chartable(selectedTicker || _shownStock); }
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockDefault(open) {                       // THE DEFAULT LAYOUT (the Phase 1 rules): clustering a full-height column at the left, the treemap above the chart, the lists on the right
@@ -7316,6 +7376,7 @@ let _cmPlaying = null;                             // the co-move pane's own pla
 function render() {
   _touchedPass = {}; asking(null);                 // a render pass begins under no pane: what the panes ask from here on is what keeps a task alive (taskSweepPanes at the pass's end); each pane's scope ends where its render returns
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
+  syncStack();                                     // the clusters button while the treemap shows all clusters; the lit button; a mode without its grouping steps aside
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
   { // the co-move pane's own cursor: its own moment (the live edge until it is moved) every render)
     applyCursorRange("pane");                    // the pane cursor's legal range follows ITS windows (clustering window, return window, freeze)
@@ -7693,16 +7754,14 @@ function render() {
   };
   const flatTop = () => {
     const out = [];
-    const walk = (nd, depth) => {
-      if (depth >= 1) {
+    for (const nd of ownCircles(mT.tree)) {          // the circles, one definition (the clusters stack reads the same list)
+      {
         const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(r => ({ value: r.area, row: r }));
         const nm2 = cluName(nd, mT.tree, "own");   // THE NAME IS THE LEADER: a box of a circle's own atoms is named by the largest-volume one of them
         for (const a2 of atoms) { tickerNode.set(a2.row.s.t, nm2); tickerNd.set(a2.row.s.t, nd); }
         if (atoms.length) { out.push({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children: atoms }); }   // ord = the tree read depth-first: the clustering's own order, flattened   // a circle with no atoms of its own (only sub-circles) has no box: its sub-circles carry it
       }
-      for (const c2 of (nd.children || [])) { walk(c2, depth + 1); }
-    };
-    walk(mT.tree.root, 0);
+    }
     return withContainers(out);
   };
   _mapRanked = null;
@@ -7747,6 +7806,8 @@ function render() {
     if (unheld.length && $("mapUnheld").checked) { out.push({ name: "not in the tree", container: true, children: unheld }); }
     return out;
   };
+  const waitingTop = note => [{ name: note, container: true, waiting: true, ord: 0, children: rows.map(r => ({ value: r.area, row: r })) }];
+  const waitNote = (what, err) => err ? what + ": " + err : what + ": computing on the server\u2026";
   const hier = { children:
     gmode === "ego"                                // the focus alone, then its crowd split by strength of evidence (>=0.50 vs the rest)
       ? [{ ord: 0, name: (selectedTicker || _shownStock || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(r => ({ value: r.area, row: r })) },
@@ -7754,12 +7815,13 @@ function render() {
          { ord: 2, name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
         ].filter(g => g.children.length)   // `ord` = READING ORDER, strongest evidence first. Without it the sort below ranks territories by AREA, so whichever band happens to carry more market cap lands leftmost — AMAT's 13 loose co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the weakest band read as the headline
     : gmode === "rank" ? rankTop()                  // RANKED BASKETS: every N names by the measure one box
-    : gmode === "super" ? superTop()                // SUPERCLUSTERS (2026-10-28): every set never apart in any tree of the window so far one box, the rest alone
+    : gmode === "super" ? (superR ? superTop() : waitingTop(waitNote("superclusters: the sets never apart in any tree of the clustering window so far (minutes the first time a window is asked)", null)))   // SUPERCLUSTERS (2026-10-28): every set never apart in any tree of the window so far one box, the rest alone; on their way, the one waiting container
     : gmode === "none"                             // NO grouping: one unnamed flat territory holding every tile — same depth shape as every other mode (headers skipped, padding collapsed via the `flat` marker), area and color alone carry the map
       ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
-    : (gmode === "tree" && mT) ? treeTop()
-    : (gmode === "flat" && mT) ? flatTop()          // ALL CLUSTERS: every circle a peer box of its own atoms
+    : gmode === "tree" ? (mT ? treeTop() : waitingTop(waitNote("clusters: the tree", _mapTree.lastErr)))
+    : gmode === "flat" ? (mT ? flatTop() : waitingTop(waitNote("all clusters: the tree", _mapTree.lastErr)))   // ALL CLUSTERS: every circle a peer box of its own atoms; on its way, the one waiting container
       : [...bySector].map(([name, rs]) => ({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(r => ({ value: r.area, row: r })), recipe: { kind: "sector", set: uset, as_of: i, name, res: paneRes("map") } })) };   // sectors in GICS order (their own order), alphabetical on request   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
+  if (gmode === "super" && !superR) { _mapSuper = { sets: 0, names: 0, alone: 0, err: null, landed: false, boxes: [] }; }   // the legend says the sets are on their way
   // INSTRUMENT AREAS (the law, both depths): at each sibling level the SCORED territories divide their
   // COLLECTIVE area budget by min-max-remapped score — the same remap law the tiles live under — the
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
@@ -8054,7 +8116,7 @@ function render() {
 
   // leaves
   const leaf = svg.append("g").selectAll("g").data(solidTiles ? [] : root.leaves().filter(d => d.data && d.data.row && !underCollapsed(d))).join("g")   // a hierarchy with NO territories (ego mode before a stock is charted) leaves the ROOT as its own leaf, and the root carries no row; a leaf under a collapsed mass is drawn by its mass's tile instead
-     .attr("class", "leaf").attr("transform", d => { const p2 = slide && prevPos.get("t:" + d.data.row.s.t); return p2 ? `translate(${p2.x},${p2.y})` : `translate(${d.x0},${d.y0})`; });   // charted) leaves the ROOT as its own leaf, and the root carries no row —
+     .attr("class", "leaf").attr("transform", d => { const p2 = slide && prevPos.get("t:" + d.data.row.s.t); return p2 ? `translate(${p2.x},${p2.y})` : `translate(${d.x0},${d.y0})`; }).attr("opacity", d => (d.parent && d.parent.data && d.parent.data.waiting) ? +tone("waiting-opacity") : null);   // the tiles under a waiting container are dimmed (2026-10-30)   // charted) leaves the ROOT as its own leaf, and the root carries no row —
   leaf.each(d => { _mapPrevPos.set("t:" + d.data.row.s.t, { x: d.x0, y: d.y0, w: d.x1 - d.x0, h: d.y1 - d.y0 }); });
   if (slide) { leaf.filter(d => !!prevPos.get("t:" + d.data.row.s.t)).transition().duration(350).attr("transform", d => `translate(${d.x0},${d.y0})`); }
                                                                                     // that dereference threw and took the WHOLE app render down, every frame,
@@ -8249,8 +8311,8 @@ function render() {
     stockLegs = _btHeldLegs.legs; stockAdds = _btHeldLegs.adds;
   }
   asking(null);                                    // the Strategy pane's asks end here: the chart's are no pane's of the layer (the stores' own wanted-set sweep governs them)
-  const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
-  if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || held("SPY"), i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || held("SPY"), i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
+  const orphanStack = !showStock && !stackMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
+  if (dockPresent.chart && (showStock || stackMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || held("SPY"), i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || held("SPY"), i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
   taskSweepPanes(dockPresent);                    // a pane not present keeps no work in flight that no present pane asked for in this pass
   _askingPane = null; paneErrShow();              // every pane's error line from the layer's record
@@ -8416,7 +8478,7 @@ function startQuiz() {
     navPush();                                                               // quiz is a jump -> ⟨ returns to the pre-quiz view
     const n = (_quiz && _quiz.n) || _slotsShown();   // keep the user's count of slots on screen; reuse it across successive rounds
     _quiz = { t: qz.ticker, cut: qz.cut, hzn: qz.hzn, revealed: false, n };
-    exitSectors();
+    exitStack();
     selectedTicker = qz.ticker;
     askWindow({ end: qz.cut, n }, { auto: false });   // the window ends at the cut (a moment: the end of the dealt trading day); the candle size as it is
     yLock = null; $("yLockBtn").classList.remove("on");
@@ -8481,7 +8543,7 @@ function wallCaseJump() {
     _wallLast = cs.key;
     if (_quiz) { _quiz = null; quizBar(); }                                  // a case jump is incompatible with an open quiz round
     navPush();
-    exitSectors();
+    exitStack();
     selectedTicker = cs.ticker;
     askWindow({ around: (cs.t0 + cs.t1) / 2, n: _slotsShown() }, { auto: false, moved: true });   // the absorption bar's trading day at the window's middle (its moments the server's); the count of slots kept
     $("status").textContent = "wall case (v" + cs.ver + "): " + cs.ticker + " · " + (cs.dir === "up" ? "LONG" : "SHORT") + " " + (cs.ver === 2 ? "reversal (bar color vs press)" : (cs.hollow ? "breakout (wall broke)" : "bounce (wall held)")) + " · absorbed " + nyDate(cs.t0);   // after setView's render, so the deal stays readable
@@ -8507,10 +8569,15 @@ function memberColors(n) {
   for (let j = 0; j < n; j++) { out.push("oklch(" + l + " " + c + " " + Math.round(j * 360 / n) + ")"); }
   return out;
 }
+function groupInstr(name, recipe, srcLbl) {
+  const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
+  if (!INSTR[key] || INSTR[key].recipe !== rec) {
+    INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec });
+  }
+  return key;
+}
 function chartGroupAvg(name, recipe, srcLbl) {
-  const key = "⌀" + name;                         // its recipe names a MOMENT (2026-10-11): the end of the trading day the pane shows - the server derives the day it is chosen from, its birth and the open it is bought at
-  INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters",
-                 earn: [], extra: true, synth: true, recipe: b64url(JSON.stringify(recipe)) });   // the served facts (members, birth, purchase, chosen) are the reply's: servedGroup(key), never a field here
+  const key = groupInstr(name, recipe, srcLbl);   // its recipe names a MOMENT (2026-10-11): the end of the trading day the pane shows - the server derives the day it is chosen from, its birth and the open it is bought at
   _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
   chartAtCursor(key);                              // the basket charted where the window is (2026-10-09: a click never moves it); the line carries its whole past, the engine trades it from its close
   $("status").textContent = "⌀ " + name + " — its members chosen on the server from what was known then";
@@ -8518,7 +8585,7 @@ function chartGroupAvg(name, recipe, srcLbl) {
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
   _fetchWant = q; _fetchErr = null;
   const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
-  if (chartIt) { exitSectors(); selectedTicker = q; _stockKey = ""; render(); }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
+  if (chartIt) { exitStack(); selectedTicker = q; _stockKey = ""; render(); }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   $("status").textContent = q + ": loading from the dataset…";
   fetch("/members?find=" + encodeURIComponent(q))   // THE ONE READING OF A NAME (2026-10-08, dataset_query.resolve): an id as itself; a ticker - a broker's symbol, an events row's - the security holding it (exactly, else its upper case), else its last carrier
     .then(r => r.json())
@@ -8552,7 +8619,7 @@ function sayFrameLine() {                          // the status = the frame's l
 new MutationObserver(() => { const s = $("status"), t = s.textContent; if (s.title !== t) { s.title = t; } }).observe($("status"), { childList: true, characterData: true, subtree: true });   // the status is one line: whatever the frame says, in full, is on hover
 function pickName(tk, where) {                     // ONE pick for the search and the watchlist chip: chart it where the law allows, else only POINT at it (the tile pulses, the box named by it flashes, the pane zooms) and SAY the chart stayed closed. `where` = the search's note on a name with no tile ("not on the map at this date", ...)
   if (chartMayOpen()) {
-    exitSectors();
+    exitStack();
     if (selectedTicker !== tk) { selectedTicker = tk; render(); }   // the render opens the Chart dock (the render's own rule) or re-points the open chart; a pick keeps the current window
     if (where) { _pickNote = { text: tk + " pinned" + where, at: performance.now() }; render(); sayFrameLine(); }
     pointAt(tk);

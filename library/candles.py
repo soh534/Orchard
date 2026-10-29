@@ -989,6 +989,15 @@ def _live(size, scope):
     return ny
 
 
+def settled_through():
+    """THE MOMENT THROUGH WHICH THE STORE'S CANDLES ARE FINAL within one version of the data (2026-10-30, the refresh's tail): the store
+    rewrites the whole tail of the trading day under way from the feed at each ask (_live), so every candle begun in that day can change
+    and none begun before it. The day is the session the feed's reach lies in, or the last one opened before it (its tail until the
+    market's rewrite lands - which moves the version); its start is the calendar's own fact (the pre-market's start). Epoch ms."""
+    s = _cal().session_begun(XT.now_ns() - arc.FEED_DELAY)
+    return 0 if s is None else int(s) // 1_000_000
+
+
 def live_ahead(sids, size, workers=16):
     """THE SESSION UNDER WAY FOR MANY NAMES AT ONCE (2026-10-13): for each name, the record a read of `size` will take the day from (the
     largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
