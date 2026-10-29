@@ -719,6 +719,7 @@ def _events(name, ps, cands, ticker, group, res, eth):
 
 
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
+LAYERS = {"members": "a group's members' own lines in the line's units, at these candles (group_line.member_lines)"}   # THE MEMBERS' LINES ARE A LAYER (2026-10-30): per-series layers asked by name beside the indicators and the events, served as cols "members:<id>" + the ids
 WINDOW_FN = {n: _tape for n in ("consol", "coil", "setup", "absorb", "wallsig", "wallrev", "shelves", "ribbon")}   # window-relative shape families: name -> fn(name, params, cands, i0, i1) -> {marks, shades, rays, ribbon, meta}
 
 
@@ -1332,13 +1333,15 @@ def _diff(arr):
 
 def window_gain(bars):
     """THE WINDOW'S GAIN (2026-10-03, one definition - the page worked it out in three places; 2026-10-29 one rule: from the open): the
-    first priced candle's open to the last priced candle's close, a fraction; None when no candle is priced or the first open is not
-    above zero. `bars` may hold None (a candle the series has none for)."""
+    first priced candle's open to the last priced candle's close, a fraction; None when no candle is priced or the first price is not
+    above zero. `bars` may hold None (a candle the series has none for). THE WINDOW'S GAIN OF A LINE (2026-10-30, the clusters stack): a
+    line of levels (a group's, a composite's) is known at each candle's end and has no open - the candle service sends its o/h/l as
+    None, unknown rather than fabricated - so its first candle's price is its level: one rule over the candle itself."""
     priced = [b for b in bars if b is not None and b.get("c") is not None]
     if not priced:
         return None
-    p0 = priced[0].get("o")
-    return (priced[-1]["c"] / p0 - 1) if (p0 is not None and p0 > 0) else None
+    p0 = priced[0]["o"] if priced[0].get("o") is not None else priced[0]["c"]
+    return (priced[-1]["c"] / p0 - 1) if p0 > 0 else None
 
 
 def window_gains(bars, spy):
@@ -1452,8 +1455,8 @@ def parse_spec(spec):
     spec, _k = split_deriv(spec)
     spec = split_of(spec)[0]
     m = _SPEC.match(spec.strip())
-    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN):
-        raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN)})")
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS):
+        raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(LAYERS)})")
     return m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
 
 
@@ -1964,6 +1967,7 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
     shades, rays, ribbon, events = {}, {}, {}, {}
+    members = []                                                 # THE MEMBERS' LINES ARE A LAYER (2026-10-30): the ids whose lines ride cols as "members:<id>" when the spec "members" is asked on a group
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
         ul = universe_line(spec_in)
@@ -2135,6 +2139,14 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
             if gg:
                 ghosts[spec] = basket_rects(gg, cands, dq.member_closes(ds, group["tickers"], group["set"], group["floor"])) if group is not None else gg
             continue
+        if name == "members":                                    # THE MEMBERS' LINES ARE A LAYER (2026-10-30): a group's members' own lines in the line's units at these same candles (group_line.member_lines on the same arguments: aligned by construction); a security has none
+            if group is not None:
+                import group_line as GL
+                ml = GL.member_lines(group["recipe"], group["hold"], res, t0, t1, eth)
+                members = list(ml["members"])
+                for mid, arr in zip(members, ml["m"]):
+                    cols["members:" + str(mid)] = arr
+            continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
             continue
@@ -2185,7 +2197,7 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
         else:
             cols[spec] = vals
-    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
+    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events, "members": members}
 
 
 def _raises(fn):
@@ -2211,6 +2223,9 @@ def _selftest():
     wb = [{"o": 9, "c": None}, {"o": 8, "c": 10}, {"o": 11, "c": 12}, {"o": 12, "c": None}, {"o": 14, "c": 15}, None]
     chk("the window gain: the first priced candle's open 8 to the last priced close 15 (+87.5 %); nothing priced = none; an open of zero = none",
         window_gain(wb) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}]) is None, str(window_gain(wb)))
+    chk("THE WINDOW'S GAIN OF A LINE: candles without an open (a group's levels 100, 104, 110) gain from the first level - +10 %; a first level of zero = none",
+        abs(window_gain([{"o": None, "c": 100.0}, {"o": None, "c": 104.0}, {"o": None, "c": 110.0}]) - 0.10) < 1e-12 and window_gain([{"o": None, "c": 0.0}, {"c": 2.0}]) is None,
+        str(window_gain([{"o": None, "c": 100.0}, {"o": None, "c": 110.0}])))
     rk = ranked([{"ex": 0.1}, {"ex": None}, {"ex": 0.3}, {"ex": -0.2}, {"ex": 0.1}])
     chk("THE ORDER BY EXCESS (ranked): highest first, none last, equals in the order asked - 2, 0, 4, 3, 1", rk == [2, 0, 4, 3, 1], str(rk))
     # THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (2026-10-24), by hand: A's candles end at 1, 2, 3, 4 (10, 20, 30, 40), B's at 1, 2, 3, 5

@@ -125,6 +125,13 @@ class Calendar:
         k = bisect.bisect_left(self.opens, t) - 1
         return k if k >= 0 else None
 
+    def session_begun(self, t):
+        """THE START OF THE TRADING DAY A MOMENT LIES IN (2026-10-30, the refresh's tail): the pre-market's start of the session under way
+        at t, or of the last session opened before t - the feed writes a day's candles as one tail, so from here the store can still
+        write; None before the first session. The calendar's own fact: a day becomes a moment here and nowhere else."""
+        k = self.last_opened(t)
+        return None if k is None else self.parts(self.dates[k])[0]
+
     def last_closed(self, t):
         """The index of the last session whose close is at or before t, else None."""
         k = bisect.bisect_right(self.closes, t) - 1
