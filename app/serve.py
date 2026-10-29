@@ -1481,6 +1481,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
         # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
         # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).
+        if self.path.startswith("/gains"):
+            from urllib.parse import urlparse, parse_qs
+            import indicators as _ind
+            q = parse_qs(urlparse(self.path).query)
+            t0, t1 = _window(q)
+            try:
+                items = []
+                for piece in [p for p in (q.get("series") or [""])[0].split(";") if p]:
+                    sq = parse_qs(piece)
+                    g = lambda k: (sq.get(k) or [None])[0]
+                    items.append((g("ticker"), _group_of(sq) if g("recipe") else None, g("res") or "1D", g("eth") or "0", g("own")))
+                if not items:
+                    raise RuntimeError("no series (series=)")
+                rows = _ind.window_gains_of(items, t0, t1)
+                self._reply(json.dumps({"rows": rows, "order": _ind.ranked(rows)}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/indicators"):
             from urllib.parse import urlparse, parse_qs
             import indicators as _ind

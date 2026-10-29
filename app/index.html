@@ -2316,34 +2316,36 @@ const _indS = lazyStore(                              // THE indicator source (L
   d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one indicator load per name
-const _gainS = lazyStore(                             // THE WINDOW'S GAIN (2026-10-03, served - the page worked it out in three places): {gain, spy, ex} over the visible bars of a series, SPY's over the same bars and the excess (indicators.window_gains), through the indicator service on the SAME series address and visible bar range; the browser draws the numbers
-  (tk, res, a, b, eth, own, spec, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + spec + "&i0=" + i0 + "&i1=" + i1,
-  d => ({ fig: Object.values(d.meta || {})[0] || null }),
+const _gainsS = lazyStore(
+  (series, a, b) => "/gains?series=" + encodeURIComponent(series.join(";")) + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : ""),
+  d => ({ rows: d.rows || [], order: d.order || [] }),
   () => { redrawStock(); },
-  { slot: (tk, res, a, b, eth, own) => "gain|" + seriesSlot(tk, res, own) });   // one window in flight per series: a moved window supersedes the last
-const _gainHeld = {};                                 // per series: the last figures landed - drawn while a moved window's are on their way (the windowed chips' hold)
-function windowFig(entry, i0, i1, fromOpen) {         // a candle entry (its _args = the series) + the visible bars i0..i1 -> the served {gain, spy, ex}; fromOpen = from the first bar's open (intraday), else its close; null before any landed for the series or when the server said no
-  const A = (entry && entry._args) || [];
-  if (!A.length || i0 < 0 || !(i0 <= i1)) { return null; }
-  const e = _gainS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], (fromOpen ? "gain:1" : "gain"), i0, i1), sk = A.slice(0, 6).join("|");
-  if (e.loading) { return _gainHeld[sk] || null; }
-  if (e.err) { return null; }
-  _gainHeld[sk] = e.fig;
-  return e.fig;
+  { slot: series => "gains|" + series.join(";") });   // one window in flight per set of series: a moved window supersedes the last
+function windowAsked() { return [view.a == null ? null : view.a, view.b === "live" ? null : view.b]; }   // THE WINDOW AS THE SERVER HEARS IT: [a, b) in moments - a null = from the series' first candle, b null = through the candle under way (the same candles barsInWindow puts on screen)
+function seriesAddr(A) { return seriesQuery(A[0], A[1], null, null, A[4], A[5]); }   // a candle entry's series without its stretch: the address a windowed fact is read at
+let _gainsLast = null;                                // the series whose window gains are on screen (the stack's twelve or the chart's one): a live window's are re-asked by the refresh tick with its candles
+function windowGains(series) {                      // the series' gains over the window shown ({rows, order}), or null while the window's reply is on its way or refused. NO HELD FIGURE (2026-10-29): a window's gain is a fact of that window alone - never a previous window's figure beside this window's candles; an unknown is shown as unknown
+  const [a, b] = windowAsked(), e = _gainsS.ensure(series, a, b);
+  _gainsLast = series;
+  return (e.loading || e.err) ? null : e;
+}
+function gainsTick() {                              // A LIVE WINDOW'S GAINS FOLLOW ITS CANDLES (2026-10-29): the tick that re-asks the candles drawn re-asks the window's gains too - the figure keeps until the new read lands (the same window, read again)
+  const [a, b] = windowAsked();
+  if (b == null && _gainsLast) { _gainsS.refresh(_gainsLast, a, b); }
 }
 const _stripS = lazyStore(                            // THE TRADE STRIP'S NUMBERS (2026-10-03, served - the page compounded them): each source's bands on screen -> its streaks and its total (readers.strip); the browser places and draws them
   (merge, rows) => "/strip?merge=" + (merge ? 1 : 0) + "&rows=" + encodeURIComponent(rows),
   d => ({ rows: d.rows || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { slot: () => "strip" });
-let _stripHeld = null;                                // the last strip landed - drawn while a moved window's is on its way (the windowed chips' hold)
+let _stripHeld = null;                                // THE PANES HOLD, for the strip's bands: the last strip landed - a band is the trades' own fact on candles still on screen, so its bands keep drawing while a moved window's strip is on its way; its TOTALS are the window's figure and are not read from it (NO HELD FIGURE, 2026-10-29)
 function stripFigs(groups, merge) {                   // {row key -> [[a, b, pct]...]} on screen -> {row key -> {streaks, total}} served, or the held one while it comes
   const rows = [...groups].map(([key, list]) => key + ":" + list.map(s => s.join(",")).join(";")).join("|");
   const e = _stripS.ensure(merge, rows);
-  if (e.loading) { return _stripHeld; }
+  if (e.loading) { return _stripHeld ? { rows: _stripHeld, held: true } : null; }   // on its way: the held bands, flagged - the totals wait
   if (e.err) { return null; }
   _stripHeld = e.rows;
-  return e.rows;
+  return { rows: e.rows, held: false };
 }
 const TAPE_BOXES = [["showConsol", () => "consol"], ["showCoil", () => "coil"], ["showSetup", () => "setup"], ["showAbsorb", () => "absorb"], ["showWallSig", () => "wallsig"], ["showWallSig2", () => "wallrev"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
@@ -3524,7 +3526,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const base = H0 - pb - 5 - (opts.ribbon ? 4 : 0), pitch = 14;
     let row = 0;
     for (const [key, list0] of groups) {
-      const R = served ? served[key] : null;
+      const R = served ? served.rows[key] : null;
       const list = R ? R.streaks.map(s => ({ a2: Math.max(a, s[0]), b2: Math.min(b, s[1]), pct: s[2], n: s[3] })).filter(st => st.a2 <= st.b2) : [];   // placed inside the window (a held strip may reach past a moved edge)
       const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
       for (const st of list) {
@@ -3534,8 +3536,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
       if (R || list0.state !== "ok") {
-        const known = list0.state === "ok", tot = known ? R.total : null, none = tot == null;
-        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
+        const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? R.total : null, none = known && !onWay && tot == null;
+        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
         _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
       }
       row += 1;
@@ -3697,7 +3699,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const tg = svg.append("g"); tg.append("title").text(lb.src);   // the row's source on hover - on the group, so the sum's own text stays the sum
       tg.append("rect").attr("class", "tstripSrc").attr("data-src", lb.key).attr("x", lb.left + 1).attr("y", lb.y - 8).attr("width", 8).attr("height", 8).attr("rx", 1.5).attr("fill", lb.col).attr("stroke", tone("halo")).attr("stroke-width", 1);   // the source chip's own colour, before its sum
       tg.append("text").attr("class", "tstripTot").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", lb.x).attr("y", lb.y).attr("text-anchor", "end")
-        .attr("fill", lb.none ? tone("ink-5") : lb.pct >= 0 ? tone("up") : tone("down")).attr("font-size", 10.5).attr("font-weight", lb.none ? 400 : 700).attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 3)
+        .attr("fill", (lb.none || lb.pct == null) ? tone("ink-5") : lb.pct >= 0 ? tone("up") : tone("down")).attr("font-size", 10.5).attr("font-weight", (lb.none || lb.pct == null) ? 400 : 700).attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 3)
         .text(lb.txt);
     }
     for (const lb of _stripLbls.filter(l2 => !l2.total).sort((p2, q2) => p2.key < q2.key ? -1 : p2.key > q2.key ? 1 : p2.cx - q2.cx)) {
@@ -4132,10 +4134,10 @@ function _liveHours() {                            // can new bars exist right n
 }
 function candleTick() {                            // re-ask the candles drawn while new ones can exist: a window that reaches the newest candle, tab visible, market hours - the same series addresses the panes drew (a stretch reaching the newest session has no end, so the server answers through the newest candle); the window follows it (barsInWindow). A lensed series has no live meaning
   if ((_quiz && !_quiz.revealed) || document.hidden || !_liveHours() || view.b !== "live") { return; }
-  if (sectorsMode) { for (const e of _secShown) { _candleS.refresh(...e._args); } return; }
+  if (sectorsMode) { for (const e of _secShown) { _candleS.refresh(...e._args); } gainsTick(); return; }
   if (!_shownStock || chartOwn(_shownStock) || !_shownBv || !_shownBv.src || !_shownBv.src._args) { return; }
   const A = _shownBv.src._args;
-  _candleS.refresh(...A);
+  _candleS.refresh(...A); gainsTick();
   for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, A[1], A[2], A[3], A[4]); } }   // the companion panes mirror the stock's series address
 }
 setInterval(candleTick, 60000);                    // ~1 request/min per shown ticker, only while eligible
@@ -4223,6 +4225,7 @@ const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "fin
 let sectorsMode = false;                           // the chart area shows the sector stack instead of the single stock (persisted)
 let _secH = {}, _secHv = 0;                        // per-pane price heights (drag the grip under a pane) + an edit counter for the redraw memo
 let _secPan = null;                                // drag-pan state for the sector stack (any pane pans the SHARED window)
+let _secOrder = [];                                // the stack's layout: the panes' securities in the order the window's ranking last served (the benchmark first) - kept while the next window's ranking is on its way, so a row moves only when the fact does
 let _secShown = [], _secRef = null;                // the sector panes' candle entries (the refresh tick re-asks them) and SPY's drawn candles (the stack's gestures move the window by them)
 function drawSectorPanes() {
   const interval = $("stockInterval").value;
@@ -4276,23 +4279,29 @@ function drawSectorPanes() {
     r.st = q.src;                                    // the pane's candle entry (its _args = the series address the macro lines are requested on)
     if (!q.bv.n || q.vb < q.va) { r.wait = "no candles in this window"; return r; }
     r.bv = q.bv; r.a = q.va; r.b = q.vb;
-    r.fig = windowFig(q.src, q.bv.candleFrom(q.va), q.bv.candleTo(q.vb), true);      // THE WINDOW'S GAIN, served: the first candle's open -> the last close, SPY's over the same candles and the excess
-    r.g = r.fig ? r.fig.gain : null;
     return r;
   });
   _secShown = rows.map(r => r.st).filter(Boolean);
   _secRef = rows[0].bv ? { bv: rows[0].bv, a: rows[0].a, b: rows[0].b } : null;
+  // previous window over the new window's candles): the twelve gains over the window and their order are ONE reply, addressed by the
+  // window - null while it is on its way: no header shows a figure, the rows stay where they were, the range line says ranking
+  const addr = rows.map(r => seriesQuery(r.tk, interval, null, null, ethSrv(), null));   // each pane's series as its candles are addressed (seriesAt), without a stretch
+  const G = windowGains(addr);
+  rows.forEach((r, i) => { r.fig = G ? G.rows[i] : null; r.g = r.fig ? r.fig.gain : null; });
   const spyG = rows[0].g;                          // SPY's own pane's gain over the window
   for (const r of rows) { r.ex = (r.fig && r.shown !== "SPY") ? r.fig.ex : null; }   // each pane's excess over SPY on the same candles, served
   const ready = rows.filter(r => !!r.bv).length, R0 = rows[0];
   $("stockRange").innerHTML = (R0.bv ? R0.bv.labelAt(Math.max(0, R0.a)) + " → " + R0.bv.labelAt(R0.b) + " · " + (R0.b - Math.max(0, R0.a) + 1) + " candles · " + interval : "loading…") + _gainHtml("SPY", spyG)
-    + (ready < rows.length ? ` <span style="color:var(--yellow)">· loading candles ${ready}/${rows.length}… (first use fetches each ETF once)</span>` : "");
+    + (ready < rows.length ? ` <span style="color:var(--yellow)">· loading candles ${ready}/${rows.length}… (first use fetches each ETF once)</span>` : "")
+    + (G ? "" : ' <span style="color:var(--yellow)">· ranking…</span>');
   highlightPeriod();
-  const key = ["SEC", rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
+  const key = ["SEC", rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainsS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
   if (key === _stockKey) { return; }
   _stockKey = key;
   stack.innerHTML = ""; _subxs = []; _spx = null; _svx = null; _shownBv = null;
-  const secRows = rows.slice(1).sort((x, y) => ((y.ex != null ? y.ex : -1e9) - (x.ex != null ? x.ex : -1e9)));   // rotation read: leaders first, laggards last
+  if (G) { _secOrder = [rows[0].tk, ...G.order.map(i => rows[i].tk).filter(t => t !== rows[0].tk)]; }   // the served order, the benchmark's pane first (rotation read: leaders first, laggards last)
+  const byTk = Object.fromEntries(rows.map(r => [r.tk, r])), secRows = _secOrder.map(t => byTk[t]).filter(r => r && r !== rows[0]);
+  for (const r of rows.slice(1)) { if (!secRows.includes(r)) { secRows.push(r); } }   // a pane the kept order does not name yet (the first frame, a changed holder) takes its place at the end until the ranking lands
   const vm = $("viewMode").value, candleFam = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
   const macroOn = $("showMacro").checked;          // macro lines per pane: the server lands the calendar's moments on EACH pane's own candles (events._land); null while loading
   for (const r of [rows[0], ...secRows]) {
@@ -4531,7 +4540,7 @@ function drawStock(t, i, a, b, legs, adds) {
   }
   chartBusy(t, interval);                        // AFTER the frame issued its requests (before them nothing is in flight yet, and nothing re-renders during the wait); the bar ticks itself and each store's onLand redraws, which clears it
   if (r.bv && r.bv.n && r.vb >= r.va) {          // the visible-window readout: always know exactly what you're looking at
-    const bv = r.bv, fig = windowFig(r.src, bv.candleFrom(r.va), bv.candleTo(r.vb), true);   // THE WINDOW'S GAIN, served: the first candle's open -> the last close, and SPY's over the same candles (matched by the server's candle keys)
+    const bv = r.bv, G = r.src && r.src._args ? windowGains([seriesAddr(r.src._args)]) : null, fig = G ? G.rows[0] : null;   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29): the first candle's open -> the last close and SPY's over the same candles; nothing while the window's reply is on its way (NO HELD FIGURE)
     const lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && r.vb === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
     $("stockRange").innerHTML = bv.labelAt(r.va) + " → " + bv.labelAt(r.vb) + " · " + (r.vb - r.va + 1) + " candles" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
       + (liveTail ? ' <span style="color:var(--amber)">· last candle under way (the feed runs 15 minutes behind)</span>' : "");

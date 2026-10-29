@@ -540,8 +540,63 @@
     finally { $("slider").value = was; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); }
   });
 
+  // each ETF's gain landed, and for seconds a header showed the previous window's gain over the new window's candles). The twelve gains and
+  // their order come in one reply addressed by the window; until it lands no header shows a figure and the rows stay where they were; then
+  // the order and every header change at once, each gain the pane's own candles' first open -> last close.
+  await step("sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", async () => {
+    const tkWas = selectedTicker;
+    if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }
+    if ($("secStack")) { $("secStack").innerHTML = ""; }
+    if (!sectorsMode) { click($("sectorsBtn")); } paint();
+    const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
+    const figs = h => (h.textContent.match(/[+-][0-9.]+%/g) || []);
+    const order = () => hdrs().map(h => h.querySelector("b").dataset.tk);
+    const range = () => $("stockRange").textContent;
+    const full = () => hdrs().length >= 12 && hdrs().every(h => figs(h).length >= 1) && !/ranking/.test(range());
+    let ok = false, note = "";
+    try {
+      await until(full, 90000); paint();
+      const before = order(), rangeBefore = range();
+      click($("stepBack")); paint();                 // the window steps back by the chosen amount - laid by the server (askWindow): the page draws it when that reply lands
+      let frames = 0, stale = 0, moved = 0, atOnce = null;
+      const t0 = performance.now();
+      while (performance.now() - t0 < 30000) {       // a tight poll: the first frame drawn with the new window, then every frame until the window's ranking lands
+        await new Promise(r => setTimeout(r, 0));
+        if (range() === rangeBefore) { continue; }  // the window has not moved yet: the frame before the click stands
+        if (!atOnce) { atOnce = { blank: hdrs().every(h => figs(h).length === 0), held: order().join() === before.join(), noted: /ranking/.test(range()) }; }   // THE FIRST FRAME WITH THE NEW WINDOW: no figure of the previous window, the rows where they were, the range line says ranking
+        if (full()) { break; }
+        frames++;
+        if (hdrs().some(h => figs(h).length)) { stale++; }
+        if (order().join() !== before.join()) { moved++; }
+      }
+      paint();
+      atOnce = atOnce || { blank: false, held: false, noted: false, never: true };
+      const landed = full() && range() !== rangeBefore, after = order();
+      const ex = h => { const m = /vs SPY ([+-][0-9.]+)%/.exec(h.textContent); return m ? +m[1] : null; };
+      const exs = hdrs().slice(1).map(ex);
+      const orderOk = after.length === 12 && after[0] === held("SPY") && exs.every((v, k) => v != null && (k === 0 || exs[k - 1] >= v));
+      const iv = $("stockInterval").value;
+      const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null, k1 = -1; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; k1 = k; break; } } const lc = k1 >= 0 ? bv.candles[k1] : null; return (p0 != null && p1 != null && p0 > 0) ? { g: (p1 / p0 - 1) * 100, forming: !!(lc && lc.forming), from: bv.labelAt(q.va), to: bv.labelAt(q.vb) } : null; };
+      await until(() => hdrs().every(h => truth(h.querySelector("b").dataset.tk) != null), 60000); paint();
+      const off = hdrs().map(h => { const b = h.querySelector("b"), m = new RegExp(b.textContent + " ([+-]?[0-9.]+)%").exec(h.textContent), w = truth(b.dataset.tk); return { tk: b.textContent, shown: m ? +m[1] : null, want: w ? +w.g.toFixed(3) : null, forming: !!(w && w.forming), from: w && w.from, to: w && w.to }; })
+        .filter(r => r.shown == null || r.want == null || Math.abs(r.shown - r.want) > (r.forming ? 0.5 : 0.051));   // a pane whose last drawn candle is under way: the header and the candles are two reads of a moving edge (a wider tolerance there); settled candles: the rounding alone
+      const gainOk = off.length === 0;
+      ok = atOnce.blank && atOnce.held && atOnce.noted && landed && orderOk && gainOk && stale === 0 && moved === 0;
+      note = (atOnce.never ? "the window never moved" : "the first frame with the new window: headers blank=" + atOnce.blank + ", rows held=" + atOnce.held + ", ranking noted=" + atOnce.noted)
+        + " · " + frames + " frames until the ranking landed: with a figure=" + stale + ", with the rows moved=" + moved
+        + " · landed=" + landed + ": " + after.length + " rows, SPY first then by excess=" + orderOk + ", each gain = its own candles' first open -> last close (" + iv + ")=" + gainOk + (gainOk ? "" : " " + JSON.stringify(off));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      const r0 = range(); click($("stepFwd")); paint();                                   // back where the window was - laid by the server: the step ends only once it has landed and the ranking with it
+      await until(() => range() !== r0, 10000); await until(() => !/ranking|loading/.test(range()), 30000);
+      if (sectorsMode) { click($("sectorsBtn")); paint(); } selectedTicker = tkWas; _stockKey = ""; render(); paint();
+    }
+    log(ok, "sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", note);
+  });
+
   // 14 — sector rotation view: 12 stacked panes (SPY + 11 ETFs) with volumes, then back to the stock chart
   await step("sectors view: 12 panes + volumes", async () => {
+    if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }   // the view is the chart area's and the step returns to a stock chart: a name charted when the step runs alone (2026-10-29)
     if ($("secStack")) { $("secStack").innerHTML = ""; }   // clear any stale sector panes so the count can't be satisfied by a PRIOR frame — and starts from a known-empty state
     click($("sectorsBtn")); paint();
     // 90s (not 60): isolated this fills in ~4s, but mid-suite render() is heavy (every dock open) and the 12 ETF fetches queue behind other in-flight requests (6-connection cap), so each until() paint is slow — the render is fine, the environment is loaded. Each pane needs BOTH a price and a volume svg (24 total).
@@ -554,9 +609,10 @@
     await until(() => hdrs().length >= 12 && hdrs().every(gainUp) && hdrs().filter(h => /vs SPY/.test(h.textContent)).length >= 11, 30000); paint();
     const iv = $("stockInterval").value;
     const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // the pane's own candles over the window, read through the one loader
-    const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: shown(h.textContent, "vs SPY"), want: truth(tk) }; });
+    const forming = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || !q.bv.n) { return false; } for (let k = q.vb; k >= q.va; k--) { if (q.bv.c[k] != null) { const lc = q.bv.candles[k]; return !!(lc && lc.forming); } } return false; };   // the pane's last drawn candle under way: the header and the candles are two reads of a moving edge (2026-10-29)
+    const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: shown(h.textContent, "vs SPY"), want: truth(tk), forming: forming(tk) }; });
     const spyRow = rowsG.find(r2 => r2.shown === "SPY"), etfs = rowsG.filter(r2 => r2.shown !== "SPY");
-    const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= 0.051);
+    const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= (r2.forming ? 0.5 : 0.051));
     const exOk = !!spyRow && etfs.length === 11 && etfs.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
     const orderOk = etfs.every((r2, k) => k === 0 || etfs[k - 1].ex >= r2.ex);
     click($("sectorsBtn")); paint();
@@ -3608,7 +3664,7 @@
       _ruleEdId = null; ruleEdRender(); _stockKey = ""; render();
       const tot = () => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return e ? e.textContent : null; };
       const first = tot();
-      const landed = await until(() => tot() && tot() !== "working\u2026", 60000);
+      const landed = await until(() => tot() && tot() !== "working\u2026" && tot() !== "\u2026", 60000);   // "..." = the window's strip on its way (NO HELD FIGURE, 2026-10-29): not landed yet
       const last = tot();
       ok = first === "working\u2026" && landed && (last.startsWith("\u03a3") || last === "no trades here");
       note = "while on its way: " + JSON.stringify(first) + " | landed: " + JSON.stringify(last);
