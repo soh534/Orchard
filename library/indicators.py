@@ -1330,24 +1330,51 @@ def _diff(arr):
     return out
 
 
-def window_gain(bars, from_open=False):
-    """THE WINDOW'S GAIN (2026-10-03, one definition - the page worked it out in three places): the first priced bar's close
-    (from_open: its open) to the last priced bar's close, a fraction; None when no bar is priced or the first price is not above zero.
-    `bars` may hold None (a bar the series has no candle for)."""
+def window_gain(bars):
+    """THE WINDOW'S GAIN (2026-10-03, one definition - the page worked it out in three places; 2026-10-29 one rule: from the open): the
+    first priced candle's open to the last priced candle's close, a fraction; None when no candle is priced or the first open is not
+    above zero. `bars` may hold None (a candle the series has none for)."""
     priced = [b for b in bars if b is not None and b.get("c") is not None]
     if not priced:
         return None
-    p0 = priced[0].get("o") if from_open else priced[0]["c"]
+    p0 = priced[0].get("o")
     return (priced[-1]["c"] / p0 - 1) if (p0 is not None and p0 > 0) else None
 
 
-def window_gains(bars, spy, from_open=False):
-    """The window's gain, SPY's over the same bars (`spy`: SPY's candle at each bar's key, None where it has none) and the excess."""
-    g, s = window_gain(bars, from_open), window_gain(spy, from_open)
+def window_gains(bars, spy):
+    """The window's gain, SPY's over the same candles (`spy`: SPY's candle at each candle's key, None where it has none) and the excess."""
+    g, s = window_gain(bars), window_gain(spy)
     return {"gain": g, "spy": s, "ex": (g - s) if (g is not None and s is not None) else None}
 
 
-FIGURES = {"gain"}   # window figures: ONE set of numbers over the visible bars, served in meta (no column) - gain:b = first close -> last close, gain:1b = the first bar's open -> the last close
+def window_gains_of(items, t0, t1):
+    """THE WINDOW'S GAINS OF SEVERAL SERIES, ONE REPLY (2026-10-29, a sector stack re-sorting row by row as twelve replies landed): for
+    each series (ticker, group, res, eth, own) its candles over the moments [t0, t1) - the same candles the chart draws in that window,
+    through the one accessor - and window_gains over them; one list in the order asked. A fact addressed by the window itself, never by
+    bar indices into whatever stretch a chart has loaded: the same window on a wider stretch is the same fact.
+    THE WINDOW'S CANDLES ARE THE SLOTS BEGUN IN IT, EACH WHOLE (the page's one rule, barsInWindow: the slot holding b drawn as it
+    stands): the accessor hands back the candles OVERLAPPING the stretch - a candle holding the window's first moment came along at
+    1 day (SPY +17.4 % served, +18.6 % drawn) - so the candles begun before t0 are not the window's; and it builds the candle holding
+    the stretch's end AS OF that end (the live edge's rule: a day's candle asked through 16:00 closed at the minutes' last print, 49.085,
+    where the whole day closed 49.10) - a window's end is a view's boundary, not a moment of knowledge, so the accessor is asked through
+    the end of the slot holding b and the candles begun in [t0, t1) are kept."""
+    out = []
+    cal = _c._cal()
+    for tk, group, res, eth, own in items:
+        t1w = t1
+        if t1 is not None:
+            sp = XT.span(cal, int(t1) - 1, res)                      # the slot holding the window's last moment: its candle read whole
+            if sp is not None:
+                t1w = max(int(t1), int(sp[1]))
+        cands = [c for c in series_candles(tk, group, res, t0, t1w, eth, own) if (t0 is None or c["t"] * 1_000_000 >= t0) and (t1 is None or c["t"] * 1_000_000 < t1)]
+        spy = bench_map("spy", tk, group, res, t0, t1w, eth, bars=True)
+        out.append(window_gains(cands, [spy.get(_key_of(c)) for c in cands]))
+    return out
+
+
+def ranked(rows):
+    """The series in order of excess over SPY - highest first, those without one last, equals in the order asked - as indices into rows."""
+    return sorted(range(len(rows)), key=lambda i: (rows[i]["ex"] is None, -(rows[i]["ex"] or 0.0)))
 
 
 def split_of(spec):
@@ -1425,8 +1452,8 @@ def parse_spec(spec):
     spec, _k = split_deriv(spec)
     spec = split_of(spec)[0]
     m = _SPEC.match(spec.strip())
-    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in FIGURES):
-        raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(FIGURES)})")
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN):
+        raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN)})")
     return m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
 
 
@@ -1863,7 +1890,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
     placed on the chart's candles (candles.known_index, _place_on). A strategy, a ratio and the tape's window shapes read the chart's
     own series."""
     name = parse_spec(split_deriv(base)[0])[0] if not base.startswith("rule:") else None
-    if name is None or _rd.is_name(name) or name in WINDOW_FN or name in FIGURES or name in EVENT_FN:
+    if name is None or _rd.is_name(name) or name in WINDOW_FN or name in EVENT_FN:
         raise ValueError("%s reads the chart's own series at the chart's candles" % base)
     s_res_ = s_res or res
     eth = "0"
@@ -2111,13 +2138,6 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
             continue
-        if name in FIGURES:                                      # THE WINDOW'S GAIN (2026-10-03): the visible bars' gain, SPY's over the same bars (by bar key) and the excess
-            lo = max(0, int(i0)) if i0 is not None else 0
-            hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
-            win = cands[lo:hi + 1]
-            spy = bench_map("spy", ticker, group, res, t0, t1, eth, bars=True)
-            meta[spec] = window_gains(win, [spy.get(_key_of(c)) for c in win], from_open=bool(ps and ps[0]))
-            continue
         if name in WINDOW_FN:                                    # the tape overlays: shapes over the VISIBLE bars (the client names its range; the window is part of each definition)
             lo = max(0, int(i0)) if i0 is not None else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
@@ -2189,8 +2209,10 @@ def _selftest():
     def bars(closes): return [{"c": c, "h": c, "l": c, "o": c} for c in closes]
     v = _run("ema:3", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
     wb = [{"o": 9, "c": None}, {"o": 8, "c": 10}, {"o": 11, "c": 12}, {"o": 12, "c": None}, {"o": 14, "c": 15}, None]
-    chk("the window gain: the first priced close 10 to the last priced close 15 (+50 %); from the open, the first priced bar's open 8 (+87.5 %); nothing priced = none",
-        window_gain(wb) == 0.5 and window_gain(wb, True) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}], True) is None, str(window_gain(wb)))
+    chk("the window gain: the first priced candle's open 8 to the last priced close 15 (+87.5 %); nothing priced = none; an open of zero = none",
+        window_gain(wb) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}]) is None, str(window_gain(wb)))
+    rk = ranked([{"ex": 0.1}, {"ex": None}, {"ex": 0.3}, {"ex": -0.2}, {"ex": 0.1}])
+    chk("THE ORDER BY EXCESS (ranked): highest first, none last, equals in the order asked - 2, 0, 4, 3, 1", rk == [2, 0, 4, 3, 1], str(rk))
     # THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (2026-10-24), by hand: A's candles end at 1, 2, 3, 4 (10, 20, 30, 40), B's at 1, 2, 3, 5
     # (5, 5, 10, 10) - the ratio at the ends both have, 1..3: 2, 4, 3 (A's 4 and B's 5 are no ratio); SMA 2 of it, once per ratio: -, 3, 3.5;
     # on a chart whose candles end at 0, 2, 4, 6: nothing by 0, 3 by 2, 3.5 by 4 and by 6 (the last ratio ended by each candle's end)
@@ -2201,9 +2223,9 @@ def _selftest():
     chk("THE RATIO OF TWO SOURCES AT ITS OWN CANDLES: at the ends both have (1, 2, 3 - A's 4 and B's 5 dropped), 2 / 4 / 3; SMA 2 once per ratio -, 3, 3.5; "
         "on the chart's candles (ending 0, 2, 4, 6) none, 3, 3.5, 3.5; the distance form 1, 3, 2",
         rs_ends == [1, 2, 3] and rs_col == [None, 3.0, 3.5] and rs_chart == [None, 3.0, 3.5, 3.5] and rs_dist == [1.0, 3.0, 2.0], str((rs_ends, rs_col, rs_chart, rs_dist)))
-    wg = window_gains([{"c": 10}, {"c": 11}], [None, {"c": 100}])
-    wg2 = window_gains([{"c": 10}, {"c": 11}], [{"c": 100}, {"c": 105}])
-    chk("the window gains: SPY over the bars it has a candle for (one bar here = no move); the excess the difference, none without both",
+    wg = window_gains([{"o": 10, "c": 10}, {"o": 10, "c": 11}], [None, {"o": 100, "c": 100}])
+    wg2 = window_gains([{"o": 10, "c": 10}, {"o": 10, "c": 11}], [{"o": 100, "c": 100}, {"o": 100, "c": 105}])
+    chk("the window gains: SPY over the candles it has one for (one candle here, open 100 close 100 = no move); the excess the difference, none without both",
         abs(wg["gain"] - 0.1) < 1e-12 and wg["spy"] == 0.0 and abs(wg["ex"] - 0.1) < 1e-12 and abs(wg2["ex"] - 0.05) < 1e-12 and window_gains([], [])["ex"] is None, str((wg, wg2)))
     v = _run("ema:2", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("ema:2", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
