@@ -1114,7 +1114,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/predict") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
+        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/predict") or self.path.startswith("/lineages") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
             self._proxy(_WORLD_PORT)
             return
         if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/ranking") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
@@ -1870,6 +1870,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
         # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
+        if self.path.startswith("/lineages"):              # THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages?set=&win=&res=&cad=&b=<epoch ms> -> {b: the birth in force, lineages: [{id, name, n, since, node}]}; {computing, done, total} while the table builds in the background (asked again)
+            from urllib.parse import urlparse, parse_qs
+            import lineage as _ln
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                win = g1("win") or "all"
+                g = _ln.check({"g": "cluster", "set": g1("set", "sp500"), "window": win if win == "all" else int(str(win).lstrip("-")), "res": g1("res", "1D"), "cadence": g1("cad")})
+                b = int(g1("b")) * 1_000_000
+                T = _ln.table_async(g)
+                if T is None:
+                    p = _ln.progress(g) or (0, 0)
+                    self._reply(json.dumps({"computing": True, "done": int(p[0]), "total": int(p[1])}).encode(), code=200)
+                    return
+                born = _ln.born_at(g, b)
+                rows = _ln.alive(g, b)
+                self._reply(json.dumps({"b": (born // 1_000_000) if born is not None else None, "lineages": [{k_: v_ for k_, v_ in r_.items() if k_ != "members"} for r_ in rows]}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/superclusters"):
             from urllib.parse import urlparse, parse_qs
             import numpy as np

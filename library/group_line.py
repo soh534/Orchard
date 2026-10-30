@@ -150,7 +150,11 @@ def path(recipe, hold, b, parts):
         if hit is not None:
             _PATHS.move_to_end(key)
             return hit
-    P = Path(recipe, hold, b, parts)
+    if sel.check(recipe)["kind"] == "lineage":                         # THE LINEAGE'S PATH (2026-10-30, library/lineage.py): the same shape, the members of each period
+        import lineage as _ln
+        P = _ln.LineagePath(recipe, hold, b, parts)
+    else:
+        P = Path(recipe, hold, b, parts)
     with _LOCK:
         _PATHS[key] = P
         while len(_PATHS) > 32:

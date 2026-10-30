@@ -701,7 +701,7 @@
       const landed0 = await until(() => { paint(); return !!(_shownBv && _shownBv.src && _shownBv.src._args && !_shownBv.src.loading && _shownBv.src.candles && _shownBv.src.candles.length > 20); }, 60000);
       const A = _shownBv.src._args.slice();
       delete _candleS.map[_candleS.key(...A)]; _stockKey = ""; render(); paint();   // A FRESH LANDING RIGHT BEFORE THE REFRESH: an entry landed minutes earlier in a full run is of an older data version (the version moves during the session), and its tail is rightly refused - the step proves the merge, so its head must be of the version now
-      const landed = landed0 && await until(() => { const e = _candleS.map[_candleS.key(...A)]; return !!(e && !e.loading && e.candles && e.candles.length > 20); }, 60000);
+      const landed = landed0 && await until(() => { const e = _candleS.map[_candleS.key(...A)]; return !!(e && !e.loading && e.candles && e.candles.length > 20); }, 180000);   // the gate's cold server: a whole history asked again lands in its own time (60 s was short there)
       const old = _candleS.map[_candleS.key(...A)];
       if (!old) { throw new Error("the SPY entry did not land (landed0=" + landed0 + ", landed=" + landed + ")"); }
       const cs = old.candles, k = cs.findIndex(c => c && c.t >= old.settled), from = k >= 0 ? cs[k].t : cs[cs.length - 1].tEnd;   // the reply's settled moment: the start of the trading day the store can still write
@@ -803,6 +803,43 @@
     } catch (e) { note = "threw: " + (e && e.message); }
     finally { $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); }
     log(ok, "lifelong clusters: the group entry asks the tree over every candle known at the cursor (the window all), the window select steps aside and its words stand, the legend says lifelong clusters over all history, the clusters button exists, the grouping a rule row would name carries the window all; back to the cluster tree the select returns", note);
+  });
+
+  // stack's subjects are the lineages in force at the tree's birth, each a line through every re-forming
+  await step("the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", async () => {
+    let ok = false, note = "";
+    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen };
+    try {
+      _dockOpen.map = true; _dockOpen.chart = true; _dockKey = ""; render(); paint();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input"));
+      const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)];
+      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      const set0 = $("mapUniverse").value;
+      await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.cad === cad && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);
+      const mT = mapTree();
+      stackMode = "clusters"; _stockKey = ""; render(); paint();
+      const lk = [set0, mT.b, mT.win, mT.res, cad].join("|");
+      const landed = await until(() => { paint(); const L = _lineCache[lk]; return !!(L && L.lineages && L.lineages.length && !L.computing); }, 900000);   // the table builds once on this server from the lifelong trees of every cadence close (kept once built)
+      const L = _lineCache[lk] || { lineages: [] };
+      await until(() => { paint(); return [...$("secStack").querySelectorAll(".secpane")].length >= L.lineages.length + 1; }, 60000);
+      const panes = [...$("secStack").querySelectorAll(".secpane")], hdrs = panes.map(pn => pn.querySelector(".sechdr").textContent);
+      const titleOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && $("stockTk").textContent.includes(L.lineages.length + " lineages alive at " + nyLabel(mT.b));
+      const tks = panes.map(pn => pn.querySelector("b[data-tk]").dataset.tk).filter(tk0 => tk0 !== held("SPY"));
+      const unpack = s => { const b64 = s.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
+      const recipes = tks.map(tk0 => INSTR[tk0] && INSTR[tk0].recipe ? unpack(INSTR[tk0].recipe) : null);
+      const recipeOk = recipes.length === L.lineages.length && recipes.every(r => r && r.kind === "lineage" && r.cadence === cad && r.as_of === mT.b && r.window === "all" && L.lineages.some(x => x.id === r.id));
+      const sinceOk = hdrs.length === tks.length + 1 && hdrs.slice(1).every(h => /\d+ names/.test(h) && / since /.test(h));
+      const W1 = await slotsLoad(cad, ethSrv(), null), wk = slotEndedBy(cad, mT.b - 1), prevBirth = W1.ends[Math.max(0, wk - 1)];   // the birth before the one in force
+      const want = Math.min(10, tks.length);                                        // continuity is a fact of each line: ten landed lines prove the construction, the rest are the suite's clock (a lifelong half's line lands in seconds on a quiet worker, in a hundred on the suite's busy server)
+      const someLanded = await until(() => { paint(); const es = _secShown.filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null); return es.length >= want; }, 600000);
+      const es = _secShown.filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null);
+      const continuous = someLanded && es.length >= want && es.every(e => e.first < prevBirth);
+      ok = landed && titleOk && recipeOk && sinceOk && continuous;
+      note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
+        + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous + (ok ? "" : " \u00b7 title=" + JSON.stringify($("stockTk").textContent.slice(0, 160)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally { stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, "the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", note);
   });
 
   // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land
