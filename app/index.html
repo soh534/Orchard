@@ -4539,8 +4539,9 @@ function drawStock(t) {                            // THE CHART AREA DRAWS ITS L
       + _gainHtml(tickerOf(lead), fig && fig.gain) + (lead === held("SPY") ? "" : _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex))   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29)
       + (liveTail ? ' <span style="color:var(--amber)">\u00b7 last candle under way (the feed runs 15 minutes behind)</span>' : "")
       + (stillN && !solo ? ` <span style="color:var(--yellow)">\u00b7 ${stillN} of ${ordered.length} lines still loading over this window\u2026 (each series fetched once)</span>` : "")
-      + (!G && !solo ? ' <span style="color:var(--yellow)">\u00b7 ranking\u2026</span>' : "");
-  } else { $("stockRange").textContent = (R0 && (R0.wait || R0.pending)) ? "loading\u2026" : ""; }
+      + (!G && !solo ? ' <span style="color:var(--yellow)">\u00b7 ranking\u2026</span>' : "")
+      + (linNote ? ` <span style="color:var(--yellow)">${linNote}</span>` : "");
+  } else { $("stockRange").innerHTML = ((R0 && (R0.wait || R0.pending)) ? "loading\u2026" : "") + (linNote ? ` <span style="color:var(--yellow)">${linNote}</span>` : ""); }
   highlightPeriod();
 }
 let _drawnWin = null;                              // the bars the price pane draws and the window over them { bv, a, b }: slot indices of bv (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29)
