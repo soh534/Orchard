@@ -748,8 +748,13 @@ def _stretch(q, res, eth):
     if g1("a") not in (None, ""):
         return int(g1("a")) * 1_000_000, b
     win = g1("win") or ""
+    if win.lstrip("-") == "all":                                        # THE LIFELONG WINDOW (2026-10-30): every candle of the size known at b - from the first candle of the size at or after the data's first moment (comove.Struct's own rule)
+        import dataset_query as _dq
+        first_ns = int(_dq._load()["matrix"]["starts"][0])
+        bf = _XT.begun_from(cal, first_ns, res, parts, pool)
+        return (int(bf[0]) if bf is not None else first_ns), b
     if not win or win[0] not in "+-" or not win[1:].isdigit() or int(win[1:]) < 1:
-        raise ValueError("A WINDOW IS A COUNT OF CANDLES of the candle size (2026-10-14): win=-21 (the 21 candles ending at b, the one holding b as it stands there) or win=+21 (the next 21 whole candles) - got %r" % win)
+        raise ValueError("A WINDOW IS A COUNT OF CANDLES of the candle size (2026-10-14), or all - every candle known at b (2026-10-30): win=-21 (the 21 candles ending at b, the one holding b as it stands there) or win=+21 (the next 21 whole candles) - got %r" % win)
     n = int(win[1:])
     if win[0] == "-":
         return _XT.back(cal, b, n, res, parts, pool), b

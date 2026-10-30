@@ -521,21 +521,23 @@
 
   // is valued there (during a session the candle under way as it stands, otherwise the last session's); one step back is the end of the
   // last whole candle. No "today" option: live is the cursor at its newest, with whatever windows are set.
-  await step("the cursor at its right end stands at the live edge: the header says the latest traded moment, the tiles are valued there, one step back is the last whole candle's end", async () => {
-    const was = $("slider").value, NAME = "the cursor at its right end stands at the live edge: the header says the latest traded moment, the tiles are valued there, one step back is the last whole candle's end";
+  // don't want the app to be slowed down because of candle information that comes in every 1 minute"): the panes value nothing under way
+  await step("the cursor at its right end stands at the last candle of the pane's size ended by the clock: the header says that candle's end, the tiles are valued there, the candle under way is the chart's alone; one step back is the candle before", async () => {
+    const was = $("slider").value, NAME = "the cursor at its right end stands at the last candle of the pane's size ended by the clock: the header says that candle's end, the tiles are valued there, the candle under way is the chart's alone; one step back is the candle before";
     let note = "";
     try {
-      await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.ends[S0.n - 1] >= _edge; }, 30000);   // the edge known and the unit's slots laid to it (the slot under way among them)
+      await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.n > 2; }, 30000);   // the edge known and the unit's slots laid
+      const S = paneSlots("map"), kS = slotEndedBy(paneRes("map"), _edge), settled = S.ends[kS];   // the last candle of the pane's size ended by the clock
       const R = cursorRange("map");
       $("slider").value = R.hi; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const S1 = paneSlots("map"); note = "after the hand: cur=" + _cur.map + " paneT=" + nyLabel(paneT("map")) + " R.hi=" + R.hi + " slider=" + $("slider").value + "/" + $("slider").max + " S.n=" + S1.n + " lastEnd=" + nyLabel(S1.ends[S1.n - 1]) + " lifeEnd=" + nyLabel(lifeEnd()) + " hiT=" + nyLabel(R.hiT) + " · ";
-      await until(() => paneT("map") === _edge && mapStamp("asof") === paneLabel("map", _edge) && +(mapStamp("rows") || 0) > 10, 120000); paint();
-      const atEdge = paneT("map") === _edge, said = mapStamp("asof") === paneLabel("map", _edge), tiles = +(mapStamp("rows") || 0);
-      const S = paneSlots("map"), k = slotEndedBy(paneRes("map"), _edge - 1), want = S.ends[k];
+      note = "after the hand: cur=" + _cur.map + " paneT=" + nyLabel(paneT("map")) + " R.hiT=" + nyLabel(R.hiT) + " slider=" + $("slider").value + "/" + $("slider").max + " S.n=" + S.n + " lastEnd=" + nyLabel(S.ends[S.n - 1]) + " edge=" + nyLabel(_edge) + " · ";
+      await until(() => paneT("map") === settled && mapStamp("asof") === paneLabel("map", settled) && +(mapStamp("rows") || 0) > 10, 120000); paint();
+      const atSettled = paneT("map") === settled && R.hiT === settled, said = mapStamp("asof") === paneLabel("map", settled), tiles = +(mapStamp("rows") || 0);
+      const notUnderWay = settled <= _edge && (S.n - 1 === kS || S.starts[kS + 1] >= settled);   // the candle under way, when there is one, lies after the cursor
       click($("back")); paint();
-      const back1 = paneT("map");
-      note += "edge " + nyLabel(_edge) + " · header " + mapStamp("asof") + " · " + tiles + " tiles · one step back " + nyLabel(back1) + " (want " + nyLabel(want) + ")";
-      log(atEdge && said && tiles > 10 && back1 === want, NAME, note);
+      const back1 = paneT("map"), want = S.ends[Math.max(0, kS - 1)];
+      note += "settled " + nyLabel(settled) + " · header " + mapStamp("asof") + " · " + tiles + " tiles · one step back " + nyLabel(back1) + " (want " + nyLabel(want) + ")";
+      log(atSettled && said && tiles > 10 && notUnderWay && back1 === want, NAME, note);
     } catch (e) { log(false, NAME, "THREW: " + (e && e.message || e) + " · " + note); }
     finally { $("slider").value = was; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); }
   });
@@ -795,11 +797,14 @@
       await until(() => { paint(); return $("legClu").textContent.includes("lifelong clusters"); }, 60000);
       const legendOk = $("legClu").textContent.includes("lifelong clusters") && $("legClu").textContent.includes("all history to");
       const btnOk = $("clustersBtn").style.display !== "none";
+      const fitKey = Object.keys(_fit).find(k => k.startsWith("cluster|" + set0 + "|") && k.split("|")[3] === "all");   // the size menu's fit asked with the lifelong window as the word all
+      await until(() => !!(fitKey && _fit[fitKey]), 60000);
+      const fitOk = !!(fitKey && _fit[fitKey] && !_fit[fitKey].error && Object.keys(_fit[fitKey]).length > 0);
       const grp = grpDefault("cluster"), recipeOk = !!(grp && grp.window === "all" && grpRecipe(grp) && grpRecipe(grp).window === "all" && /all history/.test(grpWords(grp)));
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       const back = $("cmWindow").style.display !== "none" && $("cmWinAll").style.display === "none" && comoveWindow("map").win !== "all";
-      ok = treeOk && askedOk && aside && legendOk && btnOk && recipeOk && back;
-      note = "the tree over the window all adopted=" + treeOk + " (asked " + (asked.match(/win=[^&]*/) || [""])[0] + ", " + (m && m.tree ? (m.tree.root.children || []).length : "?") + " masses at the root)=" + askedOk + " \u00b7 the window select aside, its words shown, the size still chosen=" + aside
+      ok = treeOk && askedOk && aside && legendOk && btnOk && fitOk && recipeOk && back;
+      note = "the size menu's fit asked with the window all and answered=" + fitOk + " \u00b7 the tree over the window all adopted=" + treeOk + " (asked " + (asked.match(/win=[^&]*/) || [""])[0] + ", " + (m && m.tree ? (m.tree.root.children || []).length : "?") + " masses at the root)=" + askedOk + " \u00b7 the window select aside, its words shown, the size still chosen=" + aside
         + " \u00b7 legend says lifelong clusters over all history=" + legendOk + " \u00b7 the clusters button exists=" + btnOk + " \u00b7 the grouping a rule row names carries window all=" + recipeOk + " \u00b7 back to the tree: the select returns=" + back
         + (ok ? "" : " \u00b7 legend=" + JSON.stringify($("legClu").textContent.slice(0, 160)) + " \u00b7 words=" + JSON.stringify(grp ? grpWords(grp) : null));
     } catch (e) { note = "threw: " + (e && e.message); }

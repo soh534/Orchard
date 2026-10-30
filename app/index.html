@@ -6771,7 +6771,8 @@ function cursorRange(kind) {
     if (fz && cw === "freeze") { back.push([sinceEnd(fz.b), "since freeze"]); }
     else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D"); }
   }
-  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), lifeEnd());
+  const settled = S.ends[slotEndedBy(res, lifeEnd())];
+  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), settled);
   let loT = Math.min(nb, nf), hiT = nf;             // the range in moments (nothing legal: it collapses to the latest moment rather than locking the control)
   if (loT > hiT) { loT = hiT; }
   let lo = Math.min(last, slotEndingFrom(res, loT)), hi = Math.max(0, slotHolding(res, hiT));   // the slider's bounds: the unit's slots whose ends lie inside the range, and the one the newest moment stands in
@@ -7599,7 +7600,7 @@ function render() {
   let gsKinds = [], gsTile = null, gsColor = null, gsUndef = false, gsErr = false;
   if (_dockOpen.map && _gm2 !== "none" && _gm2 !== "ego" && _gm2 !== "rank" && _gm2 !== "super" && !expWait) {   // superclusters too: the members' mean colours a box   // ranked baskets: the members' mean colours a box (no served composite)   // the treemap's territory scores are computed ONLY while the treemap is shown (2026-09-02: a closed map was still scoring its territories and clustering its window on the server — and with _mapSub now dock-gated, cw2 would be null here)
     const cw2 = _mapSub ? comoveWindow("map") : null;
-    if (cw2) { fitSizes("cmWinRes", "cluster", uSet, cw2.b, "-" + cw2.win); }   // the greying of the map's clustering size menu
+    if (cw2) { fitSizes("cmWinRes", "cluster", uSet, cw2.b, cw2.win === "all" ? "all" : "-" + cw2.win); }   // the greying of the map's clustering size menu (the lifelong window as the word all, 2026-10-30)
     gsKinds = _gm2 === "sector" ? [["sector", structKey({ win: String(sizeW).slice(1), res: tileRes, b: i })]] : _gm2 === "flat" ? [["own", structKey(cw2)]] : [["tree", structKey(cw2)]];   // all clusters: every circle scored over its OWN atoms - what the box draws is what is scored   // one kind per grouping: GICS sectors (the set's names over the tiling window), or EVERY node of the tree keyed by its id (the same score law at every depth)
     gsTile = {}; gsColor = {};
     let busy = false;
