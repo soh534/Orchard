@@ -56,6 +56,10 @@
   const click = el => { if (!el) { throw new Error("element missing"); } el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); };
   const key = (k, alt) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true }));
   const paint = () => { _stockKey = ""; render(); };
+  const paneOf = id => { const c = (typeof _charts !== "undefined" && id) ? _charts.get(id) : null; return (c && c.box.isConnected) ? c.price : null; };   // THE CHART IS AN OBJECT (2026-10-31): a subject's price pane while its chart is in the list
+  const paneText = id => { const p = paneOf(id); return p ? p.textContent : ""; };
+  const leadCh = () => { const p = $("priceChart"); return p && p._ch ? p._ch : null; };   // the lead chart (the single chart's; a stack's SPY)
+  const stackClear = () => { if (typeof _charts !== "undefined") { for (const c of _charts.values()) { c.box.remove(); } _charts.clear(); } };   // a known-empty chart area: no prior frame can satisfy a count
   const sgm = key => (servedGroup(key) || {});   // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a group's members / birth / purchase from the landed entry of its recipe; {} until one lands
   const groupLanded = async (key, ms) => (await until(() => !!sgm(key).members, ms || 60000)) ? sgm(key).members : null;   // a group's members, once the server's reply carried them (the entry's, never the record's)
   // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
@@ -548,9 +552,9 @@
   await step("sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", async () => {
     const tkWas = selectedTicker;
     if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }
-    if ($("secStack")) { $("secStack").innerHTML = ""; }
+    stackClear();
     if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
-    const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
+    const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")];
     const figs = h => (h.textContent.match(/[+-][0-9.]+%/g) || []);
     const order = () => hdrs().map(h => h.querySelector("b").dataset.tk);
     const range = () => $("stockRange").textContent;
@@ -599,13 +603,13 @@
   // 14 — sector rotation view: 12 stacked panes (SPY + 11 ETFs) with volumes, then back to the stock chart
   await step("sectors view: 12 panes + volumes", async () => {
     if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }   // the view is the chart area's and the step returns to a stock chart: a name charted when the step runs alone (2026-10-29)
-    if ($("secStack")) { $("secStack").innerHTML = ""; }   // clear any stale sector panes so the count can't be satisfied by a PRIOR frame — and starts from a known-empty state
+    stackClear();   // clear any stale sector panes so the count can't be satisfied by a PRIOR frame — and starts from a known-empty state
     click($("sectorsBtn")); paint();
     // 90s (not 60): isolated this fills in ~4s, but mid-suite render() is heavy (every dock open) and the 12 ETF fetches queue behind other in-flight requests (6-connection cap), so each until() paint is slow — the render is fine, the environment is loaded. Each pane needs BOTH a price and a volume svg (24 total).
-    const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length >= 12 && $("secStack").querySelectorAll("svg").length >= 20, 90000);
-    const nP = $("secStack") ? $("secStack").querySelectorAll(".secpane").length : 0, nS = $("secStack") ? $("secStack").querySelectorAll("svg").length : 0;
+    const okPanes = await until(() => $("stockBody").querySelectorAll(".cpane").length >= 12 && $("stockBody").querySelectorAll("svg").length >= 20, 90000);
+    const nP = $("stockBody").querySelectorAll(".cpane").length, nS = $("stockBody").querySelectorAll("svg").length;
     // THE WINDOW'S GAIN, SERVED (2026-10-03): every pane's gain against its own candles over the window (the suite's own reading of the convention, one rule at every size: the first candle's open -> the last close), each excess = its gain less SPY's, the panes in order of excess
-    const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
+    const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")];
     const shown = (txt, lbl) => { const m = new RegExp(lbl + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
     const gainUp = h => { const b = h.querySelector("b"); return !!b && shown(h.textContent, b.textContent) != null; };   // the header shows its own gain (SPY's lands with SPY's candles - the gate on 8ad4389 read before it did)
     await until(() => hdrs().length >= 12 && hdrs().every(gainUp) && hdrs().filter(h => /vs SPY/.test(h.textContent)).length >= 11, 30000); paint();
@@ -619,10 +623,41 @@
     const exOk = !!spyRow && etfs.length === 11 && etfs.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
     const orderOk = etfs.every((r2, k) => k === 0 || etfs[k - 1].ex >= r2.ex);
     click($("sectorsBtn")); paint();
-    const back = await until(() => $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 8000);
+    const back = await until(() => !stackMode && !!$("priceChart"), 8000);
     log(okPanes && back && gainOk && exOk && orderOk, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart")
       + " · the served gains equal the candles' over the window (" + iv + ")=" + gainOk + ", each excess = its gain less SPY's=" + exOk + ", in order of excess=" + orderOk
       + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.shown !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
+  });
+
+  // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
+  // rules operate on them, and we are able to see the green and red boxes and any indicators. I believe that shouldn't change whether we are showing
+  // single charts or multiple charts"): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
+  await step("every chart of a stack is the whole chart: an SMA chip, the macro lines, a swing turn's trade boxes and the volume pane draw on every block of the sectors stack, as on the single chart", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, macWas = $("showMacro").checked, stackWas = stackMode;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
+      if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      askWindow({ a: Date.now() - 400 * 864e5, b: "live" }, { auto: false });   // a window of about four hundred days at the chart's size: room for a swing turn's trades
+      const s20 = { key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 };
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", win: 20 };
+      const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: pickIndColor(), exec: { entry: "next_open", exit: "next_open" } };
+      activeInds.push(s20, sw, st); $("showMacro").checked = true; renderChips(); _stockKey = ""; render(); paint();
+      const whole = b => { const pc = b.querySelector("svg.cprice"), vc = b.querySelector("svg.cvol"); return !!pc && pc.textContent.includes(indLabel(s20)) && /[+\-\u2212]\d+\.\d%/.test(pc.textContent) && pc.querySelectorAll("line.macroline").length > 0 && !!vc && vc.style.display !== "none" && vc.querySelectorAll("rect").length > 0; };   // the chip's line named in the legend, a trade's % box, a macro line, the volume pane's bars
+      const single = () => $("stockBody").querySelector(".cpane.solo");
+      const onSingle = await until(() => { paint(); return !stackMode && !!single() && whole(single()); }, 90000);
+      click($("sectorsBtn")); paint();
+      const blocks = () => [...$("stockBody").querySelectorAll(".cpane")];
+      const all = await until(() => { paint(); const B = blocks(); return B.length >= 12 && B.every(whole); }, 150000);
+      const B = blocks(), nWhole = B.filter(whole).length, solo = B.filter(b => b.classList.contains("solo")).length;
+      const named = B.every(b => getComputedStyle(b.querySelector(".chdr")).display !== "none" && !!b.querySelector(".chdr b[data-tk]"));   // every stacked block names its subject
+      const oneLead = B.filter(b => b.querySelector("svg#priceChart")).length === 1 && !!B[0].querySelector("svg#priceChart");   // the lead's panes carry the page's names: SPY's, first
+      ok = onSingle && all && solo === 0 && named && oneLead;
+      note = "the single chart drew the chip, a trade box and the macro lines=" + onSingle + " | " + B.length + " blocks, " + nWhole + " whole (chip + trade boxes + macro lines + volume pane) | none solo=" + (solo === 0) + " | every block named=" + named + " | one lead, SPY first=" + oneLead;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); $("showMacro").checked = macWas; if (stackMode !== stackWas) { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } if (stackWas) { click($(stackWas === "clusters" ? "clustersBtn" : "sectorsBtn")); } } selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "every chart of a stack is the whole chart: an SMA chip, the macro lines, a swing turn's trade boxes and the volume pane draw on every block of the sectors stack, as on the single chart", note);
   });
 
   // at all clusters, the clusters button stacks every circle of the treemap's tree - SPY's pane first, then a pane per circle drawing
@@ -638,12 +673,12 @@
       if (!selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; render(); paint(); }   // the view is the chart area's: a name charted when the step runs alone
       setGroup("flat");
       const btnOn = $("clustersBtn").style.display !== "none";
-      if ($("secStack")) { $("secStack").innerHTML = ""; }
+      stackClear();
       click($("clustersBtn")); paint();
       const treeUp = await until(() => { const T2 = mapTree(); return !!(T2 && T2.tree && T2.tree.root); }, 120000); paint();
       const T = mapTree(), circles = T ? ownCircles(T.tree) : [], n = circles.length;
-      const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length === n + 1, 120000);
-      const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
+      const okPanes = await until(() => $("stockBody").querySelectorAll(".cpane").length === n + 1, 120000);
+      const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")];
       const shown = (txt, lbl) => { const m = new RegExp(lbl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
       const gainUp = h => { const b = h.querySelector("b"); return !!b && shown(h.textContent, b.textContent) != null; };
       const landed = await until(() => hdrs().length === n + 1 && hdrs().every(gainUp) && hdrs().filter(h => /vs SPY/.test(h.textContent)).length === n, 120000); paint();
@@ -651,7 +686,7 @@
       const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k] != null ? bv.o[k] : bv.c[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // THE WINDOW'S GAIN OF A LINE: the first candle's open, or its level when it has none, to the last close
       const forming = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || !q.bv.n) { return false; } for (let k = q.vb; k >= q.va; k--) { if (q.bv.c[k] != null) { const lc = q.bv.candles[k]; return !!(lc && lc.forming); } } return false; };
       const gap = txt => { const m = /([+-]?[0-9.]+)% vs SPY/.exec(txt); return m ? +m[1] : null; };   // the gap: the number, then "vs SPY" (2026-10-30)
-      const rowsG = hdrs().map(h => { const b = h.querySelector("b"), tk = b.dataset.tk; return { tk, shown: b.textContent, g: shown(h.textContent, b.textContent), ex: gap(h.textContent), want: truth(tk), forming: forming(tk), synth: !!(INSTR[tk] && INSTR[tk].synth), vols: h.parentElement.querySelectorAll("svg.secvol").length, svgs: h.parentElement.querySelectorAll("svg").length }; });
+      const rowsG = hdrs().map(h => { const b = h.querySelector("b"), tk = b.dataset.tk; return { tk, shown: b.textContent, g: shown(h.textContent, b.textContent), ex: gap(h.textContent), want: truth(tk), forming: forming(tk), synth: !!(INSTR[tk] && INSTR[tk].synth), vols: [...h.parentElement.querySelectorAll("svg.cvol")].filter(s2 => s2.style.display !== "none").length, svgs: [...h.parentElement.querySelectorAll("svg")].filter(s2 => s2.style.display !== "none").length }; });   // the panes shown: a block always holds its volume pane, hidden where the series has no volume (THE CHART IS AN OBJECT)
       const spyRow = rowsG[0], cRows = rowsG.slice(1);
       const spyFirst = !!spyRow && spyRow.shown === "SPY" && !spyRow.synth && spyRow.vols === 1;
       const everyCircle = n > 0 && cRows.length === n && cRows.every(r2 => r2.synth) && new Set(cRows.map(r2 => r2.tk)).size === n;
@@ -665,17 +700,17 @@
       const titleOk = /^CLUSTERS/.test($("stockTk").textContent) && $("stockTk").textContent.includes(n + " circles");
       // A STACK THE READER OPENED IS THEIRS TO CLOSE: another grouping on the treemap leaves the stack and its button standing
       setGroup("tree"); paint();
-      const stays = stackMode === "clusters" && $("clustersBtn").style.display !== "none" && $("secStack").style.display !== "none" && $("secStack").querySelectorAll(".secpane").length === n + 1;
+      const stays = stackMode === "clusters" && $("clustersBtn").style.display !== "none" && $("stockBody").querySelectorAll(".cpane").length === n + 1;
       // pressed off with nothing selected, the chart area shows SPY, never a blank under a stale title
       selectedTicker = null; _stockKey = ""; click($("clustersBtn")); paint();
-      const spyShown = await until(() => !stackMode && $("priceChart").style.display !== "none" && /^SPY\b/.test($("stockTk").textContent) && $("priceChart").querySelector("path") && (!$("secStack") || $("secStack").style.display === "none"), 20000);
+      const spyShown = await until(() => !stackMode && !!$("priceChart") && /^SPY\b/.test($("stockTk").textContent) && $("priceChart").querySelector("path") && !stackMode, 20000);
       const gone = $("clustersBtn").style.display === "none";   // off the stack, under the tree grouping the button is gone
       setGroup("flat"); paint(); click($("clustersBtn")); paint();
-      await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length === n + 1 && hdrs().every(gainUp), 120000); paint();
+      await until(() => $("stockBody").querySelectorAll(".cpane").length === n + 1 && hdrs().every(gainUp), 120000); paint();
       // a circle's header charts it at the cursor: the stack steps aside, the circle is the chart
       const first = cRows[0];
-      click($("secStack").querySelectorAll(".sechdr b")[1]); paint();
-      const charted = await until(() => !!first && selectedTicker === first.tk && !stackMode && $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 8000);
+      click($("stockBody").querySelectorAll(".chdr b")[1]); paint();
+      const charted = await until(() => !!first && selectedTicker === first.tk && !stackMode && !!$("priceChart") && !stackMode, 8000);
       ok = btnOn && treeUp && okPanes && landed && spyFirst && everyCircle && namesOk && recipesOk && lineAlone && gainOk && exOk && orderOk && titleOk && stays && spyShown && gone && charted;
       note = "button under all clusters=" + btnOn + " · tree=" + treeUp + " · " + (n + 1) + " panes=" + okPanes + " · gains landed=" + landed + " · SPY first with volume=" + spyFirst + " · every circle once=" + everyCircle + " (" + n + ")"
         + " · named by its leader=" + namesOk + " · each pane the circle's recipe (tree, node, moment, window)=" + recipesOk + " · line alone, no volume=" + lineAlone
@@ -828,8 +863,8 @@
       const lk = [set0, mT.b, mT.win, mT.res, cad].join("|");
       const landed = await until(() => { paint(); const L = _lineCache[lk]; return !!(L && L.lineages && L.lineages.length && !L.computing); }, 900000);   // the table builds once on this server from the lifelong trees of every cadence close (kept once built)
       const L = _lineCache[lk] || { lineages: [] };
-      await until(() => { paint(); return [...$("secStack").querySelectorAll(".secpane")].length >= L.lineages.length + 1; }, 60000);
-      const panes = [...$("secStack").querySelectorAll(".secpane")], hdrs = panes.map(pn => pn.querySelector(".sechdr").textContent);
+      await until(() => { paint(); return [...$("stockBody").querySelectorAll(".cpane")].length >= L.lineages.length + 1; }, 60000);
+      const panes = [...$("stockBody").querySelectorAll(".cpane")], hdrs = panes.map(pn => pn.querySelector(".chdr").textContent);
       const titleOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && $("stockTk").textContent.includes(L.lineages.length + " lineages alive at " + nyLabel(mT.b));
       const tks = panes.map(pn => pn.querySelector("b[data-tk]").dataset.tk).filter(tk0 => tk0 !== held("SPY"));
       const unpack = s => { const b64 = s.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
@@ -838,8 +873,8 @@
       const sinceOk = hdrs.length === tks.length + 1 && hdrs.slice(1).every(h => /\d+ names/.test(h) && / since /.test(h));
       const W1 = await slotsLoad(cad, ethSrv(), null), wk = slotEndedBy(cad, mT.b - 1), prevBirth = W1.ends[Math.max(0, wk - 1)];   // the birth before the one in force
       const want = Math.min(10, tks.length);                                        // continuity is a fact of each line: ten landed lines prove the construction, the rest are the suite's clock (a lifelong half's line lands in seconds on a quiet worker, in a hundred on the suite's busy server)
-      const someLanded = await until(() => { paint(); const es = _secShown.filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null); return es.length >= want; }, 600000);
-      const es = _secShown.filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null);
+      const someLanded = await until(() => { paint(); const es = [..._charts.values()].map(c => c.src).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null); return es.length >= want; }, 600000);
+      const es = [..._charts.values()].map(c => c.src).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null);
       const continuous = someLanded && es.length >= want && es.every(e => e.first < prevBirth);
       ok = landed && titleOk && recipeOk && sinceOk && continuous;
       note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
@@ -2964,11 +2999,11 @@
     try {
       $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
       selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = ""; paint();
-      await until(() => $("priceChart").dataset.vpdiv && _svx && _spx, 20000); paint();
-      const a = _lastStockArgs.a, b = _lastStockArgs.b;
-      const same = $("priceChart").dataset.vpdiv === $("volChart").dataset.vpdiv && Math.abs(_spx(a) - _svx(a)) < 1e-6 && Math.abs(_spx(b) - _svx(b)) < 1e-6;
+      await until(() => $("priceChart").dataset.vpdiv && leadCh() && leadCh().vx && leadCh().px, 20000); paint();
+      const a = leadCh().a, b = leadCh().b;           // the lead chart's window in its slots (THE CHART IS AN OBJECT)
+      const same = $("priceChart").dataset.vpdiv === $("volChart").dataset.vpdiv && Math.abs(leadCh().px(a) - leadCh().vx(a)) < 1e-6 && Math.abs(leadCh().px(b) - leadCh().vx(b)) < 1e-6;
       ok = !!$("priceChart").dataset.vpdiv && same;
-      note = "profile column at " + $("priceChart").dataset.vpdiv + " px on the price pane, " + $("volChart").dataset.vpdiv + " on the volume pane · first bar x " + _spx(a).toFixed(1) + " / " + _svx(a).toFixed(1) + " · last bar x " + _spx(b).toFixed(1) + " / " + _svx(b).toFixed(1);
+      note = "profile column at " + $("priceChart").dataset.vpdiv + " px on the price pane, " + $("volChart").dataset.vpdiv + " on the volume pane · first bar x " + leadCh().px(a).toFixed(1) + " / " + leadCh().vx(a).toFixed(1) + " · last bar x " + leadCh().px(b).toFixed(1) + " / " + leadCh().vx(b).toFixed(1);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockKey = ""; paint(); }
     log(ok, "the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", note);
@@ -3532,7 +3567,7 @@
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
       const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" · SPY · 1 week") && $("showSpy").checked;
-      const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
+      const drawn = await until(() => { paint(); return !!paneOf(ID.SPY) && paneText(ID.SPY).includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10);
       const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()),
                                              fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1W").then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
@@ -3575,7 +3610,7 @@
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
       const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === src && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);   // brought along, or one already on the chart (a restored layout)
       const placed = !!d && d.on === ID.QQQ && d.sres === src && !!sw && sw.on === ID.QQQ && sw.sres === src && $("showNdq").checked;
-      const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
+      const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test(paneText(ID.QQQ)); }, 30000);
       const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1W", "");
       const [r, rw, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1W&ind=" + encodeURIComponent(base)).then(x => x.json()),
                                                  fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1W").then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
@@ -3585,7 +3620,7 @@
       const same = A.length >= 5 && A.length === B.length && A.every((x, i) => inWeek(D[x.a].date, B[i].a) && inWeek(D[x.b].date, B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
       const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
       ok = shown && placed && drawn && same && held && sp.endsWith("~s" + ID.QQQ + "/1W");
-      note = "on / candles shown for a swing turn=" + shown + " | the turn and its swings on QQQ weekly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ weekly chart's " + B.length + ", same weeks and %=" + same + " | held buy day .. day before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
+      note = "on / candles shown for a swing turn=" + shown + " | the turn and its swings on QQQ weekly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ weekly chart's " + B.length + ", same weeks and %=" + same + " | held buy day .. day before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round(paneOf(ID.QQQ).getBoundingClientRect().width) + "x" + Math.round(paneOf(ID.QQQ).getBoundingClientRect().height) + " '" + paneText(ID.QQQ).slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy on another source: a swing turn on QQQ weekly added through the add row on a daily chart, drawn on the QQQ pane, its trades the QQQ weekly chart's (same weeks, same %), held from its buy day", note);
@@ -3603,7 +3638,7 @@
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 2, unit: "wig", win: 20, on: ID.QQQ, sres: "1W" };
       const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" }, on: ID.QQQ, sres: "1W" };
       activeInds.push(sw, st); $("showNdq").checked = true; renderChips(); _stockKey = ""; render();
-      const drawn = await until(() => { paint(); return selectedTicker === key && /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
+      const drawn = await until(() => { paint(); return selectedTicker === key && /[+\-\u2212]\d+\.\d%/.test(paneText(ID.QQQ)); }, 30000);
       const s1 = indSpec(sw, 0, 10), s2 = indSpec(st, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));
       const r = await fetch("/indicators?" + addr + "&ind=" + [s1, s2].map(encodeURIComponent).join(",")).then(x => x.json());
       if (r.error) { throw new Error(r.error); }
@@ -3611,7 +3646,7 @@
       const early = R.length > 0 && R[0].a < 63;                                  // a trade within the chart's first three months: the warm-up was QQQ's own history
       const piled = mk.filter(m => m.t === 0).length;
       ok = drawn && early && piled === 0 && mk.length > 0;
-      note = "drawn on the QQQ pane=" + drawn + " | " + R.length + " trades, the first from chart candle " + (R[0] ? R[0].a : "-") + " (within the first 3 months=" + early + ") | " + mk.length + " swing marks, " + piled + " on the first candle" + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
+      note = "drawn on the QQQ pane=" + drawn + " | " + R.length + " trades, the first from chart candle " + (R[0] ? R[0].a : "-") + " (within the first 3 months=" + early + ") | " + mk.length + " swing marks, " + piled + " on the first candle" + " | dock " + dockShape() + " | QQQ pane " + Math.round(paneOf(ID.QQQ).getBoundingClientRect().width) + "x" + Math.round(paneOf(ID.QQQ).getBoundingClientRect().height) + " '" + paneText(ID.QQQ).slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "on another source beside a chart that begins mid-history: QQQ's weekly swing turn reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
@@ -3715,7 +3750,7 @@
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
       const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" · SPY · 1 hour") && $("showSpy").checked;
-      const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
+      const drawn = await until(() => { paint(); return !!paneOf(ID.SPY) && paneText(ID.SPY).includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
                                              fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + qh).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
@@ -3755,7 +3790,7 @@
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
       const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === src && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
       const placed = !!d && d.on === ID.QQQ && d.sres === src && !!sw && $("showNdq").checked;
-      const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 60000);
+      const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test(paneText(ID.QQQ)); }, 60000);
       const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1h", ""), q = "&t0=" + _calT.pre[dates.length - 15] + "&eth=0";
       const [r, rh, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q + "&ind=" + encodeURIComponent(base)).then(x => x.json()),
                                                  fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
@@ -3767,7 +3802,7 @@
       const same = A.length >= 3 && A.length === B.length && A.every((x, i) => entered(x, B[i]) && inHour(D[x.b], B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
       const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = Math.max(0, x.a); k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
       ok = placed && drawn && same && held && sp.endsWith("~s" + ID.QQQ + "/1h");
-      note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
+      note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round(paneOf(ID.QQQ).getBoundingClientRect().width) + "x" + Math.round(paneOf(ID.QQQ).getBoundingClientRect().height) + " '" + paneText(ID.QQQ).slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy on another source at an intraday size: QQQ's hourly swing turn on AAPL's 15-minute chart has QQQ's 1-hour chart's trades, same hours and %", note);
@@ -6186,8 +6221,8 @@
       if (fc && fc.parent) { fc.parent.sizes = fc.parent.kids.map((k, j) => j === fc.i ? 0.2 : 0.8 / (fc.parent.kids.length - 1)); } _dockVer++;
       $("showNdq").checked = true; $("showNdq").dispatchEvent(new Event("change"));
       _stockKey = ""; render();
-      await until(() => { paint(); return $("qqqChart").style.display !== "none"; }, 20000);
-      const qh = $("qqqChart").getBoundingClientRect().height, ph = $("priceChart").getBoundingClientRect().height;
+      await until(() => { paint(); return !!paneOf(ID.QQQ); }, 20000);   // the QQQ chart in the list (THE CHART IS AN OBJECT)
+      const qh = paneOf(ID.QQQ).getBoundingClientRect().height, ph = $("priceChart").getBoundingClientRect().height;
       ok = shown0 && chartFolded && h1 > h0 + 20 && mapFolded && m1 > m0 + 20 && saved && saved.chart === true && saved.map === true && qh >= 109 && ph >= 159;
       note = "unfolded at the start=" + shown0 + " | chart folded, its first row kept=" + chartFolded + ", the chart's panes " + Math.round(h0) + " -> " + Math.round(h1) + " px | treemap folded to its time controls=" + mapFolded + ", map " + Math.round(m0) + " -> " + Math.round(m1) + " px | saved=" + JSON.stringify(saved) + " | in a short chart QQQ " + Math.round(qh) + " px, price " + Math.round(ph) + " px";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
