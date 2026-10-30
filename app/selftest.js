@@ -701,7 +701,9 @@
       const landed0 = await until(() => { paint(); return !!(_shownBv && _shownBv.src && _shownBv.src._args && !_shownBv.src.loading && _shownBv.src.candles && _shownBv.src.candles.length > 20); }, 60000);
       const A = _shownBv.src._args.slice();
       delete _candleS.map[_candleS.key(...A)]; _stockKey = ""; render(); paint();   // A FRESH LANDING RIGHT BEFORE THE REFRESH: an entry landed minutes earlier in a full run is of an older data version (the version moves during the session), and its tail is rightly refused - the step proves the merge, so its head must be of the version now
-      const landed = landed0 && await until(() => { const e = _candleS.map[_candleS.key(...A)]; return !!(e && !e.loading && e.candles && e.candles.length > 20); }, 180000);   // the gate's cold server: a whole history asked again lands in its own time (60 s was short there)
+      const landed = landed0 && await until(() => { paint(); const s = _shownBv && _shownBv.src; return !!(s && s._args && !s.loading && s.candles && s.candles.length > 20 && _candleS.map[_candleS.key(...s._args)] === s); }, 180000);   // THE ENTRY THE CHART SHOWS after the fresh landing - its own args: in a full run the stretch's pads stand where earlier steps left them, so the fresh ask may carry another stretch than the deleted key (the gate and three full runs waited on a key never asked)
+      const A2 = landed ? _shownBv.src._args.slice() : A;
+      A.length = 0; A.push(...A2);
       const old = _candleS.map[_candleS.key(...A)];
       if (!old) { throw new Error("the SPY entry did not land (landed0=" + landed0 + ", landed=" + landed + ")"); }
       const cs = old.candles, k = cs.findIndex(c => c && c.t >= old.settled), from = k >= 0 ? cs[k].t : cs[cs.length - 1].tEnd;   // the reply's settled moment: the start of the trading day the store can still write
