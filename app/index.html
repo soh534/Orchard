@@ -1426,6 +1426,21 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // -> {ticker: val
 }
 const _basketRankCache = {};
 const _superCache = {};
+const _lineCache = {};                                // THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages per (set, birth, window, size, cadence) - {lineages, b} once landed; {computing, done, total} while the table builds on the server (asked again after 5 s)
+function lineagesGet(set, b, win, res, cad) {
+  const k = [set, b, win, res, cad].join("|"), hit = _lineCache[k], ch = "lineages";
+  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err); return hit; }
+  taskTouch(ch);
+  if (_tasks[ch] && _tasks[ch].key === k) { return hit || null; }
+  task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`).promise
+    .then(d => {
+      if (d && d.aborted) { return; }
+      _lineCache[k] = d.error ? { err: d.error, lineages: [] } : d.computing ? { computing: true, done: d.done, total: d.total, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
+      _stockKey = ""; render();
+    })
+    .catch(e => { _lineCache[k] = { err: "the lineages did not arrive (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; render(); });
+  return hit || null;
+}
 function superGet(set, i, win, res) {
   const k = [set, curKey(i), win, res].join("|"), hit = _superCache[k];
   const ch = "super";
@@ -4254,10 +4269,17 @@ let _secOrder = [];                                // the stack's layout: the pa
 let _secShown = [], _secRef = null;                // the sector panes' candle entries (the refresh tick re-asks them) and SPY's drawn candles (the stack's gestures move the window by them)
 function drawStack() {
   const interval = $("stockInterval").value;
-  let mT = null, circles = [];
-  if (stackMode === "clusters") { mT = mapTree() || null; circles = mT ? ownCircles(mT.tree) : []; }   // the treemap's own tree at its own window and cursor (mapTree asks for it when none is held); the circles in the tree's own order
+  let mT = null, circles = [], lin = null;
+  if (stackMode === "clusters") {
+    mT = mapTree() || null;
+    if (mT && mapLife() && mT.cad) { lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad); }   // THE LINEAGES (2026-10-30): under lifelong clusters with a cadence the subjects are the lineages in force at the tree's birth - each a line through every re-forming (library/lineage.py)
+    else { circles = mT ? ownCircles(mT.tree) : []; }
+  }
+  const linOn = !!(mT && mapLife() && mT.cad), linRows = lin && lin.lineages ? lin.lineages : [];
+  const linNote = !mT ? "" : (mapLife() && !mT.cad) ? " · tick the cadence for the lineages' lines" : !linOn ? "" : !lin ? " · the lineages on their way…" : lin.err ? " · lineages: " + lin.err : lin.computing ? ` · computing the lineages on the server (${lin.done} of ${lin.total} clusterings)…` : "";   // the treemap's own tree at its own window and cursor (mapTree asks for it when none is held); the circles in the tree's own order
   $("stockTk").innerHTML = stackMode === "sectors" ? `SECTOR ROTATION <span style="color:var(--ink-5)">· 11 SPDR ETFs · ranked by the gap vs SPY · best → worst</span>`
-    : `CLUSTERS <span style="color:var(--ink-5)">· ${circles.length} circles of the treemap's all-clusters tree${mT ? " · " + mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst</span>`;
+    : linOn ? `LIFELONG CLUSTERS <span style="color:var(--ink-5)">· ${linRows.length} lineages alive at ${nyLabel(mT.b)} · re-formed every ${sizeWords(mT.cad)} · ranked by the gap vs SPY · best → worst${linNote}</span>`
+    : `CLUSTERS <span style="color:var(--ink-5)">· ${circles.length} circles of the treemap's all-clusters tree${mT ? " · " + mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst${linNote}</span>`;
   $("stockTk").title = "";
   $("watchAdd").style.display = "none"; $("stockFollow").innerHTML = "";
   $("qqqChart").style.display = "none"; $("spyChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
@@ -4299,6 +4321,11 @@ function drawStack() {
   }
   stack.style.display = "block";
   const subjects = [["SPY", "S&P 500", held("SPY")], ...(stackMode === "sectors" ? SECTOR_ETFS.map(([shown, name]) => [shown, name, held(shown)]) : [])];   // [shown, name, the pane's series]: an ETF's pane is the security holding its ticker today
+  const seenNm = new Set();
+  for (const L of linRows) {                         // a lineage's pane is its RECIPE: the clustering (set, window, size, cadence), its id and the birth in force - its line through every re-forming
+    let nm = tickerOf(L.name || L.id) || L.id; if (seenNm.has(nm)) { nm = nm + "\u00b7" + L.node; } seenNm.add(nm);   // two lineages with one bearer (a circle and the circle inside it): the inner one named by its place too
+    subjects.push([nm, L.n + " names \u00b7 since " + nyLabel(L.since), groupInstr(nm, { kind: "lineage", set: mT.set, window: mT.win, res: mT.res, cadence: mT.cad, id: L.id, as_of: mT.b }, "lineage " + (mT.wlbl || ""))]);
+  }
   for (const nd of circles) {                        // a circle's pane is its RECIPE - the record the treemap's header click registers, through the one construction (groupInstr): the tree's node, as of the tree's moment, over the tree's window
     const nm = tickerOf(cluName(nd, mT.tree, "own"));
     const life = (nd.atoms || []).length, now = _mapRowIds.size ? (nd.atoms || []).filter(a => _mapRowIds.has(a)).length : life;
@@ -4328,7 +4355,7 @@ function drawStack() {
     + (ready < rows.length ? ` <span style="color:var(--yellow)">· loading candles ${ready}/${rows.length}… (first use fetches each series once)</span>` : "")
     + (G ? "" : ' <span style="color:var(--yellow)">· ranking…</span>');
   highlightPeriod();
-  const key = ["SEC", stackMode, mT ? mT.tree.key : "", rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainsS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
+  const key = ["SEC", stackMode, mT ? mT.tree.key : "", lin ? "L" + linRows.length + (lin.computing ? "c" + lin.done : "") + (lin.err || "") : (linOn ? "wait" : ""), rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainsS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
   if (key === _stockKey) { return; }
   _stockKey = key;
   _subxs = []; _spx = null; _svx = null; _shownBv = null;   // the single chart's crosshair state: none while the stack is shown

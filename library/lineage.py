@@ -1,0 +1,491 @@
+"""THE LINEAGE: A CLUSTER FOLLOWED THROUGH THE PERIODS OF ITS CADENCE (2026-10-30). A clustering with a cadence is a sequence of trees, one born at the close of each cadence slot. A LINEAGE is a
+circle followed through them: at each birth the circle sharing the most members with it continues it - the treemap's own identification
+rule (comove._wt_lineage_match: the mutual largest share of the union; a split's larger fragment keeps the seat, the smaller is born) - so
+a lineage is born at its first period and ends at the first birth where no circle continues it. Its members in a period are the circle's
+names, every name under it. Its bearer (the name that stands for it) is what the treemap calls its circle at that moment
+(comove.cluster_names_resolved: the largest market cap under it, the name kept by continuity while its bearer stays) - one naming for
+the treemap and the stack.
+
+  ITS LINE (LineagePath, read by group_line.columns like any group's path): the members of each period at equal weight, rebalanced at
+  every candle of the clustering's size - the step from one candle's end to the next is the mean of close / previous close over the
+  members of the period holding the candle's end, priced at both (fewer than two: no step) - so the rebalance at a birth is the mean over
+  the new members from that candle on; the whole path scaled to 100 at the candle holding its first birth; before the first birth the line
+  carries its past with its first members, as a circle's line does (prices before the lineage existed are not forward-looking, only
+  trading there would be); after the birth that ended it, nothing. Inside a candle under way: the level at the last ended candle times
+  the mean of last price / that close over the members of the period holding the candle. Each member's own line in the line's units: 100
+  x its close / its close at the first birth (a member priced there).
+
+  THE TABLE (table): per period its birth, its tree's key and every lineage's node, members and bearer - kept on disk under
+  DERIVED/lineage (its path names the table's version: v2) and resumed from the first period whose tree changed (a period whose structure key is the kept one is read, never
+  rebuilt; the keys are the structures' own, computed without building a tree). Built once per world in the asking process; a long
+  first build (hundreds of lifelong trees) runs in the background and the asker is told how far it is (progress).
+
+  table(g) -> {"births": [ns], "keys": [key], "periods": [{id: {"node", "members", "top"}}], "born": {id: ns}, "ended": {id: ns or None}, "names": {id: bearer}}
+  alive(g, b) -> the lineages in force at the moment b: [{"id", "name", "n", "since", "node", "members"}], largest first
+  table_async(g) -> the table when built, else None (a build started or on its way); progress(g) -> (done, total) or None
+  members_at(recipe) / first_birth(recipe): the recipe {"kind": "lineage", "set", "window", "res", "cadence", "id", "as_of"}
+
+Run: python lineage.py (the rig: hand trees over three periods, a hand matrix - the ids, the births, the ends, the bearers, the chained line)."""
+import hashlib
+import json
+import threading
+
+import numpy as np
+
+import candles as _c
+import dataset_query as dq
+import exchange_time as XT
+import group_line as _gl
+import selection as sel
+from paths import DERIVED
+
+TABLE_DIR = DERIVED / "lineage"
+TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ...}) or None (no tree in force yet)
+BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
+CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
+_TABLES = {}
+_PROGRESS = {}
+_BUILDING = {}
+_LOCK = threading.Lock()
+
+
+def check(g):
+    import groups as _g
+    g = _g.check(g)
+    if g["g"] != "cluster" or not g.get("cadence"):
+        raise ValueError("a lineage follows a cluster grouping with a cadence: %r" % (g,))
+    return g
+
+
+def _key(g):
+    return (sel.packed(g), dq._load_full()["mtime"]) if BIRTHS is None else (sel.packed(g), "rig")
+
+
+def births(g, reach=None):
+    """THE PERIODS: the ends of the cadence slots ended by `reach` (now), from the data's first candle - each the birth of a clustering."""
+    if BIRTHS is not None:
+        return [int(b) for b in BIRTHS if reach is None or int(b) <= int(reach)]
+    cal = XT.Calendar.xnys()
+    parts = _c.SESSION
+    first_ns = int(dq._load()["matrix"]["starts"][0])
+    now = XT.now_ns() if reach is None else int(reach)
+    return [int(e) for s, e in XT.slots(cal, first_ns, now, g["cadence"], parts) if int(e) <= now]
+
+
+def _struct(g, birth):
+    import comove as cm
+    return cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(birth))
+
+
+def _tree(g, birth):
+    """The tree born at `birth`, its key and its structure, or (None, key, None) where no tree is in force yet (too few returns behind
+    the moment)."""
+    import comove as cm
+    if TREES is not None:
+        t = TREES(int(birth))
+        return (t, t["key"], None) if t else (None, "none", None)
+    S = _struct(g, birth)
+    key = S.key + "|" + cm.WTREE
+    try:
+        return cm.world_tree(S), key, S
+    except ValueError:
+        return None, "none", None
+
+
+def _bearers(S, tree, prev_birth, by, mem):
+    """{node id: the name that stands for the circle} - THE TREEMAP'S OWN NAMING (comove.cluster_names_resolved: the largest market cap
+    under the circle, the name kept by continuity while its bearer stays), so a lineage is called what the treemap calls its circle at
+    that moment; a rig's hand tree names a circle by its first member."""
+    if S is None:
+        return {nid: _top(by[nid], list(mem[nid])) for nid in mem}
+    import comove as cm
+    try:
+        nm = cm.cluster_names_resolved(S, prev_birth)
+    except Exception:
+        nm = {}
+    return {nid: ((nm.get(nid) or {}).get("all") or _top(by[nid], list(mem[nid]))) for nid in mem}
+
+
+def _struct_key(g, birth):
+    """The structure's key at the birth without building its tree (the closes it hashes) - what tells a kept period from a changed one."""
+    import comove as cm
+    if TREES is not None:
+        t = TREES(int(birth))
+        return t["key"] if t else "none"
+    try:
+        return _struct(g, birth).key + "|" + cm.WTREE
+    except ValueError:
+        return "none"
+
+
+def _nodes(tree):
+    """{node id: node} for every non-root node, and {node id: every name under it} (comove._wt_members without the root)."""
+    import comove as cm
+    by = {}
+
+    def walk(nd, depth):
+        if depth > 0:
+            by[nd["id"]] = nd
+        for c in nd.get("children") or []:
+            walk(c, depth + 1)
+    walk(tree["root"], 0)
+    mem = cm._wt_members(tree["root"])
+    mem.pop(tree["root"]["id"], None)
+    return by, mem
+
+
+def _top(nd, members):
+    """The bearer's candidate for a node: its top dollar-volume member when the tree names one among its members, else its first member."""
+    t = nd.get("topdv")
+    if isinstance(t, str) and t in members:
+        return t
+    return members[0] if members else None
+
+
+def _path_of(g):
+    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v2").encode()).hexdigest()[:16] + ".json")   # v2 (2026-10-30 evening): the bearer is the treemap's name
+
+
+def _load(path):
+    try:
+        if path.exists():
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return None
+
+
+def _save(path, T):
+    if TABLE_DIR is None:
+        return
+    try:
+        TABLE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(T, f)
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def _build(g, key):
+    import comove as cm
+    bs = births(g)
+    path = _path_of(g) if TABLE_DIR is not None and TREES is None else None
+    kept = _load(path) if path is not None else None
+    mtime = dq._load_full()["mtime"] if TREES is None else "rig"
+    if kept is not None and kept.get("mtime") == mtime and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
+        _PROGRESS.pop(key, None)
+        return kept                                                   # THE TABLE OF THIS WORLD, kept: read whole - the per-period keys are for a world that moved (a version, a new period)
+    T = {"births": [], "keys": [], "periods": [], "born": {}, "ended": {}, "names": {}, "mtime": mtime}
+    prev_mem, prev_ids, prev_birth = None, {}, None
+    n = len(bs)
+    for k, birth in enumerate(bs):
+        _PROGRESS[key] = (k, n)
+        skey = _struct_key(g, birth)
+        if kept is not None and k < len(kept["births"]) and int(kept["births"][k]) == int(birth) and kept["keys"][k] == skey:
+            per = kept["periods"][k]                                 # the period's tree unchanged: the kept lineages, by the key alone
+        else:
+            kept = None                                              # from the first changed period on, every period is computed (the ids depend on the chain)
+            tree, tkey, S = _tree(g, birth)
+            if tree is None:
+                per = {}
+            else:
+                by, mem = _nodes(tree)
+                bearer = _bearers(S, tree, prev_birth, by, mem)
+                match = cm._wt_lineage_match(mem, prev_mem) if prev_mem else {}
+                per = {}
+                for nid, names in mem.items():
+                    lid = prev_ids.get(match.get(nid)) if nid in match else None
+                    if lid is None:
+                        lid = XT.wall(int(birth))[:10] + "|" + nid       # born here: named by its birth and its circle's place in that tree
+                    per[lid] = {"node": nid, "members": list(names), "top": bearer.get(nid)}
+            skey = skey if skey != "none" or per else "none"
+        T["births"].append(int(birth)); T["keys"].append(skey); T["periods"].append(per)
+        for lid, rec in per.items():
+            if lid not in T["born"]:
+                T["born"][lid] = int(birth)
+            if rec["top"]:
+                T["names"][lid] = rec["top"]                             # what the treemap calls the circle in this period (its registry keeps a name while the bearer stays)
+        prev_mem = {rec["node"]: rec["members"] for rec in per.values()} if per else prev_mem
+        prev_ids = {rec["node"]: lid for lid, rec in per.items()} if per else prev_ids
+        prev_birth = int(birth) if per else prev_birth
+    seen = set()
+    for k in range(len(T["periods"]) - 1, -1, -1):                   # the end: the first birth after a lineage's last period
+        for lid in T["periods"][k]:
+            if lid not in seen:
+                seen.add(lid)
+                T["ended"][lid] = int(T["births"][k + 1]) if k + 1 < len(T["births"]) else None
+    _PROGRESS.pop(key, None)
+    if path is not None:
+        _save(path, T)
+    return T
+
+
+def table(g):
+    """THE LINEAGE TABLE of a clustering with a cadence, the whole history, once per (grouping, world) per process."""
+    g = check(g)
+    key = _key(g)
+    hit = _TABLES.get(key)
+    if hit is not None:
+        return hit
+    with _LOCK:
+        ev = _BUILDING.get(key)
+        if ev is None:
+            ev = _BUILDING[key] = threading.Event()
+            mine = True
+        else:
+            mine = False
+    if not mine:
+        ev.wait()
+        return _TABLES[key]
+    try:
+        T = _build(g, key)
+        _TABLES[key] = T
+        while len(_TABLES) > 8:
+            _TABLES.pop(next(iter(_TABLES)))
+        return T
+    finally:
+        with _LOCK:
+            _BUILDING.pop(key, None)
+        ev.set()
+
+
+def table_async(g):
+    """The table when it is built, else None - a build started in the background (or on its way); progress(g) says how far."""
+    g = check(g)
+    key = _key(g)
+    hit = _TABLES.get(key)
+    if hit is not None:
+        return hit
+    with _LOCK:
+        if key not in _BUILDING:
+            threading.Thread(target=table, args=(g,), daemon=True).start()
+    return None
+
+
+def progress(g):
+    p = _PROGRESS.get(_key(check(g)))
+    return p
+
+
+def born_at(g, b):
+    """The birth in force at the moment b: the end of the last cadence slot ended by b (BIRTHS in a rig: the last birth at or before b)."""
+    if BIRTHS is not None:
+        bs = [int(x) for x in BIRTHS if int(x) <= int(b)]
+        return bs[-1] if bs else None
+    slot = XT.ended_by(XT.Calendar.xnys(), int(b), g["cadence"], _c.SESSION)
+    return int(slot[1]) if slot is not None else None
+
+
+def _period_at(T, b):
+    bb = born_at_table(T, b)
+    return bb
+
+
+def born_at_table(T, b):
+    """The index of the period in force at b: the last birth at or before b, or None."""
+    bs = T["births"]
+    k = int(np.searchsorted(np.asarray(bs, dtype=np.int64), int(b), side="right")) - 1
+    return k if k >= 0 else None
+
+
+def alive(g, b):
+    """The lineages in force at the moment b (the period born at the last cadence close ended by b), largest first:
+    {id, name, n, since (ms), node, members}; [] before any period."""
+    g = check(g)
+    T = table(g)
+    k = born_at_table(T, b)
+    if k is None:
+        return []
+    per = T["periods"][k]
+    out = [{"id": lid, "name": T["names"].get(lid), "n": len(rec["members"]), "since": int(T["born"][lid]) // 1_000_000, "node": rec["node"], "members": rec["members"]} for lid, rec in per.items()]
+    out.sort(key=lambda x: (-x["n"], x["id"]))
+    return out
+
+
+def _grouping(r):
+    return {"g": "cluster", "set": r["set"], "window": r["window"], "res": r["res"], "cadence": r["cadence"]}
+
+
+def members_at(recipe):
+    """The lineage's members in the period in force at the recipe's moment (sel.chosen) - the names the instrument holds then."""
+    r = sel.check(recipe)
+    T = table(_grouping(r))
+    k = born_at_table(T, sel.chosen(r))
+    rec = T["periods"][k].get(r["id"]) if k is not None else None
+    if rec is None:
+        raise ValueError("no lineage %s is in force at %s" % (r["id"], XT.wall(sel.chosen(r))))
+    return list(rec["members"])
+
+
+def first_birth(recipe):
+    r = sel.check(recipe)
+    T = table(_grouping(r))
+    if r["id"] not in T["born"]:
+        raise ValueError("no lineage %s in %s" % (r["id"], sel.packed(_grouping(r))))
+    return int(T["born"][r["id"]])
+
+
+class LineagePath:
+    """THE LINEAGE'S LINE AT ITS CLUSTERING'S SIZE over the whole history to the moment b - the shape group_line.columns reads
+    (ids, starts, ends, C, L, b0, hold, eq, scale, last, base, mbase, mref, inside): the members of each period at equal weight,
+    rebalanced at every candle, chained across the periods, 100 at the candle holding the first birth."""
+
+    def __init__(self, recipe, hold, b, parts):
+        r = sel.check(recipe)
+        T = table(_grouping(r))
+        lid = r["id"]
+        ks = [k for k, per in enumerate(T["periods"]) if lid in per]
+        if not ks:
+            raise ValueError("no lineage %s" % lid)
+        self.hold = False                                            # a lineage is held by a book, not by its line (the line is the rebalanced instrument)
+        self.born_at = int(T["births"][ks[0]])
+        self.ended_at = T["ended"].get(lid)
+        pbirths = [int(T["births"][k]) for k in ks]
+        pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
+        self.ids = sorted(set().union(*[set(m_) for m_ in pmems]))
+        row = {t: i for i, t in enumerate(self.ids)}
+        ds = dq._load()
+        first = int(ds["matrix"]["starts"][0]) if CELLS is None else None
+        cells = CELLS(self.ids, r["res"], None, int(b), parts) if CELLS is not None else _gl._cells(ds, self.ids, r["res"], first, int(b), parts)
+        self.starts, self.ends, self.O, self.C, self.names = cells
+        C = np.asarray(self.C, dtype=np.float64)
+        n, m = C.shape
+        self.row = {t: i for i, t in enumerate(self.names)}
+        kidx = np.searchsorted(np.asarray(pbirths, dtype=np.int64), self.ends, side="right") - 1   # the period holding each candle's end: -1 before the first birth (its past: the first members)
+        kidx = np.maximum(kidx, 0)
+        mask = np.zeros((n, m), dtype=bool)
+        for p_, mem in enumerate(pmems):
+            cols = kidx == p_
+            rows = [self.row[t] for t in mem if t in self.row]
+            if rows and cols.any():
+                mask[np.ix_(rows, np.flatnonzero(cols))] = True
+        if self.ended_at is not None:
+            mask[:, self.ends > int(self.ended_at)] = False               # after the birth that ended it: nothing (the candle ending at that birth is the last)
+        self.mask = mask
+        prev, cur = C[:, :-1], C[:, 1:]
+        ok = mask[:, 1:] & (prev > 0) & (cur > 0)
+        mean = _gl._mean_ratio(cur, prev, ok)
+        valid = ~np.isnan(mean)
+        eq = np.full(m, np.nan)
+        if valid.any():
+            gg = np.cumprod(np.where(valid, np.nan_to_num(mean, nan=1.0), 1.0))
+            eq[1:] = np.where(valid, 100.0 * gg, np.nan)
+            eq[int(np.argmax(valid))] = 100.0
+        self.eq = eq
+        self.last = np.where(_gl._ffill_index(C) >= 0, np.take_along_axis(C, np.maximum(_gl._ffill_index(C), 0), axis=1), np.nan)
+        b0 = int(np.searchsorted(self.starts, self.born_at, side="left")) - 1   # THE BIRTH CANDLE HOLDS THE MOMENT: the last candle begun before the first birth
+        self.b0 = b0 if 0 <= b0 < m else None
+        self.base = np.full(n, np.nan)
+        self.scale = float("nan")
+        L = np.full(m, np.nan)
+        if self.b0 is not None and eq[b0] == eq[b0] and eq[b0] > 0:
+            self.scale = 100.0 / eq[b0]
+            L = eq * self.scale
+        if self.ended_at is not None:
+            L = np.where(self.ends > int(self.ended_at), np.nan, L)
+        self.L = L
+        self.mbase = np.full(n, np.nan)
+        self.mref = np.full(n, np.nan)
+        if self.b0 is not None:
+            priced = C[:, b0] > 0
+            self.mbase = np.where(priced, C[:, b0], np.nan)
+            self.mref = np.where(priced, 100.0, np.nan)
+
+    def inside(self, q, px, traded):
+        """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members of the period
+        holding candle q, traded inside it."""
+        if q < 1 or q >= self.mask.shape[1] or self.eq[q - 1] != self.eq[q - 1] or self.scale != self.scale:
+            return np.full(px.shape[1], np.nan)
+        if self.ended_at is not None and int(self.ends[q]) > int(self.ended_at):
+            return np.full(px.shape[1], np.nan)
+        ref = self.C[:, q - 1]
+        okr = traded & (ref > 0)[:, None] & self.mask[:, q][:, None]
+        return self.eq[q - 1] * self.scale * _gl._mean_ratio(px, ref[:, None], okr)
+
+
+# ---------------------------------------------------------------- the rig ---
+def _selftest():
+    global TREES, BIRTHS, CELLS, TABLE_DIR
+    fails = []
+
+    def chk(name, cond, got=""):
+        print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  got " + str(got)))
+        if not cond:
+            fails.append(name)
+    # three periods of a cadence over eight candles of one unit (ns): births at the ends of candles 1, 4 and 6; the trees by hand -
+    # period 1: X {A B C}, Y {D E}; period 2: X' {A B C F} continues X, Y' {D E} continues Y, Z {G H} born; period 3: X'' {A B} continues X
+    # (the larger fragment keeps the seat), W {C F} born out of it, Y gone (ended at period 3's birth), Z' {G H} continues Z
+    U = 1_000_000_000 * 86400
+    st = np.arange(8, dtype=np.int64) * U
+    en = st + U
+    bs = [int(en[1]), int(en[4]), int(en[6])]
+    mk = lambda key, circles: {"key": key, "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % i, "atoms": list(m_), "children": [], "topdv": m_[0]} for i, m_ in enumerate(circles)]}}
+    trees = {bs[0]: mk("k1", [["A", "B", "C"], ["D", "E"]]), bs[1]: mk("k2", [["A", "B", "C", "F"], ["D", "E"], ["G", "H"]]), bs[2]: mk("k3", [["A", "B"], ["C", "F"], ["G", "H"]])}
+    names8 = ["A", "B", "C", "D", "E", "F", "G", "H"]
+    Cx = np.array([[10, 11, 12, 13, 14, 15, 16, 17], [20, 20, 22, 22, 24, 24, 26, 26], [30, 33, 30, 33, 30, 33, 30, 33], [5, 5, 5, 5, 5, 5, 5, 5],
+                   [8, 8, 8, 8, 8, 8, 8, 8], [np.nan, np.nan, np.nan, 40, 44, 44, 48, 48], [1, 1, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2]], dtype=float)
+    TREES = lambda birth: trees.get(int(birth))
+    BIRTHS = bs
+    CELLS = lambda ids, size, a, b, parts: (st, en, Cx[[names8.index(t) for t in ids]].copy(), Cx[[names8.index(t) for t in ids]].copy(), list(ids))
+    table_dir_was = TABLE_DIR
+    TABLE_DIR = None
+    try:
+        _TABLES.clear()
+        g = {"g": "cluster", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W"}
+        T = table(g)
+        ids1 = sorted(T["periods"][0]); ids2 = sorted(T["periods"][1]); ids3 = sorted(T["periods"][2])
+        X = [lid for lid in ids1 if T["periods"][0][lid]["members"] == ["A", "B", "C"]][0]
+        Y = [lid for lid in ids1 if T["periods"][0][lid]["members"] == ["D", "E"]][0]
+        Z = [lid for lid in ids2 if T["periods"][1][lid]["members"] == ["G", "H"]][0]
+        W = [lid for lid in ids3 if T["periods"][2][lid]["members"] == ["C", "F"]][0]
+        chk("THE LINEAGES: X continues through all three periods (A B C -> A B C F -> A B: the larger fragment keeps the seat), Y through two and ends at the third birth, Z born at the second, W born at the third out of X; the bearers A, D, G, C",
+            X in ids2 and X in ids3 and T["periods"][1][X]["members"] == ["A", "B", "C", "F"] and T["periods"][2][X]["members"] == ["A", "B"]
+            and Y in ids2 and Y not in ids3 and T["ended"][Y] == bs[2] and T["ended"][X] is None and T["born"][Z] == bs[1] and T["born"][W] == bs[2] and Z in ids3
+            and T["names"][X] == "A" and T["names"][Y] == "D" and T["names"][Z] == "G" and T["names"][W] == "C" and len(ids1) == 2 and len(ids2) == 3 and len(ids3) == 3,
+            (T["periods"], T["born"], T["ended"], T["names"]))
+        al = alive(g, int(en[5]))
+        chk("ALIVE AT A MOMENT: inside the second period X (4 names), Y, Z - largest first, each since its birth; before the first birth none",
+            [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
+        rX = {"kind": "lineage", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W", "id": X, "as_of": int(en[5]) // 1_000_000}
+        chk("THE RECIPE: the members at its moment are the period's (A B C F inside the second period), the first birth is X's", members_at(rX) == ["A", "B", "C", "F"] and first_birth(rX) == bs[0], members_at(rX))
+        P = LineagePath(rX, False, int(en[7]), _c.SESSION)
+        # by hand: the step into candle j is the mean of close / previous close over the members of the period holding candle j's end
+        # candles 0-1: period 1's members A B C (the past before the birth with the first members); the birth candle is 1 (ends at bs[0]) -> 100 there
+        # candle 2, 3, 4: period 1 (ends <= bs[1]? candle 4 ends at bs[1] exactly -> the period born there holds it: A B C F); candles 5, 6: period 2; candle 7: period 3 (A B)
+        def step(j, mem):
+            r = [Cx[names8.index(t), j] / Cx[names8.index(t), j - 1] for t in mem if Cx[names8.index(t), j] > 0 and Cx[names8.index(t), j - 1] > 0]
+            return float(np.mean(r)) if len(r) >= 2 else None
+        hand = [None] * 8
+        lvl = 100.0
+        hand[1] = 100.0
+        mem_of = lambda j: ["A", "B", "C"] if en[j] < bs[1] else (["A", "B", "C", "F"] if en[j] < bs[2] else ["A", "B"])
+        for j in range(2, 8):
+            s_ = step(j, mem_of(j))
+            lvl = lvl * s_ if s_ is not None else lvl
+            hand[j] = lvl
+        s1 = step(1, ["A", "B", "C"])
+        hand[0] = 100.0 / s1
+        okL = all(abs(P.L[j] - hand[j]) < 1e-9 for j in range(8))
+        chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members of the period holding the candle - the first members before the birth, A B C F from the candle ending at the second birth (F's first candle priced), A B from the third; the members' own lines meet at the birth",
+            okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and np.isnan(P.mbase[P.row["F"]]), (P.L.tolist(), hand))
+        rY = dict(rX, id=Y)
+        PY = LineagePath(rY, False, int(en[7]), _c.SESSION)
+        chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())
+        last = {"A": 18.0, "B": 26.0, "C": 34.0, "F": 48.0}
+        inside = P.inside(7, np.array([[last[t]] for t in P.names]), np.ones((len(P.names), 1), dtype=bool))   # X's names alone (A B C F): the path's rows
+        want = P.L[6] * np.mean([18.0 / Cx[0, 6], 26.0 / Cx[1, 6]])
+        chk("INSIDE THE CANDLE UNDER WAY: the level at the last ended candle times the mean of last price / that close over the period's members (A B in the third period, C's price ignored)", abs(float(inside[0]) - want) < 1e-9, (inside, want))
+    finally:
+        TREES = None; BIRTHS = None; CELLS = None
+        _TABLES.clear()
+        TABLE_DIR = table_dir_was
+    print("lineage: ALL PASS" if not fails else "lineage: %d FAILED" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(0 if _selftest() else 1)

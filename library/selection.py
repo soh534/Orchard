@@ -36,7 +36,7 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 
-KINDS = ("rank", "cluster", "sector", "super")
+KINDS = ("rank", "cluster", "sector", "super", "lineage")   # lineage (2026-10-30, library/lineage.py): a cluster followed through the periods of its cadence - {"kind": "lineage", "set", "as_of", "window", "res", "cadence", "id"}
 
 
 def packed(obj):
@@ -62,13 +62,15 @@ def check(r):
     if not isinstance(r, dict) or r.get("kind") not in KINDS:
         raise ValueError("a group's recipe is one of %s: %r" % (", ".join(KINDS), r))
     need = {"rank": ("set", "as_of", "measure", "window", "res", "lo", "hi"), "cluster": ("set", "as_of", "window", "res", "node", "own"),
-            "sector": ("set", "as_of", "name", "res"), "super": ("set", "as_of", "window", "res", "name")}[r["kind"]]
+            "sector": ("set", "as_of", "name", "res"), "super": ("set", "as_of", "window", "res", "name"), "lineage": ("set", "as_of", "window", "res", "cadence", "id")}[r["kind"]]
     missing = [k for k in need if r.get(k) is None]
     if missing:
         raise ValueError("a %s recipe names %s: %r" % (r["kind"], ", ".join(missing), r))
     if r["kind"] == "rank" and not (1 <= int(r["lo"]) <= int(r["hi"])):
         raise ValueError("ranks run 1 ..: %r" % r)
-    if r["kind"] in ("rank", "cluster", "super"):
+    if r["kind"] == "lineage":
+        XT.size_of(str(r["cadence"]))                                      # the cadence: a candle size, or refused naming it
+    if r["kind"] in ("rank", "cluster", "super", "lineage"):
         try:
             if str(r["window"]) != "all" and (not str(r["window"]).isdigit() or int(r["window"]) < 1):   # the window is a count of candles of the recipe's size (2026-10-14; a recipe saved with a size is refused: make it again), or all - every candle known at the moment (2026-10-30)
                 raise ValueError("count")
@@ -106,7 +108,11 @@ def bought(recipe):
 def born(recipe):
     """THE MOMENT THE GROUP EXISTS (nanoseconds): the moment it is chosen - its recipe's own (the page names the end of the trading day
     it shows: when that day's candle is known) - its members from what had ended by then (chosen). Never a date's close."""
-    return check(recipe)["as_of"] * 1_000_000
+    r = check(recipe)
+    if r["kind"] == "lineage":                                        # a lineage exists from its first birth (2026-10-30): its line is 100 there
+        import lineage as _ln
+        return _ln.first_birth(r)
+    return r["as_of"] * 1_000_000
 
 
 def _num(v):
@@ -203,6 +209,9 @@ def members(recipe):
 def _members(recipe):
     import world as _world
     r = check(recipe)
+    if r["kind"] == "lineage":                                        # THE LINEAGE'S MEMBERS AT ITS MOMENT (2026-10-30): the period in force then
+        import lineage as _ln
+        return _ln.members_at(r)
     if r["kind"] == "rank":
         return [t for t, _v in ranking(r["set"], r["as_of"], r["measure"], r["window"], r.get("cw"), r.get("res"), r.get("cwres"))[int(r["lo"]) - 1:int(r["hi"])]]
     if r["kind"] == "super":                                          # SUPERCLUSTERS (2026-10-28): the set holding the name, as the running refinement of the trees stands at the slot of its size holding the moment (the candle as it stands there: chosen); every tree inside is built in the world as known at its own end
