@@ -2,7 +2,8 @@
 circle followed through them: at each birth the circle sharing the most members with it continues it - the treemap's own identification
 rule (comove._wt_lineage_match: the mutual largest share of the union; a split's larger fragment keeps the seat, the smaller is born) - so
 a lineage is born at its first period and ends at the first birth where no circle continues it. Its members in a period are the circle's
-names, every name under it. Its bearer (the name that stands for it) is what the treemap calls its circle at that moment
+names in the set at the birth, every name under it that exists there (a name that no longer trades sits in the lifelong tree's matrix
+because it traded once, but in no cluster a person can hold: a circle with fewer than two living names is no lineage). Its bearer (the name that stands for it) is what the treemap calls its circle at that moment
 (comove.cluster_names_resolved: the largest market cap under it, the name kept by continuity while its bearer stays) - one naming for
 the treemap and the stack.
 
@@ -118,6 +119,19 @@ def _struct_key(g, birth):
         return "none"
 
 
+def _living(S):
+    """The names in the set at the structure's last candle (its membership there) - what a clustering in force at the moment is made of;
+    None for a rig's hand tree (every name lives)."""
+    if S is None:
+        return None
+    try:
+        member = np.asarray(S.M.member, dtype=bool)
+        j = min(max(int(S.j1) - 1, 0), member.shape[1] - 1)
+        return {t for t, ok in zip(list(S.M.ids), member[:, j]) if ok}
+    except Exception:
+        return None
+
+
 def _nodes(tree):
     """{node id: node} for every non-root node, and {node id: every name under it} (comove._wt_members without the root)."""
     import comove as cm
@@ -143,7 +157,7 @@ def _top(nd, members):
 
 
 def _path_of(g):
-    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v2").encode()).hexdigest()[:16] + ".json")   # v2 (2026-10-30 evening): the bearer is the treemap's name
+    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v3").encode()).hexdigest()[:16] + ".json")   # v3 (2026-10-30 night): the members are the names in the set at the birth
 
 
 def _load(path):
@@ -193,6 +207,10 @@ def _build(g, key):
                 per = {}
             else:
                 by, mem = _nodes(tree)
+                alive = _living(S)                                       # A CLUSTERING IN FORCE IS MADE OF THE NAMES IN THE SET AT ITS MOMENT (2026-10-30): a name that no longer trades is in the lifelong tree's matrix (it traded once) but in no cluster a person can hold
+                if alive is not None:
+                    mem = {nid: [t for t in names if t in alive] for nid, names in mem.items()}
+                    mem = {nid: names for nid, names in mem.items() if len(names) >= 2}   # fewer than two living names: no lineage (no line, nothing to hold)
                 bearer = _bearers(S, tree, prev_birth, by, mem)
                 match = cm._wt_lineage_match(mem, prev_mem) if prev_mem else {}
                 per = {}

@@ -4338,7 +4338,7 @@ function drawStack() {
     if (q.wait) { r.wait = q.wait; return r; }
     r.st = q.src;                                    // the pane's candle entry (its _args = the series address the macro lines are requested on)
     if (!q.bv.n || q.vb < q.va) { r.wait = "no candles in this window"; return r; }
-    r.bv = q.bv; r.a = q.va; r.b = q.vb;
+    r.bv = q.bv; r.a = q.va; r.b = q.vb; r.pending = !!q.pending;   // pending: a held stretch drawn while this window's own loads (seriesAt)
     return r;
   });
   _secShown = rows.map(r => r.st).filter(Boolean);
@@ -4350,9 +4350,9 @@ function drawStack() {
   rows.forEach((r, i) => { r.fig = G ? G.rows[i] : null; r.g = r.fig ? r.fig.gain : null; });
   const spyG = rows[0].g;                          // SPY's own pane's gain over the window
   for (const r of rows) { r.ex = (r.fig && r.shown !== "SPY") ? r.fig.ex : null; }   // each pane's excess over SPY on the same candles, served
-  const ready = rows.filter(r => !!r.bv).length, R0 = rows[0];
+  const ready = rows.filter(r => !!r.bv).length, stillN = rows.filter(r => !r.bv || r.pending).length, R0 = rows[0];
   $("stockRange").innerHTML = (R0.bv ? R0.bv.labelAt(Math.max(0, R0.a)) + " → " + R0.bv.labelAt(R0.b) + " · " + (R0.b - Math.max(0, R0.a) + 1) + " candles · " + interval : "loading…") + _gainHtml("SPY", spyG)
-    + (ready < rows.length ? ` <span style="color:var(--yellow)">· loading candles ${ready}/${rows.length}… (first use fetches each series once)</span>` : "")
+    + (stillN ? ` <span style="color:var(--yellow)">· ${stillN} of ${rows.length} lines still loading over this window… (each series fetched once)</span>` : "")   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a pane holding its last stretch while the window's own loads counts as loading, not as ready
     + (G ? "" : ' <span style="color:var(--yellow)">· ranking…</span>');
   highlightPeriod();
   const key = ["SEC", stackMode, mT ? mT.tree.key : "", lin ? "L" + linRows.length + (lin.computing ? "c" + lin.done : "") + (lin.err || "") : (linOn ? "wait" : ""), rows.map(r => r.st ? JSON.stringify(r.st._args) + ":" + r.a + ":" + r.b : r.wait).join(","), interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainsS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
@@ -4426,12 +4426,18 @@ function drawStack() {
   });
   for (const [tk, Pn] of _stackPanes) { if (!seen.has(tk)) { Pn.pane.remove(); _stackPanes.delete(tk); } }   // a row gone (the other source's rows, a circle no longer in the tree) takes its pane with it
 }
+function stackAsksAbandon() {                      // LEAVING THE STACK CANCELS ITS ASKS (2026-10-30; THE TASK SYSTEM: every input cancels the work it made pointless at once): the lines still on their way for panes no longer shown, and the window's gains for them - eighty queued asks would otherwise stand between the single chart and the server (the suite's tail step behind the stack step)
+  for (const e of _secShown) { if (e && e._args) { const k = _candleS.key(...e._args); if (_candleS.map[k] && _candleS.map[k].loading) { _candleS.abandon(k); } } }
+  if (_gainsLast) { const [a, b] = windowAsked(), k = _gainsS.key(_gainsLast, a, b); if (_gainsS.map[k] && _gainsS.map[k].loading) { _gainsS.abandon(k); } }
+  _secShown = [];
+}
 function exitStack() {                             // picking a SPECIFIC stock (List row, chip, tile, trade, quiz, search…) means "show me that stock" — the stack steps aside
-  if (stackMode) { stackMode = ""; _stockKey = ""; }
+  if (stackMode) { stackMode = ""; _stockKey = ""; stackAsksAbandon(); }
 }
 for (const [id, mode] of [["sectorsBtn", "sectors"], ["clustersBtn", "clusters"]]) {   // ONE STACK, TWO SOURCES OF ROWS: the pressed source stacks; pressed again it steps aside
   $(id).addEventListener("click", () => {
     stackMode = stackMode === mode ? "" : mode;
+    if (!stackMode) { stackAsksAbandon(); }
     if (stackMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
     _stockKey = ""; render(); queueSave();
   });
