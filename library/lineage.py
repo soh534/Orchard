@@ -9,11 +9,14 @@ the treemap and the stack.
 
   ITS LINE (LineagePath, read by group_line.columns like any group's path): the members of each period at equal weight, rebalanced at
   every candle of the clustering's size - the step from one candle's end to the next is the mean of close / previous close over the
-  members of the period holding the candle's end, priced at both (fewer than two: no step) - so the rebalance at a birth is the mean over
-  the new members from that candle on; the whole path scaled to 100 at the candle holding its first birth; before the first birth the line
+  members of the period IN FORCE WHEN THE CANDLE BEGAN (the last birth at or before its start), priced at both (fewer than two: no step) -
+  so the members chosen at a re-forming close take effect from the next candle, never the one that ended at that close (A LINEAGE'S
+  MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31, the question whether the lines are causal: the engine's own law,
+  the orders for candle i from the state at candle i-1's close - a member nobody could have held through a candle earns nothing in it);
+  the whole path scaled to 100 at the candle holding its first birth; before the first birth the line
   carries its past with its first members, as a circle's line does (prices before the lineage existed are not forward-looking, only
   trading there would be); after the birth that ended it, nothing. Inside a candle under way: the level at the last ended candle times
-  the mean of last price / that close over the members of the period holding the candle. Each member's own line in the line's units: 100
+  the mean of last price / that close over the members in force when the candle began. Each member's own line in the line's units: 100
   x its close / its close at the first birth (a member priced there).
 
   THE TABLE (table): per period its birth, its tree's key and every lineage's node, members and bearer - kept on disk under
@@ -372,7 +375,7 @@ class LineagePath:
         C = np.asarray(self.C, dtype=np.float64)
         n, m = C.shape
         self.row = {t: i for i, t in enumerate(self.names)}
-        kidx = np.searchsorted(np.asarray(pbirths, dtype=np.int64), self.ends, side="right") - 1   # the period holding each candle's end: -1 before the first birth (its past: the first members)
+        kidx = np.searchsorted(np.asarray(pbirths, dtype=np.int64), self.starts, side="right") - 1   # the period in force when each candle began - the last birth at or before its start (A LINEAGE'S MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31): -1 before the first birth (its past: the first members)
         kidx = np.maximum(kidx, 0)
         mask = np.zeros((n, m), dtype=bool)
         for p_, mem in enumerate(pmems):
@@ -413,8 +416,8 @@ class LineagePath:
             self.mref = np.where(priced, 100.0, np.nan)
 
     def inside(self, q, px, traded):
-        """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members of the period
-        holding candle q, traded inside it."""
+        """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members in force when
+        candle q began (the last birth at or before its start), traded inside it."""
         if q < 1 or q >= self.mask.shape[1] or self.eq[q - 1] != self.eq[q - 1] or self.scale != self.scale:
             return np.full(px.shape[1], np.nan)
         if self.ended_at is not None and int(self.ends[q]) > int(self.ended_at):
@@ -470,16 +473,16 @@ def _selftest():
         rX = {"kind": "lineage", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W", "id": X, "as_of": int(en[5]) // 1_000_000}
         chk("THE RECIPE: the members at its moment are the period's (A B C F inside the second period), the first birth is X's", members_at(rX) == ["A", "B", "C", "F"] and first_birth(rX) == bs[0], members_at(rX))
         P = LineagePath(rX, False, int(en[7]), _c.SESSION)
-        # by hand: the step into candle j is the mean of close / previous close over the members of the period holding candle j's end
+        # by hand: the step into candle j is the mean of close / previous close over the members in force when candle j began (the last birth at or before its start)
         # candles 0-1: period 1's members A B C (the past before the birth with the first members); the birth candle is 1 (ends at bs[0]) -> 100 there
-        # candle 2, 3, 4: period 1 (ends <= bs[1]? candle 4 ends at bs[1] exactly -> the period born there holds it: A B C F); candles 5, 6: period 2; candle 7: period 3 (A B)
+        # candles 2, 3, 4: period 1 (candle 4 ends AT bs[1]: the members chosen at that close take effect from candle 5, which begins there); candles 5, 6: period 2 (A B C F); candle 7 (begins at bs[2]): period 3 (A B)
         def step(j, mem):
             r = [Cx[names8.index(t), j] / Cx[names8.index(t), j - 1] for t in mem if Cx[names8.index(t), j] > 0 and Cx[names8.index(t), j - 1] > 0]
             return float(np.mean(r)) if len(r) >= 2 else None
         hand = [None] * 8
         lvl = 100.0
         hand[1] = 100.0
-        mem_of = lambda j: ["A", "B", "C"] if en[j] < bs[1] else (["A", "B", "C", "F"] if en[j] < bs[2] else ["A", "B"])
+        mem_of = lambda j: ["A", "B", "C"] if st[j] < bs[1] else (["A", "B", "C", "F"] if st[j] < bs[2] else ["A", "B"])
         for j in range(2, 8):
             s_ = step(j, mem_of(j))
             lvl = lvl * s_ if s_ is not None else lvl
@@ -487,7 +490,7 @@ def _selftest():
         s1 = step(1, ["A", "B", "C"])
         hand[0] = 100.0 / s1
         okL = all(abs(P.L[j] - hand[j]) < 1e-9 for j in range(8))
-        chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members of the period holding the candle - the first members before the birth, A B C F from the candle ending at the second birth (F's first candle priced), A B from the third; the members' own lines meet at the birth",
+        chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members in force when the candle began - the first members before the birth and through the candle ending at the second birth, A B C F from the candle beginning there (F priced from its first candle), A B from the candle beginning at the third birth; a member not priced on both sides of a step is left out of it",
             okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and np.isnan(P.mbase[P.row["F"]]), (P.L.tolist(), hand))
         rY = dict(rX, id=Y)
         PY = LineagePath(rY, False, int(en[7]), _c.SESSION)
