@@ -692,9 +692,10 @@
   // reply's tail and facts; a reply of another version of the data refuses the merge and the whole stretch is asked once
   await step("a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", async () => {
     let ok = false, note = "";
-    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, fetch0 = window.fetch;
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, fetch0 = window.fetch, stackWas = stackMode;
     const asked = [];
     try {
+      exitStack();                                   // the step reads the single chart's entry: a stack left on by the step before (the clusters stack stays by design) would show no single chart and the entry would never land
       setView({ a: null, b: "live", res: "1D", period: "6M" }, true);
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = held("SPY"); _stockKey = ""; render(); paint();
       const landed0 = await until(() => { paint(); return !!(_shownBv && _shownBv.src && _shownBv.src._args && !_shownBv.src.loading && _shownBv.src.candles && _shownBv.src.candles.length > 20); }, 60000);
@@ -702,6 +703,7 @@
       delete _candleS.map[_candleS.key(...A)]; _stockKey = ""; render(); paint();   // A FRESH LANDING RIGHT BEFORE THE REFRESH: an entry landed minutes earlier in a full run is of an older data version (the version moves during the session), and its tail is rightly refused - the step proves the merge, so its head must be of the version now
       const landed = landed0 && await until(() => { const e = _candleS.map[_candleS.key(...A)]; return !!(e && !e.loading && e.candles && e.candles.length > 20); }, 60000);
       const old = _candleS.map[_candleS.key(...A)];
+      if (!old) { throw new Error("the SPY entry did not land (landed0=" + landed0 + ", landed=" + landed + ")"); }
       const cs = old.candles, k = cs.findIndex(c => c && c.t >= old.settled), from = k >= 0 ? cs[k].t : cs[cs.length - 1].tEnd;   // the reply's settled moment: the start of the trading day the store can still write
       window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/candles?")) { asked.push(su); } return fetch0(u, o); };   // the candle asks alone (the page's progress poll rides fetch too)
       _candleS.refresh(...A);
@@ -723,8 +725,84 @@
       note = "landed=" + landed + " · settled=" + old.settled + " · the refresh asked the tail alone from " + (k >= 0 ? "the first candle of the day the store can still write" : "the last end") + " (" + from + ")=" + tailAsked + " · head of " + head.length + " candles kept=" + headKept + " · the tail " + (fresh.candles.length - head.length) + " candles taken with the reply's facts, one version=" + tailTaken
         + " · another version: the tail refused and the whole stretch asked once=" + wholeAsked + (ok ? "" : " asked=" + JSON.stringify(asked.map(u => u.slice(0, 90))));
     } catch (e) { note = "threw: " + (e && e.message); }
-    finally { window.fetch = fetch0; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
+    finally { window.fetch = fetch0; selectedTicker = tkWas; _dockOpen.chart = dockWas; stackMode = stackWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
     log(ok, "a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", note);
+  });
+
+  // that cadence ... scrub the cursor on the tree map, and it would give you the clusters which were generated at each alignment")
+  await step("a clustering's cadence: the size select exists only while the box is checked; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; off, the cursor's own tree again", async () => {
+    let ok = false, note = "";
+    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, curWas = _cur.map, dockWas = { ..._dockOpen };
+    try {
+      _dockOpen.map = true; _dockKey = ""; render(); paint();
+      $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); paint();
+      const hiddenOff = $("cmCad").style.display === "none";
+      const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)];   // the cadence one size coarser than the map's own (whatever the sizes are): several cursors of the map's size fall inside one of its slots
+      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      const shownOn = $("cmCad").style.display !== "none", set0 = $("mapUniverse").value;
+      const S1 = paneSlots("map"), W1 = await slotsLoad(cad, ethSrv(), null);      // the cut's slots of the map's size, and of the cadence's
+      const k0 = Math.max(0, S1.n - 1 - 30), seen = [];                             // eight cursors from thirty slots back: at least one cadence boundary inside them
+      for (let k = k0; k < k0 + 8; k++) {
+        paneSet("map", S1.ends[k]); _dockKey = ""; render(); paint();
+        await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.cad === cad && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 120000);   // the cursor's own window adopted, with its birth
+        const m = mapTree(); if (!m || !m.tree || _mapTree.key !== comoveWindow("map").key + "|" + set0) { break; }
+        const wk = slotEndedBy(cad, S1.ends[k]);                                    // the last cadence slot ended by the cursor: its end is the birth (a cursor at that close shows the new tree)
+        seen.push({ cursor: S1.ends[k], b: m.b, want: W1.ends[wk], key: m.tree.key, wlbl: m.wlbl });
+      }
+      const births = seen.length === 8 && seen.every(s => s.b === s.want);
+      const byWeek = new Map(); for (const s of seen) { if (!byWeek.has(s.b)) { byWeek.set(s.b, new Set()); } byWeek.get(s.b).add(s.key); }
+      const oneTreePerWeek = byWeek.size >= 2 && [...byWeek.values()].every(ks => ks.size === 1);
+      const w0 = comoveWindow("map"), first = seen[0];   // the plain tree asked at the first birth, no cadence: the same tree
+      let sameAsPlain = false;
+      if (first) {
+        _cmwS.ensure(w0.win, w0.res, first.b, undefined, set0);
+        await until(() => { const e = _cmwS.map[_cmwS.key(w0.win, w0.res, first.b, undefined, set0)]; return !!(e && !e.loading && !e.err && e.key); }, 120000);
+        const e = _cmwS.map[_cmwS.key(w0.win, w0.res, first.b, undefined, set0)];
+        sameAsPlain = !!(e && e.key === first.key && e.b === first.b);
+      }
+      const said = "re-formed every " + sizeWords(cad);
+      await until(() => { paint(); return $("legClu").textContent.includes(said); }, 60000);   // the legend is written when the frame draws, and a frame waits for its cursor's own size and colour derives
+      const legendOk = $("legClu").textContent.includes(said) && seen.every(s => (s.wlbl || "").includes(said));
+      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); _dockKey = ""; render(); paint();
+      const hiddenAgain = $("cmCad").style.display === "none";
+      await until(() => { paint(); const m = mapTree(); return !!(m && !m.cad && m.b === paneT("map")); }, 120000);
+      const mOff = mapTree(), ownAgain = !!(mOff && !mOff.cad && mOff.b === paneT("map"));
+      ok = hiddenOff && shownOn && births && oneTreePerWeek && sameAsPlain && legendOk && hiddenAgain && ownAgain;
+      note = "cadence " + cad + " \u00b7 select hidden off=" + hiddenOff + " shown on=" + shownOn + " \u00b7 " + seen.length + " cursors: each birth = the end of the last cadence slot ended by it=" + births + " \u00b7 periods seen " + byWeek.size + ", one tree key per period=" + oneTreePerWeek
+        + " \u00b7 the plain tree at the first birth has the same key and moment=" + sameAsPlain + " \u00b7 legend and titles say " + said + "=" + legendOk + " \u00b7 off: select hidden=" + hiddenAgain + ", the cursor's own tree=" + ownAgain
+        + (ok ? "" : " \u00b7 legend=" + JSON.stringify($("legClu").textContent.slice(0, 160)) + " \u00b7 wlbl0=" + JSON.stringify(first ? first.wlbl : null) + " \u00b7 seen=" + JSON.stringify(seen.map(s => [nyLabel(s.cursor), nyLabel(s.b), nyLabel(s.want), s.key.slice(-16)])));
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally { $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); paneSet("map", curWas); Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); }
+    log(ok, "a clustering's cadence: the size select exists only while the box is checked; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; off, the cursor's own tree again", note);
+  });
+
+  // "add them under the group area so that I can look at the results")
+  await step("lifelong clusters: the group entry asks the tree over every candle known at the cursor (the window all), the window select steps aside and its words stand, the legend says lifelong clusters over all history, the clusters button exists, the grouping a rule row would name carries the window all; back to the cluster tree the select returns", async () => {
+    let ok = false, note = "";
+    const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen };
+    try {
+      _dockOpen.map = true; _dockKey = ""; render(); paint();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      const set0 = $("mapUniverse").value;
+      await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);   // the lifelong tree builds once on this server (seconds over thousands of candles)
+      const m = mapTree();
+      const treeOk = !!(m && m.tree && m.win === "all" && m.tree.win === "all" && /\|all\|/.test(m.tree.key || "") && (m.tree.root.children || []).length >= 2);
+      const asked = _cmwS.key(comoveWindow("map").win, comoveWindow("map").res, comoveWindow("map").b, mapPrev(comoveWindow("map"), set0), set0, comoveWindow("map").cad), askedOk = /[?&]win=all(&|$)/.test(asked);
+      const aside = $("cmWindow").style.display === "none" && $("cmWindowLbl").style.display === "none" && $("cmWinAll").style.display !== "none" && $("cmWinRes").style.display !== "none";
+      await until(() => { paint(); return $("legClu").textContent.includes("lifelong clusters"); }, 60000);
+      const legendOk = $("legClu").textContent.includes("lifelong clusters") && $("legClu").textContent.includes("all history to");
+      const btnOk = $("clustersBtn").style.display !== "none";
+      const grp = grpDefault("cluster"), recipeOk = !!(grp && grp.window === "all" && grpRecipe(grp) && grpRecipe(grp).window === "all" && /all history/.test(grpWords(grp)));
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      const back = $("cmWindow").style.display !== "none" && $("cmWinAll").style.display === "none" && comoveWindow("map").win !== "all";
+      ok = treeOk && askedOk && aside && legendOk && btnOk && recipeOk && back;
+      note = "the tree over the window all adopted=" + treeOk + " (asked " + (asked.match(/win=[^&]*/) || [""])[0] + ", " + (m && m.tree ? (m.tree.root.children || []).length : "?") + " masses at the root)=" + askedOk + " \u00b7 the window select aside, its words shown, the size still chosen=" + aside
+        + " \u00b7 legend says lifelong clusters over all history=" + legendOk + " \u00b7 the clusters button exists=" + btnOk + " \u00b7 the grouping a rule row names carries window all=" + recipeOk + " \u00b7 back to the tree: the select returns=" + back
+        + (ok ? "" : " \u00b7 legend=" + JSON.stringify($("legClu").textContent.slice(0, 160)) + " \u00b7 words=" + JSON.stringify(grp ? grpWords(grp) : null));
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally { $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); }
+    log(ok, "lifelong clusters: the group entry asks the tree over every candle known at the cursor (the window all), the window select steps aside and its words stand, the legend says lifelong clusters over all history, the clusters button exists, the grouping a rule row would name carries the window all; back to the cluster tree the select returns", note);
   });
 
   // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land

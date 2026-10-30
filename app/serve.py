@@ -711,7 +711,7 @@ def _group_of(q):
             "born": _sel.born(r), "bought": _sel.bought(r), "chosen": _sel.chosen(r)}   # moments (ns): born - it exists; bought - the start of the candle it is bought at the open of; chosen - the end of the last candle it is chosen from
 
 
-def _struct(q, kind, eth, res="sres", win="swin", b="sb"):
+def _struct(q, kind, eth, res="sres", win="swin", b="sb", cad="cad"):
     """THE STRUCTURE A REQUEST NAMES (step 3): a set (kind, floor) at a size over a window (a size) ending at a moment (epoch ms) - the
     clustering's window, from the query's fields `res`, `win`, `b` (named by the caller: /world's own, /gderive's s-prefixed beside
     its measure window). Refused naming what is missing."""
@@ -719,7 +719,7 @@ def _struct(q, kind, eth, res="sres", win="swin", b="sb"):
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     if not g1(win) or not g1(b) or not g1(res):
         raise ValueError("a structure is a set at a size over a window ending at a moment: %s=<size>&%s=<size>&%s=<epoch ms>" % (res, win, b))
-    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), int(g1(b)) * 1_000_000, eth)
+    return _cmv.Struct(kind, float(g1("floor") or "50000000"), g1(res), g1(win), int(g1(b)) * 1_000_000, eth, cad=(g1(cad) or None))   # THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): cad=<size> - the tree re-formed at the close of each slot of that size
 
 
 def _laid(res, a, b, eth):
@@ -1987,7 +1987,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = dict(out, lineage=_cmv.world_lineage(S, pb), prevB=int(prev))   # a shallow copy: the cached tree object is never mutated
                 import dataset_query as _dq
                 _by = _dq._load()["by_t"]
-                out = dict(out, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # the tickers of the securities in the tree (ids inside, tickers on screen)
+                out = dict(out, b=S.b // 1_000_000, cad=S.cad, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # b: THE MOMENT THE TREE SHOWN WAS BORN (2026-10-30) - the ask's own structure moment (the cursor's, or the end of the last cadence slot ended by it), never the cached tree's first asker's   # the tickers of the securities in the tree (ids inside, tickers on screen)
                            macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))
                 self._reply(json.dumps(out).encode(), code=200)
             except (ValueError, KeyError) as e:

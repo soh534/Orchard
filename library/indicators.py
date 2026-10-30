@@ -1224,12 +1224,35 @@ DIST_SEP = "~%~"                                       # A~%~B = the distance of
 RATIO_SEPS = (RATIO_SEP, DIST_SEP)
 
 
+FACT_HEADS = ("rank", "grank", "breadth")             # a universe fact (rank.py, group_facts.py, breadth.py): what sits inside its parentheses is the line it orders by, read by its own grammar
+
+
+def _fact_wrapped(s, sep):
+    """A RANK ORDERS BY ANY LINE OF ITS SUBJECT (2026-10-30): does the first `sep` of `s` sit inside the parentheses of a universe fact
+    (rank~usp500(...), rank~g<T>(...), grank~g<T>(...)), under any chain of outer machines? Then `s` is not a two-line value - the
+    separator belongs to the fact's inner line (a cluster's place among clusters by the distance above an average: grank~g<T>(close~%~sma:50))."""
+    k = s.find(sep)
+    i = s.find("(")
+    while 0 <= i < k:
+        j = _closing(s, i)
+        if j < 0:
+            return False
+        if spec_name(s[:i]) in FACT_HEADS:
+            return k < j
+        if j != len(s) - 1:                                   # an outer machine wraps the whole rest, or this is a two-line value whose left side has parentheses
+            return False
+        s = s[i + 1:j]
+        k, i = s.find(sep), s.find("(")
+    return False
+
+
 def ratio_sep(spec):
-    """The two-line separator a spec carries (the ratio's or the distance's), or None."""
+    """The two-line separator a spec carries AS A TWO-LINE VALUE (the ratio's or the distance's), or None - a separator inside a universe
+    fact's parentheses is the fact's inner line, not this spec's (2026-10-30)."""
     if not isinstance(spec, str):
         return None
     for sep in RATIO_SEPS:
-        if sep in spec:
+        if sep in spec and not _fact_wrapped(spec, sep):
             return sep
     return None
 
@@ -1331,47 +1354,68 @@ def _diff(arr):
     return out
 
 
-def window_gain(bars):
-    """THE WINDOW'S GAIN (2026-10-03, one definition - the page worked it out in three places; 2026-10-29 one rule: from the open): the
-    first priced candle's open to the last priced candle's close, a fraction; None when no candle is priced or the first price is not
-    above zero. `bars` may hold None (a candle the series has none for). THE WINDOW'S GAIN OF A LINE (2026-10-30, the clusters stack): a
-    line of levels (a group's, a composite's) is known at each candle's end and has no open - the candle service sends its o/h/l as
-    None, unknown rather than fabricated - so its first candle's price is its level: one rule over the candle itself."""
-    priced = [b for b in bars if b is not None and b.get("c") is not None]
-    if not priced:
+def window_gain_cols(cols, t0=None, t1=None):
+    """THE WINDOW'S GAIN FROM THE COLUMNS (2026-10-03 one definition; 2026-10-30 read from the accessor's columns, never from formatted
+    candles - A FACT IS FORMATTED BEFORE IT IS USED was 2.3 of the gains reply's 3.7 s): over the candles begun in [t0, t1) (nanoseconds;
+    None open) of the columns {start, o, c}, the first priced candle's price - its open, or its close when it has none (a line of levels
+    is known at each candle's end and has no open) - to the last priced close, a fraction; None when none is priced or the first price is
+    not above zero."""
+    st = np.asarray(cols["start"], dtype=np.int64)
+    c = np.asarray(cols["c"], dtype=np.float64)
+    o = np.asarray(cols["o"], dtype=np.float64) if len(cols.get("o", ())) == len(c) else np.full(len(c), np.nan)
+    keep = ~np.isnan(c)
+    if t0 is not None:
+        keep &= st >= int(t0)
+    if t1 is not None:
+        keep &= st < int(t1)
+    idx = np.flatnonzero(keep)
+    if not len(idx):
         return None
-    p0 = priced[0]["o"] if priced[0].get("o") is not None else priced[0]["c"]
-    return (priced[-1]["c"] / p0 - 1) if p0 > 0 else None
+    p0 = o[idx[0]] if not np.isnan(o[idx[0]]) else c[idx[0]]
+    return float(c[idx[-1]] / p0 - 1) if p0 > 0 else None
 
 
-def window_gains(bars, spy):
-    """The window's gain, SPY's over the same candles (`spy`: SPY's candle at each candle's key, None where it has none) and the excess."""
-    g, s = window_gain(bars), window_gain(spy)
-    return {"gain": g, "spy": s, "ex": (g - s) if (g is not None and s is not None) else None}
+def _own_cols(rows):
+    """The own-moves lens hands back formatted candles (comove.own_candles): the columns the gain reads, from them."""
+    return {"start": [int(r["t"]) * 1_000_000 for r in rows], "o": [np.nan if r.get("o") is None else r["o"] for r in rows],
+            "c": [np.nan if r.get("c") is None else r["c"] for r in rows]}
 
 
 def window_gains_of(items, t0, t1):
     """THE WINDOW'S GAINS OF SEVERAL SERIES, ONE REPLY (2026-10-29, a sector stack re-sorting row by row as twelve replies landed): for
-    each series (ticker, group, res, eth, own) its candles over the moments [t0, t1) - the same candles the chart draws in that window,
-    through the one accessor - and window_gains over them; one list in the order asked. A fact addressed by the window itself, never by
-    bar indices into whatever stretch a chart has loaded: the same window on a wider stretch is the same fact.
-    THE WINDOW'S CANDLES ARE THE SLOTS BEGUN IN IT, EACH WHOLE (the page's one rule, barsInWindow: the slot holding b drawn as it
-    stands): the accessor hands back the candles OVERLAPPING the stretch - a candle holding the window's first moment came along at
-    1 day (SPY +17.4 % served, +18.6 % drawn) - so the candles begun before t0 are not the window's; and it builds the candle holding
-    the stretch's end AS OF that end (the live edge's rule: a day's candle asked through 16:00 closed at the minutes' last print, 49.085,
-    where the whole day closed 49.10) - a window's end is a view's boundary, not a moment of knowledge, so the accessor is asked through
-    the end of the slot holding b and the candles begun in [t0, t1) are kept."""
+    each series (ticker, group, res, eth, own) its gain over the moments [t0, t1) - the candles begun in the window, each whole (the
+    accessor hands back the candles overlapping a stretch and builds the candle holding the stretch's end as of that end, the live
+    edge's rule; a window's end is a view's boundary, not a moment of knowledge, so the accessor is asked through the end of the slot
+    holding b and the candles begun in [t0, t1) are kept) - SPY's gain over the same window, and the excess; one list in the order asked.
+    THE GAINS READ COLUMNS (2026-10-30): the accessor's columns (candles.rows for a security, group_line.columns for a group; the
+    own-moves lens's candles folded to columns), never the formatted candles - the gain is two numbers. THE BENCHMARK'S GAIN IS ONE
+    FIGURE FOR THE WINDOW (2026-10-30, a read of a different "SPY" on every pane): SPY's gain over its own candles begun in the
+    window, computed once per size and parts of the trading day, the same figure beside every series."""
     out = []
     cal = _c._cal()
+    ds = dq._load()
+    spy_id = dq.holder_of("SPY", ds)
+    spy_g = {}
     for tk, group, res, eth, own in items:
         t1w = t1
         if t1 is not None:
             sp = XT.span(cal, int(t1) - 1, res)                      # the slot holding the window's last moment: its candle read whole
             if sp is not None:
                 t1w = max(int(t1), int(sp[1]))
-        cands = [c for c in series_candles(tk, group, res, t0, t1w, eth, own) if (t0 is None or c["t"] * 1_000_000 >= t0) and (t1 is None or c["t"] * 1_000_000 < t1)]
-        spy = bench_map("spy", tk, group, res, t0, t1w, eth, bars=True)
-        out.append(window_gains(cands, [spy.get(_key_of(c)) for c in cands]))
+        parts, pool = _c.parts_of_eth(eth)
+        if group is not None:
+            import group_line as GL
+            cols = GL.columns(group["recipe"], group["hold"], res, t0, t1w, parts)
+        elif own is not None:
+            cols = _own_cols(_c.candles(tk, res, t0, t1w, eth, own=own))
+        else:
+            cols = _c.rows(tk, res, t0, t1w, parts, pool)
+        g = window_gain_cols(cols, t0, t1)
+        k = (res, parts, t1w)
+        if k not in spy_g:
+            spy_g[k] = window_gain_cols(_c.rows(spy_id, res, t0, t1w, parts, pool), t0, t1)
+        s = spy_g[k]
+        out.append({"gain": g, "spy": s, "ex": (g - s) if (g is not None and s is not None) else None})
     return out
 
 
@@ -2220,12 +2264,13 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
     def bars(closes): return [{"c": c, "h": c, "l": c, "o": c} for c in closes]
     v = _run("ema:3", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
-    wb = [{"o": 9, "c": None}, {"o": 8, "c": 10}, {"o": 11, "c": 12}, {"o": 12, "c": None}, {"o": 14, "c": 15}, None]
-    chk("the window gain: the first priced candle's open 8 to the last priced close 15 (+87.5 %); nothing priced = none; an open of zero = none",
-        window_gain(wb) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}]) is None, str(window_gain(wb)))
-    chk("THE WINDOW'S GAIN OF A LINE: candles without an open (a group's levels 100, 104, 110) gain from the first level - +10 %; a first level of zero = none",
-        abs(window_gain([{"o": None, "c": 100.0}, {"o": None, "c": 104.0}, {"o": None, "c": 110.0}]) - 0.10) < 1e-12 and window_gain([{"o": None, "c": 0.0}, {"c": 2.0}]) is None,
-        str(window_gain([{"o": None, "c": 100.0}, {"o": None, "c": 110.0}])))
+    wcols = {"start": [1, 2, 3, 4], "o": [np.nan, 8.0, 9.0, 14.0], "c": [np.nan, 10.0, 12.0, 15.0]}
+    chk("THE WINDOW'S GAIN FROM THE COLUMNS: the first priced candle's open 8 to the last priced close 15 (+87.5 %); the window [2, 4) cuts it to 8 -> 12 (+50 %); nothing priced = none; an open of zero = none",
+        abs(window_gain_cols(wcols) - (15 / 8 - 1)) < 1e-12 and abs(window_gain_cols(wcols, 2, 4) - 0.5) < 1e-12 and window_gain_cols({"start": [1], "o": [np.nan], "c": [np.nan]}) is None
+        and window_gain_cols({"start": [1, 2], "o": [0.0, np.nan], "c": [1.0, 2.0]}) is None, str(window_gain_cols(wcols)))
+    chk("THE WINDOW'S GAIN OF A LINE: columns without opens (a group's levels 100, 104, 110) gain from the first level - +10 %; a first level of zero = none",
+        abs(window_gain_cols({"start": [1, 2, 3], "o": [np.nan] * 3, "c": [100.0, 104.0, 110.0]}) - 0.10) < 1e-12 and window_gain_cols({"start": [1, 2], "o": [np.nan, np.nan], "c": [0.0, 2.0]}) is None,
+        str(window_gain_cols({"start": [1, 2], "o": [np.nan, np.nan], "c": [100.0, 110.0]})))
     rk = ranked([{"ex": 0.1}, {"ex": None}, {"ex": 0.3}, {"ex": -0.2}, {"ex": 0.1}])
     chk("THE ORDER BY EXCESS (ranked): highest first, none last, equals in the order asked - 2, 0, 4, 3, 1", rk == [2, 0, 4, 3, 1], str(rk))
     # THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (2026-10-24), by hand: A's candles end at 1, 2, 3, 4 (10, 20, 30, 40), B's at 1, 2, 3, 5
@@ -2238,10 +2283,9 @@ def _selftest():
     chk("THE RATIO OF TWO SOURCES AT ITS OWN CANDLES: at the ends both have (1, 2, 3 - A's 4 and B's 5 dropped), 2 / 4 / 3; SMA 2 once per ratio -, 3, 3.5; "
         "on the chart's candles (ending 0, 2, 4, 6) none, 3, 3.5, 3.5; the distance form 1, 3, 2",
         rs_ends == [1, 2, 3] and rs_col == [None, 3.0, 3.5] and rs_chart == [None, 3.0, 3.5, 3.5] and rs_dist == [1.0, 3.0, 2.0], str((rs_ends, rs_col, rs_chart, rs_dist)))
-    wg = window_gains([{"o": 10, "c": 10}, {"o": 10, "c": 11}], [None, {"o": 100, "c": 100}])
-    wg2 = window_gains([{"o": 10, "c": 10}, {"o": 10, "c": 11}], [{"o": 100, "c": 100}, {"o": 100, "c": 105}])
-    chk("the window gains: SPY over the candles it has one for (one candle here, open 100 close 100 = no move); the excess the difference, none without both",
-        abs(wg["gain"] - 0.1) < 1e-12 and wg["spy"] == 0.0 and abs(wg["ex"] - 0.1) < 1e-12 and abs(wg2["ex"] - 0.05) < 1e-12 and window_gains([], [])["ex"] is None, str((wg, wg2)))
+    gA, gS = window_gain_cols({"start": [1, 2], "o": [10.0, 10.0], "c": [10.0, 11.0]}), window_gain_cols({"start": [1, 2], "o": [100.0, 100.0], "c": [100.0, 105.0]})
+    chk("THE BENCHMARK'S GAIN IS ONE FIGURE FOR THE WINDOW: a series +10 % and SPY +5 % over the window - the excess their difference, +5 points; empty columns = none",
+        abs(gA - 0.1) < 1e-12 and abs(gS - 0.05) < 1e-12 and abs((gA - gS) - 0.05) < 1e-12 and window_gain_cols({"start": [], "o": [], "c": []}) is None, str((gA, gS)))
     v = _run("ema:2", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("ema:2", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
     v = _run("sma:3", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
@@ -2496,6 +2540,8 @@ def _selftest():
     m_d, k_d, f_d = machine("close~%~sma:3")
     got_d = [m_d.step({"c": c, "v": 1.0, "vw": c, "o": c, "h": c, "l": c, "n": 1}) for c in (10.0, 11.0, 12.0, 13.0)]
     chk_ok = got_d[:2] == [None, None] and abs(got_d[2] - (12.0 / 11.0 - 1)) < 1e-12 and abs(got_d[3] - (13.0 / 12.0 - 1)) < 1e-12 and k_d == "bar" and f_d is None
+    chk_ok = chk_ok and ratio_sep("grank~gX(close~%~sma:50)~s/1D") is None and ratio_sep("sma:5(rank~usp500(close~%~sma:50))") is None and split_ratio("rank~usp500(close~%~sma:50)") is None \
+        and ratio_sep("rank~usp500(sma:50)~/~rank~usp500(sma:20)") == RATIO_SEP and ratio_sep("sma:20(volume)~/~sma:50(volume)") == RATIO_SEP and ratio_sep("close~%~sma:50") == DIST_SEP   # A RANK ORDERS BY ANY LINE (2026-10-30)
     chk_ok = chk_ok and split_ratio("sma:5(close~%~sma:50)") == (["sma:5"], "close", "sma:50") and join_ratio(["sma:5"], "close", "sma:50", DIST_SEP) == "sma:5(close~%~sma:50)" and ratio_sep("close~/~sma:50") == RATIO_SEP and ratio_sep("sma:50") is None
     print(("PASS  " if chk_ok else "FAIL  ") + "the distance of a line above another: close~%~sma:3 = close / SMA 3 - 1 (none before the average); the grammar splits and joins it under an outer chain; the two separators told apart")
     if not chk_ok:

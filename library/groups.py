@@ -86,12 +86,14 @@ def check(g):
     import rules as RL
     if g["set"] not in RL.UNIVERSES:
         raise ValueError("a grouping's set is one of the treemap's universes %s: %r" % (", ".join(RL.UNIVERSES), g["set"]))
-    if g["g"] in ("cluster", "super") and not (isinstance(g["window"], int) and g["window"] >= 2):
-        raise ValueError("a %s grouping's window is a count of candles (2 or more): %r" % (g["g"], g["window"]))
+    if g["g"] in ("cluster", "super") and not (g["window"] == "all" or (isinstance(g["window"], int) and g["window"] >= 2)):   # all = THE LIFELONG WINDOW (2026-10-30): every candle known at the slot
+        raise ValueError("a %s grouping's window is a count of candles (2 or more), or all: %r" % (g["g"], g["window"]))
     if g["g"] == "basket" and not (isinstance(g["per"], int) and g["per"] >= 1):
         raise ValueError("a basket grouping's per is a count of names a box holds (1 or more): %r" % (g["per"],))
     if g["g"] in ("cluster", "basket", "super"):
         XT.size_of(g["res"])                                                  # a candle size, or refused naming it
+    if g["g"] == "cluster" and g.get("cadence") not in (None, ""):
+        XT.size_of(g["cadence"])                                              # THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): a cadence, a size of its own - the tree re-formed at the close of each of its slots
     return g
 
 
@@ -117,12 +119,17 @@ def _label(groups_of):
     return out
 
 
+def _win_n(g, j):
+    """The grouping's window at slot j as a count of candles: its count, or - the lifelong window, all - every candle to the slot (j + 1)."""
+    return j + 1 if g["window"] == "all" else int(g["window"])
+
+
 def _slot_key(g, M, j):
     """THE STRUCTURE'S KEY AT SLOT j, FROM THE TABLE'S OWN MATRIX (2026-10-29): the window of the grouping's candles ended by the slot,
     one candle before it for the first return, its rows the names in the set on any of those candles, its closes masked by membership -
     the bytes comove.Struct hashes - without building the world at the slot (the rig and the live check prove it equal to Struct.key).
-    Before the data holds a whole window the structure's first column is empty, as the structure reads it."""
-    win = int(g["window"])
+    Before the data holds a whole window the structure's first column is empty, as the structure reads it (the lifelong window always)."""
+    win = _win_n(g, j)
     jA = max(0, j - win)
     member = np.asarray(M.member[:, jA:j + 1], dtype=bool)
     rows = np.nonzero(member.any(axis=1))[0]
@@ -132,28 +139,45 @@ def _slot_key(g, M, j):
         closes = np.concatenate([np.full((len(rows), 1), np.nan), closes], axis=1)
     h = hashlib.sha1(np.ascontiguousarray(closes).tobytes())
     h.update("|".join(ids).encode())
-    return "%s|%r|%s|%s|%s|%s" % (g["set"], float(dq.FLOOR), g["res"], win, XT.wall(int(M.ends[j])), h.hexdigest()[:16])
+    return "%s|%r|%s|%s|%s|%s" % (g["set"], float(dq.FLOOR), g["res"], g["window"], XT.wall(int(M.ends[j])), h.hexdigest()[:16])   # the window as the structure's key names it: its count, or all
+
+
+def _born_slot(g, M, j):
+    """THE SLOT WHOSE TREE IS IN FORCE AT SLOT j (2026-10-30, the cadence): j itself without a cadence; with one, the last slot of the cut
+    ended by the end of the last cadence slot ended by slot j's end - the tree re-formed at that close stands until the next closes; -1
+    before any cadence slot has closed (no clustering is in force yet)."""
+    cad = g.get("cadence")
+    if not cad:
+        return j
+    slot = XT.ended_by(XT.Calendar.xnys(), int(M.ends[j]), cad, getattr(M, "parts", _c.SESSION))
+    if slot is None:
+        return -1
+    return int(np.searchsorted(np.asarray(M.ends, dtype=np.int64), int(slot[1]), side="right")) - 1
 
 
 def _marks_at(g, M, j):
-    """{name: its own node id} at slot j: the tree over the window ending at the slot's end, each name's OWN node (comove._wt_own) - from
-    the caches by the slot's key when the cut's slots are the window's candles (no world built), else through the structure at the slot;
-    built only when no cache holds it. {} at a slot with too few returns behind it (the cut's first candles): no tree is known there."""
+    """{name: its own node id} at slot j: the tree over the window ending at the slot's end - with a cadence, at the end of the slot whose
+    tree is in force (_born_slot) - each name's OWN node (comove._wt_own) - from the caches by the slot's key when the cut's slots are the
+    window's candles (no world built), else through the structure at the slot; built only when no cache holds it. {} at a slot with too
+    few returns behind it (the cut's first candles), or before any cadence slot has closed: no tree is known there."""
     global _MARKS_CALLS
     _MARKS_CALLS += 1
     ids = list(M.ids)
+    j = _born_slot(g, M, j)
+    if j < 0:
+        return {}
     if TREE is not None:
         return TREE(int(M.ends[j]), ids)
     import comove as cm
-    win = int(g["window"])
+    win = _win_n(g, j)
     if getattr(M, "size", None) == g["res"]:
         if (win - 1 if j >= win else j) < cm.CMV_MIN_OVERLAP:
             return {}
         tree = cm.cached_tree(_slot_key(g, M, j))
         if tree is None:
-            tree = cm.world_tree(cm.Struct(g["set"], dq.FLOOR, g["res"], win, int(M.ends[j])))
+            tree = cm.world_tree(cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(M.ends[j])))
     else:
-        S = cm.Struct(g["set"], dq.FLOOR, g["res"], win, int(M.ends[j]))
+        S = cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(M.ends[j]))
         if S.j1 - S.j0 - 1 < cm.CMV_MIN_OVERLAP:
             return {}
         tree = cm.world_tree(S)
@@ -168,18 +192,21 @@ def _marks_at(g, M, j):
 def _slot_keys(g, M):
     """Every slot's input key: the structure's key (or 'none' where no tree is known), and the day's membership of the set."""
     import comove as cm
-    win = int(g["window"])
     out = []
     member = np.asarray(M.member, dtype=bool)
     for j in range(M.m):
-        if TREE is not None:
-            sk = _slot_key(g, M, j)                                             # a rig's hand trees stand at every slot: the key is the hand matrix's content
-        elif getattr(M, "size", None) == g["res"] and (win - 1 if j >= win else j) >= cm.CMV_MIN_OVERLAP:
-            sk = _slot_key(g, M, j)
+        jb = _born_slot(g, M, j)                                                # the slot whose tree is in force here (j itself without a cadence): slots of one period share their key
+        win = _win_n(g, max(jb, 0))
+        if jb < 0:
+            sk = "none"
+        elif TREE is not None:
+            sk = _slot_key(g, M, jb)                                            # a rig's hand trees stand at every slot: the key is the hand matrix's content
+        elif getattr(M, "size", None) == g["res"] and (win - 1 if jb >= win else jb) >= cm.CMV_MIN_OVERLAP:
+            sk = _slot_key(g, M, jb)
         elif getattr(M, "size", None) == g["res"]:
             sk = "none"
         else:
-            sk = "slot|%d" % int(M.ends[j])
+            sk = "slot|%d" % int(M.ends[jb])
         out.append(sk + "|m" + hashlib.sha1(member[:, j].tobytes()).hexdigest()[:12])
     return out
 
@@ -328,7 +355,7 @@ def sets_at(G, g, j, parts=_c.SESSION):
     labels = sorted(set(int(k) for k in grp if k >= 0))
     if not labels:
         return []
-    j0 = max(0, j - int(g["window"]) + 1)
+    j0 = max(0, j - _win_n(g, j) + 1)                                      # the window at the slot: its count, or every candle to it (all)
     M = (MATRIX or W.matrix)(dq._load(), g["set"], dq.FLOOR, G["size"], int(G["starts"][j0]), int(G["ends"][j]), parts)
     dollars = np.nansum(np.asarray(M.vals("v", 0, M.m), dtype=float) * np.asarray(M.vals("vw", 0, M.m), dtype=float), axis=1)
     dv = {t: float(dollars[i]) for i, t in enumerate(M.ids)}
@@ -535,6 +562,59 @@ def _selftest():
             [x["members"] for x in s3] == [["B", "A"], ["E", "F"]] and s3[0]["since"] == int(st7[1]) // 1_000_000 and s3[1]["since"] == int(st7[3]) // 1_000_000
             and [x["members"] for x in sets_at(G6, gs, 6)] == [["B", "A"]] and sets_at(G6, gs, 0) == [], s3)
         chk("THE SUPER TAG ROUND TRIP", of_tag(tag(gs)) == gs, tag(gs))
+        # THE CLUSTERING IN FORCE AT A MOMENT: ITS CADENCE (2026-10-30): four names over the first twelve trading days of 2024 (the cut's own slots),
+        # a hand tree per slot end - slots 0-4 {A B} {C D}, 5-9 {A C} {B D}, 10-11 {A B C}; with a cadence of a week each slot reads the tree of the
+        # last slot ended by the end of the last week slot ended by it - a week's slot closes with its last trading day's slot (Jan 6 00:00 for the
+        # week of Jan 2-5): Jan 2-4 no clustering in force yet, from Jan 5's close through Jan 11 Jan 5's tree (slot 3: {A B} {C D}), from Jan 12's
+        # close Jan 12's (slot 8: {A C} {B D}); the trees asked are those two alone
+        import datetime as _dt
+        calX = XT.Calendar.xnys()
+        tX = int(_dt.datetime(2024, 1, 2, tzinfo=_dt.timezone.utc).timestamp()) * 1_000_000_000
+        slX = XT.slots(calX, tX, tX + 24 * 86400 * 1_000_000_000, "1D", _c.SESSION)[:12]
+        stX, enX = np.array([x[0] for x in slX], dtype=np.int64), np.array([x[1] for x in slX], dtype=np.int64)
+        CX = np.array([[10 + j for j in range(12)], [30 - j for j in range(12)], [11 + 2 * j for j in range(12)], [5.0] * 12], dtype=float)
+        FX = {"c": CX, "v": np.full(CX.shape, 2e6), "vw": CX.copy()}
+
+        class _MX:
+            n, m, fields = 4, 12, ["c", "v", "vw"]
+            starts, ends = stX, enX
+            size = "1D"
+
+            def __init__(self):
+                self.ids, self.member = ["A", "B", "C", "D"], np.ones((4, 12), dtype=bool)
+
+            def vals(self, field, j0, j1, masked=True):
+                return FX[field][:, j0:j1]
+        MX = _MX()
+        MATRIX = lambda ds, kind, floor, size, a, b, parts: MX
+        treesX = lambda j: ({"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1"} if j < 5 else {"A": "r.0", "C": "r.0", "B": "r.1", "D": "r.1"} if j < 10 else {"A": "r.0", "B": "r.0", "C": "r.0"})
+        askedX = []
+        TREE = lambda end_ns, ids_: (askedX.append(int(np.searchsorted(enX, int(end_ns), side="right")) - 1), treesX(int(np.searchsorted(enX, int(end_ns), side="right")) - 1))[1]
+        gX = {"g": "cluster", "set": "sp500", "window": 2, "res": "1D", "cadence": "1W"}
+        _TABLES.clear()
+        GX = table(gX, "1D")
+        x_ = GX["group"]
+        same = lambda j, a_, b_: x_[a_, j] >= 0 and x_[a_, j] == x_[b_, j]
+        chk("THE CLUSTERING IN FORCE AT A MOMENT: a cadence of a week over the cut's trading days - Jan 2-4 no clustering in force (no week has closed over the data), from the week's close (Jan 5's slot end) through Jan 11 Jan 5's tree ({A B} {C D}), from Jan 12's close Jan 12's ({A C} {B D}); only those two trees were asked; the slots of one week share their input key",
+            len(slX) == 12 and (x_[:, :3] == -1).all() and all(same(j, 0, 1) and same(j, 2, 3) and not same(j, 0, 2) for j in range(3, 8))
+            and all(same(j, 0, 2) and same(j, 1, 3) and not same(j, 0, 1) for j in range(8, 12)) and set(askedX) == {3, 8}
+            and len(set(_slot_keys(gX, MX)[3:8])) == 1 and len(set(_slot_keys(gX, MX)[8:12])) == 1 and _slot_keys(gX, MX)[3] != _slot_keys(gX, MX)[8],
+            (x_.tolist(), sorted(set(askedX)), [XT.wall(int(e)) for e in enX]))
+        chk("THE CADENCE RIDES THE TAG, AND IS CHECKED: the tag round-trips with it; a cadence that is no size is refused", of_tag(tag(gX)) == gX and _refused(lambda: check({**gX, "cadence": "1X"})), tag(gX))
+        # THE LIFELONG WINDOW (2026-10-30): the same twelve days, the window every candle known at the slot - the tree asked at every slot, each slot's key its own (the window grows), the key naming all
+        gA = {"g": "cluster", "set": "sp500", "window": "all", "res": "1D"}
+        askedX.clear(); _TABLES.clear()
+        GA = table(gA, "1D")
+        a_ = GA["group"]
+        sameA = lambda j, p_, q_: a_[p_, j] >= 0 and a_[p_, j] == a_[q_, j]
+        kA = _slot_keys(gA, MX)
+        chk("THE LIFELONG WINDOW AS A GROUPING: every slot reads the tree over every candle to it - slots 0-4 {A B} {C D}, 5-9 {A C} {B D}, 10-11 {A B C} with D alone; twelve trees asked, twelve distinct keys each naming the window all; the tag round-trips; a window that is neither a count nor all is refused",
+            all(sameA(j, 0, 1) and sameA(j, 2, 3) and not sameA(j, 0, 2) for j in range(0, 5)) and all(sameA(j, 0, 2) and sameA(j, 1, 3) and not sameA(j, 0, 1) for j in range(5, 10))
+            and all(sameA(j, 0, 1) and sameA(j, 0, 2) and a_[3, j] == -1 for j in range(10, 12)) and sorted(set(askedX)) == list(range(12)) and len(set(kA)) == 12 and all("|all|" in k for k in kA)
+            and of_tag(tag(gA)) == gA and _refused(lambda: check({**gA, "window": "some"})), (a_.tolist(), sorted(set(askedX)), kA[0]))
+        MATRIX = lambda ds, kind, floor, size, a, b, parts: M6
+        TREE = lambda end_ns, ids_: trees7.get(int(end_ns // S) - 1, {})
+        _TABLES.clear()
         # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table kept on disk, resumed from the first slot whose inputs changed
         TABLE_DIR = Path(_tf.mkdtemp(prefix="orchard-groups-")); _PERSIST_RIG = True
         try:

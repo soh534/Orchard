@@ -70,7 +70,7 @@ def check(r):
         raise ValueError("ranks run 1 ..: %r" % r)
     if r["kind"] in ("rank", "cluster", "super"):
         try:
-            if not str(r["window"]).isdigit() or int(r["window"]) < 1:        # the window is a count of candles of the recipe's size (2026-10-14; a recipe saved with a size is refused: make it again)
+            if str(r["window"]) != "all" and (not str(r["window"]).isdigit() or int(r["window"]) < 1):   # the window is a count of candles of the recipe's size (2026-10-14; a recipe saved with a size is refused: make it again), or all - every candle known at the moment (2026-10-30)
                 raise ValueError("count")
             XT.size_of(str(r["res"]))                                      # make it again)
         except ValueError:

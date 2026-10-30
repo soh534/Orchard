@@ -383,16 +383,28 @@ class Struct:
     chain registry's home (the set, the size and the window - a lineage outlives every rebuild). `facts` (id -> sector, shares) are the
     world's records, or a rig's own; a rig hands a matrix built in memory (M) and its previous windows read the same one."""
 
-    def __init__(self, kind, floor, res, win, b, eth="0", M=None, facts=None):
+    def __init__(self, kind, floor, res, win, b, eth="0", M=None, facts=None, cad=None):
         import exchange_time as XT
         self.kind, self.floor, self.res, self.win, self.b, self.eth = kind, float(floor), res, win, int(b), eth
         self.parts, _pool = _c.parts_of_eth(eth)
         cal = XT.Calendar.xnys()
-        if not str(win).lstrip("-").isdigit() or int(str(win).lstrip("-")) < 1:
-            raise ValueError("a clustering's window is a count of candles of its size (2026-10-14): %r" % (win,))
+        self.all = str(win) == "all"                                     # THE LIFELONG WINDOW (2026-10-30): every candle of the size known at the moment - from the data's first candle (a rig's hand matrix: its first slot)
+        if not self.all and (not str(win).lstrip("-").isdigit() or int(str(win).lstrip("-")) < 1):
+            raise ValueError("a clustering's window is a count of candles of its size (2026-10-14), or all - every candle known at the moment (2026-10-30): %r" % (win,))
+        self.cad = cad or None
+        if self.cad:
+            XT.size_of(self.cad)
+            slot = XT.ended_by(cal, self.b, self.cad, self.parts)
+            if slot is not None:
+                self.b = int(slot[1])
         last = XT.ended_by(cal, self.b, res, self.parts)
         self.end = int(last[1]) if last is not None else self.b     # the structure's last candle's end: its window ends here, its key names it
-        self.a = XT.back(cal, self.end, int(str(win).lstrip("-")), res, self.parts)   # the window's n whole candles ended by self.end
+        if self.all:
+            first_ns = int(M.starts[0]) if M is not None else int(dq._load()["matrix"]["starts"][0])
+            bf = XT.begun_from(cal, first_ns, res, self.parts)       # the first candle of the size begun at or after the data's first moment
+            self.a = int(bf[0]) if bf is not None else first_ns
+        else:
+            self.a = XT.back(cal, self.end, int(str(win).lstrip("-")), res, self.parts)   # the window's n whole candles ended by self.end
         self.hand = M is not None
         self.world = None                                             # THE WORLD THIS STRUCTURE IS READ FROM: as known at its own moment (a rig's hand matrix has none)
         if M is None:
@@ -402,7 +414,11 @@ class Struct:
         self.M = M
         self.j0, self.j1 = M.slots(self.a, self.end)
         self.ids = list(M.ids)
-        self.closes = M.vals("c", self.j0 - 1, self.j1)
+        if self.j0 >= 1:
+            self.closes = M.vals("c", self.j0 - 1, self.j1)
+        else:                                                         # the lifelong window begins at the matrix's first slot: no candle before it - a column of nothing stands for it (the first return is unknown)
+            c0 = np.asarray(M.vals("c", 0, self.j1), dtype=np.float64)
+            self.closes = np.concatenate([np.full((c0.shape[0], 1), np.nan), c0], axis=1)
         self._facts = facts
         self._key = None
 
@@ -421,7 +437,7 @@ class Struct:
 
     def prev(self, prev_b):
         """The same window ending at another moment (the previously shown one): the structure continuity is read against."""
-        return Struct(self.kind, self.floor, self.res, self.win, prev_b, self.eth, self.M if self.hand else None, self._facts)
+        return Struct(self.kind, self.floor, self.res, self.win, prev_b, self.eth, self.M if self.hand else None, self._facts, self.cad)
 
     def facts(self):
         """id -> {sector, shares} for the structure's names."""
@@ -463,6 +479,14 @@ class Struct:
             return None
         j0, j1 = B.slots(am, bm)
         return B.vals("c", j0 - 1, j1, masked=False)[0]
+
+
+def _refused_win(M):
+    try:
+        Struct("rig", 0.0, "1D", "some", int(M.ends[30]), "0", M=M)
+    except ValueError:
+        return True
+    return False
 
 
 def _rig_struct(U, wa, wb):
@@ -867,6 +891,11 @@ def _selftest():
     _S29 = Struct("rig", 0.0, "1D", 31, int(_M30.ends[29]), "0", M=_M30, facts=_S30._facts)
     chk("a structure at a moment inside a candle under way is made of the candles ended by then: its end, key and closes are the previous candle's end's; another structure once that candle has ended",
         _Sin.end == int(_M30.ends[29]) and _Sin.key == _S29.key and _Sin.closes.shape == _S29.closes.shape and np.array_equal(_Sin.closes, _S29.closes, equal_nan=True) and _Sin.key != _S30.key and _S30.end == int(_M30.ends[30]) and _S29.end == int(_M30.ends[29]))
+    _Sall = Struct("rig", 0.0, "1D", "all", int(_M30.ends[30]), "0", M=_M30, facts=_S30._facts)   # THE LIFELONG WINDOW (2026-10-30): every candle of the matrix to the moment
+    chk("THE LIFELONG WINDOW: a structure over every candle known at the moment begins at the matrix's first slot, its closes carry a column of nothing before it, its key names the window all; a window that is neither a count nor all is refused",
+        _Sall.a == int(_M30.starts[0]) and _Sall.j0 == 0 and _Sall.closes.shape[1] == _Sall.j1 + 1 and np.isnan(_Sall.closes[:, 0]).all() and "|all|" in _Sall.key and _Sall.end == _S30.end
+        and _refused_win(_M30),
+        str((_Sall.a, int(_M30.starts[0]), _Sall.j0, _Sall.closes.shape, _Sall.key)))
     _Sw = _rig_struct(_Ua, 5, 30)
     chk("a structure's closes: the window's candles with the candle before it first; the first return is that candle's",
         _Sw.closes.shape == (6, 27) and _Sw.closes[0, 0] == _Ua["stocks"][0]["px"][4] and _Sw.closes[0, -1] == _Ua["stocks"][0]["px"][30] and _Sw.j1 - _Sw.j0 == 26
