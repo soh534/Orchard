@@ -52,9 +52,9 @@ def split(spec):
     if name in ("rank", "grank"):
         if not inner or n:
             raise ValueError("a %s names the line it orders by: %s~g<grouping>(line)" % (name, name))
-        if "~s" in inner or "~u" in inner or "~g" in inner:
-            raise ValueError("the line a %s orders by reads each member's own candles: %r names a source" % (name, inner))
         import indicators as I
+        if I.split_source(inner)[1:] != (None, None) or "~u" in inner or "~g" in inner:   # a source TAG (~s<id>, ~s/<size>), read by the one parser - the distance's '~%~sma' is no source (2026-10-30)
+            raise ValueError("the line a %s orders by reads each member's own candles: %r names a source" % (name, inner))
         _m, _fed, fan = I.machine(inner)
         if fan:
             raise ValueError("%s draws several lines: a %s orders by one" % (inner, name))

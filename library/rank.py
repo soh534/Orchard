@@ -43,9 +43,9 @@ def split(spec):
     kind, line = m.group(1), m.group(2)
     if kind not in KINDS:
         raise ValueError("a rank is within a universe the treemap has (%s): %r" % (", ".join(KINDS), kind))
-    if "~s" in line or "~u" in line:
-        raise ValueError("the line a rank orders by reads each member's own candles: %r names a source" % line)
     import indicators as I
+    if I.split_source(line)[1:] != (None, None) or "~u" in line:   # a source TAG, read by the one parser - the distance's '~%~sma' is no source (2026-10-30)
+        raise ValueError("the line a rank orders by reads each member's own candles: %r names a source" % line)
     _m, kind_fed, fan = I.machine(line)
     if fan:
         raise ValueError("%s draws several lines: a rank orders by one" % line)
