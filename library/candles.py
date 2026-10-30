@@ -186,7 +186,11 @@ class StoreRecord(Record):
     AHEAD = 64                                       # trading days read at once when a few are asked (the matcher asks a session at a time)
 
     def __init__(self, sid, size, ds, cal, progress=None):
+        import candle_store as cs
         self.sid, self.size, self.ds, self.cal, self.progress = sid, size, ds, cal, progress
+        self.kept = cs.keepable(size)                        # A KEPT SIZE (2026-10-31): its file reduced from its source's, made at the first read; it serves asks of its own size alone
+        self.exact = self.kept
+        self.src = size if not self.kept else cs.source_of(size, cal)   # the published size its sessions come from: the archive's facts (held, asked, the on-demand ask) are the source's
         self.m = _rec(ds, sid)
         self.marks = _split_marks(sid, ds)
         self._window = None                                  # (k0, k1, its columns, each row's day): the last days read, kept for the asks inside them
@@ -254,21 +258,31 @@ class StoreRecord(Record):
                 return int(tl[1])
         return None
 
+    def _market_sessions(self, size):
+        """The calendar indexes of the sessions the whole market's pack of `size` holds (the store brought up to the archive first: what it
+        holds is what the archive holds; the state the same object while its file is unchanged)."""
+        import candle_store as cs
+        cs.refresh_market(size)
+        held = cs.market_state(size)["held"]
+        hit = _MARKET_DAYS.get(size)
+        if hit is None or hit[0] is not held:
+            hit = _MARKET_DAYS[size] = (held, frozenset(self.cal.index(d) for d in held if self.cal.has(d)))
+        return hit[1]
+
     def _days(self, scope):
-        """The calendar indexes of the sessions the store holds for `scope` - a size kept as whole-market replies: the market's - as first
+        """The calendar indexes of the sessions the store holds for `scope` - a size kept as whole-market replies: the market's; a kept
+        size: its file brought up to its source first (made at the first read), then every session the source holds settled - as first
         read in this record's life (a record is one run's view of the data)."""
         import candle_store as cs
         got = self._dcache.get(scope)
         if got is None:
-            if cs.market(self.size):
-                cs.refresh_market(self.size)                               # the store brought up to the archive first: what it holds is what the archive holds
-                held = cs.market_state(self.size)["held"]                  # the store's state, the same object while its file is unchanged
-                hit = _MARKET_DAYS.get(self.size)
-                if hit is None or hit[0] is not held:
-                    hit = _MARKET_DAYS[self.size] = (held, frozenset(self.cal.index(d) for d in held if self.cal.has(d)))
-                got = hit[1]
-            else:
-                got = _scope_days(cs.archive_size(self.size), scope, self.cal)
+            if self.kept:
+                cs.refresh(self.size, scope)                               # A KEPT SIZE: its file brought up to its source first (made at the first read)
+            got = self._market_sessions(self.src) if cs.market(self.src) else _scope_days(cs.archive_size(self.src), scope, self.cal)   # the sessions the source holds settled (a published size is its own source)
+            if self.kept:
+                fk = self._tail_k(scope, cs.tail_of(self.src, scope))      # the source's tail, the session under way: not kept, the source's own
+                if fk is not None:
+                    got = got - {fk}
             self._dcache[scope] = got
         return got
 
@@ -282,7 +296,7 @@ class StoreRecord(Record):
         out = set()
         for lab, scope, lo, hi in self._labels(k0, k1):
             days = self._days(scope)
-            if not cs.market(self.size):
+            if not cs.market(self.size) and not self.kept:                 # a size asked of the archive on demand; a kept record holds what its source holds settled - what is missing is the source record's to ask (it follows in the cover)
                 done = min(hi, bisect.bisect_right(self.cal.closes, XT.inst(XT.now()) - arc.FEED_DELAY) - 1)   # the last session settled by now
                 need = [k for k in range(lo, done + 1) if k not in days and (want is None or k in want)]
                 if need:
@@ -290,7 +304,7 @@ class StoreRecord(Record):
                     self._dcache.pop(scope, None)
                     days = self._days(scope)
             out |= {k for k in range(lo, hi + 1) if k in days} if hi - lo < len(days) else {k for k in days if lo <= k <= hi}
-            k = self._under_way(lab)
+            k = None if self.kept else self._under_way(lab)              # the session under way is the source's to serve, never a kept file's
             if k is not None and lo <= k <= hi and k not in out and (want is None or k in want):   # THE SESSION UNDER WAY: the file's tail - asked of the feed when it has none, or one older than the feed's candle length (_live: the reply written into the store, read like any rows)
                 ny = _live(self.size, scope)                          # the tail asked when it has none of the trading day under way, or a stale one
                 tl = cs.tail_of(self.size, scope)
@@ -399,14 +413,19 @@ def largest_first(cal, sizes):
     return sorted(sizes, key=lambda r: sum(1 for q in sizes if q != r and XT.nests(cal, q, r)), reverse=True)
 
 
-def store_records(sid, ds=None, cal=None, progress=None):
-    """A security's records in the candle store, the largest size first."""
+def store_records(sid, ds=None, cal=None, progress=None, size=None):
+    """A security's records in the candle store, the largest size first: the published sizes, the kept ones (candle_store.kept_sizes),
+    and `size` when it is asked and not published - THE SIZE ASKED IS KEPT (2026-10-31): its record exists before its file does; the
+    first read makes the file."""
     import candle_store as cs
     cal = cal or _cal()
     ds = ds or dq._load()
     if _rec(ds, sid) is None:
         raise LookupError("%s: no such security in the dataset" % sid)
-    return [StoreRecord(sid, s, ds, cal, progress) for s in largest_first(cal, cs.sizes())]
+    szs = set(cs.sizes()) | set(cs.kept_sizes())
+    if size is not None and cs.keepable(size):
+        szs.add(size)
+    return [StoreRecord(sid, s, ds, cal, progress) for s in largest_first(cal, szs)]
 
 
 def named_records(ticker, ds=None, cal=None, progress=None):
@@ -548,7 +567,14 @@ def reduce(cov, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
     `parts` allows (`pool`: the pre-market and the after-hours one candle each a day). A series with its closes alone (a basket's line) has
     no open, high, low or VWAP: none comes out. Columns {start, end, o h l c v vw n, fed, ok} - `ok`: THE DATA REACHES ITS END (every
     trading day it spans seen whole, its last one up to the candle's end: cov.seen) - a candle is known once its end has passed and it is ok."""
-    got = cov.cols
+    out = reduce_rows(cov.cols, size, cal, t0, t1, parts, pool)
+    out["ok"] = _reaches(cov, cal, out["start"], out["end"])
+    return out
+
+
+def reduce_rows(got, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
+    """The one reducer over stored candles given as columns (reduce's rule), without the reach: what the store keeps a size by
+    (candle_store._refresh_kept, 2026-10-31) and what reduce adds `ok` to."""
     t0 = -1 if t0 is None else int(t0)
     t1 = np.iinfo(np.int64).max if t1 is None else int(t1)
     s, e, keep = _keys(cal, got["start"], got["end"], size, parts, pool)
@@ -556,7 +582,7 @@ def reduce(cov, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
     keep &= (e > t0) & (s < t1)
     idx = np.flatnonzero(keep)
     if not len(idx):
-        return _empty_rows(ok=True)
+        return _empty_rows()
     S, E = s[idx], e[idx]
     first = np.flatnonzero(np.r_[True, S[1:] != S[:-1]])
     last = np.r_[first[1:], len(idx)] - 1
@@ -567,7 +593,7 @@ def reduce(cov, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
     wsum = np.add.reduceat(np.where(hasw, vw * v, 0.0), first)
     wvol = np.add.reduceat(np.where(hasw, v, 0.0), first)
     hasv = np.add.reduceat((~np.isnan(vraw)).astype(np.int64), first) > 0   # a volume none of its candles carries is unknown, never 0
-    return {"ok": _reaches(cov, cal, S[first], E[first]), "start": S[first], "end": E[first], "o": got["o"][idx][first], "c": got["c"][idx][last],
+    return {"start": S[first], "end": E[first], "o": got["o"][idx][first], "c": got["c"][idx][last],
             "h": np.maximum.reduceat(got["h"][idx], first), "l": np.minimum.reduceat(got["l"][idx], first),
             "v": np.where(hasv, np.add.reduceat(v, first), np.nan), "vw": np.where(wvol > 0, wsum / np.where(wvol > 0, wvol, 1.0), np.nan),
             "n": np.add.reduceat(np.nan_to_num(got["n"][idx], nan=0.0), first)}
@@ -617,7 +643,7 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
     _dv.check()                                        # THE ONE ACCESSOR checks the asking job: every read on the way to an answer stops the instant the ask is cancelled
     cal = _cal()
     ds = dq._load() if world is None else world
-    recs = store_records(sid, ds, cal, progress)
+    recs = store_records(sid, ds, cal, progress, size)
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return _empty_rows(flow, ok=True)
@@ -1110,8 +1136,9 @@ def _accessor_selftest(chk):
             (len(part), part and vals(part[0])[:4], want_p))
         q = candles("T", "15m", *XT.stretch(cal, week[0], week[0]))
         mon = days_t[0]
-        chk("15-minute candles from the minutes, counted from the open: 26 in the session, each the reducer's rule over its 15 minutes (by hand)",
-            len(q) == 26 and all(near(vals(q[j]), by_hand(mon[15 * j:15 * j + 15])) for j in range(26))
+        cell6 = lambda t: t[:5] + (round(t[5], 6),)                 # a kept size's VWAP is the store's cell: six decimals (2026-10-31)
+        chk("15-minute candles from the minutes, counted from the open: 26 in the session, each the reducer's rule over its 15 minutes (by hand); read from the kept file, its VWAP the cell's six decimals",
+            len(q) == 26 and all(near(vals(q[j]), cell6(by_hand(mon[15 * j:15 * j + 15]))) for j in range(26))
             and (q[0]["t"], q[0]["tEnd"]) == (XT.parts_ns(cal, week[0])[1] // MS, XT.parts_ns(cal, week[0])[1] // MS + 15 * M1 // MS)
             and q[-1]["tEnd"] == XT.parts_ns(cal, week[0])[2] // MS)
         qa = candles("T", "15m", *XT.stretch(cal, week[0], week[0]), eth="1")

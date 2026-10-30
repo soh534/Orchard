@@ -19,6 +19,19 @@ is the source of every security's file of that size - refresh_market writes each
 that traded in it (a later session appended, a corrected one put in place, a security dropped from a session removed), its own state in
 {size}/@market.json. So every security's candles of every size are the same kind of file, read the same way.
 
+A KEPT SIZE (2026-10-31): a size Polygon does not publish whose
+candles lie inside a part of the trading day (a fixed length - keepable) is a file of this store like any other - reduced by the one
+reducer (candles.reduce_rows) from the security's file of the largest published size that fits inside it (source_of; a
+size from the largest published size that fits), every part of the day, raw (splits and identity are the record's, as for a published
+file), its VWAP the cell's six decimals - made at the first read of (size, security) and brought up to its source as every file is to its
+pack (_refresh_kept): sessions the source holds settled that the kept file lacks, or put again (its fix log), reduced again from the kept
+candle holding the first changed session to the end and written in place (a fix of the kept file logged when kept rows are replaced); the
+source's tail, the session under way, never kept (the accessor reads it from the source per ask); a source row breaking the data's own law
+refused at the build, naming the scope and the moment. A size made of trading days (a week, a month) is reduced from the day candles on
+each read, as it is: a few hundred rows, and the accessor's cover reads records day by day, which a candle spanning days does not fit. The
+header names the source and the state it was brought up to (src, src_n, src_last, src_fix). kept_sizes() lists them; published() and
+keepable() tell the kinds apart; a kept record serves asks of its own size alone (candles.StoreRecord).
+
 File:   b"OCS2" | uint32 header_len | header JSON padded to HEADER bytes | int64 rows [n, 9]
 Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "frames", "first", "last"}   rows = the rows a reader trusts
 
@@ -88,12 +101,55 @@ def sizes(arch=None):
     return sorted(out)
 
 
+def published(size, arch=None):
+    """Whether Polygon publishes a record of this size - the archive holds packs of it: the sizes every other is reduced from."""
+    return size in sizes(arch)
+
+
+def keepable(size, arch=None):
+    """Whether a size is kept by this store when read: not published, and a fixed length counted inside a part of the trading day (its
+    candles lie inside a day - the cover's unit); a size made of trading days is reduced from the day candles on each read."""
+    return not published(size, arch) and XT.size_of(size)[1].length is not None
+
+
+_KEPT = {}                                        # str(root) -> (the root's mtime, its kept sizes)
+
+
+def kept_sizes(root=None, arch=None):
+    """THE SIZES KEPT (2026-10-31): the sizes with a folder under the store that Polygon does not publish - each reduced from a published
+    one and kept current like any other (_refresh_kept); made as sizes are read."""
+    r = _root(root)
+    try:
+        key = os.stat(r).st_mtime_ns
+    except OSError:
+        return []
+    hit = _KEPT.get(str(r))
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    pub = set(sizes(arch))
+    out = sorted(p.name for p in r.iterdir() if p.is_dir() and p.name not in pub)
+    _KEPT[str(r)] = (key, out)
+    return out
+
+
+def source_of(size, cal=None, arch=None):
+    """THE PUBLISHED SIZE A KEPT SIZE IS REDUCED FROM: the largest published size whose candles lie inside candles of `size`
+    (exchange_time.nests) - the one the most others lie inside, as candles.largest_first orders records."""
+    cal = cal or XT.Calendar.xnys()
+    fit = [q for q in sizes(arch) if XT.nests(cal, q, size)]
+    if not fit:
+        raise ValueError("no published size fits inside candles of %s" % size)
+    return max(fit, key=lambda q: (sum(1 for z in fit if z != q and XT.nests(cal, z, q)), q))
+
+
 _MARKET = {}                                      # (size, archive) -> (whether a whole-market pack is there, when looked): a pack, once there, stays (append-only)
 _MARKET_LOOK = 60.0                               # s between looks for a pack not there yet (a machine's first sync writes it)
 
 
 def market(size, arch=None):
     """Whether the archive keeps this size's candles as whole-market replies (the pack a security's file is taken from)."""
+    if not published(size, arch):
+        return False                                  # a kept size has no pack of its own
     key = (size, str(arch if arch is not None else paths.ARCHIVE))
     hit = _MARKET.get(key)
     if hit is not None and (hit[0] or time.time() - hit[1] < _MARKET_LOOK):
@@ -173,7 +229,12 @@ def _polygon_session(c):
 
 def refresh(size, scope, arch=None, root=None):
     """THE FILE BROUGHT UP TO ITS PACK (see the module's doc). Returns its header (None when the archive holds nothing for the scope).
-    A size the archive keeps as whole-market replies: that pack is the source (refresh_market), the security's file read from there."""
+    A size the archive keeps as whole-market replies: that pack is the source (refresh_market), the security's file read from there.
+    A size Polygon does not publish: the file kept from its source file (_refresh_kept)."""
+    if not published(size, arch):
+        if not keepable(size, arch):
+            raise ValueError("%s: a size made of trading days is reduced from the day candles on each read, never kept" % size)
+        return _refresh_kept(size, scope, arch, root)
     path = path_of(size, scope, root)
     if market(size, arch):
         refresh_market(size, arch, root)
@@ -221,6 +282,130 @@ def refresh(size, scope, arch=None, root=None):
             fh.write(rows.tobytes())
         fileio.replace(tmp, path)
         return h
+
+
+def encode_cols(cols):
+    """Real-unit columns (candles.reduce_rows's: start, end int64; o h l c v vw n float64, NaN = none) -> int64 rows [n, 9], the cells
+    as encode() makes them (six decimals kept exactly, None -> NULL, a value past the cell refused)."""
+    n = len(cols["start"])
+    out = np.empty((n, len(FIELDS)), dtype=np.int64)
+    out[:, 0], out[:, 1] = np.asarray(cols["start"], dtype=np.int64), np.asarray(cols["end"], dtype=np.int64)
+    for j, f in enumerate(FIELDS[2:], 2):
+        sc = np.round(np.asarray(cols[f], dtype=np.float64) * SCALES[f])
+        big = ~np.isnan(sc) & (np.abs(sc) >= LIMIT)
+        if big.any():
+            raise ValueError("a reduced %s is past the cell" % f)
+        col = np.full(n, NULL, dtype=np.int64)
+        ok = ~np.isnan(sc)
+        col[ok] = sc[ok].astype(np.int64)
+        out[:, j] = col
+    return out
+
+
+def _settled_sessions(size, scope, arch, root):
+    """The sessions `scope`'s file of a published size holds settled - the archive's held sessions (a whole-market size: the pack's state),
+    sorted; the file's tail (the session under way) is not among them."""
+    if market(size, arch):
+        st = refresh_market(size, arch, root) or _read_state(_mstate_path(size, root)) or {}
+        return sorted(st.get("held") or [])
+    return sorted(arc.held(archive_size(size), scope, arch))
+
+
+def _fixes_for(size, scope, seq, arch, root):
+    """The fixes logged after the `seq`-th that touch `scope`'s file of `size` (a whole-market size's are logged under the pack's scope)."""
+    want = {scope, pf.MARKET} if market(size, arch) else {scope}
+    return [f for f in fixes_since(seq, root) if f["size"] == size and f["scope"] in want]
+
+
+def _refresh_kept(size, scope, arch, root):
+    """A KEPT SIZE'S FILE BROUGHT UP TO ITS SOURCE (see the module's doc, 2026-10-31). Returns its header (None when the source holds
+    nothing for the scope)."""
+    cal = XT.Calendar.xnys()
+    src = source_of(size, cal, arch)
+    sh = refresh(src, scope, arch, root)
+    if sh is None:
+        return None
+    path = path_of(size, scope, root)
+    tl = tail_of(src, scope, root)
+    held = [d for d in _settled_sessions(src, scope, arch, root) if tl is None or d != tl[0]]
+    n_held, last_held = len(held), (held[-1] if held else None)
+
+    def current(h):
+        return (h is not None and h.get("src") == src and h.get("src_n") == n_held and h.get("src_last") == last_held
+                and not _fixes_for(src, scope, h.get("src_fix", 0), arch, root))
+    h = _head(path) if path.exists() else None
+    if current(h):
+        return h
+    with _LOCAL, fileio.FileLock(path.with_suffix(".lock")):
+        h = _head(path) if path.exists() else None
+        if current(h):
+            return h
+        import candles as _cn                                # the one reducer; imported here - candles reads this store
+        nfix = fix_seq(root)
+
+        src_cols = read(src, scope, 0, 2 ** 62, arch, root)   # the source's rows (the session under way among them: dropped below)
+        src_sess = np.array(_sessions_of(src_cols["start"])) if len(src_cols["start"]) else np.empty(0, dtype=object)
+        settled = np.isin(src_sess, held) if len(src_sess) else np.zeros(0, dtype=bool)   # the source's settled sessions alone: never its tail
+        bad = settled & ~np.isnan(src_cols["c"]) & (np.isnan(src_cols["o"]) | np.isnan(src_cols["h"]) | np.isnan(src_cols["l"]))
+        if bad.any():                                        # THE DATA'S OWN LAW at the build: a close comes with its open, high and low
+            k = int(np.flatnonzero(bad)[0])
+            raise ValueError("%s %s: a close without its open, high or low - never a flat candle" % (scope, XT.wall(int(src_cols["start"][k]), True)))
+
+        def reduced(since):                                  # the kept rows from the kept candle beginning at `since` on: the source's settled rows from there through the one reducer, every part of the day
+            keep = settled & (src_cols["start"] >= int(since))
+            cols = {k: v[keep] for k, v in src_cols.items()}
+            return encode_cols(_cn.reduce_rows(cols, size, cal, None, None, _cn.EVERY_PART, False))
+        whole = h is None or h.get("src") != src
+        first = None
+        if not whole:                                        # what changed in the source since the file was brought up to it: sessions gained, sessions put again (its fixes)
+            fixes = _fixes_for(src, scope, h.get("src_fix", 0), arch, root)
+            gained = [d for d in held if h.get("src_last") is None or d > h["src_last"]]
+            firsts = [f["first"] for f in fixes] + gained[:1]
+            if not firsts:                                   # the source holds the same settled sessions: the file stands (fewer sessions, a pack rebuilt: the state alone says so)
+                whole = n_held != h.get("src_n")
+            else:
+                first = min(firsts)
+                at = np.flatnonzero(settled & (src_sess >= first))   # THE KEPT CANDLE HOLDING THE FIRST CHANGED SESSION'S FIRST ROW: from it to the end, reduced again
+                if not len(at):
+                    whole = True
+        if whole:                                            # made whole from the source
+            since = 0
+            rows = reduced(0)
+        else:
+            span = XT.span(cal, int(src_cols["start"][at[0]]), size)
+            since = int(span[0]) if span is not None else int(src_cols["start"][at[0]])
+            rows = reduced(since)
+        if whole or not path.exists():
+            hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": 0, "frames": 0,
+                  "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None,
+                  "src": src, "src_n": n_held, "src_last": last_held, "src_fix": nfix}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
+            with open(tmp, "wb") as fh:
+                _write_head(fh, hh)
+                fh.write(rows.tobytes())
+            fileio.replace(tmp, path)
+            return hh
+        n = h["rows"]
+        with open(path, "r+b") as fh:
+            lo, hi = 0, n                                    # the first kept row starting at or after `since`: from there the file is written again
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if _start_at(fh, mid) < since:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            if lo < n:                                       # kept rows replaced: the kept file's own fix, logged before it is written (a reader that saw the old rows finds it)
+                log_fix(size, scope, _sessions_of([_start_at(fh, lo)])[0], root)
+            fh.seek(HEADER + lo * _ROW)
+            fh.write(rows.tobytes())
+            fh.truncate()
+            nn = lo + len(rows)
+            first_s = h["first"] if lo else (_sessions_of(rows[:1, 0])[0] if len(rows) else None)
+            last_s = _sessions_of(rows[-1:, 0])[0] if len(rows) else (_sessions_of([_start_at(fh, nn - 1)])[0] if nn else None)
+            hh = dict(h, rows=nn, first=first_s, last=last_s, src=src, src_n=n_held, src_last=last_held, src_fix=nfix)
+            _write_head(fh, hh)
+        return hh
 
 
 def read_ints(size, scope, root=None):
@@ -521,6 +706,8 @@ def asked(size, scope, arch=None, root=None):
     The data of a session reaches no further than that moment less the feed's delay (candles.StoreRecord.reach). A size kept as
     whole-market replies: the pack's moments, as refresh_market took them in."""
     cal = XT.Calendar.xnys()
+    if not published(size, arch):
+        size = source_of(size, cal, arch)                 # a kept size's sessions were seen when its source's were
     if market(size, arch):
         st = refresh_market(size, arch, root) or _read_state(_mstate_path(size, root))
         key, ck, got = st["pack_bytes"], (size, str(_mstate_path(size, root))), (lambda: st["asked"])
@@ -620,7 +807,7 @@ def _selftest():
     td = Path(tempfile.mkdtemp(prefix="orchard-cstore-"))
     A, S = td / "archive", td / "store"
     cal = XT.Calendar.xnys()
-    d = [x for x in cal.dates if x >= "2025-03-03"][:6]
+    d = [x for x in cal.dates if x >= "2025-03-03"][:8]
     M1 = XT.span(cal, XT.parts_ns(cal, d[0])[1], "1m")[1] - XT.parts_ns(cal, d[0])[1]   # one minute, as the one cut measures it
     END = 2 ** 62
 
@@ -662,6 +849,30 @@ def _selftest():
     arc.add(rep("R", d[5], d[5], [bar(d[5], 2, 15.0), bar(d[5], 3, 15.75), bar(d[5], 380, 16.0)]), A)   # the last session asked again: an after-hours candle more, a price revised
     chk("a correction of the file's last session: its rows replaced at the tail, every earlier row untouched", list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.5, 12.0, 13.0, 14.0, 15.0, 15.75, 16.0]
         and sessions("1m", "R", A, S) == (d[0], d[5]))
+    # A KEPT SIZE (2026-10-31): a size the archive does not publish is a file of the store, reduced from the published size that fits, kept current with it
+    import candles as _cn
+    KS = XT.size_named(4, "hour")
+    g4 = read(KS, "R", 0, END, A, S)
+    want = _cn.reduce_rows(read("1m", "R", 0, END, A, S), KS, cal, None, None, _cn.EVERY_PART, False)
+    chk("A KEPT SIZE: a size the archive does not publish is a file of the store, reduced from the published size that fits; its rows the one reducer's over every stored row, every part of the day",
+        list(g4["start"]) == list(want["start"]) and np.allclose(g4["c"], want["c"]) and np.allclose(g4["v"], want["v"]) and np.allclose(g4["n"], want["n"]) and len(g4["start"]) > 1
+        and kept_sizes(S, A) == [KS] and scopes(KS, S) == ["R"] and sizes(A) == ["1m"] and source_of(KS, cal, A) == sizes(A)[0] and not published(KS, A) and keepable(KS, A) and not market(KS, A), (list(g4["c"]), list(want["c"])))
+    mt = os.path.getmtime(path_of(KS, "R", S))
+    read(KS, "R", 0, END, A, S)
+    chk("read again with its source unchanged: nothing rewritten", os.path.getmtime(path_of(KS, "R", S)) == mt)
+    arc.add(rep("R", d[6], d[6], [bar(d[6], 1, 17.0)]), A)
+    g4 = read(KS, "R", 0, END, A, S)
+    chk("a session the source gains is reduced and appended", sessions(KS, "R", A, S) == (d[0], d[6]) and g4["c"][-1] == 17.0 and len(g4["start"]) == len(want["start"]) + 1, (sessions(KS, "R", A, S), list(g4["c"])))
+    nf = fix_seq(S)
+    arc.add(rep("R", d[2], d[2], [bar(d[2], 5, 12.5)]), A)   # the source corrects an earlier session
+    g4 = read(KS, "R", 0, END, A, S)
+    k2 = [i for i, x in enumerate(g4["start"]) if _sessions_of([int(x)])[0] == d[2]]
+    chk("a session the source puts again is reduced and put in place, every other row untouched, the kept file's own fix logged after the source's",
+        len(k2) == 1 and g4["c"][k2[0]] == 12.5 and len(g4["start"]) == len(want["start"]) + 1 and g4["c"][-1] == 17.0
+        and [(f["size"], f["scope"], f["first"]) for f in fixes_since(nf, S)] == [("1m", "R", d[2]), (KS, "R", d[2])], (list(g4["c"]), [(f["size"], f["scope"], f["first"]) for f in fixes_since(nf, S)]))
+    tail("1m", "R", d[7], ns(d[7], 0), encode([bar(d[7], 0, 18.0)], "1m", "rig", cal), ns(d[7], 1), ns(d[7], 1), S, A)
+    chk("the source's tail - the session under way - is never kept: the kept file ends at the last settled session while the source's file holds the tail",
+        sessions(KS, "R", A, S) == (d[0], d[6]) and sessions("1m", "R", A, S)[1] == d[7], (sessions(KS, "R", A, S), sessions("1m", "R", A, S)))
     arc.add(rep("N", d[0], d[0], [{"t": ms(d[0], 0), "o": None, "h": None, "l": None, "c": 5.0, "v": 0, "vw": None, "n": 0}]), A)
     g = read("1m", "N", 0, END, A, S)
     chk("a missing value is none (NaN), never zero", np.isnan(g["o"][0]) and np.isnan(g["vw"][0]) and g["c"][0] == 5.0 and g["v"][0] == 0)
@@ -677,7 +888,7 @@ def _selftest():
     raw = bytearray(pth.read_bytes())
     raw[:4] = b"OCS0"
     pth.write_bytes(bytes(raw))
-    chk("a file of another format is rebuilt, never read", list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.5, 12.0, 13.0, 14.0, 15.0, 15.75, 16.0])
+    chk("a file of another format is rebuilt, never read (from the archive: the corrected and the gained sessions, no tail)", list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.5, 12.5, 13.0, 14.0, 15.0, 15.75, 16.0, 17.0], list(read("1m", "R", 0, END, A, S)["c"]))
     chk("a scope the archive does not hold reads nothing", len(read("1m", "NONE", 0, END, A, S)["start"]) == 0 and sessions("1m", "NONE", A, S) is None)
     chk("the sizes the archive holds, named as size values; every Polygon record named back to its own name",
         sizes(A) == ["1m"] and all(archive_size(XT.size_named(*v)) == k for k, v in pf.SIZES.items()))
@@ -718,6 +929,14 @@ def _selftest():
     chk("asked again with the same answer: nothing rewritten", os.path.getmtime(path_of("1D", "A", MS)) == mt0)
     chk("a security's file of a whole-market size is read through refresh like any other", list(read("1D", "A", 0, END, M, MS)["c"]) == [10.0, 11.5, 12.0, 13.0]
         and sizes(M) == ["1D"])
+    KW = XT.size_named(1, "week")
+    refused = None
+    try:
+        read(KW, "A", 0, END, M, MS)
+    except ValueError as ex:
+        refused = str(ex)
+    chk("A SIZE MADE OF TRADING DAYS IS NEVER KEPT: it is reduced from the day candles on each read (the accessor's cover reads records day by day); the store refuses to keep it, naming it",
+        not keepable(KW, M) and refused is not None and KW in refused and kept_sizes(MS, M) == [], refused)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
