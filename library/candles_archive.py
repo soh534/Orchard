@@ -30,7 +30,16 @@ This module is the format only - no network; the asking is polygon_fetch.candles
   read(size, scope, a, b)    the candles of the sessions a..b, each session's from the frame that holds it (Polygon's dicts)
   scopes(size)               the scopes the archive holds for a size
 
+THE INDEX IS ARRAYS, BOUNDED BY ITS BYTES (2026-10-31, the live worker at 12.6 GB: the refresh's pass reads the index of every
+security's minute pack, some 26,000, every five minutes, and each pack's frame headers and its sessions were kept in plain dicts for
+the life of the process - 0.42 MB a pack). A pack's index - its whole frames: where each lies, the stretch it asked, when, whether a
+confirmation, its trade count, its pages' lengths - is a pure function of the pack's bytes up to the end of its last whole frame
+(append-only), kept as arrays (a few dozen bytes a frame); the sessions a pack holds and when each was asked are arrays over the
+calendar, worked out again when frames were added. Both are memos bounded by their bytes, sized to hold every pack's index at once
+(about 30 KB a pack), so the pass never scans a pack twice and never holds more than its budget.
+
 Run: python candles_archive.py (rigs on a temporary archive)."""
+import datetime as _dt
 import gzip
 import json
 import os
@@ -38,6 +47,10 @@ import struct
 import threading
 import zlib
 from pathlib import Path
+
+import numpy as np
+
+from memo import Memo
 
 import exchange_time as XT
 
@@ -51,7 +64,8 @@ WHOLE_MARKET = ("1day",)   # the sizes Polygon serves for the whole market in on
 FEED_DELAY = 1800 * XT.NS  # thirty minutes: Polygon's feed trails the market (~15 min); a candle exists in the feed this long after its stretch ended
 _HEAD = struct.Struct("<4sII")
 _LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
-_SCAN = {}                                       # str(path) -> (size_bytes, [(header, offset, end)]) - a pack is scanned once, then only what was added
+INDEX_BUDGET = 512 * 1024 ** 2                   # bytes of the packs' indexes kept in memory - every pack's at once (and as much again for the sessions they hold)
+_SCAN = Memo(budget=INDEX_BUDGET, weigh=lambda ix: ix.nbytes)   # str(path) -> its _Index (memo.py: the request threads share it)
 
 
 def _root(root):
@@ -88,16 +102,63 @@ def path_of(size, scope, root=None):
     return _root(root) / size / _name(scope)
 
 
+class _Index:
+    """A PACK'S INDEX (2026-10-31, see the module's doc): its whole frames in the order added, as arrays - where each lies (off, end), the
+    stretch it asked (a0, a1: the sessions' ordinals), when (at, epoch seconds as kept), whether a confirmation (same), its trade count (n), its
+    check (crc), its pages' lengths (pg, from pg_at[i] to pg_at[i + 1]) - and the bytes it covers (to)."""
+    __slots__ = ("to", "off", "end", "a0", "a1", "at", "same", "n", "crc", "pg", "pg_at")
+    FIELDS = ("off", "end", "a0", "a1", "at", "same", "n", "crc", "pg", "pg_at")
+
+    def __init__(self, to, **arrays):
+        self.to = int(to)
+        for f in _Index.FIELDS:
+            setattr(self, f, arrays[f])
+
+    @classmethod
+    def of(cls, found, to, base=None):
+        """`base` (an index) followed by the frames `found` [(header, offset, end)], covering the pack to `to`."""
+        o = lambda d: _dt.date.fromisoformat(d).toordinal()
+        new = {"off": [f[1] for f in found], "end": [f[2] for f in found], "a0": [o(f[0]["asked"]["from"]) for f in found],
+               "a1": [o(f[0]["asked"]["to"]) for f in found], "at": [float(f[0]["asked_at"]) for f in found],
+               "same": [bool(f[0].get("same")) for f in found], "n": [int(f[0].get("n") or 0) for f in found], "crc": [int(f[0].get("crc") or 0) for f in found]}
+        typ = {"off": np.int64, "end": np.int64, "a0": np.int32, "a1": np.int32, "at": np.float64, "same": bool, "n": np.int64, "crc": np.int64}
+        out = {f: np.concatenate([getattr(base, f) if base is not None else np.zeros(0, dtype=typ[f]), np.array(new[f], dtype=typ[f])]) for f in typ}
+        lens = [len(f[0].get("pages") or []) for f in found]
+        pg_new = np.array([p for f in found for p in (f[0].get("pages") or [])], dtype=np.int64)
+        at0 = base.pg_at if base is not None else np.zeros(1, dtype=np.int64)
+        out["pg"] = np.concatenate([base.pg if base is not None else np.zeros(0, dtype=np.int64), pg_new])
+        out["pg_at"] = np.concatenate([at0, at0[-1] + np.cumsum(np.array(lens, dtype=np.int64))])
+        return cls(to, **out)
+
+    def __len__(self):
+        return len(self.off)
+
+    def head(self, i):
+        """The frame's header as readers read it: the stretch asked, when, its pages' lengths, its trade count; a confirmation says so."""
+        d = lambda x: _dt.date.fromordinal(int(x)).isoformat()
+        h = {"asked": {"from": d(self.a0[i]), "to": d(self.a1[i])}, "asked_at": float(self.at[i]), "pages": self.pg[self.pg_at[i]:self.pg_at[i + 1]].tolist(),
+             "n": int(self.n[i]), "crc": int(self.crc[i])}
+        if self.same[i]:
+            h["same"] = True
+        return h
+
+    @property
+    def nbytes(self):
+        return sum(int(getattr(self, f).nbytes) for f in _Index.FIELDS)
+
+
 def _scan(path):
-    """[(header, offset, end)] of a pack's whole frames, in order; a torn tail ends the list. Re-reads only what was added since."""
+    """THE PACK'S INDEX (_Index) of its whole frames, in order; a torn tail ends it. Kept in memory; only what was added since is read from
+    the pack."""
     k = str(path)
     try:
         size = os.path.getsize(path)
     except OSError:
-        return []
-    have = _SCAN.get(k)
-    frames = list(have[1]) if have and have[0] <= size else []
-    pos = frames[-1][2] if frames else 0
+        return _Index.of([], 0)
+    ix = _SCAN.get(k)
+    if ix is None or ix.to > size:
+        ix = _Index.of([], 0)
+    pos, found = ix.to, []
     if pos < size:
         with fileio.open_read(path) as fh:
             while pos + _HEAD.size <= size:
@@ -112,14 +173,17 @@ def _scan(path):
                     break
                 if end == size and zlib.crc32(fh.read(bl)) != head.get("crc"):   # only the last frame can be torn (each was whole when added): its body is checked; every body is checked again when read
                     break
-                frames.append((head, pos, end))
+                found.append((head, pos, end))
                 pos = end
-    _SCAN[k] = (size, frames)
-    return frames
+    if found:
+        ix = _Index.of(found, pos, ix)
+    _SCAN.put(k, ix)
+    return ix
 
 
 def frames(size, scope, root=None):
-    return [(h, off) for h, off, _e in _scan(path_of(size, scope, root))]
+    ix = _scan(path_of(size, scope, root))
+    return [(ix.head(i), int(ix.off[i])) for i in range(len(ix))]
 
 
 def _body(path, off):
@@ -151,12 +215,33 @@ def _results(pgs):
     return out
 
 
+_CAL = {}                                        # id(calendar) -> (the calendar, its sessions' ordinals, the moments each is settled at): one per calendar the process reads
+
+
+def _sessions(cal):
+    """A calendar's sessions as the archive reads them: their names, their ordinals and the moments each is settled at (settled_at), as
+    arrays - read once per calendar."""
+    hit = _CAL.get(id(cal))
+    if hit is None or hit[0] is not cal:
+        names = list(cal.dates)
+        hit = _CAL[id(cal)] = (cal, names, np.array([_dt.date.fromisoformat(d).toordinal() for d in names], dtype=np.int32),
+                               np.array(cal.closes, dtype=np.int64) + FEED_DELAY)
+    return hit[1], hit[2], hit[3]
+
+
+def _held_span(cal, a0, a1, at):
+    """The calendar indexes [k0, k1) of the sessions a frame holds settled: those of its stretch (ordinals a0..a1) whose data had ended (plus
+    the feed's delay) when it was asked (at, epoch seconds)."""
+    _names, ords, ready = _sessions(cal)
+    k0 = int(np.searchsorted(ords, a0, side="left"))
+    return k0, max(k0, min(int(np.searchsorted(ords, a1, side="right")), int(np.searchsorted(ready, int(at) * XT.NS, side="right"))))
+
+
 def _settled(head, cal):
     """The sessions a frame holds settled: those of its stretch whose data had ended (plus the feed's delay) when it was asked."""
-    import bisect
-    asked = int(head["asked_at"]) * XT.NS                 # the header keeps the epoch second it was asked at
-    a, b = head["asked"]["from"], head["asked"]["to"]
-    return [d for d in cal.dates[bisect.bisect_left(cal.dates, a):bisect.bisect_right(cal.dates, b)] if settled_at(d, cal) <= asked]
+    o = lambda d: _dt.date.fromisoformat(d).toordinal()
+    k0, k1 = _held_span(cal, o(head["asked"]["from"]), o(head["asked"]["to"]), head["asked_at"])
+    return _sessions(cal)[0][k0:k1]
 
 
 def _by_session(results, head, days):
@@ -187,17 +272,16 @@ def add(reply, root=None, cal=None):
     with _LOCKS_GUARD:
         lk = _LOCKS.setdefault(str(path), threading.RLock())
     with lk, fileio.FileLock(path.with_suffix(".lock")):
-        whole = _scan(path)
+        whole = len(_scan(path)) > 0
         if whole:
             try:
                 tail = os.path.getsize(path)
             except OSError:
                 tail = 0
-            if tail > whole[-1][2]:                                  # a torn tail from a crash: cut before adding
+            if tail > _scan(path).to:                                # a torn tail from a crash: cut before adding
                 with open(path, "r+b") as fh:
-                    fh.truncate(whole[-1][2])
+                    fh.truncate(_scan(path).to)
                 _SCAN.pop(str(path), None)
-                whole = _scan(path)
         elif path.exists() and os.path.getsize(path) > 0:
             with open(path, "r+b") as fh:
                 fh.truncate(0)
@@ -241,37 +325,46 @@ def settled_at(session, cal=None):
     return cal.close(session) + FEED_DELAY
 
 
-_INDEX = {}                                             # pack path -> (its frame count, held, asked): a pure function of an append-only file
+_INDEX = Memo(budget=INDEX_BUDGET, weigh=lambda v: v[3].nbytes + v[4].nbytes)   # pack path -> (its frame count, the calendar, k0, held, asked): a pure function of an append-only file and the calendar
 
 
 def _index(size, scope, root, cal):
-    """(held, asked) of a pack, worked out again only when frames were added (2026-10-08, step 4: a reader asked "what is missing" once per
-    month read, and every frame's sessions were settled again each time - 415,000 settle times in one chart's run)."""
-    fr = _scan(path_of(size, scope, root))
+    """(k0, held, asked) of a pack: from calendar index k0 on, each session's newest frame holding it settled (-1: none) and the epoch
+    second it was last asked settled (0: never) - arrays, worked out again only when frames were added (2026-10-08, step 4: a reader
+    asked "what is missing" once per month read, and every frame's sessions were settled again each time)."""
+    ix = _scan(path_of(size, scope, root))
     k = str(path_of(size, scope, root))
     hit = _INDEX.get(k)
-    if hit is not None and hit[0] == len(fr):
-        return hit[1], hit[2]
-    hld, ask = {}, {}
-    for i, (h, _off, _e) in enumerate(fr):
-        for d in _settled(h, cal):
-            if not h.get("same"):
-                hld[d] = i
-            if h["asked_at"] > ask.get(d, -1):
-                ask[d] = h["asked_at"]
-    _INDEX[k] = (len(fr), hld, ask)
-    return hld, ask
+    if hit is not None and hit[0] == len(ix) and hit[1] is cal:
+        return hit[2], hit[3], hit[4]
+    spans = [_held_span(cal, ix.a0[i], ix.a1[i], ix.at[i]) for i in range(len(ix))]
+    k0 = min((s[0] for s in spans if s[1] > s[0]), default=0)
+    k1 = max((s[1] for s in spans if s[1] > s[0]), default=k0)
+    hld, ask = np.full(k1 - k0, -1, dtype=np.int32), np.zeros(k1 - k0, dtype=np.float64)
+    for i, (a, b) in enumerate(spans):
+        if b > a:
+            if not ix.same[i]:
+                hld[a - k0:b - k0] = i
+            np.maximum(ask[a - k0:b - k0], ix.at[i], out=ask[a - k0:b - k0])
+    _INDEX.put(k, (len(ix), cal, k0, hld, ask))
+    return k0, hld, ask
 
 
 def held(size, scope, root=None, cal=None):
     """{session: index into frames()} - for every session some frame held settled, the newest such frame (a confirmation holds nothing:
     it said the same as the frame already holding). A copy: the caller may keep it."""
-    return dict(_index(size, scope, root, cal or XT.Calendar.xnys())[0])
+    cal = cal or XT.Calendar.xnys()
+    k0, hld, _ask = _index(size, scope, root, cal)
+    names = _sessions(cal)[0]
+    return {names[k0 + j]: int(hld[j]) for j in np.flatnonzero(hld >= 0).tolist()}
 
 
 def asked(size, scope, root=None, cal=None):
     """{session: the epoch second it was last asked and held settled} - by a frame or a confirmation. A copy."""
-    return dict(_index(size, scope, root, cal or XT.Calendar.xnys())[1])
+    cal = cal or XT.Calendar.xnys()
+    k0, _hld, ask = _index(size, scope, root, cal)
+    names = _sessions(cal)[0]
+    return {names[k0 + j]: float(ask[j]) for j in np.flatnonzero(ask > 0).tolist()}
 
 
 def read(size, scope, start, end, root=None, cal=None):
@@ -380,7 +473,8 @@ def _selftest():
     add(reply("QUIET", d3, d3, [page([bar(d3, "11:00", 3.5)])], after), root)     # a second frame: the damaged one is in the middle
     pq = path_of("1minute", "QUIET", root)
     raw_q = bytearray(pq.read_bytes())
-    h0, off0, end0 = _scan(pq)[0]
+    ix_q = _scan(pq)
+    off0, end0 = int(ix_q.off[0]), int(ix_q.end[0])
     raw_q[end0 - 3] ^= 0xFF
     pq.write_bytes(bytes(raw_q))
     _SCAN.clear()
@@ -412,6 +506,16 @@ def _selftest():
         chk("a scope no file can carry is refused", True)
     chk("case kept in a file name Windows reads without case: DDw and DDW, SACHpA and SACHPA are four files; every name read back",
         len({stem(x).lower() for x in ("DDw", "DDW", "SACHpA", "SACHPA")}) == 4 and all(scope_of(stem(x)) == x for x in ("DDw", "DDW", "SACHpA", "BRK.B", "@market")))
+    # THE INDEX IS ARRAYS, BOUNDED BY ITS BYTES (2026-10-31): a few dozen bytes a frame; the sessions held, arrays over the calendar
+    ix_m = _scan(path_of("1minute", "MANY", root))
+    k0_m, held_m, asked_m = _index("1minute", "MANY", root, cal)
+    chk("THE INDEX IS ARRAYS, BOUNDED BY ITS BYTES: twelve frames in a few dozen bytes each, kept in memory by their bytes; the session they hold an array over the calendar - the twelfth frame holding it, asked last at the twelfth ask",
+        0 < ix_m.nbytes < 200 * len(ix_m) and _SCAN.get(str(path_of("1minute", "MANY", root))) is ix_m and len(held_m) == 1 and int(held_m[0]) == 11
+        and int(asked_m[0]) == after + 11 and held("1minute", "MANY", root) == {d1: 11}, (ix_m.nbytes, held_m.tolist(), asked_m.tolist()))
+    frac = after + 0.4293885
+    add({"size": "1minute", "scope": "FRAC", "url": "u", "asked": {"from": d1, "to": d1}, "asked_at": frac, "got_at": frac, "pages": [page([bar(d1, "09:30", 1.0)])]}, root)
+    chk("...the moment a session was asked kept exactly as the reply says it, its fraction of a second too", asked("1minute", "FRAC", root) == {d1: frac}
+        and frames("1minute", "FRAC", root)[0][0]["asked_at"] == frac, asked("1minute", "FRAC", root))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
