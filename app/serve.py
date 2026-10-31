@@ -766,7 +766,7 @@ def _stretch(q, res, eth):
         raise ValueError("a measure is asked as of a moment: b=<epoch ms>")
     cal = _XT.Calendar.xnys()
     parts, pool = _candles.parts_of_eth(eth)
-    b = int(g1("b")) * 1_000_000
+    b = _candles.known_by(int(g1("b")) * 1_000_000)[0]
     if g1("a") not in (None, ""):
         return int(g1("a")) * 1_000_000, b
     win = g1("win") or ""

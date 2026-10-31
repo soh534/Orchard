@@ -527,23 +527,24 @@
 
   // is valued there (during a session the candle under way as it stands, otherwise the last session's); one step back is the end of the
   // last whole candle. No "today" option: live is the cursor at its newest, with whatever windows are set.
-  // don't want the app to be slowed down because of candle information that comes in every 1 minute"): the panes value nothing under way
-  await step("the cursor at its right end stands at the last candle of the pane's size ended by the clock: the header says that candle's end, the tiles are valued there, the candle under way is the chart's alone; one step back is the candle before", async () => {
-    const was = $("slider").value, NAME = "the cursor at its right end stands at the last candle of the pane's size ended by the clock: the header says that candle's end, the tiles are valued there, the candle under way is the chart's alone; one step back is the candle before";
+  // its right end stands at the newest moment anything is known - the latest traded moment (the live edge) or, past it, the end of the last
+  // candle of the pane's size the clock has ended - its tiles valued as far as the data reaches by then; supersedes the 10-30 law (the panes
+  // stood at the last candle ended by the clock and valued nothing under way)
+  await step("the cursor at its right end stands at the newest moment anything is known - the live edge, or past it the last candle of the pane's size ended by the clock: the header says it, the tiles are valued there; one step back is the end of the last whole candle before it", async () => {
+    const was = $("slider").value, NAME = "the cursor at its right end stands at the newest moment anything is known - the live edge, or past it the last candle of the pane's size ended by the clock: the header says it, the tiles are valued there; one step back is the end of the last whole candle before it";
     let note = "";
     try {
       await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.n > 2; }, 30000);   // the edge known and the unit's slots laid
-      const clock = Date.now(), S = paneSlots("map"), kS = slotEndedBy(paneRes("map"), clock), settled = S.ends[kS];   // the last candle of the pane's size ended by the clock
+      const S = paneSlots("map"), res = paneRes("map"), ended = S.ends[slotEndedBy(res, Date.now())], newest = Math.max(_edge, ended);   // the latest traded moment, or the end of the last candle of the size the clock has ended when that is later
       const R = cursorRange("map");
       $("slider").value = R.hi; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
       note = "after the hand: cur=" + _cur.map + " paneT=" + nyLabel(paneT("map")) + " R.hiT=" + nyLabel(R.hiT) + " slider=" + $("slider").value + "/" + $("slider").max + " S.n=" + S.n + " lastEnd=" + nyLabel(S.ends[S.n - 1]) + " edge=" + nyLabel(_edge) + " · ";
-      await until(() => paneT("map") === settled && mapStamp("asof") === paneLabel("map", settled) && +(mapStamp("rows") || 0) > 10, 120000); paint();
-      const atSettled = paneT("map") === settled && R.hiT === settled, said = mapStamp("asof") === paneLabel("map", settled), tiles = +(mapStamp("rows") || 0);
-      const notUnderWay = settled <= clock && (S.n - 1 === kS || S.starts[kS + 1] >= settled);   // the candle under way, when there is one, lies after the cursor
+      await until(() => paneT("map") === newest && mapStamp("asof") === paneLabel("map", newest) && +(mapStamp("rows") || 0) > 10, 120000); paint();
+      const atNewest = paneT("map") === newest && R.hiT === newest, said = mapStamp("asof") === paneLabel("map", newest), tiles = +(mapStamp("rows") || 0);
       click($("back")); paint();
-      const back1 = paneT("map"), want = S.ends[Math.max(0, kS - 1)];
-      note += "settled " + nyLabel(settled) + " · header " + mapStamp("asof") + " · " + tiles + " tiles · one step back " + nyLabel(back1) + " (want " + nyLabel(want) + ")";
-      log(atSettled && said && tiles > 10 && notUnderWay && back1 === want, NAME, note);
+      const kB = slotEndedBy(res, newest), want = S.ends[kB] < newest ? S.ends[kB] : S.ends[Math.max(0, kB - 1)], back1 = paneT("map");   // inside a candle under way: the last whole candle's end; at a candle's end: the one before
+      note += "newest " + nyLabel(newest) + " (edge " + nyLabel(_edge) + ", ended by the clock " + nyLabel(ended) + ") · header " + mapStamp("asof") + " · " + tiles + " tiles · one step back " + nyLabel(back1) + " (want " + nyLabel(want) + ")";
+      log(atNewest && said && tiles > 10 && back1 === want, NAME, note);
     } catch (e) { log(false, NAME, "THREW: " + (e && e.message || e) + " · " + note); }
     finally { $("slider").value = was; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); }
   });
@@ -1652,7 +1653,7 @@
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); drawComoveView();
       const fr = cursorRange("pane");
-      const edgeK = slotEndedBy(paneRes("pane"), Date.now());   // the newest notch: the last candle of the pane's size ended by the clock (A PANE'S LIVE EDGE IS THE LAST CANDLE ENDED BY THE CLOCK, 2026-10-30)
+      const S_p = paneSlots("pane"), res_p = paneRes("pane"), edgeK = slotHolding(res_p, Math.max(_edge, S_p.ends[slotEndedBy(res_p, Date.now())]));   // the newest notch: the slot the newest moment anything is known stands in - the live edge, or the last candle of the pane's size ended by the clock when later (THE PANES FOLLOW THE MARKET, 2026-11-01)
       okF = fr.lo === c0 + 1 && fr.hi === edgeK && +cs.min === c0 + 1 && +cs.max === edgeK && +cs.value === c0 + 1;
       notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + edgeK + "), cursor " + cs.value);
       $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input"));

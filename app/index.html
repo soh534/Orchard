@@ -6707,8 +6707,8 @@ function cursorRange(kind) {
     if (fz && cw === "freeze") { back.push([sinceEnd(fz.b), "since freeze"]); }
     else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D"); }
   }
-  const settled = S.ends[slotEndedBy(res, Date.now())];
-  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), settled);
+  const newest = Math.max(lifeEnd(), S.ends[slotEndedBy(res, Date.now())]);
+  const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), newest);
   let loT = Math.min(nb, nf), hiT = nf;             // the range in moments (nothing legal: it collapses to the latest moment rather than locking the control)
   if (loT > hiT) { loT = hiT; }
   let lo = Math.min(last, slotEndingFrom(res, loT)), hi = Math.max(0, slotHolding(res, hiT));   // the slider's bounds: the unit's slots whose ends lie inside the range, and the one the newest moment stands in
