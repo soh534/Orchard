@@ -18,8 +18,9 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 import world as _world
+from memo import Memo
 
-_cache = {}          # (name, kind, floor, res, a, b, ...) -> {id: value|None}
+_cache = Memo(256)   # (name, kind, floor, res, a, b, ...) -> {id: value|None} (memo.py: the request threads share it, bounded)
 
 # Server-reported COMPUTE PROGRESS. A slow derivation writes (done, total) here keyed by a client-
 # supplied job id as it loops; the concurrent /progress endpoint (serve.py, ThreadingHTTPServer) serves
@@ -87,6 +88,43 @@ def _progdone(job):
 import threading as _threading
 _TL = _threading.local()                           # THE ROUTE'S JOB, BOUND TO ITS THREAD (2026-09-26): bind(job) at the route, tick(done, total) anywhere below it -
                                                    # an indicator walk, a stop walk, the backtest's day loop - reports and is cancellable with no plumbing through the calls
+
+
+class one_build:
+    """ONE BUILD PER KEY PER PROCESS, its wait cancellable (2026-09-06 in the co-move module; one definition since 2026-10-31 for the measures,
+    the trees, the chain aliases and the groupings' tables): the key's lock, taken with the asking job's cancel checked while it waits (a
+    waiter whose ask was cancelled stops at once - the build goes on for whoever asked it), its entry gone once nobody holds or waits for
+    it. A caller reads its cache, takes this, reads again, and builds only when still missing."""
+    _guard = _threading.Lock()
+    _locks = {}                                         # key -> [its lock, how many hold or wait for it]
+
+    def __init__(self, key):
+        self.key = key
+        self.ent = None
+
+    def __enter__(self):
+        with one_build._guard:
+            ent = one_build._locks.setdefault(self.key, [_threading.Lock(), 0])
+            ent[1] += 1
+        self.ent = ent
+        try:
+            while not ent[0].acquire(timeout=0.2):
+                check()
+        except BaseException:
+            self._leave()
+            raise
+        return self
+
+    def __exit__(self, *a):
+        self.ent[0].release()
+        self._leave()
+        return False
+
+    def _leave(self):
+        with one_build._guard:
+            self.ent[1] -= 1
+            if self.ent[1] == 0 and one_build._locks.get(self.key) is self.ent:
+                del one_build._locks[self.key]
 
 
 def bind(job):
@@ -834,22 +872,28 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     parts, _pool = _c.parts_of_eth(eth)
     key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"])
     cw_ = (int(cw), cwres or res) if cw else None                 # the crowd window: a count of candles of its own size
-    if key in _cache:
-        return _cache[key]
+    hit = _cache.get(key)
+    if hit is not None:
+        return hit
+    with one_build(("measure",) + key):                              # ONE BUILD PER KEY (2026-10-31): a second ask of a cold measure waits for the first's
+        hit = _cache.get(key)
+        if hit is not None:
+            return hit
+        return _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, key, cw_)
+
+
+def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, key, cw_):
+    """compute's work for a missing measure - under its key's one build only."""
     if name in LANGUAGE:                                               # a measure that is a line of the language: its table over the set, the column at the cursor
         import facts as _f
         n = XT.count(cal, a, b, res, parts)
         if n < 1:
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
-        out = _f.at(LANGUAGE[name](n), kind, res, b, parts)
-        _cache[key] = out
-        return out
+        return _cache.put(key, _f.at(LANGUAGE[name](n), kind, res, b, parts))
     if name not in _WHOLE and name not in _METRICS:
         import facts as _f
         if _f.value_spec(name):
-            out = _f.at(name, kind, res, b, parts)
-            _cache[key] = out
-            return out
+            return _cache.put(key, _f.at(name, kind, res, b, parts))
         import breadth as _br
         if _br.is_spec(name):
             raise ValueError("breadth is one number for the whole universe: it would colour every name the same - colour by each name's own distance above its SMA instead, the share of green is the breadth")
@@ -876,8 +920,7 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
             out = _dict(M, v)
     finally:
         _progdone(job)
-    _cache[key] = out
-    return out
+    return _cache.put(key, out)
 
 
 def bench_ret(ticker, res, a, b, eth="0", *, ds):
@@ -944,8 +987,8 @@ def drawdowns(thresh=0.10, *, ds):
 
 
 # ---------------------------------------------------------------- the List: rank rows, market rows, off-exchange rows ----------------
-_rankrows_cache = {}
-_list_cache = {}
+_rankrows_cache = Memo(64)                          # the List's rows and pages, bounded (memo.py: the request threads share them)
+_list_cache = Memo(64)
 CAP_TIERS = {"nano": (0.0, 50e6), "micro": (50e6, 300e6), "small": (300e6, 2e9), "large": (2e9, math.inf)}   # [lo, hi) $ market cap
 OFFEX_TIER_N = 150   # off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
 
@@ -1069,8 +1112,9 @@ def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None,
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
     key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), res, a, b, eth, ds["mtime"])
-    if key in _rankrows_cache:
-        return _rankrows_cache[key]
+    hit = _rankrows_cache.get(key)
+    if hit is not None:
+        return hit
     try:
         M = _world.matrix(ds, kind, floor, res, _whole_start(ds), b, parts, ids=names)
         j0, j1 = M.slots(a, b)
@@ -1080,7 +1124,7 @@ def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None,
     finally:
         _progdone(job)
     out = {"rows": rows, "red": _red_count(sr)}
-    _rankrows_cache[key] = out
+    _rankrows_cache.put(key, out)
     return out
 
 
@@ -1094,8 +1138,9 @@ def marketrows(res="1D", a=None, b=None, tier=None, eth="0", *, ds):
     if tier and tier not in CAP_TIERS:
         raise ValueError(f"unknown cap tier {tier!r}")
     key = ("marketrows", res, a, b, tier or "", eth, ds["mtime"])
-    if key in _list_cache:
-        return _list_cache[key]
+    hit = _list_cache.get(key)
+    if hit is not None:
+        return hit
     lo, hi = CAP_TIERS[tier] if tier else (0.0, math.inf)
     M = _world.matrix(ds, "full", 0.0, res, _reach_one(cal, a, b, res, parts, None), b, parts)
     j0, j1 = M.slots(a, b)
@@ -1123,7 +1168,7 @@ def marketrows(res="1D", a=None, b=None, tier=None, eth="0", *, ds):
         rows.append({"t": t, "label": m.get("label"), "name": m.get("name") or m.get("label"), "ret": ret, "dvol": float(dv), "volD": float(v[i] / 1e6),
                      "impact": ar / dv * 1e6, "depth": (dv / ar / 1e6) if ar > 1e-4 else None})
     out = {"rows": rows, "n": len(rows), "a": XT.wall(a)[:16], "b": XT.wall(b - 1)[:16]}
-    _list_cache[key] = out
+    _list_cache.put(key, out)
     return out
 
 
@@ -1137,8 +1182,9 @@ def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None
     if tier and tier not in CAP_TIERS:
         raise ValueError(f"unknown cap tier {tier!r}")
     key = ("offexrows", ("tier", tier) if tier else (tuple(sorted(names)) if names is not None else kind), float(floor), res, a, b, eth, ds["mtime"])
-    if key in _list_cache:
-        return _list_cache[key]
+    hit = _list_cache.get(key)
+    if hit is not None:
+        return hit
     try:
         ids = names
         if tier:
@@ -1168,7 +1214,7 @@ def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None
         out = {"rows": rows, "n": M.n, "failed": 0, "a": XT.wall(a)[:16], "b": XT.wall(b - 1)[:16]}
     finally:
         _progdone(job)
-    _list_cache[key] = out
+    _list_cache.put(key, out)
     return out
 
 
@@ -1198,5 +1244,46 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")
     chk(abs(cmf[0] - 1.0 / 3.0) < 1e-12, "money flow: ((c-l)-(h-c))/(h-l) per candle, volume-weighted over the window")
     chk(abs(_endpoints(M.vals("c", j0 - 1, j1))[1] - 0.15) < 1e-12, "an endpoints-only return ignores the gap: B 23/20-1 = +15%")
+    # ONE BUILD PER KEY (2026-10-31): eight askers of one missing key - one build; a waiter whose ask is cancelled stops waiting while the
+    # build goes on; the key's entry gone once nobody holds or waits for it
+    import threading as _th2
+    import time as _t2
+    built, got, kept_ = [], [], {}
+
+    def ask():
+        with one_build(("rig", 1)):
+            if "v" not in kept_:
+                built.append(1)
+                _t2.sleep(0.2)
+                kept_["v"] = object()
+            got.append(kept_["v"])
+    ts = [_th2.Thread(target=ask) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    chk(len(built) == 1 and len(got) == 8 and all(g is got[0] for g in got) and ("rig", 1) not in one_build._locks,
+        "one build per key: eight askers at once, one build, every asker the same value; the key's entry gone after")
+    stopped, holding = [], _th2.Event()
+
+    def builder():
+        with one_build(("rig", 2)):
+            holding.set()
+            _t2.sleep(1.0)
+
+    def waiter():
+        bind("rig-waiter")
+        try:
+            with one_build(("rig", 2)):
+                stopped.append("built")
+        except JobCancelled:
+            stopped.append("cancelled")
+        finally:
+            _progdone("rig-waiter")
+    tb = _th2.Thread(target=builder); tb.start(); holding.wait(5)
+    tw = _th2.Thread(target=waiter); tw.start(); _t2.sleep(0.1)
+    cancel_job("rig-waiter")
+    t_c = _t2.time(); tw.join(5); waited = _t2.time() - t_c
+    tb.join(5)
+    chk(stopped == ["cancelled"] and waited < 0.6 and ("rig", 2) not in one_build._locks,
+        "a waiter whose ask is cancelled stops within a checkpoint while the build goes on; the key's entry gone after (%s, %.2f s)" % (stopped, waited))
     print("PASS" if not fails else f"FAIL ({len(fails)})")
     sys.exit(1 if fails else 0)
