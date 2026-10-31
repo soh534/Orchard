@@ -12,11 +12,16 @@ writes only its own:
                content-addressed co-move files (a tree, a name registry: the file's name is the key of the content it was built from)
                are linked in - one file, two names; a proving instance never rewrites one, it writes a new key beside it
 
-  python app/proving.py              the frozen moment
-  python app/proving.py --selftest   the rig
+  the standing server   the dev checkout's code as a proving instance on PORT, kept warm by the supervisor and started again on a code
+               change and when the world is rebuilt (standing_env: made at each start); suite.py --standing runs steps on it
+
+  python app/proving.py                  the frozen moment
+  python app/proving.py --standing-env   the standing server's environment as JSON (its state written afresh, the shared trees linked)
+  python app/proving.py --selftest       the rig
 """
 import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +30,8 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import paths
 
 KEPT = paths.PROVING / "kept"
+STANDING = paths.PROVING / "standing"               # the standing proving server's own state
+PORT = 8780                                         # the standing proving server (its compute children N+1 .. N+3)
 
 
 def moment():
@@ -43,6 +50,43 @@ def env(base=None):
     return out
 
 
+def prepare(state, root):
+    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies and mixes and of the checkout's books (a
+    test's save or book never reaches them), its own machine ring. -> the environment that names them."""
+    state = Path(state)
+    state.mkdir(parents=True, exist_ok=True)
+    strat, mixes, bdefs = state / "strategies.json", state / "mixes.json", state / "books_defs"
+    strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
+    mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
+    bdefs.mkdir(parents=True, exist_ok=True)
+    for f in bdefs.glob("*.json"):
+        f.unlink()
+    for f in (Path(root) / "books").glob("*.json"):
+        (bdefs / f.name).write_bytes(f.read_bytes())
+    return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(strat), "ORCHARD_MIXES": str(mixes), "ORCHARD_BOOKS": str(bdefs),
+            "ORCHARD_RING": str(state / "ring_machine")}
+
+
+def code_stamp(root):
+    """The code a server runs, named: every app/ and library/ .py file's name and modification time, hashed - a server's own at its start,
+    the checkout's now; equal when the server runs the checkout as it stands."""
+    import hashlib
+    h = hashlib.sha1()
+    for d in ("app", "library"):
+        for p in sorted((Path(root) / d).glob("*.py")):
+            h.update(("%s/%s %d\n" % (d, p.name, p.stat().st_mtime_ns)).encode())
+    return h.hexdigest()[:16]
+
+
+def standing_env(root, log=print):
+    """The standing proving server's environment, made at each of its starts: pinned at the moment as it is now, its kept root the proving
+    home's (the shared trees linked in), its state written afresh."""
+    out = env({})
+    link_shared(log)
+    out.update(prepare(STANDING, root))
+    return out
+
+
 def link_shared(log=print):
     """Link the machine's content-addressed co-move files into the proving kept root - those not there yet. Returns the count linked."""
     import comove
@@ -55,10 +99,45 @@ def link_shared(log=print):
     n = 0
     for nm in (os.listdir(src) if src.exists() else []):
         if nm.startswith(comove._AGED_KINDS) and nm not in have:
-            os.link(src / nm, dst / nm)
-            n += 1
+            try:
+                os.link(src / nm, dst / nm)
+                n += 1
+            except FileExistsError:                     # linked meanwhile by another proving server's start: the state wanted
+                pass
     log("the proving kept root: %d content-addressed co-move files linked in (%d there before)" % (n, len(have)))
     return n
+
+
+def warm(port, log=print):
+    """What the world steps read, asked of a proving server before the steps run (2026-10-24; here since 2026-10-31, one list for the
+    suite's own server and the standing server, which asks it of itself once it listens): the world set's dollar volume and return
+    at the last kept day's close (the page's cursor on a kept day is its 1-day slot's end, the session's close - not the candle's end at
+    midnight: the ask must carry the step's own `b` or the server's cache never serves the step), its tree over the clustering window,
+    the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
+    a failure is logged, never fatal - the step will say so itself."""
+    import urllib.request
+    import urllib.parse
+    import dataset_query as dq
+    import exchange_time as XT
+    mx = dq._load()["matrix"]
+    closes = XT.closes_at(XT.Calendar.xnys(), [mx["starts"][-1], mx["starts"][-60]])   # THE STEP'S MOMENT: the page's cursor on a kept slot is its session's close - the calendar's own answer (the warm asks there, or the server's cache, keyed on b, never serves the step)
+    b_last, b_rank = int(closes[0]) // 1_000_000, int(closes[1]) // 1_000_000
+    asks = [("the world's dollar volume", "/derive?name=dollarvol&set=world&b=%d&win=-21&res=1D" % b_last),
+            ("the world's return", "/derive?name=return&set=world&b=%d&win=-21&res=1D" % b_last),
+            ("the world's tree", "/world?set=world&win=126&res=1D&b=%d" % b_last),
+            ("the world's territory scores", "/gderive?name=dollarvol&kind=tree&swin=-126&sres=1D&sb=%d&b=%d&win=-21&set=world&res=1D" % (b_last, b_last)),   # the tiling of the tree's boxes (a warm treemap step IS the territory scores): the world-universe step read it cold - 125, 170, 181 s in three gates against a 180 s budget (2026-10-27)
+            ("the S&P beta ranking", "/ranking?set=sp500&as_of=%d&measure=beta&window=21&res=1D" % b_rank),
+            ("the S&P beta derive", "/derive?name=beta&set=sp500&b=%d&win=-21&res=1D" % b_rank)]
+    t0 = time.time()
+    for what, path in asks:
+        t1 = time.time()
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d%s&job=warm-%s" % (port, path, urllib.parse.quote(what)), timeout=900) as r:
+                n = len(r.read())
+            log("warm %s: %d B in %.0f s" % (what, n, time.time() - t1))
+        except Exception as ex:
+            log("warm %s: %s" % (what, str(ex)[:120]))
+    log("warm the server: %.0f s" % (time.time() - t0))
 
 
 def _selftest():
@@ -100,6 +179,25 @@ def _selftest():
             KEPT, comove.CACHE_DIR = was_k, was_c
     print(("PASS " if c2 else "FAIL ") + "the trees and registries linked once (one file, two names), the chains (mutable memory) never; a second pass links nothing")
     ok &= c2
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "checkout"
+        (root / "app").mkdir(parents=True)
+        (root / "library").mkdir()
+        (root / "books").mkdir()
+        (root / "books" / "b1.json").write_text("{}")
+        f = root / "library" / "x.py"
+        f.write_text("x = 1\n")
+        s1, s1b = code_stamp(root), code_stamp(root)
+        os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 1_000_000_000))
+        s2 = code_stamp(root)
+        st = Path(td) / "state"
+        (st / "books_defs").mkdir(parents=True)
+        (st / "books_defs" / "made_by_a_test.json").write_text("{}")
+        e2 = prepare(st, root)
+        c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == ["b1.json"]
+              and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and e2["ORCHARD_STATE"] == str(st))
+    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied)")
+    ok &= c3
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 
@@ -107,4 +205,8 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
+    if "--standing-env" in sys.argv:
+        import json
+        print(json.dumps(standing_env(HERE.parent, log=lambda *_: None)))
+        sys.exit(0)
     print("the frozen moment:", moment())

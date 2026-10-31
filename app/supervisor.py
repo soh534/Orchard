@@ -226,11 +226,12 @@ class Child:
     """One supervised process: its spec, its log, its restart discipline. `blocked` (optional) answers why the child must NOT
     start right now - a foreign process holding its place - and the child waits, saying so, until that clears."""
 
-    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5):
+    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5, env_fn=None):
         self.name = name
         self.argv = [str(a) for a in argv]
         self.cwd = str(cwd)
         self.env = dict(env or {})
+        self.env_fn = env_fn                          # AN ENVIRONMENT MADE AT EACH START (2026-10-31): the standing proving server's moment is the moment as it is when it starts
         self.blocked = blocked
         self.probe = probe                            # THE LIVENESS LADDER (2026-09-28): a callable that says whether the running child answers; asked every probe_every seconds,
         self.probe_every = probe_every                # and only probe_misses misses IN A ROW restart it (a process that is alive but silent for minutes - the gateway hung after
@@ -254,8 +255,8 @@ class Child:
     def alive(self):
         return self.p is not None and self.p.poll() is None
 
-    def start(self):
-        env = dict(os.environ, **self.env)
+    def start(self, extra=None):
+        env = dict(os.environ, **self.env, **(extra or {}))
         env.setdefault("PYTHONIOENCODING", "utf-8")
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # no console of its own (a console child of a windowless parent would get a fresh window, 2026-09-27)
         self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
@@ -341,7 +342,19 @@ class Child:
                 self.log.write("supervisor: not started - " + reason)
                 slog.write("%s not started - %s" % (self.name, reason))
             return
-        self.start()
+        extra = None
+        if self.env_fn is not None:
+            try:
+                extra = self.env_fn()
+            except Exception as ex:                   # not made: said, and tried again after the crash wait (the world not built yet, a checkout mid-edit)
+                reason = "its environment could not be made: %s" % str(ex)[:200]
+                if reason != self.block_reason:
+                    self.block_reason = reason
+                    self.log.write("supervisor: not started - " + reason)
+                    slog.write("%s not started - %s" % (self.name, reason))
+                self.next_start = now + CRASH_WAIT
+                return
+        self.start(extra)
 
     def status(self):
         now = time.time()
@@ -445,6 +458,31 @@ def dev_child(live, sup_pid):
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
 
 
+def proving_child(live, sup_pid):
+    """THE STANDING PROVING SERVER (2026-10-31: an alone-run = the step's seconds, no warm-up): the dev checkout (dev.json)
+    served as a proving instance on proving.PORT the way the dev server is (serve.py --worker: a code change exits 3 and it starts again on
+    the new code; a proving worker exits 3 too when the world is rebuilt), its environment made at each start by the checkout's own
+    proving.py --standing-env (pinned at the moment as it is then, its kept root the proving home's, its state written afresh). None without
+    a dev checkout."""
+    cfg = kept_read(sup_dir() / "dev.json", None, None)
+    if not cfg or not cfg.get("path"):
+        return None
+    dev = Path(cfg["path"])
+    import proving as _pv
+    port = _pv.PORT
+    base = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL)}
+
+    def made():
+        r = subprocess.run([PY, str(dev / "app" / "proving.py"), "--standing-env"], cwd=str(dev), env=dict(os.environ, PYTHONIOENCODING="utf-8", **base),
+                           capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise RuntimeError(((r.stderr or "") + (r.stdout or "")).strip()[-300:] or "exit %d" % r.returncode)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    return Child("proving", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=base, env_fn=made,
+                 blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "proving.py").exists()
+                 else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
+
+
 def set_dev(arg):
     """--set-dev PATH: the dev server serves that checkout from the supervisor's next start; --set-dev none: no dev server."""
     p = sup_dir() / "dev.json"
@@ -496,6 +534,9 @@ def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     dv = dev_child(live, sup_pid)
     if dv is not None:
         kids.append(dv)
+    pv = proving_child(live, sup_pid)
+    if pv is not None:
+        kids.append(pv)
     kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,
                       blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
     return kids
@@ -1489,6 +1530,20 @@ def _selftest():
     c3.tick(slog)
     check("and starts once the block clears", c3.alive() and c3.block_reason is None)
     c3.stop()
+    made_to = tmp / "env_made.txt"
+    c5 = Child("c5", [py, "-c", "import os, pathlib; pathlib.Path(os.environ['ENV_RIG']).write_text(os.environ['ENV_RIG_V'])"], cwd=tmp,
+               env_fn=lambda: {"ENV_RIG": str(made_to), "ENV_RIG_V": "made"})
+    c5.tick(slog)
+    if c5.p is not None:
+        c5.p.wait(10)
+
+    def _no_env():
+        raise RuntimeError("no world yet")
+    c6 = Child("c6", [py, "-c", "print(1)"], cwd=tmp, env_fn=_no_env)
+    c6.tick(slog)
+    check("AN ENVIRONMENT MADE AT EACH START (2026-10-31): what env_fn makes reaches the child; one not made leaves it unstarted, saying why, "
+          "tried again after the crash wait", made_to.exists() and made_to.read_text() == "made" and (not c6.alive())
+          and c6.block_reason == "its environment could not be made: no world yet" and c6.next_start > time.time())
     answers = {"ok": False}
     c4 = Child("c4", [py, "-c", "import time; time.sleep(30)"], cwd=tmp, probe=lambda: answers["ok"], probe_every=0.0, probe_misses=3)
     c4.tick(slog); time.sleep(0.3)

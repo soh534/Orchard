@@ -16,7 +16,10 @@ THE SUITE STANDS ON THE FROZEN WORLD (2026-10-31): its server is a proving insta
 end of the world's last candle, every read cut there, nothing asked of the archive or a feed, its kept derivations in the proving home -
 and the page's clock is installed at that moment, running from there. Nothing it reads changes under it and nothing of the live
 server's is held: it waits for nothing, warms nothing from the feed, and runs beside a live session.
-  options: --port N (default 8795; the server's compute children take N+1 .. N+3)  --keep (leave the server up afterwards)
+THE STANDING PROVING SERVER (2026-10-31): --standing runs the steps on the server the supervisor keeps warm (app/proving.py PORT: the dev
+checkout's code on the frozen world) - its throwaway state written afresh, and only once it runs the checkout's code as it stands at the
+moment as it is now - so a step alone takes its own seconds, not a server's start and warm-up.
+  options: --port N (default 8795; the server's compute children take N+1 .. N+3)  --keep (leave the server up afterwards)  --standing
            --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default 2400 - the one long step, every gesture at every size, is ~630 s of its own client waits; the gate's colder server took the whole run past the old 1500 on 2026-10-13)
 
@@ -78,78 +81,59 @@ def wait_up(port, secs=180):
 
 
 
-def warm_server(port, log=print):
-    """What the world steps read, asked of the test server before the page opens (2026-10-24): the world set's dollar volume and return
-    at the last kept day's close (the page's cursor on a kept day is its 1-day slot's end, the session's close - not the candle's end at
-    midnight: the ask must carry the step's own `b` or the server's cache never serves the step), its tree over the clustering window,
-    the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
-    a failure is logged, never fatal - the step will say so itself."""
-    import urllib.request
-    import urllib.parse
-    import dataset_query as dq
-    import exchange_time as XT
-    mx = dq._load()["matrix"]
-    ends = mx["ends"]
-    _pre, _op, cl, post = XT.day_parts(XT.Calendar.xnys())
-    day_of = {int(p_) // 1_000_000: k for k, p_ in enumerate(post)}             # a kept day by its candle's end (midnight after it)
-    at_close = lambda e: int(cl[day_of[int(e) // 1_000_000]]) // 1_000_000     # THE STEP'S MOMENT: the page's day cursor is the 1-day slot's end, the session's close (16:00 New York) - the warm asks there, or the server's cache (keyed on b) never serves the step
-    b_last, b_rank = at_close(ends[-1]), at_close(ends[-60])
-    asks = [("the world's dollar volume", "/derive?name=dollarvol&set=world&b=%d&win=-21&res=1D" % b_last),
-            ("the world's return", "/derive?name=return&set=world&b=%d&win=-21&res=1D" % b_last),
-            ("the world's tree", "/world?set=world&win=126&res=1D&b=%d" % b_last),
-            ("the world's territory scores", "/gderive?name=dollarvol&kind=tree&swin=-126&sres=1D&sb=%d&b=%d&win=-21&set=world&res=1D" % (b_last, b_last)),   # the tiling of the tree's boxes (a warm treemap step IS the territory scores): the world-universe step read it cold - 125, 170, 181 s in three gates against a 180 s budget (2026-10-27)
-            ("the S&P beta ranking", "/ranking?set=sp500&as_of=%d&measure=beta&window=21&res=1D" % b_rank),
-            ("the S&P beta derive", "/derive?name=beta&set=sp500&b=%d&win=-21&res=1D" % b_rank)]
-    t0 = time.time()
-    for what, path in asks:
-        t1 = time.time()
-        try:
-            with urllib.request.urlopen("http://127.0.0.1:%d%s&job=warm-%s" % (port, path, urllib.parse.quote(what)), timeout=900) as r:
-                n = len(r.read())
-            log("warm %s: %d B in %.0f s" % (what, n, time.time() - t1))
-        except Exception as ex:
-            log("warm %s: %s" % (what, str(ex)[:120]))
-    log("warm the server: %.0f s" % (time.time() - t0))
-
-
-def run(port=8795, keep=False, timeout=2400, log=print, only=None):
-    busy = busy_ports(port)
-    if busy:
-        log("FAIL port %s already answers - the suite tests only the server it starts: stop what holds it or give another --port" % ", ".join(map(str, busy)))
-        return False
+def standing_ready(port, log=print, secs=300):
+    """The standing proving server, once it runs the checkout's code as it stands (proving.code_stamp) at the moment as it is now: its
+    moment (epoch ms), or None past `secs` (said)."""
     import proving
-    env = proving.env()                                          # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
-    proving.link_shared(log)
-    now_ms = int(env["ORCHARD_NOW"])
-    log("the frozen world: the machine's data as of %s (the end of the world's last candle)" % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)))
+    want_code, want_now = proving.code_stamp(ROOT), proving.moment()
+    t0, said = time.time(), None
+    while time.time() - t0 < secs:
+        try:
+            got = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/proving" % port, timeout=10).read())
+        except Exception as ex:
+            got = {"error": str(ex)[:120]}
+        if got.get("code") == want_code and got.get("now") == want_now:
+            return want_now
+        line = "waiting for the standing server: %s" % (got.get("error") or "it runs code %s (the checkout's %s) at %s (the moment %s)" % (got.get("code"), want_code, got.get("now"), want_now))
+        if line != said:
+            log(line)
+            said = line
+        time.sleep(3)
+    log("FAIL the standing server did not come to the checkout's code at the moment in %d s - is the supervisor keeping it (%s)?" % (secs, said))
+    return None
+
+
+def run(port=8795, keep=False, timeout=2400, log=print, only=None, standing=False):
+    import proving
     import paths
-    env.setdefault("ORCHARD_STATE", str(paths.verify_state(ROOT)))
-    env["PYTHONIOENCODING"] = "utf-8"
-    Path(env["ORCHARD_STATE"]).mkdir(parents=True, exist_ok=True)
-    strat = Path(env["ORCHARD_STATE"]) / "strategies.json"   # THE TEST SERVER'S OWN SAVED STRATEGIES (2026-10-16): a throwaway copy of the machine's list - a test save never reaches it
-    strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
-    env["ORCHARD_STRATEGIES"] = str(strat)
-    mixes = Path(env["ORCHARD_STATE"]) / "mixes.json"            # THE TEST SERVER'S OWN SAVED MIXES (2026-10-24): the same throwaway rule
-    mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
-    env["ORCHARD_MIXES"] = str(mixes)
-    bdefs = Path(env["ORCHARD_STATE"]) / "books_defs"            # THE TEST SERVER'S OWN BOOKS (2026-10-25): a throwaway copy of the repo's books/*.json - a book made from the pane in a test never reaches git
-    bdefs.mkdir(parents=True, exist_ok=True)
-    for f in bdefs.glob("*.json"):
-        f.unlink()
-    for f in (ROOT / "books").glob("*.json"):
-        (bdefs / f.name).write_bytes(f.read_bytes())
-    env["ORCHARD_BOOKS"] = str(bdefs)
-    env["ORCHARD_RING"] = str(Path(env["ORCHARD_STATE"]) / "ring_machine")   # THE TEST SERVER'S OWN MACHINE RING (2026-10-28): its video never reaches the machine's ring
-    slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
-    srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
-                           creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    if standing:                                                 # THE STANDING PROVING SERVER: its state written afresh, then the steps on it once it runs this code at this moment
+        port = proving.PORT
+        proving.prepare(proving.STANDING, ROOT)
+        now_ms = standing_ready(port, log)
+        if now_ms is None:
+            return False
+        srv, slog = None, None
+    else:
+        busy = busy_ports(port)
+        if busy:
+            log("FAIL port %s already answers - the suite tests only the server it starts: stop what holds it or give another --port" % ", ".join(map(str, busy)))
+            return False
+        env = proving.env()                                      # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
+        proving.link_shared(log)
+        now_ms = int(env["ORCHARD_NOW"])
+        env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or paths.verify_state(ROOT)), ROOT))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
+        env["PYTHONIOENCODING"] = "utf-8"
+        slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
+        srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
+                               creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    log("the frozen world: the machine's data as of %s (the end of the world's last candle)%s" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)), " - the standing server" if standing else ""))
     fails = []
     known = known_prefixes()
     try:
-        if not wait_up(port):
+        if srv is not None and not wait_up(port):
             log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
             return False
-        warm_server(port, log)                                   # the world steps' reads, asked before any timed step (2026-10-24)
+        proving.warm(port, log)                                   # the world steps' reads, asked before any timed step (2026-10-24)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
@@ -193,7 +177,7 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
         log("RESULT: %d/%d passed · %d known failures · %d new failures%s" % (result["passed"], result["total"], (result["total"] - result["passed"]) - len(fails), len(fails), " · ALL PASS" if not fails else ""))
         return not fails
     finally:
-        if not keep:
+        if srv is not None and not keep:
             try:
                 srv.terminate()
                 srv.wait(timeout=15)
@@ -202,7 +186,8 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
                     srv.kill()
                 except Exception:
                     pass
-        slog.close()
+        if slog is not None:
+            slog.close()
 
 
 def _selftest():
@@ -232,4 +217,4 @@ if __name__ == "__main__":
     port = int(a[a.index("--port") + 1]) if "--port" in a else 8795
     tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 2400
     only = a[a.index("--only") + 1] if "--only" in a else None
-    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only) else 1)
+    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only, standing="--standing" in a) else 1)
