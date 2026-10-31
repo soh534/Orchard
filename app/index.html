@@ -616,8 +616,9 @@
   #stockHead .x { margin-left: auto; cursor: pointer; }
   #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }   /* the panes keep a readable height (2026-10-07): when they outgrow a short chart the body scrolls */
   .cpane { display: flex; flex-direction: column; flex: 0 0 auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT, 2026-10-31): header, price, volume, subpanes, grip; a stacked block has its own height (the grip), the panes share it by their weights */
-  .cpane.solo { flex: 1 1 auto; min-height: 0; border-bottom: 0; height: auto !important; }   /* a list of one fills the chart area */
-  .cpane.solo > .chdr, .cpane.solo > .cgrip { display: none; }   /* the single chart is named by the page header; its height is the area's */
+  .cpane.shared { flex: 1 1 0; min-height: 0; height: auto !important; }   /* THE SINGLE CHART'S LIST SHARES THE AREA (2026-10-31): the single chart and its companions are flex children of the chart area, each weighted by its panes (flex-grow set per block) */
+  .cpane.lead { border-bottom: 0; }
+  .cpane.lead.shared > .chdr, .cpane.shared > .cgrip { display: none; }   /* the single chart's own header is the page's; a stack's lead (SPY) names itself like every block */   /* the single chart is named by the page header; a shared block's height is the area's share, no grip */
   .chdr { font-size: 11px; color: var(--ink-3); padding: 3px 6px 1px; flex: 0 0 auto; }
   .chdr b { color: var(--ink); cursor: pointer; }
   .chdr b:hover { color: var(--blue-2); }
@@ -626,8 +627,9 @@
   .cprice { flex: 4 1 0; min-height: 0; width: 100%; display: block; cursor: grab; }
   .cvol { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
-  .cpane.solo > .cprice { min-height: 160px; }
-  .cpane.solo > .subpane { min-height: 110px; }
+  .cpane.lead > .cprice { min-height: 160px; }
+  .cpane.shared:not(.lead) > .cprice { min-height: 110px; }   /* a companion keeps a readable height in a short chart */
+  .cpane.lead > .subpane { min-height: 110px; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: var(--splitter); }
   #stockPeriod, #stockStep { font-size: 11px; color: var(--ink-3); display: inline-flex; gap: 2px; align-items: center; }
   #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn, #clustersBtn { background: var(--splitter); color: var(--ink-3); border: 1px solid var(--border-2); border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
@@ -1431,10 +1433,16 @@ function lineagesGet(set, b, win, res, cad) {
     .then(d => {
       if (d && d.aborted) { return; }
       _lineCache[k] = d.error ? { err: d.error, lineages: [] } : d.computing ? { computing: true, done: d.done, total: d.total, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
+      lineagesDue(k);
       _stockKey = ""; render();
     })
-    .catch(e => { _lineCache[k] = { err: "the lineages did not arrive (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; render(); });
+    .catch(e => { _lineCache[k] = { err: "the lineages did not arrive (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; lineagesDue(k); render(); });
   return hit || null;
+}
+function lineagesDue(k) {                          // a lineages reply on its way (computing, or not arrived) is asked again when due - by the page itself, not by whatever next redraws it
+  const e = _lineCache[k];
+  if (!e || !e.retryAt) { return; }
+  setTimeout(() => { if (_lineCache[k] === e) { _stockKey = ""; render(); } }, Math.max(250, e.retryAt - performance.now() + 50));
 }
 function superGet(set, i, win, res) {
   const k = [set, curKey(i), win, res].join("|"), hit = _superCache[k];
@@ -3376,7 +3384,19 @@ function chartLoading(ch, msg) {                   // the one loading/empty stat
   ch.bv = null; ch.vx = null; ch.subxs = [];
   ch.px = plotPane(ch.price, 0, 0, { lines: [], vpLoading: msg });
   d3.select(ch.vol).selectAll("*").remove();
-  for (const s of ch.subs) { d3.select(s).selectAll("*").remove(); }   // the panes' frames stay, emptied, so the layout does not jump while the candles load
+  const want = [];
+  for (const r of indRequests(0, 0, ch.t)) { if (r.kind === "pane" && r.d && !want.some(d => d.id === r.d.id)) { want.push(r.d); } }
+  const have = new Map(ch.subs.map(svg => [svg.dataset.wkey, svg]));
+  const subs = [];
+  for (const d of want) {
+    let svg = have.get("ind" + d.id);
+    if (!svg) { svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("class", (d.auto ? "subpane sig" : "subpane") + (d.key === "sweff" ? " thin" : "")); svg.dataset.wkey = "ind" + d.id; svg._ch = ch; }
+    subs.push(svg);
+  }
+  for (const svg of ch.subs) { if (!subs.includes(svg)) { svg.remove(); } }
+  for (const svg of subs) { ch.box.insertBefore(svg, ch.grip); }   // in the chips' order, after the price and volume panes, before the grip (a node already there is moved into place)
+  ch.subs = subs;
+  for (const svg of ch.subs) { const d = want.find(x => "ind" + x.id === svg.dataset.wkey); plotPane(svg, 0, 0, { lines: [{ name: indLabel(d) + " \u2026", arr: [], color: d.color, w: 1 }] }); }   // the frame named by its chip, empty
   layoutChartPanes(ch);
 }
 function instFromBv(bv, base) {
@@ -4102,7 +4122,7 @@ $("ddSplit").addEventListener("mousedown", e => {            // strategy panel: 
   const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 });
-function _paneDef(key) { return key === "price" ? 4 : key === "vol" ? 1 : 2; }
+function _paneDef(key, ch) { return key === "price" ? (ch && ch.shared && !ch.lead ? 1.5 : 4) : key === "vol" ? 1 : 2; }   // a companion's price pane at the weight the index pane always had beside the single chart
 function _paneList(ch) {                          // a chart's panes top-to-bottom with their weight keys (THE CHART IS AN OBJECT, 2026-10-31)
   const list = [{ el: ch.price, key: "price" }];
   if (ch.vol.style.display !== "none") { list.push({ el: ch.vol, key: "vol" }); }
@@ -4112,7 +4132,8 @@ function _paneList(ch) {                          // a chart's panes top-to-bott
 function layoutChartPanes(ch) {                   // apply stored heights + a drag handle between each pair of panes, inside the chart's own block
   ch.box.querySelectorAll(".hsplit").forEach(el => el.remove());
   const panes = _paneList(ch);
-  panes.forEach(p => { p.el.style.flexGrow = (paneWeights[p.key] != null ? paneWeights[p.key] : _paneDef(p.key)); });
+  panes.forEach(p => { p.el.style.flexGrow = (paneWeights[p.key] != null && !(p.key === "price" && ch.shared && !ch.lead) ? paneWeights[p.key] : _paneDef(p.key, ch)); });
+  ch.box.style.flexGrow = ch.shared ? String(panes.reduce((s, p) => s + (+p.el.style.flexGrow || 0), 0)) : "";   // THE SINGLE CHART'S LIST SHARES THE AREA (2026-10-31): a shared block's share of the chart area is the sum of its panes' weights
   for (let i = 0; i < panes.length - 1; i++) {
     const a = panes[i], b = panes[i + 1];
     const sp = document.createElement("div");
@@ -4124,9 +4145,9 @@ function layoutChartPanes(ch) {                   // apply stored heights + a dr
 function startPaneDrag(e, ch, a, b) {
   e.preventDefault();
   const panes = _paneList(ch);
-  const totalW = panes.reduce((s, p) => s + (+p.el.style.flexGrow || _paneDef(p.key)), 0);
+  const totalW = panes.reduce((s, p) => s + (+p.el.style.flexGrow || _paneDef(p.key, ch)), 0);
   const pxPerW = (ch.box.clientHeight || 1) / totalW;
-  const y0 = e.clientY, wA0 = +a.el.style.flexGrow || _paneDef(a.key), wB0 = +b.el.style.flexGrow || _paneDef(b.key);
+  const y0 = e.clientY, wA0 = +a.el.style.flexGrow || _paneDef(a.key, ch), wB0 = +b.el.style.flexGrow || _paneDef(b.key, ch);
   const onMove = ev => {
     let dW = (ev.clientY - y0) / pxPerW;
     dW = Math.max(-(wA0 - 0.3), Math.min(wB0 - 0.3, dW));   // keep both panes >= 0.3 weight
@@ -4256,7 +4277,7 @@ function chartObj(t) {                             // the chart of a subject: ma
   const price = document.createElementNS("http://www.w3.org/2000/svg", "svg"), vol = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   box.className = "cpane"; hdr.className = "chdr"; grip.className = "cgrip"; price.setAttribute("class", "cprice"); vol.setAttribute("class", "cvol");
   box.appendChild(hdr); box.appendChild(price); box.appendChild(vol); box.appendChild(grip);
-  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, pending: false, src: null, px: null, vx: null, subxs: [], key: "", hdrHtml: "", solo: false, lead: false };
+  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, pending: false, src: null, px: null, vx: null, subxs: [], key: "", hdrHtml: "", shared: false, lead: false };
   price._ch = ch; vol._ch = ch; box._ch = ch;
   grip.addEventListener("mousedown", e => {        // a stacked block's height, mouse-adjustable; persists with the view
     e.preventDefault();
@@ -4279,19 +4300,19 @@ function chartsSweep(keep) {
 }
 function drawOneChart(ch, r, interval, common) {              // ONE CHART'S PICTURE: its header, then its panes - drawn again only when something of its own changed (the memo key); its cursor line moves every frame
   const t = ch.t, inst = INSTR[t], own = r.own, legs = (_btLegsBy && _btLegsBy.get(t)) || [], adds = (_btAddsBy && _btAddsBy.get(t)) || [];
-  const hdrHtml = ch.solo ? "" : `<b data-tk="${t}" title="${inst && inst.synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
+  const hdrHtml = (ch.lead && ch.shared) ? "" : `<b data-tk="${t}" title="${inst && inst.synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
     + (r.wait ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null)));   // the window's gain and the gap vs SPY from the one /gains reply
   if (ch.hdrHtml !== hdrHtml) { ch.hdrHtml = hdrHtml; ch.hdr.innerHTML = hdrHtml; }
   ch.src = r.st || null;
   const vm = $("viewMode").value, bare = !!(r.bv && r.bv.n) && (r.b < r.a || r.bv.candleFrom(r.a) < 0 || r.bv.candleFrom(r.a) > r.bv.candleTo(r.b));   // no candle in the window's slots (the name's history lies wholly before or after it)
   const yl = (yLock && yLock.tk === t) ? yLock : null;
-  const key = [t, r.st ? JSON.stringify(r.st._args) + ":" + (r.bv ? r.bv.n : 0) : r.wait, r.a, r.b, r.pending, ch.solo, ch.lead, ch.subs.length, _chartH[t] || 0, (yl ? yl.lo + "~" + yl.hi : ""), legs.map(L => L.inIdx + ">" + L.outIdx).join(","), adds.length, common].join("|");   // THE PASS READS NO LAYOUT (2026-10-31): no size in the key - a pane's size change is the observer's to report (it clears the key); the page-wide part (common) is built once per pass
+  const key = [t, r.st ? JSON.stringify(r.st._args) + ":" + (r.bv ? r.bv.n : 0) : r.wait, r.a, r.b, r.pending, ch.shared, ch.lead, ch.subs.length, _chartH[t] || 0, (yl ? yl.lo + "~" + yl.hi : ""), legs.map(L => L.inIdx + ">" + L.outIdx).join(","), adds.length, common].join("|");   // THE PASS READS NO LAYOUT (2026-10-31): no size in the key - a pane's size change is the observer's to report (it clears the key); the page-wide part (common) is built once per pass
   if (key !== ch.key) {                            // redraw only on change; the cursor moves every render
     ch.key = key;
-    if (!ch.solo) {                                // a stacked block's height: its own (the grip), else room for its panes (the price pane, the volume pane where the series has volume, each subpane)
+    if (!ch.shared) {                              // a stacked block's height: its own (the grip), else room for its panes (the price pane, the volume pane where the series has volume, each subpane)
       const h = _chartH[t] || (110 + ((r.bv && r.bv.v && r.bv.v.some(x => x != null)) ? 38 : 0) + 60 * ch.subs.length);
       if (ch.box.style.height !== h + "px") { ch.box.style.height = h + "px"; }
-    } else if (ch.box.style.height) { ch.box.style.height = ""; }
+    } else if (ch.box.style.height) { ch.box.style.height = ""; }   // a shared block's height is its share of the area (layoutChartPanes sets its weight)
     if (r.wait) { chartLoading(ch, r.wait); }
     else if (own && r.st.own && r.st.own.none) { chartLoading(ch, "\u00f7 " + ownLabel(own) + " is undefined for " + t + ": " + r.st.own.none + " \u2014 pick another lens, or price"); }   // the lens has nothing to draw for this name
     else if (!r.bv.n) { chartLoading(ch, own ? "\u00f7 " + ownLabel(own) + ": a line of one value a trading day has no candles inside a day - pick a candle size of whole trading days, or price" : "no candles for " + tickerOf(t) + " in this stretch of time"); }
@@ -4306,7 +4327,7 @@ function drawOneChart(ch, r, interval, common) {              // ONE CHART'S PIC
       renderCandles(ch, r.bv, instFromBv(r.bv, inst), r.a, r.b, yl, r.pending ? "\u27f3 loading the candles around the window\u2026" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds));
     }
   }
-  ch.a = r.a; ch.b = r.b; ch.pending = !!r.pending;
+  ch.a = r.a; ch.b = r.b; ch.pending = !!r.pending; ch.rowBv = r.bv && r.bv.n ? r.bv : null;   // the window's slots over the series at hand - drawn or still loading (the page's bar space reads them, as the gestures do)
   const cm = cursorMoment(), ck = cm + "|" + ch.key;
   if (ch.curKey === ck) { return; }                // the cursor line stands where it was: the moment and the picture are the same (THE PASS READS NO LAYOUT, 2026-10-31)
   ch.curKey = ck;
@@ -4520,7 +4541,7 @@ function drawStock(t) {                            // THE CHART AREA DRAWS ITS L
   $("watchAdd").style.display = "none"; $("stockFollow").innerHTML = "";
   }
   // THE BLOCKS: made once, placed in order, drawn when something of their own changed; the rest swept with their asks
-  const solo = ordered.length === 1, force = _stockKey === "";
+  const shared = !stack, force = _stockKey === "";   // THE SINGLE CHART'S LIST SHARES THE AREA (2026-10-31): the single chart and its companions share the chart area by their panes' weights; a stack's blocks have their own heights
   _stockKey = "drawn";
   const vm0 = $("viewMode").value, common = [$("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, vm0, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, panelOpen, $("volDollar").checked, $("ethMode").value, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // the page-wide part of every chart's memo key, read once per pass
   chartsSweep(new Set(ordered.map(r => r.tk)));
@@ -4528,25 +4549,25 @@ function drawStock(t) {                            // THE CHART AREA DRAWS ITS L
     const ch = chartObj(r.tk);
     if (body.children[k] !== ch.box) { body.insertBefore(ch.box, body.children[k] || null); }   // its place in the order; a block already in its place is left alone
     const isLead = r.tk === lead;
-    ch.solo = solo; ch.lead = isLead; ch.box.classList.toggle("solo", solo);
+    ch.shared = shared; ch.lead = isLead; ch.box.classList.toggle("shared", shared); ch.box.classList.toggle("lead", isLead);
     if (ch.price.id !== (isLead ? "priceChart" : "")) { ch.price.id = isLead ? "priceChart" : ""; ch.vol.id = isLead ? "volChart" : ""; ch.key = ""; }   // the lead chart's panes carry the page's names: the y-lock, the ring and the suite read them there
     if (force) { ch.key = ""; }
     drawOneChart(ch, r, interval, common);
   });
   const L = _charts.get(lead);
   _shownBv = L && L.bv && L.bv.n ? L.bv : null;
-  _drawnWin = L && L.bv && L.bv.n ? { bv: L.bv, a: L.a, b: L.b, pending: L.pending } : null;
+  _drawnWin = L && L.rowBv ? { bv: L.rowBv, a: L.a, b: L.b, pending: L.pending } : null;   // THE WINDOW'S SLOTS whether its candles have landed or not (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29): a drag past the stretch keeps its count while they load
   if (yLock && !stack && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
   chartBusy(lead, interval);                     // AFTER the frame issued its requests (before them nothing is in flight yet, and nothing re-renders during the wait); the bar ticks itself and each store's onLand redraws
   // THE RANGE LINE: the lead's window and gain; what is still on its way
   const stillN = ordered.filter(r => !r.bv || r.pending).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading
   if (R0 && R0.bv && R0.bv.n && R0.b >= R0.a) {
     const bv = R0.bv, fig = R0.fig, lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && R0.b === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
-    $("stockRange").innerHTML = bv.labelAt(Math.max(0, R0.a)) + " \u2192 " + bv.labelAt(R0.b) + " \u00b7 " + (R0.b - Math.max(0, R0.a) + 1) + " candles" + (solo ? "" : " \u00b7 " + interval)
+    $("stockRange").innerHTML = bv.labelAt(Math.max(0, R0.a)) + " \u2192 " + bv.labelAt(R0.b) + " \u00b7 " + (R0.b - Math.max(0, R0.a) + 1) + " candles" + (stack ? " \u00b7 " + interval : "")
       + _gainHtml(tickerOf(lead), fig && fig.gain) + (lead === held("SPY") ? "" : _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex))   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29)
       + (liveTail ? ' <span style="color:var(--amber)">\u00b7 last candle under way (the feed runs 15 minutes behind)</span>' : "")
-      + (stillN && !solo ? ` <span style="color:var(--yellow)">\u00b7 ${stillN} of ${ordered.length} lines still loading over this window\u2026 (each series fetched once)</span>` : "")
-      + (!G && !solo ? ' <span style="color:var(--yellow)">\u00b7 ranking\u2026</span>' : "")
+      + (stillN && stack ? ` <span style="color:var(--yellow)">\u00b7 ${stillN} of ${ordered.length} lines still loading over this window\u2026 (each series fetched once)</span>` : "")
+      + (!G && stack ? ' <span style="color:var(--yellow)">\u00b7 ranking\u2026</span>' : "")
       + (linNote ? ` <span style="color:var(--yellow)">${linNote}</span>` : "");
   } else { $("stockRange").innerHTML = ((R0 && (R0.wait || R0.pending)) ? "loading\u2026" : "") + (linNote ? ` <span style="color:var(--yellow)">${linNote}</span>` : ""); }
   highlightPeriod();

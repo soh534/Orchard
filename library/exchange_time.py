@@ -524,6 +524,17 @@ def ended_by(cal, t, size, parts=EVERY_PART, pool=False):
     return s2 if s2 is not None and s2[1] <= t else None
 
 
+def reach(cal, t, size):
+    """THE MOMENT THE DATA OF A SIZE REACHES AT t (2026-10-31, one definition for seven copies): the end of the slot under way at t when
+    one is (the live row: asked whole, filled so far); when none is - a closed market - the end of the last slot ended by t, where the
+    data stands. Never t itself: a moment that moves with every ask and lies past every kept slot."""
+    s = span(cal, int(t), size)
+    if s is not None:
+        return max(int(t), int(s[1]))
+    e = ended_by(cal, int(t), size)
+    return int(e[1]) if e is not None else int(t)
+
+
 def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
     """THE FIRST SLOT OF A SIZE BEGINNING AT OR AFTER THE MOMENT t: (start, end), or None past the calendar - the first candle whose open
     lies ahead of t (a slot under way at t has opened already)."""
@@ -948,6 +959,12 @@ def _selftest():
         except ValueError:
             refused += 1
     chk("a size value that is not a count and a unit is refused, naming it", refused == 6)
+    sat, mon = et("2024-03-02", "12:00"), et("2024-03-04", "11:10")
+    h4, d1s = size_named(4, "hour"), size_named(1, "day")
+    chk("THE MOMENT THE DATA REACHES (2026-10-31): inside a session the end of the slot under way (Monday 11:10 at four hours: 13:30, at a trading day: the next midnight); on a closed market the end of the last slot ended (Saturday noon, at four hours and at a trading day alike: Saturday 00:00 - Friday's trading day runs to midnight) - the same moment at every ask, never the clock",
+        wall(reach(cal, mon, h4)) == "2024-03-04 13:30" and wall(reach(cal, mon, d1s)) == "2024-03-05 00:00"
+        and wall(reach(cal, sat, h4)) == "2024-03-02 00:00" and wall(reach(cal, sat, d1s)) == "2024-03-02 00:00" and reach(cal, et("2024-03-02", "18:00"), h4) == reach(cal, sat, h4),
+        str([wall(reach(cal, mon, h4)), wall(reach(cal, mon, d1s)), wall(reach(cal, sat, h4)), wall(reach(cal, sat, d1s))]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

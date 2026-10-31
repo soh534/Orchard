@@ -107,7 +107,7 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     first = int(mx["starts"][0])
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
-    reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
+    reach = XT.reach(cal, now, size)                   # the moment the data reaches (exchange_time.reach, 2026-10-31)
     M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, first, reach, parts)   # the world handed in (2026-10-26): the evaluator's tables are read in the world as it stands; the door says what each moment may see
     hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64),
            "ends": np.asarray(M.ends, dtype=np.int64), "vals": _values(M, spec), "member": np.asarray(M.member, dtype=bool)}

@@ -114,7 +114,7 @@ def _group_line(spec, g, size, parts):
     first = int(mx["starts"][0])
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
-    reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
+    reach = XT.reach(cal, now, size)                   # the moment the data reaches (exchange_time.reach, 2026-10-31)
     M = (_g.MATRIX or _f.MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
     if list(M.ids) != G["ids"] or M.m != len(G["ends"]):
         raise RuntimeError("the group table and the set's matrix disagree on names or slots")

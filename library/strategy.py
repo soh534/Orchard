@@ -214,13 +214,6 @@ def view(bt, Gb, G, led=None):
     return out, led_v
 
 
-def _reach(cal, res):
-    """The moment the data reaches at `res`: the end of the slot under way at the clock (the feed's tail), else the clock."""
-    now = XT.now_ns()
-    s_ = XT.span(cal, now, res)
-    return now if s_ is None else max(now, int(s_[1]))
-
-
 # ---------------------------------------------------------------- series helpers ----------------------
 def drawdown_tracks(G, eq, a, b):
     """The running worst drawdown of `eq` at each candle a..b over each horizon - the calendar's unit counted back from the candle's end
@@ -363,7 +356,7 @@ def _engine_run(cfg):
             _RUNS[key] = _RUNS.pop(key)
             return hit
     cal = XT.Calendar.xnys()
-    cut = _reach(cal, cfg["res"])                                           # the data as it stands: through the slot under way
+    cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way
     src = TL.Truncated(TL.StoreSource(), cal, cut)
     if cfg["strategy"] == "signal":
         out = _signal_runs(cfg, src, cal, cut)
@@ -545,7 +538,7 @@ def normalize(cfg):
     first = int(mx["starts"][0])
     floor_ = XT.forward(cal, first, wu, cfg["res"]) if wu > 0 else first
     t0 = max(int(cfg["t0"]) if cfg.get("t0") is not None else first, floor_)
-    t1 = int(cfg["t1"]) if cfg.get("t1") is not None else _reach(cal, cfg["res"])
+    t1 = int(cfg["t1"]) if cfg.get("t1") is not None else XT.reach(cal, XT.now_ns(), cfg["res"])
     if t0 > t1:
         t0, t1 = t1, t0
     return dict(cfg, t0=t0, t1=t1, warmup=wu)

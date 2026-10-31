@@ -164,8 +164,12 @@ class TickerSource(StoreSource):
 
 
 class _Cut:
-    """A record as it stood at the moment `cut`: its candles that had ended by then; a trading day it holds, once that day has ended -
-    or, on the day the cut falls in, when its candles lie inside the day (they can end before it does); no day seen past the cut."""
+    """A record as it stood at the moment `cut`: its candles begun before then - the one straddling the cut among them, for the cover
+    to judge as it judges every record's (a record whose candle straddles the end leaves the day to the finer record; the finest keeps
+    the candle as of its last whole one), never a strategy's to see; a trading day it holds, once that day has ended - or, on the day
+    the cut falls in, when its candles lie inside the day (they can end before it does); no day seen past the cut. (2026-10-31: a kept
+    record of the asked size, cut mid-candle, used to hide its straddling candle, claim the day and leave the candle under way as
+    nothing - the basket's sells at 15 minutes went unfilled.)"""
 
     def __init__(self, r, cut, cal):
         self.r, self.cut, self.cal, self.size = r, cut, cal, r.size
@@ -188,10 +192,16 @@ class _Cut:
         got = self.r.read(k0, k1)
         if k1 < self._k:                                      # days wholly before the cut's day ended before it
             return got
-        return {f: v[got["end"] <= self.cut] for f, v in got.items()}
+        return {f: v[got["start"] < self.cut] for f, v in got.items()}   # the candles begun before the cut: the straddling one is the cover's to judge (see the class)
 
     def seen(self, k0, k1, held):
         return np.minimum(self.r.seen(k0, k1, held), self.cut)
+
+    def tail_reach(self, k):
+        """The record's tail as it stood at the cut: the feed's candle under way only when its reach lies at or before the cut (its values
+        then are what was known by the cut); a reach past the cut holds what came after it - no tail (the cover judges the candle as any)."""
+        rc = self.r.tail_reach(k) if hasattr(self.r, "tail_reach") else None
+        return rc if rc is not None and rc <= self.cut else None
 
     def first(self):
         k = self.r.first()
@@ -646,6 +656,25 @@ def _selftest():
     chk("the trading day's candle so far at 11:00: built from today's finest candles ended by now (its own record is not there before its end) - the first open, the highest high, the last close",
         sf is not None and abs(sf["o"] - tm[0]["o"]) < 1e-12 and abs(sf["h"] - max(m["h"] for m in tm)) < 1e-12 and abs(sf["c"] - tm[-1]["c"]) < 1e-12
         and sf["t_end"] == clock.now and sf["t_close"] == cal.close("2024-01-04"), str(sf and (sf["o"], sf["c"])))
+    # A KEPT RECORD OF THE ASKED SIZE BESIDE THE FINEST (2026-10-31): the candle under way is the finest record's to give
+    Q = XT.size_named(15, "minute")
+    by15 = {}
+    for m in fine:
+        s15 = int(XT.span(cal, int(m["t"]), Q)[0])
+        by15.setdefault(s15, []).append(m)
+    q15 = [{"t": s15, "o": ms[0]["o"], "h": max(x["h"] for x in ms), "l": min(x["l"] for x in ms), "c": ms[-1]["c"], "v": sum(x["v"] for x in ms)} for s15, ms in sorted(by15.items())]   # the rig's minutes carry prices and volume
+    src2 = TapeSource({"T": [(DAY, days), (Q, q15), (FINE, fine)]})
+    for rec2 in src2.records("T"):
+        if rec2.size == Q:
+            rec2.exact = True                                                          # a kept record serves asks of its own size alone (candles.StoreRecord)
+    clock2 = Clock(XT.et("2024-01-04", "11:07"))
+    door2 = Door(clock2, src2, cal)
+    sf15 = door2.so_far("T", Q)
+    tm15 = [m for m in fine if XT.et("2024-01-04", "11:00") <= m["t"] < XT.et("2024-01-04", "11:07")]
+    v15 = [r for r in door2.candles("T", Q) if r["date"] == "2024-01-04"]
+    chk("a kept record of the asked size beside the finest: at 11:07 the candle under way (11:00-11:15) is built from the finest candles ended by now - never nothing because the kept record holds the day; the candles known end at 11:00 and are the kept record's own",
+        sf15 is not None and abs(sf15["o"] - tm15[0]["o"]) < 1e-12 and abs(sf15["c"] - tm15[-1]["c"]) < 1e-12 and abs(sf15["h"] - max(m["h"] for m in tm15)) < 1e-12
+        and len(v15) == 6 and XT.wall(v15[-1]["t"]) == "2024-01-04 10:45" and abs(v15[-1]["c"] - by15[int(XT.et("2024-01-04", "10:45"))][-1]["c"]) < 1e-12, str(sf15 and (sf15["o"], sf15["c"], len(v15))))
     clock.advance(cal.close("2024-01-04"))
     chk("at the session's close (16:00) today's trading-day candle is still not known - it ends at midnight",
         raises(lambda: door.candles("T", DAY).at("2024-01-04")))
