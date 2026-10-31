@@ -217,7 +217,8 @@ def table(spec, size, parts=_c.SESSION):
     """THE FACT FOR EVERY NAME OF THE GROUPING'S SET AT EVERY CANDLE of `size`, the whole history, once per (spec, size, parts) per world."""
     import facts as _f
     ds = dq._load()
-    key = (spec, size, parts, ds["mtime"], id(_g.MATRIX), id(_f.MATRIX))
+    reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): its tables read through that moment
+    key = (spec, size, parts, ds["mtime"], id(_g.MATRIX), id(_f.MATRIX), reach)
     hit = _TABLES.get(key)
     if hit is not None:
         return hit

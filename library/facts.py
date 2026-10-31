@@ -99,15 +99,13 @@ def _values(M, spec):
 def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     """THE SPEC OVER THE SET AT THE SIZE, the whole history, once per (spec, set, size, parts) per world."""
     ds = dq._load()
-    key = (spec, kind, size, parts, ds["mtime"], id(matrix or MATRIX))
+    reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # the moment the data reaches (exchange_time.reach) - A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
+    key = (spec, kind, size, parts, ds["mtime"], id(matrix or MATRIX), reach)
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
     mx = ds["matrix"]
     first = int(mx["starts"][0])
-    cal = XT.Calendar.xnys()
-    now = XT.now_ns()
-    reach = XT.reach(cal, now, size)                   # the moment the data reaches (exchange_time.reach, 2026-10-31)
     M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, first, reach, parts)   # the world handed in (2026-10-26): the evaluator's tables are read in the world as it stands; the door says what each moment may see
     hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64),
            "ends": np.asarray(M.ends, dtype=np.int64), "vals": _values(M, spec), "member": np.asarray(M.member, dtype=bool)}
@@ -187,6 +185,19 @@ def _selftest():
         col0 = at("sma:2", "sp500", "1D", int(st_[0]) + 1)
         chk("AT THE CURSOR: the column at the candle holding the moment, members alone (B is out of the set on slot 4), None before a value",
             col4 == {"A": 17.0, "B": None, "C": 23.0} and col0 == {"A": None, "B": None, "C": None} and at("sma:2", "sp500", "1D", int(st_[0])) == {}, (col4, col0))
+        asked_b, pin_was = [], XT._PINNED
+        MATRIX = lambda ds, kind, floor, size, a, b, parts: (asked_b.append(b), M)[1]
+        _TABLES.clear()
+        try:
+            XT._PINNED = str(XT.et("2025-03-04", "11:10") // 1_000_000)
+            table("sma:2", "sp500", "1h")
+            table("sma:2", "sp500", "1h")
+            XT._PINNED = str(XT.et("2025-03-04", "12:40") // 1_000_000)
+            table("sma:2", "sp500", "1h")
+        finally:
+            XT._PINNED = pin_was
+        chk("A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): asked twice at one moment it is laid once; an hour later the data reaches further and it is laid again, through the new reach",
+            len(asked_b) == 2 and asked_b[1] > asked_b[0], [XT.wall(int(b)) for b in asked_b])
     finally:
         MATRIX = None
         dq._load = load_was
