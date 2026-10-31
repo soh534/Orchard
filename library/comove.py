@@ -387,6 +387,8 @@ class Struct:
     def __init__(self, kind, floor, res, win, b, eth="0", M=None, facts=None, cad=None):
         import exchange_time as XT
         self.kind, self.floor, self.res, self.win, self.b, self.eth = kind, float(floor), res, win, int(b), eth
+        if M is None:
+            self.b = _c.known_by(self.b)[0]                           # AS FAR AS THE DATA REACHES BY THE MOMENT (2026-11-01): a candle ended by the clock but not yet come whole is not a fact - the structure's candles are those ended by the moment the market's data reaches
         self.parts, _pool = _c.parts_of_eth(eth)
         cal = XT.Calendar.xnys()
         self.all = str(win) == "all"                                     # THE LIFELONG WINDOW (2026-10-30): every candle of the size known at the moment - from the data's first candle (a rig's hand matrix: its first slot)
@@ -710,8 +712,8 @@ def own_series(tk, kind, res, progress=None):
     if tk not in ds["by_t"]:
         raise ValueError(f"{tk}: not in the dataset")
     cal = XT.Calendar.xnys()
-    reach = XT.reach(cal, XT.now_ns(), res)   # the moment the data reaches (exchange_time.reach, 2026-10-31)
-    key = (ds["mtime"], tk, kind, res, reach)
+    reach = XT.reach(cal, XT.now_ns(), res)   # the end of the slot under way at the clock (exchange_time.reach, 2026-10-31)
+    key = (ds["mtime"], tk, kind, res, reach, _c.known_by(reach))   # .. and the reply the candles past the final moment were read from (2026-11-01)
     hit = _OWN.get(key)
     if hit is not None:
         return hit
@@ -1242,7 +1244,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
       rsrsp    - (1 + composite return) / (1 + RSP's return over the same stretch) - 1
       dollarvol, marketcap - sums of the SAME per-name values /derive serves (parity by construction)"""
     am, bm, res = int(am), int(bm), res or S.res
-    key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, metric, am, bm, res)
+    key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, metric, am, bm, res, _c.known_by(bm))   # the reply the window's candles past the final moment were read from (2026-11-01)
     hit = _GS.get(key)
     if hit is not None:
         return hit

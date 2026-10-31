@@ -608,6 +608,11 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
+    final = candles.settled_through() * 1_000_000                               # the moment through which the store's candles are final
+    stamp = None
+    if b > final:                                                               # THE WORLD AS ITS DATA REACHES (2026-11-01): past that moment the stretch is what the market's data reaches by b (candles.known_by) - a candle nothing of which has come is not laid - kept by the reply it was read from
+        reach, stamp = candles.known_by(b)
+        b = max(a, reach)
     kept_end = int(mx["ends"][-1])
     s_end = XT.slot_at(XT.Calendar.xnys(), b - 1, size, parts)
     if s_end is not None and a < s_end[0] and s_end[0] < b < s_end[1]:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
@@ -615,12 +620,11 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
         return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow))
-    final = candles.settled_through() * 1_000_000                               # THE SLOT UNDER WAY IS NEVER KEPT (2026-10-31): the moment through which the store's candles are final
     s_fin = XT.slot_at(XT.Calendar.xnys(), final, size, parts)
     first_open = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
     if a < first_open < b:                                                      # the final candles kept under their own key, the rest built for the ask - read as one (Joined)
         return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow))
-    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"])
+    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], stamp)   # the reply the candles the store can still write were read from
     hit = _KEPT.get(key)
     if hit is not None:
         return hit
@@ -660,8 +664,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, fields, cube, None, 0, member, kept, False)
-    if b > final:
-        return M                                                               # holding candles the store can still write: built for the ask, never kept
+    if b > final and stamp is None:
+        return M                                                               # candles the store can still write, read from no reply: built for the ask
     return _KEPT.put(key, M)
 
 
@@ -942,8 +946,9 @@ def _rig_selftest():
     J0 = Joined(left, none)
     chk("...a tail holding no slot (the clock before the first candle of the day has begun): the joined matrix is the settled piece",
         J0.m == 3 and np.array_equal(J0.vals("c", 0, 3), left.vals("c", 0, 3), equal_nan=True) and J0.member.shape == (2, 3) and J0.before(int(st4[3]) + 1) == 2, (J0.m, J0.vals("c", 0, 3).tolist()))
-    # THE SLOT UNDER WAY IS NEVER KEPT (2026-10-31): a stretch reaching past the moment the store's candles are final through is read as
-    # the final candles kept under their own key and the rest built for the ask - a later ask reads what the store holds then
+    # THE SLOT UNDER WAY IS KEPT BY THE REPLY IT WAS READ FROM (2026-10-31, 2026-11-01): a stretch reaching past the moment the store's
+    # candles are final through is read as the final candles kept under their own key and the rest as far as the market's data reaches,
+    # kept by the reply - asked again with the same reply: never read again; with the next: what the store holds then
     import candles as _cn
     days3 = [d for d in cal.dates if d >= "2024-03-04"][:3]
     st3 = XT.stretches(cal, [(d, d) for d in days3])
@@ -961,23 +966,32 @@ def _rig_selftest():
         out = {f: np.full(n_, ver[0]) for f in FIELDS}
         out["start"], out["end"] = np.array([s for s, _e in sl], dtype=np.int64), np.array([e for _s, e in sl], dtype=np.int64)
         return out
-    rows_was, settled_was, ahead_was = _cn.rows, _cn.settled_through, _cn.live_ahead
+    rows_was, settled_was, ahead_was, known_was = _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by
     s3 = int(XT.parts_ns(cal, days3[2])[0])                                    # the third day's start: from here the store can still write
     a3, b3 = int(ss3[0]), int(se3[2])
+    reply = [b3, "the first reply"]                                            # how far the market's data reaches, and the reply it was read from
     _cn.rows, _cn.settled_through, _cn.live_ahead = rows_h, (lambda: s3 // 1_000_000), (lambda *a, **k: None)
+    _cn.known_by = lambda t: (min(int(t), reply[0]), reply[1])
     try:
         j1 = matrix(ds_h, "full", 0.0, hour, a3, b3, EVERY_PART, ids=["A"])
         ver[0], n1 = 2.0, len(asked)
+        j1b = matrix(ds_h, "full", 0.0, hour, a3, b3, EVERY_PART, ids=["A"])   # the same reply: never read again
+        n1b = len(asked)
+        reply[1] = "the next reply"
         j2 = matrix(ds_h, "full", 0.0, hour, a3, b3, EVERY_PART, ids=["A"])
         fin = matrix(ds_h, "full", 0.0, hour, a3, s3, EVERY_PART, ids=["A"])
+        reply[0], reply[1] = s3 + 3 * 3_600 * XT.NS + 1, "a reply reaching three hours into the day"
+        jr = matrix(ds_h, "full", 0.0, hour, a3, b3, EVERY_PART, ids=["A"])
     finally:
-        _cn.rows, _cn.settled_through, _cn.live_ahead = rows_was, settled_was, ahead_was
-    c1, c2 = j1.vals("c", 0, j1.m), j2.vals("c", 0, j2.m)
+        _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by = rows_was, settled_was, ahead_was, known_was
+    c1, c1b, c2 = j1.vals("c", 0, j1.m), j1b.vals("c", 0, j1b.m), j2.vals("c", 0, j2.m)
     k3 = int(np.searchsorted(j2.starts, s3))
-    chk("THE SLOT UNDER WAY IS NEVER KEPT: a stretch reaching past the moment the store's candles are final through is the final candles kept under their own key (asked again: the same matrix, never read again) "
-        "and the rest built for the ask (asked again: what the store holds then)",
-        isinstance(j1, Joined) and np.all(c1 == 1.0) and 0 < k3 < j2.m and np.all(c2[0, :k3] == 1.0) and np.all(c2[0, k3:] == 2.0)
-        and asked[n1:] == [(s3, b3)] and fin is j1.left is j2.left, (c2.tolist(), asked))
+    chk("THE SLOT UNDER WAY IS KEPT BY THE REPLY IT WAS READ FROM: a stretch reaching past the moment the store's candles are final through is the final candles kept under their own key "
+        "(asked again: the same matrix, never read again) and the rest as far as the data reaches (asked again with the same reply: never read again; with the next: what the store holds then)",
+        isinstance(j1, Joined) and np.all(c1 == 1.0) and np.all(c1b == 1.0) and n1b == n1 and 0 < k3 < j2.m and np.all(c2[0, :k3] == 1.0) and np.all(c2[0, k3:] == 2.0)
+        and asked[n1:n1 + 1] == [(s3, b3)] and fin is j1.left is j2.left, (c2.tolist(), asked))
+    chk("...THE WORLD AS ITS DATA REACHES: a reply reaching three hours into the day lays the stretch to there - the candles begun after it, nothing of which has come, not laid",
+        int(jr.starts[-1]) <= reply[0] < int(jr.ends[-1]) and jr.m == k3 + 4 and int(jr.ends[-1]) - int(jr.starts[-1]) > 0, (jr.m, k3, [XT.wall(int(x))[11:16] for x in jr.starts[k3:]]))
     # THE FLOOR OVER SLOTS: five 1-day slots, then the same five trading days as 15-minute slots - the same verdicts at the days' ends; inside a day the previous day's verdict holds
     week = XT.stretches(cal, [(d, d) for d in ("2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08")])
     ds = np.array([s for s, _e in week], dtype=np.int64); de = np.array([e for _s, e in week], dtype=np.int64)

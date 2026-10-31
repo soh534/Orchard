@@ -870,7 +870,7 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     cal = _cal()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
-    key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"])
+    key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"], _c.known_by(b))   # the reply the candles past the final moment were read from
     cw_ = (int(cw), cwres or res) if cw else None                 # the crowd window: a count of candles of its own size
     hit = _cache.get(key)
     if hit is not None:
@@ -1111,7 +1111,7 @@ def rankrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None,
     cal = _cal()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
-    key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), res, a, b, eth, ds["mtime"])
+    key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), res, a, b, eth, ds["mtime"], _c.known_by(b))
     hit = _rankrows_cache.get(key)
     if hit is not None:
         return hit
@@ -1137,7 +1137,7 @@ def marketrows(res="1D", a=None, b=None, tier=None, eth="0", *, ds):
     parts, _pool = _c.parts_of_eth(eth)
     if tier and tier not in CAP_TIERS:
         raise ValueError(f"unknown cap tier {tier!r}")
-    key = ("marketrows", res, a, b, tier or "", eth, ds["mtime"])
+    key = ("marketrows", res, a, b, tier or "", eth, ds["mtime"], _c.known_by(b))
     hit = _list_cache.get(key)
     if hit is not None:
         return hit
@@ -1181,7 +1181,7 @@ def offexrows(kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, names=None
     parts, _pool = _c.parts_of_eth(eth)
     if tier and tier not in CAP_TIERS:
         raise ValueError(f"unknown cap tier {tier!r}")
-    key = ("offexrows", ("tier", tier) if tier else (tuple(sorted(names)) if names is not None else kind), float(floor), res, a, b, eth, ds["mtime"])
+    key = ("offexrows", ("tier", tier) if tier else (tuple(sorted(names)) if names is not None else kind), float(floor), res, a, b, eth, ds["mtime"], _c.known_by(b))
     hit = _list_cache.get(key)
     if hit is not None:
         return hit

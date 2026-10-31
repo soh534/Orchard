@@ -76,13 +76,11 @@ def table(spec, size, parts=_c.SESSION, matrix=None):
     (facts.table - every member's line as of each candle), once per (spec, size, parts) per world: {ids, row, starts, ends, rank}."""
     import facts as _f
     kind, line = split(spec)
-    ds = dq._load()
-    reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): its facts table reads through that moment
-    key = (spec, size, parts, ds["mtime"], id(matrix or MATRIX), reach)
+    T = _f.table(line, kind, size, parts, matrix or MATRIX)
+    key = (spec, T["key"])                                     # the table it ranks, by that table's own key (the reply its later candles were read from)
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
-    T = _f.table(line, kind, size, parts, matrix or MATRIX)
     hit = {"ids": T["ids"], "row": T["row"], "starts": T["starts"], "ends": T["ends"], "rank": _ranks(T["vals"], T["member"])}
     return _TABLES.put(key, hit)
 

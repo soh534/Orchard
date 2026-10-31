@@ -1020,6 +1020,38 @@ def _live(size, scope):
     return ny
 
 
+def known_by(t):
+    """WHAT THE MARKET'S DATA REACHES BY THE MOMENT t, AND THE REPLY IT WAS READ FROM (2026-11-01, live tile numbers: a pane valued
+    as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. On the trading day holding t (the last
+    begun by it): once every whole-market pack holds the day settled, t itself and no stamp - the store's candles there are the archive's;
+    else the market's reply for that day (ingest.live_market brings it current first; a feed error leaves it as it stands): as far as it
+    reached - the moment it was asked less the feed's delay - never past t and never before the day began, its stamp the moment it was
+    asked; a day neither settled nor replied: its start, nothing of it known, no stamp. timeline.Source.reached's rule, for the market's
+    one reply: everything as of a moment is read as of this (world.matrix, a structure's end, a measure's stretch) and kept by the stamp."""
+    import candle_store as cs
+    import ingest
+    t = int(t)
+    cal = _cal()
+    got = cal.session_of(t)                                              # the trading day holding t: its label, its start
+    if got is None:
+        return t, None
+    label, begun, _after = got
+    packs = [sz for sz in cs.sizes() if cs.market(sz)]
+    if not packs or all(label in (cs.market_state(sz).get("held") or {}) for sz in packs):
+        return t, None
+    reach, stamp = int(begun), None
+    for sz in packs:
+        try:
+            ingest.live_market(sz, cal)
+        except Exception:
+            pass                                                         # a feed error: the reply as it stands (the reader reads what the store holds)
+        tl = cs.market_tail(sz)
+        if tl is not None and tl[0] == label:
+            reach = max(reach, tl[1] - arc.FEED_DELAY)
+            stamp = tl[1] if stamp is None else max(stamp, tl[1])
+    return min(t, reach), stamp
+
+
 def settled_through():
     """THE MOMENT THROUGH WHICH THE STORE'S CANDLES ARE FINAL (2026-10-30, the refresh's tail; 2026-10-31, when the day's settled reply
     lands): the store rewrites the whole tail of the trading day under way from the feed at each ask (_live), so every candle begun in
@@ -1256,6 +1288,28 @@ def _accessor_selftest(chk):
             and [c["date"] for c in sett] == week[:4] and n_sett == n_live and lw[-1]["c"] == feed[-1]["c"] and lw[-1].get("forming") is True
             and asked[-1][1] == "F" and not cs.market(asked[-1][0]) and len(f1) == 6 and f1[0]["o"] == feed[1]["o"] and not f1[-1].get("forming") and cs.tail_of("1m", "F") is not None and cs.tail_of("1m", "F")[0] == week[4],
             (asked, len(f1)))
+        # THE MARKET'S REPLY STAMPED; WHAT A MOMENT'S DATA REACHES (2026-11-01): the whole market's reply asked once a feed candle, its
+        # moment stamped in the store; inside Friday's session (not held) the data reaches the ask less the feed's delay, never past the moment
+        import ingest as _ingm
+        mk_asks = []
+
+        def mk_fetch(sz, sc):
+            mk_asks.append((sz, sc))
+            t_ = XT.now_ns() / XT.NS
+            return {"size": sz, "scope": sc, "url": "rig", "asked": {"from": week[4], "to": week[4]}, "asked_at": t_, "got_at": t_,
+                    "pages": [json.dumps({"results": [official("T", week[4], 9)]}).encode()]}
+        _ingm._LIVE_MARKET.clear()
+        g1_ = _ingm.live_market("1D", cal, mk_fetch)
+        g2_ = _ingm.live_market("1D", cal, mk_fetch)
+        stamp_ = cs.market_tail("1D")
+        t_op = int(XT.parts_ns(cal, week[4])[1])
+        kb_ = [known_by(XT.now_ns()), known_by(t_op + 5 * M1), known_by(int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS)]
+        chk("THE MARKET'S REPLY STAMPED, WHAT A MOMENT'S DATA REACHES (2026-11-01): the whole market's reply asked once a feed candle, its moment stamped in "
+            "the store; inside Friday's session - not held - the data reaches the ask less the feed's delay, its stamp the ask; five minutes after the open, "
+            "before that reach: the moment itself; Thursday, held: the moment itself and no stamp",
+            len(mk_asks) == 1 and g1_[1] == g2_[1] and stamp_ == (week[4], g1_[1])
+            and kb_ == [(g1_[1] - arc.FEED_DELAY, g1_[1]), (t_op + 5 * M1, g1_[1]), (int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS, None)],
+            (mk_asks, g1_ and g1_[1], stamp_, kb_))
     finally:
         _p.ARCHIVE, _p.DERIVED, dq._load = real[0], real[1], real[2]
         globals()["_held"], XT.today, XT.now, globals()["_live"] = real[3], real[4], real[5], real[6]
@@ -1366,6 +1420,25 @@ def _selftest():
         XT.frozen, XT.now_ns, _cs.sizes, _cs.market, _cs.market_state = was_f, was_n, was_sz, was_mk, was_ms
     chk("THE MOMENT THE STORE'S CANDLES ARE FINAL THROUGH: inside a session its day's start; the session over, its day's start until every whole-market pack holds it settled, then the next day's start; a frozen instance's, now",
         at == [pre(dd[1]), pre(dd[1]), pre(dd[2]), (int(cal_s.parts(dd[1])[3]) + 3_600 * XT.NS) // 1_000_000], (at, [pre(d) for d in dd]))
+    # WHAT A MOMENT'S DATA REACHES (2026-11-01) when the market's reply is another day's, or there is none: the day's start, nothing of it known
+    import ingest as _ingk
+    was_f, was_sz, was_mk, was_ms, was_lm, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _ingk.live_market, _cs.market_tail
+    kb = []
+    try:
+        XT.frozen = lambda: False
+        whole = "the whole market's size"
+        _cs.sizes, _cs.market = (lambda arch=None: [whole]), (lambda size, arch=None: size is whole)
+        _cs.market_state = lambda size, root=None: {"held": {dd[0]: 1}}
+        _ingk.live_market = lambda *a, **k: None
+        t_tue = int(cal_s.open(dd[1])) + 3_600 * XT.NS
+        _cs.market_tail = lambda size, root=None: (dd[0], int(cal_s.parts(dd[0])[3]))     # Monday's reply: Tuesday has none
+        kb.append(known_by(t_tue))
+        _cs.market_tail = lambda size, root=None: None
+        kb.append(known_by(t_tue))
+    finally:
+        XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _ingk.live_market, _cs.market_tail = was_f, was_sz, was_mk, was_ms, was_lm, was_mt
+    chk("...a day the market's reply is not of, or with no reply: the day's start - nothing of it known - and no stamp",
+        kb == [(int(cal_s.parts(dd[1])[0]), None)] * 2, kb)
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
     cal_ = _cal()
     wk1 = [d for d in cal_.dates if "2025-11-17" <= d <= "2025-11-21"]                  # Mon .. Fri

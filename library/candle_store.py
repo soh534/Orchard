@@ -567,6 +567,40 @@ def tail_of(size, scope, root=None):
     return h["tail"], int(h["tail_reach"]), int(h["tail_asked"])
 
 
+_MTAIL = {}                                       # str(stamp path) -> (its mtime, (session, asked_at))
+
+
+def _mtail_path(size, root):
+    return _root(root) / size / "@tail.json"
+
+
+def market_tail(size, root=None):
+    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, AS LAST TAKEN (2026-11-01): (session, asked_at) - the trading day it is of and
+    the moment it was asked (nanoseconds) - or None when none was taken (a frozen instance has none: the feed is not its)."""
+    if XT.frozen():
+        return None
+    p = _mtail_path(size, root)
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return None
+    hit = _MTAIL.get(str(p))
+    if hit is None or hit[0] != mt:
+        st = fileio.read_json(p)
+        hit = _MTAIL[str(p)] = (mt, (st["session"], int(st["asked"])))
+    return hit[1]
+
+
+def put_market_tail(size, session, asked_at, root=None):
+    """The whole market's reply for the session under way taken (ingest.live_market): its trading day and the moment it was asked, once
+    a reply - the stamp everything as of a moment is read through (candles.known_by). A frozen instance writes nothing."""
+    if XT.frozen():
+        return
+    p = _mtail_path(size, root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fileio.write_json(p, {"session": session, "asked": int(asked_at)})
+
+
 _MSTATE = {}                                      # str(state path) -> (its mtime, the state)
 MARKET_CHUNK = 200                                # sessions taken in at once (their candles held as integer rows, not dicts)
 

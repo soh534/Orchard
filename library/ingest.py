@@ -573,6 +573,41 @@ def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, ki
 _LIVE_MARKET = {}                                 # (archive size, session) -> (asked at, nanoseconds; the reply's candles by ticker): the whole market's reply for the session under way, kept for the feed's candle length - every name's tail comes from one ask
 
 
+_LIVE_MARKET_LOCK = threading.Lock()              # the whole market's reply asked once, whichever reader comes first
+
+
+def live_market(size, cal=None, fetch=None):
+    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, CURRENT (2026-11-01): asked again once older than the feed's candle length -
+    once, whichever reader comes first (sixteen names read at once asked it sixteen times) - and kept in memory for every name's tail to
+    be taken from; its trading day and the moment it was asked stamped in the store (candle_store.put_market_tail), the one stamp
+    everything as of a moment is read through (candles.known_by). -> (the trading day's start, asked_at, {ticker: [candles]}), or None
+    when today is no trading day, the hour is one no candle can arrive in, or the instance is frozen. `fetch(archive size, scope)`: the
+    ask (a rig's stand-in)."""
+    import candle_store as cs
+    if XT.frozen():
+        return None
+    cal = cal or XT.Calendar.xnys()
+    now = XT.now_ns()
+    pa = XT.parts_at(cal, now - arc.FEED_DELAY)                        # the trading day the feed's reach lies in; None: no candle can arrive now
+    if pa is None:
+        return None
+    label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
+    asz = cs.archive_size(size)
+    ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
+    with _LIVE_MARKET_LOCK:
+        hit = _LIVE_MARKET.get((asz, pa[0]))
+        if hit is None or now - hit[0] > arc.FEED_LEN:
+            rep = ask(asz, pf.MARKET)
+            by = {}
+            for c in pf.results(rep):
+                by.setdefault(c["T"], []).append(c)
+            hit = _LIVE_MARKET[(asz, pa[0])] = (int(rep["asked_at"] * XT.NS), by)
+            for k in [k for k in _LIVE_MARKET if k != (asz, pa[0])]:
+                _LIVE_MARKET.pop(k, None)
+            cs.put_market_tail(size, label, hit[0])
+    return pa[0], hit[0], hit[1]
+
+
 def live_tail(size, scope, cal=None, fetch=None):
     """THE SESSION UNDER WAY INTO THE STORE (2026-10-13: the feed's reply received and added to the one format, read by the
     lowest level): today's candles of the record asked of the feed in the shape the archive asks it - a record kept as whole-market
@@ -590,16 +625,10 @@ def live_tail(size, scope, cal=None, fetch=None):
     asz = cs.archive_size(size)
     ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
     if cs.market(size):
-        hit = _LIVE_MARKET.get((asz, pa[0]))
-        if hit is None or now - hit[0] > arc.FEED_LEN:
-            rep = ask(asz, pf.MARKET)
-            by = {}
-            for c in pf.results(rep):
-                by.setdefault(c["T"], []).append(c)
-            hit = _LIVE_MARKET[(asz, pa[0])] = (int(rep["asked_at"] * XT.NS), by)
-            for k in [k for k in _LIVE_MARKET if k != (asz, pa[0])]:
-                _LIVE_MARKET.pop(k, None)
-        asked_at, cands = hit[0], hit[1].get(scope, [])
+        got = live_market(size, cal, fetch)
+        if got is None:
+            return None
+        asked_at, cands = got[1], got[2].get(scope, [])
     else:
         rep = ask(asz, scope)
         asked_at, cands = int(rep["asked_at"] * XT.NS), pf.results(rep)
