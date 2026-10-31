@@ -47,6 +47,7 @@ TABLE_DIR = DERIVED / "lineage"
 TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ...}) or None (no tree in force yet)
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
+VERSION = None                                    # rigs only: () -> the world's version in place of the dataset's stamp
 _TABLES = {}
 _PROGRESS = {}
 _BUILDING = {}
@@ -159,6 +160,14 @@ def _top(nd, members):
     return members[0] if members else None
 
 
+def _version():
+    """THE WORLD'S VERSION AS A KEPT TABLE HOLDS IT (2026-10-31): the dataset's stamp taken through JSON - the form the table is written
+    in - so the kept and the live compare as equals by construction (the stamp is a tuple and JSON reads it back as a list: they never
+    did, and every process re-keyed the whole table on its first ask)."""
+    v = VERSION() if VERSION is not None else (dq._load_full()["mtime"] if TREES is None else "rig")
+    return json.loads(json.dumps(v))
+
+
 def _path_of(g):
     return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v3").encode()).hexdigest()[:16] + ".json")   # v3 (2026-10-30 night): the members are the names in the set at the birth
 
@@ -189,9 +198,9 @@ def _save(path, T):
 def _build(g, key):
     import comove as cm
     bs = births(g)
-    path = _path_of(g) if TABLE_DIR is not None and TREES is None else None
+    path = _path_of(g) if TABLE_DIR is not None else None
     kept = _load(path) if path is not None else None
-    mtime = dq._load_full()["mtime"] if TREES is None else "rig"
+    mtime = _version()
     if kept is not None and kept.get("mtime") == mtime and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
         _PROGRESS.pop(key, None)
         return kept                                                   # THE TABLE OF THIS WORLD, kept: read whole - the per-period keys are for a world that moved (a version, a new period)
@@ -429,7 +438,7 @@ class LineagePath:
 
 # ---------------------------------------------------------------- the rig ---
 def _selftest():
-    global TREES, BIRTHS, CELLS, TABLE_DIR
+    global TREES, BIRTHS, CELLS, TABLE_DIR, VERSION
     fails = []
 
     def chk(name, cond, got=""):
@@ -492,6 +501,34 @@ def _selftest():
         okL = all(abs(P.L[j] - hand[j]) < 1e-9 for j in range(8))
         chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members in force when the candle began - the first members before the birth and through the candle ending at the second birth, A B C F from the candle beginning there (F priced from its first candle), A B from the candle beginning at the third birth; a member not priced on both sides of a step is left out of it",
             okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and np.isnan(P.mbase[P.row["F"]]), (P.L.tolist(), hand))
+        # THE KEPT TABLE READ WHOLE (2026-10-31): a world version that is a tuple (as the dataset's stamp is) and a real file
+        import tempfile
+        from pathlib import Path
+        counts = {"key": 0, "tree": 0}
+        sk0, tr0 = globals()["_struct_key"], globals()["_tree"]
+        globals()["_struct_key"] = lambda g_, b_: (counts.__setitem__("key", counts["key"] + 1), sk0(g_, b_))[1]
+        globals()["_tree"] = lambda g_, b_: (counts.__setitem__("tree", counts["tree"] + 1), tr0(g_, b_))[1]
+        TABLE_DIR = Path(tempfile.mkdtemp(prefix="orchard-lineage-"))
+        VERSION = lambda: (0.0, 1.5)
+        try:
+            _TABLES.clear()
+            Tw = table(g)
+            k_first, t_first = counts["key"], counts["tree"]
+            _TABLES.clear(); counts.update(key=0, tree=0)
+            Tr = table(g)
+            k_back, t_back = counts["key"], counts["tree"]
+            VERSION = lambda: (0.0, 2.5)                             # the world moved; nothing in it that the trees read
+            _TABLES.clear(); counts.update(key=0, tree=0)
+            Tm = table(g)
+            k_moved, t_moved = counts["key"], counts["tree"]
+        finally:
+            globals()["_struct_key"], globals()["_tree"] = sk0, tr0
+            VERSION = None
+            TABLE_DIR = None
+            _TABLES.clear()
+        chk("THE KEPT TABLE READ WHOLE: a world version that is a tuple, the table written to a file - read back by a process that forgot it, nothing keyed and nothing built (the version through JSON equals the world's); the world moved, every birth keyed again and no tree built where its key stands; the same periods every time",
+            k_first == len(bs) and t_first == len(bs) and k_back == 0 and t_back == 0 and k_moved == len(bs) and t_moved == 0
+            and Tr["periods"] == Tw["periods"] and Tm["periods"] == Tw["periods"], (k_first, t_first, k_back, t_back, k_moved, t_moved))
         rY = dict(rX, id=Y)
         PY = LineagePath(rY, False, int(en[7]), _c.SESSION)
         chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())

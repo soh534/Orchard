@@ -419,7 +419,7 @@ def table(g, size, parts=_c.SESSION):
         first = int(mx["starts"][0])
         cal = XT.Calendar.xnys()
         now = XT.now_ns()
-        reach = (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size))
+        reach = XT.reach(cal, now, size)                   # the moment the data reaches (exchange_time.reach, 2026-10-31)
         M = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
         since = None
         if g["g"] in ("super", "cluster"):                                   # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table on disk, resumed from the first slot whose inputs changed

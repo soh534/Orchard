@@ -645,12 +645,12 @@
       const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: pickIndColor(), exec: { entry: "next_open", exit: "next_open" } };
       activeInds.push(s20, sw, st); $("showMacro").checked = true; renderChips(); _stockKey = ""; render(); paint();
       const whole = b => { const pc = b.querySelector("svg.cprice"), vc = b.querySelector("svg.cvol"); return !!pc && pc.textContent.includes(indLabel(s20)) && /[+\-\u2212]\d+\.\d%/.test(pc.textContent) && pc.querySelectorAll("line.macroline").length > 0 && !!vc && vc.style.display !== "none" && vc.querySelectorAll("rect").length > 0; };   // the chip's line named in the legend, a trade's % box, a macro line, the volume pane's bars
-      const single = () => $("stockBody").querySelector(".cpane.solo");
+      const single = () => $("stockBody").querySelector(".cpane.lead.shared");   // the single chart's block in its own list
       const onSingle = await until(() => { paint(); return !stackMode && !!single() && whole(single()); }, 90000);
       click($("sectorsBtn")); paint();
       const blocks = () => [...$("stockBody").querySelectorAll(".cpane")];
       const all = await until(() => { paint(); const B = blocks(); return B.length >= 12 && B.every(whole); }, 150000);
-      const B = blocks(), nWhole = B.filter(whole).length, solo = B.filter(b => b.classList.contains("solo")).length;
+      const B = blocks(), nWhole = B.filter(whole).length, solo = B.filter(b => b.classList.contains("shared")).length;   // a stack's blocks are not the single chart's shared list
       const named = B.every(b => getComputedStyle(b.querySelector(".chdr")).display !== "none" && !!b.querySelector(".chdr b[data-tk]"));   // every stacked block names its subject
       const oneLead = B.filter(b => b.querySelector("svg#priceChart")).length === 1 && !!B[0].querySelector("svg#priceChart");   // the lead's panes carry the page's names: SPY's, first
       ok = onSingle && all && solo === 0 && named && oneLead;
@@ -1650,7 +1650,7 @@
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); drawComoveView();
       const fr = cursorRange("pane");
-      const edgeK = slotHolding(paneRes("pane"), _edge);   // the newest notch: the slot the live edge stands in (the candle under way during a session, the last whole one after the close)
+      const edgeK = slotEndedBy(paneRes("pane"), _edge);   // the newest notch: the last candle of the pane's size ended by the clock (A PANE'S LIVE EDGE IS THE LAST CANDLE ENDED BY THE CLOCK, 2026-10-30)
       okF = fr.lo === c0 + 1 && fr.hi === edgeK && +cs.min === c0 + 1 && +cs.max === edgeK && +cs.value === c0 + 1;
       notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + edgeK + "), cursor " + cs.value);
       $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input"));
@@ -5812,16 +5812,16 @@
       const done = R.filter(x => x.why !== "open" && Lc[x.b].date < today);
       const entriesOk = R.filter(x => x.a >= 2 && Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.filter(x => x.b >= 2).every(x => dn(x.b - 1));   // a cross is read from two served candles (the one before it and its own): an entry on the window's second candle crossed on its first, whose predecessor lies before the window - no served value to hold it to (a run starts at the series' first candle)
       const openAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.o])));
-      let n = 0, bad = 0;
+      let n = 0, bad = 0; const mism = [];
       for (const x of done.filter(x => x.a >= 0)) {               // entered on the chart: its members' own opens there
         const ta = Lc[x.a].t, tb = Lc[x.b].t, ea = openAt.map(m => m.get(ta)), eb = openAt.map(m => m.get(tb));
         if (ea.some(v => v == null) || eb.some(v => v == null)) { continue; }   // a member with no trade in the candle's block: not this check's case
         const want = 100 * (ea.reduce((acc, v, i) => acc + eb[i] / v, 0) / mem.length - 1);
         n++;
-        if (Math.abs(x.pct - want) > 1e-6) { bad++; }
+        if (Math.abs(x.pct - want) > 1e-6) { bad++; mism.push(nyLabel(ta) + "->" + nyLabel(tb) + " engine " + x.pct.toFixed(4) + " hand " + want.toFixed(4) + " (in " + ea.map(v => v.toFixed(2)).join("/") + " out " + eb.map(v => v.toFixed(2)).join("/") + ")"); }   // a failure's evidence is never cut
       }
       ok = drawnOk && R.length >= 3 && entriesOk && exitsOk && n >= 2 && bad === 0 && sp.startsWith("rule:");
-      note = "drawn at 15 minutes, no refusal=" + drawnOk + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute opens, mismatches " + bad;
+      note = "drawn at 15 minutes, no refusal=" + drawnOk + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute opens, mismatches " + bad + (mism.length ? " [" + mism.join("; ") + "]" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes, entries after up-crosses, each trade's % by hand from the members' own 15-minute opens", note);

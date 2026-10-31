@@ -614,15 +614,6 @@ def _nn(a):
     return [None if x != x else float(x) for x in np.asarray(a, dtype=np.float64).tolist()]
 
 
-def _reach(cal, res):
-    """The moment a series at `res` reaches: the end of the slot under way at the clock (asked whole, filled so far - the world's live
-    row), else the clock."""
-    import exchange_time as XT
-    now = XT.now_ns()
-    s_ = XT.span(cal, now, res)
-    return now if s_ is None else max(now, int(s_[1]))
-
-
 def own_rspy(px, spy):
     """÷SPY (index.html ownInst(base, "rspy")): B = SPY's cumulative index of candle returns (_d_ret), scale(i) = B[first] / B[i], every
     close x its scale (None stays None); anchored at the stock's FIRST candle. px, spy: lists over the same candles."""
@@ -718,7 +709,7 @@ def own_series(tk, kind, res, progress=None):
     if tk not in ds["by_t"]:
         raise ValueError(f"{tk}: not in the dataset")
     cal = XT.Calendar.xnys()
-    reach = _reach(cal, res)
+    reach = XT.reach(cal, XT.now_ns(), res)   # the moment the data reaches (exchange_time.reach, 2026-10-31)
     key = (ds["mtime"], tk, kind, res, reach)
     hit = _OWN.get(key)
     if hit is not None:

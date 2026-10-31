@@ -168,7 +168,7 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
     candles of `size` since that candle began."""
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
-    reach = lambda size_: (lambda s: now if s is None else max(now, int(s[1])))(XT.span(cal, now, size_))   # the data reaches the end of the slot under way at the clock: asked whole, filled so far (the world's live row)
+    reach = lambda size_: XT.reach(cal, now, size_)                   # the moment the data reaches (exchange_time.reach, 2026-10-31): the slot under way, filled so far; nothing under way, the last slot's end
     P = path(recipe, hold, reach(sel.check(recipe)["res"]), parts)
     b = reach(size) if t1 is None else min(int(t1), reach(size))
     starts_r, ends_r = P.starts, P.ends
@@ -262,8 +262,7 @@ def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     r = sel.check(recipe)
-    s_now = XT.span(cal, now, r["res"])
-    P = path(r, hold, now if s_now is None else max(now, int(s_now[1])), parts)
+    P = path(r, hold, XT.reach(cal, now, r["res"]), parts)
     if rows is not None and len(P.starts) and (t0 is None or int(t0) <= int(P.starts[0])):
         out = int(rows[0]["t"]) if len(rows) else None
     else:
@@ -292,8 +291,7 @@ def records(recipe, hold):
     r = sel.check(recipe)
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
-    s_now = XT.span(cal, now, r["res"])
-    P = path(r, hold, now if s_now is None else max(now, int(s_now[1])), _c.SESSION)
+    P = path(r, hold, XT.reach(cal, now, r["res"]), _c.SESSION)
     held = np.flatnonzero(~np.isnan(P.L))
     first_start = int(P.starts[held[0]]) if len(held) else None                                  # the first candle with a level
     first_inside = int(P.starts[held[0] + 1]) if len(held) and held[0] + 1 < len(P.starts) else None   # the first candle the inside rule can price: it reads the level before it
