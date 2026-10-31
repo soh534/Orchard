@@ -4,11 +4,12 @@ between requests is read and written by many threads at once. Each module kept i
 an eviction: 25 copies, most without a lock. The world's matrices summed their bytes by walking the dict while another request's thread
 added one (the error seen, the treemap's colour and sizes asked together); wherever a hit was moved to the end after another thread had
 evicted it, or two threads evicted the same oldest key, a KeyError waited. Now there is ONE way to keep a value: a Memo - bounded (a count,
-and optionally a budget of a weight such as bytes), newest last, and safe across threads by construction: every touch of its entries
+a budget of a weight such as bytes, or both), newest last, and safe across threads by construction: every touch of its entries
 happens under its own lock, the weight is a running sum (nothing ever walks the entries), and no caller reaches the entries. A build is
 never made under that lock (a module that builds once per key keeps its own build lock, whose wait the asking job can cancel).
 
-  m = Memo(cap, budget=None, weigh=None)
+  m = Memo(cap=None, budget=None, weigh=None)   a count, a budget of weights, or both (A MEMO OF ARRAYS IS BOUNDED BY THEIR BYTES ALONE,
+                                2026-10-31: a count below one stack's asks evicted the stack's own entries - every second ask rebuilt it)
   m.get(key, default=None)      the value kept under key (now the newest), else default
   m.put(key, value) -> value    kept as the newest; the oldest leave while the count passes cap or the weight passes budget - never the
                                 one just put
@@ -28,15 +29,17 @@ class Memo:
     """Values kept between requests: bounded, newest last, one lock around every touch of the entries (see the module's doc)."""
     __slots__ = ("_d", "_w", "_held", "_cap", "_budget", "_weigh", "_lock")
 
-    def __init__(self, cap, budget=None, weigh=None):
+    def __init__(self, cap=None, budget=None, weigh=None):
         if (budget is None) != (weigh is None):
             raise ValueError("a budget is a sum of weights: give both or neither")
-        if int(cap) < 1:
+        if cap is None and budget is None:
+            raise ValueError("a memo is bounded: a count, a budget of weights, or both")
+        if cap is not None and int(cap) < 1:
             raise ValueError("a memo keeps at least one value")
         self._d = OrderedDict()
         self._w = {}                                   # key -> its weight (with a budget)
         self._held = 0                                 # the weights' running sum
-        self._cap, self._budget, self._weigh = int(cap), budget, weigh
+        self._cap, self._budget, self._weigh = (None if cap is None else int(cap)), budget, weigh
         self._lock = threading.Lock()
 
     def get(self, key, default=None):
@@ -57,7 +60,7 @@ class Memo:
             if self._weigh is not None:
                 self._w[key] = w
                 self._held += w
-            while len(self._d) > 1 and (len(self._d) > self._cap or (self._budget is not None and self._held > self._budget)):
+            while len(self._d) > 1 and ((self._cap is not None and len(self._d) > self._cap) or (self._budget is not None and self._held > self._budget)):
                 k, _v = self._d.popitem(last=False)
                 self._held -= self._w.pop(k, 0)
         return value
@@ -112,13 +115,19 @@ def _selftest():
         s1[0] == ["b", "c"] and s1[1] == 8 and s2[0] == ["big"] and s2[1] == 30 == s2[2], (s1, s2))
     b.put("big", 2)
     chk("a key put again: its old weight leaves the sum, its new one enters", b._state()[1] == 2 == b._state()[2] and b.pop("big") == 2 and b._state()[1] == 0 and len(b) == 0)
+    w = Memo(budget=10, weigh=lambda v: v)
+    for k in range(400):
+        w.put(k, 1 / 64)
+    w.put("big", 9)
+    chk("a budget alone: as many values as their weights allow, however many (four hundred light ones held at once), the oldest leaving once the weight passes it",
+        len(w) == 65 and 0 not in w and 399 in w and "big" in w and abs(w._state()[1] - w._state()[2]) < 1e-9, (len(w), w._state()[1]))
     refused = 0
-    for args in ((0,), (5, 10, None), (5, None, len)):
+    for args, kw in (((0,), {}), ((5, 10, None), {}), ((5, None, len), {}), ((), {})):
         try:
-            Memo(*args)
+            Memo(*args, **kw)
         except ValueError:
             refused += 1
-    chk("a memo of nothing, a budget without a weight and a weight without a budget are refused", refused == 3)
+    chk("a memo of nothing, a budget without a weight, a weight without a budget and a memo with no bound are refused", refused == 4)
 
     # THE HAMMER: many threads putting, reading and taking out at once, as the server's request threads do
     def hammer(touch, threads=16, rounds=4000):
