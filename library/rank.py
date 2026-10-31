@@ -77,7 +77,8 @@ def table(spec, size, parts=_c.SESSION, matrix=None):
     import facts as _f
     kind, line = split(spec)
     ds = dq._load()
-    key = (spec, size, parts, ds["mtime"], id(matrix or MATRIX))
+    reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): its facts table reads through that moment
+    key = (spec, size, parts, ds["mtime"], id(matrix or MATRIX), reach)
     hit = _TABLES.get(key)
     if hit is not None:
         return hit

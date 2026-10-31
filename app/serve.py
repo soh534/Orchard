@@ -1815,7 +1815,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if cfg["strategy"] == "mix":                                                   # a replaced mix is a new run (2026-10-24): its content keys the cache
                     import mix as _mix
                     mixv = json.dumps(_mix.every().get(cfg.get("name") or ""), sort_keys=True)
-                key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv)
+                key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv, XT.reach(XT.Calendar.xnys(), XT.now_ns(), cfg["res"]))   # A REPLY IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): the run reads through that moment
                 out = _BACKTESTS.get(key)
                 if out is None:
                     try:

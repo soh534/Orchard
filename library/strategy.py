@@ -345,12 +345,12 @@ def _engine_run(cfg):
     the chart's when they name none; 2026-10-24), kept per config: the engine reads no candle before it closes, so the run through the
     data's end holds, up to any window end, exactly the fills of the run cut there."""
     import timeline as TL
-    key = (dq._load()["mtime"], ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "own"))
+    cal = XT.Calendar.xnys()
+    cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way - THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
+    key = (dq._load()["mtime"], ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "own"))
     hit = _RUNS.get(key)
     if hit is not None:
         return hit
-    cal = XT.Calendar.xnys()
-    cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way
     src = TL.Truncated(TL.StoreSource(), cal, cut)
     if cfg["strategy"] == "signal":
         out = _signal_runs(cfg, src, cal, cut)

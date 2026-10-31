@@ -407,7 +407,8 @@ def table(g, size, parts=_c.SESSION):
     import world as W
     g = check(g)
     ds = dq._load()
-    key = (sel.packed(g), size, parts, ds["mtime"], id(MATRIX))
+    reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # the moment the data reaches - A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
+    key = (sel.packed(g), size, parts, ds["mtime"], id(MATRIX), reach)
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
@@ -417,9 +418,6 @@ def table(g, size, parts=_c.SESSION):
             return hit
         mx = ds["matrix"]
         first = int(mx["starts"][0])
-        cal = XT.Calendar.xnys()
-        now = XT.now_ns()
-        reach = XT.reach(cal, now, size)                   # the moment the data reaches (exchange_time.reach, 2026-10-31)
         M = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
         since = None
         if g["g"] in ("super", "cluster"):                                   # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table on disk, resumed from the first slot whose inputs changed
