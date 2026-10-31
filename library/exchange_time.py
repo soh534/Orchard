@@ -126,12 +126,16 @@ class Calendar:
         k = bisect.bisect_left(self.opens, t) - 1
         return k if k >= 0 else None
 
-    def session_begun(self, t):
-        """THE START OF THE TRADING DAY A MOMENT LIES IN (2026-10-30, the refresh's tail): the pre-market's start of the session under way
-        at t, or of the last session opened before t - the feed writes a day's candles as one tail, so from here the store can still
-        write; None before the first session. The calendar's own fact: a day becomes a moment here and nowhere else."""
+    def session_of(self, t):
+        """THE TRADING DAY A MOMENT LIES IN (2026-10-30, the refresh's tail; 2026-10-31 with its label and the next one's start): the
+        session under way at t, or the last opened before t, as (its label - the archive's and a person's name for it -, its start - the
+        pre-market's -, the next session's start, or this one's end past the calendar); None before the first session. The calendar's own
+        fact: a day becomes a moment here and nowhere else."""
         k = self.last_opened(t)
-        return None if k is None else self.parts(self.dates[k])[0]
+        if k is None:
+            return None
+        day = self.dates[k]
+        return day, self.parts(day)[0], (self.parts(self.dates[k + 1])[0] if k + 1 < len(self.dates) else self.parts(day)[3])
 
     def last_closed(self, t):
         """The index of the last session whose close is at or before t, else None."""
@@ -987,6 +991,12 @@ def _selftest():
     finally:
         _PINNED = was
     chk("THE FROZEN WORLD'S CLOCK (2026-10-31): pinned (ORCHARD_NOW, epoch ms) every face of now is the pinned moment - its nanoseconds, its wall time, its calendar date - and frozen() says so; unpinned, the wall clock", free and pinned)
+    cal_o = Calendar.xnys()
+    fri, mon = "2025-01-10", "2025-01-13"
+    in_fri, sat = cal_o.open(fri) + 3_600 * NS, cal_o.parts(fri)[3] + 12 * 3_600 * NS
+    chk("THE TRADING DAY A MOMENT LIES IN (session_of): inside Friday's session and on the Saturday after it, Friday - its label, its start, Monday's start; before the first session, none",
+        cal_o.session_of(in_fri) == cal_o.session_of(sat) == (fri, cal_o.parts(fri)[0], cal_o.parts(mon)[0]) and cal_o.session_of(cal_o.opens[0] - 1) is None,
+        (cal_o.session_of(in_fri), cal_o.session_of(sat)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

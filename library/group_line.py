@@ -124,6 +124,11 @@ class Path:
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
 
+    @property
+    def nbytes(self):
+        """What the path holds in memory: its arrays and its names."""
+        return sum(int(x.nbytes) for x in vars(self).values() if isinstance(x, np.ndarray)) + sys.getsizeof(self.ids) + sys.getsizeof(self.names)
+
     def inside(self, q, px, traded):
         """The value inside candle q of the recipe's size: `px` each member's last price (n x k), `traded` whether it counts (n x k)."""
         if self.hold and self.b0 is not None and q > self.b0:
@@ -136,7 +141,8 @@ class Path:
         return self.eq[q - 1] * self.scale * _mean_ratio(px, ref[:, None], okr)
 
 
-_PATHS = Memo(32)                                                # (recipe, hold, parts, the moment reached, the dataset) -> its Path (memo.py: the request threads share it)
+PATHS_BUDGET = 512 * 1024 ** 2                                   # bytes of the lines' paths kept in memory
+_PATHS = Memo(budget=PATHS_BUDGET, weigh=lambda P: P.nbytes)     # (recipe, hold, parts, the moment reached, the dataset) -> its Path (memo.py: the request threads share it; bounded by its bytes alone - a count evicted a stack's own lines)
 _FIRSTS = Memo(256)                                              # (recipe, hold, size, parts, the dataset) -> the line's first candle of that size (first_moment)
 _MISS = object()
 
@@ -151,6 +157,8 @@ def path(recipe, hold, b, parts):
         P = _ln.LineagePath(recipe, hold, b, parts)
     else:
         P = Path(recipe, hold, b, parts)
+    if int(b) > _c.settled_through() * 1_000_000:
+        return P                                                      # THE SLOT UNDER WAY IS NEVER KEPT (2026-10-31): a path holding candles the store can still write is built for the ask - its final candles come from the matrix's kept piece
     return _PATHS.put(key, P)
 
 
@@ -415,6 +423,15 @@ def _selftest():
         R15 = dict(R, res="15m", as_of=q15[2] // 1_000_000)        # chosen from quarter-hour candles to the third one of 01-06: born there
         c2 = columns(R15, False, "15m", S[2], D[2][1], _c.SESSION)
         chk("a recipe of quarter-hour candles makes a quarter-hour path: with no two members priced at consecutive candles there is no level (unknown is not zero)", not len(c2["c"]), c2["c"])
+        settled_was = _c.settled_through
+        try:
+            _c.settled_through = lambda: S[4] // 1_000_000             # the store final through 01-08's start: from there it can still write
+            over1, over2 = path(R, False, D[5][1], _c.SESSION), path(R, False, D[5][1], _c.SESSION)
+            fin1, fin2 = path(R, False, D[3][1], _c.SESSION), path(R, False, D[3][1], _c.SESSION)
+        finally:
+            _c.settled_through = settled_was
+        chk("THE SLOT UNDER WAY IS NEVER KEPT: a path reaching candles the store can still write is built for each ask; one ending where the store is final is kept",
+            over1 is not over2 and fin1 is fin2)
         recs = records(R, False)
         chk("the engine's records: one at the recipe's size, one at the finest; the first's candles equal the columns", [r_.size for r_ in recs] == [day, _c.FINEST]
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)

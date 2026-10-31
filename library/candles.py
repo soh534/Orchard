@@ -1021,12 +1021,23 @@ def _live(size, scope):
 
 
 def settled_through():
-    """THE MOMENT THROUGH WHICH THE STORE'S CANDLES ARE FINAL within one version of the data (2026-10-30, the refresh's tail): the store
-    rewrites the whole tail of the trading day under way from the feed at each ask (_live), so every candle begun in that day can change
-    and none begun before it. The day is the session the feed's reach lies in, or the last one opened before it (its tail until the
-    market's rewrite lands - which moves the version); its start is the calendar's own fact (the pre-market's start). Epoch ms."""
-    s = _cal().session_begun(XT.now_ns() - arc.FEED_DELAY)
-    return 0 if s is None else int(s) // 1_000_000
+    """THE MOMENT THROUGH WHICH THE STORE'S CANDLES ARE FINAL (2026-10-30, the refresh's tail; 2026-10-31, when the day's settled reply
+    lands): the store rewrites the whole tail of the trading day under way from the feed at each ask (_live), so every candle begun in
+    that day can change and none begun before it - until the day is settled: once every whole-market pack holds it settled, the day's
+    settled data is the archive's (a reader's ask of a session the archive lacks is answered at once, StoreRecord.held) and the moment is
+    the next day's start. The day is the session the feed's reach lies in, or the last one opened before it; a day's start is the
+    calendar's own fact (the pre-market's start). A frozen instance's data never changes: its moment is now. Epoch ms."""
+    import candle_store as cs
+    if XT.frozen():
+        return XT.now_ns() // 1_000_000
+    got = _cal().session_of(XT.now_ns() - arc.FEED_DELAY)
+    if got is None:
+        return 0
+    label, begun, after = got
+    packs = [sz for sz in cs.sizes() if cs.market(sz)]
+    if packs and all(label in (cs.market_state(sz).get("held") or {}) for sz in packs):   # the day settled: final through its end - the next day's start
+        return int(after) // 1_000_000
+    return int(begun) // 1_000_000
 
 
 def live_ahead(sids, size, workers=16):
@@ -1328,6 +1339,33 @@ def _selftest():
         XT._PINNED, dq._load = was, real_dql
     chk("THE FROZEN WORLD: pinned, a reader asks nothing - no missing session of the archive, no session under way of the feed, for one name or many - and the day under way is the pinned moment's",
         asked_ == [] and day == "2025-01-02", (asked_, day))
+    # THE MOMENT THE STORE'S CANDLES ARE FINAL THROUGH (2026-10-31): the day under way's start; once every whole-market pack holds the
+    # last day opened settled, the next day's start; a frozen instance: now
+    import candle_store as _cs
+    cal_s = _cal()
+    dd = [d for d in cal_s.dates if d >= "2025-01-06"][:3]                          # Monday .. Wednesday
+    pre = lambda d: int(cal_s.parts(d)[0]) // 1_000_000
+    was_f, was_n, was_sz, was_mk, was_ms = XT.frozen, XT.now_ns, _cs.sizes, _cs.market, _cs.market_state
+    held_now = {}
+    try:
+        XT.frozen = lambda: False
+        whole, own = "the whole market's size", "a name's own size"                # the rig's two sizes: one kept as whole-market replies, one not
+        _cs.sizes, _cs.market = (lambda arch=None: [whole, own]), (lambda size, arch=None: size is whole)
+        _cs.market_state = lambda size, root=None: {"held": dict(held_now)}
+        at = []
+        XT.now_ns = lambda: int(cal_s.open(dd[1])) + 3_600 * XT.NS                # Tuesday, an hour after the open
+        held_now = {dd[0]: 1}
+        at.append(settled_through())
+        XT.now_ns = lambda: int(cal_s.parts(dd[1])[3]) + 3_600 * XT.NS            # Tuesday night, the session over: the pack not holding it yet
+        at.append(settled_through())
+        held_now = {dd[0]: 1, dd[1]: 2}                                             # Tuesday's settled reply lands
+        at.append(settled_through())
+        XT.frozen = lambda: True
+        at.append(settled_through())
+    finally:
+        XT.frozen, XT.now_ns, _cs.sizes, _cs.market, _cs.market_state = was_f, was_n, was_sz, was_mk, was_ms
+    chk("THE MOMENT THE STORE'S CANDLES ARE FINAL THROUGH: inside a session its day's start; the session over, its day's start until every whole-market pack holds it settled, then the next day's start; a frozen instance's, now",
+        at == [pre(dd[1]), pre(dd[1]), pre(dd[2]), (int(cal_s.parts(dd[1])[3]) + 3_600 * XT.NS) // 1_000_000], (at, [pre(d) for d in dd]))
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
     cal_ = _cal()
     wk1 = [d for d in cal_.dates if "2025-11-17" <= d <= "2025-11-21"]                  # Mon .. Fri

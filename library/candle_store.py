@@ -316,6 +316,16 @@ def _settled_sessions(size, scope, arch, root):
     return sorted(arc.held(archive_size(size), scope, arch))
 
 
+def _src_pack(size, scope, arch, root):
+    """THE PACK A SOURCE FILE WAS BROUGHT UP TO, NAMED (2026-10-31): its bytes and frames - a whole-market size's, the market's pack state.
+    The feed's tail is the store's alone, never the pack's, so a tail written leaves it as it was; a frame put in the pack moves it."""
+    if market(size, arch):
+        st = _read_state(_mstate_path(size, root))
+        return [st.get("pack_bytes"), st.get("frames")]
+    h = _head(path_of(size, scope, root))
+    return None if h is None else [h.get("pack_bytes"), h.get("frames")]
+
+
 def _fixes_for(size, scope, seq, arch, root):
     """The fixes logged after the `seq`-th that touch `scope`'s file of `size` (a whole-market size's are logged under the pack's scope)."""
     want = {scope, pf.MARKET} if market(size, arch) else {scope}
@@ -324,20 +334,19 @@ def _fixes_for(size, scope, seq, arch, root):
 
 def _refresh_kept(size, scope, arch, root):
     """A KEPT SIZE'S FILE BROUGHT UP TO ITS SOURCE (see the module's doc, 2026-10-31). Returns its header (None when the source holds
-    nothing for the scope)."""
+    nothing for the scope). THE KEPT FILE NAMES THE PACK ITS SOURCE WAS BROUGHT UP TO (src_pack, 2026-10-31): current while the source's
+    pack is the one named - two headers read, nothing asked of the archive; a pack moved - its settled sessions and fixes read, the
+    candles from the first changed session reduced again, or the header alone named again when no settled session changed."""
     cal = XT.Calendar.xnys()
     src = source_of(size, cal, arch)
     sh = refresh(src, scope, arch, root)
     if sh is None:
         return None
     path = path_of(size, scope, root)
-    tl = tail_of(src, scope, root)
-    held = [d for d in _settled_sessions(src, scope, arch, root) if tl is None or d != tl[0]]
-    n_held, last_held = len(held), (held[-1] if held else None)
+    pack = _src_pack(src, scope, arch, root)
 
     def current(h):
-        return (h is not None and h.get("src") == src and h.get("src_n") == n_held and h.get("src_last") == last_held
-                and not _fixes_for(src, scope, h.get("src_fix", 0), arch, root))
+        return h is not None and h.get("src") == src and h.get("src_pack") == pack
     h = _head(path) if path.exists() else None
     if current(h):
         return h
@@ -345,9 +354,25 @@ def _refresh_kept(size, scope, arch, root):
         h = _head(path) if path.exists() else None
         if current(h):
             return h
+        tl = tail_of(src, scope, root)
+        held = [d for d in _settled_sessions(src, scope, arch, root) if tl is None or d != tl[0]]
+        n_held, last_held = len(held), (held[-1] if held else None)
         import candles as _cn                                # the one reducer; imported here - candles reads this store
         nfix = fix_seq(root)
 
+        whole = h is None or h.get("src") != src
+        firsts = []
+        if not whole:                                        # what changed in the source since the file was brought up to it: sessions gained, sessions put again (its fixes) - read before the source's rows
+            fixes = _fixes_for(src, scope, h.get("src_fix", 0), arch, root)
+            gained = [d for d in held if h.get("src_last") is None or d > h["src_last"]]
+            firsts = [f["first"] for f in fixes] + gained[:1]
+            if not firsts and n_held == h.get("src_n") and last_held == h.get("src_last"):   # the pack moved, no settled session with it (a frame of the session under way): the rows stand, the header names the pack
+                hh = dict(h, src_pack=pack, src_fix=nfix)
+                with open(path, "r+b") as fh:
+                    _write_head(fh, hh)
+                return hh
+            if not firsts:                                   # fewer sessions, a pack rebuilt: made whole
+                whole = True
         src_cols = read(src, scope, 0, 2 ** 62, arch, root)   # the source's rows (the session under way among them: dropped below)
         src_sess = np.array(_sessions_of(src_cols["start"])) if len(src_cols["start"]) else np.empty(0, dtype=object)
         settled = np.isin(src_sess, held) if len(src_sess) else np.zeros(0, dtype=bool)   # the source's settled sessions alone: never its tail
@@ -360,19 +385,10 @@ def _refresh_kept(size, scope, arch, root):
             keep = settled & (src_cols["start"] >= int(since))
             cols = {k: v[keep] for k, v in src_cols.items()}
             return encode_cols(_cn.reduce_rows(cols, size, cal, None, None, _cn.EVERY_PART, False))
-        whole = h is None or h.get("src") != src
-        first = None
-        if not whole:                                        # what changed in the source since the file was brought up to it: sessions gained, sessions put again (its fixes)
-            fixes = _fixes_for(src, scope, h.get("src_fix", 0), arch, root)
-            gained = [d for d in held if h.get("src_last") is None or d > h["src_last"]]
-            firsts = [f["first"] for f in fixes] + gained[:1]
-            if not firsts:                                   # the source holds the same settled sessions: the file stands (fewer sessions, a pack rebuilt: the state alone says so)
-                whole = n_held != h.get("src_n")
-            else:
-                first = min(firsts)
-                at = np.flatnonzero(settled & (src_sess >= first))   # THE KEPT CANDLE HOLDING THE FIRST CHANGED SESSION'S FIRST ROW: from it to the end, reduced again
-                if not len(at):
-                    whole = True
+        if not whole:
+            at = np.flatnonzero(settled & (src_sess >= min(firsts)))   # THE KEPT CANDLE HOLDING THE FIRST CHANGED SESSION'S FIRST ROW: from it to the end, reduced again
+            if not len(at):
+                whole = True
         if whole:                                            # made whole from the source
             since = 0
             rows = reduced(0)
@@ -383,7 +399,7 @@ def _refresh_kept(size, scope, arch, root):
         if whole or not path.exists():
             hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": 0, "frames": 0,
                   "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None,
-                  "src": src, "src_n": n_held, "src_last": last_held, "src_fix": nfix}
+                  "src": src, "src_n": n_held, "src_last": last_held, "src_fix": nfix, "src_pack": pack}
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
             with open(tmp, "wb") as fh:
@@ -408,7 +424,7 @@ def _refresh_kept(size, scope, arch, root):
             nn = lo + len(rows)
             first_s = h["first"] if lo else (_sessions_of(rows[:1, 0])[0] if len(rows) else None)
             last_s = _sessions_of(rows[-1:, 0])[0] if len(rows) else (_sessions_of([_start_at(fh, nn - 1)])[0] if nn else None)
-            hh = dict(h, rows=nn, first=first_s, last=last_s, src=src, src_n=n_held, src_last=last_held, src_fix=nfix)
+            hh = dict(h, rows=nn, first=first_s, last=last_s, src=src, src_n=n_held, src_last=last_held, src_fix=nfix, src_pack=pack)
             _write_head(fh, hh)
         return hh
 
@@ -864,8 +880,14 @@ def _selftest():
         list(g4["start"]) == list(want["start"]) and np.allclose(g4["c"], want["c"]) and np.allclose(g4["v"], want["v"]) and np.allclose(g4["n"], want["n"]) and len(g4["start"]) > 1
         and kept_sizes(S, A) == [KS] and scopes(KS, S) == ["R"] and sizes(A) == ["1m"] and source_of(KS, cal, A) == sizes(A)[0] and not published(KS, A) and keepable(KS, A) and not market(KS, A), (list(g4["c"]), list(want["c"])))
     mt = os.path.getmtime(path_of(KS, "R", S))
-    read(KS, "R", 0, END, A, S)
-    chk("read again with its source unchanged: nothing rewritten", os.path.getmtime(path_of(KS, "R", S)) == mt)
+    held_was, asked_arc = arc.held, []
+    arc.held = lambda *a, **k: (asked_arc.append(a), held_was(*a, **k))[1]
+    try:
+        read(KS, "R", 0, END, A, S)
+    finally:
+        arc.held = held_was
+    chk("read again with its source unchanged: nothing rewritten, nothing asked of the archive (the kept file names the pack its source was brought up to)",
+        os.path.getmtime(path_of(KS, "R", S)) == mt and asked_arc == [], asked_arc)
     arc.add(rep("R", d[6], d[6], [bar(d[6], 1, 17.0)]), A)
     g4 = read(KS, "R", 0, END, A, S)
     chk("a session the source gains is reduced and appended", sessions(KS, "R", A, S) == (d[0], d[6]) and g4["c"][-1] == 17.0 and len(g4["start"]) == len(want["start"]) + 1, (sessions(KS, "R", A, S), list(g4["c"])))
@@ -879,6 +901,17 @@ def _selftest():
     tail("1m", "R", d[7], ns(d[7], 0), encode([bar(d[7], 0, 18.0)], "1m", "rig", cal), ns(d[7], 1), ns(d[7], 1), S, A)
     chk("the source's tail - the session under way - is never kept: the kept file ends at the last settled session while the source's file holds the tail",
         sessions(KS, "R", A, S) == (d[0], d[6]) and sessions("1m", "R", A, S)[1] == d[7], (sessions(KS, "R", A, S), sessions("1m", "R", A, S)))
+    was_c = list(read(KS, "R", 0, END, A, S)["c"])
+    arc.add(rep("R", d[7], d[7], [bar(d[7], 0, 18.0)], asked=(XT.parts_ns(cal, d[7])[1] // XT.NS) + 30 * 60), A)   # a frame asked inside the session under way: the pack moves, no session settles
+    g4 = read(KS, "R", 0, END, A, S)
+    h4, hs = _head(path_of(KS, "R", S)), _head(path_of("1m", "R", S))
+    arc.held, asked_arc = (lambda *a, **k: (asked_arc.append(a), held_was(*a, **k))[1]), []
+    try:
+        read(KS, "R", 0, END, A, S)
+    finally:
+        arc.held = held_was
+    chk("a frame of the session under way moves the source's pack and settles nothing: the kept rows stand, the header names the pack it was brought up to, the next read asks nothing of the archive",
+        list(g4["c"]) == was_c and h4["src_pack"] == [hs["pack_bytes"], hs["frames"]] and asked_arc == [], (list(g4["c"]), was_c, h4.get("src_pack"), asked_arc))
     arc.add(rep("N", d[0], d[0], [{"t": ms(d[0], 0), "o": None, "h": None, "l": None, "c": 5.0, "v": 0, "vw": None, "n": 0}]), A)
     g = read("1m", "N", 0, END, A, S)
     chk("a missing value is none (NaN), never zero", np.isnan(g["o"][0]) and np.isnan(g["vw"][0]) and g["c"][0] == 5.0 and g["v"][0] == 0)
