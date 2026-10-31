@@ -9,7 +9,7 @@ own record is read back: one line per step, the exit code the verdict.
                                            to the live data and ORCHARD_STATE to the worktree's own; the minute store locks its writes across
                                            processes)
 THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): it refuses to run when its port (or the compute children's,
-N+1 .. N+3) already answers - a server already there would answer the readiness check in its place and then be killed by the new
+the ports after it) already answers - a server already there would answer the readiness check in its place and then be killed by the new
 one's start (serve._free_port), the page landing in the gap; worse, a page served by it would test other code. Run: python app/suite.py
 --selftest
 THE SUITE STANDS ON THE FROZEN WORLD (2026-10-31): its server is a proving instance (app/proving.py) - the machine's data as of the
@@ -19,7 +19,7 @@ server's is held: it waits for nothing, warms nothing from the feed, and runs be
 THE STANDING PROVING SERVER (2026-10-31): --standing runs the steps on the server the supervisor keeps warm (app/proving.py PORT: the dev
 checkout's code on the frozen world) - its throwaway state written afresh, and only once it runs the checkout's code as it stands at the
 moment as it is now - so a step alone takes its own seconds, not a server's start and warm-up.
-  options: --port N (default 8795; the server's compute children take N+1 .. N+3)  --keep (leave the server up afterwards)  --standing
+  options: --port N (default 8795; the server's compute children take the ports after it, one each)  --keep (leave the server up afterwards)  --standing
            --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default 2400 - the one long step, every gesture at every size, is ~630 s of its own client waits; the gate's colder server took the whole run past the old 1500 on 2026-10-13)
 
@@ -64,8 +64,9 @@ def port_taken(port):
 
 
 def busy_ports(port):
-    """The suite's ports already in use: the server's and its compute children's (N+1 .. N+3: derive, world, engine)."""
-    return [p for p in (port, port + 1, port + 2, port + 3) if port_taken(p)]
+    """The suite's ports already in use: the server's and its compute children's (serve.CHILDREN: N+1 on, one each)."""
+    import serve
+    return [p for p in range(port, port + 1 + len(serve.CHILDREN)) if port_taken(p)]
 
 
 def wait_up(port, secs=180):
