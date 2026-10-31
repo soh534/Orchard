@@ -56,6 +56,7 @@
   const click = el => { if (!el) { throw new Error("element missing"); } el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); };
   const key = (k, alt) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true }));
   const paint = () => { _stockKey = ""; render(); };
+  const tradeDiff = (eng, hand, cs) => { let i = 0; while (i < eng.length && i < hand.length && eng[i] === hand[i]) { i++; } const lab = t => t.split(">").map(k => (cs && cs[+k] ? cs[+k].date || cs[+k].label : k)).join(">"); return "engine " + eng.length + ", by hand " + hand.length + "; they part at trade " + i + ": engine " + eng.slice(Math.max(0, i - 1), i + 3).map(t => t + " [" + lab(t) + "]") + " · by hand " + hand.slice(Math.max(0, i - 1), i + 3).map(t => t + " [" + lab(t) + "]") + " · last candle " + (cs && cs.length ? (cs[cs.length - 1].date || cs[cs.length - 1].label) + (cs[cs.length - 1].forming ? " (forming)" : "") : "-"); };   // where two trade lists part, with the candles' days
   const paneOf = id => { const c = (typeof _charts !== "undefined" && id) ? _charts.get(id) : null; return (c && c.box.isConnected) ? c.price : null; };   // THE CHART IS AN OBJECT (2026-10-31): a subject's price pane while its chart is in the list
   const paneText = id => { const p = paneOf(id); return p ? p.textContent : ""; };
   const leadCh = () => { const p = $("priceChart"); return p && p._ch ? p._ch : null; };   // the lead chart (the single chart's; a stack's SPY)
@@ -531,13 +532,13 @@
     let note = "";
     try {
       await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.n > 2; }, 30000);   // the edge known and the unit's slots laid
-      const S = paneSlots("map"), kS = slotEndedBy(paneRes("map"), _edge), settled = S.ends[kS];   // the last candle of the pane's size ended by the clock
+      const clock = Date.now(), S = paneSlots("map"), kS = slotEndedBy(paneRes("map"), clock), settled = S.ends[kS];   // the last candle of the pane's size ended by the clock
       const R = cursorRange("map");
       $("slider").value = R.hi; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
       note = "after the hand: cur=" + _cur.map + " paneT=" + nyLabel(paneT("map")) + " R.hiT=" + nyLabel(R.hiT) + " slider=" + $("slider").value + "/" + $("slider").max + " S.n=" + S.n + " lastEnd=" + nyLabel(S.ends[S.n - 1]) + " edge=" + nyLabel(_edge) + " · ";
       await until(() => paneT("map") === settled && mapStamp("asof") === paneLabel("map", settled) && +(mapStamp("rows") || 0) > 10, 120000); paint();
       const atSettled = paneT("map") === settled && R.hiT === settled, said = mapStamp("asof") === paneLabel("map", settled), tiles = +(mapStamp("rows") || 0);
-      const notUnderWay = settled <= _edge && (S.n - 1 === kS || S.starts[kS + 1] >= settled);   // the candle under way, when there is one, lies after the cursor
+      const notUnderWay = settled <= clock && (S.n - 1 === kS || S.starts[kS + 1] >= settled);   // the candle under way, when there is one, lies after the cursor
       click($("back")); paint();
       const back1 = paneT("map"), want = S.ends[Math.max(0, kS - 1)];
       note += "settled " + nyLabel(settled) + " · header " + mapStamp("asof") + " · " + tiles + " tiles · one step back " + nyLabel(back1) + " (want " + nyLabel(want) + ")";
@@ -1650,7 +1651,7 @@
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); drawComoveView();
       const fr = cursorRange("pane");
-      const edgeK = slotEndedBy(paneRes("pane"), _edge);   // the newest notch: the last candle of the pane's size ended by the clock (A PANE'S LIVE EDGE IS THE LAST CANDLE ENDED BY THE CLOCK, 2026-10-30)
+      const edgeK = slotEndedBy(paneRes("pane"), Date.now());   // the newest notch: the last candle of the pane's size ended by the clock (A PANE'S LIVE EDGE IS THE LAST CANDLE ENDED BY THE CLOCK, 2026-10-30)
       okF = fr.lo === c0 + 1 && fr.hi === edgeK && +cs.min === c0 + 1 && +cs.max === edgeK && +cs.value === c0 + 1;
       notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + edgeK + "), cursor " + cs.value);
       $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input"));
@@ -3254,7 +3255,9 @@
       const d = await fetch("/books").then(r => r.json());
       const b = (d.books || []).find(x => !x.mirror_of && x.mode !== "sim"), bn = b ? b.name : "?";   // the repo's paper book, whichever it is (books/*.json)
       const shape = !!b && ["mode", "rule", "list", "slots", "capital", "status", "cash", "equity", "positions", "resting", "curve", "tail"].every(k => k in b) && ["sim", "ibkr-paper", "ibkr-live"].includes(b.mode);
-      const consistent = !!b && Math.abs(b.equity - (b.cash + b.positions.reduce((s_, p) => s_ + p.qty * (p.mark != null ? p.mark : p.entry), 0))) < 1e-6 && b.resting.every(o => o.qty > 0 && ["BUY", "SELL"].includes(o.side));
+      const bmk = (b && b.broker && b.broker.view && b.broker.view.positions) || {}, newestDay = dates[dates.length - 1];   // A POSITION'S MARK IS THE PANE'S NOW, A MARK SAYS ITS MOMENT (2026-10-31): the broker's mark where it marks, else a close between the book's last decided day and the data's newest
+      const rowsNow = !!b && b.positions.every(p => p.mark == null ? p.mark_at == null : (bmk[p.ticker] && bmk[p.ticker].mark != null ? (p.mark_at === "IBKR" && Math.abs(p.mark - bmk[p.ticker].mark) < 1e-6) : (typeof p.mark_at === "number" && (!b.last_t || nyDate(p.mark_at) >= b.last_t) && nyDate(p.mark_at) <= newestDay)) && (p.mark_pct == null || Math.abs(p.mark_pct - 100 * (p.mark / p.entry - 1)) < 1e-6));
+      const consistent = !!b && rowsNow && (!b.curve.length || b.equity === b.curve[b.curve.length - 1][1]) && b.resting.every(o => o.qty > 0 && ["BUY", "SELL"].includes(o.side));
       const wasOpen = _dockOpen.books; _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = d; render(); renderBooksPanel();
       const row = $("booksBody").querySelector(`.bookrow[data-book="${bn}"]`);
       const m = (d.books || []).find(x => x.name === bn + ".mirror"), mrow = $("booksBody").querySelector(`.bookrow[data-book="${bn}.mirror"]`);   // THE MIRROR (2026-09-29): comes with the paper book, its own row right after it
@@ -3266,7 +3269,7 @@
       const mirrorCmd = await fetch("/books/cmd?name=" + bn + ".mirror&cmd=pause", { method: "POST" }).then(r => r.status === 400);   // a mirror is not addressed: its book is
       _dockOpen.books = wasOpen; render();
       ok = shape && consistent && drawn && refused && badCmd && mirrored && mirrorCmd;
-      note = bn + " served=" + !!b + " shape=" + shape + " equity = cash + positions at their marks=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " command to a mirror refused=" + mirrorCmd + " mirror row after it with the gap, no controls of its own=" + mirrored + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
+      note = bn + " served=" + !!b + " shape=" + shape + " the equity the curve's last completed date's, every row marked now with its moment said=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " command to a mirror refused=" + mirrorCmd + " mirror row after it with the gap, no controls of its own=" + mirrored + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; a paper book's mirror comes right after it with the gap; unknown book or command refused", note);
   });
@@ -4430,7 +4433,7 @@
       const got = ((r.rects || {})[spec] || []).filter(x => x.why !== "open").map(x => x.a + ">" + x.b), handIn = hand.filter(t => +t.split(">")[1] <= settled);
       const same = got.join() === handIn.join() && got.length >= 3;
       ok = asWritten && said && same;
-      note = "the rows as written=" + asWritten + " | the words say each=" + said + " | " + got.length + " trades, each where the columns say by hand=" + same + (same ? "" : " (engine " + got.slice(0, 6) + " · by hand " + handIn.slice(0, 6) + ")");
+      note = "the rows as written=" + asWritten + " | the words say each=" + said + " | " + got.length + " trades, each where the columns say by hand=" + same + (same ? "" : " (" + tradeDiff(got, handIn, cs) + ")");   // a failure's evidence is never cut: where the two lists part
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);
@@ -4930,7 +4933,7 @@
       const got = ((r.rects || {})[spec] || []).filter(x => x.why !== "open").map(x => x.a + ">" + x.b);
       const same = got.length >= 3 && got.join() === hand.join();
       ok = asWritten && said && same;
-      note = "the rows as written=" + asWritten + " | the words say each, since entry, the candles held=" + said + " | " + got.length + " trades, each where the served candles say by hand=" + same + (same ? "" : " (engine " + got.slice(0, 6) + " · by hand " + hand.slice(0, 6) + ")");
+      note = "the rows as written=" + asWritten + " | the words say each, since entry, the candles held=" + said + " | " + got.length + " trades, each where the served candles say by hand=" + same + (same ? "" : " (" + tradeDiff(got, hand, cs) + ")");   // a failure's evidence is never cut: where the two lists part
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); selectedTicker = tkWas; _stockKey = ""; render(); }
     log(ok, NAME, note);

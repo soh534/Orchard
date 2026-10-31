@@ -240,16 +240,18 @@ def _books_view():
             st = L.replay(bk.name, bk.capital, recs)
             mark_of = lambda tk, d: _dq.close_asof(_dq.named_on(tk, d), d)   # THE LEDGER SPEAKS THE BROKER'S TICKERS (2026-10-08): a position is priced as the security its ticker named on the date
             curve = L.equity_curve(bk.name, bk.capital, recs, mark_of)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
-            marks = {p.ticker: (mark_of(p.ticker, st.last_t) if st.last_t else None) for p in st.positions.values()}   # by ticker (a mix book's lots are keyed by sleeve, 2026-10-25)
+            asof = XT.today()
+            marks = {p.ticker: mark_of(p.ticker, asof) for p in st.positions.values()}
+            mark_at = {p.ticker: (lambda t_: None if t_ is None else t_ // 1_000_000)(_dq.close_asof_start(_dq.named_on(p.ticker, asof), asof)) for p in st.positions.values()}
             if curve:
                 equity = curve[-1][1]                                # AT THE LAST CLOSE = the equity at the last completed date (None: a held name has no price yet - said, never guessed)
             else:
-                vals = {p.ticker: mark_of(p.ticker, XT.today()) for p in st.positions.values()}
+                vals = dict(marks)                                   # each position at the latest close known (the marks above)
                 equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[p.ticker] for p in st.positions.values())
             last_orders = L.last_orders(recs)
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
-                        "positions": [{"ticker": p.ticker, "sid": _dq.named_on(p.ticker, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(p.ticker), "mark_pct": _pct(marks.get(p.ticker), p.entry), "sleeve": p.sleeve} for p in st.positions.values()],
+                        "positions": [{"ticker": p.ticker, "sid": _dq.named_on(p.ticker, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(p.ticker), "mark_pct": _pct(marks.get(p.ticker), p.entry), "sleeve": p.sleeve} for p in st.positions.values()],   # re-marked below when the headline has a live source
                         "mix": bk.mix, "sleeves": _sleeves_view(st, marks) if bk.mix is not None else None,   # A MIX BOOK (2026-10-25): the mix it trades and its sleeves' money
                         "list_tickers": {sid: _dq.ticker_on(sid, XT.today()) for sid in (bk.list.get("names") or []) if sid in _dq._load()["by_t"]},   # the book's list names securities by id; the pane shows the tickers they carry
                         "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "pending": L.pending_commands(str(_books_root()), bk.name, recs),
@@ -275,6 +277,10 @@ def _books_view():
                 vd = None if waits else B.broker_verdict(out[-1]["resting"], st.by_ticker(), bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if "error" not in bv else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd, "waiting": waits}   # waiting: the mate whose ledger cannot be replayed, in the trader's words
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
+                if "error" not in bv:                                   # the rows at the broker's own marks - the headline's source (a ticker IBKR does not mark keeps the latest close)
+                    for tk, pv in (bv.get("positions") or {}).items():
+                        if pv.get("mark") is not None and tk in marks:
+                            marks[tk] = float(pv["mark"]); mark_at[tk] = "IBKR"
             elif bk.mode == "sim" and _books_remote() is None and (_ibkr_dir() / "paper.json").exists():
                 if not st.positions:
                     out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
@@ -284,6 +290,11 @@ def _books_view():
                     if all(q.get(tk) is not None for tk in held_):
                         out[-1]["equity_now"] = round(st.cash + sum(qty * q[tk] for tk, qty in held_.items()), 2)
                         out[-1]["marks_now"] = {tk: q[tk] for tk in held_}
+                        marks.update({tk: q[tk] for tk in held_ if tk in marks})   # the rows at the live quote - the headline's source
+                        mark_at.update({tk: "quote" for tk in held_ if tk in marks})
+            out[-1]["positions"] = [dict(r, mark=marks.get(r["ticker"]), mark_pct=_pct(marks.get(r["ticker"]), r["entry"]), mark_at=mark_at.get(r["ticker"])) for r in out[-1]["positions"]]   # A POSITION'S MARK IS THE PANE'S NOW (2026-10-31)
+            if bk.mix is not None:
+                out[-1]["sleeves"] = _sleeves_view(st, marks)
         except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
                         "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
