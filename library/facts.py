@@ -22,11 +22,11 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+from memo import Memo
 import world as W
 
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix) - the same call: (the world, the set, the floor, the size, a, b, the parts)
-_TABLES = {}
-_KEEP = 16                                        # tables kept in memory per process (the newest)
+_TABLES = Memo(16)                                # tables kept in memory per process (the newest) (memo.py: the request threads share it)
 
 
 def value_spec(spec):
@@ -111,10 +111,7 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, first, reach, parts)   # the world handed in (2026-10-26): the evaluator's tables are read in the world as it stands; the door says what each moment may see
     hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64),
            "ends": np.asarray(M.ends, dtype=np.int64), "vals": _values(M, spec), "member": np.asarray(M.member, dtype=bool)}
-    while len(_TABLES) >= _KEEP:
-        _TABLES.pop(next(iter(_TABLES)))
-    _TABLES[key] = hit
-    return hit
+    return _TABLES.put(key, hit)
 
 
 def slot_at(T, b):

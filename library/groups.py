@@ -38,6 +38,7 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+from memo import Memo
 import fileio
 import selection as sel
 from paths import DERIVED
@@ -47,8 +48,7 @@ GROUPINGS = ("cluster", "basket", "sector", "super")
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 TREE = None                                       # rigs only: (ends[j], ids) -> {name: group label} in place of the co-move tree
 SECTORS = None                                    # rigs only: {id: sector} in place of the world's records
-_TABLES = {}
-_KEEP = 8
+_TABLES = Memo(8)                                 # the groupings' tables kept in memory per process (the newest) (memo.py: the request threads share it)
 TABLE_DIR = DERIVED / "groups"                    # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): a table on disk with its per-slot keys and running state, resumed from the first slot whose inputs changed; the rigs point it at a folder of their own, or None
 _MARKS_CALLS = 0                                  # the rigs count the slots whose marks were computed (a resumed table computes only the changed ones)
 _PERSIST_RIG = False                              # a rig's hand matrix never writes a table under the live folder unless the rig asks (its own folder)
@@ -438,10 +438,7 @@ def table(g, size, parts=_c.SESSION):
             group = {"basket": lambda: _basket(g, M, size, parts), "sector": lambda: _sector(g, M)}[g["g"]]()
         hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
                "group": group, "count": [int(group[:, j].max()) + 1 if (group[:, j] >= 0).any() else 0 for j in range(M.m)], "since": since, "size": size}
-        while len(_TABLES) >= _KEEP:
-            _TABLES.pop(next(iter(_TABLES)))
-        _TABLES[key] = hit
-        return hit
+        return _TABLES.put(key, hit)
 
 
 def members_at(G, name, j):

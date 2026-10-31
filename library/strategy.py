@@ -21,7 +21,7 @@ from each candle, the stock itself or SPY beside it.
 
 import math
 import threading
-from collections import OrderedDict
+from memo import Memo
 from pathlib import Path
 
 import numpy as np
@@ -37,8 +37,7 @@ HERE = Path(__file__).resolve().parent
 
 
 # ---------------------------------------------------------------- the universe matrix (the film's, until step 5) --------------------
-_UNI = OrderedDict()                             # (dataset mtime | a world as of a close, kind, floor) -> the universe: a few kept (2026-10-08: a selection's world as of its date beside the live one, never pushing it out)
-_UNI_MAX = 3                                      # the S&P 500 (~270 MB), the world set (~720 MB) and a world as of a selection's date
+_UNI = Memo(3)                                    # (dataset mtime | a world as of a close, kind, floor) -> the universe: a few kept (2026-10-08: a selection's world as of its date beside the live one, never pushing it out) (memo.py: the request threads share it) - three: the S&P 500 (~270 MB), the world set (~720 MB) and a world as of a selection's date
 _UNI_LOCK = threading.Lock()                     # ONE BUILD (2026-09-06, measured: two requests missing together each built the same universe, 11 s apiece, interleaved on one GIL)
 
 
@@ -74,10 +73,12 @@ def universe(kind="sp500", floor=dq.FLOOR):
     Cached per dataset mtime."""
     ds = dq._load()
     key = (ds["mtime"], kind, float(floor))
+    u = _UNI.get(key)
+    if u is not None:
+        return u
     with _UNI_LOCK:                                  # a concurrent asker waits for the build in progress, then reads it
         u = _UNI.get(key)
         if u is not None:
-            _UNI.move_to_end(key)
             return u
         return _universe_build(ds, key, kind, floor)
 
@@ -99,10 +100,7 @@ def _universe_build(ds, key, kind, floor):
     if rsp is not None:
         INSTR["RSP"] = rsp
     u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY"), "kind": kind, "floor": float(floor)}
-    _UNI[key] = u
-    while len(_UNI) > _UNI_MAX:
-        _UNI.popitem(last=False)
-    return u
+    return _UNI.put(key, u)
 
 
 # ---------------------------------------------------------------- the grid: candles of the window's size -------------------------
@@ -326,9 +324,7 @@ def _netflow_runs(cfg, src, cal, end):
     return list(r.fills.items()), r.halted
 
 
-_RUNS = {}                                                       # one engine run per strategy config (its window aside) and dataset version
-_RUNS_MAX = 16
-_RUNS_LOCK = threading.Lock()
+_RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and dataset version (memo.py: the request threads share it)
 
 
 def reads_key(cfg):
@@ -350,11 +346,9 @@ def _engine_run(cfg):
     data's end holds, up to any window end, exactly the fills of the run cut there."""
     import timeline as TL
     key = (dq._load()["mtime"], ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "own"))
-    with _RUNS_LOCK:
-        hit = _RUNS.get(key)
-        if hit is not None:
-            _RUNS[key] = _RUNS.pop(key)
-            return hit
+    hit = _RUNS.get(key)
+    if hit is not None:
+        return hit
     cal = XT.Calendar.xnys()
     cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way
     src = TL.Truncated(TL.StoreSource(), cal, cut)
@@ -364,11 +358,7 @@ def _engine_run(cfg):
         out = _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)        # net-flow follow decides at the chart's candles
     else:
         raise ValueError("unknown strategy %r" % cfg["strategy"])
-    with _RUNS_LOCK:
-        _RUNS[key] = out
-        while len(_RUNS) > _RUNS_MAX:
-            _RUNS.pop(next(iter(_RUNS)))
-    return out
+    return _RUNS.put(key, out)
 
 
 # ---------------------------------------------------------------- the book: its trades, its value, its ledger (library/trades.py) ----

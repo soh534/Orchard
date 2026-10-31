@@ -20,7 +20,7 @@ import sys
 import os
 import threading
 import time
-from collections import OrderedDict
+from memo import Memo
 from pathlib import Path
 
 import numpy as np
@@ -154,7 +154,7 @@ class Rows(Record):
 
 
 _MARKET_DAYS = {}                                    # size -> (the whole-market state's held sessions, their calendar indexes)
-_SCOPE_DAYS = OrderedDict()                          # (archive size, its pack's path) -> (the pack's bytes, the calendar indexes of the sessions it holds)
+_SCOPE_DAYS = Memo(2048)                             # (archive size, its pack's path) -> (the pack's bytes, the calendar indexes of the sessions it holds) (memo.py: the request threads share it)
 
 
 def _scope_days(asz, scope, cal):
@@ -168,12 +168,9 @@ def _scope_days(asz, scope, cal):
     ck = (asz, str(path))
     hit = _SCOPE_DAYS.get(ck)
     if hit is not None and hit[0] == key:
-        _SCOPE_DAYS.move_to_end(ck)
         return hit[1]
     days = frozenset(cal.index(d) for d in arc.held(asz, scope) if cal.has(d))
-    _SCOPE_DAYS[ck] = (key, days)
-    while len(_SCOPE_DAYS) > 2048:
-        _SCOPE_DAYS.popitem(last=False)
+    _SCOPE_DAYS.put(ck, (key, days))
     return days
 
 

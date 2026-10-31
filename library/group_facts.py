@@ -32,13 +32,13 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+from memo import Memo
 import groups as _g
 
 NAMES = ("group", "rank", "grank", "breadth")
 _TAG = r"~g([A-Za-z0-9_\-]+)"
 _SPEC = re.compile(r"^(group|rank|grank|breadth)(?::([1-9][0-9]*))?" + _TAG + r"(?:\((.+)\))?$")
-_TABLES = {}
-_KEEP = 8
+_TABLES = Memo(8)                                 # the group facts' tables kept in memory per process (the newest) (memo.py: the request threads share it)
 
 
 def split(spec):
@@ -247,10 +247,7 @@ def table(spec, size, parts=_c.SESSION):
             raise RuntimeError("the group table and the close table disagree on names")
         vals = _share(Tc["vals"], Ta["vals"], G["group"], G["count"])
     hit = {"ids": G["ids"], "row": G["row"], "starts": G["starts"], "ends": G["ends"], "vals": vals}
-    while len(_TABLES) >= _KEEP:
-        _TABLES.pop(next(iter(_TABLES)))
-    _TABLES[key] = hit
-    return hit
+    return _TABLES.put(key, hit)
 
 
 def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION):

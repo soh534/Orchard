@@ -26,8 +26,6 @@ sleeve, the ledger reconciled to the curve less the interest) and each sleeve's 
 
 Run: python mix.py (rigs on constructed books and a hand grid)."""
 import sys
-import threading
-from collections import OrderedDict
 
 import numpy as np
 
@@ -39,7 +37,6 @@ import paths
 import trades as T
 
 NEVER = "never"                                    # the reset's other choice: a candle size (1M: the first candle of each month - the research's), or never
-_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------- the store
@@ -271,7 +268,6 @@ def combine(G, sleeves, a, b, reset, borrowing):
 
 
 # ---------------------------------------------------------------- the run
-_RUNS = OrderedDict()
 
 
 def run(cfg):

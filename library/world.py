@@ -435,10 +435,10 @@ def load_matrix(size, set_name=SET):
 
 
 # ---------------------------------------------------------------- A SET AT A SIZE OVER A STRETCH (the world program's step 2, 2026-10-13)
-from collections import OrderedDict as _OrderedDict
+from memo import Memo
 
-_KEPT = _OrderedDict()                                   # the matrices built or viewed so far, newest last: key -> Matrix
 KEPT_BUDGET = 2 * 1024 ** 3                              # bytes of BUILT cubes kept in memory (a view of the kept cube costs nothing)
+_KEPT = Memo(256, budget=KEPT_BUDGET, weigh=lambda M: M.nbytes)   # the matrices built or viewed so far, newest last: key -> Matrix (A VALUE KEPT IN MEMORY, memo.py: the request threads share it)
 
 
 class Matrix:
@@ -594,13 +594,6 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     return n, m, n * m * len(FIELDS) * 8, False
 
 
-def _trim():
-    held = sum(M.nbytes for M in _KEPT.values())
-    while (held > KEPT_BUDGET or len(_KEPT) > 256) and len(_KEPT) > 1:
-        _k, M = _KEPT.popitem(last=False)
-        held -= M.nbytes
-
-
 def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     """THE MATRIX OF A SET AT A SIZE OVER [a, b) (moments, nanoseconds), LAID FROM THE WORLD `ds` (dataset_query._load(), the world as
     it stands, or world_at(t), the world as known at a moment - handed in by the reader that owns the moment, never fetched here;
@@ -623,7 +616,6 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"])
     hit = _KEPT.get(key)
     if hit is not None:
-        _KEPT.move_to_end(key)
         return hit
     cal = XT.Calendar.xnys()
     k0 = min(int(np.searchsorted(mx["ends"], a, side="right")), len(mx["starts"]) - 1)   # the kept trading days the stretch touches: the first ending after a .. (a stretch past them all: the last kept day stands for the days the facts do not hold yet)
@@ -661,9 +653,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, fields, cube, None, 0, member, kept, False)
-    _KEPT[key] = M
-    _trim()
-    return M
+    return _KEPT.put(key, M)
 
 
 def floor_mask(cal, starts, ends, close, shares, floor, look=LOOK, min_obs=MIN_OBS):

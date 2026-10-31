@@ -29,8 +29,7 @@ import base64
 import json
 import math
 import sys
-import threading
-from collections import OrderedDict
+from memo import Memo
 
 import candles as _c
 import dataset_query as dq
@@ -151,8 +150,7 @@ def _node(nd, nid):
     return None
 
 
-_KEPT = OrderedDict()                              # (recipe, dataset mtime) -> its members: a chart asks for its group several times
-_KEPT_LOCK = threading.Lock()
+_KEPT = Memo(64)                                   # (recipe, dataset mtime) -> its members: a chart asks for its group several times (memo.py: the request threads share it)
 
 
 _MEMBER_AT = {}
@@ -194,15 +192,11 @@ def universe_names(u):
 def members(recipe):
     """The group's names, computed from its recipe in the world as of the moment it is chosen from (kept per recipe and dataset)."""
     key = (encode(recipe), dq._load_full()["mtime"])
-    with _KEPT_LOCK:
-        if key in _KEPT:
-            _KEPT.move_to_end(key)
-            return list(_KEPT[key])
+    hit = _KEPT.get(key)
+    if hit is not None:
+        return list(hit)
     out = _members(recipe)
-    with _KEPT_LOCK:
-        _KEPT[key] = list(out)
-        while len(_KEPT) > 64:
-            _KEPT.popitem(last=False)
+    _KEPT.put(key, tuple(out))                         # kept as it was made: a caller's list is its own
     return out
 
 

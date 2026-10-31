@@ -33,6 +33,7 @@ Run: python lineage.py (the rig: hand trees over three periods, a hand matrix - 
 import hashlib
 import json
 import threading
+from memo import Memo
 
 import numpy as np
 
@@ -48,7 +49,7 @@ TREES = None                                      # rigs only: birth_ns -> a tre
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
 VERSION = None                                    # rigs only: () -> the world's version in place of the dataset's stamp
-_TABLES = {}
+_TABLES = Memo(8)                                 # the lineage tables kept in memory per process (memo.py: the request threads share it)
 _PROGRESS = {}
 _BUILDING = {}
 _LOCK = threading.Lock()
@@ -269,13 +270,9 @@ def table(g):
             mine = False
     if not mine:
         ev.wait()
-        return _TABLES[key]
+        return table(g)                               # the build landed and is kept - or it failed: asked again, its error is this ask's own
     try:
-        T = _build(g, key)
-        _TABLES[key] = T
-        while len(_TABLES) > 8:
-            _TABLES.pop(next(iter(_TABLES)))
-        return T
+        return _TABLES.put(key, _build(g, key))
     finally:
         with _LOCK:
             _BUILDING.pop(key, None)

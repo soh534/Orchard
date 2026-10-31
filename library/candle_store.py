@@ -52,7 +52,7 @@ import os
 import struct
 import threading
 import time
-from collections import OrderedDict
+from memo import Memo
 from pathlib import Path
 
 import numpy as np
@@ -186,7 +186,7 @@ def encode(cands, size, where="", cal=None):
     return out
 
 
-_HEADS = OrderedDict()                            # str(path) -> ((mtime, size), header): a file's header kept while the file is unchanged
+_HEADS = Memo(4096)                               # str(path) -> ((mtime, size), header): a file's header kept while the file is unchanged (memo.py: the request threads share it)
 
 
 def _head(path):
@@ -194,7 +194,6 @@ def _head(path):
     key = (st.st_mtime_ns, st.st_size)
     hit = _HEADS.get(str(path))
     if hit is not None and hit[0] == key:
-        _HEADS.move_to_end(str(path))
         return hit[1]
     with fileio.open_read(path) as fh:
         magic, hl = struct.unpack("<4sI", fh.read(8))
@@ -203,9 +202,7 @@ def _head(path):
         h = json.loads(fh.read(hl).decode("utf-8"))
     if h.get("fields") != FIELDS or h.get("scales") != SCALES or h.get("null") != NULL:
         return None                                  # another format: rebuilt, never read with this one's arithmetic
-    _HEADS[str(path)] = (key, h)
-    while len(_HEADS) > 4096:
-        _HEADS.popitem(last=False)
+    _HEADS.put(str(path), (key, h))
     return h
 
 
@@ -696,8 +693,7 @@ def fixes_since(seq, root=None):
 
 
 NEVER = -1                                        # a session never asked
-_ASKED = OrderedDict()                            # (size, the file the moments come from) -> (its bytes, the moments by trading day)
-_ASKED_MAX = 512
+_ASKED = Memo(512)                                # (size, the file the moments come from) -> (its bytes, the moments by trading day)
 
 
 def asked(size, scope, arch=None, root=None):
@@ -721,15 +717,12 @@ def asked(size, scope, arch=None, root=None):
         ck, got = (size, str(pack)), (lambda: arc.asked(asz, scope, arch))
     hit = _ASKED.get(ck)
     if hit is not None and hit[0] == key:
-        _ASKED.move_to_end(ck)
         return hit[1]
     out = np.full(len(cal.dates), NEVER, dtype=np.int64)
     for d, sec in got().items():
         if cal.has(d):
             out[cal.index(d)] = int(sec) * XT.NS
-    _ASKED[ck] = (key, out)
-    while len(_ASKED) > _ASKED_MAX:
-        _ASKED.popitem(last=False)
+    _ASKED.put(ck, (key, out))
     return out
 
 
