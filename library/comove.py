@@ -1541,35 +1541,6 @@ def _wt_members(node, out=None):
     return out
 
 
-_BUILDING = {}
-_BUILDING_GUARD = threading.Lock()
-
-
-def _build_lock(key):
-    with _BUILDING_GUARD:
-        lk = _BUILDING.get(key)
-        if lk is None:
-            lk = _BUILDING[key] = threading.Lock()
-        return lk
-
-
-class _building:
-    """The key's build lock, taken with the asking job checked while waiting (2026-10-14): a waiter whose ask was cancelled stops waiting
-    at once (the build goes on for whoever asked it) - a cancelled ask had sat out a 4 s build behind the lock, its abort stamped 4 s late."""
-    def __init__(self, key):
-        self.lk = _build_lock(key)
-
-    def __enter__(self):
-        import derivations as _dv
-        while not self.lk.acquire(timeout=0.2):
-            _dv.check()
-        return self
-
-    def __exit__(self, *a):
-        self.lk.release()
-        return False
-
-
 def cached_tree(key):
     """THE TREE A STRUCTURE KEY NAMES, FROM THE CACHES ALONE (2026-10-29): memory, else disk; None when it must be built (world_tree(S)
     then). A table walking every slot of the cut reads its trees this way - the key from its own matrix (groups._slot_key), no world
@@ -1595,7 +1566,8 @@ def world_tree(S):
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
-    with _building(key):
+    import derivations as _dv
+    with _dv.one_build(("tree", key)):              # ONE BUILD PER KEY (derivations.one_build)
         hit = _WTREE.get(key)                    # built by whoever held the lock before us
         if hit is not None:
             return hit
@@ -1644,7 +1616,7 @@ def _world_tree_build(S, key):
 # years matches little and starts fresh where it must - the same rule, honestly failing. Two scopes per node: own = over the
 # node's own atoms (the all-clusters box), all = over its whole membership (a mass header, the pane's ring).
 LEADER_RULE = "marketcap"
-_NAMES = {}
+_NAMES = Memo(256)                                   # the name registries in memory, by structure (memo.py: the request threads share it, bounded; on disk by content)
 
 
 def _leader_marketcap(S, ids):
@@ -1818,7 +1790,8 @@ def cluster_names_resolved(S, prev_b=None):
     (born later) to the older, so a lineage reached from two directions ends up with one id (the seam a follow fell through,
     2026-09-07)."""
     raw = cluster_names(S, prev_b)
-    with _building("chains|" + S.chain_key):               # THE CONTINUITY'S MEMORY IS EDITED IN ONE TRANSACTION (2026-10-31): the aliases are read, reconciled, cut and saved by one ask at a time per window - two asks at once had edited the one dict while the other walked or wrote it
+    import derivations as _dv
+    with _dv.one_build(("chains", S.chain_key)):               # THE CONTINUITY'S MEMORY IS EDITED IN ONE TRANSACTION (2026-10-31): the aliases are read, reconciled, cut and saved by one ask at a time per window - two asks at once had edited the one dict while the other walked or wrote it
         return _names_resolved(S, prev_b, raw)
 
 
@@ -1874,7 +1847,7 @@ def cluster_names(S, prev_b=None):
     if DISK_CACHE and fpath.exists():
         try:
             out = fileio.read_json(fpath)
-            _NAMES[key] = out
+            _NAMES.put(key, out)
             return out
         except Exception:
             pass
@@ -1925,7 +1898,7 @@ def cluster_names(S, prev_b=None):
             fileio.write_json(fpath, out)
         except Exception:
             pass
-    _NAMES[key] = out
+    _NAMES.put(key, out)
     return out
 
 

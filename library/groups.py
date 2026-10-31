@@ -52,30 +52,6 @@ _TABLES = Memo(8)                                 # the groupings' tables kept i
 TABLE_DIR = KEPT / "groups"                       # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): a table on disk with its per-slot keys and running state, resumed from the first slot whose inputs changed; the rigs point it at a folder of their own, or None
 _MARKS_CALLS = 0                                  # the rigs count the slots whose marks were computed (a resumed table computes only the changed ones)
 _PERSIST_RIG = False                              # a rig's hand matrix never writes a table under the live folder unless the rig asks (its own folder)
-_BUILDING = {}                                    # ONE TABLE PER KEY PER PROCESS (2026-10-29): a header's recipe asked during the treemap's first build of the same grouping waits for it and reads the table, never builds a second one beside it (the super grouping's first build at a window is minutes)
-_BUILDING_GUARD = threading.Lock()
-
-
-class _building:
-    """The key's build lock, the asking job checked while waiting (comove._building's shape): a waiter whose ask was cancelled stops
-    waiting at once; the build goes on for whoever asked it."""
-    def __init__(self, key):
-        with _BUILDING_GUARD:
-            lk = _BUILDING.get(key)
-            if lk is None:
-                lk = _BUILDING[key] = threading.Lock()
-        self.lk = lk
-
-    def __enter__(self):
-        import derivations as _dv
-        while not self.lk.acquire(timeout=0.2):
-            _dv.check()
-        return self
-
-    def __exit__(self, *a):
-        self.lk.release()
-
-
 def check(g):
     if not isinstance(g, dict) or g.get("g") not in GROUPINGS:
         raise ValueError("a grouping is one of %s: %r" % (", ".join(GROUPINGS), g))
@@ -412,7 +388,8 @@ def table(g, size, parts=_c.SESSION):
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
-    with _building(key):
+    import derivations as _dv
+    with _dv.one_build(("groups", key)):                                        # ONE BUILD PER KEY (derivations.one_build)
         hit = _TABLES.get(key)                                                # built by whoever held the lock before us
         if hit is not None:
             return hit
