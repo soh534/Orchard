@@ -947,8 +947,9 @@ def drawdowns(thresh=0.10, *, ds):
     timeline's bands. [{s, t, dep}] = the moment the peak's candle starts and the moment the trough's ends (epoch ms), the trough depth
     (negative, 3dp). `ds`: the world (handed in, 2026-10-26)."""
     key = ("drawdowns", float(thresh), ds["mtime"])
-    if key in _cache:
-        return _cache[key]
+    hit = _cache.get(key)
+    if hit is not None:
+        return hit
     mx = ds["matrix"]
     sid = dq.holder_of("SPY", ds)
     eps = []
@@ -982,8 +983,7 @@ def drawdowns(thresh=0.10, *, ds):
             if in_ep and trough <= -thresh:
                 eps.append((start, trough_i, trough))
             eps = [{"s": int(W.starts[a_]) // 1_000_000, "t": int(W.ends[b_]) // 1_000_000, "dep": round(float(c_), 3)} for a_, b_, c_ in eps]
-    _cache[key] = eps
-    return eps
+    return _cache.put(key, eps)
 
 
 # ---------------------------------------------------------------- the List: rank rows, market rows, off-exchange rows ----------------
