@@ -36,7 +36,12 @@ the life of the process - 0.42 MB a pack). A pack's index - its whole frames: wh
 confirmation, its trade count, its pages' lengths - is a pure function of the pack's bytes up to the end of its last whole frame
 (append-only), kept as arrays (a few dozen bytes a frame); the sessions a pack holds and when each was asked are arrays over the
 calendar, worked out again when frames were added. Both are memos bounded by their bytes, sized to hold every pack's index at once
-(about 30 KB a pack), so the pass never scans a pack twice and never holds more than its budget.
+(about 30 KB a pack), so the pass never scans a pack twice and never holds more than its budget. KEPT BESIDE IT, ONE READ (2026-11-01:
+a process's first read of a pack parsed every frame's header - 14 ms a pack, 18 s of a cold stack's 38 after every restart): the
+index is also one raw file under the machine's derived folder (archive/{size}/{stem}.idx; a rig's archive: {root}~index), its arrays
+end to end with the pack's size and moment they describe - read back in one read; the pack not opened while it is that size and
+moment, else its frame at the index's last offset checked and the frames after it read; written again whenever frames were added -
+never by a frozen instance.
 
 Run: python candles_archive.py (rigs on a temporary archive)."""
 import datetime as _dt
@@ -147,17 +152,79 @@ class _Index:
         return sum(int(getattr(self, f).nbytes) for f in _Index.FIELDS)
 
 
+_IDX_MAGIC = b"OCAIDX01"
+_IDX_HEAD = struct.Struct("<8sqqqq")                    # magic, the bytes covered, the pack's moment then (ns), frames, pages
+_IDX_TYPES = (("off", np.int64), ("end", np.int64), ("a0", np.int32), ("a1", np.int32), ("at", np.float64), ("same", np.bool_), ("n", np.int64), ("crc", np.int64))
+
+
+def _index_path(path):
+    """Where a pack's index is kept: the machine's derived folder for the machine's archive, beside a rig's archive for a rig's."""
+    root = path.parent.parent
+    base = paths.DERIVED / "archive" if root == paths.ARCHIVE else Path(str(root) + "~index")
+    return base / path.parent.name / (path.name[:-5] + ".idx")
+
+
+def _read_index(path, size, mtime):
+    """The index kept for the pack, when it covers no more than the pack holds and, the pack having grown or been written since, the
+    pack's frame at its last offset is the one it names; else None."""
+    try:
+        with fileio.open_read(_index_path(path)) as fh:
+            raw = fh.read()
+        magic, to, at_mt, nf, npg = _IDX_HEAD.unpack_from(raw, 0)
+        if magic != _IDX_MAGIC:
+            return None
+        pos, arrays = _IDX_HEAD.size, {}
+        for f, t in _IDX_TYPES:
+            arrays[f] = np.frombuffer(raw, dtype=t, count=nf, offset=pos)
+            pos += nf * np.dtype(t).itemsize
+        arrays["pg"] = np.frombuffer(raw, dtype=np.int64, count=npg, offset=pos)
+        arrays["pg_at"] = np.frombuffer(raw, dtype=np.int64, count=nf + 1, offset=pos + npg * 8)
+        ix = _Index(to, **arrays)
+    except (OSError, ValueError, struct.error):
+        return None
+    if ix.to > size:
+        return None
+    if (size, mtime) != (ix.to, at_mt) and len(ix):                      # the pack grew or was written since: its frame at the last offset must be the one named
+        try:
+            with fileio.open_read(path) as fh:
+                fh.seek(int(ix.off[-1]))
+                magic, hl, bl = _HEAD.unpack(fh.read(_HEAD.size))
+                head = json.loads(fh.read(hl).decode("utf-8")) if magic == MAGIC else {}
+        except (OSError, ValueError, struct.error):
+            return None
+        if float(head.get("asked_at", -1)) != float(ix.at[-1]) or int(head.get("crc", -1)) != int(ix.crc[-1]) or int(ix.off[-1]) + _HEAD.size + hl + bl != int(ix.end[-1]):
+            return None                                                  # another pack under this name: its index is not this one
+    return ix
+
+
+def _write_index(path, ix, mtime):
+    """The pack's index written beside the archive, its arrays end to end (a frozen instance writes nothing)."""
+    if XT.frozen():
+        return
+    p = _index_path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+    with open(tmp, "wb") as fh:
+        fh.write(_IDX_HEAD.pack(_IDX_MAGIC, ix.to, int(mtime), len(ix), len(ix.pg)))
+        for f, t in _IDX_TYPES:
+            fh.write(np.ascontiguousarray(getattr(ix, f), dtype=t).tobytes())
+        fh.write(np.ascontiguousarray(ix.pg, dtype=np.int64).tobytes())
+        fh.write(np.ascontiguousarray(ix.pg_at, dtype=np.int64).tobytes())
+    fileio.replace(tmp, p)
+
+
 def _scan(path):
-    """THE PACK'S INDEX (_Index) of its whole frames, in order; a torn tail ends it. Kept in memory; only what was added since is read from
-    the pack."""
+    """THE PACK'S INDEX (_Index) of its whole frames, in order; a torn tail ends it. Kept in memory and beside the archive (one read); only
+    what was added since is read from the pack."""
     k = str(path)
     try:
-        size = os.path.getsize(path)
+        st = os.stat(path)
     except OSError:
         return _Index.of([], 0)
+    size = st.st_size
     ix = _SCAN.get(k)
     if ix is None or ix.to > size:
-        ix = _Index.of([], 0)
+        ix = _read_index(path, size, st.st_mtime_ns) or _Index.of([], 0)
     pos, found = ix.to, []
     if pos < size:
         with fileio.open_read(path) as fh:
@@ -177,6 +244,7 @@ def _scan(path):
                 pos = end
     if found:
         ix = _Index.of(found, pos, ix)
+        _write_index(path, ix, st.st_mtime_ns if pos == size else 0)   # the pack's moment named only when the index covers it whole
     _SCAN.put(k, ix)
     return ix
 
@@ -337,15 +405,18 @@ def _index(size, scope, root, cal):
     hit = _INDEX.get(k)
     if hit is not None and hit[0] == len(ix) and hit[1] is cal:
         return hit[2], hit[3], hit[4]
-    spans = [_held_span(cal, ix.a0[i], ix.a1[i], ix.at[i]) for i in range(len(ix))]
-    k0 = min((s[0] for s in spans if s[1] > s[0]), default=0)
-    k1 = max((s[1] for s in spans if s[1] > s[0]), default=k0)
+    _names, ords, ready = _sessions(cal)
+    lo = np.searchsorted(ords, ix.a0, side="left")                       # every frame's span at once (_held_span's rule)
+    hi = np.maximum(lo, np.minimum(np.searchsorted(ords, ix.a1, side="right"), np.searchsorted(ready, ix.at.astype(np.int64) * XT.NS, side="right")))
+    some = hi > lo
+    k0 = int(lo[some].min()) if some.any() else 0
+    k1 = int(hi[some].max()) if some.any() else k0
     hld, ask = np.full(k1 - k0, -1, dtype=np.int32), np.zeros(k1 - k0, dtype=np.float64)
-    for i, (a, b) in enumerate(spans):
-        if b > a:
-            if not ix.same[i]:
-                hld[a - k0:b - k0] = i
-            np.maximum(ask[a - k0:b - k0], ix.at[i], out=ask[a - k0:b - k0])
+    for i in np.flatnonzero(some).tolist():
+        a, b = int(lo[i]) - k0, int(hi[i]) - k0
+        if not ix.same[i]:
+            hld[a:b] = i
+        np.maximum(ask[a:b], ix.at[i], out=ask[a:b])
     _INDEX.put(k, (len(ix), cal, k0, hld, ask))
     return k0, hld, ask
 
@@ -506,6 +577,43 @@ def _selftest():
         chk("a scope no file can carry is refused", True)
     chk("case kept in a file name Windows reads without case: DDw and DDW, SACHpA and SACHPA are four files; every name read back",
         len({stem(x).lower() for x in ("DDw", "DDW", "SACHpA", "SACHPA")}) == 4 and all(scope_of(stem(x)) == x for x in ("DDw", "DDW", "SACHpA", "BRK.B", "@market")))
+    # KEPT BESIDE IT, ONE READ (2026-11-01): a process that never scanned the pack reads its index back in one read, the pack unopened
+    # while unchanged; a pack grown since: the frames after the index read; another pack under the name: scanned whole; frozen: none written
+    pr = path_of("1minute", "RIG", root)
+    want_fr, want_held = [(h["asked_at"], o) for h, o in frames("1minute", "RIG", root)], held("1minute", "RIG", root)
+    _SCAN.clear()
+    _INDEX.clear()
+    opened = []
+    open_was = fileio.open_read
+
+    def counted(p, *a, **k):
+        opened.append(str(p))
+        return open_was(p, *a, **k)
+    fileio.open_read = counted
+    try:
+        got_fr, got_held = [(h["asked_at"], o) for h, o in frames("1minute", "RIG", root)], held("1minute", "RIG", root)
+    finally:
+        fileio.open_read = open_was
+    chk("KEPT BESIDE IT, ONE READ: a process that never scanned the pack reads its index back - the same frames and sessions, the index file read once, the pack never opened",
+        got_fr == want_fr and got_held == want_held and opened == [str(_index_path(pr))], (opened, len(got_fr), got_held))
+    add(reply("RIG", d3, d3, [page([bar(d3, "09:31", 12.5)])], after + 400), root)
+    n_now = len(frames("1minute", "RIG", root))
+    _SCAN.clear()
+    chk("...a pack grown since its index was written: the frames after it read, the new one among them", len(frames("1minute", "RIG", root)) == n_now == len(want_fr) + 1
+        and held("1minute", "RIG", root)[d3] == n_now - 1)
+    ip = _index_path(pr)
+    pr.write_bytes(path_of("1minute", "MANY", root).read_bytes())     # another pack under the name (an archive written again)
+    _SCAN.clear()
+    chk("...another pack under the same name: the index naming another frame set aside, the pack scanned whole", len(frames("1minute", "RIG", root)) == 12)
+    was_pin = XT._PINNED
+    ip.unlink()
+    _SCAN.clear()
+    try:
+        XT._PINNED = str(int(after * 1000))
+        n_frozen = len(frames("1minute", "RIG", root))
+    finally:
+        XT._PINNED = was_pin
+    chk("...a frozen instance reads the pack and writes no index", n_frozen == 12 and not ip.exists())
     # THE INDEX IS ARRAYS, BOUNDED BY ITS BYTES (2026-10-31): a few dozen bytes a frame; the sessions held, arrays over the calendar
     ix_m = _scan(path_of("1minute", "MANY", root))
     k0_m, held_m, asked_m = _index("1minute", "MANY", root, cal)
