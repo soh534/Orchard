@@ -78,8 +78,14 @@ def _root(root):
     return Path(root) if root is not None else paths.DERIVED / "store"
 
 
+def _kroot(root):
+    """Where a kept size's files live: the instance's kept derivations (paths.KEPT, 2026-10-31) - the published sizes' files are the
+    machine's (_root); a rig's root holds both."""
+    return Path(root) if root is not None else paths.KEPT / "store"
+
+
 def path_of(size, scope, root=None):
-    return _root(root) / size / (arc.stem(scope) + ".bin")
+    return (_root(root) if published(size) else _kroot(root)) / size / (arc.stem(scope) + ".bin")
 
 
 def archive_size(size):
@@ -118,7 +124,7 @@ _KEPT = {}                                        # str(root) -> (the root's mti
 def kept_sizes(root=None, arch=None):
     """THE SIZES KEPT (2026-10-31): the sizes with a folder under the store that Polygon does not publish - each reduced from a published
     one and kept current like any other (_refresh_kept); made as sizes are read."""
-    r = _root(root)
+    r = _kroot(root)
     try:
         key = os.stat(r).st_mtime_ns
     except OSError:
@@ -233,6 +239,8 @@ def refresh(size, scope, arch=None, root=None):
             raise ValueError("%s: a size made of trading days is reduced from the day candles on each read, never kept" % size)
         return _refresh_kept(size, scope, arch, root)
     path = path_of(size, scope, root)
+    if XT.frozen():                                          # THE FROZEN WORLD (2026-10-31): the machine's file as it is - a proving instance never writes it
+        return _head(path) if path.exists() else None
     if market(size, arch):
         refresh_market(size, arch, root)
         if path.exists() and _head(path) is None:            # a file of another format: this security's file written again from the whole pack
@@ -392,8 +400,8 @@ def _refresh_kept(size, scope, arch, root):
                     lo = mid + 1
                 else:
                     hi = mid
-            if lo < n:                                       # kept rows replaced: the kept file's own fix, logged before it is written (a reader that saw the old rows finds it)
-                log_fix(size, scope, _sessions_of([_start_at(fh, lo)])[0], root)
+            if lo < n:                                       # kept rows replaced: the kept file's own fix, logged in the kept files' own log before it is written (a run that read it names the source too: candles.StoreRecord.files)
+                log_fix(size, scope, _sessions_of([_start_at(fh, lo)])[0], _kroot(root))
             fh.seek(HEADER + lo * _ROW)
             fh.write(rows.tobytes())
             fh.truncate()
@@ -533,7 +541,9 @@ def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=Non
 
 
 def tail_of(size, scope, root=None):
-    """The file's tail session - (session, reach, asked_at) - or None when it holds none."""
+    """The file's tail session - (session, reach, asked_at) - or None when it holds none (a frozen instance has none: the feed is not its)."""
+    if XT.frozen():
+        return None
     path = path_of(size, scope, root)
     h = _head(path) if path.exists() else None
     if h is None or h.get("tail") is None:
@@ -553,6 +563,8 @@ def refresh_market(size, arch=None, root=None, progress=None):
     """EVERY SECURITY'S FILE OF `size` BROUGHT UP TO THE WHOLE-MARKET PACK (see the module's doc): the sessions whose holding frame moved
     since the state (newly held, or corrected) are written into the files of the securities that traded in them - and of those that did
     before a correction and no longer do (their old rows removed). Returns the state {pack_bytes, frames, held, changed_at, tickers}."""
+    if XT.frozen():                                          # THE FROZEN WORLD: the market's state as it is, nothing rewritten
+        return _read_state(_mstate_path(size, root))
     mk, asz = pf.MARKET, archive_size(size)
     pack = arc.path_of(asz, mk, arch)
     try:
@@ -728,7 +740,7 @@ def asked(size, scope, arch=None, root=None):
 
 def scopes(size, root=None):
     """The securities with a file of `size`."""
-    d = _root(root) / size
+    d = (_root(root) if published(size) else _kroot(root)) / size
     return sorted(arc.scope_of(p.name[:-4]) for p in d.glob("s~*.bin")) if d.exists() else []
 
 
@@ -744,6 +756,7 @@ def read(size, scope, t0, t1, arch=None, root=None):
     """The rows starting in [t0, t1) (nanoseconds) as real-unit columns {start, end: int64; o h l c v vw n: float64 with NaN for none} -
     the file refreshed from its pack first. Empty columns when it holds none."""
     h = refresh(size, scope, arch, root)
+    t1 = min(int(t1), XT.now_ns())                           # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
     if h is None or not h["rows"]:
         return empty
@@ -930,6 +943,34 @@ def _selftest():
         refused = str(ex)
     chk("A SIZE MADE OF TRADING DAYS IS NEVER KEPT: it is reduced from the day candles on each read (the accessor's cover reads records day by day); the store refuses to keep it, naming it",
         not keepable(KW, M) and refused is not None and KW in refused and kept_sizes(MS, M) == [], refused)
+    # THE FROZEN WORLD (2026-10-31): a proving instance (exchange_time pinned) reads the machine's files as they are - never brought up to
+    # the archive, never written - and every read, every session's asked moment, is cut at its moment; no tail is its
+    was = XT._PINNED
+    full, asked_free = read("1m", "R", 0, END, A, S), asked("1m", "R", A, S)
+    p1, pm = path_of("1m", "R", S), path_of("1D", "A", MS)
+    mt1, hd1, mtm, seq0, seqm = os.path.getmtime(p1), _head(p1), os.path.getmtime(pm), fix_seq(S), fix_seq(MS)
+    arc.add(rep("R", d[1], d[1], [bar(d[1], 0, 99.0)]), A)       # a correction of a held session lands in the archive
+    arc.add(mrep(d[4], [dbar("A", d[4], 14.0)]), M)               # a later session lands in the whole market's pack
+    try:
+        XT._PINNED = str((ns(d[4], 1) + M1 // 2) // _MS)         # half a minute into d[4]'s second minute
+        now = XT.now_ns()
+        fz = read("1m", "R", 0, END, A, S)
+        want = [c for s0, c in zip(full["start"], full["c"]) if s0 < now]
+        mkt = refresh_market("1D", M, MS)
+        fm = read("1D", "A", 0, END, M, MS)
+        c1 = (list(fz["c"]) == want and want[-1] == 14.0 and len(want) < len(full["c"]) and os.path.getmtime(p1) == mt1 and _head(p1) == hd1
+              and fix_seq(S) == seq0)
+        c2 = np.array_equal(asked("1m", "R", A, S), asked_free) and tail_of("1m", "R", S) is None
+        c3 = mkt == market_state("1D", MS) and os.path.getmtime(pm) == mtm and list(fm["c"]) == [10.0, 11.5, 12.0, 13.0] and fix_seq(MS) == seqm
+    finally:
+        XT._PINNED = was
+    chk("THE FROZEN WORLD: pinned, a security's file is read as it is (a correction in the archive not taken in, nothing written, no fix logged) and the read holds no row begun at or after the moment",
+        c1, (list(fz["c"]), want))
+    chk("...each session's asked moment is the machine's fact, read as it stands (a reader's cut bounds how far the data reaches - capping the fact had left the last candle unreached), and the file has no tail of the instance's", c2)
+    chk("...the whole market's pack is not taken in: its state as it stands, no security's file written, its later session unread", c3, list(fm["c"]))
+    after, am = read("1m", "R", 0, END, A, S), read("1D", "A", 0, END, M, MS)
+    chk("...unpinned, the same reads bring the files up to the archive (the correction read and logged; the market's later session appended)",
+        99.0 in list(after["c"]) and fix_seq(S) == seq0 + 1 and list(am["c"]) == [10.0, 11.5, 12.0, 13.0, 14.0], (list(after["c"]), list(am["c"])))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

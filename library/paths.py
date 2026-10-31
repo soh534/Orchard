@@ -56,7 +56,9 @@ WORLD = DERIVED / "world"      # THE WORLD (2026-10-12, the world program's step
 MEMBERS = CACHE_ROOT / "members"  # the curated S&P membership + GICS CSVs (git: data/sp500_*.csv), MIRRORED into the store by the ingest (sha-stamped) so every reader reads the store, never the repo file
 ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every candle reply Polygon sent, any size, kept as sent (candles_archive.py) - what every derived form is rebuilt from
 INGEST = LOCAL / "ingest"      # THE INGEST'S OWN RECORDS (2026-10-08): the split feed and its check, the re-settle marker - what the ingest keeps beside the candle archive (the per-session day files that lived in .local/days_exact are retired: the candle store holds every security's days, built from the archive)
-for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, MEMBERS, WORLD):
+KEPT = Path(os.environ.get("ORCHARD_KEPT") or DERIVED).resolve()   # THE INSTANCE'S KEPT DERIVATIONS (2026-10-31, the frozen world): what this instance computes from the data and keeps - the co-move trees, the group and lineage tables, the engine's kept runs, the kept sizes' candle files. The machine's derived data (the store's published files, the world) stays in DERIVED; ORCHARD_KEPT moves this alone, so a proving instance reads the machine's data and writes only its own
+PROVING = LOCAL / "proving"   # THE PROVING HOME (2026-10-31): what a proving instance (the suite's server, the gate's, the standing proving server) keeps of its own while it reads the machine's data as of one moment - its kept derivations (app/proving.py)
+for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, MEMBERS, WORLD, KEPT):
     _d.mkdir(parents=True, exist_ok=True)
 
 

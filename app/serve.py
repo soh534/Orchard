@@ -1097,15 +1097,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path.startswith("/hold") or self.path.startswith("/release"):   # THE MACHINE IS QUIET FOR A GATE: /hold?by=gate&secs=2700 holds the data work (a deadline - refresh.main starts no pass while held); /release?by= ends it; both answer refresh.hold_state (busy = a pass under way)
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            if self.path.startswith("/hold"):
-                refresh.hold_set((q.get("by") or ["?"])[0], (q.get("secs") or ["2400"])[0])
-            else:
-                refresh.hold_clear()
-            self._reply(json.dumps(refresh.hold_state()).encode(), code=200)
-            return
         self.send_response(404)
         self.send_header("Content-Length", "0")          # a kept connection: every reply states its length
         self.end_headers()
@@ -1345,7 +1336,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/datastatus"):
             try:
-                body = json.dumps(dict(refresh.status(), alerts=_alerts(), hold=refresh.hold_state())).encode()   # the alert bar rides the status poll (2026-10-03); the hold (a gate's quiet) beside it   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
+                body = json.dumps(dict(refresh.status(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03)
             except Exception as e:
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": f"{type(e).__name__}: {e}"}}).encode()
             self._reply(body, code=200)
@@ -2156,11 +2147,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/events"):
             import datetime as _dt
             import polygon_fetch as pf
-            cf = HERE / ".events_cache.json"
+            from paths import CACHE_ROOT                     # by name: the handler imports paths further down, which would make `paths` its own local here
+            cf = CACHE_ROOT / "events.json"            # THE EVENTS FEED IS THE MACHINE'S (2026-10-31): one day cache for the machine, beside the other fact caches (it lived in each checkout's app folder)
             today = XT.today()                               # the exchange calendar's today (a fixed UTC-4 was an hour off half the year)
             try:
                 cached = fileio.read_json(cf) if cf.exists() else None
-                if not cached or cached.get("date") != today or "earnings" not in cached:
+                if XT.frozen():                              # THE FROZEN WORLD: the feed as it stands, never fetched (no cache = no rows)
+                    cached = cached or {"ipos": [], "divs": [], "earnings": []}
+                elif not cached or cached.get("date") != today or "earnings" not in cached:
                     key = pf.key()
 
                     def _ipo_pages(url, cap=4):      # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings)
@@ -2216,7 +2210,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         except Exception:
                             pass
                     cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
-                    cf.write_text(json.dumps(cached))
+                    fileio.write_json(cf, cached)
                 import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
                 import dataset_query as _dq
                 with_id = lambda rows: [dict(r, id=_dq.holder_of(r.get("t") or "")) for r in rows]   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id
@@ -2548,15 +2542,15 @@ def _selftest():
     Thread(target=srv.serve_forever, daemon=True).start()
     c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
     got = []
-    for method, path, body in (("GET", "/subsectors.json", None), ("GET", "/ping", None), ("GET", "/", None), ("POST", "/bye", b"x" * 64), ("POST", "/hold?by=rig&secs=60", None), ("POST", "/release?by=rig", None),
+    for method, path, body in (("GET", "/subsectors.json", None), ("GET", "/ping", None), ("GET", "/", None), ("POST", "/bye", b"x" * 64), ("POST", "/saved?do=list", None), ("POST", "/saved?do=x", None),
                                ("POST", "/nosuch", None), ("GET", "/selftest.js", None), ("GET", "/ping", None)):
         c.request(method, path, body=body)
         r = c.getresponse()
         n = len(r.read())
         got.append((method, path, r.status, r.version, n))
     one = srv.accepted
-    chk("nine replies of every kind on ONE kept connection - json, the bodiless 204, the redirect, a POST with a body, the hold and its release (json), a POST's 404, a static file, a 204 again - each whole, HTTP/1.1, one connection accepted",
-        [g[2] for g in got] == [200, 204, 302, 204, 200, 200, 404, 200, 204] and all(g[3] == 11 for g in got) and got[0][4] > 0 and got[4][4] > 0 and got[7][4] > 0 and one == 1, str((got, one)))
+    chk("nine replies of every kind on ONE kept connection - json, the bodiless 204, the redirect, a POST with a body, two refused POSTs (json, nothing written), a POST's 404, a static file, a 204 again - each whole, HTTP/1.1, one connection accepted",
+        [g[2] for g in got] == [200, 204, 302, 204, 400, 400, 404, 200, 204] and all(g[3] == 11 for g in got) and got[0][4] > 0 and got[4][4] > 0 and got[7][4] > 0 and one == 1, str((got, one)))
     c.request("GET", "/nosuchfile.js")
     r = c.getresponse(); r.read(); miss = r.status
     c.request("GET", "/ping")

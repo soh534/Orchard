@@ -28,6 +28,7 @@ Run: python exchange_time.py"""
 import bisect
 import datetime as dt
 import functools
+import os
 import sys
 from zoneinfo import ZoneInfo
 
@@ -731,8 +732,18 @@ def at_ms(t_ms):
     return dt.datetime.fromtimestamp(t_ms / 1000.0, tz=dt.timezone.utc).astimezone(ET)
 
 
+_PINNED = os.environ.get("ORCHARD_NOW") or None   # THE FROZEN WORLD (2026-10-31): a proving instance's clock, pinned at one moment (epoch ms)
+
+
+def frozen():
+    """Whether this instance's clock is pinned (ORCHARD_NOW): a proving instance reading the machine's data as it stood then."""
+    return _PINNED is not None
+
+
 def now():
-    """Now, in exchange time."""
+    """Now, in exchange time: the pinned moment in a frozen instance, the wall clock otherwise."""
+    if _PINNED is not None:
+        return dt.datetime.fromtimestamp(int(_PINNED) / 1000.0, tz=dt.timezone.utc).astimezone(ET)
     return dt.datetime.now(ET)
 
 
@@ -965,6 +976,17 @@ def _selftest():
         wall(reach(cal, mon, h4)) == "2024-03-04 13:30" and wall(reach(cal, mon, d1s)) == "2024-03-05 00:00"
         and wall(reach(cal, sat, h4)) == "2024-03-02 00:00" and wall(reach(cal, sat, d1s)) == "2024-03-02 00:00" and reach(cal, et("2024-03-02", "18:00"), h4) == reach(cal, sat, h4),
         str([wall(reach(cal, mon, h4)), wall(reach(cal, mon, d1s)), wall(reach(cal, sat, h4)), wall(reach(cal, sat, d1s))]))
+    global _PINNED
+    import time as _time
+    was = _PINNED
+    try:
+        _PINNED = None
+        free = not frozen() and abs(now_ns() - _time.time_ns()) < 5_000_000_000
+        _PINNED = str(mon // 1_000_000)
+        pinned = frozen() and now_ns() == mon and wall(now_ns()) == "2024-03-04 11:10" and today() == "2024-03-04"
+    finally:
+        _PINNED = was
+    chk("THE FROZEN WORLD'S CLOCK (2026-10-31): pinned (ORCHARD_NOW, epoch ms) every face of now is the pinned moment - its nanoseconds, its wall time, its calendar date - and frozen() says so; unpinned, the wall clock", free and pinned)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

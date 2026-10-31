@@ -12,9 +12,12 @@ THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): it ref
 N+1 .. N+3) already answers - a server already there would answer the readiness check in its place and then be killed by the new
 one's start (serve._free_port), the page landing in the gap; worse, a page served by it would test other code. Run: python app/suite.py
 --selftest
-Before the browser, the runner WARMS the minute months of the names the suite's chart is likely to pick (the largest full-history
-names and SPY, the last seven months): a cold multi-month fetch inside a 30-second step was a red gate on a fresh machine.
+THE SUITE STANDS ON THE FROZEN WORLD (2026-10-31): its server is a proving instance (app/proving.py) - the machine's data as of the
+end of the world's last candle, every read cut there, nothing asked of the archive or a feed, its kept derivations in the proving home -
+and the page's clock is installed at that moment, running from there. Nothing it reads changes under it and nothing of the live
+server's is held: it waits for nothing, warms nothing from the feed, and runs beside a live session.
   options: --port N (default 8795; the server's compute children take N+1 .. N+3)  --keep (leave the server up afterwards)
+           --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default 2400 - the one long step, every gesture at every size, is ~630 s of its own client waits; the gate's colder server took the whole run past the old 1500 on 2026-10-13)
 
 KNOWN FAILURES: app/suite_known.txt lists steps that fail today (a line = a step's name or its beginning). They are printed as KNOWN and
@@ -73,24 +76,6 @@ def wait_up(port, secs=180):
     return False
 
 
-WARM = ("SPY", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "BRK-B", "SPHB")
-
-
-def warm(log=print):
-    """The minute months the suite's intraday steps will need, asked into the shared candle archive now rather than inside a timed step."""
-    import datetime as dt
-    import candles as _cndl
-    import exchange_time as XT
-    import dataset_query as dq
-    end = dt.date.today(); start = end - dt.timedelta(days=210)
-    t0 = time.time()
-    for tk in WARM:
-        try:
-            n = len(_cndl.rows(dq.holder_of(tk), "1m", *XT.stretch(_cndl._cal(), start.isoformat(), end.isoformat()))["start"])   # the security each ticker names today
-            log("warm %s: %d minute bars" % (tk, n))
-        except Exception as ex:
-            log("warm %s: %s" % (tk, str(ex)[:100]))
-    log("warm: %.0f s" % (time.time() - t0))
 
 
 def warm_server(port, log=print):
@@ -127,55 +112,16 @@ def warm_server(port, log=print):
     log("warm the server: %.0f s" % (time.time() - t0))
 
 
-def polygon_key_from_live(log=print):
-    """A worktree has no .env: the key lives beside the live checkout, the parent of the shared ORCHARD_LOCAL. Set into this process's
-    environment (never logged) so the warm-up and the verify server inherit it; nothing to do when the environment already has it."""
-    if os.environ.get("POLYGON_API_KEY") or (ROOT / ".env").exists():
-        return
-    import polygon_fetch as pf
-    k = pf.key_in(Path(os.environ["ORCHARD_LOCAL"]).parent / ".env") if os.environ.get("ORCHARD_LOCAL") else None
-    if k:
-        os.environ["POLYGON_API_KEY"] = k; log("polygon key: from the live checkout"); return
-    log("polygon key: none in the environment, no .env here or beside the live data - minute fetches will fail")
-
-
-def live_hold(port, secs, log=print):
-    """A SUITE ON THE LIVE MACHINE'S DATA HOLDS THE LIVE SERVER'S DATA WORK (2026-10-28, the market-lock night: a hand-run suite after the
-    close read the whole-market store while the live server's refresh was bringing it up - a backtest, the live sync and two steps
-    died waiting on one lock). The gate already takes this hold; a suite run by hand beside a live server now takes the same one
-    (POST /hold?by=suite), waits until no pass is under way, and releases it when it ends. Returns the holder to release, or None: no
-    live server beside this run, or its data work already held by another (the gate's run - its hold covers this one, and a release
-    here would end it)."""
-    import supervisor as sup
-    if int(port) == sup.SERVER_PORT or not sup.port_answers(sup.SERVER_PORT):
-        return None
-    import urllib.request
-    try:
-        st = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/datastatus" % sup.SERVER_PORT, timeout=30).read()).get("hold") or {}
-    except Exception as ex:
-        log("the live server's hold could not be read (%s): this run does not hold its data work" % str(ex)[:80])
-        return None
-    if st.get("held") and st.get("by") not in ("", "suite"):
-        log("the live server's data work is held by '%s' already: this run is covered by that hold" % st.get("by"))
-        return None
-    live = sup.LiveServer(sup.SERVER_PORT, lambda: True)
-    w = sup.quiet_wait(lambda: live.hold("suite", secs), 900)
-    if w is None:
-        log("the live server's data work did not go quiet in 900 s: this run goes on beside it (its hold stays, released at the end)")
-    else:
-        log("the live server's data work held for this run (quiet after %.0f s)" % w)
-    return live
-
-
 def run(port=8795, keep=False, timeout=2400, log=print, only=None):
     busy = busy_ports(port)
     if busy:
         log("FAIL port %s already answers - the suite tests only the server it starts: stop what holds it or give another --port" % ", ".join(map(str, busy)))
         return False
-    polygon_key_from_live(log)
-    env = dict(os.environ)
-    held = live_hold(port, timeout + 900, log)                   # before the warm-up: it reads the shared data too
-    warm(log)
+    import proving
+    env = proving.env()                                          # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
+    proving.link_shared(log)
+    now_ms = int(env["ORCHARD_NOW"])
+    log("the frozen world: the machine's data as of %s (the end of the world's last candle)" % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)))
     import paths
     env.setdefault("ORCHARD_STATE", str(paths.verify_state(ROOT)))
     env["PYTHONIOENCODING"] = "utf-8"
@@ -207,7 +153,9 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
-            pg = b.new_context(viewport={"width": 1600, "height": 1000}, color_scheme="dark").new_page()   # THE SUITE TESTS THE DARK SCENE (2026-10-25): the page follows the system's colour scheme and Playwright's default is light; the steps read the scene the app was built in, and the colour-scheme step puts the light one on by itself
+            ctx = b.new_context(viewport={"width": 1600, "height": 1000}, color_scheme="dark")
+            ctx.add_init_script("(() => { const off = %d - Date.now(), RD = Date; class FrozenDate extends RD { constructor(...a) { if (a.length) { super(...a); } else { super(RD.now() + off); } } static now() { return RD.now() + off; } } globalThis.Date = FrozenDate; })();" % now_ms)   # THE PAGE'S CLOCK AT THE FROZEN MOMENT, running from there (the server's stands still: no slot ends within a run's minutes after a candle's end) - the date alone moves: the timers and the browser's performance timings stay real (Playwright's clock fakes them too: zero-delay polls batched, resource timings gone)
+            pg = ctx.new_page()   # THE SUITE TESTS THE DARK SCENE (2026-10-25): the page follows the system's colour scheme and Playwright's default is light; the steps read the scene the app was built in, and the colour-scheme step puts the light one on by itself
             from urllib.parse import quote
             pg.goto("http://127.0.0.1:%d/index.html?selftest=1&v=%d%s" % (port, int(time.time()), "&only=" + quote(only) if only else ""), wait_until="domcontentloaded", timeout=120000)   # --only <text>: the steps whose name holds it
             t0 = time.time()
@@ -255,12 +203,6 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None):
                 except Exception:
                     pass
         slog.close()
-        if held is not None:
-            try:
-                held.release("suite")
-                log("the live server's data work released")
-            except Exception as ex:
-                log("the live server's hold could not be released (%s) - it lapses at its deadline" % str(ex)[:80])
 
 
 def _selftest():

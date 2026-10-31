@@ -82,8 +82,14 @@ META_KEYS = ("t", "label", "holder", "name", "sector", "sector_src", "gics", "si
 def _load():
     """THE WORLD AS IT STANDS: the whole dataset, every fact the store holds now. A reader that needs the world as known at a moment asks
     world_at(t) and hands what it is given to everything it reads (2026-10-26: a fact is derived where it is born, never handed
-    in by the room it is called from - the ambient as-of block that once switched this call is gone)."""
-    return _load_full()
+    in by the room it is called from - the ambient as-of block that once switched this call is gone). In a frozen instance (its clock
+    pinned: exchange_time.frozen) the world as it stands IS the world as of its moment - world_at(now) - when the store holds later slots."""
+    full = _load_full()
+    if XT.frozen():
+        now = XT.now_ns()
+        if len(full["matrix"]["starts"]) and int(_slot_closes(full)[-1]) > now:
+            return world_at(now)
+    return full
 
 
 def world_at(t):
@@ -875,11 +881,22 @@ def _selftest():
         ok_ctx = ok_ctx and world_at(cl2)["dates"][-1] == week[2] and world_at(cl2 - 1)["dates"][-1] == week[1]   # A SESSION IS KNOWN AT ITS CLOSE (2026-10-26): as of the close the day is in; a moment before it, the day before is the last known
         _cache(inside, "masks")["x"] = 1
         ok_ctx = ok_ctx and "x" not in _cache(full, "masks")
+        was = XT._PINNED                                                       # THE FROZEN WORLD (2026-10-31): a proving instance's world as it stands
+        try:
+            XT._PINNED = str(cl2 // 1_000_000)                                 # pinned at week[2]'s close: the world holds two later slots
+            fz = _load()
+            ok_frozen = fz is world_at(cl2) and fz["dates"][-1] == week[2]
+            XT._PINNED = str(int(_slot_closes(full)[-1]) // 1_000_000 + 1)     # pinned past the world's last close
+            ok_frozen = ok_frozen and _load() is full
+        finally:
+            XT._PINNED = was
     finally:
         _load_full = real_full
         _WORLDS.clear()
     if not ok_ctx:
         fails.append("inside as_of every load is that world, outside it the whole dataset; each world keeps its own caches")
+    if not ok_frozen:
+        fails.append("THE FROZEN WORLD: pinned inside the world the world as it stands is the world as of the moment (world_at's own view); pinned past its last close, the whole world")
     # THE TYPED NAME (2026-10-08): an id as itself; the holder of the ticker typed exactly, else its upper case; else its last
     # carrier; else none - a ticker is exact (CpN is not CPN)
     real_load = globals()["_load"]

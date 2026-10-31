@@ -49,7 +49,6 @@ app/.data_audit.json
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
-app/.events_cache.json
 app/breakout_trades.js
 # replay blob: regenerate with researchv2/dvolspike_green_study.py --emit-trades
 app/dvolspike_green_trades.js
