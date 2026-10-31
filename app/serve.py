@@ -48,9 +48,17 @@ def _tree_scores(path):
     return (parse_qs(urlparse(path).query).get("kind") or ["sector"])[0] in ("tree", "own")
 
 
-_ENGINE_PORT = None
-_WORLD_PORT = None
-_COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
+def _family(path, *prefixes):
+    return any(path.startswith(p) for p in prefixes)
+
+
+CHILDREN = (   # THE COMPUTE CHILDREN, ONE TABLE (2026-10-31): each its own interpreter - its own lock - beside the serving worker, at the worker's port + its place here; a request goes to the child whose family takes it, the rest stay with the worker (the page, its ticks, the status)
+    ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (p.startswith("/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
+    ("world", lambda p: _family(p, "/world", "/wderive", "/predict", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
+    ("engine", lambda p: _family(p, "/backtest")),   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
+    ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
+)
+_CHILD_PORTS = {}      # name -> port: set in _serve() as each child is spawned; empty inside a child (it answers its family itself) and under --compute-off
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 from memo import Memo                         # A VALUE KEPT IN MEMORY (2026-10-31): the request threads share what is kept between requests
 _BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
@@ -1124,15 +1132,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/predict") or self.path.startswith("/lineages") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
-            self._proxy(_WORLD_PORT)
-            return
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/ranking") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
-            self._proxy(_COMPUTE_PORT)
-            return
-        if _ENGINE_PORT and self.path.startswith("/backtest"):   # THE ENGINE'S OWN PROCESS (2026-10-29): a run never shares the serving worker's GIL with a chart's ask
-            self._proxy(_ENGINE_PORT)
-            return
+        for _name, _takes in CHILDREN:                   # THE COMPUTE CHILDREN (one table): the family's child answers it
+            _cport = _CHILD_PORTS.get(_name)
+            if _cport and _takes(self.path):
+                self._proxy(_cport)
+                return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
@@ -1846,7 +1850,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import derivations
             q = parse_qs(urlparse(self.path).query)
             derivations.cancel_job((q.get("job") or [""])[0] or None)
-            for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []) + ([_ENGINE_PORT] if _ENGINE_PORT else []):   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
+            for _cp in _CHILD_PORTS.values():   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
                 try:
                     import urllib.request
                     urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read()
@@ -1864,7 +1868,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             missing = [j for j in jobs if not out[j]]
             if missing:                            # not ours (cold minute fetches run here) -> a job lives in exactly ONE child: ask each for the rest, at once
                 import urllib.request
-                for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []) + ([_ENGINE_PORT] if _ENGINE_PORT else []):
+                for _cp in _CHILD_PORTS.values():
                     try:
                         pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(missing), timeout=2).read() or b"{}")
                         for j, p in ((pj.get("jobs") or {}).items()):
@@ -2620,6 +2624,13 @@ def _selftest():
     srv3.server_close()
     chk("the browser's connection failing is _ClientGone and swallowed silently; any other connection error reaching the server is printed",
         named and "outbound" in cap3.getvalue() and "gone" not in cap3.getvalue(), str((named, cap3.getvalue()[-200:])))
+    fam = {"/derive?name=beta": "clustering", "/ranking?set=sp500": "clustering", "/setups?x=1": "clustering", "/comove?set=world": "clustering",
+           "/gderive?name=dollarvol&kind=sector": "clustering", "/gderive?name=dollarvol&kind=tree": "world", "/world?set=world": "world",
+           "/wderive?x=1": "world", "/predict?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/candles?ticker=A": "candles",
+           "/gains?series=a": "candles", "/indicators?ind=sma": "candles", "/profile?src=vol": "candles"}
+    took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus"]}
+    chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker",
+        all(took[p] == [n] for p, n in fam.items()) and all(took[p] == [] for p in took if p not in fam), str(took))
     # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
     # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
     import json as _json, subprocess as _sp, tempfile as _tf
@@ -2767,26 +2778,14 @@ def _serve():
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("", PORT), handler)
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
-    global _COMPUTE_PORT
-    if "--compute-off" not in sys.argv:              # the process split (see _COMPUTE_PORT at the top); --compute-off = single-process for debugging
-        cport = PORT + 1
-        _free_port(cport)                            # a straggler child from a hard-killed worker must not hold the port
+    if "--compute-off" not in sys.argv:              # the process split (CHILDREN); --compute-off = single-process for debugging
         import subprocess
-        subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)],
-                         env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
-        _COMPUTE_PORT = cport
-        global _WORLD_PORT
-        wport = PORT + 2
-        _free_port(wport)
-        subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(wport)],
-                         env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
-        _WORLD_PORT = wport                          # same binary, second instance: the world family's GIL lives here
-        global _ENGINE_PORT
-        eport = PORT + 3
-        _free_port(eport)
-        subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(eport)],
-                         env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
-        _ENGINE_PORT = eport                         # the third instance: the engine's runs (/backtest) live here (2026-10-29)
+        for _k, (_name, _takes) in enumerate(CHILDREN, 1):
+            _cport = PORT + _k
+            _free_port(_cport)                       # a straggler child from a hard-killed worker must not hold the port
+            subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(_cport)],
+                             env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
+            _CHILD_PORTS[_name] = _cport
     worker = "--worker" in sys.argv
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code

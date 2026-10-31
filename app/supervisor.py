@@ -58,7 +58,7 @@ import fileio
 import paths
 
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
-PORT = 8700                                           # the status page (8771-8773 are the app server's compute children - never those)
+PORT = 8700                                           # the status page (8771-8774 are the app server's compute children - never those)
 SERVER_PORT = 8770
 DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
