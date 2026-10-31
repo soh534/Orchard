@@ -87,8 +87,11 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"|[a-z]\w*(?:Day|Days|Date|Dates)\w*|(?:day|days|date|dates)[A-Z]\w*)\b|\btoday\b|\b(?:dates|days)\b", False),   # dateIndexOf, dayStartOf too (2026-10-12); Intl's dateStyle is the platform's word
     ("hand-kept", "a value kept between requests by hand - an OrderedDict, an eviction of the oldest - in place of the one locked memory (library/memo.py)",
      r"\bOrderedDict\b|\bnext\(iter\(|\.popitem\(", False),
+    ("memo-subscript", "a memo read or written by subscript - a Memo is read by get and written by put; `name[key]` fails only when its line runs",
+     None, False),   # read with the file: the names it makes a Memo (marks)
 )
-_RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
+_RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
+_MEMO_MADE = re.compile(r"^\s*(\w+)\s*=\s*Memo\(", re.M)
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
 
 
@@ -248,6 +251,12 @@ def marks(name, text):
                     continue                                 # the minute's own definition in the unit table - the one place a unit is said
                 taken.append((m.start(), m.end()))
                 found.append((rule, ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    memos = sorted(set(_MEMO_MADE.findall(bare))) if name.endswith(".py") else []
+    if memos:                                                # A MEMO READ BY SUBSCRIPT (2026-10-31): the names this file makes a Memo, read or written with []
+        rx_m = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(n) for n in memos) + r")\s*\[")
+        for ln, line in enumerate(views[False], 1):
+            for _m in rx_m.finditer(line):
+                found.append(("memo-subscript", ln, src[ln - 1].strip() if ln <= len(src) else ""))
     return found
 
 
@@ -365,6 +374,16 @@ if len(_D) > 8:
 _C.popitem(last=False)
 _M = Memo(8)
 '''
+    sub = '''_M = Memo(8)
+hit = _M.get(k)
+if k in _M:
+    v = _M[k]
+_M[k] = v
+other._M[k] = v
+x = "_M[k]"
+'''
+    check("A MEMO READ BY SUBSCRIPT is a mark - its read and its write with []; get, in, another module's attribute and a string are not",
+          sorted((r, ln) for r, ln, _ in marks("x.py", sub) if r == "memo-subscript") == [("memo-subscript", 4), ("memo-subscript", 5)], marks("x.py", sub))
     check("A VALUE KEPT BY HAND is a mark - the OrderedDict (imported and made), the oldest evicted by hand both ways; a memo is none; the memo's own file is exempt",
           sorted((r, ln) for r, ln, _ in marks("x.py", kept)) == [("hand-kept", 1), ("hand-kept", 2), ("hand-kept", 5), ("hand-kept", 6)]
           and marks("library/memo.py", kept) == [], marks("x.py", kept))
