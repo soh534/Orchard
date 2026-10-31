@@ -35,6 +35,7 @@ import math
 import os
 import sys
 import threading
+from memo import Memo
 import time
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -606,7 +607,7 @@ def _js_num(x):
 
 
 OWN_KINDS = ("rspy", "rpair")
-_OWN = {}                                              # (dataset, ticker, lens, size, reach) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums)
+_OWN = Memo(32)                                            # (dataset, ticker, lens, size, reach) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums) (memo.py: the request threads share it)
 
 
 def _nn(a):
@@ -734,10 +735,7 @@ def own_series(tk, kind, res, progress=None):
     r.update(base)
     if r.get("pair") is not None:
         r["pair"]["first"] = int(base["starts"][r["pair"]["first"]]) // 1_000_000 if 0 <= r["pair"]["first"] < len(base["starts"]) else None   # the moment the series starts (epoch ms), for a person
-    if len(_OWN) >= 32:
-        _OWN.pop(next(iter(_OWN)))
-    _OWN[key] = r
-    return r
+    return _OWN.put(key, r)
 
 
 def own_candles(tk, kind, res, t0=None, t1=None, progress=None):
@@ -1187,7 +1185,7 @@ def _selftest():
 # financial instrument, and anything inside the cluster also applies the tiling used" — every treemap
 # territory is an INSTRUMENT scored by the SAME metric as the tiles inside it. Membership is FROZEN at the
 # clustering window (snapshot tier — no lineage yet); the metric evaluates at any (i, w) the map asks.
-_GS = {}
+_GS = Memo(64)                                         # the territory scores per structure, kind, metric and window (memo.py: the request threads share it)
 
 
 def _territories(S, kind):
@@ -1249,11 +1247,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
     if hit is not None:
         return hit
     if metric not in ("return", "rsrsp", "dollarvol", "marketcap"):   # no territory meaning -> undef BEFORE the partition: a Price score must never cost a world tree (2026-09-06)
-        out = {"_undef": True}
-        if len(_GS) >= 64:
-            _GS.pop(next(iter(_GS)))
-        _GS[key] = out
-        return out
+        return _GS.put(key, {"_undef": True})
     terr = _territories(S, kind)
     out = {}
     if metric in ("return", "rsrsp"):
@@ -1275,10 +1269,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
             got = [vals.get(t) for t in ids]
             got = [v for v in got if isinstance(v, (int, float))]
             out[k2] = float(sum(got)) if got else None
-    if len(_GS) >= 64:
-        _GS.pop(next(iter(_GS)))
-    _GS[key] = out
-    return out
+    return _GS.put(key, out)
 
 
 # world_hierarchy.md: the world as ONE measured hierarchy of co-moving money. A recursive divisive tree:
@@ -1287,7 +1278,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
 # equities the equity tide is removed, recovering today's S&P behaviour; inside tech, the tech tide; one
 # law at every level). ZOOM = a frontier of this tree cut client-side at ~N nodes; uniform level-of-detail
 # is a construction guarantee. Cached per (universe, wa, wb) in memory + disk like the pane structures.
-_WTREE = {}
+_WTREE = Memo(4)                                       # the trees in memory, by key (memo.py: the request threads share it)
 WT_MIN_RECURSE = 6                                 # a node smaller than this stays a leaf cluster
 WT_MAX_DEPTH = 6
 
@@ -1591,10 +1582,7 @@ def cached_tree(key):
     if DISK_CACHE and fpath.exists():
         try:
             out = dict(fileio.read_json(fpath), key=k)
-            if len(_WTREE) >= 4:
-                _WTREE.pop(next(iter(_WTREE)))
-            _WTREE[k] = out
-            return out
+            return _WTREE.put(k, out)
         except Exception:
             return None
     return None
@@ -1620,10 +1608,7 @@ def _world_tree_build(S, key):
     if DISK_CACHE and fpath.exists():
         try:
             out = dict(fileio.read_json(fpath), key=key)          # the tree's identity is the ask's, whichever store answers (a file written before trees carried their key)
-            if len(_WTREE) >= 4:
-                _WTREE.pop(next(iter(_WTREE)))
-            _WTREE[key] = out
-            return out
+            return _WTREE.put(key, out)
         except Exception:
             pass
     t0 = time.time()
@@ -1642,10 +1627,7 @@ def _world_tree_build(S, key):
             fileio.write_json(fpath, out)
         except Exception:
             pass
-    if len(_WTREE) >= 4:
-        _WTREE.pop(next(iter(_WTREE)))
-    _WTREE[key] = out
-    return out
+    return _WTREE.put(key, out)
 
 
 # ONE identification rule: a circle in one frame IS the circle in the other with the MUTUAL largest member overlap - symmetric,
@@ -1836,6 +1818,12 @@ def cluster_names_resolved(S, prev_b=None):
     (born later) to the older, so a lineage reached from two directions ends up with one id (the seam a follow fell through,
     2026-09-07)."""
     raw = cluster_names(S, prev_b)
+    with _building("chains|" + S.chain_key):               # THE CONTINUITY'S MEMORY IS EDITED IN ONE TRANSACTION (2026-10-31): the aliases are read, reconciled, cut and saved by one ask at a time per window - two asks at once had edited the one dict while the other walked or wrote it
+        return _names_resolved(S, prev_b, raw)
+
+
+def _names_resolved(S, prev_b, raw):
+    """cluster_names_resolved's edit of the aliases - under the window's chains lock only."""
     alias = _chain_aliases(S)
     changed = False
     if prev_b is not None and int(prev_b) != S.b:
@@ -1941,7 +1929,7 @@ def cluster_names(S, prev_b=None):
     return out
 
 
-_WLIN = {}
+_WLIN = Memo(16)                                       # {curNodeId: prevNodeId} per structure and previous window (memo.py: the request threads share it)
 
 
 def world_lineage(S, prev_b):
@@ -1956,10 +1944,7 @@ def world_lineage(S, prev_b):
     cur = _wt_members(world_tree(S)["root"])
     prev = _wt_members(world_tree(S.prev(prev_b))["root"])
     out = _wt_lineage_match(cur, prev)
-    if len(_WLIN) >= 16:
-        _WLIN.pop(next(iter(_WLIN)))
-    _WLIN[key] = out
-    return out
+    return _WLIN.put(key, out)
 
 
 LENSES = ("raw", "world", "parent")                # the pane's colour lens: what a node's return is measured against - the numeraire (dollars), the root's composite, its parent's

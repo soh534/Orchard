@@ -23,7 +23,7 @@ import os
 import pickle
 import threading
 import time
-from collections import OrderedDict
+from memo import Memo
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +36,7 @@ import fileio
 import paths
 
 BACK = 8                                         # trading days before the data's last one a run is kept at (the newest seven are asked again hourly)
-_MEM = OrderedDict()                             # key -> the entry, the newest last
-_MEM_MAX = 48
+_MEM = Memo(48)                                  # (folder, key) -> the entry, the newest last (memo.py: the request threads share it)
 _DISK_BYTES = 4 * 1024 ** 3                       # what the kept runs may take on disk: beyond it the least recently written go (a run of years at 15 minutes is ~9 MB)
 _LOCK = threading.Lock()
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
@@ -65,11 +64,9 @@ def _path(key, root=None):
 
 def load(key, root=None):
     mk = (str(_root(root)), key)                               # the folder it is kept in: a rig's data never answers for the real data
-    with _LOCK:
-        hit = _MEM.get(mk)
-        if hit is not None:
-            _MEM.move_to_end(mk)
-            return hit
+    hit = _MEM.get(mk)
+    if hit is not None:
+        return hit
     p = _path(key, root)
     try:
         entry = pickle.loads(fileio.read_bytes(p))
@@ -77,18 +74,11 @@ def load(key, root=None):
         return None
     if entry.get("code") != CODE or entry.get("key") != key:
         return None
-    with _LOCK:
-        _MEM[mk] = entry
-        while len(_MEM) > _MEM_MAX:
-            _MEM.popitem(last=False)
-    return entry
+    return _MEM.put(mk, entry)
 
 
 def put(key, entry, root=None):
-    with _LOCK:
-        _MEM[(str(_root(root)), key)] = entry
-        while len(_MEM) > _MEM_MAX:
-            _MEM.popitem(last=False)
+    _MEM.put((str(_root(root)), key), entry)
     d = _root(root)
     d.mkdir(parents=True, exist_ok=True)
     p = _path(key, root)

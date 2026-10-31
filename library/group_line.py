@@ -31,8 +31,7 @@ every candle size.
 
 Run: python group_line.py (rigs on matrices built in memory)."""
 import sys
-import threading
-from collections import OrderedDict
+from memo import Memo
 
 import numpy as np
 
@@ -137,29 +136,22 @@ class Path:
         return self.eq[q - 1] * self.scale * _mean_ratio(px, ref[:, None], okr)
 
 
-_PATHS = OrderedDict()                                           # (recipe, hold, parts, the moment reached, the dataset) -> its Path
-_LOCK = threading.Lock()
-_FIRSTS = OrderedDict()                                          # (recipe, hold, size, parts, the dataset) -> the line's first candle of that size (first_moment)
+_PATHS = Memo(32)                                                # (recipe, hold, parts, the moment reached, the dataset) -> its Path (memo.py: the request threads share it)
+_FIRSTS = Memo(256)                                              # (recipe, hold, size, parts, the dataset) -> the line's first candle of that size (first_moment)
 _MISS = object()
 
 
 def path(recipe, hold, b, parts):
     key = (sel.encode(recipe), bool(hold), tuple(parts), int(b), dq._load_full()["mtime"])
-    with _LOCK:
-        hit = _PATHS.get(key)
-        if hit is not None:
-            _PATHS.move_to_end(key)
-            return hit
+    hit = _PATHS.get(key)
+    if hit is not None:
+        return hit
     if sel.check(recipe)["kind"] == "lineage":                         # THE LINEAGE'S PATH (2026-10-30, library/lineage.py): the same shape, the members of each period
         import lineage as _ln
         P = _ln.LineagePath(recipe, hold, b, parts)
     else:
         P = Path(recipe, hold, b, parts)
-    with _LOCK:
-        _PATHS[key] = P
-        while len(_PATHS) > 32:
-            _PATHS.popitem(last=False)
-    return P
+    return _PATHS.put(key, P)
 
 
 def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
@@ -254,11 +246,9 @@ def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
     the start it asked from - a reply that began at or before the history's start already holds the first candle; otherwise the rule
     is run over a stretch from the history's start that doubles until a candle appears (cheap where the data begins early)."""
     key = (sel.encode(recipe), bool(hold), size, tuple(parts), dq._load_full()["mtime"])
-    with _LOCK:
-        hit = _FIRSTS.get(key, _MISS)
-        if hit is not _MISS:
-            _FIRSTS.move_to_end(key)
-            return hit
+    hit = _FIRSTS.get(key, _MISS)
+    if hit is not _MISS:
+        return hit
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     r = sel.check(recipe)
@@ -278,11 +268,7 @@ def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
                 if t1 >= end:
                     break
                 t1 = min(end, a0 + 2 * (t1 - a0))
-    with _LOCK:
-        _FIRSTS[key] = out
-        while len(_FIRSTS) > 256:
-            _FIRSTS.popitem(last=False)
-    return out
+    return _FIRSTS.put(key, out)
 
 
 def records(recipe, hold):

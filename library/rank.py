@@ -25,12 +25,13 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+from memo import Memo
 
 KINDS = ("sp500", "sp500macro", "expanded", "world")
 SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle sizes the chart offers (breadth.SIZES: one list owed)
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^rank~u([a-z0-9]+)\((.+)\)$")
-_TABLES = {}                                      # (spec, size, parts, the world's mtime) -> the table: the whole history, once per process
+_TABLES = Memo(8)                                 # (spec, size, parts, the world's mtime) -> the table: the whole history, once per process (memo.py: the request threads share it)
 
 
 @functools.lru_cache(maxsize=None)
@@ -82,10 +83,7 @@ def table(spec, size, parts=_c.SESSION, matrix=None):
         return hit
     T = _f.table(line, kind, size, parts, matrix or MATRIX)
     hit = {"ids": T["ids"], "row": T["row"], "starts": T["starts"], "ends": T["ends"], "rank": _ranks(T["vals"], T["member"])}
-    if len(_TABLES) >= 8:
-        _TABLES.pop(next(iter(_TABLES)))
-    _TABLES[key] = hit
-    return hit
+    return _TABLES.put(key, hit)
 
 
 def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION, matrix=None):

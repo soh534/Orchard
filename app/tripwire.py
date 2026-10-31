@@ -18,6 +18,11 @@ a list of trading days or a day's index or label read as time, a name that makes
 today). Rigs are not read for these (a test world is written by its dates: the functions named _selftest / selftest / _rig* / test* / *_selftest,
 the command-line block, the rig files), nor is the calendar itself.
 
+A VALUE KEPT BY HAND (2026-10-31, the treemap one day back on live: "RuntimeError: OrderedDict mutated during iteration"): the server
+answers each request on its own thread, so what a module keeps between requests is shared by them all; it is kept in the one locked
+memory (library/memo.py, the only file exempt). An OrderedDict or an eviction of the oldest by hand (next(iter(...)), .popitem())
+anywhere else is a mark, and the list holds none.
+
   python app/tripwire.py            its rigs, then the scan against the list (the gate's command)
   python app/tripwire.py --report   every mark, file by file, line by line
   python app/tripwire.py --shrink   lower the list to today's counts - refused when any count rose or a new mark appeared
@@ -47,6 +52,7 @@ DAY_EXEMPT = {   # not read for a day standing in for a moment (the size rules s
     "app/cold_rig.py": "the cold machine's rig",
 }
 DAY = ("day-api", "day-list", "day-key", "day-word")
+KEPT_EXEMPT = {"library/memo.py": "the one locked memory itself"}   # not read for a value kept by hand
 DEFINITION = ("library/exchange_time.py", re.compile(r'^\s*"m": Unit\("minute", "minute", length=60 \* NS,'))   # the unit's own definition: a minute is sixty seconds, said once, where the units are defined
 _CAL = r"\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?\."              # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal
 _RIG = re.compile(r"^_?(?:selftest|rig|test)|^\w*_selftest$")   # a rig, as the code names one: _selftest, _rig_x, test_x - and a part of one, _accessor_selftest
@@ -79,6 +85,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("day-word", "a name that makes the day the unit of time",
      r"\b(?!(?:get|set)(?:UTC)?(?:Date|Day)\b|to(?:Locale)?DateString\b|dateStyle\b)(?:\w+_(?:day|days|date|dates)|(?:day|days|date|dates)_\w+"
      r"|[a-z]\w*(?:Day|Days|Date|Dates)\w*|(?:day|days|date|dates)[A-Z]\w*)\b|\btoday\b|\b(?:dates|days)\b", False),   # dateIndexOf, dayStartOf too (2026-10-12); Intl's dateStyle is the platform's word
+    ("hand-kept", "a value kept between requests by hand - an OrderedDict, an eviction of the oldest - in place of the one locked memory (library/memo.py)",
+     r"\bOrderedDict\b|\bnext\(iter\(|\.popitem\(", False),
 )
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES]
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
@@ -228,6 +236,8 @@ def marks(name, text):
         for rule, rx, keep in _RX:
             if rule in DAY and (name in DAY_EXEMPT or ln in rigs):
                 continue                                     # the calendar, the rig files and a file's own rigs write days by their dates
+            if rule == "hand-kept" and name in KEPT_EXEMPT:
+                continue                                     # the one locked memory keeps its values in an OrderedDict, under its lock
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -347,6 +357,17 @@ kept = [c for c in cands if c["res"] in ("1D",)]
     got = marks("x.py", loops)
     check("a loop over sizes runs the same thing at every size - not a mark; a membership test picking sizes is one, also inside a comprehension",
           sorted((r, ln) for r, ln, _ in got) == [("size-compare", 3), ("size-compare", 5)], got)
+    kept = '''from collections import OrderedDict
+_C = OrderedDict()
+_D = {}
+if len(_D) > 8:
+    _D.pop(next(iter(_D)))
+_C.popitem(last=False)
+_M = Memo(8)
+'''
+    check("A VALUE KEPT BY HAND is a mark - the OrderedDict (imported and made), the oldest evicted by hand both ways; a memo is none; the memo's own file is exempt",
+          sorted((r, ln) for r, ln, _ in marks("x.py", kept)) == [("hand-kept", 1), ("hand-kept", 2), ("hand-kept", 5), ("hand-kept", 6)]
+          and marks("library/memo.py", kept) == [], marks("x.py", kept))
     day = '''"""A docstring: cal.close(d), dates[k], first_day - never a mark."""
 born = cal.close(group["born"])
 t1 = XT.stretch(cal, d, d)[1]

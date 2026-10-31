@@ -52,7 +52,10 @@ _ENGINE_PORT = None
 _WORLD_PORT = None
 _COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
-_BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
+from memo import Memo                         # A VALUE KEPT IN MEMORY (2026-10-31): the request threads share what is kept between requests
+_BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
+_SETUPS = Memo(24)                            # /setups replies by (dataset mtime, size, window, names)
+_WALLCASES = Memo(512)                        # a name's wall cases over the kept history, by (dataset mtime, name)
 _min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
 def _books_root():
@@ -1614,13 +1617,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 a0 = min(a_, _XT.back(cal, b_, max(sp for sp, _l in _tape.SPANS), res, parts))   # the detector reads its longest span of candles before the window's end
                 names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
                 key = ("setups", _dq._load()["mtime"], res, a_, b_, tuple(names or []))
-                out = _BT_CACHE.get(key)
+                out = _SETUPS.get(key)
                 if out is None:
                     M = _world.matrix(_dq._load(), "full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
                     j0, j1 = M.slots(a_, b_)
                     rows = _tape.setup_screen(M, j0, j1 - 1, names) if j1 > j0 else []
-                    out = json.dumps({"rows": rows, **_laid(res, a_, b_, "0")}).encode()
-                    _BT_CACHE[key] = out
+                    out = _SETUPS.put(key, json.dumps({"rows": rows, **_laid(res, a_, b_, "0")}).encode())
                 self._reply(out, code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1644,10 +1646,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 for tries in range(60):
                     t = names[_rnd.randrange(len(names))]
                     ck = ("wallcase", ds["mtime"], t)
-                    cc = _BT_CACHE.get(ck)
+                    cc = _WALLCASES.get(ck)
                     if cc is None:
                         M = _world.matrix(ds, "full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
-                        cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _BT_CACHE[ck] = cc
+                        cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _WALLCASES.put(ck, cc)
                     cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
                     if not cases:
                         continue
@@ -1817,15 +1819,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     import mix as _mix
                     mixv = json.dumps(_mix.every().get(cfg.get("name") or ""), sort_keys=True)
                 key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv)
-                out = _BT_CACHE.get(key)
+                out = _BACKTESTS.get(key)
                 if out is None:
                     try:
                         out = json.dumps(_eng.run(cfg)).encode()
                     finally:
                         derivations._progdone(job)
-                    if len(_BT_CACHE) > 24:
-                        _BT_CACHE.pop(next(iter(_BT_CACHE)))
-                    _BT_CACHE[key] = out
+                    _BACKTESTS.put(key, out)
                 self._reply(out, code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)

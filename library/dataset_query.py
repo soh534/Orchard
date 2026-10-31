@@ -25,9 +25,8 @@ import fileio
 import json
 import struct
 import sys
-import threading
 import time
-from collections import OrderedDict
+from memo import Memo
 from pathlib import Path
 
 import numpy as np
@@ -48,9 +47,7 @@ LOOK = 63          # trailing sessions for the dollar-volume median
 MIN_OBS = 30       # need this many observed sessions to judge liquidity
 
 _ds = {"mtime": None}
-_WORLDS = OrderedDict()                            # (dataset mtime, date) -> the world as of that close (a few kept)
-_WORLDS_MAX = 6
-_WORLDS_LOCK = threading.Lock()
+_WORLDS = Memo(6)                                  # (dataset mtime, moment) -> the world as of that moment (a few kept; memo.py: the request threads share it)
 
 
 def listed(m, names):
@@ -232,17 +229,10 @@ def _view(full, t):
 
 def _world_as_of(full, date):
     key = (full["mtime"], date)
-    with _WORLDS_LOCK:
-        w = _WORLDS.get(key)
-        if w is not None:
-            _WORLDS.move_to_end(key)
-            return w
-    w = _view(full, date)
-    with _WORLDS_LOCK:
-        _WORLDS[key] = w
-        while len(_WORLDS) > _WORLDS_MAX:
-            _WORLDS.popitem(last=False)
-    return w
+    w = _WORLDS.get(key)
+    if w is not None:
+        return w
+    return _WORLDS.put(key, _view(full, date))
 
 
 def _cells(ds, m, name):

@@ -12,7 +12,7 @@ one run per chart, cut at the visible bar, never a second computation.
 
 Run: python engine_chart.py"""
 import sys
-from collections import OrderedDict
+from memo import Memo
 
 import candle_strategy as CS
 import execution as E
@@ -23,8 +23,7 @@ import timeline as TL
 import trades as T
 
 SUFFIX = "~x"
-_CACHE = OrderedDict()                                        # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> runs
-_CACHE_MAX = 32
+_CACHE = Memo(32)                                             # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> runs (memo.py: the request threads share it)
 
 
 def split_execution(spec):
@@ -128,12 +127,7 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     ck = (ticker,) + tuple(key) + (rres, res, last["t"], reached, id(source) if source is not None else None)
     runs = _CACHE.get(ck)
     if runs is None:
-        runs = runner(TL.Truncated(src, cal, cut), cal, rres, cut)
-        _CACHE[ck] = runs
-        while len(_CACHE) > _CACHE_MAX:
-            _CACHE.popitem(last=False)
-    else:
-        _CACHE.move_to_end(ck)
+        runs = _CACHE.put(ck, runner(TL.Truncated(src, cal, cut), cal, rres, cut))
     return runs, hi
 
 
@@ -276,7 +270,7 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None)
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
-_LINES = OrderedDict()                                         # a cluster's line beside its members: one data source per cluster (a run's cache key holds it)
+_LINES = Memo(8)                                               # a cluster's line beside its members: one data source per cluster (a run's cache key holds it; memo.py: the request threads share it)
 
 
 def _line_source(group, source):
@@ -290,13 +284,8 @@ def _line_source(group, source):
     key = (_sel.encode(group["recipe"]), bool(group["hold"]), group.get("born"), ds["mtime"], id(source) if source is not None else None)
     ls = _LINES.get(key)
     if ls is None:
-        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["hold"]),
-                           born=group.get("born"))   # the line exists from the moment its members were chosen (selection.born): the engine refuses it before
-        _LINES[key] = ls
-        while len(_LINES) > 8:
-            _LINES.popitem(last=False)
-    else:
-        _LINES.move_to_end(key)
+        ls = _LINES.put(key, BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["hold"]),
+                                           born=group.get("born")))   # the line exists from the moment its members were chosen (selection.born): the engine refuses it before
     return ls
 
 
