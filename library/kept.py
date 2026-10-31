@@ -55,7 +55,7 @@ CODE = _fingerprint()
 
 
 def _root(root=None):
-    return Path(root) if root is not None else paths.DERIVED / "runs"
+    return Path(root) if root is not None else paths.KEPT / "runs"   # the instance's kept runs (paths.KEPT, 2026-10-31)
 
 
 def _path(key, root=None):

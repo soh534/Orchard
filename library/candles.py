@@ -211,9 +211,13 @@ class StoreRecord(Record):
 
     def files(self):
         import candle_store as cs
-        if cs.market(self.size):
-            return {(self.size, pf.MARKET)}                    # every security's file of a whole-market size is the market's
-        return {(self.size, scope) for _lab, scope, _lo, _hi in self._labels(0, len(self.cal.dates) - 1)}
+        out = set()
+        for size in ([self.size, self.src] if self.kept else [self.size]):   # A KEPT RECORD NAMES ITS SOURCE (2026-10-31): a fix of the source invalidates what was built on the kept file
+            if cs.market(size):
+                out.add((size, pf.MARKET))                     # every security's file of a whole-market size is the market's
+            else:
+                out |= {(size, scope) for _lab, scope, _lo, _hi in self._labels(0, len(self.cal.dates) - 1)}
+        return out
 
     def first(self):
         """The security's first trading day in the data - where its record can begin (asked without reading: a finer record is filled on
@@ -980,6 +984,8 @@ def _held(size, scope, a, b, progress=None):
     """THE ON-DEMAND ASK (2026-10-08): the sessions a..b of `scope` the archive does not hold settled, asked of Polygon now and kept as
     sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing. Only what is
     MISSING: asking again (the periodic check) is the data worker's, never a reader's wait."""
+    if XT.frozen():
+        return                                              # THE FROZEN WORLD: nothing is asked of the archive
     import ingest
     with _ASKING_GUARD:
         lk = _ASKING.setdefault((size, scope), threading.Lock())
@@ -998,6 +1004,8 @@ def _live(size, scope):
     import candle_store as cs
     import ingest
     ny = XT.wall(XT.now_ns() - arc.FEED_DELAY)[:10]                  # the trading day the feed's reach lies in
+    if XT.frozen():
+        return ny                                           # THE FROZEN WORLD: nothing is asked of the feed
     fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))
     if fresh():
         return ny
@@ -1025,6 +1033,8 @@ def live_ahead(sids, size, workers=16):
     """THE SESSION UNDER WAY FOR MANY NAMES AT ONCE (2026-10-13): for each name, the record a read of `size` will take the day from (the
     largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
     500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies share the market's one reply."""
+    if XT.frozen():
+        return                                              # THE FROZEN WORLD: nothing is asked of the feed
     from concurrent.futures import ThreadPoolExecutor
     import candle_store as cs
     ds = dq._load()
@@ -1291,6 +1301,33 @@ def _selftest():
     finally:
         _ing.candle_work, _ing.sync_candles = real_cw, real_sc
     chk("a reader asks only what is missing: the on-demand ask names the missing kind alone, never the periodic re-check", seen_k == [("missing",), ("missing",)])
+    # THE FROZEN WORLD (2026-10-31): pinned (a proving instance), a reader asks nothing of the archive or the feed
+    asked_ = []
+    real_lt, was, real_dql = _ing.live_tail, XT._PINNED, dq._load
+
+    class _Reached(Exception):
+        pass
+
+    def _no_world():                                       # a reach for the world past the guard is an ask on its way: recorded, and stopped there
+        asked_.append("world")
+        raise _Reached()
+    try:
+        _ing.candle_work = lambda *a, **k: asked_.append("missing") or [("X", "2025-01-02", "2025-01-02")]
+        _ing.sync_candles = lambda *a, **k: asked_.append("sync") or {}
+        _ing.live_tail = lambda *a, **k: asked_.append("tail")
+        XT._PINNED = str(XT.et("2025-01-02", "12:00") // 1_000_000)
+        _held("1minute", "X", "2025-01-02", "2025-01-03")
+        day = _live("1m", "X")
+        dq._load = _no_world
+        try:
+            live_ahead(["X"], "1m")
+        except _Reached:
+            pass
+    finally:
+        _ing.candle_work, _ing.sync_candles, _ing.live_tail = real_cw, real_sc, real_lt
+        XT._PINNED, dq._load = was, real_dql
+    chk("THE FROZEN WORLD: pinned, a reader asks nothing - no missing session of the archive, no session under way of the feed, for one name or many - and the day under way is the pinned moment's",
+        asked_ == [] and day == "2025-01-02", (asked_, day))
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
     cal_ = _cal()
     wk1 = [d for d in cal_.dates if "2025-11-17" <= d <= "2025-11-21"]                  # Mon .. Fri

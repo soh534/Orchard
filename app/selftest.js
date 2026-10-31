@@ -107,7 +107,8 @@
   const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
   const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
   let reached = !from, past = false;
-  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (only && !name.includes(only))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
+  const onlyAny = only ? only.split("||").map(x => x.trim()).filter(Boolean) : null;   // several steps at once: their names' parts joined by || (2026-10-31: a push proves the steps it touches, in one run)
+  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
@@ -6327,7 +6328,7 @@
   await step("the video ring: a machine's segment posts, lists with its clock skew, reads back whole, and a bad name is refused", async () => {
     let ok = false, note = "";
     try {
-      const start = Date.now() - 10000, name = start + "-10000.mp4";
+      const start = Math.round(performance.timeOrigin + performance.now()) - 10000, name = start + "-10000.mp4";   // the machine's own clock - the wall clock (a proving run's page date stands at the frozen moment; a machine's recorder never does)
       const body = new Uint8Array(200); body.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);   // an MP4 head (ftyp) and nothing else: the store checks the head, never plays
       const posted = await fetch("/ring/video?machine=suite-rig&name=" + name, { method: "POST", body, headers: { "Content-Type": "video/mp4" } }).then(r => r.json());
       const listed = await fetch("/ring/video?machine=suite-rig").then(r => r.json());

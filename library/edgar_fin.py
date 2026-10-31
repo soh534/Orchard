@@ -65,6 +65,9 @@ def ensure_quarters(tk, now=None, flush=True):
     import earnings
     f = fact_file(QUARTERS, tk)
     cur = fileio.read_json(f) if f.exists() else None
+    import exchange_time as XT
+    if XT.frozen():                                             # THE FROZEN WORLD (2026-10-31): the record as it stands - a proving instance asks the filings service nothing and writes no fact
+        return cur, False
     if fs.is_absent(cur):                                       # EDGAR will never serve this filer (merged / dissolved / a fund): the absence IS the answer
         return cur, False
     stale = cur is None

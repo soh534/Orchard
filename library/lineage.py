@@ -42,9 +42,9 @@ import dataset_query as dq
 import exchange_time as XT
 import group_line as _gl
 import selection as sel
-from paths import DERIVED
+from paths import KEPT
 
-TABLE_DIR = DERIVED / "lineage"
+TABLE_DIR = KEPT / "lineage"
 TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ...}) or None (no tree in force yet)
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
