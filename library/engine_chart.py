@@ -120,10 +120,14 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     hi = min(hi, settled[-1])
     last = cands[settled[-1]]
     src = source or TL.StoreSource()
-    ck = (ticker,) + tuple(key) + (rres, res, last["t"], id(source) if source is not None else None)
+    cut = last["tEnd"] * 1_000_000                                # the run as of the end of the last settled chart candle
+    try:                                                          # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): a run made before the data reached its cut is another run
+        reached = int(src.reached(ticker, cut))
+    except Exception:
+        reached = None
+    ck = (ticker,) + tuple(key) + (rres, res, last["t"], reached, id(source) if source is not None else None)
     runs = _CACHE.get(ck)
     if runs is None:
-        cut = last["tEnd"] * 1_000_000                            # the run as of the end of the last settled chart candle
         runs = runner(TL.Truncated(src, cal, cut), cal, rres, cut)
         _CACHE[ck] = runs
         while len(_CACHE) > _CACHE_MAX:
@@ -453,6 +457,24 @@ def _selftest():
     _p, stp, _w, _m, _r, _t = _draw([run], q, 7, ex)
     chk("a run's candle lands on the chart's candle in which it ended: the 09:30 hour's stop from the 10:15 candle, the 10:30 hour's from 11:15 - never before the hour is over",
         stp == [None, None, None, 9.0, 9.0, 9.0, 9.0, 9.5], stp)
+    # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): the same chart and end asked twice, the data's reach moved between - run again
+    class _Reach(TL.Source):
+        def __init__(self):
+            self.at = 0
+        def records(self, name):
+            return []
+        def reached(self, name, t):
+            return min(int(t), self.at)
+    rsrc, calls = _Reach(), []
+    runner = lambda src_, cal_, rres_, cut_: (calls.append(cut_), ["run %d" % len(calls)])[1]
+    cands_r = [{"t": 1, "tEnd": 1_000, "forming": False}, {"t": 2, "tEnd": 2_000, "forming": False}]
+    rsrc.at = 1_500_000_000                                          # the data short of the cut (2_000 ms)
+    r1 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
+    r2 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
+    rsrc.at = 2_000_000_000                                          # the data reached the cut
+    r3 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
+    chk("THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED: asked again with the data as it was, the kept run; the data reached the cut since, run again - never the run made short of it",
+        len(calls) == 2 and r1[0] == r2[0] == ["run 1"] and r3[0] == ["run 2"], (calls, r1, r2, r3))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

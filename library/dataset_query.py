@@ -758,19 +758,33 @@ def members_named(tickers):
     return json.dumps({"members": [_meta_moments(ds, m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
 
 
-def close_asof(ticker, date):
-    """A name's last close on or before `date` (real $, the security's splits applied) - the mark a broker gives a position on a day it
-    did not trade; None when the name has no close by then (unknown, never a stand-in). The raw record, no universe mask."""
+def _close_slot(ticker, date):
+    """(the name's last close on or before `date`, the slot of the world matrix it closes) or (None, None)."""
     ds = _load()
     m = ds["by_t"].get(ticker)
     if m is None:
-        return None
+        return None, None
     i = min(bisect.bisect_right(ds["dates"], date) - 1, m["last"])
     if i < m["first"]:
-        return None
+        return None, None
     px = series(ds, m, "px")[:i - m["first"] + 1]
-    px = px[~np.isnan(px)]
-    return float(px[-1]) if len(px) else None
+    have = np.flatnonzero(~np.isnan(px))
+    if not len(have):
+        return None, None
+    return float(px[have[-1]]), m["first"] + int(have[-1])
+
+
+def close_asof(ticker, date):
+    """A name's last close on or before `date` (real $, the security's splits applied) - the mark a broker gives a position on a day it
+    did not trade; None when the name has no close by then (unknown, never a stand-in). The raw record, no universe mask."""
+    return _close_slot(ticker, date)[0]
+
+
+def close_asof_start(ticker, date):
+    """THE MOMENT OF THAT CLOSE (2026-10-31, A MARK SAYS ITS MOMENT): the start (epoch ns) of the candle whose close close_asof gives - the
+    world matrix's slot, labelled by whoever shows it; None when it gives none."""
+    _px, k = _close_slot(ticker, date)
+    return None if k is None else int(_load()["matrix"]["starts"][k])
 
 
 def last_close(ticker):

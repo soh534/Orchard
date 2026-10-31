@@ -61,6 +61,13 @@ class Source:
             out = max(out, int(r.seen(k, k, r.held(k, k))[0]))
         return out
 
+    def reached(self, name, t):
+        """THE MOMENT THE SERIES' DATA REACHES BY THE MOMENT t (2026-10-31): on the trading day holding t, as far as its data reaches into
+        it (reach), never past t and never before the day began - what a run or a candle as of t can be built from."""
+        pre = XT.day_parts(XT.Calendar.xnys())[0]
+        k = int(np.searchsorted(pre, int(t), side="right")) - 1          # the trading day holding t
+        return min(int(t), max(int(pre[k]), self.reach(name, k)))
+
     def latest(self):
         """The latest moment any data could exist (None: none beyond what the records hold) - the wall clock for a source with a feed;
         the trading day it falls in is the session under way."""
@@ -544,9 +551,7 @@ class Door:
         sp = XT.span(self._cal, now, size)
         if sp is None:
             return None
-        pre = XT.day_parts(self._cal)[0]
-        k = int(np.searchsorted(pre, now, side="right")) - 1          # the trading day holding now
-        lim = min(now, max(int(pre[k]), self._src.reach(name, k)))    # as far as the data reaches into it
+        lim = self._src.reached(name, now)                             # as far as the data reaches into the trading day holding now
         recs = [_Cut(r, lim, self._cal) for r in self._src.records(name)]
         k0, k1 = C.days_for(self._cal, size, sp[0], now)
         if k1 < k0:
