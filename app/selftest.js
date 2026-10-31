@@ -4207,7 +4207,8 @@
 
   // the ui flickers"): while the next window's layer loads the last landed one is drawn; nothing is ever removed for a load.
   await step("the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", async () => {
-    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, snap = viewSnap();
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, snap = viewSnap(), compWas = [$("showSpy").checked, $("showNdq").checked];
+    $("showSpy").checked = false; $("showNdq").checked = false; exitStack();   // the single chart alone: this step is about its own panes
     let ok = false, note = "";
     try {
       const rs = { key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }; activeInds.push(rs);
@@ -4232,12 +4233,12 @@
       selectedTicker = ID.MSFT; paint();
       const frameOnAnotherStock = !!pane();
       ok = landed && held.every(Boolean) && frameOnAnotherStock && inFlight.every(Boolean) && heldOver.every(Boolean) && bandsBack.every(Boolean) && rowsSame.every(Boolean) && rowOrder;
-      const askedF = (W => indRequests(W ? W.a : 0, W ? W.b : 0))(_drawnWin).filter(r => r.kind !== "flow").map(r => r.spec), heldH = _indHeld.get(_indSeriesKey((_drawnWin && _drawnWin.bv.src && _drawnWin.bv.src._args) || [])), heldF = heldH ? heldH.specs.split(",") : [];   // the hold for the drawn series
+      const askedF = (W => indRequests(W ? W.a : 0, W ? W.b : 0))(_drawnWin).filter(r => r.kind !== "flow").map(r => r.spec), heldH = (leadCh() ? leadCh().holds.held : new Map()).get(_indSeriesKey((_drawnWin && _drawnWin.bv.src && _drawnWin.bv.src._args) || [])), heldF = heldH ? heldH.specs.split(",") : [];   // the hold for the drawn series
       const holdF = heldH ? ("held layer: trades " + heldH.layer.trades.length + ", specs match=" + (heldH.specs === askedF.join(",")) + (heldH.specs === askedF.join(",") ? "" : " (held-only: " + heldF.filter(x => !askedF.includes(x)).join(";") + " | asked-only: " + askedF.filter(x => !heldF.includes(x)).join(";") + ")")) : "no held layer";   // forensics (2026-09-28): what the hold had to offer at the last move, and where its spec list parted from the ask
       const loadF = Object.keys(_indS.map).filter(k => _indS.map[k] && _indS.map[k].loading).map(k => k.slice(0, 80)).join(" | ");
       note = "a request really in flight after each move=" + inFlight.join(",") + " · the readers' bands held on the same candles (or a cached stretch drawn with its chips on their way)=" + heldOver.join(",") + " / the bands back once landed=" + bandsBack.join(",") + " · the strip's rows in the same slots=" + rowsSame.join(",") + " · rows read top to bottom as the chips left to right=" + rowOrder + " · landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; setView(snap); renderChips(); _stockKey = ""; render(); }
+    finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); $("showSpy").checked = compWas[0]; $("showNdq").checked = compWas[1]; _dockKey = ""; setView(snap); renderChips(); _stockKey = ""; render(); }
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
   });
 

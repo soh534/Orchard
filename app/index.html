@@ -3064,14 +3064,15 @@ function indRequests(a, b, forT) {                          // the visible chips
   return out;
 }
 let _stripMerge = true;
-let _indHeld = new Map(), _indLanded = new Map();
+function holdsOf() { return { held: new Map(), landed: new Map() }; }   // A CHART HOLDS ITS OWN LAYERS (2026-10-31): the layer per series and the replies per series and indicator, kept on the chart object, newest last
+function holdPut(map, key, val, cap) { map.delete(key); map.set(key, val); while (map.size > cap) { map.delete(map.keys().next().value); } }   // written again = newest (a Map keeps a key's first position otherwise: the shown chart's hold became the oldest and was evicted)
 function _indSeriesKey(A) {                        // THE SERIES THE HOLD IS KEYED BY: the candle entry's whole address (its stretch included) - the arrays are indexed by its candles, so a layer holds only for the same stretch of the same series
   return JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]);
 }
-function _indHold(A, reqs) {                       // what to draw while the next window's layer is on its way: never nothing. The same series and the same chips -> the last landed layer (its arrays are bar-indexed over the whole series, so they sit right under the new window); the same series, other chips -> the panes of the chips still on the chart; another series -> the panes as empty frames with their labels, so the layout never jumps
+function _indHold(A, reqs, holds) {                       // what to draw while the next window's layer is on its way: never nothing. The same series and the same chips -> the last landed layer (its arrays are bar-indexed over the whole series, so they sit right under the new window); the same series, other chips -> the panes of the chips still on the chart; another series -> the panes as empty frames with their labels, so the layout never jumps
   const skey = _indSeriesKey(A), specs = reqs.map(r => r.spec).join(",");
   const blank = { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {}, bands: [], pending: true };
-  const H = _indHeld.get(skey);
+  const H = holds.held.get(skey);
   if (H && H.specs === specs) { return Object.assign({}, H.layer, { pending: true }); }
   const live = new Set(), frames = [];
   for (const r of reqs) { if (r.kind === "pane" && r.d && !live.has(r.d.id)) { live.add(r.d.id); const held = H ? H.layer.panes.find(p2 => p2.d && p2.d.id === r.d.id) : null; frames.push(held || { d: r.d, opts: { lines: [{ name: indLabel(r.d) + " …", arr: [], color: r.d.color, w: 1 }] } }); } }
@@ -3091,7 +3092,7 @@ function onSlots(e, bv) {                          // A SERVED LAYER ON THE PANE
   e._on = on; e._onBv = bv;
   return on;
 }
-function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
+function indLayer(entry, reqs, a, b, bv, holds) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
   const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
@@ -3109,11 +3110,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), ia, ib) : null;
   const E0 = { cols: {}, marks: {}, vlines: {}, rects: {}, ghosts: {}, meta: {}, shades: {}, rays: {}, ribbon: {}, events: {} };
   const ready = e => !!e && !e.loading && !e.err && !!e.cols;
-  if ([...ent.values()].some(e => e.loading) && ![...ent.values()].some(ready)) { return _indHold(A, holdReqs); }   // nothing landed yet: hold, never blank (the panes stay, the layout stays)
-  const skey = _indSeriesKey(A), lastOf = r => _indLanded.get(skey + "|" + r.spec);   // THE HOLD, PER INDICATOR: its last reply on these same candles draws while its next one is on its way (a strategy re-asked as the window moves keeps its trades on screen)
-  const src = r => onSlots(_srcRaw(r), bv), _srcRaw = r => { const e = ent.get(ekey(r)); if (ready(e)) { _indLanded.set(skey + "|" + r.spec, e); return e; } if (e && e.loading && lastOf(r)) { return lastOf(r); } return (e && e.err) ? Object.assign({}, E0, { meta: { [r.spec]: { error: e.err } } }) : E0; };   // an indicator the server refused says so on its own chip
+  if ([...ent.values()].some(e => e.loading) && ![...ent.values()].some(ready)) { return _indHold(A, holdReqs, holds); }   // nothing landed yet: hold, never blank (the panes stay, the layout stays)
+  const skey = _indSeriesKey(A), lastOf = r => holds.landed.get(skey + "|" + r.spec);   // THE HOLD, PER INDICATOR: its last reply on these same candles draws while its next one is on its way (a strategy re-asked as the window moves keeps its trades on screen)
+  const src = r => onSlots(_srcRaw(r), bv), _srcRaw = r => { const e = ent.get(ekey(r)); if (ready(e)) { holdPut(holds.landed, skey + "|" + r.spec, e, 96); return e; } if (e && e.loading && lastOf(r)) { return lastOf(r); } return (e && e.err) ? Object.assign({}, E0, { meta: { [r.spec]: { error: e.err } } }) : E0; };   // an indicator the server refused says so on its own chip
   const col = r => src(r).cols, waiting = r => { const e = ent.get(ekey(r)); return !!e && !!e.loading && !lastOf(r); };
-  while (_indLanded.size > 400) { _indLanded.delete(_indLanded.keys().next().value); }
   const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
   for (const r of reqs) { if (r.kind === "vol") { if (r.spec.startsWith("effort:")) { vol.effort = col(r)[r.spec] || null; } else if (r.spec.startsWith("effpct:")) { vol.effpct = col(r)[r.spec] || null; } } }
   if (st3) {
@@ -3301,8 +3301,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   }
   for (const t of toPane) { const P = panes.find(p2 => p2.d && p2.d.id === t.id); if (P && P.opts && P.opts.lines) { P.opts.lines.push(t.ln); } }   // onto the pane of the indicator it is of
   const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, volLines, bands, landed };
-  _indHeld.set(_indSeriesKey(A), { specs: holdReqs.map(r => r.spec).join(","), layer });   // landed: this is what holds for this series while the next window loads
-  while (_indHeld.size > 12) { _indHeld.delete(_indHeld.keys().next().value); }
+  holdPut(holds.held, _indSeriesKey(A), { specs: holdReqs.map(r => r.spec).join(","), layer }, 8);   // landed: this is what holds for this series on this chart while the next window loads
   return layer;
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
@@ -4277,7 +4276,7 @@ function chartObj(t) {                             // the chart of a subject: ma
   const price = document.createElementNS("http://www.w3.org/2000/svg", "svg"), vol = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   box.className = "cpane"; hdr.className = "chdr"; grip.className = "cgrip"; price.setAttribute("class", "cprice"); vol.setAttribute("class", "cvol");
   box.appendChild(hdr); box.appendChild(price); box.appendChild(vol); box.appendChild(grip);
-  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, pending: false, src: null, px: null, vx: null, subxs: [], key: "", hdrHtml: "", shared: false, lead: false };
+  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, pending: false, src: null, px: null, vx: null, subxs: [], key: "", hdrHtml: "", shared: false, lead: false, holds: holdsOf() };
   price._ch = ch; vol._ch = ch; box._ch = ch;
   grip.addEventListener("mousedown", e => {        // a stacked block's height, mouse-adjustable; persists with the view
     e.preventDefault();
@@ -4324,7 +4323,7 @@ function drawOneChart(ch, r, interval, common) {              // ONE CHART'S PIC
     }
     else {
       if (ch.lead) { _endedJump = null; }
-      renderCandles(ch, r.bv, instFromBv(r.bv, inst), r.a, r.b, yl, r.pending ? "\u27f3 loading the candles around the window\u2026" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds));
+      renderCandles(ch, r.bv, instFromBv(r.bv, inst), r.a, r.b, yl, r.pending ? "\u27f3 loading the candles around the window\u2026" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv, ch.holds), tradesLayer(r.bv, legs, adds));
     }
   }
   ch.a = r.a; ch.b = r.b; ch.pending = !!r.pending; ch.rowBv = r.bv && r.bv.n ? r.bv : null;   // the window's slots over the series at hand - drawn or still loading (the page's bar space reads them, as the gestures do)
