@@ -38,6 +38,7 @@ The supervisor's own code changes only by an explicit restart: the status says w
   options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
 import hashlib
+import re
 import json
 import os
 import shutil
@@ -71,6 +72,27 @@ GATE_RIGS = ("app/tripwire.py", "app/size_rig.py", "library/groups.py", "library
              "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
+
+
+PROVES_LINE = re.compile(r"^Proves:[ \t]*(.*?)[ \t]*$", re.M)
+
+
+def proves(bodies):
+    """THE STEPS A CHANGE PROVES (2026-10-31, the proving rule: a push proves the steps its change touches): each commit's message names the
+    suite steps it touches in a line `Proves: <a part of a step's name> || <another>`, or `Proves: all` (the whole suite), or `Proves: none`
+    (rigs only). Over the commits' messages: None when no commit says (the gate refuses to guess), "all" when any says all, else the parts
+    joined by || (each once, in order) - "" when every line says none."""
+    parts, said = [], False
+    for body in bodies:
+        for m in PROVES_LINE.finditer(body or ""):
+            said = True
+            for x in m.group(1).split("||"):
+                x = x.strip()
+                if x.lower() == "all":
+                    return "all"
+                if x and x.lower() != "none" and x not in parts:
+                    parts.append(x)
+    return " || ".join(parts) if said else None
 
 
 def sup_dir():
@@ -504,6 +526,9 @@ class Code:
         self.candidate = None                         # origin/candidate - THE CANDIDATE (2026-10-05): new work is pushed there, never to main
         self.candidate_ahead = False                  # the candidate has commits main has not (main its ancestor, or the two diverged)
         self.promote = None                           # the last promotion attempt: {at, sha, ok, why, text}
+        self.nightly_kept = sup_dir() / "nightly.json"
+        self.nightly = kept_read(self.nightly_kept, {}, log)   # THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31): {moment, sha, ok, at, secs, tail}
+        self.moment_at = 0.0                          # when the frozen moment was last read
 
     def git(self, *args, timeout=60):
         r = subprocess.run(["git", *args], cwd=str(self.live), capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
@@ -543,8 +568,9 @@ class Code:
         self.fetch_err_since = self.fetch_err_since or time.time()
         self.log.write("fetch failed: " + self.fetch_err)
 
-    def run_gate(self, sha):
-        """The commit in its own worktree, the rigs run there. The verdict is kept per commit."""
+    def run_gate(self, sha, base=None):
+        """The commit in its own worktree, the rigs run there, then the suite steps its commits since `base` declare (proves). The verdict is
+        kept per commit."""
         wt = sup_dir() / "gate"
         t0 = time.time()
         glog = Log("gate")
@@ -569,9 +595,15 @@ class Code:
                     cmds = [[PY, *rig.split()] for rig in declared["rigs"]]
                 else:
                     cmds = list(self.gate_cmds)
-                if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
+                if self.gate_cmds is None:                 # the real gate ends with the UI suite: the steps the commits declare, on the frozen world, the worktree's own state
+                    _c, bodies, _e = self.git("log", "--format=%B%x00", *(["%s..%s" % (base, sha)] if base else ["-1", sha]), timeout=60)
+                    said = proves(bodies.split("\x00"))
+                    if said is None:
+                        raise RuntimeError("the commits name no suite steps they prove: a line 'Proves: <a part of a step's name> || ...', 'Proves: all' or 'Proves: none' in a commit's message")
+                    glog.write("the steps it proves: %s" % (said or "none (rigs only)"))
                     senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the worktree's own state
-                    cmds = cmds + [("suite", [PY, *declared["suite"].split()], senv, 1800)]
+                    if said:
+                        cmds = cmds + [("suite", [PY, *declared["suite"].split()] + ([] if said == "all" else ["--only", said]), senv, 1800)]
                 for k_, cmd in enumerate(cmds):
                     glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):
@@ -616,7 +648,7 @@ class Code:
             self.promote = {"at": now_s(), "sha": cand, "ok": False, "why": "diverged",
                             "text": "the candidate %s is not built on main %s (main moved without it)" % (cand[:7], main[:7])}
             return
-        g = self.gate.get(cand) or self.run_gate(cand)
+        g = self.gate.get(cand) or self.run_gate(cand, main)
         if not g["ok"]:
             return
         c, out, err = self.git("push", "-q", "origin", "%s:refs/heads/main" % cand, timeout=120)
@@ -631,7 +663,7 @@ class Code:
         self._promote()
         if not (self.head and self.origin) or self.head == self.origin:
             return False
-        g = self.gate.get(self.origin) or self.run_gate(self.origin)
+        g = self.gate.get(self.origin) or self.run_gate(self.origin, self.head)
         if not g["ok"]:
             return False
         frm = self.head
@@ -653,6 +685,64 @@ class Code:
                 plog.write("provision failed: %s" % ex)
         return True
 
+    def moment(self):
+        """The frozen moment as the live code reads it (app/proving.py: the end of the world's last candle), epoch ms; None when unread."""
+        try:
+            r = subprocess.run([PY, str(self.live / "app" / "proving.py")], cwd=str(self.live), capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+            m = re.search(r"the frozen moment: (\d+)", r.stdout or "")
+            return int(m.group(1)) if m else None
+        except Exception:
+            return None
+
+    def nightly_tick(self, every=900.0):
+        """THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31, the proving rule: a push proves the steps it declares; the whole suite runs once a
+        night on the frozen world, its failures the next morning's first work): when the live code is current and no candidate waits, the
+        moment is read (every `every` seconds) and, moved since the last run, the live code's whole suite runs on it in its own worktree.
+        The verdict is kept; a failure is an alert (active_events)."""
+        if self.gate_cmds is not None or not (self.head and self.origin) or self.head != self.origin or self.candidate_ahead:
+            return None
+        if time.time() - self.moment_at < every:
+            return None
+        self.moment_at = time.time()
+        mo = self.moment()
+        if mo is None or self.nightly.get("moment") == mo:
+            return None
+        return self.run_nightly(self.head, mo)
+
+    def run_nightly(self, sha, mo):
+        """The live code's whole suite on the frozen world at moment `mo`, in the nightly worktree; the verdict kept."""
+        wt = sup_dir() / "nightly"
+        t0 = time.time()
+        nlog = Log("gate")
+        nlog.write("nightly suite for %s at the moment %s" % (sha[:7], time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(mo / 1000))))
+        res = {"ok": False, "tail": [], "moment": mo, "sha": sha}
+        try:
+            if wt.exists():
+                self.git("worktree", "remove", "--force", str(wt))
+                shutil.rmtree(wt, ignore_errors=True)
+            self.git("worktree", "prune")
+            c, out, err = self.git("worktree", "add", "--detach", str(wt), sha, timeout=120)
+            if c != 0:
+                res["tail"] = ["worktree add failed: " + (err or out)[:300]]
+            else:
+                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
+                gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
+                suite = json.loads(gl.stdout)["suite"]
+                r = run_rig([PY, *suite.split()], str(wt), env, 3600)
+                text = (r.stdout or "") + (r.stderr or "")
+                res["ok"] = r.returncode == 0
+                res["tail"] = [ln for ln in text.splitlines() if ln.startswith(("FAIL", "RESULT"))][-25:]
+                for ln in res["tail"]:
+                    nlog.write("  " + ln)
+        except Exception as ex:
+            res["tail"] = ["nightly error: %s" % ex]
+        res.update(at=now_s(), secs=round(time.time() - t0, 1))
+        nlog.write("nightly suite %s: %s (%ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["secs"]))
+        self.nightly = res
+        kept_write(self.nightly_kept, res)
+        self.log.write("nightly %s: %s" % (sha[:7], "ok" if res["ok"] else "RED"))
+        return res
+
     def behind_now(self):
         return bool(self.head and self.origin and self.head != self.origin)
 
@@ -666,7 +756,7 @@ class Code:
                           "error": self.fetch_err, "error_for_s": round(now - self.fetch_err_since) if self.fetch_err_since else None},
                 "gate": g, "pull": self.pull, "rigs": list(GATE_RIGS) if self.gate_cmds is None else ["(rig)"],
                 "candidate": self.candidate, "candidate_ahead": self.candidate_ahead,
-                "candidate_gate": self.gate.get(self.candidate) if self.candidate else None, "promote": self.promote}
+                "candidate_gate": self.gate.get(self.candidate) if self.candidate else None, "promote": self.promote, "nightly": self.nightly}
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
@@ -811,6 +901,8 @@ class Supervisor:
             if self.code.tick():
                 for ch in self.children:
                     ch.resume()
+            else:
+                self.code.nightly_tick()                 # between gates: the whole suite once per frozen moment
         except Exception as ex:
             self.log.write("code duty failed: %s" % ex)
         finally:
@@ -873,6 +965,9 @@ class Supervisor:
             return "The child's log (the status page) says why; the supervisor starts it again after its pause, and at once when a pull lands."
         if key.endswith("not started"):
             return "Close the process named above (another copy of the child); the supervisor then starts its own."
+        if key.startswith("nightly suite red"):
+            return ("The live code's whole suite failed on the frozen world (the lines above name the steps): the live code keeps running - "
+                    "these are the morning's first work; the next run is at the next frozen moment.")
         if key == "fetch failing":
             return "Nothing new lands while GitHub cannot be reached; the running code is unaffected - check the network."
         if key == "pull not fast-forward":
@@ -893,6 +988,8 @@ class Supervisor:
             ev["promotion failing"] = c.promote["text"]
         if c.pull and not c.pull["ok"] and c.behind_now():
             ev["pull not fast-forward"] = c.pull["text"]
+        if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
+            ev["nightly suite red " + c.nightly["sha"][:7]] = "\n".join(c.nightly.get("tail") or [])
         if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
             ev["fetch failing"] = c.fetch_err or ""
         for ch in self.children:
@@ -1218,6 +1315,30 @@ def _selftest():
     _procs.kill_tree(kid.pid)
     chk("A TIMED-OUT RIG IS ENDED WITH ITS WHOLE PROCESS TREE: a rig past its timeout answers exit 124 and says so; a child that spawned a grandchild leaves neither alive after kill_tree",
         r.returncode == 124 and "did not finish within 1 s" in r.stdout and not _procs.pid_alive(kid.pid) and not _procs.pid_alive(gpid))
+    chk("A PUSH PROVES THE STEPS IT DECLARES (2026-10-31): no line - None (the gate refuses to guess); the parts of every commit's line, each once in "
+        "order; all anywhere - all; none - rigs only (none beside a step: the step); the line read only at a line's start",
+        proves(["a message without one"]) is None and proves(["x\nProves: sector rotation || kept connections\n", "Proves: kept connections||events: an S&P\n"])
+        == "sector rotation || kept connections || events: an S&P" and proves(["Proves: a", "Proves: all"]) == "all" and proves(["Proves: none"]) == ""
+        and proves(["Proves: none", "Proves: a"]) == "a" and proves(["it Proves: a"]) is None)
+    nc = Code(ROOT, Log("rig"), gate_cmds=None, provision=False)
+    ran_ = []
+    nc.moment = lambda: 5
+    nc.run_nightly = lambda sha, mo: ran_.append((sha, mo)) or {"moment": mo}
+    nc.head = nc.origin = "a" * 40
+    nc.candidate_ahead, nc.nightly = False, {"moment": 4}
+    first = nc.nightly_tick(every=0)
+    nc.nightly = {"moment": 5}
+    same = nc.nightly_tick(every=0)
+    nc.nightly, nc.candidate_ahead = {"moment": 4}, True
+    waiting = nc.nightly_tick(every=0)
+    nc.candidate_ahead, nc.origin = False, "b" * 40
+    behind = nc.nightly_tick(every=0)
+    nc.origin, nc.moment_at = nc.head, 0.0
+    nc.moment_at = __import__("time").time()
+    soon = nc.nightly_tick(every=900)
+    chk("THE WHOLE SUITE ONCE PER FROZEN MOMENT: it runs when the moment moved, the live code is current and no candidate waits - not at the same "
+        "moment, not with a candidate waiting, not behind main, not before the next look",
+        first == {"moment": 5} and ran_ == [("a" * 40, 5)] and same is None and waiting is None and behind is None and soon is None)
 
     def check(name, cond, detail=""):
         print(("PASS " if cond else "FAIL ") + name + (("  " + str(detail)) if detail and not cond else ""))
