@@ -1171,6 +1171,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
+        if self.path.startswith("/proving"):              # WHAT A PROVING INSTANCE STANDS ON (2026-10-31): its moment and the code it runs (proving.code_stamp at its start) - the suite runs steps on a standing server only once both are the checkout's and the world's as they are now
+            if not XT.frozen():
+                self._reply(json.dumps({"error": "not a proving instance"}).encode(), code=404)
+                return
+            self._reply(json.dumps({"now": XT.now_ns() // 1_000_000, "code": _CODE_STAMP}).encode(), code=200)
+            return
         if self.path.startswith("/edge"):
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
@@ -2358,6 +2364,8 @@ def _open_browser(url):
 
 
 _RELOAD_EXIT = 3                                      # worker -> supervisor exit code meaning "code changed, respawn me on the new version"
+import proving as _proving
+_CODE_STAMP = _proving.code_stamp(HERE.parent)        # the code this process runs, named at its start (proving.code_stamp)
 
 
 READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain before going ahead anyway
@@ -2411,10 +2419,16 @@ def _reload_watch(server):
         return d
 
     base = snap()
+    import world as _w_
+    import dataset_query as _dq_
+    world_was = _w_.version(_dq_.SIZE, _dq_.SET) if XT.frozen() else None   # A PROVING INSTANCE STANDS ON ONE WORLD (2026-10-31): rebuilt, it starts again at the new world's moment
     pending = None
     reads_since = None                               # when we first started waiting on in-flight reads for THIS reload
     while True:
         time.sleep(2)
+        if world_was is not None and _w_.version(_dq_.SIZE, _dq_.SET) != world_was and not _writes_in_flight():
+            print("the world was rebuilt - a proving instance starts again at its new moment.")
+            os._exit(_RELOAD_EXIT)
         cur = snap()
         changed = {p for p, t in cur.items() if p in base and base[p] != t}
         for p, t in cur.items():
@@ -2776,6 +2790,8 @@ def _serve():
     worker = "--worker" in sys.argv
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
+        if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm
+            Thread(target=lambda: _proving.warm(PORT, log=lambda line: print("standing warm-up: " + line, flush=True)), daemon=True).start()
         sup = os.environ.get("ORCHARD_SUP_PID")
         if sup and sup.isdigit():
             Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()   # supervisor gone -> don't leak
