@@ -696,7 +696,7 @@
   .bktrow select, .bktrow input[type=number], .bktrow input[type=text] { min-width: 0; }
   .bklbl { color: var(--ink-3); width: 62px; flex: none; }                                       /* the label column: room for 'strategy', 'borrowing' (it clipped at 28px) */
   #mixEd .bktrow { flex-wrap: wrap; }                                                       /* a narrow panel wraps a row rather than crushing its boxes */
-  #mixEd .bktrow select.grow { flex: 1 1 200px; min-width: 140px; overflow: hidden; text-overflow: ellipsis; }   /* a sleeve's name takes the room left on its row; the allocation stays beside it */
+  #mixEd .bktrow select.grow { flex: 1 1 140px; min-width: 140px; overflow: hidden; text-overflow: ellipsis; }   /* a sleeve's name takes the room left on its row; the allocation stays beside it (the basis is the least width: a row wraps when even that does not fit - a 200 px basis wrapped it in the default column, 2026-11-02) */
   #mixEd .mixnote { color: var(--ink-3); font-size: 11px; }
   .bkdate { color-scheme: dark; box-sizing: border-box; width: 120px; background: var(--control); color: var(--ink-2); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; font-size: 11px; padding: 1px 2px; }
   .bkfix { color: var(--ink-3); font-size: 11px; }
