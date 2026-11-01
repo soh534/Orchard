@@ -1,0 +1,142 @@
+// "not some spaghettified architecture"). STATE: one reactive store (Vue's reactivity, the standalone package): every read is tracked,
+// every write - deep, a rule's row edited in place included - notifies exactly its readers. CONTROLS are views of state: a bound
+// control's value IS its field. DATA: a reply is raw (never proxied); a store's map is shallow-reactive, so a landing notifies the
+// readers of that address alone. VIEW-MODELS: pure derivations, memoized by what they read and compared structurally - an input
+// change that leaves a view-model the same yields the same object. VIEWS: draw(vm) writes the DOM from the view-model alone (tracking
+// paused), at most once a frame. flush() runs the pending views now.
+const { reactive, shallowReactive, computed, ReactiveEffect, markRaw, toRaw, pauseTracking, resetTracking } = VueReactivity;
+
+const S = reactive({});                              // THE PAGE'S STATE: every fact the reader chose or the page decided
+let _drawing = null;                                 // the view drawing now (null outside a draw)
+const DRAW_LEAKS = [];                               // A DRAW READS ITS VIEW-MODEL ALONE: every state name or control a draw read besides it (the suite asserts none)
+function _leak(what) { if (_drawing && DRAW_LEAKS.length < 200 && !DRAW_LEAKS.includes(_drawing + " read " + what)) { DRAW_LEAKS.push(_drawing + " read " + what); } }
+function stateNames(init) {                          // the page's state names are S's fields: `stackMode` reads and writes S.stackMode - every reader tracked, no rename
+  for (const k of Object.keys(init)) {
+    S[k] = init[k];
+    Object.defineProperty(window, k, { get() { _leak(k); return S[k]; }, set(v) { S[k] = v; }, enumerable: true, configurable: false });
+  }
+}
+function derivedNames(defs) {                       // A PAGE NAME THAT IS DERIVED: read, it is its derivation's value (tracked); written, it refuses - what it says is decided where it is derived
+  for (const k of Object.keys(defs)) {
+    const c = computed(defs[k]);
+    Object.defineProperty(window, k, { get() { _leak(k); return c.value; }, set() { throw new Error(k + " is derived - change what it is derived from"); }, enumerable: true, configurable: false });
+  }
+}
+function stateShallow(init) {                        // A REGISTRY HELD AS STATE (the instruments, the tree's record): its fields tracked - one added, replaced or deleted is a tracked write - their values read as they are; replaced whole, it is tracked too
+  for (const k of Object.keys(init)) {
+    S[k] = markRaw(shallowReactive(init[k]));
+    Object.defineProperty(window, k, { get() { _leak(k); return S[k]; }, set(v) { S[k] = v && typeof v === "object" ? markRaw(shallowReactive(v)) : v; }, enumerable: true, configurable: false });
+  }
+}
+function stateRaw(init) {                            // DATA HELD AS STATE (a tree, a registry): replaced whole, never proxied - the name is tracked, its contents are read as they are
+  for (const k of Object.keys(init)) {
+    S[k] = init[k] && typeof init[k] === "object" ? markRaw(init[k]) : init[k];
+    Object.defineProperty(window, k, { get() { _leak(k); return S[k]; }, set(v) { S[k] = v && typeof v === "object" ? markRaw(v) : v; }, enumerable: true, configurable: false });
+  }
+}
+
+function chipOf(o) { return reactive(o); }           // A CHIP IS STATE FROM ITS BIRTH: its maker's reference and the chip list's element are one object, every field a tracked read and write
+
+const ctl = reactive({});                            // THE CONTROLS' VALUES, by element id: ctl.viewMode is the view-mode select's value
+function _nativeProp(el, prop) {                     // the browser's own accessor of an element's value / checked
+  for (let p = Object.getPrototypeOf(el); p; p = Object.getPrototypeOf(p)) {
+    const d = Object.getOwnPropertyDescriptor(p, prop);
+    if (d && d.get) { return d; }
+  }
+  return null;
+}
+function bind(el) {                                  // A CONTROL IS A VIEW OF ITS FIELD: its value (a checkbox: checked) reads ctl[id] - a tracked read - and a write
+  const id = el.id, prop = el.type === "checkbox" || el.type === "radio" ? "checked" : "value", nat = _nativeProp(el, prop);   // through code or the reader's hand sets the element and the field together
+  if (!id || !nat || Object.prototype.hasOwnProperty.call(el, prop)) { return; }
+  ctl[id] = nat.get.call(el);
+  Object.defineProperty(el, prop, {
+    get() { _leak("#" + id); void ctl[id]; return nat.get.call(el); },   // a tracked read of the field; what the element holds is the answer (a select whose options were just written reads true before its field catches up)
+    set(v) { nat.set.call(el, v); ctl[id] = nat.get.call(el); },   // the element decides what a value becomes (a select given an option it lacks holds "")
+    configurable: true,
+  });
+  const take = () => { const v = nat.get.call(el); if (ctl[id] !== v) { ctl[id] = v; } };
+  el.addEventListener("input", take, true); el.addEventListener("change", take, true);   // the reader's hand: the field first, before any handler reads it
+  if (el.tagName === "SELECT") { new MutationObserver(take).observe(el, { childList: true, subtree: true }); }   // its options written again: what it holds now
+}
+function bindAll(root) { for (const el of (root || document).querySelectorAll("select[id], input[id], textarea[id]")) { bind(el); } }
+function bindControls() {                            // every control of the page bound now, and every one added later (a panel's own select made by its draw) bound as it arrives
+  bindAll(document);
+  new MutationObserver(muts => {
+    for (const m of muts) { for (const n of m.addedNodes) { if (n.nodeType !== 1 || n.namespaceURI !== "http://www.w3.org/1999/xhtml") { continue; } if (n.id && /^(SELECT|INPUT|TEXTAREA)$/.test(n.tagName)) { bind(n); } if (n.firstElementChild) { bindAll(n); } } }
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
+const NONE = Symbol("none");
+function same(a, b) {                                // STRUCTURAL EQUALITY over plain data; a raw object (a reply, a DOM node) is the same only as itself
+  if (a === b) { return true; }
+  if (typeof a === "number" && typeof b === "number") { return a !== a && b !== b; }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") { return false; }
+  if (a.__v_skip || b.__v_skip || a instanceof Node || b instanceof Node) { return false; }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) { return false; }
+    for (let i = 0; i < a.length; i++) { if (!same(a[i], b[i])) { return false; } }
+    return true;
+  }
+  if (Array.isArray(b) || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) { return false; }
+  if (a instanceof Map || a instanceof Set) { return false; }
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) { return false; }
+  for (const k of ka) { if (!Object.prototype.hasOwnProperty.call(b, k) || !same(a[k], b[k])) { return false; } }
+  return true;
+}
+function derive(fn) {                                // A VIEW-MODEL: recomputed when what it read changes; the same object back while its value is the same
+  let last = NONE;
+  return computed(() => { const v = fn(); if (last !== NONE && same(v, last)) { return last; } last = v; return v; });
+}
+
+const _pending = new Set();
+let _frame = 0, _frameTo = 0, _viewSeq = 0;
+const VIEWS = new Set();                             // every live view, for the suite and the ring
+function _schedule() {                               // the next frame - or, where frames are frozen (a hidden or headless tab), a timer's turn: whichever comes first draws
+  if (_frame || _frameTo) { return; }
+  _frame = requestAnimationFrame(flush); _frameTo = setTimeout(flush, 100);
+}
+function uiView(name, vmOf, draw) {                    // A VIEW: draw(vm) runs when its view-model changed - once a frame at most, the DOM written from the view-model alone
+  const vmc = typeof vmOf === "function" ? derive(vmOf) : vmOf;
+  const v = { name, vmc, draw, drawn: NONE, draws: 0, dead: false, err: null, seq: ++_viewSeq };   // seq: views are drawn in the order they were made (a chart's picture before its cursor)
+  const run = () => {
+    const m = vmc.value;                             // tracked: the view follows its view-model
+    if (m === v.drawn) { return; }
+    v.drawn = m;
+    pauseTracking(); _drawing = v.name;              // the draw reads nothing else: what it shows is its view-model (a read of state besides it is recorded)
+    try { draw(m); v.draws++; v.err = null; }
+    catch (e) { v.err = e; throw e; }                // recorded on the view; the frame draws the others, then throws it
+    finally { _drawing = null; resetTracking(); }
+  };
+  v.effect = new ReactiveEffect(run);
+  v.effect.scheduler = () => { if (!v.dead) { _pending.add(v); _schedule(); } };   // something it read may have changed: drawn at the frame, if its view-model did
+  v.dispose = () => { v.dead = true; _pending.delete(v); v.effect.stop(); VIEWS.delete(v); };
+  VIEWS.add(v);
+  _pending.add(v); _schedule();                      // its first picture on the next frame (or the next flush)
+  return v;
+}
+const _needPending = new Set();
+const NEEDS = new Set();
+function need(name, fn) {                            // A NEED: what the state requires of the server, asked (and what it no longer requires, cancelled) - run at the frame before the views, again when what it read changes
+  const n = { name, dead: false, runs: 0 };
+  n.effect = new ReactiveEffect(() => { n.runs++; fn(); });
+  n.effect.scheduler = () => { if (!n.dead) { _needPending.add(n); _schedule(); } };
+  n.dispose = () => { n.dead = true; _needPending.delete(n); n.effect.stop(); NEEDS.delete(n); };
+  NEEDS.add(n); _needPending.add(n); _schedule();
+  return n;
+}
+function flush() {                                   // THE FRAME: the needs asked, then every pending view drawn, in the order asked; what one asks or draws for another runs in this flush too
+  if (_frame) { cancelAnimationFrame(_frame); _frame = 0; }
+  if (_frameTo) { clearTimeout(_frameTo); _frameTo = 0; }
+  let first = null;
+  const go = f => { try { f(); } catch (e) { if (!first) { first = e; } } };   // one that throws does not stop the others
+  for (let guard = 0; (_needPending.size || _pending.size) && guard < 100; guard++) {
+    const needs = [..._needPending]; _needPending.clear();
+    for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
+    if (_needPending.size) { continue; }
+    const list = [..._pending].sort((p, q) => p.seq - q.seq); _pending.clear();
+    for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
+  }
+  if (first) { throw first; }                        // AN ERROR TRAVELS UP UNTOUCHED: after the frame, to whoever asked for it (the page's error handler, the suite's catch)
+}
+function untracked(fn) { pauseTracking(); try { return fn(); } finally { resetTracking(); } }   // a read that is not a dependency (a handler's look at the state it is about to change)
