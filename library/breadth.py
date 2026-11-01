@@ -132,16 +132,9 @@ def _selftest():
     S_ = 86_400 * 10 ** 9
     st_, en_ = np.arange(7, dtype=np.int64) * S_, np.arange(7, dtype=np.int64) * S_ + S_
 
-    class _M:
-        n, m, ids, fields = 3, 7, ["A", "B", "C"], ["c"]
-        starts, ends = st_, en_
-
-        def __init__(self):
-            self.member = member
-
-        def vals(self, field, j0, j1, masked=True):
-            return C[:, j0:j1]
-    close, avg = _f._values(_M(), "close"), _f._values(_M(), "sma:2")
+    import world as _W
+    M_ = _W.hand(["A", "B", "C"], st_, en_, {"c": C}, member)(None, "sp500", None, "1D", 0, int(en_[-1]), None)   # the world's own matrix over the hand candles
+    close, avg = _f._values(M_, "close"), _f._values(M_, "sma:2")
     got = share(close, avg, member)
     # slot 0: no averages (NaN); slot 1: A above, C flat (30 vs 30: not above) -> 2 counted, 1 above = 0.5; slot 2: C has no close -> A alone ->
     # fewer than two -> NaN; slot 3: A above, B (member) below, C's average is 31 alone (31 > 31: not above) -> 1 of 3; slot 4: A above, B below,

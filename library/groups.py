@@ -448,20 +448,10 @@ def _selftest():
     ids = ["A", "B", "C", "D", "E"]
     F = {"c": C, "v": np.full((5, 6), 2e6), "vw": C.copy()}
 
-    class _M:
-        n, m, fields = 5, 6, ["c", "v", "vw"]
-        starts, ends = st_, en_
-        size = "1D"
-
-        def __init__(self):
-            self.ids, self.member = list(ids), member
-
-        def vals(self, field, j0, j1, masked=True):
-            return F[field][:, j0:j1]
-    M = _M()
+    import world as _W
     load_was = dq._load
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0, "by_t": {}}
-    MATRIX = lambda ds, kind, floor, size, a, b, parts: M
+    MATRIX = _W.hand(ids, st_, en_, F, member)                           # the world's own matrix over the hand candles (world.hand)
     _f.MATRIX = MATRIX
     try:
         _TABLES.clear(); _f._TABLES.clear()
@@ -498,20 +488,10 @@ def _selftest():
         member6 = np.ones((6, S7), dtype=bool); member6[4, :3] = False; member6[5, :3] = False
         C6 = np.array([[10, 12, 14, 16, 18, 20, 22], [30, 28, 26, 26, 24, 22, 20], [11, 13, 16, 16, 30, 30, 30], [5, 5, 5, 5, 5, 5, 5],
                        [np.nan, np.nan, np.nan, 4, 5, 6, 7], [np.nan, np.nan, np.nan, 2, 2, 2, 2]], dtype=float)
-        F6 = {"c": C6, "v": np.where(np.isnan(C6), np.nan, 2e6), "vw": C6.copy()}
+        world6 = lambda: _W.hand(["A", "B", "C", "D", "E", "F"], st7, en7, {"c": C6.copy(), "v": np.where(np.isnan(C6), np.nan, 2e6), "vw": C6.copy()}, member6)   # the world as C6 stands (a changed close: a new world)
 
-        class _M6:
-            n, m, fields = 6, S7, ["c", "v", "vw"]
-            starts, ends = st7, en7
-            size = "1D"
-
-            def __init__(self):
-                self.ids, self.member = ["A", "B", "C", "D", "E", "F"], member6
-
-            def vals(self, field, j0, j1, masked=True):
-                return F6[field][:, j0:j1]
-        M6 = _M6()
-        MATRIX = lambda ds, kind, floor, size, a, b, parts: M6
+        mk6 = world6()
+        MATRIX = mk6
         trees7 = {1: {"A": "r.0.1", "B": "r.0.2", "C": "r.1", "D": "r.1"}, 2: {"A": "r.0.1", "B": "r.0.2", "C": "r.1", "D": "r.1"},
                   3: {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.2", "E": "r.0", "F": "r.0"}, 4: {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"},
                   5: {"C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"}, 6: {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0"}}
@@ -532,7 +512,7 @@ def _selftest():
         s3 = sets_at(G6, gs, 3)
         chk("THE SETS AT A SLOT for the treemap: largest first (ties by leader), the leader first inside (the largest dollar volume: B over A, E over F), since the start of the slot the set became itself; one set at slot 6; none at an unmeasured slot",
             [x["members"] for x in s3] == [["B", "A"], ["E", "F"]] and s3[0]["since"] == int(st7[1]) // 1_000_000 and s3[1]["since"] == int(st7[3]) // 1_000_000
-            and [x["members"] for x in sets_at(G6, gs, 6)] == [["B", "A"]] and sets_at(G6, gs, 0) == [], s3)
+            and [x["members"] for x in sets_at(G6, gs, 6)] == [["A", "B"]] and sets_at(G6, gs, 0) == [], s3)   # slot 6's window (slots 5-6): A 20 + 22, B 22 + 20 - a tie, the leader by name
         chk("THE SUPER TAG ROUND TRIP", of_tag(tag(gs)) == gs, tag(gs))
         # THE CLUSTERING IN FORCE AT A MOMENT: ITS CADENCE (2026-10-30): four names over the first twelve trading days of 2024 (the cut's own slots),
         # a hand tree per slot end - slots 0-4 {A B} {C D}, 5-9 {A C} {B D}, 10-11 {A B C}; with a cadence of a week each slot reads the tree of the
@@ -547,18 +527,9 @@ def _selftest():
         CX = np.array([[10 + j for j in range(12)], [30 - j for j in range(12)], [11 + 2 * j for j in range(12)], [5.0] * 12], dtype=float)
         FX = {"c": CX, "v": np.full(CX.shape, 2e6), "vw": CX.copy()}
 
-        class _MX:
-            n, m, fields = 4, 12, ["c", "v", "vw"]
-            starts, ends = stX, enX
-            size = "1D"
-
-            def __init__(self):
-                self.ids, self.member = ["A", "B", "C", "D"], np.ones((4, 12), dtype=bool)
-
-            def vals(self, field, j0, j1, masked=True):
-                return FX[field][:, j0:j1]
-        MX = _MX()
-        MATRIX = lambda ds, kind, floor, size, a, b, parts: MX
+        mkX = _W.hand(["A", "B", "C", "D"], stX, enX, FX, np.ones((4, 12), dtype=bool))
+        MX = mkX(None, "sp500", None, "1D", int(stX[0]), int(enX[-1]), _c.SESSION)   # the whole hand stretch, as a matrix
+        MATRIX = mkX
         treesX = lambda j: ({"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1"} if j < 5 else {"A": "r.0", "C": "r.0", "B": "r.1", "D": "r.1"} if j < 10 else {"A": "r.0", "B": "r.0", "C": "r.0"})
         askedX = []
         TREE = lambda end_ns, ids_: (askedX.append(int(np.searchsorted(enX, int(end_ns), side="right")) - 1), treesX(int(np.searchsorted(enX, int(end_ns), side="right")) - 1))[1]
@@ -584,7 +555,7 @@ def _selftest():
             all(sameA(j, 0, 1) and sameA(j, 2, 3) and not sameA(j, 0, 2) for j in range(0, 5)) and all(sameA(j, 0, 2) and sameA(j, 1, 3) and not sameA(j, 0, 1) for j in range(5, 10))
             and all(sameA(j, 0, 1) and sameA(j, 0, 2) and a_[3, j] == -1 for j in range(10, 12)) and sorted(set(askedX)) == list(range(12)) and len(set(kA)) == 12 and all("|all|" in k for k in kA)
             and of_tag(tag(gA)) == gA and _refused(lambda: check({**gA, "window": "some"})), (a_.tolist(), sorted(set(askedX)), kA[0]))
-        MATRIX = lambda ds, kind, floor, size, a, b, parts: M6
+        MATRIX = mk6
         TREE = lambda end_ns, ids_: trees7.get(int(end_ns // S) - 1, {})
         _TABLES.clear()
         # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table kept on disk, resumed from the first slot whose inputs changed
@@ -599,6 +570,7 @@ def _selftest():
                 built == S7 and _MARKS_CALLS == 0 and np.array_equal(G7b["group"], G7["group"]) and np.array_equal(G7b["since"], G7["since"]) and G7b["count"] == G7["count"], (built, _MARKS_CALLS))
             C6[0, 5] = 99.0                                                                    # the world changes at slot 5: A's close there, and the tree there places A and B
             trees7[5] = {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"}
+            MATRIX = world6()
             _TABLES.clear(); _MARKS_CALLS = 0
             G7c = table(gs, "1D")
             resumed = _MARKS_CALLS
@@ -612,6 +584,7 @@ def _selftest():
             _TABLES.clear(); _MARKS_CALLS = 0
             Gc1 = table(gc, "1D"); b1 = _MARKS_CALLS
             C6[2, 3] = 77.0                                                                    # C's close at slot 3: the windows ending at 3 and 4 change
+            MATRIX = world6()
             _TABLES.clear(); _MARKS_CALLS = 0
             Gc2 = table(gc, "1D")
             chk("THE CLUSTER GROUPING'S TABLE, KEPT TOO: a changed close recomputes the slots whose window holds it alone - the window of two candles and the one before it: 3 of 7", b1 == S7 and _MARKS_CALLS == 3 and Gc2["group"].shape == Gc1["group"].shape, (b1, _MARKS_CALLS))
