@@ -1305,7 +1305,7 @@ document.getElementById("colorMetric").value = "return";
 // server owns and caches the computation; latency is a data-availability problem, never a
 // reason to compute in the client.
 const _pageId = Math.random().toString(36).slice(2, 8);
-let _jobN = 0;      // this page life's job-id namespace (see _startJobBar)
+let _jobN = 0;      // this page life's job-id namespace (paneJob)
 // immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
 // feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
 // a store's slot ...); ONE task lives on a channel at a time. task(channel, key, url) sends the ask now with a job id the server binds
@@ -1417,7 +1417,7 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
   taskTouch(ch);
   if (_deriveBusy[k] || _deriveErr[ch]) { return null; }   // in flight; or a failure standing - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
-  const jb = mapJob((chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""));
+  const jb = paneJob("map", (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""), k);
   task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
@@ -1515,34 +1515,7 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
   }
   return null;
 }
-const _rankSrv = {}, _rankSrvBusy = {};
-let _rankSrvSeq = 0, _rankWant = "";   // the List's one query in flight lives on the task layer's "rank" channel
-function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
-  const qs = Object.entries(params).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");   // "" is sent (names= = an EMPTY watchlist -> the server's empty pool, never the universe); only null/undefined are omitted
-  const k = name + "?" + qs;
-  _rankWant = k;
-  if (k in _rankSrv) {
-    const d = _rankSrv[k];
-    taskTouch("rank", !(d && d.error));
-    if (d && d.transport) { delete _rankSrv[k]; }   // a transport failure is shown once (failed() paints it) and NOT kept: the next ask for this query retries instead of sticking
-    return d;
-  }
-  if (!_rankSrvBusy[k]) {
-    _rankSrvBusy[k] = true;
-    const jb = _startJobBar($("rankInfo"), label || "a List query this code did not name (a bug)", () => _rankWant === k);
-    task("rank", k, `/derive?name=${name}&${qs}`, { job: jb.job }).promise   // THE List's one channel: a new query cancels the screen in flight at once, in the browser and on the server
-      .then(d => {
-        delete _rankSrvBusy[k]; jb.stop();
-        if (d && d.aborted) { return; }             // superseded: discard, never cache
-        _rankSrv[k] = d; _rankSrvSeq++; render();
-      })
-      .catch(e => {
-        delete _rankSrvBusy[k]; jb.stop();
-        _rankSrv[k] = { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }; _rankSrvSeq++; render();   // server down / non-JSON reply -> a visible error state through the same failed() path, never a silent "computing…" forever
-      });
-  }
-  return null;
-}
+const _rankSrv = shallowReactive({}), _rankSrvBusy = {};   // the List's landed replies by their request (reactive: its model reads them)
 
 let _edgeAgain = 60000;                            // how long before the feed may hold a newer candle (the server's reply): the edge is asked at the feed's own cadence, never faster
 function edgeTick() {                              // THE EDGE FOLLOWED: asked of the server; when it moves, a size whose last laid slot it has left is laid again (the new slot among them) and a cursor standing at the edge renders there
@@ -1608,50 +1581,18 @@ function setBar(host, o) {
   if (o.since != null && o.frac == null && o.total == null) { host._barTick = setInterval(paint, 1000); }   // elapsed counter ticks so the wait visibly moves
 }
 stateNames({ _mapWaitSince: 0 });                  // when the treemap's current wait began (the bar's elapsed counts from it); 0 = not waiting - its need writes it
-const _mapJobs = shallowReactive({});              // THE SERVER JOBS THE TREEMAP WAITS ON, as state: job -> {label, done, total, since} - the status line shows each by its words and its progress
-function mapJob(label) {                           // a job the treemap waits on: named, its progress the server's own (/progress), gone when stopped
-  const job = "j" + _pageId + "-" + (++_jobN), rec = reactive({ label, done: null, total: null, since: performance.now() });
-  _mapJobs[job] = rec;
+const _jobs = shallowReactive({});                 // THE SERVER JOBS A PANE WAITS ON, as state: job -> {pane, key, label, done, total, since} - each pane's line shows its own by their words and their progress
+function paneJob(pane, label, key) {               // a job a pane waits on: named, its progress the server's own (/progress), gone when stopped
+  const job = "j" + _pageId + "-" + (++_jobN), rec = reactive({ pane, key: key || "", label, done: null, total: null, since: performance.now() });
+  _jobs[job] = rec;
   progWatch(job, p => { if (p && p.total && (rec.done !== p.done || rec.total !== p.total)) { rec.done = p.done; rec.total = p.total; } });
-  return { job, stop() { progUnwatch(job); delete _mapJobs[job]; } };
+  return { job, stop() { progUnwatch(job); delete _jobs[job]; } };
 }
-function mapJobsN() { return Object.keys(_mapJobs).length; }
+function mapJobsN() { return Object.values(_jobs).filter(j => j.pane === "map").length; }
 stateNames({ _note: null, _mapBare: 0 });          // THE LAST THING SAID ({text, at}: a handler's message rides the status line for 8 s); the territories the picture could not name at its size (measured by its draw)
 let _noteTimer = 0;
 function say(text) { _note = text ? { text, at: performance.now() } : null; clearTimeout(_noteTimer); if (text) { _noteTimer = setTimeout(() => { _note = null; }, 8000); } }   // SAY: the status line carries it beside the frame's line for 8 s
 function sayAlso(text) { const n = untracked(() => _note); say(n ? n.text + " · " + text : text); }   // say more beside what was just said
-// Fill a bar from the SERVER's own compute progress: send a job id with the derivation request, poll
-// /progress?job= (a concurrent endpoint) and fill `host` with the real done/total the compute reports.
-// Falls back to elapsed until the loop starts reporting. host._jobPoll marks an active poll (so render()
-// leaves that host alone). Returns { job, stop }.
-function _startJobBar(host, label, live) {           // live (optional): () => bool — paint only while THIS job is the one the host is waiting for (the List: a scan the user has switched away from keeps computing server-side into its cache, but must not stomp the current selection's info line)
-  const job = "j" + _pageId + "-" + (++_jobN), t0 = performance.now();   // page-unique prefix: a cancelled job id from ONE page life must never collide with a fresh page's counter (the reused-id kill: the server's cancel set outlived the page and murdered innocent reloads)
-  let stopped = false;
-  host._jobActive = (host._jobActive || 0) + 1;                                       // count of live polls on this host: the treemap fires size+color concurrently, and a fast size derive finishing must NOT kill the slow color derive's poll (the frozen-INDET bug). render() defers to the bar while any poll is live.
-  host._jobPoll = true;
-  host._jobLabels = host._jobLabels || {}; host._jobLabels[job] = label;   // every live job on this host is NAMED in the bar (2026-09-06: with specific names, two concurrent derives alternated their labels each tick - the bar now lists both, the frame's own law)
-  const lbl = () => Object.values(host._jobLabels).join("  +  ") || label;
-  const dropTick = () => { if (host._barTick && host._barOwner === job) { clearInterval(host._barTick); host._barTick = null; host._barOwner = null; } };   // this job's elapsed ticker (setBar's since-interval) must die WITH the job — an orphaned one repaints the stale bar over every later info line
-  progWatch(job, p => {                                                               // the one poller brings this job's progress
-    if (stopped) { return; }
-    if (live && !live()) { dropTick(); return; }                                    // no longer the wanted job: stop painting (and stop ticking) over the current selection's line
-    if (p && p.total) { setBar(host, { label: lbl(), done: p.done, total: p.total }); }   // REAL fill from the server loop (this job's progress, every live job's name)
-    else { setBar(host, { label: lbl(), since: t0 }); }                                    // not reporting yet -> honest elapsed
-    host._barOwner = job;                                                           // whichever bar is up now, this job painted it (setBar cleared any earlier ticker)
-  });
-  return { job, stop() {
-    if (stopped) { return; }
-    stopped = true;
-    progUnwatch(job);
-    if (host._jobLabels) { delete host._jobLabels[job]; }
-    dropTick();
-    host._jobActive = Math.max(0, (host._jobActive || 1) - 1);
-    if (!host._jobActive) {                                                           // last poll gone -> render() reclaims #status; no poll owns the host any more, so no ticker may keep painting it
-      host._jobPoll = null;
-      if (host._barTick) { clearInterval(host._barTick); host._barTick = null; host._barOwner = null; }
-    }
-  } };
-}
 
 const svg = d3.select("#map");
 const tip = $("tip");
@@ -2366,7 +2307,7 @@ function lazyStore(urlOf, land, onLand, opts) {
 }
 // (The per-name flow / monthly stores that fed the List's browser-side loops are gone: the off-exchange and
 // whole-market screens are SERVED now — /derive?name=offexrows | marketrows, viz/derivations.py — through the
-// one rankSrvGet path and the browser draws the rows; the near-EMA screens were removed outright.)
+// List's one query (listGet) and the browser draws the rows; the near-EMA screens were removed outright.)
 // THE client candle provider (L1 foundation): fetch /candles at a resolution, cache, and hand it to the
 // ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
 // This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
@@ -5666,123 +5607,59 @@ setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: s
 window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); } catch (e) {} });   // tab closing -> fast server exit (a reload or another tab cancels it)
 
 // ===== Dock: VS-style panels (Phase 1: registry, tree, tabs, splitters, close, persistence) =====
-// ===== Rank panel: leaderboard over ITS OWN window (the rankWindow select — window-ownership design 2026-08-29) — S&P (PIT) + watchlist, or the WHOLE US market / a cap tier. Every row is SERVED (viz/derivations.py rankrows / marketrows / lemarows / offexrows / tape.setup_screen, through the one rankSrvGet path); the browser sorts, filters, formats and draws — it computes no metric. =====
-function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep true ranks, apply the find filter, render
-  const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric === "rsred" ? "rsd" : metric;
-  rows = rows.filter(r => r[key] != null).sort((x, y) => (dir === "top" ? y[key] - x[key] : x[key] - y[key]) || y.dvol - x.dvol).map((r, k) => ({ ...r, rk: k + 1 }));   // dvol tiebreak: the liquid names first
-  const q = $("rankFind").value.trim().toUpperCase();
-  if (q) { rows = rows.filter(r => (r.label || tickerOf(r.t)).toUpperCase().includes(q)); }   // a find over the rows, any case (the rows keep their tickers exactly)   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
-  rows = rows.slice(0, 30);
-  $("rankInfo").textContent = info;
-  const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
-                : metric === "dvol" ? "$" + fmtNum(r.dvol) + "M"
-                : metric === "vol" ? fmtNum(r.volD) + "M"
-                : metric === "vsurge" ? r.vsurge.toFixed(1) + "× · " + r.vsD + " · " + fmtNum(r.vsV) + "M"
-                : metric === "dsurge" ? r.dsurge.toFixed(1) + "× · " + r.dsD + " · $" + fmtNum(r.dsV) + "M"
-                : metric === "vshift" ? "p" + Math.floor(r.vshift) + (r.vshR != null ? " · " + r.vshR.toFixed(1) + "×" : "") + " · " + fmtNum(r.volD) + "M/d"
-                : metric === "dshift" ? "p" + Math.floor(r.dshift) + (r.dshR != null ? " · " + r.dshR.toFixed(1) + "×" : "") + " · $" + fmtNum(r.dvol) + "M/d"
-                : metric === "cmf" ? (r.cmf >= 0 ? "+" : "") + r.cmf.toFixed(2)
-                : metric === "offex" ? (r.offex * 100).toFixed(1) + "% off-exch"
-                : metric === "setup" ? r.tag
-                : metric === "rsred" ? ((r.rsd >= 0 ? "+" : "") + (r.rsd * 100).toFixed(2) + "%/red · up " + (r.rsu == null ? "—" : (r.rsu >= 0 ? "+" : "") + (r.rsu * 100).toFixed(2) + "%"))
-                : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
-  const vw2 = (metric === "setup" || metric === "rsred") ? 190 : ["vsurge", "dsurge", "vshift", "dshift"].includes(metric) ? 150 : metric === "offex" ? 100 : 82;   // the setup tag / RS pair / spike & shift triples / near-EMA dist+RSI need room; off-exchange shows "42.3% off-exch"
-  $("rankBody").innerHTML = rows.map(r =>
-    `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.label || tickerOf(r.t)}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
-    `<span style="color:var(--ink-5);width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
-    `<b style="width:56px;display:inline-block;margin-left:8px;color:${_permWatch.has(r.t) ? tone("watch-ink") : tone("ink")}">${r.label || tickerOf(r.t)}</b>` +
-    `<span style="width:${vw2}px;display:inline-block;text-align:right${metric === "setup" && r.pr === 0 ? ";color:var(--long)" : ""}">${fmtV(r)}</span>` +
-    `<span style="width:66px;display:inline-block;text-align:right;color:${r.ret >= 0 ? tone("up") : tone("down")}">${(r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1)}%</span>` +
-    `<span style="width:84px;display:inline-block;text-align:right;color:var(--ink-5)">$${fmtNum(r.dvol)}M</span></div>`).join("")
-    || `<div style="padding:10px;color:var(--ink-5)">${q ? "no match for " + q : "no names qualify"}</div>`;
-  $("rankBody").setAttribute("data-metric", metric);   // stamp the frame the selftest waits on — which metric these rows are FOR, the cursor date, the count — so a check can't pass on the previous metric's kept rows or a "computing…" placeholder, and a stuck rebuild is caught (the counter never advances)
-  $("rankBody").setAttribute("data-asof", paneLabel("rank", _rankAsofI));
-  $("rankBody").setAttribute("data-rows", rows.length);
-  window.__rankFrame = (window.__rankFrame || 0) + 1;
-  rankAtSync();                                    // the readout moves WITH the rows (the frame law)
-}
-let _rankKey = "";
-let _rankAsofI = 0;                                // the cursor date the current rank rows were computed for — stamped onto #rankBody in _rankShow so the selftest waits for THIS date, not a kept stale table
+// ===== Rank panel: leaderboard over ITS OWN window (the rankWindow select — window-ownership design 2026-08-29) — S&P (PIT) + watchlist, or the WHOLE US market / a cap tier. Every row is SERVED (viz/derivations.py rankrows / marketrows / lemarows / offexrows / tape.setup_screen, through the List's one query (listGet)); the browser sorts, filters, formats and draws — it computes no metric. =====
 function rankCursor() { return paneT("rank"); }
-function rankAtSync() {                            // the List cursor's date readout is a frame fact: the date the rows are FOR, with an arrow to the cursor while they are still on their way
-  const el2 = $("rankAt"); if (!el2) { return; }
-  const want = paneLabel("rank", rankCursor()), shown = $("rankBody").getAttribute("data-asof") || "";
-  if (shown && shown !== want && $("rankBody").querySelector(".rrow")) { el2.textContent = shown + " \u2192 " + want; el2.style.color = tone("amber"); }
-  else { el2.textContent = want; el2.style.color = ""; }
-}
-function renderRankPanel(i, W) {
-  asking("rank");
-  const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
-  // memo: rank re-renders on EVERY app render — recompute only when an input actually changed (a served
-  // derivation landing bumps _rankSrvSeq, so loading states refresh into rows)
-  const _rk = [metric, dir, univ, i, W, $("rankRes").value, $("rankFind").value, _permWatch.size, extras.length, _rankSrvSeq].join("|");
-  if (_rk === _rankKey) { return; }
-  _rankKey = _rk;
-  _rankAsofI = i;
-  _rankWant = "";                                  // no served query wanted until a branch below asks for one (an abandoned scan's bar must not paint over the setup screen / a message)
+function listModelOf() {                         // THE LIST'S MODEL: its rows over its own window as of its own cursor - plain data read from the landed reply, the query it reads declared (its need asks it), or what it waits for
+  const F = listFrame.value;
+  if (!F) { return null; }
+  const { i, W, metric, dir, univ } = F, at = paneLabel("rank", i);
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
   const mlabel = ($("rankMetric").selectedOptions[0] || { textContent: metric }).textContent.trim();
-  const inFlight = what => { if (!$("rankInfo")._jobPoll) { $("rankInfo").textContent = what + "…"; } };   // fetch in flight, NAMED (what is ranked, over what, when) until the /progress poll fills #rankInfo with the server's real per-name bar   // fetch in flight -> the /progress poll fills #rankInfo with the server's real per-name bar; keep the last table; the land re-renders
-  const failed = (what, err) => { $("rankInfo").textContent = what + " failed: " + err; $("rankBody").innerHTML = ""; };
+  const inFlight = (what, ask) => ({ wait: { label: what }, ask });   // in flight, NAMED (what is ranked, over what, when): the List keeps its last table and its line says what comes - the server's real bar while the job reports
+  const failed = (what, err, ask) => ({ info: what + " failed: " + err, rows: [], metric, asof: at, ask });
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
     const nm = univ === "watch" ? [..._permWatch].join(",") : "";
-    const k = "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W + "|" + paneRes("rank");
-    if (!(k in _rankSrv)) {
-      if (!_rankSrvBusy[k]) {
-        _rankSrvBusy[k] = true;
-        fetch("/setups?b=" + i + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : "")).then(r => r.json())   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
-          .then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.error ? { error: d.error } : (d.rows || []); _rankSrvSeq++; render(); })
-          .catch(() => { delete _rankSrvBusy[k]; });
-      }
-      $("rankInfo").textContent = "screening setups · " + (univ === "watch" ? "the watchlist" : "S&P 500") + " @ " + (paneLabel("rank", i) || "?") + " · " + winWords(W) + "…"; $("rankBody").innerHTML = "";
-      return;
-    }
-    const srv = _rankSrv[k];
-    if (srv.error) { failed("setup screen", srv.error); return; }
+    const ask = { key: "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W + "|" + paneRes("rank"), url: "/setups?b=" + i + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : ""), rows: true, label: "screening setups · " + (univ === "watch" ? "the watchlist" : "S&P 500") + " @ " + (paneLabel("rank", i) || "?") + " · " + winWords(W) };   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
+    const srv = _rankSrv[ask.key];
+    if (srv === undefined) { return inFlight(ask.label, ask); }
+    if (srv.error) { return failed("setup screen", srv.error, ask); }
     const res = srv.map(r => ({ ...r, extra: !!(INSTR[r.t] && INSTR[r.t].extra) }));
     const warn = paneCur("rank") < cursorRange("rank").hi ? " · ⚠ HISTORICAL — the List's cursor is at " + paneLabel("rank", i) + ", not the newest candle" : "";
-    _rankShow(res, "setup", "bottom", "setups live on " + paneLabel("rank", i) + " · " + (univ === "watch" ? "watchlist" : "S&P 500") + " · " + res.filter(r => r.pr === 0).length + " broke / " + res.filter(r => r.pr === 1).length + " pressing" + warn);
-    return;
+    return listShow(res, "setup", "bottom", "setups live on " + paneLabel("rank", i) + " · " + (univ === "watch" ? "watchlist" : "S&P 500") + " · " + res.filter(r => r.pr === 0).length + " broke / " + res.filter(r => r.pr === 1).length + " pressing" + warn, F, ask);
   }
   const tier = univ.startsWith("mkt-") ? univ.slice(4) : null;
   const wOnly = univ === "watch";
-  fitSizes("rankRes", "rankrows", "sp500", i, W);
   const poolQ = wOnly ? { names: [..._permWatch].join(",") } : { set: "sp500" };   // the served pool: the S&P (PIT, masked) or the watchlist by names (each name's own full history)
   const extraOf = t => !!(INSTR[t] && INSTR[t].extra);
-  const hist = i < paneN("rank") - 1;
+  const hist = paneCur("rank") < cursorRange("rank").hi;   // the List's cursor short of the newest candle (was a moment compared with a slot count: never true, so HISTORICAL was never said)
   if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: every name in THE dataset with a bar on both window ends, ≥$2 and ≥$2M/day on the cursor day (viz/derivations.marketrows; cap tiers = shares × price, CS/ADRC). RS-red-days / spikes / shifts / CMF / off-exchange / near-EMA need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
     const whatM = "ranking the " + (tier ? tier + " cap" : "whole US market") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-    const srv = rankSrvGet("marketrows", { b: i, win: W, res: $("rankRes").value, tier }, whatM);
-    if (!srv) { inFlight(whatM); return; }
-    if (srv.error) { failed("whole-market rows", srv.error); return; }
+    const ask = listAsk("marketrows", { b: i, win: W, res: F.res, tier }, whatM), srv = _rankSrv[ask.key];
+    if (srv === undefined) { return inFlight(whatM, ask); }
+    if (srv.error) { return failed("whole-market rows", srv.error, ask); }
     const rows = (metric === "impact" || metric === "depth") ? srv.rows.filter(r => r.dvol >= MINDV) : srv.rows;
     const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + srv.b + ", not the latest session" : "";
-    _rankShow(rows, metric, dir, srv.a + " → " + srv.b + " · " + (tier ? tier + " cap" : "whole US market") + " (" + srv.n + " names ≥$2, ≥$2M/day)" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M" : "") + warn);
-    return;
+    return listShow(rows, metric, dir, srv.a + " → " + srv.b + " · " + (tier ? tier + " cap" : "whole US market") + " (" + srv.n + " names ≥$2, ≥$2M/day)" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M" : "") + warn, F, ask);
   }
   if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
-    if (univ === "market") { $("rankInfo").textContent = "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)"; $("rankBody").innerHTML = ""; return; }
+    if (univ === "market") { return { info: "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)", rows: [], metric, asof: at, ask: null }; }
     const whatO = "off-exchange 1-min flow · " + (tier ? tier + " cap" : wOnly ? "the watchlist" : "S&P 500") + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-    const srv = rankSrvGet("offexrows", tier ? { b: i, win: W, res: $("rankRes").value, tier } : { ...poolQ, b: i, win: W, res: $("rankRes").value }, whatO);
-    if (!srv) { inFlight(whatO); return; }
-    if (srv.error) { failed("off-exchange scan", srv.error); return; }
+    const ask = listAsk("offexrows", tier ? { b: i, win: W, res: F.res, tier } : { ...poolQ, b: i, win: W, res: F.res }, whatO), srv = _rankSrv[ask.key];
+    if (srv === undefined) { return inFlight(whatO, ask); }
+    if (srv.error) { return failed("off-exchange scan", srv.error, ask); }
     const res = srv.rows.map(r => ({ ...r, extra: extraOf(r.t) }));
     const warn = hist ? " · ⚠ HISTORICAL — slider at " + srv.b + ", not the latest session" : "";
     const fail = srv.failed ? " · " + srv.failed + " unavailable" : "";
-    _rankShow(res, "offex", dir, srv.a + " → " + srv.b + " · " + W + "d · off-exchange ÷ total volume · " + (tier ? tier + " cap · top " + srv.n + " by $vol" : wOnly ? "watchlist" : "S&P 500") + fail + warn);
-    return;
+    return listShow(res, "offex", dir, srv.a + " → " + srv.b + " · " + W + "d · off-exchange ÷ total volume · " + (tier ? tier + " cap · top " + srv.n + " by $vol" : wOnly ? "watchlist" : "S&P 500") + fail + warn, F, ask);
   }
   // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced (parity.js).
   // The browser only maps + sorts + displays them; sort/filter/display stays client (presentation).
   const whatL = "ranking " + (wOnly ? "the watchlist" : "S&P 500") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-  const srv = rankSrvGet("rankrows", { ...poolQ, b: i, win: W, res: $("rankRes").value }, whatL);   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
-  if (!srv) { inFlight(whatL); return; }
-  if (srv.error) { failed("leaderboard", srv.error); return; }
+  const ask = listAsk("rankrows", { ...poolQ, b: i, win: W, res: F.res }, whatL), srv = _rankSrv[ask.key];   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
+  if (srv === undefined) { return inFlight(whatL, ask); }
+  if (srv.error) { return failed("leaderboard", srv.error, ask); }
   if (metric === "rsred" && srv.red < 3) {         // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly (the count is the server's, from the same SPY series the rows use).
-    $("rankInfo").textContent = (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i) || "?") + " · only " + srv.red + " SPY-down day" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red days needs ≥3";
-    $("rankBody").innerHTML = `<div style="padding:10px;color:var(--ink-5)">widen the treemap window (top bar) — 1M+ usually has enough red days; this window has ${srv.red}</div>`;
-    $("rankBody").setAttribute("data-metric", metric); $("rankBody").setAttribute("data-asof", paneLabel("rank", i));   // a RESOLVED frame for this metric (an honest "too few red days"), stamped like every other — never read as "still computing"
-    return;
+    return { info: (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i) || "?") + " · only " + srv.red + " SPY-down day" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red days needs ≥3", html: `<div style="padding:10px;color:var(--ink-5)">widen the treemap window (top bar) — 1M+ usually has enough red days; this window has ${srv.red}</div>`, rows: [], metric, asof: at, ask };   // a RESOLVED frame for this metric and date: it says why it has no rows
   }
   const cand = [];
   for (const tk in srv.values) {
@@ -5797,8 +5674,103 @@ function renderRankPanel(i, W) {
   }
   const rows = (metric === "impact" || metric === "depth") ? cand.filter(r => r.dvol >= MINDV) : cand;
   const warn = hist ? " · ⚠ HISTORICAL — the List's cursor is at " + paneLabel("rank", i) + ", not the newest candle" : "";
-  _rankShow(rows, metric, dir, (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i)) + " · " + winWords(W) + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
+  return listShow(rows, metric, dir, (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i)) + " · " + winWords(W) + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn, F, ask);
 }
+// THE LIST IS A VIEW (2026-11-01, the page's rebuild, its fourth step). Its FRAME is what its controls and its own cursor say; its MODEL
+// reads the landed reply into rows and a line - declaring the one query it reads; its NEED asks that query (and the size menu's fit);
+// the frame SHOWN is the last that waits for nothing (the rows and their date move together); its VIEWS draw the rows, the line (the
+// server's job and its progress while the query is on its way) and the date readout.
+function listFrameOf() {                           // THE LIST'S FRAME: its measure, direction, pool, window and size, as of its own cursor
+  if (!_life || !_dockOpen.rank || !paneSlots("rank")) { return null; }
+  return { metric: $("rankMetric").value, dir: $("rankDir").value, univ: $("rankUniv").value, i: rankCursor(), W: rankWin(), res: $("rankRes").value };
+}
+const listFrame = derive(listFrameOf);
+function listAsk(name, params, label) {            // A SERVED LIST QUERY (viz/derivations.py rankrows / marketrows / offexrows): its address is the request it makes
+  const qs = Object.entries(params).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");   // "" is sent (names= = an EMPTY watchlist -> the server's empty pool, never the universe); only null/undefined are omitted
+  return { key: name + "?" + qs, url: "/derive?name=" + name + "&" + qs, label: label || "a List query this code did not name (a bug)" };
+}
+function listShow(rows, metric, dir, info, F, ask) {   // THE ROWS: sorted by the measure (ties by dollar volume), their true ranks kept, the find filter applied, the first 30 - each with what its row says
+  const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric === "rsred" ? "rsd" : metric;
+  rows = rows.filter(r => r[key] != null).sort((x, y) => (dir === "top" ? y[key] - x[key] : x[key] - y[key]) || y.dvol - x.dvol).map((r, k) => ({ ...r, rk: k + 1 }));
+  const q = $("rankFind").value.trim().toUpperCase();
+  if (q) { rows = rows.filter(r => (r.label || tickerOf(r.t)).toUpperCase().includes(q)); }
+  rows = rows.slice(0, 30);
+  const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
+                : metric === "dvol" ? "$" + fmtNum(r.dvol) + "M"
+                : metric === "vol" ? fmtNum(r.volD) + "M"
+                : metric === "vsurge" ? r.vsurge.toFixed(1) + "× · " + r.vsD + " · " + fmtNum(r.vsV) + "M"
+                : metric === "dsurge" ? r.dsurge.toFixed(1) + "× · " + r.dsD + " · $" + fmtNum(r.dsV) + "M"
+                : metric === "vshift" ? "p" + Math.floor(r.vshift) + (r.vshR != null ? " · " + r.vshR.toFixed(1) + "×" : "") + " · " + fmtNum(r.volD) + "M/d"
+                : metric === "dshift" ? "p" + Math.floor(r.dshift) + (r.dshR != null ? " · " + r.dshR.toFixed(1) + "×" : "") + " · $" + fmtNum(r.dvol) + "M/d"
+                : metric === "cmf" ? (r.cmf >= 0 ? "+" : "") + r.cmf.toFixed(2)
+                : metric === "offex" ? (r.offex * 100).toFixed(1) + "% off-exch"
+                : metric === "setup" ? r.tag
+                : metric === "rsred" ? ((r.rsd >= 0 ? "+" : "") + (r.rsd * 100).toFixed(2) + "%/red · up " + (r.rsu == null ? "—" : (r.rsu >= 0 ? "+" : "") + (r.rsu * 100).toFixed(2) + "%"))
+                : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
+  return { info, metric, asof: paneLabel("rank", F.i), ask, empty: q ? "no match for " + q : "no names qualify",
+           vw: (metric === "setup" || metric === "rsred") ? 190 : ["vsurge", "dsurge", "vshift", "dshift"].includes(metric) ? 150 : metric === "offex" ? 100 : 82,
+           rows: rows.map(r => ({ t: r.t, rk: r.rk, label: r.label || tickerOf(r.t), title: (r.name || r.label || tickerOf(r.t)) + (r.extra ? " — watchlist (not in the S&P)" : ""), span: r.span || 0,
+                                 watched: _permWatch.has(r.t), v: fmtV(r), long: metric === "setup" && r.pr === 0, up: r.ret >= 0, ret: (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%", dvol: "$" + fmtNum(r.dvol) + "M" })) };
+}
+const listModel = derive(listModelOf);
+let _listKept = null;                              // the List shown: the last model that waits for nothing
+const listShown = derive(() => { const M = listModel.value; if (M && !M.wait) { _listKept = M; } return _listKept; });
+need("the List", () => {                           // THE LIST'S NEED: the query its model reads, asked (one on the List's channel: a new one supersedes the one in flight), and the size menu's fit
+  const F = listFrame.value, M = listModel.value;
+  if (!F) { return; }
+  asking("rank");
+  try {
+    fitAsk("rankRes", "rankrows", "sp500", F.i, F.W);
+    if (M && M.ask) { listGet(M.ask); }
+  } finally { asking(null); paneErrShow("rank"); }
+});
+function listGet(q) {                              // ASK AND READ a List query: the landed reply, else null with the ask made - its job named on the List's line, its progress the server's own
+  if (q.key in _rankSrv) { const d = _rankSrv[q.key]; taskTouch("rank", !(d && d.error)); return d; }
+  if (_rankSrvBusy[q.key]) { return null; }
+  _rankSrvBusy[q.key] = true;
+  const jb = paneJob("rank", q.label, q.key);
+  task("rank", q.key, q.url, { job: jb.job }).promise
+    .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
+    .catch(e => { delete _rankSrvBusy[q.key]; jb.stop(); cacheFailed(_rankSrv, q.key, { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }); });   // said, and asked again after 4 s
+  return null;
+}
+uiView("the List", () => { const M = listShown.value; return M ? { M, theme: _themeVer } : null; }, V => {   // THE ROWS, from the shown frame alone
+  if (!V) { return; }
+  const M = V.M, body = $("rankBody");
+  body.innerHTML = M.html != null ? M.html : M.rows.map(r =>
+    `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.title} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
+    `<span style="color:var(--ink-5);width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
+    `<b style="width:56px;display:inline-block;margin-left:8px;color:${r.watched ? tone("watch-ink") : tone("ink")}">${r.label}</b>` +   // a watchlist name wears its colour
+    `<span style="width:${M.vw}px;display:inline-block;text-align:right${r.long ? ";color:var(--long)" : ""}">${r.v}</span>` +
+    `<span style="width:66px;display:inline-block;text-align:right;color:${r.up ? tone("up") : tone("down")}">${r.ret}</span>` +
+    `<span style="width:84px;display:inline-block;text-align:right;color:var(--ink-5)">${r.dvol}</span></div>`).join("")
+    || `<div style="padding:10px;color:var(--ink-5)">${M.empty}</div>`;
+  body.setAttribute("data-metric", M.metric); body.setAttribute("data-asof", M.asof);   // the List's frame stamp: the suite waits for THIS metric and date
+  if (M.html == null) { body.setAttribute("data-rows", M.rows.length); window.__rankFrame = (window.__rankFrame || 0) + 1; }
+});
+uiView("the List's line", () => {                  // THE LIST'S LINE: the server's job for the query it waits on (its words and progress), else what it waits for, else what the shown rows are
+  const M = listModel.value;
+  if (!M) { return null; }
+  if (M.wait) {
+    const j = Object.values(_jobs).find(j2 => j2.pane === "rank" && M.ask && j2.key === M.ask.key);
+    return j ? { bar: { label: j.label, done: j.done, total: j.total, since: j.total ? null : j.since } } : { text: M.wait.label + "…" };
+  }
+  return { text: M.info };
+}, V => {
+  const el = $("rankInfo");
+  if (!V) { return; }
+  if (V.bar) { setBar(el, V.bar); } else { setBar(el, null); el.textContent = V.text; }
+});
+uiView("the List's date", () => {                  // THE LIST'S DATE READOUT: the moment the rows are FOR, with an arrow to the cursor while the next rows are on their way (the frame law)
+  if (!_dockOpen.rank || !paneSlots("rank")) { return null; }
+  const S2 = listShown.value, want = paneLabel("rank", rankCursor());
+  return { want, shown: S2 && S2.rows.length ? S2.asof : "", theme: _themeVer };
+}, V => {
+  const el = $("rankAt"); if (!el || !V) { return; }
+  if (V.shown && V.shown !== V.want) { el.textContent = V.shown + " → " + V.want; el.style.color = tone("amber"); }
+  else { el.textContent = V.want; el.style.color = ""; }
+});
+uiView("the List's size menu", () => { const F = listFrame.value; return F ? fitAt("rankRes", "rankrows", "sp500", F.i, F.W) : null; }, f => { fitGrey("rankRes", f); });   // greyed where the server refuses the window
 function chartAtCursor(tk) {
   exitStack();
   selectedTicker = tk; _dockOpen.chart = true;
@@ -5815,7 +5787,6 @@ $("rankBody").addEventListener("click", e => {
   else { exitStack(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
-$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(rankCursor(), rankWin()); asking(null); } });   // find filters the table live without a full app re-render
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
@@ -6720,7 +6691,7 @@ function _cursorFlush() {
   _cmvScrub = p2.scrub;
   try {
     if (p2.map) { render(); }                      // render() repaints the pane and the List too when their docks are open
-    else { if (p2.pane) { drawComoveView(); } if (p2.rank && _dockOpen.rank && paneSlots("rank")) { renderRankPanel(rankCursor(), rankWin()); } asking(null); }
+    else { if (p2.pane) { drawComoveView(); } asking(null); }
   } finally { _cmvScrub = false; }
   if (p2.save) { queueSave(); }
 }
@@ -6758,7 +6729,7 @@ function syncAll() {                               // THE SYNC BUTTON: every pan
   if (!_lastSet || !_life || (_quiz && !_quiz.revealed)) { return; }
   const t = _lastSet.t;
   for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); applyCursorRange(kind); }   // every pane at the moment itself, its thumb laid at once (a pane not on screen has no render to lay it)
-  cmAtSync(); rankAtSync(); tlMark();
+  cmAtSync(); tlMark();
   if (selectedTicker && view.a != null) { askWindow({ around: t, n: _slotsShown() }, { auto: false }); }   // the chart's middle slot on the moment (live when that reaches the newest candle), its count of slots kept
   _cursorQueue({ map: true, pane: true, rank: true, save: true });
 }
@@ -7778,7 +7749,7 @@ derivedNames({                                     // THE SHOWN FRAME'S FACTS, d
   _mapRanked: () => { const M = treemapShown.value; return M ? M.ranked : null; },
   _mapSuper: () => { const M = treemapShown.value; return M ? M.super : null; },
 });
-function mapLanded() { return !untracked(() => { const M = treemapModel.value; return !!(M && M.wait); }) && !Object.keys(_mapJobs).length; }   // the frame asked is drawn: no reply on its way (the play loop steps on from here)
+function mapLanded() { return !untracked(() => { const M = treemapModel.value; return !!(M && M.wait); }) && !mapJobsN(); }   // the frame asked is drawn: no reply on its way (the play loop steps on from here)
 let _mapPrevPos = new Map();                       // the picture's own memory: the previous frame's tile places by ticker ("t:AAPL") and header places by lineage ("c:chain") - the slide starts there
 uiView("the treemap", () => ({ M: treemapShown.value, box: { w: _mapBox.w, h: _mapBox.h }, theme: _themeVer, anim: !_scrubLive }), V => drawTreemap(V));
 function drawTreemap(V) {                          // THE PICTURE, from its view-model alone: the shown frame laid out in its box
@@ -8147,7 +8118,7 @@ uiView("the treemap's controls", () => {
   for (const [selId, f] of C.fits) { fitGrey(selId, f); }
 });
 uiView("the status line", () => {                  // THE STATUS LINE: a server job the map waits on (its words and its progress), else the frame's wait, else the frame's line - and the last thing said, for its few seconds
-  const jobs = Object.values(_mapJobs), M = treemapModel.value, note = _note ? _note.text : "";
+  const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value, note = _note ? _note.text : "";
   if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
   if (M && M.wait) { return { bar: { label: M.wait.err ? "server not answering — retrying" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
   const S2 = M ? treemapShown.value : null, bare = S2 && _mapBare ? " · " + _mapBare + " territor" + (_mapBare === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)" : "";
@@ -8227,8 +8198,7 @@ function render() {
     ? `· pinned to <b>${tickerOf(selectedTicker)}</b>, strategy holds <span class="flink">${tickerOf(heldNow)}</span>` : "";
 
   if (dockPresent.rank && paneSlots("rank")) {
-    if (applyCursorRange("rank").moved) { rankAtSync(); }
-    renderRankPanel(rankCursor(), rankWin()); asking(null);   // the List's asks end with its render: what follows in the pass is no pane's
+    applyCursorRange("rank");                      // the List's cursor inside its legal range (its rows, its line and its date are its views')   // the List's asks end with its render: what follows in the pass is no pane's
   }
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }
@@ -8328,7 +8298,7 @@ $("mapFreeze").addEventListener("input", () => {   // FREEZE: pin the map's stru
   render(); queueSave();
 });
 $("cmSlider").addEventListener("input", () => { thumbSet("pane"); cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
-$("rankSlider").addEventListener("input", () => { thumbSet("rank"); rankAtSync(); syncCursor("rankSlider", { scrub: true }); });
+$("rankSlider").addEventListener("input", () => { thumbSet("rank"); syncCursor("rankSlider", { scrub: true }); });
 $("slider").addEventListener("input", () => { thumbSet("map"); render(); syncCursor("slider", { scrub: true }); });
 $("syncBtn").addEventListener("click", e => { e.currentTarget.blur(); syncAll(); });
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor

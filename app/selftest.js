@@ -2764,7 +2764,7 @@
       note = "the slider to " + dates[c1] + ": the chart and the other sliders stay=" + own + " | sync: the chart's middle at its close (off by " + Math.round((drawnMidMs() - _calT.post[c1]) / 1000) + " s), the List and clustering there=" + placed + " (" + placedWhy + ")"
         + " | the chart stepped back a month: the sliders stay=" + stepOwn + " | sync: every slider at " + dates[c2] + " (the chart's middle)=" + follows + " (c2 " + c2 + " map " + $("slider").value + " rank " + $("rankSlider").value + " cm " + $("cmSlider").value + " T " + nyLabel(T) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("stepAmt").value = stepWas; thumb("slider", sliderWas); thumb("rankSlider", rankWas); thumb("cmSlider", cmWas); cmAtSync(); rankAtSync(); navApply(snap); selectedTicker = tkWas; render(); }
+    finally { $("stepAmt").value = stepWas; thumb("slider", sliderWas); thumb("rankSlider", rankWas); thumb("cmSlider", cmWas); cmAtSync(); flush(); navApply(snap); selectedTicker = tkWas; render(); }
     log(ok, "sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", note);
   });
 
@@ -3036,7 +3036,7 @@
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
       note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " · sync puts the panes at the List's date=" + adopted + " · a later map scrub leaves the List=" + mirrored + " · layout carries the scrubbed cursor=" + carried;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { thumb("slider", sWas); thumb("cmSlider", cWas); cmAtSync(); thumb("rankSlider", rWas); rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
+    finally { thumb("slider", sWas); thumb("cmSlider", cWas); cmAtSync(); thumb("rankSlider", rWas); flush(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
   });
 
