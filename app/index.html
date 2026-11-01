@@ -1326,46 +1326,34 @@ function _progPoll() {
   }).catch(() => {}).finally(() => { if (_progWatch.size && !_progTimer) { _progTimer = setTimeout(_progPoll, 300); } });
 }
 const _tasks = {};                                 // channel -> { key, job, ctrl, promise, heavy, queued }
-let _askingPane = null;                            // THE PANE RENDERING NOW (set by each pane's render around its asks): every task is stamped with it, so a reply that is an error is shown at the pane that asked
-const _askedNow = {};                              // pane -> the channels asked (or touched) during its render now: an error outlives its ask no longer than that
-function taskTouch(channel, ok) {                 // the pane rendering now makes (or finds answered) an ask on this channel; ok = the answer at hand is a value, so no error of this channel stands
-  if (!_askingPane) { return; }
-  (_askedNow[_askingPane] || (_askedNow[_askingPane] = new Set())).add(channel);
-  (_touchedPass[channel] || (_touchedPass[channel] = new Set())).add(_askingPane);   // this pass's consumers of the channel (taskSweepPanes)
-  if (ok && _paneErr[_askingPane]) { delete _paneErr[_askingPane][channel]; }
+let _askingPane = null;                            // THE PANE A NEED ASKS FOR NOW (asking(), around its asks): the label of its asks (ASKED), and the stamp of the tasks it makes
+const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
+function taskTouch(channel, ok) {                 // the need running now asks this channel (or finds it answered): the ask is its own while it keeps asking it; ok = the answer at hand is a value, so no error of this channel stands
+  needAsk(channel, _askingPane);
+  if (ok && channel in _chanErr) { delete _chanErr[channel]; }
 }
-function asking(pane) { _askingPane = pane; if (pane && !_askedNow[pane]) { _askedNow[pane] = new Set(); } }   // a pane's render begins: what it asks (or finds cached) from here on is what its error line may speak of
-const _paneErr = {};                               // pane -> { channel: message }: the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a later ask on the channel lands
+function asking(pane) { _askingPane = pane; }      // a need's asks from here on are for this pane (null: for none)
+uiView("the panes' error lines", () => {          // EACH PANE'S ERROR LINE: the server's words for the asks its needs make now (AN ERROR TRAVELS UP UNTOUCHED AND IS SHOWN AT THE PANE THAT ASKED); the same words once
+  const out = {};
+  for (const ch of Object.keys(_chanErr)) { const who = ASKED[ch]; if (!who) { continue; } for (const p of who.split(",")) { if (p && !(out[p] || (out[p] = [])).includes(_chanErr[ch])) { out[p].push(_chanErr[ch]); } } }
+  return out;
+}, V => {
+  for (const pane in DOCK_EL) {
+    const msgs = V[pane] || [], host = DOCK_EL[pane](), el = msgs.length ? paneErrLine(pane) : (host && host.querySelector(":scope > .paneErr"));
+    if (el) { el.textContent = msgs.join("  \u00b7  "); el.style.display = msgs.length ? "" : "none"; }
+  }
+});
 function paneErrLine(pane) {                       // the pane's one error line, under its panel's top (made once)
   const host = DOCK_EL[pane] ? DOCK_EL[pane]() : null; if (!host) { return null; }
   let el = host.querySelector(":scope > .paneErr");
   if (!el) { el = document.createElement("div"); el.className = "paneErr"; host.insertBefore(el, host.firstChild); }
   return el;
 }
-function paneErrShow(only) {                       // every pane's error line from the layer's record: the messages, or hidden; a pane that rendered keeps only the errors of asks it still makes
-  for (const pane in DOCK_EL) {
-    if (only && pane !== only) { continue; }
-    if (_askedNow[pane]) { for (const ch of Object.keys(_paneErr[pane] || {})) { if (!_askedNow[pane].has(ch)) { delete _paneErr[pane][ch]; } } delete _askedNow[pane]; }
-    const el = paneErrLine(pane); if (!el) { continue; }
-    const msgs = [...new Set(Object.values(_paneErr[pane] || {}))];   // the same words once (two asks refused for one reason - the tree and its scores - say it once)
-    el.textContent = msgs.join("  ·  "); el.style.display = msgs.length ? "" : "none";
-  }
-}
 const TASK_HEAVY = 5;                              // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
 const _taskQueue = [];                             // heavy tasks waiting for a connection, in the order asked
 let _taskN = 0, _taskHeavyN = 0;
 function _taskNext() {                             // a heavy task landed: the next queued one goes out
   while (_taskHeavyN < TASK_HEAVY && _taskQueue.length) { const t = _taskQueue.pop(); if (t.queued) { t.queued = false; t.start(); } }
-}
-let _touchedPass = {};                             // channel -> the panes that asked (or found answered) it during the render pass under way (taskTouch); reset as a pass begins
-function taskSweepPanes(present) {
-  let n = 0;
-  for (const [ch, t] of Object.entries(_tasks)) {
-    if (!t.pane || present[t.pane] !== false) { continue; }
-    const heir = [...(_touchedPass[ch] || [])].find(p => present[p] !== false);
-    if (heir) { t.pane = heir; } else { taskCancel(ch); n++; }
-  }
-  return n;
 }
 function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
   const t = _tasks[channel]; if (!t) { return; }
@@ -1374,6 +1362,7 @@ function taskCancel(channel) {                     // stop the channel's task at
   try { t.ctrl.abort(); } catch (x) {}
   fetch("/cancel?job=" + t.job).catch(() => {});
 }
+onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
 function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
   const o = opts || {}, old = _tasks[channel];
   taskTouch(channel);
@@ -1389,11 +1378,7 @@ function task(channel, key, url, opts) {           // -> { key, job, ctrl, promi
     fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json())
       .then(d => {
         if (_tasks[channel] === me) { delete _tasks[channel]; }
-        if (me.pane) {                                                          // the pane's error line: this channel's message, or cleared
-          const errs = _paneErr[me.pane] || (_paneErr[me.pane] = {});
-          if (d && d.error && !d.aborted) { errs[channel] = String(d.error); } else if (!(d && d.aborted)) { delete errs[channel]; }
-          paneErrShow();
-        }
+        if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
         settle((d && d.aborted) ? { aborted: true } : d);
       })
       .catch(e => { if (_tasks[channel] === me) { delete _tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
@@ -5700,10 +5685,12 @@ need("the List", () => {                           // THE LIST'S NEED: the query
   try {
     fitAsk("rankRes", "rankrows", "sp500", F.i, F.W);
     if (M && M.ask) { listGet(M.ask); }
-  } finally { asking(null); paneErrShow("rank"); }
+  } finally { asking(null); }
 });
 function listGet(q) {                              // ASK AND READ a List query: the landed reply, else null with the ask made - its job named on the List's line, its progress the server's own
-  if (q.key in _rankSrv) { const d = _rankSrv[q.key]; taskTouch("rank", !(d && d.error)); return d; }
+  const have = q.key in _rankSrv, d0 = _rankSrv[q.key];
+  taskTouch("rank", have && !(d0 && d0.error));    // ASKED, whether answered, in flight or about to go: the List's need asks it (a getter that returns before saying so lets its own ask be stopped)
+  if (have) { return d0; }
   if (_rankSrvBusy[q.key]) { return null; }
   _rankSrvBusy[q.key] = true;
   const jb = paneJob("rank", q.label, q.key);
@@ -6162,7 +6149,7 @@ function cluHover(nd, tree, scope) {               // the lineage in hover: cont
 }
 stateNames({ _follow: null });
 const _chainSlot = reactive(new Map());           // CONTINUITY ORDER: chain -> slot; a lineage keeps its slot for the session, a newborn takes the next free one (the tree's own order decides among newborns) - written by its need, read by the model
-stateShallow({ _mapTree: { key: "", k: 0, b: 0, born: null, cad: null, win: "", res: "", wlbl: "", set: "", prev: undefined, inflight: "", lastErr: null } });   // the MAP grouping's own adopted structure {win, res, b} (b = the moment its window ends, epoch ms; k = the cursor slot it was laid at, for the readouts) - the pane's _cmw is the PANE's, never shared
+stateShallow({ _mapTree: { key: "", k: 0, b: 0, born: null, cad: null, win: "", res: "", wlbl: "", set: "", prev: undefined, lastErr: null } });   // the MAP grouping's own adopted structure {win, res, b} (b = the moment its window ends, epoch ms; k = the cursor slot it was laid at, for the readouts) - the pane's _cmw is the PANE's, never shared
 function structKey(w) { return w.win + "|" + w.res + "|" + w.b; }   // a structure as a request argument: its window, its candle size and the moment it ends
 function structQ(sw) { const [win, res, b] = String(sw).split("|"); return "swin=" + encodeURIComponent(win) + "&sres=" + encodeURIComponent(res) + "&sb=" + b; }
 
@@ -6782,7 +6769,6 @@ function winFit(w, res) {                          // -> the moments a cursor mu
 // Uniform level-of-detail is a construction guarantee: every frontier object is the same KIND of thing,
 // return over the pane's signed window (/wderive), the app's one return encoding.
 stateRaw({ _cmw: { key: null, tree: null, lay: null, uni: null } });   // THE PANE'S ADOPTED TREE {key, uni, k, b, win, res, wlbl, tree, lay} - replaced whole at adoption (its need)
-let _cmwInflight = null;                           // the tree ask in flight (the need's own memory: one at a time)
 function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
 function cmUniverseLabel() { return uniLabel(cmUniverse()); }   // one naming of the universes (S&P 500 | S&P 500 + macro | world)
 const _cmwS = lazyStore((win, res, b, prev, set, cad) => "/world?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + (prev != null ? "&prev=" + prev : "") + (cad ? "&cad=" + encodeURIComponent(cad) : ""), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } if (d && d.root) { rawTree(d.root); } return d; }, null);
@@ -6841,7 +6827,6 @@ function _cmvMirror() {
   const texts = el2.querySelectorAll("text"); if (texts.length > 1 && /^colour:/.test(texts[1].textContent)) { texts[1].textContent = "colour: " + ch.label; }
 }
 const _cmwV = lazyStore((win, res, b, mb, co, cres, ids, set, lens) => "/wderive?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&mb=" + mb + "&" + (String(co)[0] === "@" ? "ma=" + String(co).slice(1) : "mwin=" + encodeURIComponent(co)) + "&mres=" + encodeURIComponent(cres) + "&ids=" + encodeURIComponent(ids) + "&lens=" + (lens || "raw"), d => d, null);   // the structure {win, res, b}, the measure window (mb + a signed size, or from a moment) and its size
-function _cmwBusy(k) { const e = k && _cmwS.map[k]; return !!(e && e.loading); }
 function _cmwCnt(nd) {                             // measured members under a node (atoms + children, recursive). Gated members are NOT here — they are in ngate, printed loudly, never glued in silently
   if (nd.__cnt == null) { nd.__cnt = (nd.atoms || []).length + (nd.children || []).reduce((s, c) => s + _cmwCnt(c), 0); }
   return nd.__cnt;
@@ -7417,17 +7402,17 @@ need("the treemap", () => {                        // THE TREEMAP'S NEED: every 
     const mT = F.tree ? mapTree() : null;
     if (F.predMode !== "off" && mT) { _predChannel(mT, F.coW, mT.set || set, F.predMode === "surprise" ? "surprise" : "predicted"); }
     if (F.egoFocus) { egoGet(F.egoFocus, set, i, backCount(F.egoWin), F.egoRes); }
-  } finally { asking(null); paneErrShow("map"); }
+  } finally { asking(null); }
 });
 need("the map's tree", () => {
   if (!(_mapSub || stackMode === "clusters")) { return; }   // the treemap's clustering groupings, and the clusters stack (its rows are the tree's circles)
   const w = comoveWindow("map"), set = $("mapUniverse").value, prev = mapPrev(w, set), sk = _cmwS.key(w.win, w.res, w.b, prev, set, w.cad), have = _cmwS.map[sk];
   if (have && !have.loading && !have.err && have.root) {
-    if (_mapTree.key !== w.key + "|" + set) { const born = have.b != null ? have.b : w.b; Object.assign(_mapTree, { key: w.key + "|" + set, k: w.k, b: w.b, born, cad: w.cad, win: w.win, res: w.res, wlbl: treeWlbl(w, born), set, prev, inflight: "", lastErr: null }); }
+    if (_mapTree.key !== w.key + "|" + set) { const born = have.b != null ? have.b : w.b; Object.assign(_mapTree, { key: w.key + "|" + set, k: w.k, b: w.b, born, cad: w.cad, win: w.win, res: w.res, wlbl: treeWlbl(w, born), set, prev, lastErr: null }); }
     return;
   }
   _mapTree.lastErr = (have && have.err) || null;
-  if (!_cmwBusy(_mapTree.inflight)) { asking(_mapSub ? "map" : null); _mapTree.inflight = sk; _cmwS.ensure(w.win, w.res, w.b, prev, set, w.cad); asking(null); }
+  asking(_mapSub ? "map" : null); _cmwS.ensure(w.win, w.res, w.b, prev, set, w.cad); asking(null);   // the cursor's own tree asked; the one asked before it is no longer asked (stopped at once)
 });
 need("the map's chain slots", () => {
   const F = mapFrame.value;
@@ -8251,14 +8236,13 @@ uiView("the chart's follow note", () => {          // THE FOLLOW NOTE: the chart
 // last and its hit list are the picture's own memory. The pane's CURSOR is a view of its moment (the slider laid in the range its windows
 // allow; a moment outside it clamped to the bound - a rule), and its DATE READOUT a view of the frame shown and the moment asked.
 function paneTreeKey(w, uni) { const prev = (_cmwPrevLay && _cmwPrevLay.b !== w.b) ? _cmwPrevLay.b : null; return [_cmwS.key(w.win, w.res, w.b, prev == null ? undefined : prev, uni), prev]; }   // the cursor's tree as asked: matched against the window painted before (the server carries names, events and chains)
-need("the clustering pane's tree", () => {         // THE PANE'S TREE: the cursor's own asked (one in flight) and ADOPTED when it lands; a universe never continues another's lineage
+need("the clustering pane's tree", () => {         // THE PANE'S TREE: the cursor's own asked and ADOPTED when it lands; a universe never continues another's lineage
   if (!_dockOpen.comove || !_life || !paneSlots("pane")) { return; }
   const w = comoveWindow("pane"), uni = cmUniverse(), kind = cmLayoutKind();
   const lk = "w5|" + uni + "|" + kind + "|" + w.win + "|" + w.res + "|" + w.b;
   if (_cmw.key === lk) { return; }
   if (_cmw.uni && _cmw.uni !== uni && untracked(() => _cmwPrevLay)) { _cmwPrevLay = null; }   // the next tree is born, not continued
   const prevLay = _cmwPrevLay, [sk, prev] = paneTreeKey(w, uni), have = _cmwS.map[sk];
-  const busy = _cmwBusy(_cmwInflight);             // the ask in flight, read: its landing runs this need again (one at a time)
   untracked(() => {
     if (have && !have.loading && !have.err && have.root) {
       const lay = kind === "tree" ? _cmwLayoutTree(have) : kind === "ltr" ? _cmwLayoutLtr(have, false) : kind === "ttb" ? _cmwLayoutLtr(have, true) : _cmwLayout(have, (prevLay && prevLay.kind === "nested") ? prevLay : null);
@@ -8266,7 +8250,7 @@ need("the clustering pane's tree", () => {         // THE PANE'S TREE: the curso
       _cmw = { key: lk, uni, k: w.k, b: w.b, win: w.win, res: w.res, wlbl: w.wlbl, tree: have, lay };
       return;
     }
-    if (!busy) { asking("comove"); _cmwInflight = sk; _cmwS.ensure(w.win, w.res, w.b, prev == null ? undefined : prev, uni); asking(null); }
+    asking("comove"); _cmwS.ensure(w.win, w.res, w.b, prev == null ? undefined : prev, uni); asking(null);   // the cursor's own tree asked; the one asked before it is no longer asked (stopped at once)
   });
 });
 const paneTreeState = derive(() => {               // the pane's tree: "ready" (the cursor's own, adopted), "stale" (the last adopted kept while the cursor's own comes), "computing", "err"
@@ -8301,7 +8285,7 @@ need("the clustering pane's colours", () => {      // THE CUT'S COLOURS asked, a
     fitAsk("cmRes", "cluster", uni, wP.b, "-" + wP.win); fitAsk("cmColorRes", "return", uni, cur, co);
     if (vis) { for (const ids of [vis.ids, vis.pref]) { const A = _cmwColorArgs(ids); if (A) { _cmwV.ensure(...A); } } }
     if (_cmw.tree && pm !== "off") { _predChannel(_cmw, co, _cmw.uni, pm === "surprise" ? "surprise" : "predicted"); }
-  } finally { asking(null); paneErrShow("comove"); }
+  } finally { asking(null); }
 });
 uiView("the clustering pane's size menus", () => {   // the clustering window's size and the return window's size, greyed where the server refuses them
   if (!_dockOpen.comove || !_life || !paneSlots("pane")) { return null; }
@@ -8348,7 +8332,6 @@ uiView("the clustering pane's cursor", () => {      // THE PANE CURSOR'S SLIDER,
 });
 function paneFrameReady() { return paneGate.value.ready; }   // the gate in question form, for the play loop
 function render() {
-  _touchedPass = {}; asking(null);                 // a render pass begins under no pane: what the panes ask from here on is what keeps a task alive (taskSweepPanes at the pass's end); each pane's scope ends where its render returns
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   syncStack();                                     // the clusters button while the treemap shows all clusters; the lit button; a mode without its grouping steps aside
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
@@ -8374,8 +8357,6 @@ function render() {
   const fall = !showStock && !stackMode && chartable(_chartFallT);   // the stack pressed off with nothing charted: SPY's chart, shown (the dock counts it as content)
   _chartWantT = (dockPresent.chart && (showStock || stackMode || fall) && $("stockBody").clientWidth > 0) ? (stockT || (fall ? _chartFallT : held("SPY"))) : null;   // THE CHART AREA WANTS A LIST led by this subject - the list's need, model and views do the rest (THE CHART LIST IS STATE, VIEW-MODELS AND VIEWS, 2026-11-01)   // a stack draws with no selected stock (the lead is SPY); a stack turned off with nothing selected falls through to SPY's chart
   queueSave();
-  taskSweepPanes(dockPresent);                    // a pane not present keeps no work in flight that no present pane asked for in this pass
-  _askingPane = null; paneErrShow();              // every pane's error line from the layer's record
   if (window.__forceSync) { flush(); }            // tests only: the views drawn NOW (frames are frozen in a hidden tab); a reader's page draws them at the frame
 }
 

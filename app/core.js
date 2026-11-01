@@ -18,7 +18,7 @@ function stateNames(init) {                          // the page's state names a
 }
 function derivedNames(defs) {                       // A PAGE NAME THAT IS DERIVED: read, it is its derivation's value (tracked); written, it refuses - what it says is decided where it is derived
   for (const k of Object.keys(defs)) {
-    const c = computed(defs[k]);
+    const c = computed(() => noNeed(defs[k]));      // a derivation asks for no need
     Object.defineProperty(window, k, { get() { _leak(k); return _fresh ? defs[k]() : c.value; }, set() { throw new Error(k + " is derived - change what it is derived from"); }, enumerable: true, configurable: false });
   }
 }
@@ -87,7 +87,7 @@ function same(a, b) {                                // STRUCTURAL EQUALITY over
 }
 function derive(fn) {                                // A VIEW-MODEL: recomputed when what it read changes; the same object back while its value is the same
   let last = NONE;
-  const c = computed(() => { const v = fn(); if (last !== NONE && same(v, last)) { return last; } last = v; return v; });
+  const c = computed(() => { const v = noNeed(fn); if (last !== NONE && same(v, last)) { return last; } last = v; return v; });   // what it asks (if it asks) is no need's: a derivation computed inside a need's run is not that need's ask
   return { get value() { return _fresh ? fn() : c.value; } };   // read: the memo (tracked) - or, while the probe evaluates, its value afresh
 }
 
@@ -119,11 +119,38 @@ function uiView(name, vmOf, draw) {                    // A VIEW: draw(vm) runs 
 }
 const _needPending = new Set();
 const NEEDS = new Set();
+// A NEED OWNS ITS ASKS (2026-11-02, the page's rebuild, its eighth step): each run of a need records the channels it asked (or found
+// answered); an ask lives while some need asks it - a channel the last of its needs no longer asks is the page's to stop at once
+// (onUnasked), when that need runs, not at the end of a pass. Who asks what is state (ASKED: a channel -> the labels of its needs, the
+// panes they ask for), so a view can say what a pane's asks met.
+let NEED_NOW = null;                                 // the need running now: what it asks is its own
+const ASKERS = new Map();                            // channel -> the needs asking it now
+const ASKED = shallowReactive({});                   // channel -> the labels of the needs asking it now (sorted, comma-joined)
+let onUnasked = null;                                // the page's: a channel no need asks any more (its work in flight is stopped)
+function noNeed(fn) { const up = NEED_NOW; NEED_NOW = null; try { return fn(); } finally { NEED_NOW = up; } }   // run with no need attributed
+function needAsk(channel, label) { if (NEED_NOW) { NEED_NOW.asks.set(channel, label || ""); } }   // the need running now asks this channel, for this label (its pane)
+function _asksChanged(n, was) {                      // a need's asks after its run against those before: the askers, ASKED, and the channels no need asks any more
+  const changed = new Set();
+  for (const [ch, lb] of n.asks) { if (was.get(ch) !== lb) { let s = ASKERS.get(ch); if (!s) { s = new Set(); ASKERS.set(ch, s); } s.add(n); changed.add(ch); } }
+  for (const ch of was.keys()) { if (!n.asks.has(ch)) { const s = ASKERS.get(ch); if (s) { s.delete(n); if (!s.size) { ASKERS.delete(ch); } } changed.add(ch); } }
+  for (const ch of changed) {
+    const s = ASKERS.get(ch);
+    if (!s) { if (ch in ASKED) { delete ASKED[ch]; } if (onUnasked) { onUnasked(ch); } continue; }
+    const labels = [...new Set([...s].map(m => m.asks.get(ch)))].sort().join(",");
+    if (ASKED[ch] !== labels) { ASKED[ch] = labels; }
+  }
+}
 function need(name, fn) {                            // A NEED: what the state requires of the server, asked (and what it no longer requires, cancelled) - run at the frame before the views, again when what it read changes
-  const n = { name, dead: false, runs: 0 };
-  n.effect = new ReactiveEffect(() => { n.runs++; fn(); });
+  const n = { name, dead: false, runs: 0, asks: new Map() };
+  n.effect = new ReactiveEffect(() => {
+    n.runs++;
+    const was = n.asks, up = NEED_NOW;
+    n.asks = new Map(); NEED_NOW = n;
+    try { fn(); }
+    finally { NEED_NOW = up; pauseTracking(); try { _asksChanged(n, was); } finally { resetTracking(); } }   // the bookkeeping is no dependency of the need
+  });
   n.effect.scheduler = () => { if (!n.dead) { _needPending.add(n); _schedule(); } };
-  n.dispose = () => { n.dead = true; _needPending.delete(n); n.effect.stop(); NEEDS.delete(n); };
+  n.dispose = () => { n.dead = true; _needPending.delete(n); n.effect.stop(); NEEDS.delete(n); const was = n.asks; n.asks = new Map(); _asksChanged(n, was); };
   NEEDS.add(n); _needPending.add(n); _schedule();
   return n;
 }
