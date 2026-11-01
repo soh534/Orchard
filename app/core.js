@@ -19,7 +19,7 @@ function stateNames(init) {                          // the page's state names a
 function derivedNames(defs) {                       // A PAGE NAME THAT IS DERIVED: read, it is its derivation's value (tracked); written, it refuses - what it says is decided where it is derived
   for (const k of Object.keys(defs)) {
     const c = computed(defs[k]);
-    Object.defineProperty(window, k, { get() { _leak(k); return c.value; }, set() { throw new Error(k + " is derived - change what it is derived from"); }, enumerable: true, configurable: false });
+    Object.defineProperty(window, k, { get() { _leak(k); return _fresh ? defs[k]() : c.value; }, set() { throw new Error(k + " is derived - change what it is derived from"); }, enumerable: true, configurable: false });
   }
 }
 function stateShallow(init) {                        // A REGISTRY HELD AS STATE (the instruments, the tree's record): its fields tracked - one added, replaced or deleted is a tracked write - their values read as they are; replaced whole, it is tracked too
@@ -67,6 +67,7 @@ function bindControls() {                            // every control of the pag
 }
 
 const NONE = Symbol("none");
+let _fresh = false;                                  // THE STALENESS PROBE evaluating (staleViews): every derived value is computed afresh from what it reads, never its memo
 function same(a, b) {                                // STRUCTURAL EQUALITY over plain data; a raw object (a reply, a DOM node) is the same only as itself
   if (a === b) { return true; }
   if (typeof a === "number" && typeof b === "number") { return a !== a && b !== b; }
@@ -86,7 +87,8 @@ function same(a, b) {                                // STRUCTURAL EQUALITY over
 }
 function derive(fn) {                                // A VIEW-MODEL: recomputed when what it read changes; the same object back while its value is the same
   let last = NONE;
-  return computed(() => { const v = fn(); if (last !== NONE && same(v, last)) { return last; } last = v; return v; });
+  const c = computed(() => { const v = fn(); if (last !== NONE && same(v, last)) { return last; } last = v; return v; });
+  return { get value() { return _fresh ? fn() : c.value; } };   // read: the memo (tracked) - or, while the probe evaluates, its value afresh
 }
 
 const _pending = new Set();
@@ -97,8 +99,8 @@ function _schedule() {                               // the next frame - or, whe
   _frame = requestAnimationFrame(flush); _frameTo = setTimeout(flush, 100);
 }
 function uiView(name, vmOf, draw) {                    // A VIEW: draw(vm) runs when its view-model changed - once a frame at most, the DOM written from the view-model alone
-  const vmc = typeof vmOf === "function" ? derive(vmOf) : vmOf;
-  const v = { name, vmc, draw, drawn: NONE, draws: 0, dead: false, err: null, seq: ++_viewSeq };   // seq: views are drawn in the order they were made (a chart's picture before its cursor)
+  const vmc = typeof vmOf === "function" ? derive(vmOf) : vmOf, vmFn = typeof vmOf === "function" ? vmOf : () => vmOf.value;
+  const v = { name, vmc, vmFn, draw, drawn: NONE, draws: 0, dead: false, err: null, seq: ++_viewSeq };   // seq: views are drawn in the order they were made (a chart's picture before its cursor)
   const run = () => {
     const m = vmc.value;                             // tracked: the view follows its view-model
     if (m === v.drawn) { return; }
@@ -125,11 +127,14 @@ function need(name, fn) {                            // A NEED: what the state r
   NEEDS.add(n); _needPending.add(n); _schedule();
   return n;
 }
-function flush() {                                   // THE FRAME: the needs asked, then every pending view drawn, in the order asked; what one asks or draws for another runs in this flush too
+const FRAME_READS = [];                              // WHAT THE FRAME READS OF THE PAGE BEFORE IT DRAWS (a box's size): the layout's facts become state at the frame's start, whether or not the browser has said they changed
+function frameRead(fn) { FRAME_READS.push(fn); }
+function flush() {                                   // THE FRAME: the page's boxes read, the needs asked, then every pending view drawn, in the order asked; what one asks or draws for another runs in this flush too
   if (_frame) { cancelAnimationFrame(_frame); _frame = 0; }
   if (_frameTo) { clearTimeout(_frameTo); _frameTo = 0; }
   let first = null;
   const go = f => { try { f(); } catch (e) { if (!first) { first = e; } } };   // one that throws does not stop the others
+  for (const f of FRAME_READS) { go(f); }
   for (let guard = 0; (_needPending.size || _pending.size) && guard < 100; guard++) {
     const needs = [..._needPending]; _needPending.clear();
     for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
@@ -138,5 +143,18 @@ function flush() {                                   // THE FRAME: the needs ask
     for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
   }
   if (first) { throw first; }                        // AN ERROR TRAVELS UP UNTOUCHED: after the frame, to whoever asked for it (the page's error handler, the suite's catch)
+}
+function staleViews() {                             // A VIEW-MODEL IS NEVER STALE (the rig at the seam of state and screen): each live view's memoized view-model against one computed afresh from what it reads - a difference names a view reading something that is not state (its memo kept a value the page has left)
+  const out = [];
+  for (const v of VIEWS) {
+    if (v.dead) { continue; }
+    let memo, fresh;
+    pauseTracking();
+    try { memo = v.vmc.value; _fresh = true; fresh = v.vmFn(); }
+    catch (e) { out.push(v.name + " (threw: " + (e && e.message) + ")"); continue; }
+    finally { _fresh = false; resetTracking(); }
+    if (!same(memo, fresh)) { out.push(v.name); }
+  }
+  return out;
 }
 function untracked(fn) { pauseTracking(); try { return fn(); } finally { resetTracking(); } }   // a read that is not a dependency (a handler's look at the state it is about to change)
