@@ -355,10 +355,11 @@ def first_birth(recipe):
     return int(T["born"][r["id"]])
 
 
-class LineagePath:
-    """THE LINEAGE'S LINE AT ITS CLUSTERING'S SIZE over the whole history to the moment b - the shape group_line.columns reads
-    (ids, starts, ends, C, L, b0, hold, eq, scale, last, base, mbase, mref, inside): the members of each period at equal weight,
-    rebalanced at every candle, chained across the periods, 100 at the candle holding the first birth."""
+class LineagePath(_gl.Path):
+    """THE LINEAGE'S LINE AT ITS CLUSTERING'S SIZE over the whole history to the moment b - a group_line.Path (A LINEAGE'S PATH IS A PATH,
+    2026-11-01: a copy of the shape lacked the byte weight the lines' memo reads, and every lineage line answered 500): its own construction
+    and its own inside rule, the rest of the shape the Path's - the members of each period at equal weight, rebalanced at every candle,
+    chained across the periods, 100 at the candle holding the first birth."""
 
     def __init__(self, recipe, hold, b, parts):
         r = sel.check(recipe)
@@ -374,9 +375,11 @@ class LineagePath:
         pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
         self.ids = sorted(set().union(*[set(m_) for m_ in pmems]))
         row = {t: i for i, t in enumerate(self.ids)}
-        ds = dq._load()
-        first = int(ds["matrix"]["starts"][0]) if CELLS is None else None
-        cells = CELLS(self.ids, r["res"], None, int(b), parts) if CELLS is not None else _gl._cells(ds, self.ids, r["res"], first, int(b), parts)
+        if CELLS is not None:
+            cells = CELLS(self.ids, r["res"], None, int(b), parts)    # a rig's cells (the world is not read)
+        else:
+            ds = dq._load()
+            cells = _gl._cells(ds, self.ids, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts)
         self.starts, self.ends, self.O, self.C, self.names = cells
         C = np.asarray(self.C, dtype=np.float64)
         n, m = C.shape
@@ -529,6 +532,15 @@ def _selftest():
         rY = dict(rX, id=Y)
         PY = LineagePath(rY, False, int(en[7]), _c.SESSION)
         chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())
+        kept_ok, kept_err = False, None
+        try:                                                          # A LINEAGE'S PATH IS A PATH (2026-11-01): kept by the lines' memo as any path - weighed by its bytes
+            _gl._PATHS.put(("rig", "lineage"), P)
+            kept_ok = isinstance(P, _gl.Path) and _gl._PATHS.get(("rig", "lineage")) is P and P.nbytes > int(P.C.nbytes)
+        except Exception as e_k:
+            kept_err = e_k
+        finally:
+            _gl._PATHS.clear()
+        chk("A LINEAGE'S PATH IS A PATH: kept by the lines' memo as any path, weighed by its bytes (a copy of the shape without them answered every lineage line 500)", kept_ok, kept_err)
         last = {"A": 18.0, "B": 26.0, "C": 34.0, "F": 48.0}
         inside = P.inside(7, np.array([[last[t]] for t in P.names]), np.ones((len(P.names), 1), dtype=bool))   # X's names alone (A B C F): the path's rows
         want = P.L[6] * np.mean([18.0 / Cx[0, 6], 26.0 / Cx[1, 6]])
