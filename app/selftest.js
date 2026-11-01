@@ -5490,6 +5490,37 @@
     finally { Object.assign(_dockOpen, dockWas); _dockOpen.map = wasOpen; paneSet("map", curWas); _dockKey = ""; paint(); }
     log(ok, "a closed pane keeps no work in flight: the treemap's frame asked at a fresh cursor is in flight on its pane; closing the pane cancels it at once - no task of the pane, no job bar, no new treemap request afterwards", note);
   });
+  // A NEED OWNS ITS ASKS (2026-11-02): an ask lives while some need asks it - the need's next run without it stops it at once - and a
+  // pane's error line says the server's words for the asks its needs make now. Rigged, the answers known by construction: a need asks,
+  // for the treemap's pane, /fit with a floor the server cannot read (refused at once, in its own words); once the line says so it asks
+  // a tree as well, and in the same turn (nothing can land in between) it asks neither.
+  await step("a need owns its asks: the server's refusal of a need's ask is on its pane's error line while the need asks it and gone when it stops; an ask in flight that the need no longer asks is stopped at its next run", async () => {
+    const want = reactive({ on: true, tree: false }), mapWas = _dockOpen.map;
+    let note = "", ok = false, rig = null;
+    try {
+      if (!_dockOpen.map) { _dockOpen.map = true; paint(); }
+      const S2 = paneSlots("map"), w = comoveWindow("map"), b = S2.ends[Math.floor(S2.n / 3)];   // an old moment: its tree asked by nothing else in the page
+      const treeCh = "store:" + _cmwS.key(w.win, w.res, b, undefined, "sp500", w.cad);
+      const line = () => { const host = DOCK_EL.map(), el = host && host.querySelector(":scope > .paneErr"); return el && el.style.display !== "none" ? el.textContent : ""; };
+      rig = need("the suite's rig: a need's asks", () => {
+        if (!want.on) { return; }
+        asking("map");
+        try { task("rig:refused", "floor-x", "/fit?set=sp500&floor=x", { heavy: false }); if (want.tree) { _cmwS.ensure(w.win, w.res, b, undefined, "sp500", w.cad); } }
+        finally { asking(null); }
+      });
+      flush();
+      await until(() => /could not convert/.test(line()), 15000);
+      const said = line();
+      want.tree = true; flush();
+      const flying = _tasks[treeCh], queued = !!(flying && flying.queued);   // the tree in flight (or queued behind other heavy asks), the need's
+      want.on = false; flush();                      // THE INPUT, in the same turn: the need asks neither
+      const after = _tasks[treeCh], stopped = !!flying && !after && (flying.ctrl.signal.aborted || queued), cleared = line() === "";   // a queued ask is stopped by never going out
+      ok = /could not convert string to float: 'x'/.test(said) && stopped && cleared;
+      note = "the treemap's error line while asked: '" + said + "' · the tree in flight=" + !!flying + " (queued " + queued + "), stopped at the need's next run=" + stopped + " (aborted " + !!(flying && flying.ctrl.signal.aborted) + ", still a task " + !!after + ", asked by '" + (ASKED[treeCh] || "") + "') · the line after: " + (cleared ? "gone" : "'" + line() + "'");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { if (rig) { rig.dispose(); } _dockOpen.map = mapWas; flush(); }
+    log(ok, "a need owns its asks: the server's refusal of a need's ask is on its pane's error line while the need asks it and gone when it stops; an ask in flight that the need no longer asks is stopped at its next run", note);
+  });
   await step("the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", async () => {
     const skWas = $("strategy").value, pickWas = $("benchPick").value, viewWas = { ...view };
     let note = "", ok = false;
