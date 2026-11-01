@@ -35,6 +35,14 @@
   --watch-tmp-ink: #8f88a3;
   --watch-tmp-hover-ink: #b0a8c6;
   --watch-ink: #c8b6ff;
+  --event-fomc: #ffb454;   /* A MACRO EVENT'S COLOUR IS ITS KIND'S (2026-11-02): the server says what an event is, the page draws it */
+  --event-cpi: #7ad1ff;
+  --event-jobs: #ff7ac8;
+  --event-witching: #c08cff;
+  --event-opex: #8a93a0;
+  --event-rebalance: #56b6c2;
+  --event-russell: #22d3ee;
+  --event-minutes: #c9a227;
   --watch-hover-ink: #e0d4ff;
   --toggle-on: #24303d;
   --toggle-on-line: #4a5a6b;
@@ -147,6 +155,14 @@
   --watch-tmp-ink: #6e6489;
   --watch-tmp-hover-ink: #514770;
   --watch-ink: #5a3fcf;
+  --event-fomc: #b86e00;
+  --event-cpi: #0a7bb5;
+  --event-jobs: #c2187a;
+  --event-witching: #7b3fd1;
+  --event-opex: #5d6672;
+  --event-rebalance: #22808c;
+  --event-russell: #0e7490;
+  --event-minutes: #8a6d00;
   --watch-hover-ink: #3f2ba8;
   --toggle-on: #dde8f3;
   --toggle-on-line: #8aa2ba;
@@ -259,6 +275,14 @@
   --watch-tmp-ink: #6e6489;
   --watch-tmp-hover-ink: #514770;
   --watch-ink: #5a3fcf;
+  --event-fomc: #b86e00;
+  --event-cpi: #0a7bb5;
+  --event-jobs: #c2187a;
+  --event-witching: #7b3fd1;
+  --event-opex: #5d6672;
+  --event-rebalance: #22808c;
+  --event-russell: #0e7490;
+  --event-minutes: #8a6d00;
   --watch-hover-ink: #3f2ba8;
   --toggle-on: #dde8f3;
   --toggle-on-line: #8aa2ba;
@@ -371,6 +395,14 @@
   --watch-tmp-ink: #8f88a3;
   --watch-tmp-hover-ink: #b0a8c6;
   --watch-ink: #c8b6ff;
+  --event-fomc: #ffb454;   /* A MACRO EVENT'S COLOUR IS ITS KIND'S (2026-11-02): the server says what an event is, the page draws it */
+  --event-cpi: #7ad1ff;
+  --event-jobs: #ff7ac8;
+  --event-witching: #c08cff;
+  --event-opex: #8a93a0;
+  --event-rebalance: #56b6c2;
+  --event-russell: #22d3ee;
+  --event-minutes: #c9a227;
   --watch-hover-ink: #e0d4ff;
   --toggle-on: #24303d;
   --toggle-on-line: #4a5a6b;
@@ -3077,7 +3109,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     if (r.kind === "events") {                        // earnings / macro: the server's positions on this series (fractional t = the gap before a candle)
       const ev = ((src(r).events || {})[r.spec]) || {};
       if (ev.earn) { for (const m of ev.earn) { const p = eventAt(bv, m); if (p) { earn.push(p); } } for (const e of (ev.bars || [])) { const p = eventAt(bv, e.at); if (p) { earnBars.push({ ...e, ...p }); } } }
-      if (ev.macro) { for (const e of ev.macro) { const p = eventAt(bv, e.at); if (p) { macro.push({ ...e, ...p }); } } }
+      if (ev.macro) { for (const e of ev.macro) { const p = eventAt(bv, e.at); if (p) { macro.push({ ...e, ...p, color: tone("event-" + e.kind) }); } } }   // an event's colour is its kind's, in the page's scheme
       continue;
     }
     if (r.kind === "tape") {                          // the tape overlays: shades / arrows / rays / ribbon over the visible bars, server-computed (viz/tape.py), bar space
@@ -5862,7 +5894,7 @@ function eventsModelOf() {                         // THE SCHEDULE AHEAD: the ro
   const past10 = new Date(_clockMin - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
   const end = new Date(_clockMin + 45 * 86400e3).toISOString().slice(0, 10);
   const past7 = new Date(_clockMin - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
-  const ev = ((_evData && _evData.macro) || []).map(e => ({ ...e, date: nyDate(e.at) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
+  const ev = ((_evData && _evData.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
   for (const r of ((_evData && _evData.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
   const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector

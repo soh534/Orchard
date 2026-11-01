@@ -52,7 +52,6 @@ library/edgar_fin.py                     day-list           6
 library/edgar_fin.py                     day-word           3
 library/edgar_text.py                    day-list           1
 library/edgar_text.py                    day-word           3
-library/events.py                        colour-literal    12
 library/events.py                        day-list           8
 library/events.py                        day-word           8
 library/film.py                          day-api            3
