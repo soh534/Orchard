@@ -46,6 +46,8 @@
   const lines = ["<b>selftest</b>"];
   const show = () => { box.innerHTML = lines.join(""); };
   const log = (ok, name, note) => {
+    const stale = staleViews();                    // A VIEW-MODEL IS NEVER STALE (app/core.js): at every verdict, every live view's view-model equals one computed afresh - else a view reads something that is not state
+    if (stale.length) { ok = false; note = String(note || "") + " · STALE VIEW-MODELS (a view reads something that is not state): " + stale.join(", "); }
     (window.__selftestLog = window.__selftestLog || []).push({ ok, name, note: String(note || "") });   // the FULL record, readable by a probe — the page line is capped for the eye, and a failing sub-assert cut off mid-word is undiagnosable (2026-09-02)
     lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}" title="${String(note || "").replace(/"/g, "&quot;")}">${ok ? "✓" : "✗"} ${name}${note ? ` <span style="color:#6b7480">— ${String(note).slice(0, 90)}</span>` : ""}</div>`);
     if (!ok) { fails.push(name); }
@@ -486,7 +488,7 @@
       if (_dockOpen.comove) { click($("dockComove")); }
       if (_dockOpen.chart) { click($("dockChart")); }
       paint();
-      const owned = () => !!$("status")._jobPoll || _mapWaitSince > 0;   // #status is owned by a compute bar (the derive's per-name poll) OR by the treemap's own hold (scoring / tiling waits set no poll) - the pick writes its line only into a free status
+      const owned = () => mapJobsN() > 0 || _mapWaitSince > 0;   // the status line shows a bar: a server job the map waits on (its per-name poll) OR the treemap's own hold (scoring / tiling waits set no poll) - the pick writes its line only into a free status
       await until(() => !owned(), 90000);
       click(chips[0]); paint();
       const barOwned = owned();
@@ -890,11 +892,13 @@
   // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land
   await step("a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", async () => {
     let ok = false, note = "";
-    const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, superGet0 = superGet;
+    const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, fetch0 = window.fetch;
+    let release = () => {}; const held = new Promise(r => { release = r; });
     const topOf = () => { const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = leaves.length ? leaves[0].ancestors().pop() : null; return rootD ? (rootD.children || []) : []; };
     try {
       _dockOpen.map = true; _dockKey = ""; render(); paint();
-      superGet = () => null;                            // RIGGED: the sets never land while this stands - the waiting frame is the only frame (a fetch that lands in a second would race the tiles' first frame)
+      for (const k of Object.keys(_superCache)) { delete _superCache[k]; }   // the sets asked afresh
+      window.fetch = (u, o) => String(u).startsWith("/superclusters?") ? held.then(() => fetch0(u, o)) : fetch0(u, o);   // RIGGED: the sets' reply is held while this stands - the waiting frame is the only frame (the wait exists by construction)
       $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => $("map").querySelectorAll("g.leaf").length > 50, 60000); paint();   // the frame with tiles
       const top = topOf(), leaves = [...$("map").querySelectorAll("g.leaf")];
@@ -902,7 +906,7 @@
       const allUnder = leaves.length > 50 && leaves.every(g => { const d = d3.select(g).datum(); return d && d.parent === top[0]; });
       const dimmed = leaves.length > 0 && leaves.every(g => g.getAttribute("opacity") === tone("waiting-opacity"));
       const legendWaits = !!(_mapSuper && _mapSuper.landed === false) && /computing/.test($("legClu").textContent);   // the clustering statement in the legend row
-      superGet = superGet0; for (const k of Object.keys(_superCache)) { delete _superCache[k]; }   // the sets may land now (asked afresh)
+      window.fetch = fetch0; release();             // the held reply goes on its way: the sets land
       const landed = await until(() => { paint(); return !!(_mapSuper && _mapSuper.landed && _mapSuper.sets > 0); }, 180000); paint();
       const top2 = topOf(), leaves2 = [...$("map").querySelectorAll("g.leaf")];
       const boxesLanded = landed && top2.length === _mapSuper.sets + (($("mapAlone").checked && _mapSuper.alone) ? 1 : 0) && top2.every(d => !(d.data && d.data.waiting)) && leaves2.every(g => g.getAttribute("opacity") == null);
@@ -910,7 +914,7 @@
       note = "first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the legend says computing=" + legendWaits
         + " · landed=" + landed + ": " + (_mapSuper ? _mapSuper.sets : "?") + " sets as boxes, nothing waiting, tiles undimmed=" + boxesLanded;
     } catch (e) { note = "threw: " + (e && e.message); }
-    finally { superGet = superGet0; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); _dockKey = ""; render(); paint(); }
+    finally { window.fetch = fetch0; release(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); _dockKey = ""; render(); paint(); }
     log(ok, "a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", note);
   });
 
@@ -1522,7 +1526,7 @@
         let vid0 = atom.t, hop = atom;             // the object the camera draws for this name right now = the first ancestor in the visible set
         while (!shown0.has(vid0) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid0 = hop ? hop.id : vid0; }
         const cam0 = { ..._cmwZ };
-        pointAt(atom.t);
+        pointAt(atom.t); flush();
         const cM = d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid0);
         const still0 = _cmwZ.k === cam0.k && _cmwZ.tx === cam0.tx && _cmwZ.ty === cam0.ty;
         const pulsedM = !cM.empty() && cM.attr("stroke") === "#fff";
@@ -1953,7 +1957,7 @@
     const insideL = nodeTiles.length ? nodeTiles[0].leaves().find(L => L.data.row) : null, insideName = insideL ? insideL.data.row.s.t : "";
     let massPulse = !nodeTiles.length, massSaid = !nodeTiles.length;
     if (insideName) {
-      $("search").value = insideName; enter();
+      $("search").value = insideName; enter(); flush();   // the frame: what was said is on the status line (a view drawn at the frame)
       const g2 = [...$("map").querySelectorAll("g.nodeleaf")].find(g => d3.select(g).datum().leaves().some(L => L.data.row && L.data.row.s.t === insideName));
       massPulse = !!g2 && g2.querySelector("rect").getAttribute("stroke") === "#fff";
       massSaid = new RegExp(tickerOf(insideName) + " sits inside .* collapsed at this pane size").test($("status").textContent);
@@ -1979,7 +1983,7 @@
       const d0 = drawnSet();
       hideOk = d0.size === sec.size - notHeld.length && notHeld.every(t2 => !d0.has(t2)) && !hasCont() && $("unheldGrp").style.display !== "none";
       hiddenSaid = /not in the tree this window .*hidden by the checkbox/.test($("legClu").textContent);
-      $("search").value = notHeld[0]; enter();
+      $("search").value = notHeld[0]; enter(); flush();
       searchSaid = /hidden by the checkbox/.test($("status").textContent);
       $("search").value = ""; selectedTicker = selWasP; 
       $("mapUnheld").click(); paint();                                     // back on
@@ -2255,7 +2259,7 @@
       thumb("slider", Math.max(0, sl - 47)); render(); paint();   // a fresh cursor: every input of a shown treemap would be a new fetch
       await new Promise(r => setTimeout(r, 1500));
       const asked = performance.getEntriesByType("resource").slice(n0).map(e => e.name.replace(/^.*?:\/\/[^/]+/, "")).filter(u => /^\/(members|derive|gderive|world|wderive)\b/.test(u) && !/name=(rankrows|marketrows|offexrows)/.test(u));   // the List's own rows are the List's business, not the treemap's
-      const bar = !!$("status")._jobPoll || /·\s*\d+s\b/.test($("status").textContent) || !!$("status").querySelector(".bar");
+      const bar = mapJobsN() > 0 || /·\s*\d+s\b/.test($("status").textContent) || !!$("status").querySelector(".bar");
       click($("dockMap")); paint();
       const reopened = await until(() => performance.getEntriesByType("resource").slice(n0).some(e => /\/derive\?|\/members\?/.test(e.name)) || /^\d+ stocks/.test($("status").textContent), 15000);
       ok = asked.length === 0 && !bar && reopened;
@@ -2345,21 +2349,21 @@
       _dockKey = ""; $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
       const bar0 = $("bar").clientHeight, h0 = $("map").clientHeight, w0 = $("map").clientWidth;
-      const was = $("status").textContent;
-      $("status").textContent = "a status line far longer than the header is wide " + "x ".repeat(600);
-      await new Promise(r => setTimeout(r, 0));                         // the title mirror lands on the next task
+
+      say("a status line far longer than the header is wide " + "x ".repeat(600)); flush();   // said: the status line's view draws it, its title the whole of it
       const rigOk = $("bar").clientHeight === bar0 && $("map").clientHeight === h0 && $("status").title === $("status").textContent;
-      $("status").textContent = was;
+      say(""); flush();
       const snap = () => { const m = new Map(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (d2 && d2.data.row) { m.set(d2.data.row.s.t, [d2.x0, d2.y0, d2.x1, d2.y1].map(Math.round).join()); } } return m; };
-      const s0 = snap(); const tk = [...s0.keys()][0];
+      const s0 = snap(); const tk = [...s0.keys()][0], M0 = treemapShown.value, F0 = mapFrame.value, B0 = { ..._mapBox };   // what the picture was drawn from: a move names what changed
       $("search").value = tk; $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 150));                       // the naming pass says its words after the layout
       const bar1 = $("bar").clientHeight, h1 = $("map").clientHeight, said = /chart NOT opened/.test($("status").textContent);
-      const readF = "status@read: '" + $("status").textContent.slice(0, 90) + "' owned=" + !!$("status")._jobPoll + " mapWait=" + _mapWaitSince + " note=" + !!_pickNote + " mayOpen=" + chartMayOpen() + " docks=" + Object.keys(_dockOpen).filter(k => _dockOpen[k]).join("/") + " sel=" + selectedTicker + " tile=" + mapTileOf(tk).sel.size();   // forensics (2026-09-28): the line as it was read, and who held the pen
+      const readF = "status@read: '" + $("status").textContent.slice(0, 90) + "' owned=" + mapJobsN() + " mapWait=" + _mapWaitSince + " note=" + !!_note + " mayOpen=" + chartMayOpen() + " docks=" + Object.keys(_dockOpen).filter(k => _dockOpen[k]).join("/") + " sel=" + selectedTicker + " tile=" + mapTileOf(tk).sel.size();   // forensics (2026-09-28): the line as it was read, and who held the pen
       paint();                                                          // the next full render: no tile may move
       const s1 = snap(); let moved = 0; for (const [t2, p] of s0) { if (s1.get(t2) !== p) { moved += 1; } }
+      const M1 = treemapShown.value, F1 = mapFrame.value, why = moved ? " · moved because: frame " + (F0 && F1 ? Object.keys(F1).filter(k => !same(F0[k], F1[k])).join(",") || "same" : "?") + ", model " + (M0 === M1 ? "same" : Object.keys(M1 || {}).filter(k => !same(M0 && M0[k], M1[k])).join(",")) + ", box " + (B0.w === _mapBox.w && B0.h === _mapBox.h ? "same" : B0.w + "x" + B0.h + " -> " + _mapBox.w + "x" + _mapBox.h) : "";
       ok = rigOk && bar1 === bar0 && h1 === h0 && $("map").clientWidth === w0 && said && moved === 0;
-      note = "rigged 600-word line: header " + bar0 + "px, canvas " + h0 + "px kept=" + rigOk + " · search " + tk + ": note said=" + said + ", header " + bar1 + "px, canvas " + h1 + "px, tiles moved on the next render " + moved + " · " + readF;
+      note = "rigged 600-word line: header " + bar0 + "px, canvas " + h0 + "px kept=" + rigOk + " · search " + tk + ": note said=" + said + ", header " + bar1 + "px, canvas " + h1 + "px, tiles moved on the next render " + moved + why + " · " + readF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("search").value = ""; selectedTicker = selWas; $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if ($("tileWindow").value !== tileWas) { $("tileWindow").value = tileWas; $("tileWindow").dispatchEvent(new Event("change")); } Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); }
     log(ok, "status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", note);
@@ -5440,7 +5444,7 @@
         thumb("slider", mid); render(); paint();
         await until(() => /^\d+ stocks/.test($("status").textContent) && $("mapPredict").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
         $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
-        await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !$("status")._jobPoll && !_mapWaitSince, 180000); paint();
+        await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !mapJobsN() && !_mapWaitSince, 180000); paint();
         const st = window.__solidTiles, pm = _predChannel(_mapTree, "+5", "world", "predicted");
         const mapWorn = st ? st.fills.filter(f => f.fill === (pm.fill ? pm.fill(f.id) : "")).length : 0;
         $("mapPredict").value = "split"; $("mapPredict").dispatchEvent(new Event("input")); paint();
@@ -5474,7 +5478,7 @@
       const inFlight = () => Object.values(_tasks).filter(x => x.pane === "map").length;
       let k = 2, flying = 0;
       while (k < 60 && !flying) { paneSet("map", _calT.post[_KD - k]); paint(); flying = inFlight(); k += 3; }   // a cursor whose frame is not cached yet: its size / colour derive goes out on the map's pane
-      const barBefore = ($("status")._jobActive || 0) > 0 || /tiling|color /.test($("status").textContent), tClose = performance.now();
+      const barBefore = mapJobsN() > 0 || /tiling|color /.test($("status").textContent), tClose = performance.now();
       closePanel("map");                                                    // THE INPUT: the pane closed - its work made pointless
       const after = inFlight();
       await new Promise(r => setTimeout(r, 1500));
