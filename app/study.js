@@ -17,8 +17,8 @@
   async function landed(wb, timeout) {           // the frame atom for THIS cursor: adopted for wb, structure + layout + colours landed, and the painted signature carries wb
     const t0 = Date.now();
     while (Date.now() - t0 < timeout) {
-      try { drawComoveView(); } catch (e) { return "THREW: " + (e && e.message || e); }
-      if (_cmw.wb === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + wb + "|") > 0 && _cmw.vis && !(_cmwColor(_cmw.vis.ids).loading)) { return true; }
+      try { flush(); } catch (e) { return "THREW: " + (e && e.message || e); }
+      if (_cmw.wb === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + wb + "|") > 0 && paneVis.value && !(_cmwColor(paneVis.value.ids).loading)) { return true; }
       await wait(300);
     }
     return false;
@@ -101,7 +101,7 @@
         $("cmSlider").value = wb; $("cmSlider").dispatchEvent(new Event("input"));
         const ok = await landed(wb, opts.timeout || 600000);
         if (ok !== true) { rec.err = "frame " + k + " (" + wb + ") never landed: " + ok; break; }
-        drawComoveView();
+        flush();
         const cur = snapshot();
         if (cur.prevWb !== prev.wb) { rec.err = "frame " + k + ": lineage against " + cur.prevWb + ", expected " + prev.wb; break; }   // the server matched against a different window than the one this study just showed: the measurement would be wrong
         rec.frames.push({ wb: cur.wb, date: dates[cur.wb], masses: Object.values(cur.items).filter(i => !i.t).length - 1, atoms: Object.values(cur.items).filter(i => i.t).length, continued: Object.keys(cur.lineage).length, kind: cur.kind });

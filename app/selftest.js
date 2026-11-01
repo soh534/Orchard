@@ -1393,8 +1393,8 @@
     let ok = false;                                // PASSIVE poll: the tree computes on the server; each land repaints and re-enters the gate
     const t0c = Date.now();
     while (Date.now() - t0c < 400000) {
-      drawComoveView();
-      if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && _cmw.vis && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }
+      flush();
+      if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }
       await new Promise(r => setTimeout(r, 400));
     }
     let structOk = false, note = "no frame";
@@ -1404,8 +1404,8 @@
       const lvl1 = kids.length === 1 ? (kids[0].children || []) : kids;   // one mass -> its residual children; a split root -> its masses
       let medOk = 0;
       for (const c2 of lvl1) { if (c2.medoid && _cmwMembers(c2).indexOf(c2.medoid) >= 0) { medOk += 1; } }   // the medoid law at every node: the name IS a member (the server picks the most central by correlation)
-      structOk = n >= 400 && n <= 520 && lvl1.length >= 2 && medOk === lvl1.length && _cmw.vis.accounted === n;   // >= 2: a root with one mass and no residual children is the degenerate tree worth catching; how MANY masses is the data's (the COVID year 2020-03 -> 2021-03 gives [483, 6], the live edge 13)
-      note = n + " S&P atoms measured · " + _cmw.wlbl + " · root " + (kids.length === 1 ? "one mass -> " + lvl1.length + " residual clusters" : kids.length + " raw masses") + " · medoid in members " + medOk + "/" + lvl1.length + " · camera partition " + _cmw.vis.accounted + "=" + n + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
+      structOk = n >= 400 && n <= 520 && lvl1.length >= 2 && medOk === lvl1.length && paneVis.value.accounted === n;   // >= 2: a root with one mass and no residual children is the degenerate tree worth catching; how MANY masses is the data's (the COVID year 2020-03 -> 2021-03 gives [483, 6], the live edge 13)
+      note = n + " S&P atoms measured · " + _cmw.wlbl + " · root " + (kids.length === 1 ? "one mass -> " + lvl1.length + " residual clusters" : kids.length + " raw masses") + " · medoid in members " + medOk + "/" + lvl1.length + " · camera partition " + paneVis.value.accounted + "=" + n + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
     }
     $("cmUniverse").value = wasU; $("cmUniverse").dispatchEvent(new Event("input"));
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
@@ -1427,7 +1427,7 @@
     let ok = false;                                // PASSIVE poll (15f lesson): the world tree computes on the server; each land repaints and re-enters the gate
     const t0w = Date.now();
     while (Date.now() - t0w < 180000) {
-      drawComoveView();
+      flush();
       if (_cmw.uni === "world" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0 && _cmw.lay && _cmw.lay.kind === "nested" && window.__worldVis && window.__worldVis.k === 1 && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }   // the NESTED frame it declared, painted - the saved view's tidy frame satisfied the looser check and read as "rings 1→1" (2026-09-03)   // the WORLD universe's frame has painted (one renderer: the previous universe's frame satisfies every other test of "a frame" - 2026-09-03, read 500 S&P atoms as the world)
       await new Promise(r => setTimeout(r, 400));
     }
@@ -1435,8 +1435,8 @@
     let lawOk = false, cjOk = false, gateOk = false, backOk = false;
     if (ok) {
       const v1 = { ...window.__worldVis };
-      _cmwZ.k = 8; _cursorQueue({ pane: true, scrub: true }); _cursorFlush(); paint();   // the WHEEL's path (a scrub-flagged coalesced paint): a direct draw inside the 420ms strategy-switch tween is suppressed by the same-frame guard, exactly as the app intends - the test must zoom the way a hand does
-      await until(() => paneFrameReady() && window.__worldVis && window.__worldVis.k === 8, 60000); drawComoveView();   // a jump of several levels reveals nodes whose colours are still in flight: the gate holds every paint until they land (2026-09-08), so the frame is read once it IS the frame
+      _cmvScrubPend = true; _cmwZ.k = 8; paint();   // the WHEEL's path (a scrub-flagged coalesced paint): a direct draw inside the 420ms strategy-switch tween is suppressed by the same-frame guard, exactly as the app intends - the test must zoom the way a hand does
+      await until(() => paneFrameReady() && window.__worldVis && window.__worldVis.k === 8, 60000); flush();   // a jump of several levels reveals nodes whose colours are still in flight: the gate holds every paint until they land (2026-09-08), so the frame is read once it IS the frame
       const v8 = { ...window.__worldVis };
       lawOk = v1.accounted === v1.root && v8.accounted === v8.root && v8.k === 8 && v8.rings > v1.rings;
       notes.push("partition " + v1.accounted + "=" + v8.accounted + "=" + v1.root + " atoms @ k=1,8 · rings " + v1.rings + "→" + v8.rings + " · edges " + v8.edges);
@@ -1445,7 +1445,7 @@
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input"));
       const b1 = comoveWindow("pane").b;         // the stepped-back window's end (a slot's end, five notches back)
       const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === b0) break; await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t2 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === b0) break; await new Promise(r => setTimeout(r, 400)); }
       const v3 = { ...window.__worldVis };
       const linOk = v3.prevB === b0 && v3.continued >= 3;
       lawOk = lawOk && linOk;
@@ -1453,17 +1453,17 @@
       $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input"));
       {
         const t3 = Date.now();
-        while (Date.now() - t3 < 400000) { drawComoveView(); if (_cmvShown && _cmvShown.date === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
+        while (Date.now() - t3 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
-        const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; drawComoveView(); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
+        const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; flush(); drawWorld(paneModel.value); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
-        const before = posAt(), vZ = { ...window.__worldVis }, baseB = _cmw.base && _cmw.base.key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
+        const before = posAt(), vZ = { ...window.__worldVis }, baseB = _cmwBase && _cmwBase.key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
         const tryMode = async (md) => {
           $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input"));
           const t4 = Date.now(); let vA = null;
-          while (Date.now() - t4 < 400000) { drawComoveView(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(_cmw.vis.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
+          while (Date.now() - t4 < 400000) { flush(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(paneVis.value.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
           await new Promise(r => setTimeout(r, 500));
-          const after = posAt(), baseA = _cmw.base && _cmw.base.key, layA = _cmw.lay; let moved = 0, seen = 0;
+          const after = posAt(), baseA = _cmwBase && _cmwBase.key, layA = _cmw.lay; let moved = 0, seen = 0;
           await new Promise(r => setTimeout(r, 150));
           const after2 = posAt(); let drift = 0;   // positions still changing 150ms later = a transition in flight at the read, not a layout fact
           for (const [k3, v3b] of after) { const w3 = after2.get(k3); if (w3 && Math.hypot(w3[0] - v3b[0], w3[1] - v3b[1]) > 1e-6) { drift++; } }
@@ -1491,7 +1491,7 @@
     Object.assign(_cmwZ, zWas);
     await new Promise(r => setTimeout(r, 600));
     { const t1 = Date.now();                     // the universe the user had comes back and PAINTS (one renderer - nothing to sweep)
-      while (Date.now() - t1 < 400000) { drawComoveView(); if (_cmw.uni === was2 && _cmw.vis && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
+      while (Date.now() - t1 < 400000) { flush(); if (_cmw.uni === was2 && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
       backOk = _cmw.uni === was2 && $("comovemap").querySelectorAll("circle.wnode").length > 0;
       notes.push("back to " + was2 + ": " + (backOk ? "painted" : "NO FRAME")); }
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
@@ -1512,13 +1512,13 @@
     if (!was) { click($("dockComove")); paint(); }
     $("cmNode").value = "zoom";                    // the collapsed case exists only under "one node until zoomed": a saved view in "circle only" collapses nothing and this step found "no closed nested atom" (desktop, 2026-09-02, after a probe left the select on ring)
     $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input"));
-    while (Date.now() - t0p < 180000) { if (_cmw.lay && _cmw.base && _cmw.vis && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
+    while (Date.now() - t0p < 180000) { if (_cmw.lay && _cmwBase && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
     if (ready) {
       const el = $("comovemap");
       const onMap = t => !svg.selectAll("g.leaf").filter(d => d.data.row.s.t === t).empty();
       // CAMERA AT REST (k=1): pick a name whose family is CLOSED at this zoom — the collapsed case — with a tile on the treemap (for the reverse case)
-      _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0; drawComoveView();
-      const shown0 = new Set(_cmw.vis.ids);
+      _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0; flush();
+      const shown0 = new Set(paneVis.value.ids);
       const atom = [..._cmw.lay.items.values()].find(it => it.t && it.par && it.par !== "r" && INSTR[it.t] && onMap(it.t) && !shown0.has(it.t));
       if (!atom) { notes.push("no closed nested atom with a treemap tile at this window"); }
       else {
@@ -1532,10 +1532,10 @@
         const pulsedM = !cM.empty() && cM.attr("stroke") === "#fff";
         notes.push("collapsed: " + atom.t + " → its mass " + vid0 + " pulsed=" + pulsedM + " · camera still=" + still0 + " · status=" + ($("status").textContent.indexOf("collapsed at this zoom") >= 0));
         // THE USER ZOOMS IN until the family is open (the reveal threshold) — then pointAt flickers the atom itself, and still moves nothing
-        const need = (WT_R2 * 1.1) / (par.R * _cmw.base.F);
-        _cmwZ.k = Math.min(800, need); _cmwZ.tx = el.clientWidth / 2 - _cmwZ.k * (_cmw.base.cx + atom.x * _cmw.base.F); _cmwZ.ty = el.clientHeight / 2 - _cmwZ.k * (_cmw.base.cy + atom.y * _cmw.base.F);
-        _cmvTweenLive = 0; drawComoveView();
-        await until(() => paneFrameReady(), 60000); drawComoveView();   // the revealed family's colours land, then the frame (the gate holds every paint, 2026-09-08) - the search finds the circle that IS drawn
+        const need = (WT_R2 * 1.1) / (par.R * _cmwBase.F);
+        _cmwZ.k = Math.min(800, need); _cmwZ.tx = el.clientWidth / 2 - _cmwZ.k * (_cmwBase.cx + atom.x * _cmwBase.F); _cmwZ.ty = el.clientHeight / 2 - _cmwZ.k * (_cmwBase.cy + atom.y * _cmwBase.F);
+        _cmvTweenLive = 0; flush();
+        await until(() => paneFrameReady(), 60000); flush();   // the revealed family's colours land, then the frame (the gate holds every paint, 2026-09-08) - the search finds the circle that IS drawn
         const cam1 = { ..._cmwZ };
         pointAt(atom.t);
         const c = d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === atom.t);
@@ -1544,7 +1544,7 @@
         okW = vid0 !== atom.t && pulsedM && still0 && pulsedW && still1;
         notes.push("open: " + atom.t + " inside " + (par.nd && par.nd.medoid) + " at zoom " + _cmwZ.k.toFixed(2) + " · circle=" + !c.empty() + " · pulsed=" + pulsedW + " · camera still=" + still1);
         // REVERSE: a still click on that atom (mousedown + mouseup at its screen point) charts it and pulses its tile
-        const sx = _cmwZ.tx + _cmwZ.k * (_cmw.base.cx + atom.x * _cmw.base.F), sy = _cmwZ.ty + _cmwZ.k * (_cmw.base.cy + atom.y * _cmw.base.F);
+        const sx = _cmwZ.tx + _cmwZ.k * (_cmwBase.cx + atom.x * _cmwBase.F), sy = _cmwZ.ty + _cmwZ.k * (_cmwBase.cy + atom.y * _cmwBase.F);
         const r0 = el.getBoundingClientRect();
         const mev = ty => new MouseEvent(ty, { bubbles: true, clientX: r0.left + sx, clientY: r0.top + sy });
         el.dispatchEvent(mev("mousedown")); el.dispatchEvent(mev("mouseup"));
@@ -1555,9 +1555,9 @@
     } else { notes.push("no world frame in 180s"); }
     $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input"));
     const t1p = Date.now();
-    while (Date.now() - t1p < 400000) { drawComoveView(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && _cmw.vis && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 400)); }
-    if (_cmw.uni === "sp500" && _cmw.lay && _cmw.vis) {
-      const shownS = new Set(_cmw.vis.ids);
+    while (Date.now() - t1p < 400000) { flush(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 400)); }
+    if (_cmw.uni === "sp500" && _cmw.lay && paneVis.value) {
+      const shownS = new Set(paneVis.value.ids);
       const itS = [..._cmw.lay.items.values()].find(it => it.t && INSTR[it.t]);
       let vidS = itS.t, hopS = itS;
       while (!shownS.has(vidS) && hopS && hopS.par != null) { hopS = _cmw.lay.items.get(hopS.par); vidS = hopS ? hopS.id : vidS; }
@@ -1592,7 +1592,7 @@
       $("cmNode").value = "ring"; $("cmMacro").checked = true;
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
       $("cmNode").dispatchEvent(new Event("input"));
-      while (Date.now() - t0m < 180000) { drawComoveView(); const v = window.__worldVis; if (_cmw.lay && _cmw.vis && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(_cmw.vis.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t0m < 180000) { flush(); const v = window.__worldVis; if (_cmw.lay && paneVis.value && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       const fam = (_cmw.tree && _cmw.tree.macro) || {};
       const atoms = [...document.querySelectorAll("#comovemap circle.wnode")].filter(c2 => c2.__data__ && c2.__data__.atom);
       const macro = atoms.filter(c2 => fam[c2.__data__.vid]);
@@ -1602,18 +1602,18 @@
       notes.push(macro.length + " macro atoms drawn (roster " + Object.keys(fam).length + "), family strokes " + (strokeOk ? "ok" : "WRONG") + ", plain atoms untouched " + (plainOk ? "ok" : "WRONG"));
       const ticks = document.querySelectorAll("#comovemap circle.wmark").length;
       let expect = 0;
-      for (const d of _cmw.vis.rings) { if (d.alpha > 0.35 && d.it.nd) { const s3 = new Set(); for (const t2 of _cmwMembers(d.it.nd)) { if (fam[t2]) { s3.add(fam[t2]); } } expect += s3.size; } }
-      for (const d of _cmw.vis.dots) { if (!d.atom && d.alpha > 0.05 && d.it.nd) { const s3 = new Set(); for (const t2 of _cmwMembers(d.it.nd)) { if (fam[t2]) { s3.add(fam[t2]); } } expect += s3.size; } }
+      for (const d of paneVis.value.rings) { if (d.alpha > 0.35 && d.it.nd) { const s3 = new Set(); for (const t2 of _cmwMembers(d.it.nd)) { if (fam[t2]) { s3.add(fam[t2]); } } expect += s3.size; } }
+      for (const d of paneVis.value.dots) { if (!d.atom && d.alpha > 0.05 && d.it.nd) { const s3 = new Set(); for (const t2 of _cmwMembers(d.it.nd)) { if (fam[t2]) { s3.add(fam[t2]); } } expect += s3.size; } }
       okT = ticks === expect && expect > 0;
       notes.push("ticks " + ticks + " = one per family per holding mass " + expect);
-      $("cmMacro").checked = false; $("cmMacro").dispatchEvent(new Event("input"));
+      $("cmMacro").checked = false; $("cmMacro").dispatchEvent(new Event("input")); flush();   // a view is drawn at the frame
       const ticksOff = document.querySelectorAll("#comovemap circle.wmark").length, strokeOff = macro.every(c2 => c2.getAttribute("stroke") !== WT_FAMC[fam[c2.__data__.vid]]);
       okOff = ticksOff === 0 && strokeOff;
       notes.push("off: ticks " + ticksOff + ", strokes back " + strokeOff);
       $("cmMacro").checked = true; $("cmMacro").dispatchEvent(new Event("input"));
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input"));
       const t1m = Date.now();
-      while (Date.now() - t1m < 400000) { drawComoveView(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.vis && document.querySelectorAll("#comovemap circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
+      while (Date.now() - t1m < 400000) { flush(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && paneVis.value && document.querySelectorAll("#comovemap circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
       const under = document.querySelectorAll("#comovemap circle.wmark").length;
       okSp = under === 0 && _cmw.uni === "sp500" && document.querySelectorAll("#comovemap circle.wnode").length > 0;
       notes.push("S&P universe: " + under + " marks (the index holds no macro atoms)");
@@ -1642,13 +1642,13 @@
       if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
       $("cmPeriod").value = "-252"; $("cmPeriod").dispatchEvent(new Event("input"));
       $("cmColorWin").value = "+21"; $("cmColorWin").dispatchEvent(new Event("input"));
-      drawComoveView();
+      flush();
       const laid1 = () => { const f1 = winFit("-252", $("cmRes").value || "1D"), f2 = winFit("+21", $("cmColorRes").value || "1D"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
-      await until(laid1, 15000); drawComoveView();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
+      await until(laid1, 15000); flush();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
       const cs = $("cmSlider"), pr = cursorRange("pane");
-      cs.value = 0; cs.dispatchEvent(new Event("input")); drawComoveView();
+      cs.value = 0; cs.dispatchEvent(new Event("input")); flush();
       const lo1 = +cs.value;
-      cs.value = last; cs.dispatchEvent(new Event("input")); drawComoveView();
+      cs.value = last; cs.dispatchEvent(new Event("input")); flush();
       const hi1 = +cs.value;
       cmStepBy(1); const hi2 = +cs.value;          // a step past the end stays
       const LW = lastWhole(); okP = +cs.min === 251 && +cs.max === LW - 21 && pr.lo === 251 && pr.hi === LW - 21 && lo1 === 251 && hi1 === LW - 21 && hi2 === LW - 21 && cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0;   // the tooltip names the range's two moments
@@ -1656,7 +1656,7 @@
       // frozen + since freeze: the structure no longer binds (min = the session after the freeze date), the return window is the freeze one (max = last)
       const c0 = +cs.value;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
-      $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); drawComoveView();
+      $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); flush();
       const fr = cursorRange("pane");
       const S_p = paneSlots("pane"), res_p = paneRes("pane"), edgeK = slotHolding(res_p, Math.max(_edge, S_p.ends[slotEndedBy(res_p, Date.now())]));   // the newest notch: the slot the newest moment anything is known stands in - the live edge, or the last candle of the pane's size ended by the clock when later (THE PANES FOLLOW THE MARKET, 2026-11-01)
       okF = fr.lo === c0 + 1 && fr.hi === edgeK && +cs.min === c0 + 1 && +cs.max === edgeK && +cs.value === c0 + 1;
@@ -1699,15 +1699,15 @@
       if (wasF) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
       $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input"));
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
-      const landed = async (wb, ms) => { const t1 = Date.now(); while (Date.now() - t1 < ms) { drawComoveView(); if (_cmw.uni === "world" && _cmw.k === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + _calT.post[wb] + "|") > 0 && !(_cmwColor(_cmw.vis.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
+      const landed = async (wb, ms) => { const t1 = Date.now(); while (Date.now() - t1 < ms) { flush(); if (_cmw.uni === "world" && _cmw.k === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + _calT.post[wb] + "|") > 0 && !(_cmwColor(paneVis.value.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
       const cur0 = +$("cmSlider").value;
       if (!(await landed(cur0, 400000))) { notes.push("the cursor's frame never landed"); }
-      const treeKey0 = _cmw.key, snap = () => { const m2 = new Map(); for (const it of _cmw.lay.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; }, pos0 = snap(), csig0 = _cmwColor(_cmw.vis.ids).sig;
+      const treeKey0 = _cmw.key, snap = () => { const m2 = new Map(); for (const it of _cmw.lay.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; }, pos0 = snap(), csig0 = _cmwColor(paneVis.value.ids).sig;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
       const cur1 = Math.max(0, cur0 - 5);
       $("cmSlider").value = cur1; $("cmSlider").dispatchEvent(new Event("input"));
       const t2 = Date.now(); let coloured = false;
-      while (Date.now() - t2 < 400000) { drawComoveView(); const c2 = _cmwColor(_cmw.vis.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
+      while (Date.now() - t2 < 400000) { flush(); const c2 = _cmwColor(paneVis.value.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
       okPin = _cmw.key === treeKey0 && _cmw.k === cur0 && +$("cmSlider").value === cur1;   // the structure stayed at the freeze date while the cursor moved
       let moved = 0; for (const [id2, p2] of pos0) { const q2 = _cmw.lay.items.get(id2); if (!q2 || Math.hypot(q2.x - p2[0], q2.y - p2[1]) > 1e-9) { moved += 1; } }
       okPos = moved === 0 && _cmw.lay.items.size === pos0.size;
@@ -1742,7 +1742,7 @@
       $("cmUniverse").value = "world"; $("cmLayout").value = "tree"; $("cmNode").value = "ring";
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
       $("cmLayout").dispatchEvent(new Event("input"));
-      while (Date.now() - t0t < 180000) { drawComoveView(); const v = window.__worldVis; if (_cmw.uni === "world" && _cmw.lay && _cmw.lay.kind === "tree" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|tree|") === 0 && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(_cmw.vis.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t0t < 180000) { flush(); const v = window.__worldVis; if (_cmw.uni === "world" && _cmw.lay && _cmw.lay.kind === "tree" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|tree|") === 0 && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       let n = 0, bad = 0;
       for (const it of _cmw.lay.items.values()) {
         if (it.par == null) { continue; }
@@ -1761,14 +1761,14 @@
         return ov;
       };
       const ovR = overlaps(_cmw.lay);
-      okG = n > 0 && bad === 0 && ovR === 0 && _cmw.vis.accounted === _cmwCnt(_cmw.tree.root);
-      notes.push("geometry: " + n + " items outward-in-wedge, " + bad + " violations · sibling overlaps " + ovR + " · partition " + _cmw.vis.accounted + "=" + _cmwCnt(_cmw.tree.root));
-      const linksDom = document.querySelectorAll("#comovemap line.wlink").length, rings = _cmw.vis.rings.length, atoms = _cmw.vis.dots.filter(d => d.atom).length, glue = document.querySelectorAll("#comovemap line.wedge").length;   // rings from the FRAME, not the DOM: the previous frame's rings are still in their 200ms exit fade when this reads (2026-09-03: 247 in the DOM vs 245 in the frame)
-      okB = linksDom > 0 && linksDom === (_cmw.vis.links || []).length && linksDom === atoms + rings - 1 && glue === 0;   // everything open: one branch per revealed child = every atom + every mass but the root; no glue chords in the tree
+      okG = n > 0 && bad === 0 && ovR === 0 && paneVis.value.accounted === _cmwCnt(_cmw.tree.root);
+      notes.push("geometry: " + n + " items outward-in-wedge, " + bad + " violations · sibling overlaps " + ovR + " · partition " + paneVis.value.accounted + "=" + _cmwCnt(_cmw.tree.root));
+      const linksDom = document.querySelectorAll("#comovemap line.wlink").length, rings = paneVis.value.rings.length, atoms = paneVis.value.dots.filter(d => d.atom).length, glue = document.querySelectorAll("#comovemap line.wedge").length;   // rings from the FRAME, not the DOM: the previous frame's rings are still in their 200ms exit fade when this reads (2026-09-03: 247 in the DOM vs 245 in the frame)
+      okB = linksDom > 0 && linksDom === (paneVis.value.links || []).length && linksDom === atoms + rings - 1 && glue === 0;   // everything open: one branch per revealed child = every atom + every mass but the root; no glue chords in the tree
       notes.push("branches " + linksDom + " = atoms " + atoms + " + masses " + (rings - 1) + " · glue " + glue);
-      $("cmNode").value = "none"; $("cmNode").dispatchEvent(new Event("input")); await new Promise(r => setTimeout(r, 300)); _cmvTweenLive = 0; drawComoveView();
+      $("cmNode").value = "none"; $("cmNode").dispatchEvent(new Event("input")); await new Promise(r => setTimeout(r, 300)); _cmvTweenLive = 0; flush();
       const noneOk = document.querySelectorAll("#comovemap line.wlink").length === 0 && document.querySelectorAll("#comovemap circle.wring").length === 0 && window.__worldVis.atoms === window.__worldVis.root;
-      $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("input")); await new Promise(r => setTimeout(r, 300)); _cmvTweenLive = 0; drawComoveView();
+      $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("input")); await new Promise(r => setTimeout(r, 300)); _cmvTweenLive = 0; flush();
       const v2 = window.__worldVis;
       const zoomOk = v2.accounted === v2.root && document.querySelectorAll("#comovemap line.wlink").length === v2.links && v2.links <= atoms + rings - 1;
       okM = noneOk && zoomOk;
@@ -1776,7 +1776,7 @@
       // LEFT -> RIGHT: the same tree, depth -> x, wedge -> y. The law in its coordinate: every item to the RIGHT of its parent, inside the parent's y-span; branches exact under "circle only"
       $("cmNode").value = "ring"; $("cmLayout").value = "ltr"; $("cmLayout").dispatchEvent(new Event("input"));
       const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { drawComoveView(); const v3 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ltr" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ltr|") === 0 && v3 && v3.mode === "ring" && v3.atoms === v3.root && !(_cmwColor(_cmw.vis.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t2 < 400000) { flush(); const v3 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ltr" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ltr|") === 0 && v3 && v3.mode === "ring" && v3.atoms === v3.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       let nT = 0, badT = 0;
       for (const it of _cmw.lay.items.values()) {
         if (it.par == null) { continue; }
@@ -1786,17 +1786,17 @@
         const inS = p3.par == null ? true : (it.y >= p3.a0 - 1e-9 && it.y <= p3.a1 + 1e-9);
         if (!(it.x > p3.x + 1e-6) || !inS) { badT += 1; }
       }
-      const linksT = document.querySelectorAll("#comovemap line.wlink").length, ringsT = _cmw.vis.rings.length, atomsT = _cmw.vis.dots.filter(d => d.atom).length;
+      const linksT = document.querySelectorAll("#comovemap line.wlink").length, ringsT = paneVis.value.rings.length, atomsT = paneVis.value.dots.filter(d => d.atom).length;
       const ovT = overlaps(_cmw.lay);
-      const okT = nT > 0 && badT === 0 && ovT === 0 && _cmw.vis.accounted === _cmwCnt(_cmw.tree.root) && linksT === ringsT - 1;   // branches = one per child MASS (atoms sit in their mass's blob)
+      const okT = nT > 0 && badT === 0 && ovT === 0 && paneVis.value.accounted === _cmwCnt(_cmw.tree.root) && linksT === ringsT - 1;   // branches = one per child MASS (atoms sit in their mass's blob)
       notes.push("left→right sibling overlaps " + ovT);
       okG = okG && okT;
       notes.push("left→right: " + nT + " items (masses right-of-parent-in-span, atoms inside their blob), " + badT + " violations · branches " + linksT + " = masses " + (ringsT - 1));
-      const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = _cmw.vis; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (_cmw.base ? _cmw.base.W + "x" + _cmw.base.H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
+      const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = paneVis.value; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (_cmwBase ? _cmwBase.W + "x" + _cmwBase.H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
       const fitL = inBox();
       $("cmLayout").value = "ttb"; $("cmLayout").dispatchEvent(new Event("input"));
       const t3 = Date.now();
-      while (Date.now() - t3 < 400000) { drawComoveView(); const v5 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ttb" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ttb|") === 0 && v5 && v5.mode === "ring" && v5.atoms === v5.root && !(_cmwColor(_cmw.vis.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t3 < 400000) { flush(); const v5 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ttb" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ttb|") === 0 && v5 && v5.mode === "ring" && v5.atoms === v5.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       let nB = 0, badB = 0;
       for (const it of _cmw.lay.items.values()) {
         if (it.par == null) { continue; }
@@ -1806,8 +1806,8 @@
         const inS2 = p4.par == null ? true : (it.x >= p4.a0 - 1e-9 && it.x <= p4.a1 + 1e-9);
         if (!(it.y > p4.y + 1e-6) || !inS2) { badB += 1; }
       }
-      const fitB = inBox(), ovB = overlaps(_cmw.lay), clouds = [..._cmw.lay.items.values()].filter(it => it.cloud && it.kids.length > 1).length, linksB = document.querySelectorAll("#comovemap line.wlink").length, ringsB = _cmw.vis.rings.length;
-      const okB2 = nB > 0 && badB === 0 && ovB === 0 && _cmw.vis.accounted === _cmwCnt(_cmw.tree.root) && linksB === ringsB - 1;
+      const fitB = inBox(), ovB = overlaps(_cmw.lay), clouds = [..._cmw.lay.items.values()].filter(it => it.cloud && it.kids.length > 1).length, linksB = document.querySelectorAll("#comovemap line.wlink").length, ringsB = paneVis.value.rings.length;
+      const okB2 = nB > 0 && badB === 0 && ovB === 0 && paneVis.value.accounted === _cmwCnt(_cmw.tree.root) && linksB === ringsB - 1;
       const okFit = fitL.n > 0 && fitL.out === 0 && fitB.n > 0 && fitB.out === 0 && fitL.k === 1 && fitB.k === 1;
       okG = okG && okB2 && okFit;
       notes.push("top→bottom: " + nB + " items (masses below-parent-in-breadth, atoms inside their blob), " + badB + " violations · sibling overlaps " + ovB + " · branches " + linksB + " = masses " + (ringsB - 1) + " · " + clouds + " clouds of 2+ masses");
@@ -1829,7 +1829,7 @@
       $("cmNode").value = "zoom";
       $("cmLayout").value = "nested"; $("cmLayout").dispatchEvent(new Event("input"));
       const t1 = Date.now();
-      while (Date.now() - t1 < 90000) { drawComoveView(); if (_cmw.lay && _cmw.lay.kind === "nested" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0) { break; } await new Promise(r => setTimeout(r, 300)); }
+      while (Date.now() - t1 < 90000) { flush(); if (_cmw.lay && _cmw.lay.kind === "nested" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0) { break; } await new Promise(r => setTimeout(r, 300)); }
       okBack = !!_cmw.lay && _cmw.lay.kind === "nested" && document.querySelectorAll("#comovemap line.wlink").length === 0;
       notes.push("back to nested: " + document.querySelectorAll("#comovemap line.wlink").length + " branches");
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
@@ -2212,7 +2212,7 @@
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); paint();
       const t1 = Date.now();
-      while (Date.now() - t1 < 120000) { drawComoveView(); const tr = _cmw && _cmw.tree; if (tr && tr.names && _cmw.vis && _cmw.vis.rings.length) { okPane = _cmw.vis.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].all); break; } await new Promise(r => setTimeout(r, 500)); }
+      while (Date.now() - t1 < 120000) { flush(); const tr = _cmw && _cmw.tree; if (tr && tr.names && paneVis.value && paneVis.value.rings.length) { okPane = paneVis.value.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].all); break; } await new Promise(r => setTimeout(r, 500)); }
       notes.push("pane rings carry the all leader for their window=" + okPane);
     } catch (e3) { notes.push("THREW: " + (e3 && e3.message || e3)); }
     finally {
@@ -2234,11 +2234,11 @@
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();
       const t1 = Date.now(); let rings = [], dots = 0, filled = 0, valueless = 0;
-      while (Date.now() - t1 < 120000) { drawComoveView(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; const cc = _cmw.vis ? _cmwColor(_cmw.vis.ids) : { loading: true }; valueless = cc.loading || !cc.vals ? 0 : rings.filter(r => { const d = r.__data__ || {}, vid = d.vid || d.id; return (r.getAttribute("fill") || "") === "#3a3f47" && (vid in cc.vals) && cc.vals[vid] == null; }).length; if (rings.length > 3 && filled + valueless === rings.length && _cmw.vis && _cmw.vis.mode === "solid" && !cc.loading) { break; } /* a real return colour on every circle, or the channel's own null for it (a composite needs >= 2 priced contributors every day of the window: a member under the liquidity floor on one day is a gap - HP and RIG in {HAL, HP, RIG} at 2020-08-03) - never the #3a3f47 placeholder of a colour still loading */ await new Promise(r => setTimeout(r, 400)); }
+      while (Date.now() - t1 < 120000) { flush(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; const cc = paneVis.value ? _cmwColor(paneVis.value.ids) : { loading: true }; valueless = cc.loading || !cc.vals ? 0 : rings.filter(r => { const d = r.__data__ || {}, vid = d.vid || d.id; return (r.getAttribute("fill") || "") === "#3a3f47" && (vid in cc.vals) && cc.vals[vid] == null; }).length; if (rings.length > 3 && filled + valueless === rings.length && paneVis.value && paneVis.value.mode === "solid" && !cc.loading) { break; } /* a real return colour on every circle, or the channel's own null for it (a composite needs >= 2 priced contributors every day of the window: a member under the liquidity floor on one day is a gap - HP and RIG in {HAL, HP, RIG} at 2020-08-03) - never the #3a3f47 placeholder of a colour still loading */ await new Promise(r => setTimeout(r, 400)); }
       const hdr = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;
       ok = rings.length > 3 && filled + valueless === rings.length && dots === 0 && /filled by their return, no atom dots/.test(hdr);
       note = rings.length + " circles, " + filled + " filled, " + valueless + " valueless (the channel served null), " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
-      $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint(); drawComoveView();
+      $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint(); flush();
       const back = $("comovemap").querySelectorAll("circle.wnode").length > 10;
       ok = ok && back; note += " · circle only brings the dots back=" + back;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
@@ -2270,17 +2270,17 @@
   });
 
   // second later): with nothing painted and nothing held, a tree whose colours are in flight shows the wait line alone - never a
-  // grey structure. The paint asks _worldGate, the play loop's own readiness.
+  // grey structure. The paint reads paneGate, the play loop's own readiness.
   await step("the pane's first frame holds until its colours land: the wait line, never a grey structure", async () => {
     const wasCm = _dockOpen.comove, wasWin = $("cmColorWin").value, wasNode = $("cmNode").value;
     let ok = false, note = "";
     try {
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();   // solid: every circle wears a colour, so a grey structure is unmistakable
-      await until(() => paneFrameReady(), 120000); drawComoveView();   // a complete frame first (the tree and its colours)
+      await until(() => paneFrameReady(), 120000); flush();   // a complete frame first (the tree and its colours)
       d3.select($("comovemap")).selectAll("*").remove(); _cmvShown = null;   // the page's first frame: nothing painted, nothing held
       const fresh = wasWin === "-126" ? "-63" : "-126";                     // a colour key this page has not fetched: the tree is ready, the colours are in flight
-      $("cmColorWin").value = fresh; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); drawComoveView();
+      $("cmColorWin").value = fresh; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const hdr0 = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;   // read SYNCHRONOUSLY: the hold is written by the paint itself
       const rings0 = $("comovemap").querySelectorAll("circle.wring").length;
       const t1 = Date.now(); let greyFrames = 0, samples = 0;
@@ -2764,7 +2764,7 @@
       note = "the slider to " + dates[c1] + ": the chart and the other sliders stay=" + own + " | sync: the chart's middle at its close (off by " + Math.round((drawnMidMs() - _calT.post[c1]) / 1000) + " s), the List and clustering there=" + placed + " (" + placedWhy + ")"
         + " | the chart stepped back a month: the sliders stay=" + stepOwn + " | sync: every slider at " + dates[c2] + " (the chart's middle)=" + follows + " (c2 " + c2 + " map " + $("slider").value + " rank " + $("rankSlider").value + " cm " + $("cmSlider").value + " T " + nyLabel(T) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("stepAmt").value = stepWas; thumb("slider", sliderWas); thumb("rankSlider", rankWas); thumb("cmSlider", cmWas); cmAtSync(); flush(); navApply(snap); selectedTicker = tkWas; render(); }
+    finally { $("stepAmt").value = stepWas; thumb("slider", sliderWas); thumb("rankSlider", rankWas); thumb("cmSlider", cmWas); flush(); navApply(snap); selectedTicker = tkWas; render(); }
     log(ok, "sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", note);
   });
 
@@ -3036,7 +3036,7 @@
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
       note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " · sync puts the panes at the List's date=" + adopted + " · a later map scrub leaves the List=" + mirrored + " · layout carries the scrubbed cursor=" + carried;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { thumb("slider", sWas); thumb("cmSlider", cWas); cmAtSync(); thumb("rankSlider", rWas); flush(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
+    finally { thumb("slider", sWas); thumb("cmSlider", cWas); thumb("rankSlider", rWas); flush(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
   });
 
@@ -5421,19 +5421,19 @@
         $("cmColorWin").value = "+5"; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true }));
         const run = _predMeta.runs[_predMeta.runs.length - 1];
         const mid = Math.round((dates.indexOf(run.start_date) + dates.indexOf(run.through_date)) / 2);
-        thumb("cmSlider", mid); cmAtSync(); paint();
-        $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
-        await until(() => paneFrameReady(), 180000); drawComoveView();
+        thumb("cmSlider", mid); paint();
+        $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); flush();
+        await until(() => paneFrameReady(), 180000); flush();
         const ch = _predChannel(_cmw, _cmwCo(), _cmw.uni, "predicted");
         const vidOf = r => { const d = r.__data__; return d && (d.vid || (d.it && d.it.vid)); };
         const wearing = f => { const rs = [...$("comovemap").querySelectorAll("circle.wring")]; return rs.length > 3 && rs.every(r => r.getAttribute("fill") === f(vidOf(r))); };
-        await until(() => wearing(ch.fill), 8000);    // the rings' fills TWEEN into the new colour (380 ms): read them once they wear it - a fixed sleep read them mid-tween under a busy server (2026-09-28)
+        await until(() => wearing(chanFill(ch)), 8000);    // the rings' fills TWEEN into the new colour (380 ms): read them once they wear it - a fixed sleep read them mid-tween under a busy server (2026-09-28)
         const rings = [...$("comovemap").querySelectorAll("circle.wring")];
-        const worn = rings.filter(r => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); return vid && r.getAttribute("fill") === ch.fill(vid); }).length;   // a ring's datum carries its node under `it` (the mirror reads it the same way)
+        const worn = rings.filter(r => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); return vid && r.getAttribute("fill") === chanFill(ch)(vid); }).length;   // a ring's datum carries its node under `it` (the mirror reads it the same way)
         const colLine = ([...$("comovemap").querySelectorAll("text")].find(t => /^colour:/.test(t.textContent)) || {}).textContent || "";
-        $("cmPredict").value = "split"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
-        await until(() => paneFrameReady(), 180000); drawComoveView();
-        await until(() => wearing(_cmwColor(_cmw.vis.ids).fill), 8000); _cmvMirror();   // the actual colours back on every ring (the tween done), then the mirror of that settled frame
+        $("cmPredict").value = "split"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); flush();
+        await until(() => paneFrameReady(), 180000); flush();
+        await until(() => wearing(chanFill(_cmwColor(paneVis.value.ids))), 8000); _cmvMirror();   // the actual colours back on every ring (the tween done), then the mirror of that settled frame
         const r1 = $("comovemap").querySelectorAll("circle.wring").length, r2 = $("comovemap2").querySelectorAll("circle.wring").length;
         const same = r1 > 3 && r1 === r2 && [...$("comovemap").querySelectorAll("circle.wring")].every((r, i) => { const m = $("comovemap2").querySelectorAll("circle.wring")[i]; return m && m.getAttribute("cx") === r.getAttribute("cx") && m.getAttribute("r") === r.getAttribute("r"); });
         const differs = [...$("comovemap").querySelectorAll("circle.wring")].some((r, i) => $("comovemap2").querySelectorAll("circle.wring")[i].getAttribute("fill") !== r.getAttribute("fill"));
@@ -5447,7 +5447,7 @@
         $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
         await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !mapJobsN() && !_mapWaitSince, 180000); paint();
         const st = window.__solidTiles, pm = _predChannel(_mapTree, "+5", "world", "predicted");
-        const mapWorn = st ? st.fills.filter(f => f.fill === (pm.fill ? pm.fill(f.id) : "")).length : 0;
+        const mapWorn = st ? st.fills.filter(f => f.fill === chanFill(pm)(f.id)).length : 0;
         $("mapPredict").value = "split"; $("mapPredict").dispatchEvent(new Event("input")); paint();
         await until(() => window.__mapMirror && window.__mapMirror.boxes > 0 && $("map2").querySelectorAll("g.solidbox").length === window.__mapMirror.boxes, 180000); paint();
         const b2 = $("map2").querySelectorAll("g.solidbox").length;
@@ -5969,7 +5969,7 @@
       if (cmUniverse() !== "sp500") { $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); }
       const el = $("comovemap");
       const target = () => {                          // a mass whose centre hit-tests to itself (the pane's own pick rule: the nearest hit within its radius)
-        const z = paneZ(), H = _cmw.hit || [];
+        const z = paneZ(), H = _cmvHit || [];
         for (const q of H.filter(q2 => q2 && q2.nd).sort((a, b) => b.cnt - a.cnt)) {
           let best = -1, bd = 1e9;
           for (const h of H) { const d = Math.hypot(q.x - h.x, q.y - h.y); if (d <= h.r + 3 / z.k && d < bd) { bd = d; best = h.k; } }
@@ -5977,7 +5977,7 @@
         }
         return null;
       };
-      await until(() => { drawComoveView(); return _cmw.uni === "sp500" && el.clientWidth > 0 && !!target(); }, 400000);
+      await until(() => { flush(); return _cmw.uni === "sp500" && el.clientWidth > 0 && !!target(); }, 400000);
       const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.k, wbMs = _cmw.b;   // the pane's OWN moment: at the live edge the latest traded moment, not the day's slot end (the carry step's lesson, 2026-10-26; this step passed in full runs only because earlier steps had left the pane's cursor in the past)
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
