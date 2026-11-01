@@ -82,7 +82,7 @@
     window.__studyState = rec;
     const was = { map: _dockOpen.map, comove: _dockOpen.comove, universe: $("cmUniverse").value, layout: $("cmLayout").value, node: $("cmNode").value, step: $("cmStep").value, slider: $("cmSlider").value, period: $("cmPeriod").value };   // restored at the end: a study must not leave the saved view in its own state (2026-09-04: a run left every dock panel open and the suite's chart steps read a 166px chart)
     try {
-      if (!_dockOpen.comove) { $("dockComove").click(); render(); }
+      if (!_dockOpen.comove) { $("dockComove").click(); flush(); }
       if (opts.universe) { $("cmUniverse").value = opts.universe; $("cmUniverse").dispatchEvent(new Event("input")); }
       if (opts.layout) { $("cmLayout").value = opts.layout; $("cmLayout").dispatchEvent(new Event("input")); }
       $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("input"));   // everything open: the study reads the full layout, not a camera's cut
@@ -121,7 +121,7 @@
       $("cmSlider").value = was.slider; $("cmSlider").dispatchEvent(new Event("input"));
       if (_dockOpen.map !== was.map) { $("dockMap").click(); }
       if (_dockOpen.comove !== was.comove) { $("dockComove").click(); }
-      render();
+      flush();
     } catch (e) { rec.restoreErr = String(e && e.message || e); }
     rec.secs = Math.round((Date.now() - rec.t0) / 1000); rec.done = true;
     return rec;

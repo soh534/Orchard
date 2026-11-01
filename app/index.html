@@ -1033,7 +1033,6 @@ function themeApply() {                              // the scheme changed (the 
   for (const k of Object.keys(_tones)) { delete _tones[k]; }
   _themeVer++;
   if (typeof themeConsts === "function") { themeConsts(); }
-  if (typeof render === "function" && typeof _life !== "undefined" && _life) { _dockKey = ""; render(); }
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => themeApply());
 
@@ -1206,7 +1205,7 @@ function setMembers(set, at) {                     // ASK AND READ the metadata 
       fetch("/members?set=" + set).then(r => r.json()).then(d => {
         for (const rec of (d.members || [])) { if (!INSTR[rec.t]) { INSTR[rec.t] = rec; } }   // an S&P member keeps its boot record (the same dataset record); the rest enter as chartable names
         _setMeta[set] = true; _setMetaBusy[set] = false;
-        render();                                  // the panes not yet views follow the new records
+                                         // the panes not yet views follow the new records
       }).catch(() => { setTimeout(() => { _setMetaBusy[set] = false; }, 4000); });
     }
     return null;
@@ -1434,15 +1433,15 @@ function lineagesGet(set, b, win, res, cad) {
       if (d && d.aborted) { return; }
       _lineCache[k] = d.error ? { err: d.error, lineages: [] } : d.computing ? { computing: true, done: d.done, total: d.total, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
       lineagesDue(k);
-      render();
+      
     })
-    .catch(e => { _lineCache[k] = { err: "the lineages did not arrive (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; lineagesDue(k); render(); });
+    .catch(e => { _lineCache[k] = { err: "the lineages did not arrive (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; lineagesDue(k); });
   return hit || null;
 }
 function lineagesDue(k) {                          // a lineages reply on its way (computing, or not arrived) is asked again when due - by the page itself, not by whatever next redraws it
   const e = _lineCache[k];
   if (!e || !e.retryAt) { return; }
-  setTimeout(() => { if (_lineCache[k] === e) { _lineCache[k] = { ...e }; render(); } }, Math.max(250, e.retryAt - performance.now() + 50));   // due: the entry written again, so whoever read it reads it again (and asks)
+  setTimeout(() => { if (_lineCache[k] === e) { _lineCache[k] = { ...e }; } }, Math.max(250, e.retryAt - performance.now() + 50));   // due: the entry written again, so whoever read it reads it again (and asks)
 }
 function superKey(set, i, win, res) { return [set, curKey(i), win, res].join("|"); }
 function superAt(set, i, win, res) { return _superCache[superKey(set, i, win, res)] || null; }   // the landed sets (or the words of a failure), else null - a read
@@ -1478,14 +1477,13 @@ function fitAsk(selId, name, set, b, win, cw) {    // what the server says a (me
   if (key in _fit) { return; }
   _fit[key] = null;
   fetch("/fit?name=" + encodeURIComponent(name) + "&set=" + set + "&b=" + b + "&" + (String(win)[0] === "@" ? "a=" + String(win).slice(1) : "win=" + encodeURIComponent(win)) + (cw ? "&cw=" + encodeURIComponent(cw) : "") + "&sizes=" + [...$(selId).options].map(o => o.value).join(","))
-    .then(r => r.json()).then(d => { _fit[key] = markRaw(d.error ? {} : d); render(); }).catch(() => { delete _fit[key]; });   // landed: the treemap's controls follow; the panes not yet views grey their menus at their render
+    .then(r => r.json()).then(d => { _fit[key] = markRaw(d.error ? {} : d); }).catch(() => { delete _fit[key]; });   // landed: the treemap's controls follow; the panes not yet views grey their menus at their render
 }
 function fitAt(selId, name, set, b, win, cw) { return (!$(selId) || !win || !(b > 0)) ? null : (_fit[fitKey(selId, name, set, b, win, cw)] || null); }   // the landed answer, else null - a read
 function fitGrey(selId, f) {                       // greys the size select's options the server refuses (no candle of the size inside the window, or candles too heavy for the kept budget), each with its reason in the hover
   const el = $(selId); if (!el) { return; }
   for (const o of el.options) { const r = f && f[o.value]; o.disabled = !!(r && !r.ok); o.title = r ? (r.ok ? r.slots + " candle" + (r.slots === 1 ? "" : "s") + " in the window" : r.why) : ""; }
 }
-function fitSizes(selId, name, set, b, win, cw) { fitAsk(selId, name, set, b, win, cw); fitGrey(selId, fitAt(selId, name, set, b, win, cw)); }   // the panes not yet views: ask and grey at their render
 const _egoSrvCache = shallowReactive({}), _egoSrvBusy = shallowReactive({});   // reactive: a landing is read by the treemap's model, a failure's expiry re-asks
 function egoKey(ticker, set, i, look, res) { return ticker + "|" + set + "|" + curKey(i) + (look ? "|lk" + look : "") + "|r" + (res || ""); }
 function egoAt(ticker, set, i, look, res) { const v = _egoSrvCache[egoKey(ticker, set, i, look, res)]; return v === undefined ? null : v; }   // the landed neighbourhood, else null - a read
@@ -1508,10 +1506,8 @@ function edgeTick() {                              // THE EDGE FOLLOWED: asked o
   fetch("/edge?eth=0").then(r => r.json()).then(d => {
     if (d.again > 0) { _edgeAgain = d.again; }
     if (!(d.t > 0)) { return; }
-    const moved = d.t !== _edge;
     _edge = d.t;
     for (const sk of Object.keys(_slots)) { const S = _slots[sk]; if (S.ends[S.n - 1] < _edge) { slotsRelay(S.res, S.eth); } }   // a size whose last laid slot the edge has passed (a slot begins at the edge only once the edge is past it - at a slot's very end nothing new has begun) (laid before the edge was known, or the edge moved on): laid again to the edge, swapped in whole when they land (a reader never meets a gap)
-    if (moved && Object.values(_cur).some(t => t == null)) { render(); }
   }).catch(() => {});
 }
 (function edgeLoop() { edgeTick(); setTimeout(edgeLoop, _edgeAgain); })();
@@ -1793,7 +1789,7 @@ function renderLedger(V) {                        // a basket's ledger, newest f
   const more = document.getElementById("ledMore");
   if (more) { more.addEventListener("click", () => { _ledShow += 2000; }); }   // paged, not capped: the summary above ALWAYS covers every event, so what you see is a window on the list, never on the arithmetic
   const capEl = document.getElementById("ledCap");
-  if (capEl) { capEl.addEventListener("change", () => { _ledCap = Math.max(1, +capEl.value || 10000); queueSave(); }); }
+  if (capEl) { capEl.addEventListener("change", () => { _ledCap = Math.max(1, +capEl.value || 10000); }); }
 }
 function renderHoldings(V) {                      // a basket's holdings at the window's end, from the view-model alone
   const bt = V.E.bt, i = bt.b, lab = t => V.labels[t] || t;                  // basket: the current holdings at the cursor date (weight + entry date/fill + P&L since entry), click to pin its chart with buy/sell markers
@@ -1825,7 +1821,7 @@ function renderHoldings(V) {                      // a basket's holdings at the 
 // viewBox stretched to the box, or a layout computed from its size) and only a window resize drew it again - so an editor opened or closed,
 // a pane folded, a legend that wrapped onto another line or a pane shown left the old picture stretched or misplaced. Each drawing records
 // the size it was made at (drawnAt); ONE ResizeObserver watches those boxes and, when one no longer has that size, draws again in the next
-// frame through the one redraw (render) - whatever moved it. A divider drag keeps its own per-frame stretch and its release redraw.
+// frame by taking the boxes again (its drawing is a view of its box) - whatever moved it. A divider drag keeps its own per-frame stretch and its release redraw.
 const _drawnAt = new WeakMap();
 let _sizeRaf = 0, _sizeRedraws = 0;                // _sizeRedraws: how many redraws a box's new size made (the suite tells them from any other)
 const _sizeObs = new ResizeObserver(entries => {
@@ -1835,7 +1831,7 @@ const _sizeObs = new ResizeObserver(entries => {
     const d = _drawnAt.get(e.target);
     if (!d || _dockDragging) { continue; }
     if (e.target.clientWidth !== d.w || e.target.clientHeight !== d.h) {
-      if (!_sizeRaf) { _sizeRaf = requestAnimationFrame(() => { _sizeRaf = 0; _sizeRedraws++; render(); }); }
+      if (!_sizeRaf) { _sizeRaf = requestAnimationFrame(() => { _sizeRaf = 0; _sizeRedraws++; boxesTake(); }); }
     }
   }
 });
@@ -1956,7 +1952,7 @@ function slotsLoad(res, eth, from) {               // the slots of a size over t
       _slots[sk] = _slotsOf(all, res, eth, from);
       delete _slotsBusy[sk];
       if (n && _edge != null && all[2 * n - 1] < _edge) { slotsRelay(res, eth); }   // laid before the edge was known (or the edge moved meanwhile): laid again to it, served meanwhile
-      render();
+      
       return _slots[sk];
     }).catch(e => { delete _slotsBusy[sk]; throw e; });
   }
@@ -1970,7 +1966,7 @@ function slotsRelay(res, eth) {                    // the slots of a size laid a
     const all = new Float64Array(buf);
     _slots[sk] = _slotsOf(all, res, eth, S0 ? S0.from : null);
     delete _slotsBusy[sk];
-    render();
+    
   }).catch(() => { delete _slotsBusy[sk]; });
 }
 function slotsOf(res, eth) { const sk = slotKey(res, eth); if (!_slots[sk] && _life && _edge != null) { slotsLoad(res, eth).catch(() => {}); } return _slots[sk] || null; }   // the slots of a size, or null while they land - asked only once the live edge is known (the life's end), so the first laying already holds the slot the edge stands in
@@ -2083,7 +2079,7 @@ function setView(patch, pick) {
   view = { ...view, ...p };
   _winN = null;                                     // a window set here has no laid count until a /window reply (askWindow) or a slot gesture gives it one
   _applyView();
-  render(); queueSave();
+  
 }
 const SIZES = () => [...$("stockInterval").options].map(o => o.value);   // the size menu, as the page offers it
 let _askSeq = 0;
@@ -2129,7 +2125,7 @@ function dragTo(st, dd) {                          // A DRAG: the slots under th
   if (nb === st.b && view.a != null) { return; }                              // against a wall: the window stays as it is
   if (na < 0) { askWindow({ end: S.ends[nb], n: span + 1 }, { auto: false }); return; }   // a window reaching before the kept life: the slots there are the cut's over the calendar, laid by the server as it lays "start"
   view = { ...view, a: S.starts[na], b: nb >= S.n - 1 ? "live" : S.ends[nb] }; _winN = span + 1;   // the slots under the hand are the window's count now
-  _applyView(); queueSave();
+  _applyView(); 
 }
 function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or fewer slots around the one under the cursor (frac of the way across), the count scaled by f - then the automatic size for the new window
   const bv = W.bv, span = W.b - W.a + 1, ns = Math.max(10, Math.round(span * f));
@@ -2137,7 +2133,7 @@ function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or few
   const na = Math.max(0, Math.min(bv.n - ns, Math.round(W.a + frac * span - frac * ns))), nb = Math.min(bv.n - 1, na + ns - 1);   // within the slots laid (the stretch regrows around the new window)
   const [a, b] = slotsMs(bv, na, nb), bb = _liveEnded(bv, nb) ? "live" : b;
   // (the next notch zooms from the window just set: _drawnWin is derived from it)                           // the next notch zooms from this one, before the frame is drawn
-  view = { ...view, a, b: bb, period: null }; _winN = nb - na + 1; _applyView(); queueSave();
+  view = { ...view, a, b: bb, period: null }; _winN = nb - na + 1; _applyView(); 
   askWindow({ a, b: bb }, { period: null });
 }
 // --- view history (browser-style ⟨ ⟩): snapshots on discrete jumps only — period clicks, selection zooms, interval changes, "now", quiz. Pan/wheel are naturally reversible and never recorded.
@@ -2156,7 +2152,7 @@ function navApply(s2) {
   _viewSig = "";                                   // force a re-derive
   view = { ...s2.v };
   _applyView();
-  render();
+  
 }
 function navBack() {
   if (!_navBack.length) { return; }
@@ -2381,7 +2377,7 @@ const CANDLE_PARTS = [["open", "open"], ["high", "high"], ["low", "low"], ["clos
 const partWords = q => (CANDLE_PARTS.find(x => x[0] === q) || [q, q])[1];
 const PART_RE = new RegExp("^(" + CANDLE_PARTS.map(x => x[0]).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 const GROUP_KINDS = [["cluster", "cluster", "clusters"], ["basket", "basket", "baskets"], ["sector", "sector", "sectors"], ["super", "supercluster", "superclusters"]];
-let _language = {};                                  // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE, served by /machines): {measure: its spec template, %d the number} - read by the treemap's presets and a basket's measure alike
+stateRaw({ _language: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE, served by /machines): {measure: its spec template, %d the number} - read by the treemap's presets and a basket's measure alike
 function grpDefault(g) {
   const set = $("mapUniverse").value || "sp500";
   if (g === "cluster" || g === "super") { return { g, set, window: mapLife() ? "all" : (Math.abs(+$("cmWindow").value) || 126), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCadOn").checked ? { cadence: $("cmCad").value || "1W" } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
@@ -2440,9 +2436,9 @@ function spanWords(r) {                              // where a side reads its l
 const POS_PARTS = [["entry", "entry price"], ["sold", "share sold"], ["held", "candles held"]];   // THE POSITION'S PARTS (2026-10-17 / 18): what it was bought at, how much of it is sold, how many candles it has been held
 const TRADE_PARTS = [["gain", "gain %"]];            // THE LAST TRADE'S PART (2026-10-18): its gain in percent
 const EXEC_LINE = { resting: "rests at its level", next_open: "at the next open", at_close: "at the close" };   // a line's execution, as its header says it   // where a line is read: n of its candles, from k of them back
-let _machines = {};                                  // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
+stateRaw({ _machines: {} });                                                        // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
 fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; srcCtl();
-  if ((METRICS[document.getElementById("sizeMetric").value] || {}).spec || (METRICS[document.getElementById("colorMetric").value] || {}).spec) { render(); } }).catch(() => {});   // a preset with a number asks its spec of the language's templates: ask again once they land
+}).catch(() => {});
 savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
 function indSizeOf(d) {
   if (!d) { return null; }
@@ -2577,7 +2573,7 @@ async function savedDo(d, act) {                     // save or delete the name 
   if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
   else { for (const x of activeInds) { if (x.key === "rule" && x.saved === nm) { delete x.saved; } } _saveSay[d.id] = "deleted " + nm; }
   delete _saveName[d.id];
-  fillSaved(); ruleEdChanged();
+  fillSaved();
 }
 const _vocab = shallowReactive({}), _vocabAsked = new Set();   // A REACTIVE CACHE (2026-11-01): a rule whose words land becomes complete for whoever read them (the charts asking its run) // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
@@ -2610,15 +2606,13 @@ async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-
   const p = await fetch("/execution?rule=" + encodeURIComponent("rule:" + b64url(JSON.stringify(sr))) + "&res=" + view.res + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) }));
   if (rulePanelKey(d) !== key) { return; }          // a newer choice is being asked: its answer applies
   _rulePanels[d.id] = { key, p };
-  let changed = false;
   if (!p.error) {
     for (const side of ["buy", "sell"]) {
-      d.rule[side].filter(ln => !ruleLineOff(ln)).forEach((ln, i) => { const v = (p[side][i] || {}).value || ""; if (ln.exec && ln.exec !== v) { ln.exec = v; changed = true; } });   // a kind the others rule out is cleared, to choose again
+      d.rule[side].filter(ln => !ruleLineOff(ln)).forEach((ln, i) => { const v = (p[side][i] || {}).value || ""; if (ln.exec && ln.exec !== v) { ln.exec = v; } });   // a kind the others rule out is cleared, to choose again
     }
-    if (p.unclear.state !== "choose" && d.unclear) { delete d.unclear; changed = true; }
+    if (p.unclear.state !== "choose" && d.unclear) { delete d.unclear; }
     _rulePanels[d.id].key = rulePanelKey(d);
   }
-  if (changed) { ruleEdChanged(); }                 // a choice the others rule out was cleared: the state changed (the editor shows the answer either way - it reads the panel)
 }
 const UNIVERSES = () => [...document.getElementById("mapUniverse").options].map(o => [o.value, o.textContent]);
 const uniName = u => { const hit = UNIVERSES().find(([v]) => v === u); return hit ? hit[1] : u; };
@@ -2906,7 +2900,6 @@ function ruleEdAt(d, path) {                         // "buy.0.while.1" -> [the 
 }
 function ruleLineAt(d, path) { const ks = path.split("."); return d.rule[ks[0]][+ks[1]]; }   // "buy.0.while.1" -> its line
 function ruleDropDelay(ln) { if (!(ln.when && ruleFamily(ln.when.chip) === "swings")) { ln.while = ln.while.filter(x => x.fact !== "delay"); } }   // the moment's delay belongs to a swing moment: gone with it
-function ruleEdChanged() { render(); queueSave(); }   // the rule changed: every view of it follows (the chips row, the editor, the charts); the render pass for the panes not yet views
 function ruleNewClause(v, part, not) {               // the row for what was just chosen: a line's first word of the kind (a moment for the moment row, a while-word for a condition) and the object that word takes (empty until set), or a trade fact - the candle waits for its part
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
@@ -3673,7 +3666,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const st = svg.append("text").attr("class", "tstripSw").attr("x", W0 - 3).attr("y", sy).attr("text-anchor", "end").attr("fill", on ? tone("long") : tone("ink-3")).attr("font-size", 10.5).attr("font-weight", 600)
         .attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 3).style("cursor", "pointer").text((on ? "☑" : "☐") + " merge streaks");
       st.append("title").text("ON = consecutive gains become one band and consecutive losses one band, each showing the run's compounded result. OFF = every trade its own band. The total is the same either way.");
-      st.on("click", () => { _stripMerge = !_stripMerge; render(); queueSave(); });
+      st.on("click", () => { _stripMerge = !_stripMerge; });
     }
     const totLeft = new Map();                     // per row: where the total begins - the band numbers keep to its left
     for (const lb of _stripLbls.filter(l2 => l2.total)) {
@@ -3795,7 +3788,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (p.impact) {                              // the profile's own impact ↔ depth flip (the same switch as the impact pane's legend toggle)
         pocLbl.style("cursor", "pointer");
         pocLbl.append("title").text(p.inv ? "depth = $-volume per unit of |return|: LONG bar = WALL (absorption), short = vacuum. Click for impact (λ)." : "impact λ = |return| per dollar: LONG bar = vacuum, short = wall. Click for depth (1/λ — walls read as long bars).");
-        pocLbl.on("click", () => { _impactInv = !_impactInv; render(); });
+        pocLbl.on("click", () => { _impactInv = !_impactInv; });
       }
     }
   }
@@ -3830,7 +3823,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (L.impactToggle) { nm = "⇄ " + nm; col = PG.impactInv ? tone("long") : tone("hist-name"); }   // click the impact legend to invert: illiquidity (impact) <-> depth (1/impact)
     const tx = svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", col).attr("font-size", 10).text(nm);
     if (L.volToggle) { tx.style("cursor", "pointer"); tx.append("title").text("click to toggle share ↔ dollar volume (turnover, 売買代金)"); tx.on("click", () => { const cb = $("volDollar"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }); }
-    if (L.impactToggle) { tx.style("cursor", "pointer"); tx.append("title").text(PG.impactInv ? "depth = $-volume / |return|: tall = absorption (a wall), short = vacuum. Click for impact (illiquidity)." : "impact = |return| / $-volume (Amihud illiquidity): tall = vacuum, short = absorption. Click to invert → depth."); tx.on("click", () => { _impactInv = !_impactInv; render(); }); }
+    if (L.impactToggle) { tx.style("cursor", "pointer"); tx.append("title").text(PG.impactInv ? "depth = $-volume / |return|: tall = absorption (a wall), short = vacuum. Click for impact (illiquidity)." : "impact = |return| / $-volume (Amihud illiquidity): tall = vacuum, short = absorption. Click to invert → depth."); tx.on("click", () => { _impactInv = !_impactInv; }); }
     if (L.offexToggle) { tx.style("cursor", "pointer"); tx.append("title").text("click to fetch and draw the off-exchange share of each day's volume as an amber cap (a cold fetch reads months of minute bars)"); tx.on("click", () => { const cb = $("volOffex"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }); }
     if (L.toggle) { tx.style("cursor", "pointer"); tx.append("title").text(L.toggle.tip || ""); tx.on("click", L.toggle.act ? () => chartAct(L.toggle.act) : L.toggle.click); }   // a switch from the picture names its intent (a picture is data); the pane's own switches carry their handler
     if (L.tip && !L.volToggle && !L.offexToggle && !L.impactToggle && !L.toggle) { tx.style("cursor", "help"); tx.append("title").text(L.tip); }   // hoverable construction/membership notes ("what's inside the subsector?")
@@ -3838,7 +3831,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (L.impactToggle && PG.impactInv) {             // second toggle, only in depth mode: log <-> linear bar heights
       const lg = svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", tone("amber")).attr("font-size", 10).style("cursor", "pointer").text(PG.impactLog ? "⇄ linear" : "⇄ log");
       lg.append("title").text(PG.impactLog ? "log heights: 10× deeper = one unit taller — outliers stay comparable. Click for LINEAR (true proportions; one huge bar may dwarf the rest)." : "linear heights: true proportions, unclamped. Click for LOG (outliers stay comparable).");
-      lg.on("click", () => { _impactLog = !_impactLog; render(); });
+      lg.on("click", () => { _impactLog = !_impactLog; });
       lx += (PG.impactLog ? 8 : 5) * 6.2 + 10;
     }
   }
@@ -4039,13 +4032,13 @@ stateNames({ vpGutW: null });                               // profile-column wi
 stateNames({ yLock: null });
 let _lastPriceDom = null, _lastVolDom = null;   // y-axis lock: frozen {lo, hi, tk, vlo, vhi, iv}; _last*Dom = each pane's current domain (captured every draw)
 function volLock() { return (yLock && yLock.vlo != null && yLock.iv === $("stockInterval").value) ? { lo: yLock.vlo, hi: yLock.vhi } : null; }   // volume heights lock only at the bar size they were frozen on (volume per bar isn't comparable across sizes)
-let barLock = false;                             // bar-SIZE lock: zooming changes only the visible span — the auto-granularity ladder is disabled; only explicit picks (dropdown / period buttons) change the candle duration
+stateNames({ barLock: false });                   // bar-SIZE lock: zooming changes only the window, never the candle size (state: the saved view carries it)
 let chartH = 130;
 $("chartSplit").addEventListener("mousedown", e => {         // strategy panel: resize the equity chart height
   e.preventDefault();
   const ch = $("chart"), h0 = ch.clientHeight || chartH, y0 = e.clientY;
   const onMove = ev => { chartH = Math.max(60, h0 + (ev.clientY - y0)); ch.style.height = chartH + "px"; };
-  const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); };
+  const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 });
 $("ddSplit").addEventListener("mousedown", e => {            // strategy panel: resize drawdowns vs trades
@@ -4095,7 +4088,7 @@ function startPaneDrag(e, ch, a, b) {
   const onUp = () => {
     document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp);
     paneWeights[a.key] = wA0 + dW; paneWeights[b.key] = wB0 - dW;   // the weights committed at the release: every chart's picture holds them, each drawn crisp at its new sizes
-    queueSave();
+    
   };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 }
@@ -4208,7 +4201,7 @@ const _gapHtml = ex => ex == null ? "" : ` <span style="color:${ex >= 0 ? tone("
 
 // ===== SECTOR ROTATION view: SPY + the 11 SPDR sector ETFs, stacked (price + volume each) =====
 const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "financials"], ["XLY", "consumer discretionary"], ["XLC", "communication services"], ["XLI", "industrials"], ["XLP", "consumer staples"], ["XLE", "energy"], ["XLU", "utilities"], ["XLRE", "real estate"], ["XLB", "materials"]];
-stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state and the mode's legality are the render's (syncStack)
+stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state is a view of it
 // a chart = a subject (a name, or a group's recipe: a sector ETF's security, a circle, a lineage) drawn over the one window at the one size, under the page's chips and the strategy's one run. It owns its block - a header, its price pane, its volume pane where the series has volume, the subpanes the chips ask, a grip - its drawn bars and its panes' scales. The page shows a LIST of charts: the single chart with QQQ / SPY above it behind their boxes, or a stack (SPY first, then the sector ETFs / the circles / the lineages in the window's served order). One drawing path for every one of them; the stack's own reduced drawer and the companion panes' own loop are gone.
 let _charts = new Map();                           // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
 stateNames({ _chartH: {} });                                  // a stacked block's height by subject (the grip under it), persisted with the view
@@ -4223,14 +4216,13 @@ for (const [id, mode] of [["sectorsBtn", "sectors"], ["clustersBtn", "clusters"]
     stackMode = off ? "" : mode;
     if (stackMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
     _chartFallT = off && !selectedTicker ? held("SPY") : null;   // PRESSED OFF WITH NOTHING CHARTED: the chart area falls through to SPY's chart (the stuck-pane bug: the dead stack stayed on screen) - a fact of the intent, read by the chart's want and the dock alike
-    render(); queueSave();
+    
   });
 }
-function syncStack() {
-  const cluOn = mapKind() === "flat" || mapLife() || stackMode === "clusters";   // the stack of every circle: under all clusters, under lifelong clusters (2026-10-30), or while it is open
-  $("clustersBtn").style.display = cluOn ? "" : "none";
-  $("sectorsBtn").classList.toggle("on", stackMode === "sectors"); $("clustersBtn").classList.toggle("on", stackMode === "clusters");
-}
+uiView("the stack buttons", () => ({ clu: mapKind() === "flat" || mapLife() || stackMode === "clusters", mode: stackMode }), V => {
+  $("clustersBtn").style.display = V.clu ? "" : "none";
+  $("sectorsBtn").classList.toggle("on", V.mode === "sectors"); $("clustersBtn").classList.toggle("on", V.mode === "clusters");
+});
 // THE ONE render path (this pass: candles + volume only). Draw a barsView (bv, from /candles at ANY
 // resolution) into the price + volume panes — resolution-blind. `inst` = instFromBv(bv, INSTR[t]):
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
@@ -4271,7 +4263,7 @@ function sourceLabel(key) {                        // A TRADE SOURCE'S NAME, REA
 }
 function chartAct(act) {                           // A LEGEND SWITCH'S INTENT, named in the picture (a picture is data: no closure in it) - the state it changes, nothing drawn by hand
   const [k, id] = String(act).split(":");
-  if (k === "abs") { const d = activeInds.find(x => x.id === +id); if (d) { d.abs = !d.abs; queueSave(); } }   // the swing efficiency's absolute value
+  if (k === "abs") { const d = activeInds.find(x => x.id === +id); if (d) { d.abs = !d.abs; } }   // the swing efficiency's absolute value
 }
 function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, named in its picture: a price (the default), volume in shares or dollars, an exponent's base
   if (!f) { return fmtNum; }
@@ -4404,7 +4396,7 @@ function chartObj(t) {                             // THE CHART OF A SUBJECT: ma
     e.preventDefault();
     const y0 = e.clientY, h0 = box.getBoundingClientRect().height;
     const mv = ev => { _chartH[t] = Math.max(80, Math.min(900, Math.round(h0 + ev.clientY - y0))); };   // the state; the chart's view draws it at the frame
-    const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); queueSave(); };
+    const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); };
     document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up);
   });
   _charts.set(t, ch);
@@ -4449,7 +4441,7 @@ function drawCursor(ch, C) {                       // THE CURSOR AT ITS MOMENT: 
 // model and each chart's picture are DERIVED - pure data, memoized by what they read, the same object while their value is the same; a
 // chart is DRAWN from its picture alone, again only when its picture changed (app/core.js). No memo key, no forced redraw, no landing that
 // dirties a chart by hand: what a picture is drawn from is what it read.
-stateNames({ _chartWantT: null, _chartList: null, _chartFallT: null });   // _chartFallT: the subject the chart area falls through to (the stack pressed off with nothing charted)   // the chart area wants a list led by this subject (render decides: docked, laid out, something to chart); the subjects its need decided
+stateNames({ _chartList: null, _chartFallT: null });   // _chartFallT: the subject the chart area falls through to (the stack pressed off with nothing charted)   // the chart area wants a list led by this subject (render decides: docked, laid out, something to chart); the subjects its need decided
 function chartSubjects(t) {                        // THE SUBJECTS (the need's): a fixed head (the single chart's companions above it; a stack's SPY, then QQQ behind its box) and a tail (the single chart; the sector ETFs; the circles; the lineages) in the window's served order
   const masked = !!(_quiz && !_quiz.revealed), stack = masked ? "" : stackMode;   // a masked quiz is the single chart alone: its fence beats the mode
   const comp = masked ? [] : COMPANIONS.filter(([box]) => $(box).checked).map(([, tk, nm]) => [tk, nm, held(tk)]).filter(x => x[2]);
@@ -4672,10 +4664,10 @@ function swSrcCtl() {
 $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indOn").addEventListener("change", () => { $("indOnTk").style.display = $("indOn").value === "tk:" ? "" : "none"; });
 $("indClear").addEventListener("click", () => {
-  activeInds.splice(0, activeInds.length); _ruleEdId = null; render(); queueSave();
+  activeInds.splice(0, activeInds.length); _ruleEdId = null; 
 });
 $("indAdd").addEventListener("click", async () => {
-  if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); render(); queueSave(); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
+  if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
   const unknownTk = id => { $("indDecides").style.display = ""; $("indDecides").textContent = "no security holds " + ($(id).value || "").trim().toUpperCase() + " now"; $("indDecides").style.color = tone("short"); };
@@ -4743,7 +4735,7 @@ $("indAdd").addEventListener("click", async () => {
     if (!activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && (x.win || null) === (d.win || null) && x.period === d.period && sameSrc(x))) { const sd = chipOf({ key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period, input: d.input }); if (d.win) { sd.win = d.win; } if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } if (d.on) { sd.on = d.on; } if (d.sres) { sd.sres = d.sres; } activeInds.push(sd); }
     if (d.small && !activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && x.period === d.small.k && sameSrc(x))) { const ss = chipOf({ key: "swings", id: _indSeq++, color: pickIndColor(), period: d.small.k, input: d.input }); if (d.unit) { ss.unit = d.unit; } if (d.on) { ss.on = d.on; } if (d.sres) { ss.sres = d.sres; } activeInds.push(ss); }   // the reader brings the small swings chip too: both zigzags on the chart
   }
-  activeInds.push(d); _normCmfColors(); render();   // a CMF pair's colours are set when the pair is made
+  activeInds.push(d); _normCmfColors();   // a CMF pair's colours are set when the pair is made
   if (addType() === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
 $("ruleEd").addEventListener("change", e => {        // every control writes straight into the chip's rule: data-p the clause's path, data-f its field
@@ -4760,7 +4752,6 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
       if (!activeInds.includes(d) || !d.universe || !d.universe.list) { return; }   // the chip or its list went away meanwhile
       d.universe = { list: [...new Set(ids)] };
       if (unknown.length) { d.unknownTickers = [...new Set(unknown)]; } else { delete d.unknownTickers; }
-      ruleEdChanged();
     });
     return;
   }
@@ -4837,7 +4828,6 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     else if (f === "op") { c.op = v; }
     else if (f === "r") { c.r = v === "" ? null : +v; }
   }
-  ruleEdChanged();
 });
 $("ruleEd").addEventListener("input", e => {         // the name box as typed: the button says replace when the name is another saved strategy's, delete only for a saved name
   if (e.target.dataset.f !== "savename") { return; }
@@ -4857,7 +4847,6 @@ $("ruleEd").addEventListener("click", e => {
   else if (act === "dell") { const [arr, i] = ruleEdAt(d, p); arr.splice(i, 1); }
   else if (act === "addc") { const [arr, i] = ruleEdAt(d, p); arr[i].while.push({ chip: null, what: null, obj: null, not: false }); }
   else if (act === "delc") { if (p.endsWith(".when")) { const ln = ruleLineAt(d, p); ln.when = null; ruleDropDelay(ln); } else { const [arr, j] = ruleEdAt(d, p); arr.splice(j, 1); } }
-  ruleEdChanged();
 });
 function costsCtl() {                              // CONJURING: the costs checkbox exists only for a strategy; its four boxes only while it is checked
   const on = STRATEGY_KEYS.includes(addType()), chk = on && $("indCosts").checked;
@@ -4992,10 +4981,10 @@ function sigHideApply() {
 }
 function setStrategy(v) {
   $("strategy").value = v;
-  if (v === "signal") { setSigStock(_shownStock); }   // THE TEST'S STOCK (2026-09-14): what the chart shows at this moment - pinned or followed - becomes the test's own; a later pin moves it (render), the chart follows it when unpinned
+  if (v === "signal") { setSigStock(_shownStock); }   // THE TEST'S STOCK (2026-09-14): what the chart shows at this moment - pinned or followed - becomes the test's own; a later pin moves it, the chart follows it when unpinned
   else { setSignalInd(null); setSigStock(null); }   // leaving the Signal test drops its chosen signal (the chip it hid comes back) and its stock
   syncStrategyInd();                               // the previous strategy auto chips go, this one come: the trades chip whenever a strategy is on - a chip removed with x returns on the next pick, whatever picked it
-  render();                        // keep the current period/zoom - never auto-reset it
+                         // keep the current period/zoom - never auto-reset it
 }
 $("strategy").addEventListener("change", () => { _mixEd = null; _mixSay = ""; setStrategy($("strategy").value); });
 // equity), its reset (to the allocations at the first candle of each month, or never) and its borrowing (a rate a year on the positions beyond the
@@ -5054,7 +5043,7 @@ $("mixEd").addEventListener("click", async e => {
       const j = await fetch("/books/new?mix=" + encodeURIComponent(m.name.trim()) + "&capital=" + encodeURIComponent(m.bookCapital == null ? 100000 : m.bookCapital) + "&mode=" + encodeURIComponent(m.bookMode || "ibkr-paper"), { method: "POST" }).then(r => r.json());
       if (j.error) { _mixSay = j.error; return; }
       _mixSay = "paper book " + j.name + " - " + j.note;
-      _dockOpen.books = true; _dockFocusPanel = "books"; render(); queueSave(); fetchBooks(true);
+      _dockOpen.books = true; _dockFocusPanel = "books"; fetchBooks(true);
     } catch (ex) { _mixSay = String(ex); }
     return;
   }
@@ -5077,16 +5066,16 @@ $("sigPick").addEventListener("change", () => {                               //
   } else if ($("strategy").value === "signal") {
     setStrategy("none");                           // no signal = no Signal test; the charted stock stays
   } else {
-    render();
+    
   }
 });
 $("sigSide").addEventListener("change", () => {                              // the Signal test's side: long / bidirectional / short
   signalSide = $("sigSide").value;
-  render(); queueSave();
+  
 });
 $("sigExec").addEventListener("change", () => {                              // switch the Signal test between next-open and this-close fills
   signalExec = $("sigExec").value;
-  render();
+  
 });
 $("indChips").addEventListener("click", e => {
   const ce = e.target.closest(".ce");
@@ -5096,7 +5085,7 @@ $("indChips").addEventListener("click", e => {
     const ch = e.target.closest(".chip"); if (!ch) { return; }
     const d = activeInds[+ch.dataset.idx]; if (!d) { return; }
     d.hide = !d.hide;
-    render(); queueSave();
+    
     return;
   }
   const idx = +cx.dataset.idx, removed = activeInds[idx];
@@ -5106,41 +5095,23 @@ $("indChips").addEventListener("click", e => {
     setSignalInd(null);
     if ($("strategy").value === "signal") { setStrategy("none"); }
   }
-  render();
+  
 });
-$("volDollar").addEventListener("change", () => { render(); });   // volume pane: shares <-> dollar volume (turnover)
-$("volEffort").addEventListener("change", () => { render(); queueSave(); });   // volume pane: the effort highlight on / off
-$("volOffex").addEventListener("change", () => { render(); queueSave(); });   // volume pane: the off-exchange split on / off
-$("ethMode").addEventListener("change", () => { render(); });   // extended hours: rebuild from the other bar set (the /candles eth param keys the fetch)
-$("groupAvg").addEventListener("change", () => { render(); queueSave(); say("group average: " + ($("groupAvg").value === "hold" ? "bought and held from the open of the candle after the one it was chosen from" : "rebalanced at each candle of the size it was chosen from")); });
-$("ownMode").addEventListener("change", () => { _viewSig = ""; render(); queueSave(); say(ownModeKind() ? "own-moves chart: price ÷ " + $("ownMode").selectedOptions[0].textContent.replace("÷ ", "") + " · anchored at the stock's first bar · P/E & $ readouts use the real price" : "raw price chart"); });
-$("viewMode").addEventListener("change", e => { e.target.blur(); render(); });   // candles <-> line <-> curves
+$("groupAvg").addEventListener("change", () => { say("group average: " + ($("groupAvg").value === "hold" ? "bought and held from the open of the candle after the one it was chosen from" : "rebalanced at each candle of the size it was chosen from")); });
+$("ownMode").addEventListener("change", () => { _viewSig = ""; say(ownModeKind() ? "own-moves chart: price ÷ " + $("ownMode").selectedOptions[0].textContent.replace("÷ ", "") + " · anchored at the stock's first bar · P/E & $ readouts use the real price" : "raw price chart"); });
+$("viewMode").addEventListener("change", e => { e.target.blur(); });   // candles <-> line <-> curves
 $("yLockBtn").addEventListener("click", () => {   // freeze / release the vertical price range (scrub without rescaling)
   if (yLock) { yLock = null; }
   else if (_lastPriceDom && _shownStock) { yLock = { lo: _lastPriceDom.lo, hi: _lastPriceDom.hi, tk: _shownStock, vlo: _lastVolDom ? _lastVolDom.lo : null, vhi: _lastVolDom ? _lastVolDom.hi : null, iv: $("stockInterval").value }; }
   $("yLockBtn").classList.toggle("on", !!yLock);
-  render();
+  
 });
 $("barLockBtn").addEventListener("click", () => { // freeze / release the bar size (zoom changes only the span; the granularity ladder stays put)
   barLock = !barLock;
   $("barLockBtn").classList.toggle("on", barLock);
-  queueSave();
+  
 });
-$("showNdq").addEventListener("change", () => { render(); });
-$("showSpy").addEventListener("change", () => { render(); });
-$("showEarn").addEventListener("change", () => { render(); });   // show/hide earnings-announcement lines
-$("showMacro").addEventListener("change", () => { render(); });   // show/hide market-wide event lines (FOMC/OpEx/CPI/jobs)
-$("showConsol").addEventListener("change", () => { render(); });   // show/hide consolidation shading
-$("showCoil").addEventListener("change", () => { render(); });   // show/hide contraction (VCP coil) shading
-$("showSetup").addEventListener("change", () => { render(); });   // show/hide breakout-setup shading + break arrows
-$("showAbsorb").addEventListener("change", () => { render(); });   // show/hide absorption bars
-$("showTrend").addEventListener("change", () => { render(); });   // show/hide the trend ribbon
-$("showWallSig").addEventListener("change", () => { render(); });   // show/hide wall-signal arrows
-$("showWallSig2").addEventListener("change", () => { render(); });   // show/hide v2 reversal arrows
-$("showShelves").addEventListener("change", () => { render(); });   // show/hide heavy-volume VWAP shelves
-$("showVP").addEventListener("change", () => { render(); });   // toggle the volume profile
-$("vpSrc").addEventListener("change", () => { render(); });   // profile source: volume / delta / impact / $ @ VWAP / the ledgers
-$("vpBars").addEventListener("change", e => { e.target.blur(); render(); });   // profile lookback (last N candles); blur so ←/→ keep stepping the chart
+$("vpBars").addEventListener("change", e => { e.target.blur(); });   // profile lookback (last N candles); blur so ←/→ keep stepping the chart
 $("stockInterval").addEventListener("change", () => {
   navPush();
   const v = $("stockInterval").value;
@@ -5320,14 +5291,14 @@ $("stockBody").addEventListener("click", e => {    // a stacked chart's name cha
   const tb = e.target.closest(".chdr b[data-tk]"); if (!tb) { return; }
   stackMode = "";
   if (INSTR[tb.dataset.tk] && INSTR[tb.dataset.tk].synth) { chartAtCursor(tb.dataset.tk); } else { fetchTicker(tb.dataset.tk); }
-  queueSave();
+  
 });
 window.addEventListener("mousemove", e => {                                  // drag the profile divider -> resize the profile column
   if (!_gutDrag) { return; }
   const mx = d3.pointer(e, _gutDrag.el)[0];
   vpGutW = Math.round(Math.max(40, Math.min(_gutDrag.wpx * 0.5, _gutDrag.wpx - 6 - mx)));   // the state; every chart drawing the column draws it at the frame
 });
-window.addEventListener("mouseup", () => { if (_gutDrag) { _gutDrag = null; document.body.style.userSelect = ""; queueSave(); } });
+window.addEventListener("mouseup", () => { if (_gutDrag) { _gutDrag = null; document.body.style.userSelect = ""; } });
 window.addEventListener("mousemove", e => {                                  // stretch the selection rectangle
   if (!_selS) { return; }
   const mx = d3.pointer(e, _selS.el)[0];
@@ -5370,9 +5341,9 @@ $("stockBody").addEventListener("wheel", e => {    // scroll on any chart to zoo
 $("stockClose").addEventListener("click", () => { closePanel("chart"); });   // the chart header ✕ closes the Chart dock panel
 $("tradesHdr").addEventListener("click", e => {          // the panel's list-mode toggle: a real button in a real header strip
   const b = e.target.closest(".lstog"); if (!b) { return; }
-  _panelList = b.dataset.list; queueSave();
+  _panelList = b.dataset.list; 
 });
-$("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; render(); } });   // jump back to the strategy's stock
+$("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; } });   // jump back to the strategy's stock
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
@@ -5384,7 +5355,7 @@ $("tradesList").addEventListener("click", e => {
     askWindow({ around: at0, n: _slotsShown() }, { auto: false, moved: true });   // the event's candle at the window's middle; the count of slots and the candle size as they are
     return;
   }
-  if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
+  if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; return; }   // basket holding: just pin its chart (no window to zoom)
   // charts window to that place, without changing candle size or window width"): the same law as the ledger rows above - the trade's
   // midpoint lands at the centre of the CURRENT span, the bars stay their size, the backtest's window and the scrubber are untouched, and
   // ⟨ returns to where you were. The trade-zoom (its own window, its ↩ back button, Esc) is retired.
@@ -5412,7 +5383,7 @@ populateStrategySelect();
 // THE PANE'S WINDOW IS TWO MOMENTS (step 4c): _bkt = { t0, t1 } (epoch ms; t1 null = through the newest candle), shown on the two sliders as
 // slots of the CHART'S candle size (bktSlots) - a size change keeps the window and re-lays the handles; a handle move sets the moments.
 let lastA = 0, lastB = 0;                     // the window before this move (for "fix period")
-let _bkt = { t0: null, t1: null, res: "" };   // the pane's window; res = the size its handles are laid at right now
+stateNames({ _bkt: { t0: null, t1: null, res: "" } });   // the pane's window; res = the size its handles are laid at right now
 function bktRes() { return $("stockInterval").value; }
 function bktSlots() { return slotsOf(bktRes()); }   // the chart size's slots, or null while they land
 function bktLay() {                             // the handles from the moments at the current size (once per size); the moments from the handles otherwise
@@ -5463,7 +5434,6 @@ $("bktEnd").addEventListener("change", () => onBkt("end", true));
 $("bktStartDate").addEventListener("change", () => { const ix = dateToIdx($("bktStartDate").value); if (ix != null) { $("bktStart").value = ix; onBkt("start", true); } });
 $("bktEndDate").addEventListener("change", () => { const ix = dateToIdx($("bktEndDate").value); if (ix != null) { $("bktEnd").value = ix; onBkt("end", true); } });
 $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; lastB = +$("bktEnd").value; });
-$("benchPick").addEventListener("change", () => { queueSave(); });   // the benchmark chosen: the select's own field (_benchPick) - the run asks for it
 
 // panel sizing is handled by the dock splitters (dockSplit) now — the old fixed map/chart/side splitters are gone
 
@@ -5472,7 +5442,20 @@ const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["benchPick", "sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
-function saveView() {
+function viewOf() {                                // THE SAVED VIEW: every fact the layout carries across a refresh (the layout's versions read with it: a change made in place is a change)
+  const v = {};
+  for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
+  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.stackMode = stackMode; v._chartH = _chartH;
+  v.hdrCompact = _hdrCompact;     // compact header survives the refresh
+  v._paneFold = _paneFold;                                     // and each pane's fold
+  v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
+  v.bkt = { t0: _bkt.t0, t1: _bkt.t1 };                                     // the pane's window as moments (t1 null = through the newest candle: a new candle never strands it)
+  v.chartView = viewSnap();
+  v.lastSet = _lastSet;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
+  void _dockVer; void _dockLaid;
+  return v;
+}
+function writeView(json) {                         // the saved view written (its moment stamped)
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
   // tab while old dead-page tabs linger; closing an old tab later fires ITS pagehide save, which
   // would clobber the newest layout with the stale tab's state. Rule: a HIDDEN tab never
@@ -5482,20 +5465,17 @@ function saveView() {
     const cur = JSON.parse(localStorage.getItem(VIEWKEY));
     if (cur && cur._at && cur._at > _viewStamp && document.hidden) { return; }
   } catch (e) {}
-  const v = { _at: Date.now() };
-  _viewStamp = v._at;
-  for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.stackMode = stackMode; v._chartH = _chartH;
-  v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
-  v._paneFold = _paneFold;                                     // and each pane's fold
-  v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
-  v.bkt = { t0: _bkt.t0, t1: _bkt.t1 };                                     // the pane's window as moments (t1 null = through the newest candle: a new candle never strands it)
-  v.chartView = viewSnap();
-  v.lastSet = _lastSet;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
+  const v = JSON.parse(json);
+  v._at = Date.now(); _viewStamp = v._at;
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
-let _saveT = null;
-function queueSave() { if (_saveT) { return; } _saveT = setTimeout(() => { _saveT = null; saveView(); }, 500); }   // coalesce rapid renders
+function saveView() { writeView(JSON.stringify(viewOf())); }   // written now (the page hiding; the suite)
+let _saveT = null, _saveJ = null;                  // the saved view's own memory: the facts waiting to be written, and the wait
+uiView("the saved view", () => _life ? JSON.stringify(viewOf()) : null, J => {   // THE SAVED VIEW IS A VIEW: written half a second after the facts rest (a drag writes once)
+  if (!J) { return; }
+  _saveJ = J;
+  if (!_saveT) { _saveT = setTimeout(() => { _saveT = null; writeView(_saveJ); }, 500); }
+});
 window.addEventListener("pagehide", () => { try { saveView(); } catch (e) {} });   // flush the debounce on refresh/close — otherwise the last ~500ms of view changes restore stale
 function loadView() {
   let v = null; try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {}
@@ -5545,8 +5525,8 @@ function loadView() {
   if (typeof v._stripMerge === "boolean") { _stripMerge = v._stripMerge; }
   if (typeof v._impactLog === "boolean") { _impactLog = v._impactLog; }
   if (v._paneFold && typeof v._paneFold === "object") { for (const pid in FOLDS) { _paneFold[pid] = v._paneFold[pid] === true; } applyFolds(); }
-  if (v.hdrCompact === true) { document.body.classList.add("hdrc"); $("hdrClps").textContent = "⌄"; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
-  if (typeof v.stackMode === "string") { stackMode = v.stackMode; }   // the buttons' lit state and the mode's legality are the render's (syncStack)
+  if (v.hdrCompact === true) { _hdrCompact = true; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
+  if (typeof v.stackMode === "string") { stackMode = v.stackMode; }   // the buttons' lit state is a view of it
   if (v._chartH && typeof v._chartH === "object") { _chartH = v._chartH; }
   if (v.lastSet && typeof v.lastSet.t === "number") { _lastSet = { src: String(v.lastSet.src || "slider"), t: v.lastSet.t }; }
   if (v.chartView && typeof v.chartView === "object" && v.chartView.v && "a" in v.chartView.v && v.chartView.v.res) {   // the chart's window across refreshes ("live" follows new candles); one saved before the window was two moments is not converted - the default
@@ -5740,7 +5720,7 @@ function chartAtCursor(tk) {
   exitStack();
   selectedTicker = tk; _dockOpen.chart = true;
   _applyView();
-  render(); queueSave();
+  
 }
 $("rankBody").addEventListener("click", e => {
   const r = e.target.closest(".rrow"); if (!r) { return; }
@@ -5751,7 +5731,6 @@ $("rankBody").addEventListener("click", e => {
   }
   else { exitStack(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
-for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 stateRaw({ _evData: null });                       // the schedule as served (/events): macro, confirmed earnings, IPOs, dividends
@@ -5912,9 +5891,8 @@ uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from it
 $("eventsBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
+  if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; } else { fetchTicker(tk); }
 });
-$("evUniv").addEventListener("change", () => { render(); queueSave(); });
 
 // ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless, read-only) =====
 // Read-only API session (can never place/modify orders); no credentials in this repo (you log into
@@ -6071,7 +6049,7 @@ $("portRefresh").addEventListener("click", () => fetchPortfolio(true));
 $("portBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its mark and ATR come with every /portfolio poll regardless)
+  if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its mark and ATR come with every /portfolio poll regardless)
 });
 setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 
@@ -6295,7 +6273,7 @@ const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Cl
 const DOCK_EL = { map: () => $("mappane"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), books: () => $("bookspane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
 stateNames({ _dockOpen: { map: true, comove: false, chart: false, rank: false, events: false, portfolio: false, books: false, fund: false } });     // presence of the dockable panels (strategy presence = showSide); persisted - STATE: the treemap's frame and every pane's view read it
 const FOLDS = { map: "mappane", comove: "comovepane", chart: "stockpane" };   // the panes whose controls fold (2026-10-07)
-let _paneFold = { map: false, comove: false, chart: false };
+stateNames({ _paneFold: { map: false, comove: false, chart: false } });
 function applyFolds() { for (const pid in FOLDS) { const el = $(FOLDS[pid]); if (el) { el.classList.toggle("fold", !!_paneFold[pid]); } } }
 // stacks ({t: "row" | "col", sizes, kids} | {t: "stack", panels, active}) holding EVERY PANE EVER PLACED - a pane that closes keeps its
 // place, hidden (dockVisible draws the open ones: a split of one is its child, a hidden pane's share goes to its siblings for as long
@@ -6304,10 +6282,10 @@ function applyFolds() { for (const pid in FOLDS) { const el = $(FOLDS[pid]); if 
 // pane placed for the first time goes where the default layout would put it - beside the same neighbours, at the same share
 // (dockDefault, the rules that placed panes before: the starting layout and "reset layout"). The moves are pure (dockOut, dockIn,
 // dockNorm, dockVisible), rigged in the suite; _dockLog records every change.
-let _dockTree = null;                              // the layout, every placed pane (null: the default, built at the next sync)
+stateRaw({ _dockTree: null });                    // the layout, every placed pane (null: the default, placed by the dock's rule) - replaced whole, or changed in place with its version moved
 let _dockShown = null;                             // the layout drawn: the open panes (dockVisible), each split carrying its stored node and the stored places of its kids
-let _dockFocusPanel = null;                        // a pane to front at the next sync (a view button, a strategy opening)
-let _dockKey = "", _dockVer = 0, _dockDrawn = -1;  // what the dock DOM was drawn from: "" / a new version redraws it
+stateNames({ _dockFocusPanel: null });            // a pane to front (a view button, a strategy opening): the dock's rule fronts it and clears it
+stateNames({ _dockVer: 0, _dockLaid: 0 });        // THE LAYOUT'S VERSIONS: a pane placed, moved or fronted, the layout reset (the dock drawn again) - and its shares (a divider dragged: drawn already by the drag); the saved view reads both
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
   if (id === "chart") { if (stackMode) { return true; } return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
@@ -6441,7 +6419,10 @@ function dockValid(node, seen) {                  // a saved layout read back: k
 }
 const _dockLog = [];                               // THE DOCK'S FLIGHT RECORDER: every change of the layout - what happened and the layout after it (the last 300)
 function dockNote(what, open) { _dockLog.push(new Date().toISOString().slice(11, 19) + " " + what + " -> " + dockShape(open ? dockVisible(_dockTree, open) : _dockShown)); if (_dockLog.length > 300) { _dockLog.shift(); } }
-function dockSync(open) {                          // a pane opening for the first time is placed; the open ones drawn, the closed ones hidden in their places; redrawn when the layout, the open set or the chart's content changed
+const dockPresent = derive(() => ({ map: _dockOpen.map, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: panelOpen, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, books: _dockOpen.books, fund: _dockOpen.fund }));   // the panes present
+need("the dock's places", () => {                  // A PANE OPENING FOR THE FIRST TIME IS PLACED (the default layout when there is none); a pane asked to the front is fronted, and the ask cleared
+  if (!_life) { return; }
+  const open = dockPresent.value;
   if (!_dockTree) { _dockTree = dockDefault(open); _dockVer++; dockNote("default", open); }
   for (const pid of Object.keys(open)) { if (open[pid] && !dockFind(_dockTree, pid)) { _dockTree = dockPlace(_dockTree, pid, open); _dockVer++; dockNote("place " + pid, open); } }
   if (_dockFocusPanel) {
@@ -6449,12 +6430,23 @@ function dockSync(open) {                          // a pane opening for the fir
     if (f && open[_dockFocusPanel]) { const k = f.stack.panels.indexOf(_dockFocusPanel); if (f.stack.active !== k) { f.stack.active = k; _dockVer++; } }
     _dockFocusPanel = null;
   }
-  const key = [Object.keys(open).filter(k => open[k]).join(","), open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");
-  if (key !== _dockKey || _dockVer !== _dockDrawn) {
-    if (key.split("|")[0] !== _dockKey.split("|")[0]) { dockNote("shown " + key.split("|")[0], open); }
-    _dockKey = key; _dockDrawn = _dockVer; _dockShown = dockVisible(_dockTree, open); renderDock();
-  }
-}
+});
+let _dockShownKey = "";                            // the dock's own memory: the open set it drew last (its log names a change of it)
+uiView("the dock", () => {                         // THE DOCK, drawn when the layout, the open set or the chart's content changed: the open panes placed, the closed ones hidden in their places
+  if (!_life) { return null; }
+  const open = dockPresent.value;
+  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr };
+}, V => {
+  if (!V) { return; }
+  const shown = Object.keys(V.open).filter(k => V.open[k]).join(",");
+  if (shown !== _dockShownKey) { dockNote("shown " + shown, V.open); _dockShownKey = shown; }
+  _dockShown = dockVisible(V.tree, V.open); renderDock();
+});
+uiView("the dock's buttons", () => dockPresent.value, V => {   // each view button lit while its pane is present
+  $("dockMap").classList.toggle("on", V.map); $("dockComove").classList.toggle("on", V.comove); $("dockFund").classList.toggle("on", V.fund);
+  $("dockChart").classList.toggle("on", V.chart); $("dockRank").classList.toggle("on", V.rank); $("dockEvents").classList.toggle("on", V.events);
+  $("dockPort").classList.toggle("on", V.portfolio); $("dockBooks").classList.toggle("on", V.books); $("dockStrat").classList.toggle("on", V.strategy);
+});
 function renderDock() {
   const scrolled = [];                             // WHERE YOU WERE IN A LIST IS PANEL STATE: moving a node loses its scroll position (a browser fact), so every scrolled box is recorded before parking and restored after re-homing
   for (const el of $("dock").querySelectorAll("*")) { if (el.scrollTop > 0 || el.scrollLeft > 0) { scrolled.push([el, el.scrollTop, el.scrollLeft]); } }
@@ -6512,7 +6504,7 @@ function dockMove(pid, at) {                       // the drop: out of its place
   const o = dockOut(_dockTree, pid);
   _dockTree = dockIn(o.tree, pid, (at.pid && at.pid === pid) ? { edge: "right" } : at);
   const f = dockFind(_dockTree, pid); if (f) { f.stack.active = f.stack.panels.indexOf(pid); }
-  _dockVer++; _dockKey = ""; render(); dockNote("move " + pid + " to " + JSON.stringify(at)); queueSave();
+  _dockVer++; dockNote("move " + pid + " to " + JSON.stringify(at)); 
 }
 function dockStack(node) {
   const stack = document.createElement("div"); stack.className = "dstack";
@@ -6525,7 +6517,7 @@ function dockStack(node) {
       if (e.button !== 0) { return; }
       e.preventDefault();
       dockDrag(pid, e);
-      if (node.active !== k) { node.active = k; if (node.src) { node.src.active = node.src.panels.indexOf(pid); } _dockVer++; render(); queueSave(); }
+      if (node.active !== k) { node.active = k; if (node.src) { node.src.active = node.src.panels.indexOf(pid); } _dockVer++; }
     });
     const x = document.createElement("span"); x.className = "dx"; x.textContent = "✕";
     x.addEventListener("mousedown", e => { e.stopPropagation(); closePanel(pid); });
@@ -6536,7 +6528,7 @@ function dockStack(node) {
     const f = document.createElement("span"); f.className = "dfold"; f.dataset.p = fpid;
     const word = () => { f.textContent = _paneFold[fpid] ? "\u2304 controls" : "\u2303"; f.title = _paneFold[fpid] ? "show this pane's controls" : "fold this pane's controls - the picture gets the height (the treemap keeps its time controls, the chart its first row)"; };
     word();
-    f.addEventListener("click", () => { _paneFold[fpid] = !_paneFold[fpid]; applyFolds(); word(); render(); queueSave(); });
+    f.addEventListener("click", () => { _paneFold[fpid] = !_paneFold[fpid]; applyFolds(); word(); });
     tabs.appendChild(f);
   }
   stack.appendChild(tabs);
@@ -6586,7 +6578,7 @@ function dockSplit(node, idx, box) {               // draggable splitter between
     };
     const onUp = () => {
       if (node.src && node.idx) { const st = node.src, vis = node.idx.reduce((a, j) => a + st.sizes[j], 0); node.idx.forEach((j, k) => { st.sizes[j] = node.sizes[k] * vis; }); }
-      _dockDragging = false; document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); boxesTake(); render(); queueSave(); };   // flag OFF before the release render: that render is the one true re-fit
+      _dockDragging = false; document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); boxesTake(); _dockLaid++; };   // flag OFF before the release render: that render is the one true re-fit
     document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
   });
   return sp;
@@ -6601,24 +6593,25 @@ function closePanel(id) {
   else if (id === "portfolio") { _dockOpen.portfolio = false; }
   else if (id === "books") { _dockOpen.books = false; }
   else if (id === "fund") { _dockOpen.fund = false; }
-  render(); queueSave();
+  
 }
-$("dockMap").addEventListener("click", () => { _dockOpen.map = !_dockOpen.map; if (_dockOpen.map) { _dockFocusPanel = "map"; } render(); queueSave(); });
-$("dockComove").addEventListener("click", () => { _dockOpen.comove = !_dockOpen.comove; if (_dockOpen.comove) { _dockFocusPanel = "comove"; } render(); queueSave(); });
-$("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.chart; if (!_dockOpen.chart) { selectedTicker = null; } render(); queueSave(); });
-$("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } render(); queueSave(); });
-$("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } render(); queueSave(); });
-$("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } render(); queueSave(); });
-$("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } render(); queueSave(); });
+$("dockMap").addEventListener("click", () => { _dockOpen.map = !_dockOpen.map; if (_dockOpen.map) { _dockFocusPanel = "map"; } });
+$("dockComove").addEventListener("click", () => { _dockOpen.comove = !_dockOpen.comove; if (_dockOpen.comove) { _dockFocusPanel = "comove"; } });
+$("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.chart; if (!_dockOpen.chart) { selectedTicker = null; } });
+$("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } });
+$("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } });
+$("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } });
+$("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
-$("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; render(); queueSave(); });   // the default layout again
+$("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
 setInterval(() => { if (_dockOpen.books && !document.hidden) { fetchBooks(true); } }, 30000);
-$("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } render(); queueSave(); });
-$("hdrClps").addEventListener("click", () => {     // compact header: charts get the height (see the CSS block for the why)
-  const on = document.body.classList.toggle("hdrc");
+$("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } });
+stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
+$("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
+uiView("the header's size", () => _hdrCompact, on => {
+  document.body.classList.toggle("hdrc", on);
   $("hdrClps").textContent = on ? "⌄" : "⌃";
   $("hdrClps").title = (on ? "expand the full header (controls, chips, timeline)" : "compact header — collapse the map/strategy controls and the chip rows so the charts get the height. The view tabs, find box and data-freshness chip stay.") + " Saved with the layout.";
-  render(); queueSave();           // panes re-measure at the freed height on this render
 });
 if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire for the 2026-08-04 report: "clicking a period sometimes flashes the Fundamentals button cyan".
   // Four hypotheses died in the harness (dock rebuild on key change, layout-shift hover, fetch-state key
@@ -6634,33 +6627,18 @@ if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire
 }
 $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but-buried -> front it (blind-toggling here CLOSED a buried panel); front -> close
   if (!panelOpen) { panelOpen = true; _dockFocusPanel = "strategy"; }
-  else if ($("side").offsetParent == null) { _dockFocusPanel = "strategy"; _dockKey = ""; }   // buried behind another tab: rebuild with strategy fronted
+  else if ($("side").offsetParent == null) { _dockFocusPanel = "strategy"; }   // buried behind another tab: fronted
   else { panelOpen = false; }
-  sigHideApply(); render(); queueSave();
+  sigHideApply(); 
 });
 
-let _curTouch = "slider";
-function tlMark() {
-  const mk2 = document.getElementById("tlmarker");
-  const kind = paneKindOf(_curTouch);
-  if (mk2 && _life) { mk2.style.left = ((paneT(kind) - _life[0]) / (lifeEnd() - _life[0]) * 100) + "%"; }
-}
+stateNames({ _curTouch: "slider" });              // which pane's cursor was set most recently (by hand or by the play loop): the timeline's mark is its moment
+uiView("the timeline's mark", () => {
+  if (!_life) { return null; }
+  return (paneT(paneKindOf(_curTouch)) - _life[0]) / (lifeEnd() - _life[0]) * 100;
+}, x => { const mk2 = $("tlmarker"); if (mk2 && x != null) { mk2.style.left = x + "%"; } });
 let _cmvScrub = false, _cmvScrubPend = false;      // THIS FRAME COMES FROM A CONTINUOUS GESTURE (a drag of the pane's cursor, a wheel): drawn without the 380ms frame tween - the hand provides the motion; steps and play keep the glide (a semantic distinction, not a clock). The gesture marks it pending; the frame takes it
 frameRead(() => { _cmvScrub = _cmvScrubPend; _cmvScrubPend = false; });
-let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
-function _cursorFlush() {
-  if (_cursorRaf) { cancelAnimationFrame(_cursorRaf); _cursorRaf = 0; }
-  if (_cursorTmo) { clearTimeout(_cursorTmo); _cursorTmo = 0; }
-  const p2 = _cursorPend; _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
-  if (!p2.pane && !p2.map && !p2.rank && !p2.save) { return; } // the twin trigger already flushed
-  if (p2.map) { render(); }
-  if (p2.save) { queueSave(); }
-}
-function _cursorQueue(o) {                         // rAF for vsync pacing PLUS a short timeout fallback, whichever fires first (the hidden-tab lesson, again: an occluded tab throttles rAF to ~1Hz or zero, and a queue that only rAF can drain would freeze the pane - the same freeze the tween's self-expiring deadline already guards). The timeout is presentation pacing, not a data wait.
-  for (const k2 in o) { if (o[k2]) { _cursorPend[k2] = true; } }
-  if (o.pane && o.scrub) { _cmvScrubPend = true; }   // the clustering pane's next frame comes from a continuous drag: drawn without the frame tween
-  if (!_cursorRaf && !_cursorTmo) { _cursorRaf = requestAnimationFrame(_cursorFlush); _cursorTmo = setTimeout(_cursorFlush, 48); }
-}
 // their own date - moving one never moves another, and scrolling the chart never moves a cursor. Each records the moment it was set to; pressing
 // "sync" puts every pane at the moment set last (_lastSet) - one rule, no branches. The chart marks that moment with its cursor line.
 stateNames({ _lastSet: null });                   // { src: "slider" | "cmSlider" | "rankSlider" | "chart", t } - the moment set last (epoch ms), and by which pane
@@ -6675,27 +6653,39 @@ function chartMomentOf() {                         // the moment the chart's win
 function chartMoved() {
   if (!_life || (_quiz && !_quiz.revealed)) { return; }
   _lastSet = { src: "chart", t: chartMomentOf() };
-  queueSave();
+  
 }
 function syncCursor(srcId, opts) {                 // a pane's slider moved: that pane repaints, and its close is the moment set last. Mirrors nothing (sync is the button). opts.scrub marks a continuous drag (tween skipped)
   _curTouch = srcId;
   _lastSet = { src: srcId, t: paneT(paneKindOf(srcId)) };   // the pane's moment
-  tlMark();
-  const scrub = !!(opts && opts.scrub);
-  if (srcId === "cmSlider") { _cursorQueue({ pane: true, save: true, scrub }); }
-  else if (srcId === "rankSlider") { _cursorQueue({ rank: true, save: true, scrub }); }
-  else { _cursorQueue({ save: true, scrub }); }
-                    // the chart's cursor line marks the moment set last
+  if (srcId === "cmSlider" && opts && opts.scrub) { _cmvScrubPend = true; }   // the clustering pane's next frame comes from a continuous drag: drawn without the frame tween
 }
 function syncAll() {                               // THE SYNC BUTTON: every pane at the moment set last - each slider at the last close at or before it, the chart's middle on it (ending at the newest candle when that is nearer than half the window)
   if (!_lastSet || !_life || (_quiz && !_quiz.revealed)) { return; }
   const t = _lastSet.t;
-  for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); }
-  applyCursorRange("map"); applyCursorRange("rank");   // every pane at the moment itself, its thumb laid at once (a pane not on screen has no render to lay it)
-  tlMark();
+  for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); }   // every pane at the moment itself (each cursor's view lays its slider)
+  
   if (selectedTicker && view.a != null) { askWindow({ around: t, n: _slotsShown() }, { auto: false }); }   // the chart's middle slot on the moment (live when that reaches the newest candle), its count of slots kept
-  _cursorQueue({ map: true, pane: true, rank: true, save: true });
+  }
+function paneCursor(kind, name) {                  // A PANE'S CURSOR: its slider laid from its moment in the range its windows allow (a view - its notches the slots of its size, its title the range in words); a moment outside the range clamped to the bound (a rule: the clamped moment is the cursor's)
+  need(name + "'s cursor in its range", () => {
+    if (!_life || !paneSlots(kind)) { return; }
+    const was = _cur[kind], t = paneT(kind);
+    if (was != null && t !== was) { _cur[kind] = t; }
+  });
+  uiView(name + "'s cursor", () => {
+    if (!_life || !paneSlots(kind)) { return null; }
+    const r = cursorRange(kind);
+    return { lo: r.lo, hi: r.hi, k: Math.max(r.lo, Math.min(r.hi, slotHolding(paneRes(kind), paneT(kind)))), text: r.text };
+  }, V => {
+    const el = $(PANES[kind].slider); if (!el || !V) { return; }
+    if (el.dataset.doc == null) { el.dataset.doc = el.title; }
+    el.min = V.lo; el.max = V.hi;
+    if (+el.value !== V.k) { el.value = V.k; }
+    el.title = "cursor " + V.text + "\n" + el.dataset.doc;
+  });
 }
+paneCursor("map", "the treemap"); paneCursor("rank", "the List"); paneCursor("pane", "the clustering pane");
 function cursorRange(kind) {
   const S = paneSlots(kind), res = paneRes(kind);
   if (!S) { return { lo: 0, hi: 0, text: "the slots of " + sizeWords(res) + " candles are on their way" }; }
@@ -6732,20 +6722,6 @@ function cursorRange(kind) {
   const text = "from " + nyLabel(loT) + (whyLo === "since freeze" ? " (after the freeze)" : whyLo ? " (" + lo + " candles of history for " + whyLo + ")" : "") + " to " + nyLabel(hiT) + (whyHi ? " (" + (last - hi) + " candles after the cursor for " + whyHi + ")" : " (the newest moment)");
   return { lo, hi, loT, hiT, text };
 }
-function applyCursorRange(kind) {                  // THE CURSOR'S LEGAL RANGE on its moment: a moment outside the range its windows allow is clamped to the bound; the slider is laid from the moment (its notches the unit's slots, its bounds the legal ones)
-  const el = $(PANES[kind].slider), S = paneSlots(kind);
-  if (!S) { return { lo: 0, hi: 0, text: "", moved: false, pending: true }; }   // the slots of this unit are on their way: the control keeps its value until they land
-  if (el.dataset.doc == null) { el.dataset.doc = el.title; }
-  const r = cursorRange(kind), was = _cur[kind], t = paneT(kind);
-  const moved = was != null && t !== was;
-  if (moved) { _cur[kind] = t; }
-  el.min = r.lo; el.max = r.hi;
-  const k = Math.max(r.lo, Math.min(r.hi, slotHolding(paneRes(kind), t)));
-  if (+el.value !== k) { el.value = k; }
-  el.title = "cursor " + r.text + "\n" + el.dataset.doc;
-  r.moved = moved;
-  return r;
-}
 function mapWin() { return $("tileWindow").value || "-21"; }   // the TILING window: a count of candles of the tile size back from the cursor, laid by the server
 function rankWin() { return $("rankWindow").value || "-21"; }   // the List's OWN trailing window (window-ownership design) — never the map's
 function winWords(w) { if (!w) { return ""; } if (w[0] === "@") { return "since " + nyDate(+w.slice(1)); } return w[0] === "+" ? w.slice(1) + " candles forward" : "over " + w.slice(1) + " candles"; }
@@ -6774,7 +6750,7 @@ function cmUniverseLabel() { return uniLabel(cmUniverse()); }   // one naming of
 const _cmwS = lazyStore((win, res, b, prev, set, cad) => "/world?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + (prev != null ? "&prev=" + prev : "") + (cad ? "&cad=" + encodeURIComponent(cad) : ""), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } if (d && d.root) { rawTree(d.root); } return d; }, null);
 stateRaw({ _cmwPrevLay: null });                  // the last PAINTED frame's layout {b, items, kind}: what the next window inherits from (written by the picture's draw, read by the tree's need)
 stateRaw({ _predMeta: null });                    // the ledgers on this machine (/predict?meta=1 at boot): none -> the prediction controls are not conjured
-const _predV = lazyStore((win, res, b, h, set, run) => "/predict?set=" + (set || "world") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&h=" + encodeURIComponent(h) + (run ? "&run=" + run : ""), d => d, () => { render(); });   // the net's answers for a structure's nodes over the forward window h (+size): {values: {nodeId: {p, y}}, ...}; the land repaints whichever pane asked
+const _predV = lazyStore((win, res, b, h, set, run) => "/predict?set=" + (set || "world") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&h=" + encodeURIComponent(h) + (run ? "&run=" + run : ""), d => d, null);   // the net's answers for a structure's nodes over the forward window h (+size): {values: {nodeId: {p, y}}, ...}; the land repaints whichever pane asked
 function _predRun() { return (_predMeta && _predMeta.runs && _predMeta.runs.length) ? _predMeta.runs[_predMeta.runs.length - 1].run : null; }
 function _predShow() {                             // THE CONJURING LAW: the clustering pane's prediction controls exist only where the net has answers - a ledger on this machine (the treemap's are its controls' view)
   const on = !!_predRun();
@@ -7443,7 +7419,7 @@ need("the treemap's control rules", () => {        // THE CONTROLS' RULES: what 
   const g = mapKind(), clu = g === "tree" || g === "flat", predOn = mapPredOn();
   void $("mapUniverse").value; void $("sizeMetric").value; void $("colorMetric").value; void $("cluOrder").value; void $("mapFreeze").checked; void $("mapPredict").value;
   untracked(() => {
-    if (!clu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); queueSave(); }   // the freeze belongs to the clusters: leaving the grouping releases it - no state behind a control that is not shown
+    if (!clu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); }   // the freeze belongs to the clusters: leaving the grouping releases it - no state behind a control that is not shown
     if (!predOn && $("mapPredict").value !== "off") { $("mapPredict").value = "off"; }   // the net's answers where a ledger answers, else off
     applyUniverseMetricOptions();                  // under a universe of funds the fundamentals are absent, and a select left on one moves to the measure every atom has
     if (!["tree", "alpha", "measure"].includes($("cluOrder").value)) { $("cluOrder").value = "tree"; }   // the order is one of its options
@@ -7784,7 +7760,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     }
   }
   svg.selectAll("*").remove();
-  const slide = V.anim && !window.__forceSync && _mapPrevPos.size > 0;
+  const slide = V.anim && !window.__noSlide && _mapPrevPos.size > 0;
   const prevPos = _mapPrevPos; _mapPrevPos = new Map();
   const secMean = d => d3.mean(d.leaves(), L => L.data.row.cl);
   const gsAgg = d => d.data.score != null ? d.data.score : secMean(d);   // a territory's served composite, else its members' equal-weight mean
@@ -8314,81 +8290,44 @@ uiView("the clustering pane's date", () => {
   if (V.shown && V.shown !== V.want) { el.textContent = V.shown + " → " + V.want; el.style.color = tone("amber"); }
   else { el.textContent = V.want; el.style.color = ""; }
 });
-need("the clustering pane's cursor in its range", () => {   // A MOMENT OUTSIDE THE RANGE THE PANE'S WINDOWS ALLOW IS CLAMPED TO THE BOUND (cursorRange): the clamped moment is the cursor's
-  if (!_life || !paneSlots("pane")) { return; }
-  const was = _cur.pane, t = paneT("pane");
-  if (was != null && t !== was) { _cur.pane = t; }
-});
-uiView("the clustering pane's cursor", () => {      // THE PANE CURSOR'S SLIDER, laid from its moment: its notches the slots of its size, its ends the range its windows allow, its title the range in words
-  if (!_life || !paneSlots("pane")) { return null; }
-  const r = cursorRange("pane");
-  return { lo: r.lo, hi: r.hi, k: Math.max(r.lo, Math.min(r.hi, slotHolding(paneRes("pane"), paneT("pane")))), text: r.text };
-}, V => {
-  const el = $("cmSlider"); if (!el || !V) { return; }
-  if (el.dataset.doc == null) { el.dataset.doc = el.title; }
-  el.min = V.lo; el.max = V.hi;
-  if (+el.value !== V.k) { el.value = V.k; }
-  el.title = "cursor " + V.text + "\n" + el.dataset.doc;
-});
 function paneFrameReady() { return paneGate.value.ready; }   // the gate in question form, for the play loop
-function render() {
-  if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
-  syncStack();                                     // the clusters button while the treemap shows all clusters; the lit button; a mode without its grouping steps aside
-  const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
-  if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
-  else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
-  const dockPresent = { map: _dockOpen.map, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: panelOpen, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, books: _dockOpen.books, fund: _dockOpen.fund };
-  $("dockMap").classList.toggle("on", dockPresent.map);
-  $("dockComove").classList.toggle("on", dockPresent.comove);
-  $("dockFund").classList.toggle("on", dockPresent.fund);
-  $("dockChart").classList.toggle("on", dockPresent.chart);
-  $("dockRank").classList.toggle("on", dockPresent.rank);
-  $("dockEvents").classList.toggle("on", dockPresent.events);
-  $("dockPort").classList.toggle("on", dockPresent.portfolio);
-  $("dockBooks").classList.toggle("on", dockPresent.books);
-  $("dockStrat").classList.toggle("on", dockPresent.strategy);
-  dockSync(dockPresent);                          // build / rehome panels before anything draws into them
-  if (dockPresent.rank && paneSlots("rank")) {
-    applyCursorRange("rank");                      // the List's cursor inside its legal range (its rows, its line and its date are its views')   // the List's asks end with its render: what follows in the pass is no pane's
-  }
-  tlMark();
-   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
-  const stockT = _shownStock, showStock = chartable(stockT);   // the chart's subject (derived: the pick, the Signal test's stock, or what another strategy holds)
-  const fall = !showStock && !stackMode && chartable(_chartFallT);   // the stack pressed off with nothing charted: SPY's chart, shown (the dock counts it as content)
-  _chartWantT = (dockPresent.chart && (showStock || stackMode || fall) && $("stockBody").clientWidth > 0) ? (stockT || (fall ? _chartFallT : held("SPY"))) : null;   // THE CHART AREA WANTS A LIST led by this subject - the list's need, model and views do the rest (THE CHART LIST IS STATE, VIEW-MODELS AND VIEWS, 2026-11-01)   // a stack draws with no selected stock (the lead is SPY); a stack turned off with nothing selected falls through to SPY's chart
-  queueSave();
-  if (window.__forceSync) { flush(); }            // tests only: the views drawn NOW (frames are frozen in a hidden tab); a reader's page draws them at the frame
-}
+need("the chart opens for a pick", () => {        // AN EXPLICIT PICK OPENS THE CHART PANEL (and a loaded pick clears a stale fetch's state); a fetch in flight opens it, so its "fetching…" placeholder is seen
+  if (!_life) { return; }
+  if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }
+  else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }
+});
+const _stockBox = boxOf($("stockBody"));          // the chart area's box: a list is wanted only where it can be drawn
+derivedNames({ _chartWantT: () => {               // THE CHART AREA WANTS A LIST led by this subject - the list's need, model and views do the rest (THE CHART LIST IS STATE, VIEW-MODELS AND VIEWS): the chart's subject (the pick, the Signal test's stock, or what another strategy holds), the stack, or - the stack pressed off with nothing charted - SPY's chart
+  if (!_life) { return null; }
+  const stockT = _shownStock, showStock = chartable(stockT), fall = !showStock && !stackMode && chartable(_chartFallT);
+  return (_dockOpen.chart && (showStock || stackMode || fall) && _stockBox.w > 0) ? (stockT || (fall ? _chartFallT : held("SPY"))) : null;
+} });
 
 // --- controls ---
-// (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["mapCurRes", "rankCurRes", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "sizeMetric", "sizeParamN", "colorMetric", "colorParamN", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
-  .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
-for (const cid of ["cmCurRes", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { queueSave(); }); }
 $("cmFreeze").addEventListener("input", () => {  // FREEZE: pin the structure date at the cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again - the cursor's own window is adopted by the pane's tree need (cached, or computed with the hold note)
   const on = $("cmFreeze").checked;
   $("cmFreezeAt").value = on ? String(paneT("pane")) : "";   // the freeze is a moment: the cursor slot's end
   cmFreezeOption(on, on ? nyDate(+$("cmFreezeAt").value - 1) : "");
-  queueSave();
+  
 });
 $("colorOffset").addEventListener("input", () => { const v2 = $("colorOffset").value; if (v2 !== "freeze") { _colorOffsetBefore = v2; } }, true);   // remember the colour window chosen by hand: unfreezing puts it back
 $("mapFreeze").addEventListener("input", () => {   // FREEZE: pin the map's structure date at its cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again
   const on = $("mapFreeze").checked;
   $("mapFreezeAt").value = on ? String(paneT("map")) : "";   // the freeze is a moment: the cursor slot's end
   mapFreezeOption(on, on ? nyDate(+$("mapFreezeAt").value - 1) : "");
-  render(); queueSave();
+  
 });
 $("cmSlider").addEventListener("input", () => { thumbSet("pane"); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
 $("rankSlider").addEventListener("input", () => { thumbSet("rank"); syncCursor("rankSlider", { scrub: true }); });
-$("slider").addEventListener("input", () => { thumbSet("map"); render(); syncCursor("slider", { scrub: true }); });
+$("slider").addEventListener("input", () => { thumbSet("map"); syncCursor("slider", { scrub: true }); });
 $("syncBtn").addEventListener("click", e => { e.currentTarget.blur(); syncAll(); });
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor
-for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; render(); } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
+for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
 $("mapUniverse").addEventListener("change", () => {
   if ($("mapUniverse").value !== "sp500" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // a wider view defaults to a size EVERY name has (no shares gap; a fund has no market cap at all)
   applyUniverseMetricOptions();                    // under the world universe the fundamentals are not offered (FUND_METRICS)
-  render(); queueSave();                            // the universe is a VIEW setting like every other control: it survives a refresh (it never did — the one control missing from VIEW_IDS)
+                             // the universe is a VIEW setting like every other control: it survives a refresh (it never did — the one control missing from VIEW_IDS)
 });
 $("play").addEventListener("click", () => {
   if (playing) { playing = null; $("play").textContent = "▶"; return; }
@@ -8406,7 +8345,7 @@ $("play").addEventListener("click", () => {
   const tick = () => {
     if (playing !== tok) { return; }
     if (paneCur("map") >= cursorRange("map").hi) { playing = null; $("play").textContent = "▶"; return; }   // play stops at the cursor's legal end (a forward window's room, or the newest moment)
-    paneStep("map", 1); render(); syncCursor("slider");   // one unit of "move by" a frame
+    paneStep("map", 1); syncCursor("slider");   // one unit of "move by" a frame
     const t0 = performance.now();
     const waiter = setInterval(() => {
       if (playing !== tok) { clearInterval(waiter); return; }
@@ -8423,12 +8362,12 @@ $("play").addEventListener("click", () => {
 });
 function step(dir) {
   if (playing) { playing = null; $("play").textContent = "▶"; }
-  paneStep("map", dir); render(); syncCursor("slider");
+  paneStep("map", dir); syncCursor("slider");
 }
 function cmStepBy(dir) {
   if (_cmPlaying) { _cmPlaying = null; $("cmPlay").textContent = "▶"; }
   paneStep("pane", dir);
-  _cursorQueue({ pane: true, save: true }); syncCursor("cmSlider");
+  syncCursor("cmSlider");
 }
 $("cmBack").addEventListener("click", () => cmStepBy(-1));
 $("cmFwd").addEventListener("click", () => cmStepBy(1));
@@ -8440,7 +8379,7 @@ $("cmPlay").addEventListener("click", () => {      // SYNCHRONOUS FRAME, the pan
     if (_cmPlaying !== tok) { return; }
     if (paneCur("pane") >= cursorRange("pane").hi) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }   // play stops at the pane cursor's legal end
     paneStep("pane", 1);
-    _cursorQueue({ pane: true }); syncCursor("cmSlider");   // pane paint via the coalescer (tween kept - play is discrete); the shared date follows while sync is on
+    syncCursor("cmSlider");   // pane paint via the coalescer (tween kept - play is discrete); the shared date follows while sync is on
     const t0 = performance.now();
     const waiter = setInterval(() => {
       if (_cmPlaying !== tok) { clearInterval(waiter); return; }
@@ -8485,7 +8424,7 @@ $("watchAdd").addEventListener("click", e => {
     fetch("/watchlist?remove=" + encodeURIComponent(tk), { method: "POST" })
       .then(r => r.json())
       .then(d => {
-        if (d.ok) { _permWatch.delete(tk); renderWatchlist(); render(); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
+        if (d.ok) { _permWatch.delete(tk); renderWatchlist(); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
         else { say(tk + ": NOT REMOVED — " + (d.error || "failed")); }
       })
       .catch(() => { say(tk + ": NOT REMOVED — watchlist server unreachable"); });
@@ -8495,7 +8434,7 @@ $("watchAdd").addEventListener("click", e => {
   fetch("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })   // ONE path for every name (S&P or not): the server file, or a loud failure — never a silent local-only save
     .then(r => r.json())
     .then(d => {
-      if (d.ok) { _permWatch.add(tk); renderWatchlist(); render(); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
+      if (d.ok) { _permWatch.add(tk); renderWatchlist(); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
       else { say(tk + ": NOT SAVED — " + (d.error || "add failed")); }
     })
     .catch(() => { say(tk + ": NOT SAVED — watchlist server unreachable"); });
@@ -8524,7 +8463,7 @@ function startQuiz() {
     selectedTicker = qz.ticker;
     askWindow({ end: qz.cut, n }, { auto: false });   // the window ends at the cut (a moment: the end of the dealt trading day); the candle size as it is
     yLock = null; $("yLockBtn").classList.remove("on");
-    render();
+    
     quizBar();
   }).catch(e => { _quizBusy = false; say("quiz: " + String(e).slice(0, 80)); });
 }
@@ -8539,7 +8478,7 @@ function quizGuess(dir) {                           // dir "up"/"down" = a score
     if (dir) { q.correct = (dir === "up") === (ret >= 0); _quizScore.n++; if (q.correct) { _quizScore.w++; } }
     else { q.shown = true; }                                                   // "show answer": revealed but not scored
     view = { ...view, b: d.live ? "live" : d.after }; _applyView();   // reveal the outcome: the window's start stays, its end moves to the moment the server names (ten trading days past the horizon, or live); the candle size as it is
-    render();
+    
     quizBar();
   }).catch(e => { _quizBusy = false; say("quiz: " + String(e).slice(0, 80)); });
 }
@@ -8568,7 +8507,7 @@ function quizBar() {
       <span style="color:var(--ink-5)">over ${lbl}${q.died ? " (delisted!)" : ""} · dotted line = the cut</span>
       ${sc} <button id="quizAgain">🎲 again</button><button id="quizDone">done</button>`;
     $("quizAgain").addEventListener("click", startQuiz);
-    $("quizDone").addEventListener("click", () => { _quiz = null; quizBar(); render(); });
+    $("quizDone").addEventListener("click", () => { _quiz = null; quizBar(); });
   }
 }
 $("quizBtn").addEventListener("click", startQuiz);
@@ -8594,7 +8533,7 @@ function wallCaseJump() {
 $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
-let _fetchWant = null, _fetchErr = null;           // in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
+stateNames({ _fetchWant: null, _fetchErr: null });   // the in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection
 function servedGroup(t) {                          // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a ⌀ group's members, birth, purchase and chosen moment as the server computed them from the record's recipe - read from a landed entry of that recipe in the candle store (every size's reply carries the same); null until one has landed
   const s = INSTR[t];
   if (!s || !s.synth) { return null; }
@@ -8627,26 +8566,26 @@ function chartGroupAvg(name, recipe, srcLbl) {
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
   _fetchWant = q; _fetchErr = null;
   const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
-  if (chartIt) { exitStack(); selectedTicker = q; render(); }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
+  if (chartIt) { exitStack(); selectedTicker = q; }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   say(q + ": loading from the dataset…");
   fetch("/members?find=" + encodeURIComponent(q))   // THE ONE READING OF A NAME (2026-10-08, dataset_query.resolve): an id as itself; a ticker - a broker's symbol, an events row's - the security holding it (exactly, else its upper case), else its last carrier
     .then(r => r.json())
     .then(d => {
       if (d && d.error) { throw new Error(d.error); }
       const rec = (d.members || [])[0];
-      if (!rec) { _fetchErr = q + ": not in the dataset"; say(_fetchErr); if (_fetchWant === q) { render(); } return; }
+      if (!rec) { _fetchErr = q + ": not in the dataset"; say(_fetchErr); return; }
       rec.extra = true;
       if (!INSTR[rec.t]) { INSTR[rec.t] = rec; }
       if (_fetchWant === q && rec.t !== q) { _fetchWant = rec.t; if (selectedTicker === q) { selectedTicker = rec.t; } q = rec.t; }   // the name handed over was a ticker: from here on the security is its id
       if (!extras.some(s => s.t === q)) { rec.session = true; extras.push(rec); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
       if (_fetchWant === q) {                       // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
         _fetchWant = null;
-        if (chartIt) { selectedTicker = q; render(); }   // keep the current window/period — the searched stock shows the same dates
+        if (chartIt) { selectedTicker = q; }   // keep the current window/period — the searched stock shows the same dates
         say(tickerOf(q) + " loaded (session only — add to watchlist.txt to keep)" + (chartIt ? "" : " · chart NOT opened — the " + _viewShowing() + " is showing (open Chart to chart it)"));
         if (!chartIt) { pointAt(q); }
       }
     })
-    .catch(e => { _fetchErr = q + ": " + ((e && e.message) || "fetch failed (server unreachable)"); say(_fetchErr); if (_fetchWant === q) { render(); } });
+    .catch(e => { _fetchErr = q + ": " + ((e && e.message) || "fetch failed (server unreachable)"); say(_fetchErr); });
 }
 function chartMayOpen() {
   return _dockOpen.chart || !(_dockOpen.map || _dockOpen.comove);
@@ -8655,13 +8594,13 @@ function _viewShowing() { return _dockOpen.map ? "treemap" : "clustering pane"; 
 function pickName(tk, where) {                     // ONE pick for the search and the watchlist chip: chart it where the law allows, else only POINT at it (the tile pulses, the box named by it flashes, the pane zooms) and SAY the chart stayed closed
   if (chartMayOpen()) {
     exitStack();
-    if (selectedTicker !== tk) { selectedTicker = tk; render(); }   // the render opens the Chart dock (the render's own rule) or re-points the open chart; a pick keeps the current window
+    if (selectedTicker !== tk) { selectedTicker = tk; }   // a pick opens the Chart dock (its rule) or re-points the open chart; a pick keeps the current window
     if (where) { say(tk + " pinned" + where); }
     pointAt(tk);
     return true;
   }
   say(tk + where + " · chart NOT opened — the " + _viewShowing() + " is showing and opening a dock would move its tiles (open Chart to chart it)");
-  render();
+  
   pointAt(tk);                                     // there it is, and nothing else moves
   return false;
 }
@@ -8739,9 +8678,8 @@ const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk)
 tl.addEventListener("click", e => {
   const r = tl.getBoundingClientRect();
   { const S = paneSlots("map"), t = _life[0] + (e.clientX - r.left) / r.width * (lifeEnd() - _life[0]); if (S) { paneSet("map", S.ends[Math.max(0, slotBegunBy(paneRes("map"), t))]); } }   // the timeline spans the life's moments: the cursor at the end of the unit's slot holding the moment clicked
-  render(); syncCursor("slider");
+  syncCursor("slider");
 });
-window.addEventListener("resize", render);
 
 // ===== BOOT — the app QUERIES the server for its universe's MEMBERSHIP + METADATA (/members: the
 // calendar + one identity record per S&P member on any day; the benchmarks' records by name), then draws.
@@ -8795,7 +8733,7 @@ async function boot() {
     Object.assign(_sizeWords, j.words || {});
     fillWindows();                                              // the window menus relabelled in the server's words (values kept)
     for (const o2 of $("indSres").options) { if (o2.value) { o2.textContent = sizeWords(o2.value); } }   // the source size menu says each size as the labels do
-    render();
+    
   }).catch(() => {});
   await slotsLoad("1D");                                          // THE TRADING DAYS' SLOTS: every pane's default cursor size, and the Strategy pane's day grid until step 4c
   if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window: the last six months the market traded, ending now (the suite waits for it)
@@ -8806,13 +8744,13 @@ async function boot() {
     band.style.left = ((ev.s - _life[0]) / span * 100) + "%";
     band.style.width = ((ev.t - ev.s) / span * 100) + "%";
     band.title = `${nyDate(ev.s)} → ${nyDate(ev.t - 1)}   ${(ev.dep * 100).toFixed(0)}%`;
-    band.addEventListener("click", e => { e.stopPropagation(); const S = paneSlots("map"); if (S) { paneSet("map", S.ends[slotEndedBy(paneRes("map"), ev.t)]); } render(); });
+    band.addEventListener("click", e => { e.stopPropagation(); const S = paneSlots("map"); if (S) { paneSet("map", S.ends[slotEndedBy(paneRes("map"), ev.t)]); } });
     tl.appendChild(band);
   });
   renderDataStatus(); _checkDataStatus(); setInterval(_checkDataStatus, 180000);
   renderWatchlist();                                            // empty chips until the server list lands
   loadView();
-  render();                                                     // treemap + chart up NOW — they don't need the watchlist extras
+                                                      // treemap + chart up NOW — they don't need the watchlist extras
   // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
   // the S&P set, so QUERY their records from the one source (/members?names=) and fold into INSTR — the
   // whole watchlist charts instantly (its candles come from /candles like every name), never treemap boxes.
@@ -8825,7 +8763,7 @@ async function boot() {
       const got = await fetch("/members?names=" + want.map(encodeURIComponent).join(",")).then(r => r.json());
       for (const rec of (got.members || [])) { rec.extra = true; INSTR[rec.t] = rec; extras.push(rec); }   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
     }
-    renderWatchlist(); render();
+    renderWatchlist(); 
   } catch (e) { /* watchlist offline -> S&P still fully usable */ }
   if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
     const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
