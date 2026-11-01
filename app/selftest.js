@@ -2299,6 +2299,21 @@
     finally { $("cmColorWin").value = wasWin; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush(); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "the pane's first frame holds until its colours land: the wait line, never a grey structure", note);
   });
+  // it, a study of two steps of the pane's own clock on the S&P 500 - each frame landed and named by its window's end, matched by the
+  // server against the frame before it (its lineage's moment), its continuing masses' displacement measured; the pane as it was after.
+  await step("the continuity study runs: two steps of the clustering pane's own clock, each frame named by its window's end and matched by the server against the frame before it, its continuing masses measured, the pane restored", async () => {
+    let ok = false, note = "";
+    const curWas = _cur.pane, uniWas = $("cmUniverse").value, nodeWas = $("cmNode").value, openWas = _dockOpen.comove;
+    try {
+      if (!window.__study) { await new Promise((res, rej) => { const sc = document.createElement("script"); sc.src = "study.js?v=" + Date.now(); sc.onload = res; sc.onerror = () => rej(new Error("study.js did not load")); document.body.appendChild(sc); }); }
+      const rec = await __study.run(2, { universe: "sp500", timeout: 300000 });
+      const restored = _cur.pane === curWas && $("cmUniverse").value === uniWas && $("cmNode").value === nodeWas && _dockOpen.comove === openWas;
+      const framed = rec.frames.length === 3 && rec.frames.every((f, i) => typeof f.b === "number" && (i === 0 || f.b > rec.frames[i - 1].b));
+      ok = !rec.err && framed && rec.steps.length === 2 && !!rec.summary && rec.summary.masses.n > 0 && restored;
+      note = (rec.err ? "error: " + rec.err : __study.brief(rec)) + " · frames " + rec.frames.map(f => f.at).join(" -> ") + " · the pane restored " + restored + " · " + rec.secs + " s";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "the continuity study runs: two steps of the clustering pane's own clock, each frame named by its window's end and matched by the server against the frame before it, its continuing masses measured, the pane restored", note);
+  });
 
 
   // visible box (masses at every depth; every box under all clusters) wears the mean of its members' colour values through the
