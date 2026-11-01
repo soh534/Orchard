@@ -6098,7 +6098,7 @@ setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "vis
 // assumed), the screen fit, hover / find / zoom. Static by design: it does NOT ride the cursor — it answers
 // "who moves with whom", not "when". (The JS twin of the structure — _cmvCompute / cmvMedoid / _cmvLouvain —
 // was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
-let _cmv = { key: "", state: "idle", nodes: null, C: null, M: 0, iter: 0, hover: -1 };
+stateNames({ _cmvHover: -1 });                     // the clustering pane's object under the pointer (its index in the drawn hit list): the picture marks it and says what it is
 let _cmvShown = null;
 let _cmvTweenLive = 0;                             // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own and the next repaint simply lands the final frame.
 function _cmvHash(t) {                             // FNV-1a over the ticker -> [0,1): the seed's jitter source. Same name, same nudge, every visit, every machine.
@@ -6111,7 +6111,6 @@ const _gsS = lazyStore(
   (kind, sw, metric, j, w, set, res) => "/gderive?name=" + metric + "&kind=" + kind + "&" + structQ(sw) + "&b=" + j + "&" + (String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)) + "&set=" + (set || "sp500") + (res ? "&res=" + encodeURIComponent(res) : ""),   // metric as its tiles) — /gderive per (partition = a structure {win, res, b} as structKey writes it, measure window, metric, size): comove.group_scores
   d => ({ undef: !!d.undef, values: d.values || {} }),
   null);                                           // a landed score set is read by its address (the treemap's model)              // a landed score set is a frame input: repaint resolves the held frame
-function _cmvRepaint() { if (_dockOpen.comove) { drawComoveView(); asking(null); } }   // the clustering pane repaints itself; the treemap and the clusters stack follow the store
 function rawTree(nd) { markRaw(nd); for (const c of (nd.children || [])) { rawTree(c); } }   // a tree's nodes are data: compared by identity, never proxied
 function _cmvPulse(sel) {
   if (sel.empty()) { return; }
@@ -6127,10 +6126,11 @@ function _cmvPulse(sel) {
 }
 function worldFind(q) {
   const el = $("comovemap");
-  if (!_cmw.lay || !_cmw.vis || !el.clientWidth) { return false; }
+  const vis = paneVis.value;
+  if (!_cmw.lay || !vis || !el.clientWidth) { return false; }
   const it = _cmw.lay.items.get(q);
   if (!it || !it.t) { say(q + " — not on the world map this window (below the liquidity floor, or unlisted then)"); return false; }
-  const shown = new Set(_cmw.vis.ids);            // what the camera draws right now: composite dots (node ids) and open atoms (tickers)
+  const shown = new Set(vis.ids);            // what the camera draws right now: composite dots (node ids) and open atoms (tickers)
   let vid = q, hop = it;
   while (!shown.has(vid) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid = hop ? hop.id : vid; }
   _cmvPulse(d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid));
@@ -6253,77 +6253,55 @@ function mapFreezeOption(on, date) {               // the conjured colour option
   }
   const lbl = $("mapFreezeLbl"); if (lbl) { lbl.textContent = on ? "as of " + date : ""; }
 }
-function cmAtSync() {
-  const el2 = $("cmAt"); if (!el2) { return; }
-  const want = paneLabel("pane");
-  const shown = _cmvShown && _cmvShown.date;
-  if (shown && shown !== want) { el2.textContent = shown + " \u2192 " + want; el2.style.color = tone("amber"); }
-  else { el2.textContent = want; el2.style.color = ""; }
-}
-function drawComoveView() {
-  asking("comove");
-  if (_life && paneSlots("pane") && $("cmSlider")) { if (applyCursorRange("pane").moved) { cmAtSync(); } }   // the pane's cursor range follows ITS windows, applied wherever the pane paints (its selects repaint the pane without render)
-  if (!_life || !paneSlots("pane")) { return; }    // the slots of the pane's cursor size are on their way: the land repaints
-  const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
-  if (!W || !H) { return; }                        // parked behind another tab
-  if (_dockDragging && _cmvShown && _cmvShown.w) { // divider drag = a PROJECTION change: stretch the existing picture (one CSS transform per frame); the ONE true re-fit runs on release (onUp's render)
-    el.style.transformOrigin = "0 0";
-    el.style.transform = "scale(" + (W / _cmvShown.w) + "," + (H / _cmvShown.h) + ")";
-    return;
-  }
-  if (el.style.transform) { el.style.transform = ""; }
-  if (!el._cmvBound) {                             // bound ONCE on the persistent svg — per-circle enter/leave died on rebuild-under-pointer and the highlight stuck ("make the selection response disappear when cursor gets off the node")
-    el._cmvBound = true;
+function bindComove(el) {                          // THE PANE'S HAND: pick, pan (the picture's own camera, applied at once), zoom (state: the level of detail), hover (state) - bound once
     const pick = ev => {                           // pointer -> WORLD coords through the CURRENT STRATEGY's camera (paneZ); slop stays 3 SCREEN px
-      const z = paneZ(), wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;   // bound to the ELEMENT's lifetime: a frame reset must never crash a mouse move
-      let best = -1, bd = 1e9;
-      const hits = _cmw.hit || [];   // the hit array carries the strategy's meaning; the hover slot is shared transient UI
-      for (const q of hits) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
-      return best;
-    };
-    const worldEl = () => el.querySelector(".cmvworld");
-    const applyZ = () => { const w = worldEl(), z = paneZ(); if (w) { w.setAttribute("transform", "translate(" + z.tx + "," + z.ty + ") scale(" + z.k + ")"); } };
-    let drag = null;                               // {x0,y0,tx0,ty0,moved} — google maps: press+MOVE pans (even from on top of a node); press+RELEASE selects
-    el.addEventListener("mousedown", ev => { const z = paneZ(); drag = { x0: ev.offsetX, y0: ev.offsetY, tx0: z.tx, ty0: z.ty, moved: false }; ev.preventDefault(); });
-    window.addEventListener("mouseup", ev => {
-      if (!drag) { return; }
-      const wasDrag = drag.moved;
-      drag = null;
-      if (!wasDrag && ev.target && el.contains(ev.target)) {
-        const k = pick(ev);
-        if (k >= 0) {
-          const q2 = (_cmw.hit || [])[k];
-          if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
-          else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: _cmw.b, window: _cmw.win, res: _cmw.res, node: q2.nd.id, own: false, tree: _cmw.tree && _cmw.tree.key }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
-        }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
-      }
-    });
-    el.addEventListener("mousemove", ev => {
-      if (drag) {
-        if (!drag.moved && Math.hypot(ev.offsetX - drag.x0, ev.offsetY - drag.y0) < 4) { return; }   // 4px threshold separates a shaky click from a pan
-        drag.moved = true;
-        { const z = paneZ(); z.tx = drag.tx0 + (ev.offsetX - drag.x0); z.ty = drag.ty0 + (ev.offsetY - drag.y0); }
-        if (_cmv.hover !== -1) { _cmv.hover = -1; }
-        applyZ();                                  // pan = transform only, no rebuild — smooth like a map tile
-        return;
-      }
+    const z = paneZ(), wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;   // bound to the ELEMENT's lifetime: a frame reset must never crash a mouse move
+    let best = -1, bd = 1e9;
+    const hits = _cmvHit || [];   // the hit array carries the strategy's meaning; the hover slot is shared transient UI
+    for (const q of hits) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
+    return best;
+  };
+  const worldEl = () => el.querySelector(".cmvworld");
+  const applyZ = () => { const w = worldEl(), z = paneZ(); if (w) { w.setAttribute("transform", "translate(" + z.tx + "," + z.ty + ") scale(" + z.k + ")"); } };
+  let drag = null;                               // {x0,y0,tx0,ty0,moved} — google maps: press+MOVE pans (even from on top of a node); press+RELEASE selects
+  el.addEventListener("mousedown", ev => { const z = paneZ(); drag = { x0: ev.offsetX, y0: ev.offsetY, tx0: z.tx, ty0: z.ty, moved: false }; ev.preventDefault(); });
+  window.addEventListener("mouseup", ev => {
+    if (!drag) { return; }
+    const wasDrag = drag.moved;
+    drag = null;
+    if (!wasDrag && ev.target && el.contains(ev.target)) {
       const k = pick(ev);
-      if (k !== _cmv.hover) { _cmv.hover = k; drawComoveView(); }
-    });
-    el.addEventListener("mouseleave", () => { if (!drag && _cmv.hover !== -1) { _cmv.hover = -1; drawComoveView(); } });
-    el.addEventListener("wheel", ev => {
-      ev.preventDefault();
-      const z = paneZ(), k2 = Math.max(0.3, Math.min(800, z.k * Math.pow(1.0015, -ev.deltaY)));
-      z.tx = ev.offsetX - (ev.offsetX - z.tx) * (k2 / z.k);
-      z.ty = ev.offsetY - (ev.offsetY - z.ty) * (k2 / z.k);
-      z.k = k2;
-      applyZ();
-      _cursorQueue({ pane: true, scrub: true });   // the camera IS the level of detail: a scrub-flagged coalesced paint (no timers)
-    }, { passive: false });
-  }
-  drawWorldView(el, W, H);
-  paneErrShow("comove");
+      if (k >= 0) {
+        const q2 = (_cmvHit || [])[k];
+        if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
+        else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: _cmw.b, window: _cmw.win, res: _cmw.res, node: q2.nd.id, own: false, tree: _cmw.tree && _cmw.tree.key }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
+      }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
+    }
+  });
+  el.addEventListener("mousemove", ev => {
+    if (drag) {
+      if (!drag.moved && Math.hypot(ev.offsetX - drag.x0, ev.offsetY - drag.y0) < 4) { return; }   // 4px threshold separates a shaky click from a pan
+      drag.moved = true;
+      { const z = paneZ(); z.tx = drag.tx0 + (ev.offsetX - drag.x0); z.ty = drag.ty0 + (ev.offsetY - drag.y0); }
+      if (_cmvHover !== -1) { _cmvHover = -1; }
+      applyZ();                                  // pan = transform only, no rebuild — smooth like a map tile
+      return;
+    }
+    const k = pick(ev);
+    if (k !== _cmvHover) { _cmvHover = k; }
+  });
+  el.addEventListener("mouseleave", () => { if (!drag && _cmvHover !== -1) { _cmvHover = -1; } });
+  el.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const z = paneZ(), k2 = Math.max(0.3, Math.min(800, z.k * Math.pow(1.0015, -ev.deltaY)));
+    z.tx = ev.offsetX - (ev.offsetX - z.tx) * (k2 / z.k);
+    z.ty = ev.offsetY - (ev.offsetY - z.ty) * (k2 / z.k);
+    z.k = k2;
+    applyZ();
+    _cmvScrubPend = true;                        // the camera IS the level of detail: its zoom is state (the cut follows at the frame); a continuous gesture is drawn without the frame tween
+  }, { passive: false });
 }
+bindComove($("comovemap"));
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Clustering", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, books: { title: "Books", empty: "" },
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
@@ -6680,22 +6658,20 @@ function tlMark() {
   const kind = paneKindOf(_curTouch);
   if (mk2 && _life) { mk2.style.left = ((paneT(kind) - _life[0]) / (lifeEnd() - _life[0]) * 100) + "%"; }
 }
-let _cmvScrub = false;                             // the paint being flushed came from a CONTINUOUS drag: skip the 380ms frame tween (the hand provides the motion; steps and play keep the glide - a semantic distinction, not a clock)
+let _cmvScrub = false, _cmvScrubPend = false;      // THIS FRAME COMES FROM A CONTINUOUS GESTURE (a drag of the pane's cursor, a wheel): drawn without the 380ms frame tween - the hand provides the motion; steps and play keep the glide (a semantic distinction, not a clock). The gesture marks it pending; the frame takes it
+frameRead(() => { _cmvScrub = _cmvScrubPend; _cmvScrubPend = false; });
 let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
 function _cursorFlush() {
   if (_cursorRaf) { cancelAnimationFrame(_cursorRaf); _cursorRaf = 0; }
   if (_cursorTmo) { clearTimeout(_cursorTmo); _cursorTmo = 0; }
   const p2 = _cursorPend; _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
   if (!p2.pane && !p2.map && !p2.rank && !p2.save) { return; } // the twin trigger already flushed
-  _cmvScrub = p2.scrub;
-  try {
-    if (p2.map) { render(); }                      // render() repaints the pane and the List too when their docks are open
-    else { if (p2.pane) { drawComoveView(); } asking(null); }
-  } finally { _cmvScrub = false; }
+  if (p2.map) { render(); }
   if (p2.save) { queueSave(); }
 }
 function _cursorQueue(o) {                         // rAF for vsync pacing PLUS a short timeout fallback, whichever fires first (the hidden-tab lesson, again: an occluded tab throttles rAF to ~1Hz or zero, and a queue that only rAF can drain would freeze the pane - the same freeze the tween's self-expiring deadline already guards). The timeout is presentation pacing, not a data wait.
   for (const k2 in o) { if (o[k2]) { _cursorPend[k2] = true; } }
+  if (o.pane && o.scrub) { _cmvScrubPend = true; }   // the clustering pane's next frame comes from a continuous drag: drawn without the frame tween
   if (!_cursorRaf && !_cursorTmo) { _cursorRaf = requestAnimationFrame(_cursorFlush); _cursorTmo = setTimeout(_cursorFlush, 48); }
 }
 // their own date - moving one never moves another, and scrolling the chart never moves a cursor. Each records the moment it was set to; pressing
@@ -6727,8 +6703,9 @@ function syncCursor(srcId, opts) {                 // a pane's slider moved: tha
 function syncAll() {                               // THE SYNC BUTTON: every pane at the moment set last - each slider at the last close at or before it, the chart's middle on it (ending at the newest candle when that is nearer than half the window)
   if (!_lastSet || !_life || (_quiz && !_quiz.revealed)) { return; }
   const t = _lastSet.t;
-  for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); applyCursorRange(kind); }   // every pane at the moment itself, its thumb laid at once (a pane not on screen has no render to lay it)
-  cmAtSync(); tlMark();
+  for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); }
+  applyCursorRange("map"); applyCursorRange("rank");   // every pane at the moment itself, its thumb laid at once (a pane not on screen has no render to lay it)
+  tlMark();
   if (selectedTicker && view.a != null) { askWindow({ around: t, n: _slotsShown() }, { auto: false }); }   // the chart's middle slot on the moment (live when that reaches the newest candle), its count of slots kept
   _cursorQueue({ map: true, pane: true, rank: true, save: true });
 }
@@ -6804,11 +6781,12 @@ function winFit(w, res) {                          // -> the moments a cursor mu
 // first, undoing that object's loosest measured merge (node.agg = the above-cut merge order, served).
 // Uniform level-of-detail is a construction guarantee: every frontier object is the same KIND of thing,
 // return over the pane's signed window (/wderive), the app's one return encoding.
-let _cmw = { key: null, tree: null, lay: null, err: null, inflight: null, base: null, vis: null };
+stateRaw({ _cmw: { key: null, tree: null, lay: null, uni: null } });   // THE PANE'S ADOPTED TREE {key, uni, k, b, win, res, wlbl, tree, lay} - replaced whole at adoption (its need)
+let _cmwInflight = null;                           // the tree ask in flight (the need's own memory: one at a time)
 function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
 function cmUniverseLabel() { return uniLabel(cmUniverse()); }   // one naming of the universes (S&P 500 | S&P 500 + macro | world)
-const _cmwS = lazyStore((win, res, b, prev, set, cad) => "/world?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + (prev != null ? "&prev=" + prev : "") + (cad ? "&cad=" + encodeURIComponent(cad) : ""), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } if (d && d.root) { rawTree(d.root); } return d; }, () => { _cmvRepaint(); });
-let _cmwPrevLay = null;                            // the last PAINTED world frame's layout {b, items}: what an inherited position is inherited FROM. Presentation memory only - the matching itself is the server's
+const _cmwS = lazyStore((win, res, b, prev, set, cad) => "/world?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + (prev != null ? "&prev=" + prev : "") + (cad ? "&cad=" + encodeURIComponent(cad) : ""), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } if (d && d.root) { rawTree(d.root); } return d; }, null);
+stateRaw({ _cmwPrevLay: null });                  // the last PAINTED frame's layout {b, items, kind}: what the next window inherits from (written by the picture's draw, read by the tree's need)
 stateRaw({ _predMeta: null });                    // the ledgers on this machine (/predict?meta=1 at boot): none -> the prediction controls are not conjured
 const _predV = lazyStore((win, res, b, h, set, run) => "/predict?set=" + (set || "world") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&h=" + encodeURIComponent(h) + (run ? "&run=" + run : ""), d => d, () => { render(); });   // the net's answers for a structure's nodes over the forward window h (+size): {values: {nodeId: {p, y}}, ...}; the land repaints whichever pane asked
 function _predRun() { return (_predMeta && _predMeta.runs && _predMeta.runs.length) ? _predMeta.runs[_predMeta.runs.length - 1].run : null; }
@@ -6833,13 +6811,14 @@ function _predRead(T, co, set, mode) {             // the net's answers for a st
     + (e.note ? " · " + e.note : (e.exact != null ? " · " + e.exact + " clusters matched" + (e.inexact ? ", " + e.inexact + " by overlap" : "") + (e.unmatched ? ", " + e.unmatched + " without an answer" : "") : ""));
   return { vals, band: spreadBand(vals), sig, label };
 }
-function _predChannel(T, co, set, mode) {        // the net's answers as a colour channel for a structure's nodes (the same shape as _cmwColor: vals, fill, label, sig, loading) - asked
+function chanFill(c) {                             // A COLOUR CHANNEL'S FILL (a channel is plain data: vals by id, the band its spread): the diverging palette over the band; an id without a number, or a channel without a band, the empty fill
+  const scale = c && c.band != null ? d3.scaleDiverging(PALETTE).domain([-c.band, 0, c.band]).clamp(true) : null, vals = (c && c.vals) || {};
+  return id => { const v = vals[id]; return (scale && typeof v === "number" && isFinite(v)) ? scale(v) : tone("empty-fill"); };
+}
+function _predChannel(T, co, set, mode) {        // the net's answers as a colour channel for a structure's nodes (the same shape as _cmwColor: vals, band, label, sig, loading) - asked
   const run = _predRun();
   if (run && String(co)[0] === "+") { _predV.ensure(T.win, T.res, T.b, co, set, run); }
-  const R = _predRead(T, co, set, mode);
-  if (R.loading) { return R; }
-  const scale = R.band != null ? d3.scaleDiverging(PALETTE).domain([-R.band, 0, R.band]).clamp(true) : null;
-  return { ...R, fill: id => { const v = R.vals[id]; return (scale && typeof v === "number" && isFinite(v)) ? scale(v) : tone("empty-fill"); } };
+  return _predRead(T, co, set, mode);
 }
 function _cmwCo() {                                // the pane colour's signed window - its control's (a signed size the server lays from the pane's cursor), or since the freeze: the stretch from the trading day after the freeze date (the prediction channel and the gate read it)
   const fz = cmFrozen();
@@ -6848,20 +6827,20 @@ function _cmwCo() {                                // the pane colour's signed w
 }
 function _cmvMirror() {
   const el2 = $("comovemap2"); if (!el2) { return; }
-  const split = $("cmPredict") && $("cmPredict").value === "split";
+  const V = _cmvLastV, split = !!(V && V.split);   // the frame the picture drew last (its view-model)
   el2.style.display = split ? "" : "none";
-  if (!split || !_cmw.vis) { return; }
+  if (!split || !V.vis) { return; }
   const src = $("comovemap");
   el2.innerHTML = src.innerHTML;
   for (const ghost of el2.querySelectorAll(".cm-exit")) { ghost.remove(); }   // whatever is still leaving the actual frame never enters the mirror
-  const ch = _predChannel(_cmw, _cmwCo(), _cmw.uni, "predicted");
+  const fill = chanFill(V.mirror);
   const rings = [...src.querySelectorAll("circle.wring")], rings2 = [...el2.querySelectorAll("circle.wring")];
-  rings.forEach((r, i) => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); if (rings2[i]) { rings2[i].setAttribute("fill", ch.fill ? ch.fill(vid) : tone("empty-fill")); } });
+  rings.forEach((r, i) => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); if (rings2[i]) { rings2[i].setAttribute("fill", fill(vid)); } });
   for (const dot of el2.querySelectorAll("circle.wnode")) { dot.setAttribute("fill", tone("empty-fill")); }   // the net answers per cluster: atoms carry no answer
   const hd = el2.querySelector("text.cmvhdr"); if (hd) { hd.textContent = (ch.loading ? "\u23f3 " : "") + ch.label; hd.setAttribute("fill", tone("amber")); }
   const texts = el2.querySelectorAll("text"); if (texts.length > 1 && /^colour:/.test(texts[1].textContent)) { texts[1].textContent = "colour: " + ch.label; }
 }
-const _cmwV = lazyStore((win, res, b, mb, co, cres, ids, set, lens) => "/wderive?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&mb=" + mb + "&" + (String(co)[0] === "@" ? "ma=" + String(co).slice(1) : "mwin=" + encodeURIComponent(co)) + "&mres=" + encodeURIComponent(cres) + "&ids=" + encodeURIComponent(ids) + "&lens=" + (lens || "raw"), d => d, () => { _cmvRepaint(); });   // the structure {win, res, b}, the measure window (mb + a signed size, or from a moment) and its size
+const _cmwV = lazyStore((win, res, b, mb, co, cres, ids, set, lens) => "/wderive?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&mb=" + mb + "&" + (String(co)[0] === "@" ? "ma=" + String(co).slice(1) : "mwin=" + encodeURIComponent(co)) + "&mres=" + encodeURIComponent(cres) + "&ids=" + encodeURIComponent(ids) + "&lens=" + (lens || "raw"), d => d, null);   // the structure {win, res, b}, the measure window (mb + a signed size, or from a moment) and its size
 function _cmwBusy(k) { const e = k && _cmwS.map[k]; return !!(e && e.loading); }
 function _cmwCnt(nd) {                             // measured members under a node (atoms + children, recursive). Gated members are NOT here — they are in ngate, printed loudly, never glued in silently
   if (nd.__cnt == null) { nd.__cnt = (nd.atoms || []).length + (nd.children || []).reduce((s, c) => s + _cmwCnt(c), 0); }
@@ -6872,7 +6851,8 @@ function _cmwMembers(nd) {
   return nd.__mem;
 }
 function _cmwHome(t) { const a = _cmvHash("⌂" + t) * 2 * Math.PI, rr = 430 * Math.sqrt(_cmvHash("⊕" + t)); return [Math.cos(a) * rr, Math.sin(a) * rr]; }   // every atom's FIXED disc home (hash of the ticker — same on every machine, every visit): uniform on the disc via √hash radius
-let _cmwZ = { k: 1, tx: 0, ty: 0 }, _cmwPrevBase = null, _cmwBaseHeld = null;
+const _cmwZ = reactive({ k: 1, tx: 0, ty: 0 });   // THE PANE'S CAMERA: its zoom is the level of detail (state: the cut reads it); its pan is the picture's own (read when it draws)
+let _cmwBaseHeld = null, _cmwBase = null;           // THE FIT IS HELD ACROSS WINDOWS (2026-09-04): recomputed only when its key (the box, the universe, the layout, the ink mode) changes
 function paneZ() { return _cmwZ; }                   // the pane's one camera (one method, one renderer - 2026-09-03)
 let WT_FAMC;   // MACRO FAMILY colours — outlines and ticks only, never a fill (fill is the return channel; these must never be read as a return)
 
@@ -7134,31 +7114,13 @@ function _cmwLayoutLtr(tree, ttb) {
   lay.place(() => 0, 1000, 400);
   return lay;
 }
-function worldEnsure() {                           // adopt the tree for THIS window: "ready" / "stale" (old picture drawable, wanted one in flight) / "computing" / "err". NO TIMERS: the land repaints and re-enters here (the pane's adoption law). The camera is NOT in this key — zoom is projection, never a data frame.
-  const w = comoveWindow("pane");
-  const uni = cmUniverse();
-  if (_cmw.uni && _cmw.uni !== uni) { _cmwPrevLay = null; }   // a lineage never crosses universes: the next tree is born, not continued
-  const lk = "w5|" + uni + "|" + cmLayoutKind() + "|" + w.win + "|" + w.res + "|" + w.b;   // the layout is part of the adoption: a layout switch re-lays the cached tree, instantly   // the WINDOW's key - never the lineage's: an adoption (and the lineage it arrived with) stands across every repaint of that window
-  if (_cmw.key !== lk) {
-    const prev = (_cmwPrevLay && _cmwPrevLay.b !== w.b) ? _cmwPrevLay.b : null;   // decided ONCE, at the window change: the previously shown window is what this tree is matched against (deriving it per repaint re-keyed the adoption without lineage on the first hover - measured 2026-09-02: masses snapped back to canonical spots)
-    const sk = _cmwS.key(w.win, w.res, w.b, prev == null ? undefined : prev, uni), have = _cmwS.map[sk];
-    if (have && !have.loading && !have.err && have.root) {
-      _cmw = { key: lk, uni, k: w.k, b: w.b, win: w.win, res: w.res, wlbl: w.wlbl, tree: have, lay: cmLayoutKind() === "tree" ? _cmwLayoutTree(have) : cmLayoutKind() === "ltr" ? _cmwLayoutLtr(have, false) : cmLayoutKind() === "ttb" ? _cmwLayoutLtr(have, true) : _cmwLayout(have, (_cmwPrevLay && _cmwPrevLay.kind === "nested") ? _cmwPrevLay : null), err: null, inflight: null, base: null, vis: null };
-    } else {
-      _cmw.err = (have && have.err) || null;
-      if (!_cmwBusy(_cmw.inflight)) { _cmw.inflight = sk; _cmwS.ensure(w.win, w.res, w.b, prev == null ? undefined : prev, uni); }
-      return _cmw.lay ? "stale" : (_cmw.err ? "err" : "computing");
-    }
-  }
-  return "ready";
-}
 function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk of the tree per paint, emitting draw items with camera-derived alphas — and the id sets the colour channel must serve (visible) and should pre-warm (about to open). A closed node accounts its whole count; an opening node's children account themselves: the walk PARTITIONS the measured atoms at every camera state (the selftest pins it).
   if (!_cmw.lay) { return null; }
   const mode = ($("cmNode") || { value: "zoom" }).value;
   const alwaysOpen = mode !== "zoom";
   const smooth = u => { const t2 = Math.max(0, Math.min(1, u)); return t2 * t2 * (3 - 2 * t2); };
   const bkey = W + "x" + H + "|" + (_cmw.uni || "") + "|" + (_cmw.lay.kind || "nested") + "|" + (alwaysOpen ? "open" : "rest");   // no window in the key: the fit is held while the cursor moves
-  if (!_cmw.base || _cmw.base.key !== bkey) {
+  if (!_cmwBase || _cmwBase.key !== bkey) {
     let nb = (_cmwBaseHeld && _cmwBaseHeld.key === bkey) ? _cmwBaseHeld : null;
     if (!nb) {
       const R0 = _cmw.lay.rootR || 0;
@@ -7170,18 +7132,14 @@ function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk
         for (let i2 = 0; i2 < 4; i2++) { F = Math.sqrt(F * fitOf(extAt(F))); }
         bnd = extAt(F); F = Math.min(F, fitOf(bnd));
       }
-      nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: 44 + (H - 44 - 16) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };   // the tree's bounds centred in the pane AT THIS MOMENT; the origin (the root) then stays where it is while the cursor moves
+      nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: 44 + (H - 44 - 16) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };
+      const f = nb;                                // an item's place and radius on the pane: functions of the fit, made with it (one fit, one set of functions - the cut compares by them)
+      nb.px = it => f.cx + it.x * f.F; nb.py = it => f.cy + it.y * f.F; nb.pr = it => it.R * f.F; nb.prr = it => (it.Rr != null ? it.Rr : it.R) * f.F;   // the tree's bounds centred in the pane AT THIS MOMENT; the origin (the root) then stays where it is while the cursor moves
     }
-    const ob = _cmwPrevBase;
-    if (ob && _cmwZ && ob !== nb) {                // the invariant point is the CONTENT centre (cx, cy - the layout origin at the fit), not the pane's geometric centre: with (W/2, H/2) a base change with a different F moved the tree by 14 * (F_new / F_old - 1) px (the header offset), invisible while F only changed on resize, -12.5px when the ink-mode switch changed the fit 10x (2026-09-03: 11 objects of the open tree outside the pane at k = 1)
-      const fx = ((ob.cx - _cmwZ.tx) / _cmwZ.k - ob.cx) / ob.F, fy = ((ob.cy - _cmwZ.ty) / _cmwZ.k - ob.cy) / ob.F;
-      _cmwZ.tx = nb.cx - _cmwZ.k * (nb.cx + fx * nb.F);
-      _cmwZ.ty = nb.cy - _cmwZ.k * (nb.cy + fy * nb.F);
-    }
-    _cmw.base = nb; _cmwPrevBase = nb; _cmwBaseHeld = nb;
+    _cmwBase = nb; _cmwBaseHeld = nb;
   }
-  const B = _cmw.base, Z = _cmwZ;
-  const px = it => B.cx + it.x * B.F, py = it => B.cy + it.y * B.F, pr = it => it.R * B.F;
+  const B = _cmwBase, Z = _cmwZ;
+  const px = B.px, py = B.py, pr = B.pr;
   const dots = [], rings = [], edges = [], ids = new Set(), pref = new Set();
   let accounted = 0;
   const tidy = _cmw.lay.kind === "ltr" || _cmw.lay.kind === "ttb", treeL = _cmw.lay.kind === "tree" || tidy, radial = _cmw.lay.kind === "tree", links = [];   // TREE: branches parent -> child are the structure's ink; the radial keys its level of detail on the room a wedge gives its children, the tidy tree on the closed dot (like nested)
@@ -7224,52 +7182,40 @@ function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk
     }
   };
   walk(_cmw.tree.root, 1);
-  const prr = it => (it.Rr != null ? it.Rr : it.R) * B.F;   // what a ring is drawn around: the blob (tidy tree) or the mass's own radius
-  return { dots, rings, edges, links, ids: [...ids].sort(), pref: [...pref].sort(), accounted, px, py, pr, prr, mode };
+  const prr = B.prr;   // what a ring is drawn around: the blob (tidy tree) or the mass's own radius
+  for (const d of dots) { d.lbl = tickerOf(d.nm); } for (const d of rings) { d.lbl = tickerOf(d.nm); }   // each item's name as its ticker (a security is its id)
+  return { dots, rings, edges, links, ids: [...ids].sort(), pref: [...pref].sort(), accounted, px, py, pr, prr, mode, base: B };
 }
-function _cmwColor(ids) {                          // the world colour channel for an id set: node-composite / atom return over the pane's signed window (a size the server lays, of cmColorRes candles) — the app's one diverging return encoding, banded √(the window's candles)
+function _cmwColor(ids) {                          // A READ                          // the world colour channel for an id set: node-composite / atom return over the pane's signed window (a size the server lays, of cmColorRes candles) — the app's one diverging return encoding, banded √(the window's candles)
   const fz = cmFrozen(), cur = paneT("pane");
   const sinceF = fz && $("cmColorWin").value === "freeze";
   const wb2 = fz ? cur : (_cmw.b != null ? _cmw.b : cur);
   const co = _cmwCo(), cres = $("cmColorRes").value || "1D";   // the colour's window: its signed size, or since the freeze (from the trading day after the freeze date to the cursor)
   const lens = "raw", lensLbl = "";
-  if (sinceF && cur <= fz.b) { return { vals: {}, sig: wb2 + "|since0", fill: () => tone("empty-fill"), label: "object return since " + fz.date + ": no candle after the freeze yet" }; }
-  if (!ids || !ids.length) { return { vals: {}, sig: wb2 + "|" + co + "|" + cres + "|" + lens, fill: () => tone("empty-fill"), label: "" }; }
+  if (sinceF && cur <= fz.b) { return { vals: {}, band: null, sig: wb2 + "|since0", label: "object return since " + fz.date + ": no candle after the freeze yet" }; }
+  if (!ids || !ids.length) { return { vals: {}, band: null, sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "" }; }
   const pm = $("cmPredict") ? $("cmPredict").value : "off";
-  if (pm === "predicted" || pm === "surprise") { return _predChannel(_cmw, co, _cmw.uni, pm); }   // THE NET'S ANSWERS as the picture's colour (split keeps the actual here and mirrors the answer)
-  const e2 = _cmwV.ensure(_cmw.win, _cmw.res, _cmw.b, wb2, co, cres, ids.join(","), _cmw.uni, lens);
+  if (pm === "predicted" || pm === "surprise") { return _predRead(_cmw, co, _cmw.uni, pm); }   // THE NET'S ANSWERS as the picture's colour (split keeps the actual here and mirrors the answer)
+  const e2 = _cmwV.at(..._cmwColorArgs(ids)) || { loading: true };   // a read: the colours' need asks
   if (e2.loading) { return { loading: true, sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "computing returns for " + ids.length + " objects" + lensLbl + "…" }; }
-  if (e2.err) { return { sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "object returns: " + e2.err, vals: {}, fill: () => tone("empty-fill") }; }
+  if (e2.err) { return { sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "object returns: " + e2.err, vals: {}, band: null }; }
   const vals = e2.values || {};
-  const band = spreadBand(vals);
-  const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
-  return { vals, sig: wb2 + "|" + co + "|" + cres + "|" + lens,
-           fill: id => { const v = vals[id]; return (typeof v === "number" && isFinite(v)) ? scale(v) : tone("empty-fill"); },
+  return { vals, band: spreadBand(vals), sig: wb2 + "|" + co + "|" + cres + "|" + lens,
            label: (sinceF ? "object return since " + fz.date + " (" + ((e2.laid && e2.laid.slots) || "?") + " candles)" : "object return " + winWords(co)) + " \u00b7 " + sizeWords(cres) + " candles" + (fz ? " · at " + paneLabel("pane", cur) : "") + lensLbl };
 }
-function _worldGate(st) {                          // the frame-atom predicate, world strategy: tree + the CURRENT visible set's colours paint together or not at all. Camera-only repaints never come here — zoom is projection, and mid-gesture reveals may paint placeholder-gray until their pre-warmed colours land.
-  if (st === "err") { return { ready: false, why: "world tree: " + (_cmw.err || "?") }; }
-  if (st === "computing" || st === "stale") { return { ready: false, why: "clustering pane: computing the tree (" + cmUniverseLabel() + ") · " + comoveWindow("pane").wlbl + "…" }; }
-  if (!_cmw.vis) { return { ready: false, why: "cutting the world tree…" }; }
-  const c = _cmwColor(_cmw.vis.ids);
-  if (c.loading) { return { ready: false, why: c.label }; }
-  if ($("cmPredict") && $("cmPredict").value === "split") { const pc = _predChannel(_cmw, _cmwCo(), _cmw.uni, "predicted"); if (pc.loading) { return { ready: false, why: pc.label }; } }   // the split's two halves land together or not at all
-  return { ready: true };
+function _cmwColorArgs(ids) {                      // what the colour channel asks for an id set (null: nothing to ask - no candle since the freeze yet, no ids, or the net answers instead)
+  const fz = cmFrozen(), cur = paneT("pane"), sinceF = fz && $("cmColorWin").value === "freeze", wb2 = fz ? cur : (_cmw.b != null ? _cmw.b : cur);
+  const pm = $("cmPredict") ? $("cmPredict").value : "off";
+  if ((sinceF && cur <= fz.b) || !ids || !ids.length || pm === "predicted" || pm === "surprise") { return null; }
+  return [_cmw.win, _cmw.res, _cmw.b, wb2, _cmwCo(), $("cmColorRes").value || "1D", ids.join(","), _cmw.uni, "raw"];
 }
-function drawWorldView(el, W, H) {
-  const st = worldEnsure();
-  cmAtSync();
-  { const wP = comoveWindow("pane");             // the greying of the pane's two size menus: the clustering window's and the return window's, by the server's two facts
-    fitSizes("cmRes", "cluster", cmUniverse(), wP.b, "-" + wP.win); fitSizes("cmColorRes", "return", cmUniverse(), paneT("pane"), _cmwCo()); }
-  const svg = d3.select(el);
-  const vis = (st === "ready" || (st === "stale" && _cmw.lay)) ? _cmwWalk(W, H) : null;   // the cut of the ADOPTED structure under the current camera (stale: the old structure is kept while the cursor's own tree is in flight)
-  if (vis) { _cmw.vis = vis; if (vis.pref.length) { _cmwColor(vis.pref); } }   // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
-  const c = vis ? _cmwColor(vis.ids) : null;
-  const frameSig = vis ? _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : "") + "|" + ($("cmPredict") ? $("cmPredict").value : "off") : null;   // the frame's COMPLETE identity: structure, colour channel (window + lens), the visible set's mode, the macro marks - everything that changes what is drawn. The tween guard skips a repaint of "the same frame" for 420 ms, so an identity that misses a thing leaves that thing unpainted (2026-09-08: zoom -> solid landed inside the window and stayed unpainted; then the marks toggle after a mode change kept its ticks)
-  const dataFrame = !vis || !_cmvShown || _cmvShown.sig !== frameSig;   // a WINDOW/CURSOR/colour change is a data frame (atom-gated); a camera move repaints the same frame with placeholders allowed
-  const gate = _worldGate(st);
-  if (!gate.ready) { _cmvHoldNote(svg, gate.why, st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long. EVERY paint, not only a data frame: a node-mode change or a camera reveal changes the visible set without changing the frame's sig, and their colours are in flight just the same (a reveal's are pre-warmed one level below the frontier, so its hold is rare and brief) - suite 15g9 caught zoom -> solid painting 213 grey rings (2026-09-08)
-  if (!vis) { return; }
+function drawWorld(V) {                            // THE CLUSTERING PANE, from its view-model alone (its camera's pan, its tweens, the frame it painted last and its hit list are the picture's own memory)
+  if (!V) { return; }
+  const el = $("comovemap"), svg = d3.select(el);
+  if (el.style.transform) { el.style.transform = ""; }   // a divider drag stretched the picture (a projection change); this frame is laid in the box as taken at the release
+  if (!V.gate.ready) { _cmvHoldNote(svg, V.gate.why, V.st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long
+  const W = V.w, H = V.h, vis = V.vis, c = V.c, frameSig = V.sig, fill = chanFill(c);
+  _cmvLastV = V;
   if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig && !_cmvScrub) { return; }
   let world = svg.select("g.cmvworld");
   if (world.empty()) {
@@ -7280,6 +7226,11 @@ function drawWorldView(el, W, H) {
     svg.append("g").attr("class", "cm-hg"); svg.append("g").attr("class", "cm-hdr");
   }
   const Z = _cmwZ;
+  if (_cmvDrawnBase && vis.base !== _cmvDrawnBase) {
+    const ob = _cmvDrawnBase, nb = vis.base, fx = ((ob.cx - Z.tx) / Z.k - ob.cx) / ob.F, fy = ((ob.cy - Z.ty) / Z.k - ob.cy) / ob.F;
+    Z.tx = nb.cx - Z.k * (nb.cx + fx * nb.F); Z.ty = nb.cy - Z.k * (nb.cy + fy * nb.F);
+  }
+  _cmvDrawnBase = vis.base;
   world.attr("transform", "translate(" + Z.tx + "," + Z.ty + ") scale(" + Z.k + ")");
   const eg = world.select("g.cm-eg"), hullG = world.select("g.cm-hull"), ng = world.select("g.cm-ng"), lg = world.select("g.cm-lg"), hg = svg.select("g.cm-hg"), hdrG = svg.select("g.cm-hdr");
   ng.selectAll("circle:not(.wnode)").remove(); lg.selectAll("text:not(.wlbl)").remove();   // SCENE OWNERSHIP: the strategy that PAINTS sweeps the other's elements, at the paint moment only
@@ -7287,16 +7238,16 @@ function drawWorldView(el, W, H) {
   const _tw = !!(_cmvShown && _cmvShown.sig !== frameSig && !_cmvScrub);
   const DUR = 380, EASE = d3.easeCubicOut;
   if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; setTimeout(_cmvMirror, 0); }); }
-  const hov = _cmv.hover;
+  const hov = V.hover;
   const PX = d => vis.px(d.it), PY = d => vis.py(d.it), PR = d => vis.pr(d.it);
-  const marks = !!($("cmMacro") && $("cmMacro").checked), fam = (marks && _cmw.tree && _cmw.tree.macro) || {};
+  const marks = V.marks, fam = (marks && V.tree && V.tree.macro) || {};
   const prev = (_cmvShown && _cmvShown.pos) || new Map();
   const _shownAcc = new Map();
   // hit list: SMALLEST first wins in pick() — a ring contains everything inside it, so the deepest object under the pointer is the one you mean
-  _cmw.hit = [];
-  for (const d of vis.dots) { _cmw.hit.push({ k: _cmw.hit.length, t: d.atom ? d.vid : null, vid: d.vid, nm: d.nm, cnt: d.cnt, atom: d.atom, nd: d.it.nd || null, x: PX(d), y: PY(d), r: Math.max(PR(d), 4 / Z.k) }); }
-  for (const d of vis.rings) { _cmw.hit.push({ k: _cmw.hit.length, t: null, vid: d.vid, nm: d.nm, cnt: d.cnt, atom: false, nd: d.it.nd || null, x: PX(d), y: PY(d), r: PR(d) }); }
-  _cmw.hitHover = (hov >= 0 && _cmw.hit[hov]) ? _cmw.hit[hov].vid : null;   // the hovered object's identity, for the white stroke (pick() returns hit indexes - the entries MUST carry k: their omission broke every world hover and click, 2026-09-02)
+  _cmvHit = [];
+  for (const d of vis.dots) { _cmvHit.push({ k: _cmvHit.length, t: d.atom ? d.vid : null, vid: d.vid, nm: d.nm, lbl: d.lbl, cnt: d.cnt, atom: d.atom, nd: d.it.nd || null, x: PX(d), y: PY(d), r: Math.max(PR(d), 4 / Z.k) }); }
+  for (const d of vis.rings) { _cmvHit.push({ k: _cmvHit.length, t: null, vid: d.vid, nm: d.nm, lbl: d.lbl, cnt: d.cnt, atom: false, nd: d.it.nd || null, x: PX(d), y: PY(d), r: PR(d) }); }
+  _cmvHitHover = (hov >= 0 && _cmvHit[hov]) ? _cmvHit[hov].vid : null;   // the hovered object's identity, for the white stroke (pick() returns hit indexes - the entries MUST carry k: their omission broke every world hover and click, 2026-09-02)
   { const sel = eg.selectAll("line.wlink").data(vis.links || [], d => d.key);
     sel.exit().remove();
     const ent = sel.enter().append("line").attr("class", "wlink").style("pointer-events", "none");
@@ -7321,7 +7272,7 @@ function drawWorldView(el, W, H) {
       .attr("fill", tone("ghost-fill")).attr("stroke", tone("ghost-stroke"));
     const all = ent.merge(sel).attr("stroke-width", 1 / Z.k);
     const paint = s2 => s2.attr("cx", d => PX(d)).attr("cy", d => PY(d)).attr("r", d => vis.prr(d.it)).attr("opacity", d => d.alpha)
-      .attr("fill", d => vis.mode === "solid" ? (c.fill ? c.fill(d.vid) : tone("empty-fill")) : tone("ghost-fill"));   // SOLID: the circle wears its composite return (a child drawn after its parent covers its share; the parent's colour shows around it)
+      .attr("fill", d => vis.mode === "solid" ? (fill(d.vid)) : tone("ghost-fill"));   // SOLID: the circle wears its composite return (a child drawn after its parent covers its share; the parent's colour shows around it)
     if (_tw) { paint(all.transition("cmtw").duration(DUR).ease(EASE)); } else { paint(all); }
   }
   { const sel = ng.selectAll("circle.wnode").data(vis.dots, d => d.it.lkey);
@@ -7329,16 +7280,16 @@ function drawWorldView(el, W, H) {
     const ent = sel.enter().append("circle").attr("class", "wnode")
       .attr("cx", d => (prev.get(d.it.lkey) || { x: PX(d) }).x).attr("cy", d => (prev.get(d.it.lkey) || { y: PY(d) }).y)
       .attr("r", d => Math.max(PR(d), (d.atom ? 1.8 : 3) / Z.k)).style("cursor", "pointer");
-    const all = ent.merge(sel).attr("stroke", d => d.vid === (_cmw.hitHover || null) ? tone("select-halo") : (d.atom && fam[d.vid]) ? WT_FAMC[fam[d.vid]] : tone("tile-outline")).attr("stroke-width", d => (d.atom && fam[d.vid]) ? 2.2 / Z.k : 0.8 / Z.k);   // a macro atom wears its family's outline (fill stays the return)
-    const paint = s2 => s2.attr("cx", d => PX(d)).attr("cy", d => PY(d)).attr("r", d => Math.max(PR(d), (d.atom ? 1.8 : 3) / Z.k)).attr("fill", d => c.fill ? c.fill(d.vid) : tone("empty-fill")).attr("opacity", d => d.alpha);
+    const all = ent.merge(sel).attr("stroke", d => d.vid === (_cmvHitHover || null) ? tone("select-halo") : (d.atom && fam[d.vid]) ? WT_FAMC[fam[d.vid]] : tone("tile-outline")).attr("stroke-width", d => (d.atom && fam[d.vid]) ? 2.2 / Z.k : 0.8 / Z.k);   // a macro atom wears its family's outline (fill stays the return)
+    const paint = s2 => s2.attr("cx", d => PX(d)).attr("cy", d => PY(d)).attr("r", d => Math.max(PR(d), (d.atom ? 1.8 : 3) / Z.k)).attr("fill", d => fill(d.vid)).attr("opacity", d => d.alpha);
     if (_tw) { paint(all.transition("cmtw").duration(DUR).ease(EASE)); } else { paint(all); }
     for (const d of vis.dots) { _shownAcc.set(d.it.lkey, { x: PX(d), y: PY(d) }); }
     for (const d of vis.rings) { _shownAcc.set(d.it.lkey, { x: PX(d), y: PY(d) }); }
   }
   { const ringLbl = vis.rings.filter(d => d.alpha > 0.35);
     const dotLbl = vis.dots.filter(d => d.alpha > 0.5 && (PR(d) * Z.k >= 13 || (d.atom && PR(d) * Z.k >= 8) || (d.atom && fam[d.vid] && PR(d) * Z.k >= 3)));   // a macro atom earns its name as soon as it is drawn at all
-    const data = ringLbl.map(d => ({ key: "r" + d.it.lkey, x: PX(d), y: PY(d) - vis.prr(d.it) - 3 / Z.k, txt: tickerOf(d.nm) + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha }))
-      .concat(dotLbl.map(d => ({ key: "d" + d.it.lkey, x: PX(d), y: PY(d) - Math.max(PR(d), 3 / Z.k) - 3 / Z.k, txt: d.atom ? tickerOf(d.nm) : tickerOf(d.nm) + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha, fam: (d.atom && fam[d.vid]) || null })));
+    const data = ringLbl.map(d => ({ key: "r" + d.it.lkey, x: PX(d), y: PY(d) - vis.prr(d.it) - 3 / Z.k, txt: d.lbl + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha }))
+      .concat(dotLbl.map(d => ({ key: "d" + d.it.lkey, x: PX(d), y: PY(d) - Math.max(PR(d), 3 / Z.k) - 3 / Z.k, txt: d.atom ? d.lbl : d.lbl + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha, fam: (d.atom && fam[d.vid]) || null })));
     const sel = lg.selectAll("text.wlbl").data(data, d => d.key);
     sel.exit().remove();
     const ent = sel.enter().append("text").attr("class", "wlbl").attr("text-anchor", "middle").style("pointer-events", "none")
@@ -7365,17 +7316,16 @@ function drawWorldView(el, W, H) {
     sel.enter().append("circle").attr("class", "wmark").style("pointer-events", "none").merge(sel)
       .attr("cx", d => d.x).attr("cy", d => d.y).attr("r", 2.4 / Z.k).attr("fill", d => WT_FAMC[d.f]).attr("stroke", tone("ground")).attr("stroke-width", 0.6 / Z.k).attr("opacity", d => Math.min(1, d.alpha));
   }
-  window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _cmwCnt(_cmw.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: _cmw.lay.kind || "nested", atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(_cmw.tree.lineage || {}).length, prevB: _cmw.tree.prevB };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
-  drawnAt(document.getElementById("comovemap"), W, H);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
-  _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: _cmw.wlbl, date: paneLabel("pane", cmFrozen() ? paneT("pane") : _cmw.b) };   // frozen: the frame's moment is the colours' cursor (the structure's is in wlbl)
-  _cmwPrevLay = { b: _cmw.b, items: _cmw.lay.items, kind: _cmw.lay.kind || "nested" };   // what the NEXT window inherits from: this painted frame's layout (the server matches against this window; the client only looks positions up)
-  cmAtSync();
+  window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _cmwCnt(V.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: V.kind, atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(V.tree.lineage || {}).length, prevB: V.tree.prevB };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
+   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
+  _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: V.wlbl };
+  _cmwPrevLay = { b: V.b, items: V.lay.items, kind: V.kind };   // what the NEXT window inherits from: this painted frame's layout (the server matches against this window; the client only looks positions up)
   hg.selectAll("*").remove();
-  if (hov >= 0 && _cmw.hit[hov]) {
-    const q = _cmw.hit[hov], v = (c.vals || {})[q.vid];
+  if (hov >= 0 && _cmvHit[hov]) {
+    const q = _cmvHit[hov], v = (c.vals || {})[q.vid];
     const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
     const g2 = hg.append("g");
-    const htxt = tickerOf(q.nm) + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, _cmw.tree, "all") : "");
+    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree, "all") : "");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", tone("ground")).attr("stroke", tone("line-3")).attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", tone("ink")).attr("font-size", 11)
       .text(htxt);
@@ -7383,10 +7333,9 @@ function drawWorldView(el, W, H) {
   hdrG.selectAll("*").remove();
   hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", marks ? 50 : 40).attr("fill", tone("ground")).attr("opacity", 0.88);
   hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", tone("ink-3")).attr("font-size", 11)
-     .text(cmUniverseLabel() + " · " + _cmwStructLbl() + " · " + (vis.mode === "none" ? vis.dots.length + " atoms, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " atoms in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, no atom dots, holding " + vis.accounted + " atoms" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(_cmw.tree.root) + " measured atoms" + (_cmw.tree.root.ngate ? " (" + _cmw.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
+     .text(V.uniLabel + " · " + V.structLabel + " · " + (vis.mode === "none" ? vis.dots.length + " atoms, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " atoms in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, no atom dots, holding " + vis.accounted + " atoms" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(V.tree.root) + " measured atoms" + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? tone("amber") : tone("ink-3")).text("colour: " + (c.label || ""));
-  if (st === "stale") { _cmvHoldNote(svg, "clustering pane: computing the tree (" + cmUniverseLabel() + ") \u00b7 " + comoveWindow("pane").wlbl + "\u2026", false); }
-  else if (!c.loading) { _cmvHoldEnd(); }
+  if (!c.loading) { _cmvHoldEnd(); }
   if (!_tw) { _cmvMirror(); }                      // the split's second half rides every complete paint - at once when nothing moves, at the tween's end when it does (above)
   if (marks) {                                     // the family legend: what the outlines and ticks mean
     let lx = 10;
@@ -7394,6 +7343,7 @@ function drawWorldView(el, W, H) {
     for (const f of Object.keys(WT_FAMC)) { hdrG.append("circle").attr("cx", lx + 4).attr("cy", 40).attr("r", 3.5).attr("fill", WT_FAMC[f]); hdrG.append("text").attr("x", lx + 11).attr("y", 43).attr("fill", tone("ink-3")).attr("font-size", 10).text(f); lx += 11 + f.length * 5.8 + 10; }
   }
 }
+let _cmvHit = [], _cmvHitHover = null, _cmvDrawnBase = null, _cmvLastV = null;   // the picture's own memory: its hit list (the pointer's pick), the hovered object, the fit it drew at, the view-model it drew
 let _cmvHold = null;
 function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, spoken from the pane's TOP header line: the held picture stays, its header becomes the status, and the next complete paint rebuilds the header fresh
   let ht = svg.select("text.cmvhdr");
@@ -7405,7 +7355,6 @@ function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, sp
   if (!_cmvHold.tick) { _cmvHold.tick = setInterval(() => { const el2 = $("comovemap"), t2 = el2 ? d3.select(el2).select("text.cmvhdr") : null; if (!_cmvHold || !t2 || t2.empty()) { return; } t2.text(line()); }, 1000); }
 }
 function _cmvHoldEnd() { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold.tick); } _cmvHold = null; }   // a complete frame landed: the wait is over
-function paneFrameReady() { return _worldGate(worldEnsure()).ready; }   // the gate in question form, for the play loop
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 // THE TREEMAP IS A VIEW (2026-11-01, the page's rebuild, its third step - THE PAGE IS STATE, VIEW-MODELS AND VIEWS). Its FRAME is what
 // its controls and its cursor say the picture is (mapFrame); its NEED asks every reply the frame is made of; its MODEL reads the landed
@@ -8294,14 +8243,115 @@ uiView("the chart's follow note", () => {          // THE FOLLOW NOTE: the chart
   if (stackMode || !selectedTicker || typeof h !== "string" || h === CASH || selectedTicker === h) { return ""; }
   return `· pinned to <b>${tickerOf(selectedTicker)}</b>, strategy holds <span class="flink">${tickerOf(h)}</span>`;
 }, html => { $("stockFollow").innerHTML = html; });
+// THE CLUSTERING PANE IS A VIEW (2026-11-01, the page's rebuild, its seventh step - THE PAGE IS STATE, VIEW-MODELS AND VIEWS). Its TREE is asked
+// and ADOPTED by a need (the layout made at adoption, positions inherited from the frame painted last); the CAMERA's zoom is state (it is the
+// level of detail: what is open at this zoom); the CUT of the adopted structure under the camera and its COLOURS are derived (the colours
+// asked by a need for the cut and for the set one level below its frontier); the frame is READY when the structure and its colours are there
+// together (the one definition the play loop reads too); one VIEW draws the picture - its camera's position, its tweens, the frame it painted
+// last and its hit list are the picture's own memory. The pane's CURSOR is a view of its moment (the slider laid in the range its windows
+// allow; a moment outside it clamped to the bound - a rule), and its DATE READOUT a view of the frame shown and the moment asked.
+function paneTreeKey(w, uni) { const prev = (_cmwPrevLay && _cmwPrevLay.b !== w.b) ? _cmwPrevLay.b : null; return [_cmwS.key(w.win, w.res, w.b, prev == null ? undefined : prev, uni), prev]; }   // the cursor's tree as asked: matched against the window painted before (the server carries names, events and chains)
+need("the clustering pane's tree", () => {         // THE PANE'S TREE: the cursor's own asked (one in flight) and ADOPTED when it lands; a universe never continues another's lineage
+  if (!_dockOpen.comove || !_life || !paneSlots("pane")) { return; }
+  const w = comoveWindow("pane"), uni = cmUniverse(), kind = cmLayoutKind();
+  const lk = "w5|" + uni + "|" + kind + "|" + w.win + "|" + w.res + "|" + w.b;
+  if (_cmw.key === lk) { return; }
+  if (_cmw.uni && _cmw.uni !== uni && untracked(() => _cmwPrevLay)) { _cmwPrevLay = null; }   // the next tree is born, not continued
+  const prevLay = _cmwPrevLay, [sk, prev] = paneTreeKey(w, uni), have = _cmwS.map[sk];
+  const busy = _cmwBusy(_cmwInflight);             // the ask in flight, read: its landing runs this need again (one at a time)
+  untracked(() => {
+    if (have && !have.loading && !have.err && have.root) {
+      const lay = kind === "tree" ? _cmwLayoutTree(have) : kind === "ltr" ? _cmwLayoutLtr(have, false) : kind === "ttb" ? _cmwLayoutLtr(have, true) : _cmwLayout(have, (prevLay && prevLay.kind === "nested") ? prevLay : null);
+      for (const it of lay.items.values()) { markRaw(it); }   // a layout's items are data: compared by identity, never proxied
+      _cmw = { key: lk, uni, k: w.k, b: w.b, win: w.win, res: w.res, wlbl: w.wlbl, tree: have, lay };
+      return;
+    }
+    if (!busy) { asking("comove"); _cmwInflight = sk; _cmwS.ensure(w.win, w.res, w.b, prev == null ? undefined : prev, uni); asking(null); }
+  });
+});
+const paneTreeState = derive(() => {               // the pane's tree: "ready" (the cursor's own, adopted), "stale" (the last adopted kept while the cursor's own comes), "computing", "err"
+  if (!_life || !paneSlots("pane")) { return { st: "computing" }; }
+  const w = comoveWindow("pane"), uni = cmUniverse(), lk = "w5|" + uni + "|" + cmLayoutKind() + "|" + w.win + "|" + w.res + "|" + w.b;
+  if (_cmw.key === lk) { return { st: "ready" }; }
+  const e = _cmwS.map[paneTreeKey(w, uni)[0]];
+  return _cmw.lay ? { st: "stale" } : (e && e.err) ? { st: "err", err: e.err } : { st: "computing" };
+});
+const _comoveBox = boxOf($("comovemap"));          // the pane's box as state: the cut is laid out in it
+const paneVis = derive(() => {                     // THE CAMERA'S CUT of the adopted structure: what is open at this zoom, each item's place and name
+  const T = paneTreeState.value;
+  if (!_dockOpen.comove || !(T.st === "ready" || (T.st === "stale" && _cmw.lay))) { return null; }
+  const W = _comoveBox.w, H = _comoveBox.h;
+  return (W && H) ? _cmwWalk(W, H) : null;
+});
+const paneGate = derive(() => {                    // THE ONE READINESS DEFINITION (the frame atom: the structure and its colours together, or not at all) - the picture and the play loop read it
+  const T = paneTreeState.value, vis = paneVis.value;
+  if (T.st === "err") { return { ready: false, why: "world tree: " + (T.err || "?"), err: true }; }
+  if (T.st === "computing" || T.st === "stale") { return { ready: false, why: "clustering pane: computing the tree (" + cmUniverseLabel() + ") · " + comoveWindow("pane").wlbl + "…" }; }
+  if (!vis) { return { ready: false, why: "cutting the world tree…" }; }
+  const c = _cmwColor(vis.ids);
+  if (c.loading) { return { ready: false, why: c.label }; }
+  if ($("cmPredict") && $("cmPredict").value === "split") { const pc = _predRead(_cmw, _cmwCo(), _cmw.uni, "predicted"); if (pc.loading) { return { ready: false, why: pc.label }; } }
+  return { ready: true };
+});
+need("the clustering pane's colours", () => {      // THE CUT'S COLOURS asked, and the set one level below its frontier (the reveal pre-warmed); the net's answers when asked for; the size menus' fits
+  if (!_dockOpen.comove || !_life || !paneSlots("pane")) { return; }
+  const vis = paneVis.value, pm = $("cmPredict") ? $("cmPredict").value : "off", wP = comoveWindow("pane"), uni = cmUniverse(), co = _cmwCo(), cur = paneT("pane");
+  asking("comove");
+  try {
+    fitAsk("cmRes", "cluster", uni, wP.b, "-" + wP.win); fitAsk("cmColorRes", "return", uni, cur, co);
+    if (vis) { for (const ids of [vis.ids, vis.pref]) { const A = _cmwColorArgs(ids); if (A) { _cmwV.ensure(...A); } } }
+    if (_cmw.tree && pm !== "off") { _predChannel(_cmw, co, _cmw.uni, pm === "surprise" ? "surprise" : "predicted"); }
+  } finally { asking(null); paneErrShow("comove"); }
+});
+uiView("the clustering pane's size menus", () => {   // the clustering window's size and the return window's size, greyed where the server refuses them
+  if (!_dockOpen.comove || !_life || !paneSlots("pane")) { return null; }
+  const wP = comoveWindow("pane");
+  return { a: fitAt("cmRes", "cluster", cmUniverse(), wP.b, "-" + wP.win), b: fitAt("cmColorRes", "return", cmUniverse(), paneT("pane"), _cmwCo()) };
+}, V => { if (V) { fitGrey("cmRes", V.a); fitGrey("cmColorRes", V.b); } });
+const paneModel = derive(() => {                  // THE PICTURE'S VIEW-MODEL: the cut, its colours, what the pointer is over, the words of its header - or what the frame waits for
+  if (!_dockOpen.comove || !_life || !paneSlots("pane") || !_comoveBox.w || !_comoveBox.h) { return null; }   // closed, not booted, or parked behind another tab (no box): nothing drawn
+  const gate = paneGate.value;
+  if (!gate.ready) { return { gate, st: paneTreeState.value.st }; }
+  const vis = paneVis.value, c = _cmwColor(vis.ids), split = !!($("cmPredict") && $("cmPredict").value === "split");
+  return { gate, vis, c, w: _comoveBox.w, h: _comoveBox.h, hover: _cmvHover, tree: _cmw.tree, lay: _cmw.lay, kind: _cmw.lay.kind || "nested", wlbl: _cmw.wlbl, b: _cmw.b,
+           sig: _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : "") + "|" + ($("cmPredict") ? $("cmPredict").value : "off"),   // the frame's COMPLETE identity: structure, colour channel, the visible set's mode, the marks, the net
+           marks: !!($("cmMacro") && $("cmMacro").checked), uniLabel: cmUniverseLabel(), structLabel: _cmwStructLbl(), frameAt: paneLabel("pane", cmFrozen() ? paneT("pane") : _cmw.b),
+           split, mirror: split ? _predRead(_cmw, _cmwCo(), _cmw.uni, "predicted") : null, theme: _themeVer };
+});
+let _paneKept = null;
+const paneShown = derive(() => { const M = paneModel.value; if (M && M.gate.ready) { _paneKept = M; } return _paneKept; });   // the frame the picture shows: the last that waited for nothing
+uiView("the clustering pane", () => paneModel.value, V => drawWorld(V));
+uiView("the clustering pane's date", () => {
+  if (!_life || !paneSlots("pane")) { return null; }
+  const S2 = paneShown.value;
+  return { want: paneLabel("pane"), shown: S2 ? S2.frameAt : "", theme: _themeVer };
+}, V => {
+  const el = $("cmAt"); if (!el || !V) { return; }
+  if (V.shown && V.shown !== V.want) { el.textContent = V.shown + " → " + V.want; el.style.color = tone("amber"); }
+  else { el.textContent = V.want; el.style.color = ""; }
+});
+need("the clustering pane's cursor in its range", () => {   // A MOMENT OUTSIDE THE RANGE THE PANE'S WINDOWS ALLOW IS CLAMPED TO THE BOUND (cursorRange): the clamped moment is the cursor's
+  if (!_life || !paneSlots("pane")) { return; }
+  const was = _cur.pane, t = paneT("pane");
+  if (was != null && t !== was) { _cur.pane = t; }
+});
+uiView("the clustering pane's cursor", () => {      // THE PANE CURSOR'S SLIDER, laid from its moment: its notches the slots of its size, its ends the range its windows allow, its title the range in words
+  if (!_life || !paneSlots("pane")) { return null; }
+  const r = cursorRange("pane");
+  return { lo: r.lo, hi: r.hi, k: Math.max(r.lo, Math.min(r.hi, slotHolding(paneRes("pane"), paneT("pane")))), text: r.text };
+}, V => {
+  const el = $("cmSlider"); if (!el || !V) { return; }
+  if (el.dataset.doc == null) { el.dataset.doc = el.title; }
+  el.min = V.lo; el.max = V.hi;
+  if (+el.value !== V.k) { el.value = V.k; }
+  el.title = "cursor " + V.text + "\n" + el.dataset.doc;
+});
+function paneFrameReady() { return paneGate.value.ready; }   // the gate in question form, for the play loop
 function render() {
   _touchedPass = {}; asking(null);                 // a render pass begins under no pane: what the panes ask from here on is what keeps a task alive (taskSweepPanes at the pass's end); each pane's scope ends where its render returns
   if (!_life || !paneSlots("map")) { return; }    // NOT BOOTED YET (or the cursor size's slots on their way): render draws the slots' data and boot() / the land is what brings them. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   syncStack();                                     // the clusters button while the treemap shows all clusters; the lit button; a mode without its grouping steps aside
   const mr = applyCursorRange("map");            // THE CURSOR'S LEGAL RANGE (cursorRange): the map reaches the whole calendar its windows can honour, strategy or no strategy
-  { // the co-move pane's own cursor: its own moment (the live edge until it is moved) every render)
-    applyCursorRange("pane");                    // the pane cursor's legal range follows ITS windows (clustering window, return window, freeze)
-    cmAtSync(); }                                              // ONE transcription of the readout rule (see cmAtSync)
   if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
   const dockPresent = { map: _dockOpen.map, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: panelOpen, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, books: _dockOpen.books, fund: _dockOpen.fund };
@@ -8319,7 +8369,7 @@ function render() {
     applyCursorRange("rank");                      // the List's cursor inside its legal range (its rows, its line and its date are its views')   // the List's asks end with its render: what follows in the pass is no pane's
   }
   tlMark();
-  if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); asking(null); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
+   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
   const stockT = _shownStock, showStock = chartable(stockT);   // the chart's subject (derived: the pick, the Signal test's stock, or what another strategy holds)
   const fall = !showStock && !stackMode && chartable(_chartFallT);   // the stack pressed off with nothing charted: SPY's chart, shown (the dock counts it as content)
   _chartWantT = (dockPresent.chart && (showStock || stackMode || fall) && $("stockBody").clientWidth > 0) ? (stockT || (fall ? _chartFallT : held("SPY"))) : null;   // THE CHART AREA WANTS A LIST led by this subject - the list's need, model and views do the rest (THE CHART LIST IS STATE, VIEW-MODELS AND VIEWS, 2026-11-01)   // a stack draws with no selected stock (the lead is SPY); a stack turned off with nothing selected falls through to SPY's chart
@@ -8334,12 +8384,12 @@ function render() {
 ["mapCurRes", "rankCurRes", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "sizeMetric", "sizeParamN", "colorMetric", "colorParamN", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
-for (const cid of ["cmCurRes", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); cmAtSync(); queueSave(); }); }
-$("cmFreeze").addEventListener("input", () => {  // FREEZE: pin the structure date at the cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again - the cursor's own window is adopted by worldEnsure (cached, or computed with the hold note)
+for (const cid of ["cmCurRes", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { queueSave(); }); }
+$("cmFreeze").addEventListener("input", () => {  // FREEZE: pin the structure date at the cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again - the cursor's own window is adopted by the pane's tree need (cached, or computed with the hold note)
   const on = $("cmFreeze").checked;
   $("cmFreezeAt").value = on ? String(paneT("pane")) : "";   // the freeze is a moment: the cursor slot's end
   cmFreezeOption(on, on ? nyDate(+$("cmFreezeAt").value - 1) : "");
-  drawComoveView(); queueSave();
+  queueSave();
 });
 $("colorOffset").addEventListener("input", () => { const v2 = $("colorOffset").value; if (v2 !== "freeze") { _colorOffsetBefore = v2; } }, true);   // remember the colour window chosen by hand: unfreezing puts it back
 $("mapFreeze").addEventListener("input", () => {   // FREEZE: pin the map's structure date at its cursor (the tree already adopted for it stays); UNFREEZE: the structure date follows the cursor again
@@ -8348,7 +8398,7 @@ $("mapFreeze").addEventListener("input", () => {   // FREEZE: pin the map's stru
   mapFreezeOption(on, on ? nyDate(+$("mapFreezeAt").value - 1) : "");
   render(); queueSave();
 });
-$("cmSlider").addEventListener("input", () => { thumbSet("pane"); cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
+$("cmSlider").addEventListener("input", () => { thumbSet("pane"); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
 $("rankSlider").addEventListener("input", () => { thumbSet("rank"); syncCursor("rankSlider", { scrub: true }); });
 $("slider").addEventListener("input", () => { thumbSet("map"); render(); syncCursor("slider", { scrub: true }); });
 $("syncBtn").addEventListener("click", e => { e.currentTarget.blur(); syncAll(); });
@@ -8397,7 +8447,7 @@ function step(dir) {
 function cmStepBy(dir) {
   if (_cmPlaying) { _cmPlaying = null; $("cmPlay").textContent = "▶"; }
   paneStep("pane", dir);
-  cmAtSync(); _cursorQueue({ pane: true, save: true }); syncCursor("cmSlider");
+  _cursorQueue({ pane: true, save: true }); syncCursor("cmSlider");
 }
 $("cmBack").addEventListener("click", () => cmStepBy(-1));
 $("cmFwd").addEventListener("click", () => cmStepBy(1));
@@ -8409,7 +8459,7 @@ $("cmPlay").addEventListener("click", () => {      // SYNCHRONOUS FRAME, the pan
     if (_cmPlaying !== tok) { return; }
     if (paneCur("pane") >= cursorRange("pane").hi) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }   // play stops at the pane cursor's legal end
     paneStep("pane", 1);
-    cmAtSync(); _cursorQueue({ pane: true }); syncCursor("cmSlider");   // pane paint via the coalescer (tween kept - play is discrete); the shared date follows while sync is on
+    _cursorQueue({ pane: true }); syncCursor("cmSlider");   // pane paint via the coalescer (tween kept - play is discrete); the shared date follows while sync is on
     const t0 = performance.now();
     const waiter = setInterval(() => {
       if (_cmPlaying !== tok) { clearInterval(waiter); return; }
