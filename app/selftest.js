@@ -988,19 +988,18 @@
   await step("strategy slider: drag coalesces renders", async () => {
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     await until(() => $("bktStart").min !== "0" || +$("bktStart").min > 0 || visible($("chart")), 10000);   // first strategy render (warm-up) must land before timing the burst — dockStrat is never disabled now, so wait on the warmup clamp instead
-    const s = $("bktStart");
-    if (_bktT) { clearTimeout(_bktT); _bktT = null; }     // clear the warmup's pending render so the count starts clean
-    const realRender = window.render; let burstRenders = 0, deferred = false;
-    window.render = function () { burstRenders++; return realRender.apply(this, arguments); };   // COUNT renders STRUCTURALLY — the old `burstMs < 250` wall-clock ceiling flaked in a background/headless tab no matter how well the code coalesced; a drag must not run a full render (backtest) per tick
-    try {
-      for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }
-      deferred = _bktT != null;                           // the 12 ticks coalesced to ONE pending render (_bktT), not 12 inline ones
-    } finally { window.render = realRender; }             // restore BEFORE the release + before _bktT fires, so neither is counted
-    s.dispatchEvent(new Event("change", { bubbles: true }));   // release -> final render
-    const settled = _bktT == null && $("bktStartDate").value === nyDate(bktSlots().starts[+s.value]);   // the handle's slot of the chart's size, named by its day
+    const s = $("bktStart"), viewOf = nm => [...VIEWS].find(v => v.name === nm);
+    flush();                                             // the warm-up's frame drawn: the count starts clean
+    const asks0 = Object.keys(_btS.map).length, draws0 = viewOf("the strategy's controls").draws;
+    for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }
+    const asks1 = Object.keys(_btS.map).length, draws1 = viewOf("the strategy's controls").draws;   // a tick writes the handle's field and nothing else: no run asked, nothing drawn in the event
+    flush();                                             // THE FRAME: the window's run asked once (its last value), the panel drawn once
+    const asks2 = Object.keys(_btS.map).length, draws2 = viewOf("the strategy's controls").draws;
+    s.dispatchEvent(new Event("change", { bubbles: true })); flush();   // release
+    const settled = $("bktStartDate").value === nyDate(bktSlots().starts[+s.value]);   // the handle's slot of the chart's size, named by its day
     $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    log(burstRenders <= 1 && deferred && settled, "strategy slider: drag coalesces renders",
-        `12-tick burst -> ${burstRenders} inline render(s)` + (deferred ? ", one deferred" : " — NOT deferred (ran per-tick?)") + (settled ? ", settled on release" : " — release didn't settle"));
+    log(asks1 === asks0 && draws1 === draws0 && asks2 - asks0 <= 1 && draws2 - draws0 <= 1 && settled, "strategy slider: drag coalesces renders",
+        `12-tick burst -> ${asks1 - asks0} runs asked and ${draws1 - draws0} draws in the events; the frame asked ${asks2 - asks1} and drew ${draws2 - draws1}` + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
   await step("tile click: the bar size and the period stay", async () => {
@@ -1152,6 +1151,7 @@
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const ok0 = await until(settled, 90000);
     const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape();
+    const hs = () => ["sideHead", "sideBusy", "benchHead", "chartLegend", "ddHdr"].map(id => id + " " + ($(id) ? Math.round($(id).getBoundingClientRect().height) + ":" + ($(id).textContent || "").slice(0, 40) : "-")).join(" | "), hs0 = hs();
     const md = chipOf({ key: "macd", id: _indSeq++, color: pickIndColor() });                // the panel's other strategy: a Signal test of MACD against zero on the charted stock (the two the panel keeps, 2026-10-02)
     activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = ID.AAPL; }
     $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
@@ -1160,14 +1160,14 @@
     const named = /computing .*still .*Net-flow follow/.test(busy);                           // names what is computing AND whose numbers still show
     const p1 = pos();
     const ok1 = await until(settled, 90000);
-    const p2 = pos(), dock2 = dockShape();
+    const p2 = pos(), dock2 = dockShape(), hs2 = hs();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas;
     if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; }
     view = viewL; _applyView(); paint();
     const still = same(p0, p1) && same(p1, p2);
     log(ok0 && ok1 && still && (inflight ? (kept && named) : true), "strategy switch: the panel keeps its result and its pixels",
-        (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)} · dock ${dock0} -> ${dock2}`)
+        (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)} · dock ${dock0} -> ${dock2} · heights before ${hs0} · after ${hs2}`)
         + (inflight ? (kept ? " · previous result kept" : " · previous result WIPED") + (named ? ` · named: "${busy.slice(0, 60)}…"` : ` · NOT named: "${busy.slice(0, 60)}"`) : " · (landed from cache: no in-flight state to read)"));
   });
 
@@ -1178,13 +1178,13 @@
     setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
     if (!panelOpen) { click($("dockStrat")); }
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
-    _panelList = "ledger"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
+    _panelList = "ledger"; _dockFocusPanel = "strategy"; _dockKey = ""; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
     await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
     rows = document.querySelectorAll("#tradesList .trow").length;
     sc.scrollTop = 300; before = sc.scrollTop;
     const key0 = _dockDrawn; _dockOpen.events = !_dockOpen.events; paint();          // any open-set change -> dockSync redraws the dock (a new layout version)
     rebuilt = _dockKey !== key0; after = sc.scrollTop;
-    _dockOpen.events = !_dockOpen.events; _panelList = wasList; _listKey = "";
+    _dockOpen.events = !_dockOpen.events; _panelList = wasList;
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; }                     // leave the right stack on the tab it was on (a later check reads the strategy panel's visibility)
     view = viewL; _applyView(); paint();
@@ -1337,7 +1337,7 @@
     const wasGroup = $("mapGroup").value, wasSel = selectedTicker;
     let threw = null, tiles0 = null;
     $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true }));
-    try { selectedTicker = null; _shownStock = null; paint(); tiles0 = document.querySelectorAll("#map .leaf").length; }
+    try { selectedTicker = null; paint(); tiles0 = document.querySelectorAll("#map .leaf").length; }
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
@@ -2593,7 +2593,7 @@
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const addedSwings = activeInds.length === n0 + 2 && activeInds[activeInds.length - 1].key === "swings";
       ok = grouped && ind && str && addedRule && addedSwings;
-      note = "one picker (" + groups + ")=" + grouped + " · an indicator: its settings, then on / candles, then + add=" + ind + " · a strategy likewise=" + str + " · a rule added=" + addedRule + " · then swings picked and added (not the rule again)=" + addedSwings;
+      note = "one picker (" + groups + ")=" + grouped + " · an indicator: its settings, then on / candles, then + add=" + ind + " · a strategy likewise=" + str + " · a rule added=" + addedRule + " · then swings picked and added (not the rule again)=" + addedSwings + (addedSwings ? "" : " [n0 " + n0 + " now " + activeInds.length + ": " + activeInds.slice(-3).map(d => d.key + (d.auto ? "*" : "")).join(",") + " · strategy " + $("strategy").value + "]");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = null; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
     log(ok, ROW_STEP, note);
@@ -3287,7 +3287,7 @@
       const mixes = await fetch("/mixes").then(r => r.json());
       const name = Object.keys(mixes.mixes || {})[0];
       if (!name) { throw new Error("no saved mix on the test server"); }
-      $("strategy").value = "mix:" + name; setStrategy($("strategy").value); mixEdRender();
+      $("strategy").value = "mix:" + name; setStrategy($("strategy").value); flush();
       const modeSel = $("mixEd").querySelector('select[data-mf="bookMode"]'); modeSel.value = "sim"; modeSel.dispatchEvent(new Event("change", { bubbles: true }));
       const btn = $("mixEd").querySelector('button[data-mact="trade"]');
       const offered = !!btn && !btn.disabled;
@@ -4769,8 +4769,8 @@
       $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
       await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 5000);
       const ed = $("mixEd");
-      const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); };
-      const click = act => { const b = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === act); if (!b) { throw new Error("no button " + act); } b.click(); };
+      const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); flush(); };   // the editor is drawn at the frame: the next control is read after it
+      const click = act => { const b = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === act); if (!b) { throw new Error("no button " + act); } b.click(); flush(); };
       const unfinished0 = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "save").disabled;          // nothing typed: unfinished, cannot be saved
       set('[data-mf="name"]', MIX);
       for (let i = 0; i < 2; i++) { click("add"); set('[data-mf="sleeve"][data-i="' + i + '"]', names[i]); set('[data-mf="allocation"][data-i="' + i + '"]', "1"); }
@@ -4788,11 +4788,11 @@
       if (renameBtn) { renameBtn.click(); }
       await until(() => _savedMixes[MIX2] && !_savedMixes[MIX] && $("strategy").value === "mix:" + MIX2, 15000);
       const moved = !!_savedMixes[MIX2] && !_savedMixes[MIX] && JSON.stringify(_savedMixes[MIX2]) === JSON.stringify(saved) && $("strategy").value === "mix:" + MIX2;
-      mixEdRender(); set('[data-mf="name"]', MIX);
+      flush(); set('[data-mf="name"]', MIX);
       const back = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"); if (back) { back.click(); }
       await until(() => _savedMixes[MIX] && !_savedMixes[MIX2] && $("strategy").value === "mix:" + MIX, 15000);
       const renamedOk = saysRename && moved && !!_savedMixes[MIX] && !_savedMixes[MIX2];
-      mixEdRender();
+      flush();
       panelOpen = true; _dockOpen.chart = true; render();                                     // the strategy side panel open: it draws the pick's record
       const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
@@ -4818,7 +4818,7 @@
       // the pane itself: the pick runs, the summary names the mix
       await until(() => { render(); const h = ($("sideHead") || {}).textContent; return /mix/.test(h) && h.includes(MIX) && !/backtesting|computing/.test(h); }, 120000);   // the pane's own run (its own window) lands
       const head = ($("sideHead") || {}).textContent.replace(/\s+/g, " "), headOk = /mix/.test(head) && head.includes(MIX) && /2 sleeves/.test(head);
-      _panelList = "ledger"; _listKey = ""; render();                                          // the panel's list as the ledger: every event with its sleeve
+      _panelList = "ledger"; paint();                                          // the panel's list as the ledger: every event with its sleeve
       const tradeRows = [...document.querySelectorAll("#tradesList .trow .tk")].map(x => x.textContent), namedRows = tradeRows.filter(x => names.some(nm => x.startsWith(nm))), rowsName = namedRows.length > 0 && namedRows.length >= tradeRows.length / 2;   // the ledger's name spans (a kind label sits in a span of its own)
       click("delete");
       await until(() => !_savedMixes[MIX], 10000);
@@ -4827,7 +4827,7 @@
       note = "unfinished until typed " + unfinished0 + " · the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " · saved as typed " + savedOk + " · renamed and back (the button says rename, the mix moved) " + renamedOk + " · " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
         + " · a line per sleeve = its own run " + sleevesOwn + " · trades " + M.legs.length + " each with its sleeve " + legsOk + " · ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " · the pane: " + headOk + " (" + head.slice(0, 80) + ") · ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") · deleted " + deleted;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
-    finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; _listKey = ""; render(); }
+    finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; render(); }
     log(ok, NAME, note);
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
@@ -5280,7 +5280,7 @@
       if (!_dockOpen.chart || !selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; paint(); }   // a chart open at its span: the click moves ITS window (alone, the step began with no chart and no span to keep)
       setView({ res: "1D" }, true); paint();                      // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a single-name strategy: its list IS the trades (in -> out rows); a basket's list is its holdings or its ledger (event rows), never trade rows
-      _panelList = "trades"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();
+      _panelList = "trades"; _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-t0]")], row = rows[rows.length - 1];
       const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = slots(), nav0 = _navBack.length, vBefore = JSON.stringify(view);
@@ -5295,7 +5295,7 @@
       note = "trade " + row.dataset.tk + " " + nyLabel(+row.dataset.t0) + " -> " + nyLabel(+row.dataset.t1) + ": centred=" + centred + " · slots " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " · untouched=" + untouched + " · no zoom-back button=" + noBtn + " · list scroll kept=" + scrollKept + " · nav grew=" + navGrew;
       if (navGrew) { navBack(); }
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { _panelList = wasList; _listKey = ""; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; } selectedTicker = tkWas; _dockOpen.chart = chartWas; _dockKey = ""; paint(); }
+    finally { _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; } selectedTicker = tkWas; _dockOpen.chart = chartWas; _dockKey = ""; paint(); }
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
   });
 
@@ -5327,7 +5327,8 @@
       if (!panelOpen) { click($("dockStrat")); }
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = r1.id; flush(); _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       const rowsNow = () => new Set([...document.querySelectorAll("#priceChart rect.tstrip")].map(el => el.getAttribute("data-src"))).size;
-      await until(() => rowsNow() >= 3, 120000); paint();
+      const rowsUp = await until(() => rowsNow() >= 3, 120000); paint();
+      const runSaid = rowsUp ? "" : " [the run: " + btModel.value.state + (stratFrame.value.empty ? " (empty)" : "") + " · signal " + signalIndId + " cfg " + !!signalCfg() + " stock " + _sigStock + " · legs for " + (_btLegsBy ? [..._btLegsBy.keys()].join(",") : "none") + " · chart " + selectedTicker + " · legs " + (btModel.value.E ? btModel.value.E.bt.legs.length : "-") + " · window " + stratFrame.value.a + ".." + stratFrame.value.b + " of " + stratFrame.value.n + " (warm-up " + stratFrame.value.warmup + ") · " + String(stratFrame.value.args && _btS.key(...stratFrame.value.args)).slice(0, 200) + "]";
       const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), w: +el.getAttribute("width"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
       const srcs = new Set(strips.map(st => st.src)), ys = new Set(strips.map(st => st.y));
       const colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a")), floorOk = strips.every(st => st.op >= 0.5 - 1e-9 && st.op <= 1 + 1e-9);
@@ -5361,7 +5362,7 @@
       const backOn = _stripMerge === true && document.querySelectorAll("#priceChart rect.tstrip").length === nOn;
       const merged = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => +el.getAttribute("data-n")), mergedOk = merged.every(n2 => n2 >= 1);   // a long-only reader rarely has touching reds: the count is checked, a streak is not demanded
       ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0 && totOk && noRedRun && mergedOk && switchOk && backOn && srcOk;
-      note = "every sum names its source (a square in the chip's colour, the chip's name on hover)=" + srcOk + " | the streak switch: off = one band per trade with the same totals=" + switchOk + ", back on=" + backOn + " · streaks collapsed, gains and losses alike (neighbours always differ in colour)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands · totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " · " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows · colour follows the sign=" + colourOk + " · floor 0.5=" + floorOk + " · each source's largest at full=" + fullOk + " · numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + " wanted " + want.size + ")=" + numOk + numWhy + " · rows 14 px apart=" + pitchOk;
+      note = "every sum names its source (a square in the chip's colour, the chip's name on hover)=" + srcOk + " | the streak switch: off = one band per trade with the same totals=" + switchOk + ", back on=" + backOn + " · streaks collapsed, gains and losses alike (neighbours always differ in colour)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands · totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " · " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows · colour follows the sign=" + colourOk + " · floor 0.5=" + floorOk + " · each source's largest at full=" + fullOk + " · numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + " wanted " + want.size + ")=" + numOk + numWhy + " · rows 14 px apart=" + pitchOk + runSaid;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; flush(); paint(); }
     log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", note);
@@ -5392,12 +5393,12 @@
     let ok = false, note = "";
     const was = { hdr: $("tradesHdr").innerHTML, list: $("tradesList").innerHTML };
     try {
-      renderTradeList({ legs: [                       // the legs as /backtest serves them (strategy._with_gain: retDir, pct)
+      renderTradeList({ labels: {}, E: { bt: { legs: [                       // the legs as /backtest serves them (strategy._with_gain: retDir, pct)
         { ticker: "X", inIdx: 10, outIdx: 12, inT: 10000, outT: 12000, inPrice: 100, outPrice: 104, ret: 0.04, retDir: 0.04, pct: 4, why: "signal" },
         { ticker: "X", inIdx: 14, outIdx: 15, inT: 14000, outT: 15000, inPrice: 100, outPrice: 93, ret: -0.07, retDir: -0.07, pct: -7, why: "stop" },
         { ticker: "X", inIdx: 20, outIdx: 30, inT: 20000, outT: 30000, inPrice: 100, outPrice: 99, ret: -0.01, retDir: -0.01, pct: -1, why: "time" },
         { ticker: "X", inIdx: 40, outIdx: 50, inT: 40000, outT: 50000, inPrice: 100, outPrice: 101, ret: 0.01, retDir: 0.01, pct: 1, why: "open" },
-      ] });
+      ] } } });
       const tags = [...document.querySelectorAll("#tradesList .trow .pnl")].map(el => el.textContent.trim());   // newest first
       ok = tags.length === 4 && tags[0] === "+1.0% ·open" && tags[1] === "-1.0% ·time" && tags[2] === "-7.0% ·stop" && tags[3] === "+4.0%";
       note = tags.join(" | ");
