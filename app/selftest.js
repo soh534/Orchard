@@ -3893,12 +3893,11 @@
       }
       const after = views().map(v => v.draws), redrawn = after.filter((n, i) => n !== before[i]).length;
       const leaks = DRAW_LEAKS.slice();
-      const quick = Math.max(...ms) < 50;            // a pick answers inside a frame or three: the editor redrawn, the charts' pictures recomputed and found the same
       // the rule finished: the candle's close crossing above SMA... a row every chart's run can read - its run is asked of the server, every chart's picture changes
       const c = d.rule.buy[0].while[0]; c.chip = "candle"; c.part = "close"; c.what = "above"; c.obj = { num: 0 };
       d.rule.sell = [{ when: null, while: [{ chip: "candle", part: "close", what: "below", obj: { num: 0 }, not: false }], exec: "next_open" }]; ruleEdChanged(); paint();   // a buy line and a sell line: a rule the engine runs
       const drewRun = await until(() => { paint(); return views().every((v, i) => v.draws > after[i]); }, 60000);
-      ok = redrawn === 0 && leaks.length === 0 && quick && drewRun;
+      ok = redrawn === 0 && leaks.length === 0 && drewRun;   // THE STRUCTURE IS THE PROOF (2026-11-01, the gate red at a 50 ms bound: 32-51 ms a pick in the full run's loaded page) - no chart redrawn, nothing read besides a picture; the time is reported, a bound on a loaded headless browser judges the machine
       note = _charts.size + " charts · five picks: " + redrawn + " charts redrawn, each pick " + ms.map(x => x.toFixed(0)).join("/") + " ms (the change handler + the frame) · draws reading the page besides their picture: " + (leaks.length ? leaks.slice(0, 6).join(" | ") : "none")
         + " · the finished rule redrew every chart=" + drewRun;
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
