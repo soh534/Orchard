@@ -1708,7 +1708,6 @@ function signalCol(d, spec) {                       // the served column the Sig
   return base + "~d".repeat(nd) + suf;
 }
 function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn" || d.key === "rule"); }   // a strategy (a swing strategy, the buy / sell rules) states its own entry and exits   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
-function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; $("sigSide").style.display = $("sigExec").style.display; $("sigSide").value = signalSide; }   // the side and the fill are the TEST's choices: conjured only for a chip that brings neither (a swing reader brings both)
 function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the chart's candle size
   const d = activeInds.find(x => x.id === signalIndId), tk = _sigStock;   // the test's own stock (setSigStock), never the chart's pin
   if (!tk || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
@@ -2233,8 +2232,8 @@ let _benchPick = "SPY";                            // THE BENCHMARK CHOSEN (2026
 stateNames({ signalIndId: null, _sigStock: null });
 let _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, THE TEST'S OWN STOCK (set by setSigStock alone: from the chart when the test starts, moved by a pin while it runs, cleared when it ends), the stock the chart shows, chart benchmark label
 function setSigStock(tk) { if (tk !== _sigStock) { _sigStock = tk || null; } }   // THE ONE WRITER of the Signal test's stock (2026-09-14): the test is "this rule on this stock" and the stock is the test's own state, never read off the chart's pin at request time
-let signalSide = "long";
-let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
+stateNames({ signalSide: "long" });
+stateNames({ signalExec: "open" });   //   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
 let IND_COLORS;   // 10 hues, spaced for a dark background
 function pickIndColor() {                          // first color NOT worn by an active chip — the old blind ++ cycle handed the 7th chip the 1st chip's color, and removals never freed one
   const used = new Set(activeInds.map(d => d.color));
@@ -2541,9 +2540,9 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads
 let _savedStrats = {};
-const _saveName = {}, _saveSay = {};                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
+const _saveName = {}, _saveSay = shallowReactive({});   // the name box as typed stays the box's own (a reactive one would rebuild the editor at every keystroke); what a save said is the editor's to show                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
 const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
-function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); if (_life) { renderChips(); } } }).catch(() => {}); }
+function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); } }).catch(() => {}); }
 function fillSaved() {                               // THE DROPDOWN'S "saved" GROUP: the saved strategies in name order
   const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats); let g = sel.querySelector('optgroup[label="saved"]');
   if (!names.length) { if (g) { g.remove(); } return; }   // there only when something is saved
@@ -2636,7 +2635,7 @@ function savedHtml(d, esc) {
 async function savedDo(d, act) {                     // save or delete the name in the box: the server's answer is the whole list
   const nm = (_saveName[d.id] != null ? _saveName[d.id] : (d.saved || "")).trim();
   const r = await fetch("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(recipeOf(d)) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
-  if (r.error) { _saveSay[d.id] = r.error; ruleEdRender(); return; }
+  if (r.error) { _saveSay[d.id] = r.error; return; }   // the editor shows what the save said (it reads it)
   _savedStrats = r.strategies || {};
   if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
   else { for (const x of activeInds) { if (x.key === "rule" && x.saved === nm) { delete x.saved; } } _saveSay[d.id] = "deleted " + nm; }
@@ -2649,7 +2648,7 @@ function ruleVocab(spec) {                           // asked with the chart's s
   const key = spec + "|" + (selectedTicker || "");
   if (!(key in _vocab) && !_vocabAsked.has(key)) {
     _vocabAsked.add(key);
-    fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; renderChips(); if (_ruleEdId != null) { ruleEdRender(); } });
+    fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; });   // the words landed: whoever read them follows (the chips row, the editor, the charts)
   }
   return _vocab[key];
 }
@@ -2665,7 +2664,7 @@ function ruleChips(a, b) {                           // the indicators on the ch
   return [].concat(activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; }));   // an indicator on another source reads there, as known at each of the rule's closes (2026-10-06)
 }
 function ruleFamily(id) { const x = lineById(id), v = x ? ruleVocab(indSpec(x, 0, 10)) : null; return v && v.family ? v.family : null; }
-const _rulePanels = {};                              // chip id -> {key, p}: the server's answer for each line's execution (library/execution.panel_lines, asked with the rule)
+const _rulePanels = shallowReactive({});            // reactive: the server's answer landing is what the editor shows                              // chip id -> {key, p}: the server's answer for each line's execution (library/execution.panel_lines, asked with the rule)
 function rulePanelKey(d) { const sr = ruleServer(d, 0, 10, true); return sr ? JSON.stringify(sr) + "|" + view.res + "|" + (selectedTicker || "") : null; }   // the chart's size too: which words the rule reads on its own candles decides what can rest
 async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-10-17): the rule says which execution each line can take beside the others (resting only with a level, the next open never beside the close) - asked once per rule
   const key = rulePanelKey(d); if (!key || (_rulePanels[d.id] && _rulePanels[d.id].key === key)) { return; }
@@ -2682,7 +2681,7 @@ async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-
     if (p.unclear.state !== "choose" && d.unclear) { delete d.unclear; changed = true; }
     _rulePanels[d.id].key = rulePanelKey(d);
   }
-  if (changed) { ruleEdChanged(); } else if (_ruleEdId != null) { ruleEdRender(); }   // the answer changed no choice: the open editor shows it, the chart is not drawn again for nothing
+  if (changed) { ruleEdChanged(); }                 // a choice the others rule out was cleared: the state changed (the editor shows the answer either way - it reads the panel)
 }
 const UNIVERSES = () => [...document.getElementById("mapUniverse").options].map(o => [o.value, o.textContent]);
 const uniName = u => { const hit = UNIVERSES().find(([v]) => v === u); return hit ? hit[1] : u; };
@@ -2787,13 +2786,13 @@ function ruleText(d) {                               // the rule as one line of 
   const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(ruleLineWords).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
   return (d.universe ? "on " + universeWords(d) + (d.slots === 1 ? " \u00b7 one name at a time" : d.slots >= 1 ? " \u00b7 up to " + d.slots + " names, 1/" + d.slots + " each" : "") + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
-let _ruleEdId = null;                                // the strategy chip whose editor is open
-function ruleEdRender() {
-  const box = $("ruleEd"), d = activeInds.find(x => x.id === _ruleEdId && x.key === "rule");
-  if (!d) { _ruleEdId = null; box.style.display = "none"; box.innerHTML = ""; return; }
+stateNames({ _ruleEdId: null });                   // the strategy chip whose editor is open (state: the editor's view reads it)
+function ruleEditorHtml() {
+  const d = activeInds.find(x => x.id === _ruleEdId && x.key === "rule");
+  if (!d) { return ""; }
   const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
   const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 a line is its rows, all true together \u00b7 a moment (crosses, turns, breaks) is true on one candle, a while-word as long as it holds \u00b7 a side reads its line at one moment (an offset: 0 the candle the row is read at, -1 the one of its own before it; or at entry) or as the highest / lowest of a stretch (its last n, or since entry) \u00b7 a row can hold on each of its last n candles \u00b7 one moment per line, and a row beside it is read at the close before it \u00b7 the indicators are the ones on the chart \u00b7 long only</span></span><button data-act="close">close</button></div>`;
-  if (ruleOld(d)) { box.innerHTML = head + `<div class="rline"><span class="rword" style="color:var(--short)">this strategy was ${esc(ruleOldWhy(d))} - remove it and add it again</span></div>`; box.style.display = ""; return; }
+  if (ruleOld(d)) { return head + `<div class="rline"><span class="rword" style="color:var(--short)">this strategy was ${esc(ruleOldWhy(d))} - remove it and add it again</span></div>`; }
   const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
@@ -2950,13 +2949,19 @@ function ruleEdRender() {
     + `<div class="rline"><button data-act="addc" data-p="${p}">+ and</button><span class="rword rsay">\u2192 ${k} ${esc(ruleLineWords(ln))}</span></div></div>`;
   const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? tone("up") : tone("down")}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(k, ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
   const ready = !!ruleServer(d, 0, 10);
-  box.innerHTML = head + ruleTradesHtml(d, esc) + secHtml("buy", "BUY") + secHtml("sell", "SELL")
+  return head + ruleTradesHtml(d, esc) + secHtml("buy", "BUY") + secHtml("sell", "SELL")
     + ruleExecHtml(d, esc)
-    + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : ["buy", "sell"].some(k => d.rule[k].length && d.rule[k].every(ruleLineOff)) ? "   \u2190 every " + ["buy", "sell"].filter(k => d.rule[k].length && d.rule[k].every(ruleLineOff)).join(" and every ") + " line is switched off: nothing is asked of the server" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`;
-  box.insertAdjacentHTML("beforeend", savedHtml(d, esc));   // save / replace / delete, bottom right
-  box.style.display = "";
-  rulePanelAsk(d);                                   // the server's answer for these lines and choices (once per change)
+    + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : ["buy", "sell"].some(k => d.rule[k].length && d.rule[k].every(ruleLineOff)) ? "   \u2190 every " + ["buy", "sell"].filter(k => d.rule[k].length && d.rule[k].every(ruleLineOff)).join(" and every ") + " line is switched off: nothing is asked of the server" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`
+    + savedHtml(d, esc);                             // save / replace / delete, bottom right
 }
+uiView("the rule editor", ruleEditorHtml, html => { const box = $("ruleEd"); box.innerHTML = html; box.style.display = html ? "" : "none"; });
+need("the rule editor's panel", () => {            // THE SERVER'S ANSWER FOR THE OPEN EDITOR'S LINES (which execution each can take): asked when its lines or choices change
+  const d = activeInds.find(x => x.id === _ruleEdId && x.key === "rule");
+  if (d) { rulePanelAsk(d); }
+});
+need("the open editor's chip", () => {             // AN EDITOR WHOSE CHIP IS GONE IS CLOSED
+  if (_ruleEdId != null && !activeInds.some(x => x.id === _ruleEdId && x.key === "rule")) { untracked(() => { _ruleEdId = null; }); }
+});
 function ruleEdAt(d, path) {                         // "buy.0.while.1" -> [the object holding it, the last key]
   const ks = path.split("."); let o = d.rule;
   for (let i = 0; i < ks.length - 1; i++) { o = o[isNaN(+ks[i]) ? ks[i] : +ks[i]]; }
@@ -2964,7 +2969,7 @@ function ruleEdAt(d, path) {                         // "buy.0.while.1" -> [the 
 }
 function ruleLineAt(d, path) { const ks = path.split("."); return d.rule[ks[0]][+ks[1]]; }   // "buy.0.while.1" -> its line
 function ruleDropDelay(ln) { if (!(ln.when && ruleFamily(ln.when.chip) === "swings")) { ln.while = ln.while.filter(x => x.fact !== "delay"); } }   // the moment's delay belongs to a swing moment: gone with it
-function ruleEdChanged() { renderChips(); ruleEdRender(); render(); queueSave(); }
+function ruleEdChanged() { render(); queueSave(); }   // the rule changed: every view of it follows (the chips row, the editor, the charts); the render pass for the panes not yet views
 function ruleNewClause(v, part, not) {               // the row for what was just chosen: a line's first word of the kind (a moment for the moment row, a while-word for a condition) and the object that word takes (empty until set), or a trade fact - the candle waits for its part
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
@@ -3272,7 +3277,6 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else if (d.key === "crsi") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 Connors reads below 10 as oversold, above 90 as overbought", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [10, 90] } }); }
     else if (d.key === "adx") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 above 25 = a trend, below 20 = none", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [20, 25] } }); }
     else if (d.key === "cmf" || d.key === "cmffine") {
-      _normCmfColors();
       if (!cmfPane) { cmfPane = { d, opts: { lines: [], refs: [0] } }; panes.push(cmfPane); }
       cmfPane.opts.lines.push({ name: (d.key === "cmf" ? "CMF" : "CMF fine ") + d.period, arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
@@ -4086,14 +4090,13 @@ function indUsesW(d) {                            // does this indicator's timin
   if (d.key === "deriv") { return indUsesW(activeInds.find(x => x.id === d.src)); }
   return false;
 }
-function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense); poly is causal, so deriv chains off it are backtest-safe
-  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key) && !(d.on || d.sres));   // a test trades the chart's own series: an indicator on another source is not its signal   // the buy / sell rules too (2026-10-05): the engine runs them for the test as for the chart   // cmf is zero-centered, so a ">0" rule makes sense; streak/swbreak/swtrail are already +1/-1 state
-  $("sigPick").innerHTML = '<option value="">off</option>' +
-    cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
-  $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
-  sigExecShow();                                   // the exec toggle only matters while a signal is active, and never for a swing reader
-  $("sigExec").value = signalExec;
-}
+uiView("the signal test's controls", () => ({ cands: activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key) && !(d.on || d.sres)).map(d => [d.id, indLabel(d)]),
+                                         sig: signalIndId, exec: signalExec, side: signalSide, own: signalIndId == null || sigIsReader(activeInds.find(x => x.id === signalIndId)) }), V => {   // the side and the fill are the TEST's choices: conjured only for a chip that brings neither (a swing reader brings both)
+  $("sigPick").innerHTML = '<option value="">off</option>' + V.cands.map(([id, lbl]) => `<option value="${id}">${lbl}</option>`).join("");
+  $("sigPick").value = V.sig == null ? "" : String(V.sig);
+  $("sigExec").style.display = V.own ? "none" : ""; $("sigSide").style.display = V.own ? "none" : "";
+  $("sigExec").value = V.exec; $("sigSide").value = V.side;
+});
 stateNames({ paneWeights: { price: 4, vol: 1 } });          // draggable pane heights (flex-grow); subpanes keyed by "ind"+id
 stateNames({ vpGutW: null });                               // profile-column width in px (drag the divider to set; null = auto ~16% of the pane)
 stateNames({ yLock: null });
@@ -4332,7 +4335,7 @@ function sourceLabel(key) {                        // A TRADE SOURCE'S NAME, REA
 }
 function chartAct(act) {                           // A LEGEND SWITCH'S INTENT, named in the picture (a picture is data: no closure in it) - the state it changes, nothing drawn by hand
   const [k, id] = String(act).split(":");
-  if (k === "abs") { const d = activeInds.find(x => x.id === +id); if (d) { d.abs = !d.abs; renderChips(); queueSave(); } }   // the swing efficiency's absolute value
+  if (k === "abs") { const d = activeInds.find(x => x.id === +id); if (d) { d.abs = !d.abs; queueSave(); } }   // the swing efficiency's absolute value
 }
 function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, named in its picture: a price (the default), volume in shares or dollars, an exponent's base
   if (!f) { return fmtNum; }
@@ -4666,16 +4669,10 @@ function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
   if (conv && fine) { conv.color = tone("blue-2"); fine.color = tone("amber-2"); }   // conventional = blue, fine = amber
 }
-function renderChips() {
-  { const b_ = $("indClear"); if (b_) { b_.style.display = activeInds.length ? "" : "none"; } }
-  fillSrcLines();                                   // the source list follows the chips on the chart
-  _normCmfColors();
-  $("indChips").innerHTML = activeInds.map((d, idx) =>
-    `<span class="chip${d.hide ? " off" : ""}${STRATEGY_KEYS.includes(d.key) ? " strat" : ""}" data-idx="${idx}" title="${d.hide ? "hidden — click to show" : "click to hide (keeps the chip; ✕ removes)"}" style="border-color:${d.color};color:${d.color}">${d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d)}${d.key === "rule" ? `<span class="ce" data-idx="${idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
-  populateSigPick();                             // keep the signal picker's options + selection current
-  if (_ruleEdId != null) { ruleEdRender(); }     // the open editor's dropdowns follow the chips
-  ratioCtl();                                    // and the ratio's pickers: a chip just added is dividable at once
-}
+uiView("the chips row", () => activeInds.map((d, idx) => ({ idx, color: d.color, hide: !!d.hide, strat: STRATEGY_KEYS.includes(d.key), rule: d.key === "rule", label: d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d) })), chips => {
+  { const b_ = $("indClear"); if (b_) { b_.style.display = chips.length ? "" : "none"; } }
+  $("indChips").innerHTML = chips.map(c => `<span class="chip${c.hide ? " off" : ""}${c.strat ? " strat" : ""}" data-idx="${c.idx}" title="${c.hide ? "hidden \u2014 click to show" : "click to hide (keeps the chip; \u2715 removes)"}" style="border-color:${c.color};color:${c.color}">${c.label}${c.rule ? `<span class="ce" data-idx="${c.idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${c.idx}"> \u2715</span></span>`).join("");
+});
 function addType() { return $("indType").value; }
 const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as a strategy chip, added from the strategy dropdown
 const SRES_NOT = ["rule"];
@@ -4685,14 +4682,17 @@ function srcCtl() {
   for (const id of ["indOnLbl", "indOn"]) { $(id).style.display = on ? "" : "none"; }
   $("indOnTk").style.display = on && $("indOn").value === "tk:" ? "" : "none";   // ANY TICKER, typed (2026-10-20)
   for (const id of ["indSresLbl", "indSres"]) { $(id).style.display = sres ? "" : "none"; }
-  fillSrcLines();
 }
-function fillSrcLines() {
+uiView("the source list", srcLineOpts, opts => {   // THE SOURCE LIST's chips and the candle's other parts, the box's choice kept where it still stands
   const el = $("indOn"), was = el.value;
   for (const o of [...el.options]) { if (o.value.startsWith("line:") || o.value.startsWith("chip:")) { o.remove(); } }
-  const m = _machines[addType()];
+  for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); }
+  if ([...el.options].some(o => o.value === was)) { el.value = was; }
+});
+function srcLineOpts() {
+  const out = [], m = _machines[addType()];
   if (m && m.reads === "c") {
-    const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); };
+    const add = (v, t) => { out.push([v, t]); };
     for (const [q, t] of CANDLE_PARTS) { if (q !== "close") { add("line:" + q, t); } }   // the candle's other parts (its close is the chart itself: "this chart")
     for (const x of activeInds) {
       const nm = ((indSpecOwn(x, 0, 10) || "").match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm];
@@ -4701,20 +4701,18 @@ function fillSrcLines() {
       else { add("chip:" + x.id, indLabel(x)); }
     }
   }
-  if ([...el.options].some(o => o.value === was)) { el.value = was; }
+  return out;
 }
-function ratioCtl() {
-  const on = addType() === "ratio";
-  for (const id of ["indRatA", "indRatLbl", "indRatB"]) { $(id).style.display = on ? "" : "none"; }
-  if (!on) { return; }
-  const chips = activeInds.filter(x => RATIO_OK.includes(x.key));
+uiView("the ratio pickers", () => ({ on: addType() === "ratio", chips: activeInds.filter(x => RATIO_OK.includes(x.key)).map(x => [x.id, indLabel(x)]) }), V => {
+  for (const id of ["indRatA", "indRatLbl", "indRatB"]) { $(id).style.display = V.on ? "" : "none"; }
+  if (!V.on) { return; }
   for (const id of ["indRatA", "indRatB"]) {
     const was = $(id).value;
-    $(id).innerHTML = '<option value="">(choose)</option><option value="price">price</option>' + chips.map(x => `<option value="${x.id}">${indLabel(x)}</option>`).join("");
+    $(id).innerHTML = '<option value="">(choose)</option><option value="price">price</option>' + V.chips.map(([cid, lbl]) => `<option value="${cid}">${lbl}</option>`).join("");
     if ([...$(id).options].some(o => o.value === was)) { $(id).value = was; }
     $(id + "Tk").style.display = $(id).value === "price" ? "" : "none";   // whose price: a ticker box beside a side that is the price (2026-10-20)
   }
-}
+});
 for (const id of ["indRatA", "indRatB"]) { $(id).addEventListener("change", () => { $(id + "Tk").style.display = $(id).value === "price" ? "" : "none"; }); }
 function typedSecurity(id) {                           // A TYPED TICKER -> the security holding it now (2026-10-20): null when blank, false when no security holds it
   const t = ($(id).value || "").trim().toUpperCase();
@@ -4739,10 +4737,10 @@ function swSrcCtl() {
 $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indOn").addEventListener("change", () => { $("indOnTk").style.display = $("indOn").value === "tk:" ? "" : "none"; });
 $("indClear").addEventListener("click", () => {
-  activeInds.splice(0, activeInds.length); _ruleEdId = null; ruleEdRender(); renderChips(); render(); queueSave();
+  activeInds.splice(0, activeInds.length); _ruleEdId = null; render(); queueSave();
 });
 $("indAdd").addEventListener("click", async () => {
-  if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); renderChips(); render(); queueSave(); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
+  if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); render(); queueSave(); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
   const unknownTk = id => { $("indDecides").style.display = ""; $("indDecides").textContent = "no security holds " + ($(id).value || "").trim().toUpperCase() + " now"; $("indDecides").style.color = tone("short"); };
@@ -4810,8 +4808,7 @@ $("indAdd").addEventListener("click", async () => {
     if (!activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && (x.win || null) === (d.win || null) && x.period === d.period && sameSrc(x))) { const sd = chipOf({ key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period, input: d.input }); if (d.win) { sd.win = d.win; } if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } if (d.on) { sd.on = d.on; } if (d.sres) { sd.sres = d.sres; } activeInds.push(sd); }
     if (d.small && !activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && x.period === d.small.k && sameSrc(x))) { const ss = chipOf({ key: "swings", id: _indSeq++, color: pickIndColor(), period: d.small.k, input: d.input }); if (d.unit) { ss.unit = d.unit; } if (d.on) { ss.on = d.on; } if (d.sres) { ss.sres = d.sres; } activeInds.push(ss); }   // the reader brings the small swings chip too: both zigzags on the chart
   }
-  activeInds.push(d); renderChips(); render();
-  if (key === "rule") { ruleEdRender(); }
+  activeInds.push(d); _normCmfColors(); render();   // a CMF pair's colours are set when the pair is made
   if (addType() === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
 $("ruleEd").addEventListener("change", e => {        // every control writes straight into the chip's rule: data-p the clause's path, data-f its field
@@ -4918,7 +4915,7 @@ $("ruleEd").addEventListener("input", e => {         // the name box as typed: t
 $("ruleEd").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) { return; }
   const d = activeInds.find(x => x.id === _ruleEdId), act = b.dataset.act, p = b.dataset.p;
-  if (act === "close") { _ruleEdId = null; ruleEdRender(); return; }
+  if (act === "close") { _ruleEdId = null; return; }
   if (!d) { return; }
   if (act === "save" || act === "delsaved") { savedDo(d, act); return; }   // the name in the box: saved (replacing one of that name), or deleted
   if (act === "addl") { d.rule[p].push({ when: null, while: [{ chip: null, what: null, obj: null, not: false }], exec: "" }); }   // a new line comes with a row to fill and its execution to choose
@@ -5034,20 +5031,17 @@ function syncAddRow() {
   else if (macd) { $("indPreset").innerHTML = '<option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option>'; }
   $("indPreset").style.display = (macd || spec) ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
-  ratioCtl();                                      // the ratio's two pickers
   srcCtl();                                        // on / candles: an indicator's source
   swSrcCtl();                                      // swing efficiency: its swings picker, and the number box once one is chosen
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
 }
 $("indType").addEventListener("change", syncAddRow);   // the row follows the one picker: its settings right after it, then on / candles, then + add
 $("indMode").addEventListener("change", () => { $("indType").dispatchEvent(new Event("change")); });   // ratio hides the roll-bars box, roll shows it — one source of truth for that logic
-$("stratWindow").addEventListener("change", renderChips);   // relabel "· strat" MACD chips when lookback changes
 function syncStrategyInd() {                                // ensure the chart shows the strategy's OWN MACD (auto-added — so you never have to guess which to add)
   activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
   const strat = stratOf($("strategy").value);
   if (strat && strat.ind) { activeInds.unshift(chipOf({ key: strat.ind.key, mode: strat.ind.mode, auto: true, id: _indSeq++, color: tone("ink") })); }   // the strategy's OWN signal (server metadata) — the chart shows what it trades on
   if (strat && $("strategy").value !== "none") { activeInds.unshift(chipOf({ key: "trades", auto: true, id: _indSeq++, color: tone("long") })); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
-  renderChips();
 }
 function setSignalInd(id) {
   const prev = activeInds.find(x => x.id === signalIndId);
@@ -5058,15 +5052,14 @@ function setSignalInd(id) {
 function sigHideApply() {
   const d = activeInds.find(x => x.id === signalIndId);
   if (!d) { return; }
-  if (panelOpen) { if (!d.hide) { d.hide = true; d.sigHid = true; renderChips(); } }
-  else if (d.sigHid) { d.hide = false; delete d.sigHid; renderChips(); }
+  if (panelOpen) { if (!d.hide) { d.hide = true; d.sigHid = true; } }
+  else if (d.sigHid) { d.hide = false; delete d.sigHid; }
 }
 function setStrategy(v) {
   $("strategy").value = v;
   if (v === "signal") { setSigStock(_shownStock); }   // THE TEST'S STOCK (2026-09-14): what the chart shows at this moment - pinned or followed - becomes the test's own; a later pin moves it (render), the chart follows it when unpinned
   else { setSignalInd(null); setSigStock(null); }   // leaving the Signal test drops its chosen signal (the chip it hid comes back) and its stock
   syncStrategyInd();                               // the previous strategy auto chips go, this one come: the trades chip whenever a strategy is on - a chip removed with x returns on the next pick, whatever picked it
-  sigExecShow();
   render();                        // keep the current period/zoom - never auto-reset it
 }
 $("strategy").addEventListener("change", () => { _mixEd = null; _mixSay = ""; setStrategy($("strategy").value); });
@@ -5149,7 +5142,7 @@ $("sigPick").addEventListener("change", () => {                               //
   } else if ($("strategy").value === "signal") {
     setStrategy("none");                           // no signal = no Signal test; the charted stock stays
   } else {
-    sigExecShow(); render();
+    render();
   }
 });
 $("sigSide").addEventListener("change", () => {                              // the Signal test's side: long / bidirectional / short
@@ -5162,13 +5155,13 @@ $("sigExec").addEventListener("change", () => {                              // 
 });
 $("indChips").addEventListener("click", e => {
   const ce = e.target.closest(".ce");
-  if (ce) { const d = activeInds[+ce.dataset.idx]; _ruleEdId = (d && _ruleEdId !== d.id) ? d.id : null; ruleEdRender(); return; }   // the pencil: open this strategy's editor (again = close)
+  if (ce) { const d = activeInds[+ce.dataset.idx]; _ruleEdId = (d && _ruleEdId !== d.id) ? d.id : null; return; }   // the pencil: open this strategy's editor (again = close)
   const cx = e.target.closest(".cx");
   if (!cx) {                                       // chip BODY click = visibility toggle
     const ch = e.target.closest(".chip"); if (!ch) { return; }
     const d = activeInds[+ch.dataset.idx]; if (!d) { return; }
     d.hide = !d.hide;
-    renderChips(); render(); queueSave();
+    render(); queueSave();
     return;
   }
   const idx = +cx.dataset.idx, removed = activeInds[idx];
@@ -5178,7 +5171,7 @@ $("indChips").addEventListener("click", e => {
     setSignalInd(null);
     if ($("strategy").value === "signal") { setStrategy("none"); }
   }
-  renderChips(); render();
+  render();
 });
 $("volDollar").addEventListener("change", () => { render(); });   // volume pane: shares <-> dollar volume (turnover)
 $("volEffort").addEventListener("change", () => { render(); queueSave(); });   // volume pane: the effort highlight on / off
