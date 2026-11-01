@@ -1856,7 +1856,7 @@ let _sizeRaf = 0, _sizeRedraws = 0;                // _sizeRedraws: how many red
 const _sizeObs = new ResizeObserver(entries => {
   for (const e of entries) {
     if (!e.target.isConnected) { _sizeObs.unobserve(e.target); _drawnAt.delete(e.target); continue; }   // a drawing replaced by another: no longer watched
-    if (e.target === svg.node() || e.target._ch) { boxesTake(); continue; }   // A BOX THAT IS STATE (the treemap's, a chart's panes): taken now - and at every frame's start (frameRead), where the browser does not say
+    if (e.target === svg.node() || e.target._ch || _boxEls.has(e.target)) { boxesTake(); continue; }   // A BOX THAT IS STATE (the treemap's, a chart's panes): taken now - and at every frame's start (frameRead), where the browser does not say
     const d = _drawnAt.get(e.target);
     if (!d || _dockDragging) { continue; }
     if (e.target.clientWidth !== d.w || e.target.clientHeight !== d.h) {
@@ -1865,10 +1865,13 @@ const _sizeObs = new ResizeObserver(entries => {
   }
 });
 stateNames({ _mapBox: { w: 0, h: 0 } });           // THE TREEMAP'S BOX (THE PASS READS NO LAYOUT): the picture is laid out in it
+const _boxEls = new Map();                         // element -> its box as state {w, h} (boxOf): a panel laid out in its box reads it here, never the page
+function boxOf(el) { if (!_boxEls.has(el)) { _boxEls.set(el, reactive({ w: el.clientWidth, h: el.clientHeight })); _sizeObs.observe(el); } return _boxEls.get(el); }
 function boxesTake() {                             // EVERY BOX THAT IS STATE, AS IT STANDS: the treemap's, and each chart's panes (its record's version moves when any of them changed size) - read at every frame's start and when the browser says a box changed (a hidden tab's frames are frozen and its resize notices with them: the old pass read the size at every draw)
   if (_dockDragging) { return; }                   // a divider drag is a projection: the boxes are taken at its release
   const el = svg.node(), w = el.clientWidth, h = el.clientHeight;
   if (_mapBox.w !== w || _mapBox.h !== h) { _mapBox = { w, h }; _sizeRedraws++; }
+  for (const [el, bx] of _boxEls) { const w2 = el.clientWidth, h2 = el.clientHeight; if (bx.w !== w2 || bx.h !== h2) { bx.w = w2; bx.h = h2; _sizeRedraws++; } }
   for (const ch of _charts.values()) {
     if (!ch.box.isConnected) { continue; }
     const sig = [ch.price, ch.vol, ...ch.subs].map(p => p.clientWidth + "x" + p.clientHeight).join(",");
@@ -5789,7 +5792,20 @@ $("rankBody").addEventListener("click", e => {
 for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
-let _evData = null, _evBusy = false;
+stateRaw({ _evData: null });                       // the schedule as served (/events): macro, confirmed earnings, IPOs, dividends
+let _evBusy = false;
+stateNames({ _clockMin: Math.floor(Date.now() / 60000) * 60000 });   // THE WALL CLOCK'S MINUTE (a moment): what a view of the calendar ahead reads for "now" - so the schedule's days move when the day does, not when something else redraws
+setInterval(() => { const m = Math.floor(Date.now() / 60000) * 60000; if (m !== _clockMin) { _clockMin = m; } }, 15000);
+need("the events", () => {                         // THE PANEL'S NEED: the schedule once, while the panel is open
+  if (!_dockOpen.events || _evData) { return; }
+  untracked(() => {
+    if (_evBusy) { return; }
+    _evBusy = true;
+    fetch("/events").then(r => r.json())
+      .then(d => { _evBusy = false; _evData = d.error ? { ipos: [], divs: [], err: d.error } : d; })
+      .catch(() => { _evBusy = false; _evData = { ipos: [], divs: [], err: "events feed unreachable (needs the server)" }; });
+  });
+});
 // ===== Fund panel: quarterly NET-INCOME ANATOMY for the selected stock — the universal
 // income-statement decomposition (EDGAR XBRL via /fundamentals). Stacked contributions per
 // quarter: operating income (blue), "other" = non-operating + one-times BY RESIDUAL (purple —
@@ -5799,29 +5815,31 @@ let _evData = null, _evBusy = false;
 const _fundaS = lazyStore(
   t => "/fundamentals?ticker=" + encodeURIComponent(t),
   o => o && o.q ? o : { ...(o || {}), q: [] },       // keep announced/awaitingXbrl even when no rows yet
-  () => { if (_dockOpen.fund) { renderFundPanel(); } });
-let _fundKey = "";                                   // render memo: renderFundPanel runs on EVERY app render — rebuilding the SVG each time flickered; skip when nothing it depends on changed
-function renderFundPanel() {
+  null);                                           // a landed set of quarters is read by its address (the panel's view)
+const _fundBox = boxOf($("fundBody"));            // the panel's box as state: its picture is laid out in 16px steps of it
+need("the fundamentals", () => { const t = _dockOpen.fund ? (selectedTicker || _shownStock) : null; if (t) { _fundaS.ensure(t); } });   // THE PANEL'S NEED: the charted name's quarters, while the panel is open
+uiView("the fundamentals", () => {                 // THE PANEL'S VIEW-MODEL: the charted name, its quarters as landed, the box in 16px steps (an exact pixel never redraws it)
+  if (!_dockOpen.fund) { return null; }
   const t = selectedTicker || _shownStock;
-  const head = $("fundHead"), body = $("fundBody");
+  return { t, label: t ? tickerOf(t) : "", st: t ? (_fundaS.at(t) || null) : null, qw: Math.max(26, Math.floor(_fundBox.w / 16)), qh: Math.max(18, Math.floor(_fundBox.h / 16)), theme: _themeVer };
+}, V => drawFund(V));
+function drawFund(V) {                             // THE FUNDAMENTALS PANEL, from its view-model alone: the charted name's quarterly net-income anatomy
+  if (!V) { return; }
+  const t = V.t, head = $("fundHead"), body = $("fundBody"), qw = V.qw, qh = V.qh;
   if (!t) { head.textContent = "fundamentals — click a stock first"; body.innerHTML = ""; return; }
-  const st = _fundaS.ensure(t);
-  const qw = Math.max(26, Math.floor(body.clientWidth / 16)), qh = Math.max(18, Math.floor(body.clientHeight / 16));   // size QUANTIZED to 16px buckets, and the drawing uses the SAME buckets: an exact-px key oscillated with the pane's own scrollbar (draw -> scrollbar toggles -> clientWidth ±17px -> redraw -> …) — the flicker
-  const key = [t, _fundaS.seq, qw, qh].join("|");
-  if (key === _fundKey) { return; }                  // nothing this panel depends on changed — do not rebuild (render() fires constantly; the seq bumps when data lands, the buckets when the pane truly resizes)
-  if (st.loading) {
-    if (!body.firstChild) { head.textContent = t + " · fetching quarters…"; }
-    return;                                          // key NOT committed: the landing (seq bump) triggers the real rebuild
+  const st = V.st;
+  if (!st || st.loading) {
+    if (!body.firstChild) { head.textContent = V.label + " · fetching quarters…"; }
+    return;
   }
-  _fundKey = key;
   let banner = "";
   if (st.awaitingXbrl) {                             // the newest ANNOUNCED quarter isn't in XBRL yet: the numbers exist only in the 8-K until the 10-Q files (days) — say so; it appears automatically when the 10-Q lands
     banner += `<div style="margin:3px 0 5px;font-size:11px;color:var(--amber-2)">● a newer quarter was announced ${st.announced || ""} — its income-statement XBRL arrives with the 10-Q filing (checked hourly, appears automatically)</div>`;
   }
-  if (st.err) { head.textContent = t + " · unavailable (" + st.err + ")"; body.innerHTML = ""; return; }
+  if (st.err) { head.textContent = V.label + " · unavailable (" + st.err + ")"; body.innerHTML = ""; return; }
   const rows = (st.q || []).filter(r => r.oi != null && r.ni != null).slice().reverse();      // chronological; only quarters whose stack can sum (the store keeps eps-only rows for the P/E and the EPS bars)
   if (!rows.length) {                               // foreign 6-K filers file no quarterly income-statement XBRL
-    head.innerHTML = `<b style="color:var(--ink);font-size:13px">${tickerOf(t)}</b> · no quarterly XBRL (foreign 6-K filers file none)` + banner;
+    head.innerHTML = `<b style="color:var(--ink);font-size:13px">${V.label}</b> · no quarterly XBRL (foreign 6-K filers file none)` + banner;
     body.innerHTML = ""; return;
   }
   const hasDA = rows.some(r => r.da != null && r.da !== 0);
@@ -5847,8 +5865,8 @@ function renderFundPanel() {
   const step = Math.pow(10, Math.floor(Math.log10(span / 4)));   // y gridlines: ~4-6 round ticks
   const tick = span / step > 40 ? step * 10 : span / step > 16 ? step * 5 : span / step > 8 ? step * 2 : step;
   for (let v = Math.ceil(mn / tick) * tick; v <= mx; v += tick) {
-    s += `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke=tone("control") stroke-width="1"/>`
-       + `<text x="${pl - 5}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end" fill=tone("ink-5") font-size="10">${fB(v)}</text>`;
+    s += `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${tone("control")}" stroke-width="1"/>`
+       + `<text x="${pl - 5}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end" fill="${tone("ink-5")}" font-size="10">${fB(v)}</text>`;
   }
   for (let i = 0; i < data.length; i++) {
     const d = data[i]; let up = 0, dn = 0;
@@ -5863,31 +5881,26 @@ function renderFundPanel() {
       s += `<rect x="${(xs(i) - bw / 2).toFixed(1)}" y="${yy.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" fill="${col}" opacity="0.93" rx="1"><title>${d.lbl} ${name}: ${fB(v)}${d.rev != null ? "  (revenue " + fB(d.rev) + ")" : ""}</title></rect>`;
       if (v > 0) { up += v; } else { dn += v; }
     }
-    s += `<text x="${xs(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill=tone("ink-3") font-size="10">${d.lbl}</text>`;
+    s += `<text x="${xs(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="${tone("ink-3")}" font-size="10">${d.lbl}</text>`;
   }
-  s += `<line x1="${pl}" x2="${W - pr}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke=tone("line-3") stroke-width="1.2"/>`;
-  s += `<polyline fill="none" stroke=tone("ink") stroke-width="1.8" stroke-dasharray="6,4" points="${data.map((d, i) => xs(i).toFixed(1) + "," + y(d.ni).toFixed(1)).join(" ")}"/>`;
+  s += `<line x1="${pl}" x2="${W - pr}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="${tone("line-3")}" stroke-width="1.2"/>`;
+  s += `<polyline fill="none" stroke="${tone("ink")}" stroke-width="1.8" stroke-dasharray="6,4" points="${data.map((d, i) => xs(i).toFixed(1) + "," + y(d.ni).toFixed(1)).join(" ")}"/>`;
   for (let i = 0; i < data.length; i++) {
     const d = data[i];
-    s += `<circle cx="${xs(i).toFixed(1)}" cy="${y(d.ni).toFixed(1)}" r="3.5" fill=tone("fund-other") stroke=tone("ink") stroke-width="1.2"><title>${d.lbl} GAAP net income: ${fB(d.ni)}</title></circle>`;
-    s += `<text x="${xs(i).toFixed(1)}" y="${(y(d.ni) - 8).toFixed(1)}" text-anchor="middle" fill=tone("ink") font-size="9.5" paint-order="stroke" stroke=tone("ground") stroke-width="3">${fB(d.ni)}</text>`;
+    s += `<circle cx="${xs(i).toFixed(1)}" cy="${y(d.ni).toFixed(1)}" r="3.5" fill="${tone("fund-other")}" stroke="${tone("ink")}" stroke-width="1.2"><title>${d.lbl} GAAP net income: ${fB(d.ni)}</title></circle>`;
+    s += `<text x="${xs(i).toFixed(1)}" y="${(y(d.ni) - 8).toFixed(1)}" text-anchor="middle" fill="${tone("ink")}" font-size="9.5" paint-order="stroke" stroke="${tone("ground")}" stroke-width="3">${fB(d.ni)}</text>`;
   }
   const leg = SER.map(([name, col]) => `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px"><span style="width:10px;height:10px;border-radius:2px;background:${col};display:inline-block"></span>${name}</span>`).join("")
     + `<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:16px;border-top:2px dashed var(--ink);display:inline-block"></span>GAAP net income</span>`;
-  head.innerHTML = `<b style="color:var(--ink);font-size:13px">${tickerOf(t)}</b> · quarterly net-income anatomy · ${mode.note} · every stack sums to the dashed line exactly${banner}<span style="font-size:11px">${leg}</span>`;
+  head.innerHTML = `<b style="color:var(--ink);font-size:13px">${V.label}</b> · quarterly net-income anatomy · ${mode.note} · every stack sums to the dashed line exactly${banner}<span style="font-size:11px">${leg}</span>`;
   body.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${s}</svg>`;
 }
-function renderEventsPanel() {
-  if (!_evData && !_evBusy) {
-    _evBusy = true;
-    fetch("/events").then(r => r.json())
-      .then(d => { _evBusy = false; _evData = d.error ? { ipos: [], divs: [], err: d.error } : d; renderEventsPanel(); })
-      .catch(() => { _evBusy = false; _evData = { ipos: [], divs: [], err: "events feed unreachable (needs the server)" }; renderEventsPanel(); });
-  }
-  const today = _nyLabel.format(Date.now());                                             // the exchange-time calendar day (the platform's zone rules)
-  const past10 = new Date(Date.now() - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
-  const end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
-  const past7 = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
+function eventsModelOf() {                         // THE SCHEDULE AHEAD: the rows the panel lists - each with its day, badge, colour (the scheme's: the model reads its version), name and words
+  if (!_dockOpen.events) { return null; }
+  const today = _nyLabel.format(_clockMin);                                             // the exchange-time calendar day (the platform's zone rules)
+  const past10 = new Date(_clockMin - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
+  const end = new Date(_clockMin + 45 * 86400e3).toISOString().slice(0, 10);
+  const past7 = new Date(_clockMin - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
   const ev = ((_evData && _evData.macro) || []).map(e => ({ ...e, date: nyDate(e.at) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
   for (const r of ((_evData && _evData.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
@@ -5914,6 +5927,11 @@ function renderEventsPanel() {
     }
   }
   ev.sort((x, y) => x.date === "TBA" ? 1 : y.date === "TBA" ? -1 : x.date.localeCompare(y.date) || x.badge.localeCompare(y.badge));
+  return { landed: !!_evData, err: (_evData && _evData.err) || null, theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
+}
+uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from its view-model alone
+  if (!V) { return; }
+  const ev = V.ev;
   let html = "", cur = null;
   for (const e of ev) {
     if (e.date !== cur) {
@@ -5923,12 +5941,12 @@ function renderEventsPanel() {
     }
     html += `<div class="erow" ${e.past ? `style="opacity:.45"` : ""} ${e.tk ? `data-tk="${e.tk}"` : ""} ${e.tk ? `title="click to chart ${e.tk}"` : ""}>` +
       `<span style="display:inline-block;width:42px;text-align:center;border:1px solid ${e.color};color:${e.color};border-radius:3px;font-size:10px;margin-right:8px">${e.badge}</span>` +
-      (e.tk ? `<b style="color:var(--ink);margin-right:6px">${tickerOf(e.tk)}</b>` : "") + `<span style="color:var(--ink-3)">${e.label}${e.past ? " · released" : ""}</span></div>`;
+      (e.tk ? `<b style="color:var(--ink);margin-right:6px">${e.shown}</b>` : "") + `<span style="color:var(--ink-3)">${e.label}${e.past ? " · released" : ""}</span></div>`;
   }
-  if (_evData && _evData.err) { html = `<div style="padding:8px;color:var(--down)">${_evData.err}</div>` + html; }
-  if (!_evData) { html += `<div style="padding:8px;color:var(--ink-5)">loading IPOs + dividends…</div>`; }
+  if (V.err) { html = `<div style="padding:8px;color:var(--down)">${V.err}</div>` + html; }
+  if (!V.landed) { html += `<div style="padding:8px;color:var(--ink-5)">loading IPOs + dividends…</div>`; }
   $("eventsBody").innerHTML = html || `<div style="padding:10px;color:var(--ink-5)">nothing scheduled in the next 45 days</div>`;
-}
+});
 $("eventsBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
@@ -5939,31 +5957,35 @@ $("evUniv").addEventListener("change", () => { render(); queueSave(); });
 // ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless, read-only) =====
 // Read-only API session (can never place/modify orders); no credentials in this repo (you log into
 // the OAuth keys live in gitignored .local/ibkr/); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
-let _portData = null, _portBusy = false, _portAt = 0;
-function _portFetchUi(on) {                        // the OAuth round-trip takes ~10s — the button itself is the feedback (a silent click read as "does nothing")
+stateRaw({ _portData: null });                     // the account as IBKR last answered (/portfolio), and when; a fetch in flight
+stateNames({ _portBusy: false, _portAt: 0 });
+need("the portfolio", () => { if (_dockOpen.portfolio) { const have = !!_portData; untracked(() => fetchPortfolio(!have)); } });   // THE PANEL'S NEED: asked when it opens (at once with nothing to show, else when 30 s old); the 45 s poll beside it
+uiView("the portfolio's button", () => _portBusy, on => {   // the OAuth round-trip takes ~10s: the button itself is the feedback (a silent click read as "does nothing")
   const b = $("portRefresh");
   b.disabled = on; b.style.opacity = on ? ".5" : ""; b.textContent = on ? "refreshing…" : "refresh";
-}
+});
 function fetchPortfolio(force) {
-  if (_portBusy || (!force && Date.now() - _portAt < 30000)) { if (_portBusy) { _portFetchUi(true); } return; }   // clicked while a poll is already in flight: show that it IS refreshing instead of swallowing the click
-  _portBusy = true; _portFetchUi(true);
+  if (_portBusy || (!force && Date.now() - _portAt < 30000)) { return; }   // clicked while a poll is already in flight: show that it IS refreshing instead of swallowing the click
+  _portBusy = true;
   fetch("/portfolio").then(r => r.json())
-    .then(d => { _portBusy = false; _portAt = Date.now(); _portData = d; renderPortfolioPanel(); _portFetchUi(false); })
-    .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "portfolio feed unreachable (needs the server — open via launch.bat / serve.py)" }; renderPortfolioPanel(); _portFetchUi(false); });
+    .then(d => { _portBusy = false; _portAt = Date.now(); _portData = d; })
+    .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "portfolio feed unreachable (needs the server — open via launch.bat / serve.py)" }; });
 }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 // THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader acts on them at its next cycle. Nothing is computed here.
-let _booksData = null, _booksAt = 0, _booksBusy = false;
+stateRaw({ _booksData: null });                    // the books as the server replays them from their ledgers (/books), when, a read in flight, and what a command said
+stateNames({ _booksAt: 0, _booksBusy: false, _booksSaid: "" });
+need("the books", () => { if (_dockOpen.books) { untracked(() => fetchBooks(false)); } });   // THE PANEL'S NEED: read when it opens (when 30 s old); the 30 s poll beside it
+uiView("the books' button", () => _booksBusy, on => { const btn = $("booksRefresh"); btn.disabled = on; btn.textContent = on ? "reading…" : "refresh"; });
 function fetchBooks(force) {
   if (_booksBusy || (!force && Date.now() - _booksAt < 30000)) { return; }
   _booksBusy = true;
-  const btn = $("booksRefresh"); btn.disabled = true; btn.textContent = "reading…";
-  const done = () => { _booksBusy = false; _booksAt = Date.now(); btn.disabled = false; btn.textContent = "refresh"; renderBooksPanel(); };
-  fetch("/books").then(r => r.json()).then(d => { _booksData = d; done(); }).catch(() => { _booksData = { error: "the books feed is unreachable (needs the server)" }; done(); });
+  const done = () => { _booksBusy = false; _booksAt = Date.now(); };
+  fetch("/books").then(r => r.json()).then(d => { _booksData = d; _booksSaid = ""; done(); }).catch(() => { _booksData = { error: "the books feed is unreachable (needs the server)" }; done(); });
 }
 function bookCmd(name, cmd) {
   if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
-  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { $("booksInfo").textContent = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); });
+  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { _booksSaid = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); });   // said on the panel's line until the books are read again
 }
 function brokerBlock(br) {
   const col = { filled: tone("up"), resting: tone("ink-3"), held: tone("up"), spent: tone("ink-5"), other: tone("amber"), missing: tone("down"), unknown: tone("down") };   // spent (2026-09-29): an exit whose pair filled, or whose name is no longer held - explained, muted
@@ -5983,12 +6005,13 @@ function brokerBlock(br) {
     ${values}${orders || '<div style="color:var(--ink-5)">no orders placed for the next bar</div>'}${pos}
     ${fills ? '<div style="color:var(--ink-6);padding-top:2px">fills today</div>' + fills : '<div style="color:var(--ink-5)">no fills today</div>'}</div>`;
 }
-function renderBooksPanel() {
-  const el = $("booksBody"), d = _booksData;
+uiView("the books", () => _dockOpen.books ? { d: _booksData, said: _booksSaid, theme: _themeVer } : null, V => {   // THE BOOKS PANEL, from its view-model alone
+  if (!V) { return; }
+  const el = $("booksBody"), d = V.d;
   if (!d) { el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">reading the books…</div>`; return; }
   if (d.error) { $("booksInfo").textContent = "not reachable"; el.innerHTML = `<div style="padding:10px;color:var(--down)">${d.error}</div>`; return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
-  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
+  $("booksInfo").textContent = V.said || d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: tone("long"), "ibkr-paper": tone("amber"), "ibkr-live": tone("down") };
@@ -6022,17 +6045,18 @@ function renderBooksPanel() {
     </div>`;
   }
   el.innerHTML = html;
-}
-function renderPortfolioPanel() {
-  const el = $("portBody"), d = _portData;
-  if (!d) { el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">connecting to IBKR…</div>`; fetchPortfolio(true); return; }
+});
+uiView("the portfolio", () => _dockOpen.portfolio ? { d: _portData, at: _portAt, theme: _themeVer } : null, V => {   // THE PORTFOLIO PANEL, from its view-model alone: the account as IBKR last answered
+  if (!V) { return; }
+  const el = $("portBody"), d = V.d;
+  if (!d) { el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">connecting to IBKR…</div>`; return; }
   if (d.error) {
     $("portInfo").textContent = "not connected";
     el.innerHTML = `<div style="padding:10px;color:var(--down)">${d.error}</div>` +
       (d.hint ? `<div style="padding:0 10px 10px;color:var(--ink-5)">${d.hint}</div>` : "");
     return;
   }
-  $("portInfo").textContent = `${d.account || ""}${d.netLiq != null ? " · net liq " + _usd(d.netLiq) : ""}${d.cash != null ? " · cash " + _usd(d.cash) : ""} · as of ${new Date(_portAt).toLocaleTimeString()}`;
+  $("portInfo").textContent = `${d.account || ""}${d.netLiq != null ? " · net liq " + _usd(d.netLiq) : ""}${d.cash != null ? " · cash " + _usd(d.cash) : ""} · as of ${new Date(V.at).toLocaleTimeString()}`;
   const rows = d.rows || [], T = d.totals || {};          // THE ROWS ARE THE SERVER'S (library/portfolio.py, 2026-10-03): IBKR's mark and P&L, the stop, the P&L at it, the ATRs to it
   const cell = (v, w, col) => `<span style="display:inline-block;width:${w}px;text-align:right;color:${col || tone("ink-3")}">${v}</span>`;
   const pc = v => v == null ? "—" : (v >= 0 ? "+" : "−") + "$" + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -6080,7 +6104,7 @@ function renderPortfolioPanel() {
       cell(t.px != null ? "@ " + t.px.toFixed(2) : "—", 92) + cell(when, 110, tone("ink-4")) + `</div>`;
   }
   el.innerHTML = html;
-}
+});
 $("portRefresh").addEventListener("click", () => fetchPortfolio(true));
 $("portBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
@@ -8200,10 +8224,6 @@ function render() {
   if (dockPresent.rank && paneSlots("rank")) {
     applyCursorRange("rank");                      // the List's cursor inside its legal range (its rows, its line and its date are its views')   // the List's asks end with its render: what follows in the pass is no pane's
   }
-  if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
-  if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }
-  if (dockPresent.books) { renderBooksPanel(); fetchBooks(false); }   // the trader's books, replayed from their ledgers on the server   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
-  if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
   tlMark();                                        // the timeline marker prints the LAST-TOUCHED cursor (map or pane) - one rule, tlMark
 
   if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); asking(null); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
