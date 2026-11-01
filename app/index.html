@@ -3051,8 +3051,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   const ia = Math.max(0, bv.candleFrom(a)), ib = Math.max(ia, bv.candleTo(b));   // the window's slots a..b as the entry's candle indices (a windowed ask names candles)
   const holdReqs = reqs;                          // THE CHIPS AS ASKED (2026-09-21): the one list the hold compares and the landed layer records - the list below is narrowed on the way (the volume requests leave it), and recording the narrowed one meant the hold never matched
   const ent = new Map(), ekey = r => r.spec + (r.windowed ? "|w" : "");
-  for (const r of reqs) { if (!ent.has(ekey(r))) { ent.set(ekey(r), r.windowed ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], r.spec, ia, ib) : _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], r.spec)); } }
-  const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), ia, ib) : null;
+  for (const r of reqs) { if (!ent.has(ekey(r))) { ent.set(ekey(r), (r.windowed ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], r.spec, ia, ib) : _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], r.spec)) || { loading: true }); } }   // READ (the charts' need asks them, chartAsks)
+  const st3 = flow.length ? (_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), ia, ib) || { loading: true }) : null;
   const E0 = { cols: {}, marks: {}, vlines: {}, rects: {}, ghosts: {}, meta: {}, shades: {}, rays: {}, ribbon: {}, events: {} };
   const ready = e => !!e && !e.loading && !e.err && !!e.cols;
   const skey = _indSeriesKey(A), lastOf = r => _indS.last[skey + "|" + r.spec];   // THE HOLD, PER INDICATOR: its last reply on these same candles (the store's fact) draws while its next one is on its way (a strategy re-asked as the window moves keeps its trades on screen)
@@ -4203,6 +4203,7 @@ const _gapHtml = ex => ex == null ? "" : ` <span style="color:${ex >= 0 ? tone("
 const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "financials"], ["XLY", "consumer discretionary"], ["XLC", "communication services"], ["XLI", "industrials"], ["XLP", "consumer staples"], ["XLE", "energy"], ["XLU", "utilities"], ["XLRE", "real estate"], ["XLB", "materials"]];
 stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state is a view of it
 // a chart = a subject (a name, or a group's recipe: a sector ETF's security, a circle, a lineage) drawn over the one window at the one size, under the page's chips and the strategy's one run. It owns its block - a header, its price pane, its volume pane where the series has volume, the subpanes the chips ask, a grip - its drawn bars and its panes' scales. The page shows a LIST of charts: the single chart with QQQ / SPY above it behind their boxes, or a stack (SPY first, then the sector ETFs / the circles / the lineages in the window's served order). One drawing path for every one of them; the stack's own reduced drawer and the companion panes' own loop are gone.
+const _chartBox = shallowReactive({});            // subject -> its chart's box record (its panes' sizes as the observer reports them): STATE, born and gone with its chart - what asks by a chart's size (the profile column's pixel step) follows it
 let _charts = new Map();                           // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
 stateNames({ _chartH: {} });                                  // a stacked block's height by subject (the grip under it), persisted with the view
 const COMPANIONS = [["showNdq", "QQQ", "NASDAQ 100"], ["showSpy", "SPY", "S&P 500"]];
@@ -4254,7 +4255,7 @@ document.addEventListener("mouseover", e => {      // A STRIP SOURCE NAMED WHEN 
   ti.textContent = sourceLabel(el.dataset.tip);
 });
 function chartGone(ch) {                           // a chart no longer listed: its views stop, its block leaves the page
-  ch.view.dispose(); ch.cursor.dispose(); ch.box.remove(); _charts.delete(ch.t);
+  ch.view.dispose(); ch.cursor.dispose(); ch.box.remove(); _charts.delete(ch.t); delete _chartBox[ch.t];
 }
 function sourceLabel(key) {                        // A TRADE SOURCE'S NAME, READ WHEN IT IS SHOWN (2026-11-01): the strip's hover names its source from the chips as they stand - never baked into a drawing, so editing a rule's words redraws no chart
   if (key === "strategy") { const sk = $("strategy").value, sd = activeInds.find(x => x.id === signalIndId); return "trades · " + (sk === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (stratOf(sk) || {}).label || sk); }
@@ -4294,6 +4295,30 @@ function rowSays(r) {                             // what a row says INSTEAD of 
   if (!r.bv.n) { return "none"; }
   return (r.b < r.a || r.bv.candleFrom(r.a) < 0 || r.bv.candleFrom(r.a) > r.bv.candleTo(r.b)) ? "bare" : null;   // no candle in the window's slots (the name's history lies wholly before or after it)
 }
+function chartAsks(tk) {                           // WHAT ONE CHART'S PICTURE READS OF THE SERVER BESIDE ITS CANDLES, as [store, its arguments]: one request per indicator (the off-exchange split its own), the members' lines of a group's single chart, the profile column - asked by the charts' need, read by the picture (a derivation asks for no need)
+  const M = chartListModel.value, r = M && M.rows[tk];
+  if (!r || rowSays(r)) { return []; }
+  const L = M.L, bv = r.bv, A = r.st._args || [], out = [], reqs = indRequests(r.a, r.b, tk);
+  if (reqs.length) {
+    const ia = Math.max(0, bv.candleFrom(r.a)), ib = Math.max(ia, bv.candleTo(r.b)), seen = new Set(), flow = reqs.filter(q => q.kind === "flow");
+    for (const q of reqs) {
+      const k = q.spec + (q.windowed ? "|w" : "");
+      if (q.kind === "flow" || seen.has(k)) { continue; }
+      seen.add(k); out.push([_indS, q.windowed ? [A[0], A[1], A[2], A[3], A[4], A[5], q.spec, ia, ib] : [A[0], A[1], A[2], A[3], A[4], A[5], q.spec]]);
+    }
+    if (flow.length) { out.push([_indS, [A[0], A[1], A[2], A[3], A[4], A[5], flow.map(q => q.spec).join(","), ia, ib]]); }
+  }
+  const inst = instFromBv(bv, INSTR[tk]), Am = bv.src && bv.src._args;
+  if (inst.synth && L.lead === tk && !L.stack && Am) { out.push([_indS, [Am[0], Am[1], Am[2], Am[3], Am[4], Am[5], "members"]]); }
+  const rx = _chartBox[tk];                        // the chart's box (state): the profile's step is the pane's pixels
+  if (rx && $("showVP").checked && inst.vol && inst.vol.some(v => v != null) && r.b >= 0) { const rq = profileRequest(tk, bv, inst, r.a, r.b, rx); if (!rq.note) { out.push([_profS, rq.args]); } }
+  return out;
+}
+need("the charts' layers", () => {                 // EVERY CHART'S LAYERS ASKED: what each picture reads beside its candles (a chart that left is asked no more: its layers in flight stop at once)
+  const M = chartListModel.value;
+  if (!M) { return; }
+  for (const tk of Object.keys(M.rows)) { for (const [st, args] of chartAsks(tk)) { st.ensure(...args); } }
+});
 function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DATA: its header, its height, and what its panes draw - each pane's plot - or the one message it says instead; read from the list's model and the stores, never from the page
   const M = chartListModel.value, r = M && M.rows[tk], ch = _charts.get(tk);
   if (!r || !ch) { return null; }
@@ -4329,7 +4354,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   const lines = ((useCandle || useCurves) ? [] : [{ name: vm === "vwap" ? "VWAP" : "price", arr: vm === "vwap" ? inst.vw : px, color: tone("ink-2"), w: 1.2 }]).concat(ind ? ind.lines : []);
   let members = null;                               // the members' lines drawn (null: not this chart's to draw)
   if (inst.synth && lead && !stack) {
-    const A = bv.src && bv.src._args, me = A ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;
+    const A = bv.src && bv.src._args, me = A ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;   // read (asked by the charts' need)
     const ML = (me && !me.loading && !me.err && me.cols) ? onSlots(me, bv) : null, ids = ML ? (ML.members || []) : [];
     members = ids.length;
     if (ids.length) { const cols = memberColors(ids.length), op = +tone("member-line-opacity"); ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: ML.cols["members:" + id] || [], color: cols[j], w: 1, op, under: true })); }
@@ -4368,7 +4393,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
     const rq = profileRequest(t, bv, inst, a, b, size), src = $("vpSrc").value;
     if (rq.note) { price.vpLoading = rq.note; }
     else {
-      const pe = _profS.ensure(...rq.args);         // NEWEST WINS: a newer ask of the same series supersedes the older through the store's slot
+      const pe = _profS.at(...rq.args) || { loading: true };   // read (asked by the charts' need; NEWEST WINS: a newer ask of the same series supersedes the older through the store's slot)
       if (pe.loading) { price.vpLoading = "loading profile…" + (pe.prog ? " (" + pe.prog.done + "/" + pe.prog.total + " months)" : ""); }
       else if (pe.err) { price.vpLoading = "profile: " + pe.err; }
       else if (pe.profile) { price.profile = pe.profile; price.profileDelta = src === "delta" || _isLedger(src); price.ledger = _isLedger(src); }   // split each bar into buy- (green) and sell-initiated (red); the ledgers use the same dim-total + net-overlay reading
@@ -4399,7 +4424,7 @@ function chartObj(t) {                             // THE CHART OF A SUBJECT: ma
     const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); };
     document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up);
   });
-  _charts.set(t, ch);
+  _charts.set(t, ch); _chartBox[t] = ch.rx;
   ch.view = uiView("chart " + t, () => chartPicture(t), P => drawChartPicture(ch, P));
   ch.cursor = uiView("cursor " + t, () => ({ cm: cursorMoment(), P: ch.view.vmc.value }), C => drawCursor(ch, C));   // THE CURSOR LINE: moved when the moment moves, placed again when the picture changed
   return ch;
@@ -4479,11 +4504,6 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
 }
 need("the chart list", () => {
   const L = _chartWantT ? chartSubjects(_chartWantT) : null, was = untracked(() => _chartList);
-  const now = new Set(L ? L.subjects.map(s => s[2]) : []);
-  for (const s of (was ? was.subjects : [])) {
-    if (now.has(s[2])) { continue; }
-    for (const st of [_candleS, _indS, _profS]) { for (const k of untracked(() => Object.keys(st.map))) { const e = st.map[k]; if (e && e.loading && e._args && e._args[0] === s[2]) { st.abandon(k); } } }   // its candles, its indicators (an off-exchange split's cold months included), its profile
-  }
   if (!untracked(() => same(L, toRaw(was)))) { _chartList = L; }
   if (!L) { return; }
   for (const [, , tk] of L.subjects) { seriesNeed(tk, L.interval, lensOf(tk)); }
