@@ -544,6 +544,26 @@ class Joined(Matrix):
         return 0                                                  # its pieces are the ones kept
 
 
+def hand(ids, starts, ends, cols, member, size="1D"):
+    """A WORLD OF HAND-MADE CANDLES (2026-11-01, the gate red on bbe7ca4: six rigs each wrote their own copy of the matrix - one lacked the
+    names' index the table reads, most answered every stretch with their whole history - and passed or failed by the clock): the maker
+    world.matrix is, (ds, kind, floor, size, a, b, parts) -> a Matrix of the slots begun in [a, b), over arrays a rig writes (cols: field
+    -> name x slot; member: name x slot). The one class for the server and the rigs: a rig's world cannot lack what the server's has, nor
+    answer a stretch it was not asked."""
+    ids, fields = list(ids), list(cols)
+    starts, ends = np.asarray(starts, dtype=np.int64), np.asarray(ends, dtype=np.int64)
+    cube = np.stack([np.asarray(cols[f], dtype=np.float64) for f in fields], axis=2)
+    member = np.asarray(member, dtype=bool)
+
+    def make(ds, kind, floor, size_, a, b, parts, ids_=None, flow=False):
+        if size_ != size:
+            raise ValueError("a hand world of %s candles asked for %s candles" % (size, size_))
+        j0, j1 = int(np.searchsorted(starts, int(a), side="left")), int(np.searchsorted(starts, int(b), side="left"))
+        return Matrix(kind, floor, size, parts, int(a), int(b), list(ids), starts[j0:j1], ends[j0:j1], fields, cube, None, j0, member[:, j0:j1],
+                      np.zeros(j1 - j0, dtype=np.int64), True)
+    return make
+
+
 def members_of(ds, kind, floor):
     """THE SET'S MEMBERSHIP OVER THE KEPT TRADING DAYS, one fact computed once per (set, floor) in a world: records x kept days, True
     where the record is in the set on the day (dq.umask over the record's own window, False outside it) - what every matrix, fit and

@@ -155,16 +155,10 @@ def _selftest():
     st_ = np.arange(6, dtype=np.int64) * S
     en_ = st_ + S
 
-    mem_ = member
-
-    class _M:
-        n, m, ids, fields = 3, 6, ["A", "B", "C"], ["c"]
-        starts, ends, member = st_, en_, mem_
-
-        def vals(self, field, j0, j1, masked=True):
-            return C[:, j0:j1]
+    import world as _W
+    M_ = _W.hand(["A", "B", "C"], st_, en_, {"c": C}, member)(None, "sp500", None, "1D", 0, int(en_[-1]), None)   # the world's own matrix over the hand candles
     import facts as _f
-    vals = _f._values(_M(), "sma:2")                                     # the one table's values (facts.py owns the reading; its own rig proves it)
+    vals = _f._values(M_, "sma:2")                                     # the one table's values (facts.py owns the reading; its own rig proves it)
     got = _ranks(vals, member)
     # slot 0: no values; slot 1: B 29 > C 12 > A 11 -> B1 C2 A3; slot 2: B 28, C 14.5, A 13 -> B1 C2 A3; slot 3: B 26, C 16, A 15 -> B1 C2 A3
     # slot 4: B out of the set -> C 23 > A 17 -> C1 A2, B NaN; slot 5: C 30 > B 23 > A 19 -> C1 B2 A3

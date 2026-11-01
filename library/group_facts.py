@@ -304,19 +304,10 @@ def _selftest():
     ids = ["A", "B", "C", "D", "E"]
     F = {"c": C, "v": np.full((5, 6), 2e6), "vw": C.copy()}
 
-    class _M:
-        n, m, fields = 5, 6, ["c", "v", "vw"]
-        starts, ends = st_, en_
-
-        def __init__(self):
-            self.ids, self.member = list(ids), member
-
-        def vals(self, field, j0, j1, masked=True):
-            return F[field][:, j0:j1]
-    M = _M()
+    import world as _W
     load_was = dq._load
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0, "by_t": {}}
-    _g.MATRIX = _f.MATRIX = lambda ds, kind, floor, size, a, b, parts: M
+    _g.MATRIX = _f.MATRIX = _W.hand(ids, st_, en_, F, member)            # the world's own matrix over the hand candles (world.hand)
     # the hand tree: {A, B} one node and {C, D} another before slot 3; from slot 3 {A, C, E} one node, B and D the root's own
     _g.TREE = lambda end_ns, ids_: ({"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1"} if end_ns < int(en_[3]) else {"A": "r.0", "C": "r.0", "E": "r.0"})
     g = {"g": "cluster", "set": "sp500", "window": 3, "res": "1D"}

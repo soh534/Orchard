@@ -193,16 +193,8 @@ def _selftest():
     st_, en_ = np.arange(6, dtype=np.int64) * S, np.arange(6, dtype=np.int64) * S + S
     F = {"c": C, "v": V, "vw": VW}
 
-    class _M:
-        n, m, ids, fields = 3, 6, ["A", "B", "C"], ["c", "v", "vw"]
-        starts, ends = st_, en_
-
-        def __init__(self):
-            self.member = member
-
-        def vals(self, field, j0, j1, masked=True):
-            return F[field][:, j0:j1]
-    M = _M()
+    mk = W.hand(["A", "B", "C"], st_, en_, F, member)                 # the world's own matrix over the hand candles (world.hand)
+    M = mk(None, "sp500", None, "1D", 0, int(en_[-1]), None)
     sma = _values(M, "sma:2")
     want = [[np.nan, 11, 13, 15, 17, 19], [np.nan, 29, 28, 26, 25, 23], [np.nan, 12, 14.5, 16, 23, 30]]
     same = all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and abs(a - b) < 1e-12) for ra, rb in zip(sma, want) for a, b in zip(ra, rb))
@@ -217,17 +209,8 @@ def _selftest():
     global MATRIX
     load_was, settled_was, known_was = dq._load, _c.settled_through, _c.known_by
 
-    class _Cut:                                                      # the hand matrix over the slots begun in [a, b), as world.matrix lays a stretch
-        def __init__(self, a, b):
-            self.j = np.flatnonzero((st_ >= a) & (st_ < b))
-            self.ids, self.row, self.fields = ["A", "B", "C"], {"A": 0, "B": 1, "C": 2}, ["c", "v", "vw"]
-            self.starts, self.ends, self.member = st_[self.j], en_[self.j], member[:, self.j]
-            self.n, self.m = 3, len(self.j)
-
-        def vals(self, field, j0, j1, masked=True):
-            return F[field][:, self.j[j0:j1]]
     laid = []
-    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid.append((int(a), int(b))), _Cut(int(a), int(b)))[1]
+    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]   # the stretch asked, laid as world.matrix lays it
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0}
     ok1 = ok2 = False
     n1 = n1b = 0
@@ -246,7 +229,7 @@ def _selftest():
         _TABLES.clear()
         _FINAL.clear()
         laid.clear()
-        whole = lambda spec: _values(_Cut(0, int(en_[-1]) + 1), spec)
+        whole = lambda spec: _values(mk(None, "sp500", None, "1D", 0, int(en_[-1]) + 1, None), spec)
         T1 = {s: table(s, "sp500", "1D")["vals"] for s in ("sma:2", "dollars", "sum:2(dollars)")}
         n1 = len(laid)
         table("sma:2", "sp500", "1D")

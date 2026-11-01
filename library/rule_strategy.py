@@ -1376,21 +1376,14 @@ def _selftest():
     # SMA 2: A 10, B 12 from slot 1; T: 8.5, 11, 13.5, 14.5, 13, 10, 9 at slots 1..7 -> T's rank: 3, 2, 1, 1, 1, 2 (10 ties A: both 2nd), 3 (slot 0: none)
     # within the top 1 at slots 3, 4, 5 -> bought at slot 4's open; outside at slot 6's close -> sold at slot 7's open
 
-    class _RankMatrix:
-        def __init__(self, size, a, b, parts):
-            sl = [(s_, e_) for s_, e_ in XT.slots(cal, int(a), int(b), size, parts) if rst[0][0] <= s_ < rst[-1][1]]
-            self.starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
-            self.ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
-            self.m, self.n, self.ids, self.fields = len(sl), 3, ["A", "B", "T"], ["c"]
-            days = XT.days_of(cal, self.starts) if self.m else np.zeros(0, dtype=np.int64)
-            k0 = int(XT.days_of(cal, np.array([rst[0][0]], dtype=np.int64))[0])
-            self._c = np.array([[float(r_cl[n_][int(k) - k0]) for k in days] for n_ in self.ids]) if self.m else np.zeros((3, 0))
-            self.member = np.ones((3, self.m), dtype=bool)
+    import candles as _cn
+    import world as _W
+    sl_r = XT.slots(cal, rst[0][0], rst[-1][1], "1D", _cn.SESSION)                # the eight trading days' candles
+    cl_r = np.array([r_cl[n_] for n_ in ("A", "B", "T")], dtype=float)
+    mk_r = _W.hand(["A", "B", "T"], [s_ for s_, _e in sl_r], [e_ for _s, e_ in sl_r], {"c": cl_r, "v": np.full(cl_r.shape, 1e6), "vw": cl_r.copy()},
+                   np.ones(cl_r.shape, dtype=bool))                                 # the world's own matrix over the hand candles (world.hand)
 
-        def vals(self, field, j0, j1, masked=True):
-            return self._c[:, j0:j1]
-
-    _rk.MATRIX = lambda ds, kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
+    _rk.MATRIX = mk_r
     _rk._TABLES.clear()
     load_was2 = _dq2._load
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0}
@@ -1412,7 +1405,7 @@ def _selftest():
     # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by the mean SMA 2 ({A, T} 12.25 above B's 12 at slot 4 alone)
     import groups as _grp
     import group_facts as _gf
-    _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = lambda ds, kind, floor, size, a, b, parts: _RankMatrix(size, a, b, parts)
+    _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = mk_r
     _grp.TREE = lambda end_ns, ids_: {"A": "r.0", "T": "r.0", "B": "r.1"}
     _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0, "by_t": {}}
@@ -1442,25 +1435,9 @@ def _selftest():
     # SMA 2 above: A from slot 1 to 3 (11>10.5, 12>11.5, 13>12.5), then below; B slots 1, 2 above, below from 3; C above from slot 1 on
     # share: slot 0 none; 1: 3/3; 2: 3/3; 3: 2/3 (A, C); 4: 1/3; 5: 1/3; 6: 1/3; 7: 1/3  -> above 0.5 at slots 1..3, below from 4
 
-    class _FakeMatrix:
-        """The members' closes on the slots of any size over [a, b): a slot's close is its member's close on the trading day it lies in
-        (the same at every size - the one rule, no size named here)."""
-        def __init__(self, size, a, b, parts):
-            sl = [(s_, e_) for s_, e_ in XT.slots(cal, int(a), int(b), size, parts) if bst[0][0] <= s_ < bst[-1][1]]
-            self.starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
-            self.ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
-            self.m = len(sl)
-            days = XT.days_of(cal, self.starts) if self.m else np.zeros(0, dtype=np.int64)
-            k0 = int(XT.days_of(cal, np.array([bst[0][0]], dtype=np.int64))[0])
-            self._c = np.array([[float(b_cl[n][int(k) - k0]) for k in days] for n in ("A", "B", "C")]) if self.m else np.zeros((3, 0))
-            self.member = np.ones((3, self.m), dtype=bool)
-            self.n, self.ids, self.fields = 3, ["A", "B", "C"], ["c"]
-
-        def vals(self, field, j0, j1, masked=True):
-            return self._c[:, j0:j1]
-
-    def fake_matrix(ds, kind, floor, size, a, b, parts):
-        return _FakeMatrix(size, a, b, parts)
+    sl_b = XT.slots(cal, bst[0][0], bst[-1][1], "1D", _cn.SESSION)                # the eight trading days' candles
+    cl_b = np.array([b_cl[n_] for n_ in ("A", "B", "C")], dtype=float)
+    fake_matrix = _W.hand(["A", "B", "C"], [s_ for s_, _e in sl_b], [e_ for _s, e_ in sl_b], {"c": cl_b}, np.ones(cl_b.shape, dtype=bool))   # world.hand
     _br.MATRIX = fake_matrix
     _facts._TABLES.clear()
     load_was = _dq._load
