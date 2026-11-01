@@ -78,6 +78,19 @@
   const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
   const range = () => $("stockRange").textContent;
+  // charted (its candles drawn: the head names it and the range counts its candles), panels open - never a leftover of another step; the
+  // function it returns puts back what was there before (the panes, the pick, the chart's window).
+  const stage = async o => {
+    const was = { dock: { ..._dockOpen }, panel: panelOpen, tk: selectedTicker, view: { ...view } };
+    if (o.chart) {                                   // the name charted first (a panel sharing the chart's area - Fundamentals - would hide it)
+      if (stackMode) { exitStack(); }
+      _dockOpen.chart = true; selectedTicker = o.chart; paint();
+      if (!(await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().startsWith(tickerOf(o.chart)) && /\d+ candles/.test(range()), 30000))) { throw new Error("the stage: " + tickerOf(o.chart) + " never charted (" + range() + ")"); }
+    }
+    for (const p2 of o.panels || []) { if (p2 === "strategy") { panelOpen = true; } else { _dockOpen[p2] = true; } }
+    paint();
+    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; selectedTicker = was.tk; view = was.view; _applyView(); paint(); };
+  };
   const liveEdgeDate = () => (_shownBv && _shownBv.n && _shownBv.t === _shownStock) ? _shownBv.candles[_shownBv.n - 1].date : dates[dates.length - 1];   // the newest candle's trading day, as the header prints it
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); flush(); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
   const orderIs = () => $("cluOrder").value, setOrder = v => { $("cluOrder").value = v; $("cluOrder").dispatchEvent(new Event("input", { bubbles: true })); flush(); };   // cluster order: "tree" (the clustering's own order) | "alpha" (2026-09-05; replaced sort groups)
@@ -225,46 +238,65 @@
 
   // 3 — period button: daily readout with both window gains
   await step("6M period: dates + stock & SPY gains", async () => {
-    click(periodBtn("1Y")); paint();   // 1Y FIRST so the 6M click must TRANSITION from it
-    await until(() => lenIs("1Y"), 15000);
-    click(periodBtn("6M")); paint();
-    const ok = await until(() => lenIs("6M") && /SPY\s+[+-]?\d/.test(range()), 15000);   // a NUMERIC SPY gain, not the bare "SPY" label
-    log(ok, "6M period: dates + stock & SPY gains", range());
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      click(periodBtn("1Y")); paint();   // 1Y FIRST so the 6M click must TRANSITION from it
+      await until(() => lenIs("1Y"), 15000);
+      click(periodBtn("6M")); paint();
+      const ok = await until(() => lenIs("6M") && /SPY\s+[+-]?\d/.test(range()), 15000);   // a NUMERIC SPY gain, not the bare "SPY" label
+      log(ok, "6M period: dates + stock & SPY gains", range());
+    } finally { back(); }
   });
 
   // 4 — view history: jump to 1Y, then the ⟨ BUTTON must return to 6M (the unwired-button bug)
   await step("nav ⟨ button returns from a jump", async () => {
-    click(periodBtn("1Y")); paint(); await until(() => lenIs("1Y"), 15000);
-    const armed = !$("navBackBtn").disabled;
-    click($("navBackBtn")); paint();
-    log(armed && await until(() => lenIs("6M"), 15000), "nav ⟨ button returns from a jump", armed ? range() : "⟨ stayed disabled after a jump");
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);   // its own start: 6M
+      click(periodBtn("1Y")); paint(); await until(() => lenIs("1Y"), 15000);
+      const armed = !$("navBackBtn").disabled;
+      click($("navBackBtn")); paint();
+      log(armed && await until(() => lenIs("6M"), 15000), "nav ⟨ button returns from a jump", armed ? range() : "⟨ stayed disabled after a jump");
+    } finally { back(); }
   });
 
   // 5 — Alt+ArrowRight re-applies the jump (the rotted-chartOpen bug)
   await step("Alt+→ re-applies the jump", async () => {
-    key("ArrowRight", true); paint();
-    log(await until(() => lenIs("1Y"), 15000), "Alt+→ re-applies the jump", range());
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);   // its own start: 6M
+      click(periodBtn("1Y")); paint(); await until(() => lenIs("1Y"), 15000); click($("navBackBtn")); paint(); await until(() => lenIs("6M"), 15000);   // a jump, and back from it: Alt+→ has one to re-apply
+      key("ArrowRight", true); paint();
+      log(await until(() => lenIs("1Y"), 15000), "Alt+→ re-applies the jump", range());
+    } finally { back(); }
   });
 
   // 6 — stepper buttons: ‹ shifts the window, now returns to the live edge
   await step("step ‹ then now", async () => {
-    const before = range();
-    click($("stepBack")); paint();
-    const moved = await until(() => range() !== before && /\d+ candles/.test(range()), 15000);
-    click($("stepNow")); paint();
-    const back = await until(() => range().includes("→ " + liveEdgeDate()), 15000);
-    log(moved && back, "step ‹ then now", range());
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);   // its own start: 6M
+      const before = range();
+      click($("stepBack")); paint();
+      const moved = await until(() => range() !== before && /\d+ candles/.test(range()), 15000);
+      click($("stepNow")); paint();
+      const back = await until(() => range().includes("→ " + liveEdgeDate()), 15000);
+      log(moved && back, "step ‹ then now", range());
+    } finally { back(); }
   });
 
   // 6b — start jumps to the FIRST BAR OF DATA at the window's RIGHT edge (dataset-edge names, floor 0,
   // fall back to the left-anchored [0, span-1] — there is no calendar to their left); End returns to the live edge
   await step("start then End key", async () => {
-    const first = chartFloor(selectedTicker);   // the stock's FIRST BAR per the app's own law
-    click($("stepStart")); paint();
-    const atStart = await until(() => range().includes("→ " + nyDate(first)), 30000);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
-    key("End"); paint();
-    const atEnd = await until(() => range().includes("→ " + liveEdgeDate()), 15000);
-    log(atStart && atEnd, "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + nyDate(first) + ")");
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      const first = chartFloor(selectedTicker);   // the stock's FIRST BAR per the app's own law
+      click($("stepStart")); paint();
+      const atStart = await until(() => range().includes("→ " + nyDate(first)), 30000);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
+      key("End"); paint();
+      const atEnd = await until(() => range().includes("→ " + liveEdgeDate()), 15000);
+      log(atStart && atEnd, "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + nyDate(first) + ")");
+    } finally { back(); }
   });
 
   // 6c — start must be a WALL: neither ◀ nor a real drag may scrub past the first bar of data
@@ -272,27 +304,30 @@
   // pre-listing emptiness right after "start"). Prefer a saved chip with a MID-CALENDAR listing
   // date — on a full-history name the wall coincides with index 0 and can't catch that bug.
   await step("start is a wall: ◀ and drag can't pass it", async () => {
-    const ipoChip = [...document.querySelectorAll("#watchlist .wchip")]
-      .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.first != null) ? s.first : -1 }; })   // first = the record's life's start, a moment (metadata) — the same fact chartFloor reads
-      .filter(x => x.f > _life[0])
-      .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
-    if (ipoChip) { click(ipoChip.c); paint(); }
-    click($("stepStart")); paint(); await settled();
-    const atWall = range();
-    const first = chartFloor(selectedTicker);
-    const rightAnchored = atWall.includes("→ " + nyDate(first));   // the wall view = first candle at the RIGHT edge — no exceptions
-    click($("stepBack")); paint(); await settled();
-    const stepHeld = range() === atWall;
-    const pc = $("priceChart"), r = pc.getBoundingClientRect();
-    pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: r.left + 200, clientY: r.top + 60 }));
-    window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + 500, clientY: r.top + 60 }));
-    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
-    paint(); await settled();
-    const dragHeld = range() === atWall;
-    key("End"); paint(); await settled();            // leave the chart at the live edge for the remaining checks
-    log(rightAnchored && stepHeld && dragHeld, "start is a wall: ◀ and drag can't pass it",
-        !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ") · " + layerState() + " · view " + JSON.stringify(view) + " · tk " + selectedTicker
-        : !stepHeld ? "◀ stepped past the first bar" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      const ipoChip = [...document.querySelectorAll("#watchlist .wchip")]
+        .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.first != null) ? s.first : -1 }; })   // first = the record's life's start, a moment (metadata) — the same fact chartFloor reads
+        .filter(x => x.f > _life[0])
+        .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
+      if (ipoChip) { click(ipoChip.c); paint(); }
+      click($("stepStart")); paint(); await settled();
+      const atWall = range();
+      const first = chartFloor(selectedTicker);
+      const rightAnchored = atWall.includes("→ " + nyDate(first));   // the wall view = first candle at the RIGHT edge — no exceptions
+      click($("stepBack")); paint(); await settled();
+      const stepHeld = range() === atWall;
+      const pc = $("priceChart"), r = pc.getBoundingClientRect();
+      pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: r.left + 200, clientY: r.top + 60 }));
+      window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + 500, clientY: r.top + 60 }));
+      window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
+      paint(); await settled();
+      const dragHeld = range() === atWall;
+      key("End"); paint(); await settled();            // leave the chart at the live edge for the remaining checks
+      log(rightAnchored && stepHeld && dragHeld, "start is a wall: ◀ and drag can't pass it",
+          !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ") · " + layerState() + " · view " + JSON.stringify(view) + " · tk " + selectedTicker
+          : !stepHeld ? "◀ stepped past the first bar" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
+    } finally { back(); }
   });
 
   // 6d — on a short-history name, big presets clamp to "everything" and the highlight must say MAX,
@@ -313,56 +348,65 @@
   // body, and every row is the same — log bins, coarse step ladders, and axis mismatches each
   // broke this in a different way
   await step("ledger rows == candle body width", async () => {
-    const vpWas = $("showVP").checked, srcWas = $("vpSrc").value;
-    const tapeWas = TAPE_BOXES.map(([box]) => [box, $(box).checked]);   // the measure counts green/red rects in the right gutter as LEDGER ROWS — the trend ribbon / absorb shades paint the same colours across the pane, so a persisted tape toggle would fail the geometry check for the wrong reason: park them, restore after
-    for (const [box, on] of tapeWas) { if (on) { $(box).checked = false; $(box).dispatchEvent(new Event("change", { bubbles: true })); flush(); } }
-    $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); flush();
-    $("vpSrc").value = "flownet"; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const svg = $("priceChart");
-    const measure = () => {                          // rendered truth: candle body path width vs profile row rect height
-      const W = svg.clientWidth;
-      const bp = [...svg.querySelectorAll("path")].find(p => ["#13c08a", "#f0455a"].includes(p.getAttribute("fill")) && (p.getAttribute("d") || "").includes("Z"));
-      const seg = bp ? (bp.getAttribute("d") || "").match(/M([\d.]+),[\d.]+L([\d.]+),/) : null;
-      const rows = [...svg.querySelectorAll("rect")].filter(r => !r.classList.contains("lasttag") && +r.getAttribute("x") > W * 0.7 && ["#13c08a", "#f0455a"].includes(r.getAttribute("fill")));   // the last close's tag on the axis is no ledger row (2026-10-29)
-      const heights = [...new Set(rows.map(r => (+r.getAttribute("height")).toFixed(1)))];
-      return { body: seg ? +seg[2] - +seg[1] : null, h: rows.length ? +rows[0].getAttribute("height") : null, heights, n: rows.length };
-    };
-    let m = measure();                               // layout shifts (the VP toggle moves pane heights) can leave one stale-height frame — poll to the STEADY state, fail only if it never settles (a user's next repaint sees the settled frame)
-    await until(() => { m = measure(); return m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1); }, 3000);
-    $("vpSrc").value = srcWas; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true })); flush();
-    $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); flush();
-    for (const [box, on] of tapeWas) { if (on) { $(box).checked = true; $(box).dispatchEvent(new Event("change", { bubbles: true })); flush(); } }
-    paint();
-    log(m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1),
-        "ledger rows == candle body width", "body " + m.body + "px vs rows " + m.heights.join("/") + "px (" + m.n + " rows) · ledger=" + JSON.stringify(window.__lastLedger) + " paneNow=" + svg.clientHeight + "x" + svg.clientWidth + " dom=" + (_lastPriceDom ? _lastPriceDom.lo.toFixed(1) + ".." + _lastPriceDom.hi.toFixed(1) : "?"));
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      const vpWas = $("showVP").checked, srcWas = $("vpSrc").value;
+      const tapeWas = TAPE_BOXES.map(([box]) => [box, $(box).checked]);   // the measure counts green/red rects in the right gutter as LEDGER ROWS — the trend ribbon / absorb shades paint the same colours across the pane, so a persisted tape toggle would fail the geometry check for the wrong reason: park them, restore after
+      for (const [box, on] of tapeWas) { if (on) { $(box).checked = false; $(box).dispatchEvent(new Event("change", { bubbles: true })); flush(); } }
+      $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("vpSrc").value = "flownet"; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const svg = $("priceChart");
+      const measure = () => {                          // rendered truth: candle body path width vs profile row rect height
+        const W = svg.clientWidth;
+        const bp = [...svg.querySelectorAll("path")].find(p => ["#13c08a", "#f0455a"].includes(p.getAttribute("fill")) && (p.getAttribute("d") || "").includes("Z"));
+        const seg = bp ? (bp.getAttribute("d") || "").match(/M([\d.]+),[\d.]+L([\d.]+),/) : null;
+        const rows = [...svg.querySelectorAll("rect")].filter(r => !r.classList.contains("lasttag") && +r.getAttribute("x") > W * 0.7 && ["#13c08a", "#f0455a"].includes(r.getAttribute("fill")));   // the last close's tag on the axis is no ledger row (2026-10-29)
+        const heights = [...new Set(rows.map(r => (+r.getAttribute("height")).toFixed(1)))];
+        return { body: seg ? +seg[2] - +seg[1] : null, h: rows.length ? +rows[0].getAttribute("height") : null, heights, n: rows.length };
+      };
+      let m = measure();                               // layout shifts (the VP toggle moves pane heights) can leave one stale-height frame — poll to the STEADY state, fail only if it never settles (a user's next repaint sees the settled frame)
+      await until(() => { m = measure(); return m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1); }, 3000);
+      $("vpSrc").value = srcWas; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      for (const [box, on] of tapeWas) { if (on) { $(box).checked = true; $(box).dispatchEvent(new Event("change", { bubbles: true })); flush(); } }
+      paint();
+      log(m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1),
+          "ledger rows == candle body width", "body " + m.body + "px vs rows " + m.heights.join("/") + "px (" + m.n + " rows) · ledger=" + JSON.stringify(window.__lastLedger) + " paneNow=" + svg.clientHeight + "x" + svg.clientWidth + " dom=" + (_lastPriceDom ? _lastPriceDom.lo.toFixed(1) + ".." + _lastPriceDom.hi.toFixed(1) : "?"));
+    } finally { back(); }
   });
 
   // 7 — intraday: 1D period pairs to 5m bars; bars must arrive and the header must carry both gains
   await step("the 1D period: its candles + gains", async () => {
-    click(periodBtn("1D")); paint();
-    const okBars = await until(() => /candles/.test(range()) && slots() > 1, 30000);   // the automatic size for a session's length: candles inside it (a cold fetch + the live merge can take a while in market hours)
-    const okSpy = okBars && await until(() => /SPY\s+[+-]?\d/.test(range()), 10000);   // a NUMERIC SPY gain, not the bare "SPY" label (which the readout only shows WITH a number, but assert the number so a future stray label can't pass)
-    log(okBars && okSpy, "the 1D period: its candles + gains", okBars ? range() + " · " + $("stockInterval").value : "the candles never arrived (server down?)");
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      click(periodBtn("1D")); paint();
+      const okBars = await until(() => /candles/.test(range()) && slots() > 1, 30000);   // the automatic size for a session's length: candles inside it (a cold fetch + the live merge can take a while in market hours)
+      const okSpy = okBars && await until(() => /SPY\s+[+-]?\d/.test(range()), 10000);   // a NUMERIC SPY gain, not the bare "SPY" label (which the readout only shows WITH a number, but assert the number so a future stray label can't pass)
+      log(okBars && okSpy, "the 1D period: its candles + gains", okBars ? range() + " · " + $("stockInterval").value : "the candles never arrived (server down?)");
+    } finally { back(); }
   });
 
   // From an intraday view it anchors the SAME window at the stock's first bar — the IPO-day tape;
   // eras older than the minute-data horizon show the honest "no intraday data" note instead of
   // silently switching bars.
   await step("start keeps the candle size and the window's length and puts the first candle at the right edge", async () => {
-    await until(() => chartFloor(selectedTicker) != null, 15000);      // the name's first session: the oracle for where "start" must land
-    const first = chartFloor(selectedTicker), ivWas = $("stockInterval").value, W0 = drawn(), widthWas = W0 ? W0.b - W0.a + 1 : null;
-    click($("stepStart")); paint();
-    await until(() => { const W = drawn(); return !!W && !W.pending && W.b > W.a && W.bv.candleFrom(W.a) === 0 && W.b === W.bv.sk[0]; }, 30000);   // the birth view landed: the window ends with the first candle's slot, the slots left of it empty (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29)
-    const W = drawn(), okIv = $("stockInterval").value === ivWas;     // candle size SURVIVES
-    const endT = lastDrawnMs();
-    const okAnchor = !!W && W.b > W.a && W.bv.candleFrom(W.a) === 0 && W.b === W.bv.sk[0] && endT != null && endT > first && endT <= _calT.post[dayIx(first)];   // the window ends with the first slot: its last drawn candle there, emptiness to its left (first = the life's start, a moment)
-    const okSpan = view.b !== "live";
-    const width = W ? W.b - W.a + 1 : null;
-    const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));   // THE PERIOD LENGTH IN SLOTS NEVER CHANGES
-    key("End"); paint();
-    click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);   // the chart back to the 6M window at the live edge for the remaining checks
-    log(okIv && okAnchor && okSpan && okWidth, "start keeps the candle size and the window's length and puts the first candle at the right edge",
-        (okIv ? ivWas + " kept" : "the size changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + nyDate(first) : "WRONG: the last drawn candle ends at T " + endT + " vs the first moment " + first + " (" + selectedTicker + ")") + " · the window's end a moment " + okSpan + " · width " + width + " vs " + widthWas);
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      await until(() => chartFloor(selectedTicker) != null, 15000);      // the name's first session: the oracle for where "start" must land
+      const first = chartFloor(selectedTicker), ivWas = $("stockInterval").value, W0 = drawn(), widthWas = W0 ? W0.b - W0.a + 1 : null;
+      click($("stepStart")); paint();
+      await until(() => { const W = drawn(); return !!W && !W.pending && W.b > W.a && W.bv.candleFrom(W.a) === 0 && W.b === W.bv.sk[0]; }, 30000);   // the birth view landed: the window ends with the first candle's slot, the slots left of it empty (THE PANE DRAWS THE WINDOW'S SLOTS, 2026-10-29)
+      const W = drawn(), okIv = $("stockInterval").value === ivWas;     // candle size SURVIVES
+      const endT = lastDrawnMs();
+      const okAnchor = !!W && W.b > W.a && W.bv.candleFrom(W.a) === 0 && W.b === W.bv.sk[0] && endT != null && endT > first && endT <= _calT.post[dayIx(first)];   // the window ends with the first slot: its last drawn candle there, emptiness to its left (first = the life's start, a moment)
+      const okSpan = view.b !== "live";
+      const width = W ? W.b - W.a + 1 : null;
+      const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));   // THE PERIOD LENGTH IN SLOTS NEVER CHANGES
+      key("End"); paint();
+      click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);   // the chart back to the 6M window at the live edge for the remaining checks
+      log(okIv && okAnchor && okSpan && okWidth, "start keeps the candle size and the window's length and puts the first candle at the right edge",
+          (okIv ? ivWas + " kept" : "the size changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + nyDate(first) : "WRONG: the last drawn candle ends at T " + endT + " vs the first moment " + first + " (" + selectedTicker + ")") + " · the window's end a moment " + okSpan + " · width " + width + " vs " + widthWas);
+    } finally { back(); }
   });
 
   // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
@@ -1174,22 +1218,25 @@
   // closed opened the chart, the dock rebuilt by parking and re-homing every panel, and the ledger jumped to the
   // top). A dock rebuild must give every scrolled box its position back.
   await step("a dock rebuild keeps every panel's scroll", async () => {
-    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), viewL = { ...view }; let before = 0, after = 0, rebuilt = false, rows = 0;
-    setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
-    if (!panelOpen) { click($("dockStrat")); }
-    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
-    _panelList = "ledger"; _dockFocusPanel = "strategy"; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
-    await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
-    rows = document.querySelectorAll("#tradesList .trow").length;
-    sc.scrollTop = 300; before = sc.scrollTop;
-    const dockV = [...VIEWS].find(v => v.name === "the dock"), key0 = dockV.draws; _dockOpen.events = !_dockOpen.events; paint();   // any open-set change -> the dock drawn again
-    rebuilt = dockV.draws !== key0; after = sc.scrollTop;
-    _dockOpen.events = !_dockOpen.events; _panelList = wasList;
-    $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
-    if (wasRight) { _dockFocusPanel = wasRight; }                     // leave the right stack on the tab it was on (a later check reads the strategy panel's visibility)
-    view = viewL; _applyView(); paint();
-    log(rebuilt && before > 0 && after === before, "a dock rebuild keeps every panel's scroll",
-        (rebuilt ? "dock rebuilt" : "dock did NOT rebuild (check inconclusive)") + ` · ${rows} ledger rows · scroll ${before} -> ${after}`);
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy", "events"] });   // the step's own stage (self-contained): Events placed already, so the toggle below is a rebuild with the strategy tab still in front
+    try {
+      const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), viewL = { ...view }; let before = 0, after = 0, rebuilt = false, rows = 0;
+      setView(days(0, dates.length - 1, "1D"), true); paint();   // the whole history at one-day candles: a ledger long enough to scroll (its own, not an earlier step's window)                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
+      if (!panelOpen) { click($("dockStrat")); }
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
+      _panelList = "ledger"; _dockFocusPanel = "strategy"; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
+      await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
+      rows = document.querySelectorAll("#tradesList .trow").length;
+      sc.scrollTop = 300; before = sc.scrollTop;
+      const dockV = [...VIEWS].find(v => v.name === "the dock"), key0 = dockV.draws; _dockOpen.events = !_dockOpen.events; paint();   // any open-set change -> the dock drawn again
+      rebuilt = dockV.draws !== key0; after = sc.scrollTop;
+      _dockOpen.events = !_dockOpen.events; _panelList = wasList;
+      $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      if (wasRight) { _dockFocusPanel = wasRight; }                     // leave the right stack on the tab it was on (a later check reads the strategy panel's visibility)
+      view = viewL; _applyView(); paint();
+      log(rebuilt && before > 0 && after === before, "a dock rebuild keeps every panel's scroll",
+          (rebuilt ? "dock rebuilt" : "dock did NOT rebuild (check inconclusive)") + ` · ${rows} ledger rows · scroll ${before} -> ${after}`);
+    } finally { back(); }
   });
 
 
@@ -2239,7 +2286,7 @@
       ok = rings.length > 3 && filled + valueless === rings.length && dots === 0 && /filled by their return, no atom dots/.test(hdr);
       note = rings.length + " circles, " + filled + " filled, " + valueless + " valueless (the channel served null), " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
       $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint(); flush();
-      const back = $("comovemap").querySelectorAll("circle.wnode").length > 10;
+      const back = await until(() => $("comovemap").querySelectorAll("circle.wnode").length > 10, 120000);   // the frame lands when its atoms' colours do (the frame law): waited for, as the solid frame was
       ok = ok && back; note += " · circle only brings the dots back=" + back;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("cmNode").value = wasMode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
@@ -3458,59 +3505,62 @@
   });
 
   await step("a line against another line: EMA 50 crossing above / below SMA 200, built in the editor - its line menu offers only the lines that measure the same (this chart's price lines at any candle size: SMA 200, its weekly EMA 20 - never RSI 14 or SPY's EMA 50); every entry is the open after the served EMA 50 went from at or below the served SMA 200 to above it, every exit after the reverse; switched to the weekly EMA 20, the same against the served weekly line; RSI 14 offers a number and says no line on the chart measures the same", async () => {
-    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tk0 = selectedTicker;
-    let ok = false, note = "";
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {
-      const e50 = chipOf({ key: "ema", id: _indSeq++, color: "#4cc9f0", period: 50 }), s200 = chipOf({ key: "sma", id: _indSeq++, color: "#ffd166", period: 200 });
-      const e20w = chipOf({ key: "ema", id: _indSeq++, color: "#13c08a", period: 20, sres: "1W" }), r14 = chipOf({ key: "rsi", id: _indSeq++, color: "#b07cff", period: 14 });
-      const spyE = chipOf({ key: "ema", id: _indSeq++, color: "#f0455a", period: 50, on: ID.SPY });
-      activeInds.push(e50, s200, e20w, r14, spyE); flush();
-      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
-      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
-      const words = await until(() => [e50, s200, e20w, r14, spyE].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
-      _ruleEdId = d.id; flush();
-      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
-      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };   // the editor is drawn at the frame: let it happen
-      const set = (p2, f, v) => { const e2 = el(p2, f); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
-      while (d.rule.buy.length) { click("dell", "buy.0"); }
-      while (d.rule.sell.length) { click("dell", "sell.0"); }
-      click("addl", "buy"); click("addl", "sell");
-      set("buy.0.while.0", "chip", String(e50.id)); set("buy.0.while.0", "what", "cross_up");
-      const offAll = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled && o.value !== "line").map(o => o.value);   // 'a line built here' is offered to every row (2026-10-22): not a line of the chart
-      const takesNum = offAll.includes("num");
-      const offIds = offAll.filter(v => v !== "num" && v !== "candle").map(v => +v), offered = offAll.join();   // the candle beside the lines (2026-10-16): its price parts measure this chart's price
-      const PL = ["sma", "ema", "kama", "vwema", "wma", "hull"];   // the chart may hold other indicators (a restored layout): every one offered must be this chart's price line
-      const offeredOk = takesNum && offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && offIds.includes(e50.id) && offAll.includes("candle")
-        && offIds.every(id => { const x = activeInds.find(y => y.id === id); return !!x && PL.includes(x.key) && (!x.on || x.on === tk0); });
-      set("buy.0.when", "obj", String(s200.id));
-      set("sell.0.while.0", "chip", String(e50.id)); set("sell.0.while.0", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
-      execUI(set, d, "next_open", "next_open");
-      const text = ruleText(d), textOk = text === "buy: at the moment " + ruleLabel(e50) + " crosses above " + ruleLabel(s200) + "   ·   sell: at the moment " + ruleLabel(e50) + " crosses below " + ruleLabel(s200);
-      const cj = await fetch("/candles?ticker=" + encodeURIComponent(tk0) + "&res=1D").then(x => x.json());
-      const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle
-      const judge = async other => {                 // the rule's trades against the served lines: entries the open after an up-cross, exits after a down-cross
-        const spec = indSpec(d, 0, 10), a = indSpec(e50, 0, 10), b = indSpec(other, 0, 10);
-        const r = await fetch("/indicators?ticker=" + encodeURIComponent(tk0) + "&res=1D&ind=" + [spec, a, b].map(encodeURIComponent).join(",")).then(x => x.json());
-        if (r.error) { throw new Error(r.error); }
-        const A = r.cols[a], B = r.cols[b], R = r.rects[spec] || [], N = A.length;
-        const known = (...v) => v.every(x => x != null);
-        const up = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] <= B[e - 1] && A[e] > B[e];
-        const dn = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] >= B[e - 1] && A[e] < B[e];
-        const want = []; let pos = false;
-        for (let e = 1; e < N - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { want.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
-        const ins = R.map(x => x.a), outsOk = R.filter(x => x.why !== "open").every(x => dn(x.b - 1));
-        return { n: R.length, ok: R.length >= 3 && ins.join() === want.join() && outsOk, ins: ins.slice(0, 5), want: want.slice(0, 5), spec };
-      };
-      const daily = await judge(s200);
-      set("buy.0.when", "obj", String(e20w.id)); set("sell.0.when", "obj", String(e20w.id));
-      const weekly = await judge(e20w);
-      set("buy.0.when", "chip", String(r14.id)); set("buy.0.when", "what", "cross_up");
-      const ro = [...el("buy.0.when", "obj").options], rsiOk = ro[0].value === "num" && ro.filter(o => o.value && o.value !== "num" && o.value !== "line").map(o => o.value).join() === String(r14.id) && !!el("buy.0.when", "num");   // a number, or RSI 14 itself read at another offset (2026-10-16) - no other line and no candle measures RSI
-      ok = words && offeredOk && textOk && daily.ok && weekly.ok && rsiOk;
-      note = "words asked=" + words + " | the line menu offers SMA 200 and the weekly EMA 20, never RSI or SPY's EMA, only this chart's price lines=" + offeredOk + " (" + offered + ") | text=" + textOk + " (" + text + ") | against SMA 200: " + daily.n + " trades, entries after up-crosses, exits after down-crosses=" + daily.ok + (daily.ok ? "" : " " + daily.ins + " want " + daily.want) + " | against the weekly EMA 20: " + weekly.n + " trades=" + weekly.ok + (weekly.ok ? "" : " " + weekly.ins + " want " + weekly.want) + " | RSI 14: a number or itself, no candle, no other line=" + rsiOk;
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
-    log(ok, "a line against another line: EMA 50 crossing SMA 200, built in the editor, trades exactly at the served lines' crosses; its line menu offers only this chart's price lines (SMA 200, the weekly EMA 20 - never RSI or SPY's EMA); against the weekly EMA 20 it trades at the served weekly line's crosses; RSI offers a number and says no line measures the same", note);
+      const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tk0 = selectedTicker;
+      let ok = false, note = "";
+      try {
+        const e50 = chipOf({ key: "ema", id: _indSeq++, color: "#4cc9f0", period: 50 }), s200 = chipOf({ key: "sma", id: _indSeq++, color: "#ffd166", period: 200 });
+        const e20w = chipOf({ key: "ema", id: _indSeq++, color: "#13c08a", period: 20, sres: "1W" }), r14 = chipOf({ key: "rsi", id: _indSeq++, color: "#b07cff", period: 14 });
+        const spyE = chipOf({ key: "ema", id: _indSeq++, color: "#f0455a", period: 50, on: ID.SPY });
+        activeInds.push(e50, s200, e20w, r14, spyE); flush();
+        $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+        const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+        const words = await until(() => [e50, s200, e20w, r14, spyE].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined) && CANDLE_PARTS.every(([q]) => ruleVocab(q) !== undefined), 15000);   // every word the menus read: the lines' and the candle's parts' (the candle is offered where a part measures what the line does)
+        _ruleEdId = d.id; flush();
+        const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+        const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };   // the editor is drawn at the frame: let it happen
+        const set = (p2, f, v) => { const e2 = el(p2, f); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+        while (d.rule.buy.length) { click("dell", "buy.0"); }
+        while (d.rule.sell.length) { click("dell", "sell.0"); }
+        click("addl", "buy"); click("addl", "sell");
+        set("buy.0.while.0", "chip", String(e50.id)); set("buy.0.while.0", "what", "cross_up");
+        const offAll = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled && o.value !== "line").map(o => o.value);   // 'a line built here' is offered to every row (2026-10-22): not a line of the chart
+        const takesNum = offAll.includes("num");
+        const offIds = offAll.filter(v => v !== "num" && v !== "candle").map(v => +v), offered = offAll.join();   // the candle beside the lines (2026-10-16): its price parts measure this chart's price
+        const PL = ["sma", "ema", "kama", "vwema", "wma", "hull"];   // the chart may hold other indicators (a restored layout): every one offered must be this chart's price line
+        const offeredOk = takesNum && offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && offIds.includes(e50.id) && offAll.includes("candle")
+          && offIds.every(id => { const x = activeInds.find(y => y.id === id); return !!x && PL.includes(x.key) && (!x.on || x.on === tk0); });
+        set("buy.0.when", "obj", String(s200.id));
+        set("sell.0.while.0", "chip", String(e50.id)); set("sell.0.while.0", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
+        execUI(set, d, "next_open", "next_open");
+        const text = ruleText(d), textOk = text === "buy: at the moment " + ruleLabel(e50) + " crosses above " + ruleLabel(s200) + "   ·   sell: at the moment " + ruleLabel(e50) + " crosses below " + ruleLabel(s200);
+        const cj = await fetch("/candles?ticker=" + encodeURIComponent(tk0) + "&res=1D").then(x => x.json());
+        const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle
+        const judge = async other => {                 // the rule's trades against the served lines: entries the open after an up-cross, exits after a down-cross
+          const spec = indSpec(d, 0, 10), a = indSpec(e50, 0, 10), b = indSpec(other, 0, 10);
+          const r = await fetch("/indicators?ticker=" + encodeURIComponent(tk0) + "&res=1D&ind=" + [spec, a, b].map(encodeURIComponent).join(",")).then(x => x.json());
+          if (r.error) { throw new Error(r.error); }
+          const A = r.cols[a], B = r.cols[b], R = r.rects[spec] || [], N = A.length;
+          const known = (...v) => v.every(x => x != null);
+          const up = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] <= B[e - 1] && A[e] > B[e];
+          const dn = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] >= B[e - 1] && A[e] < B[e];
+          const want = []; let pos = false;
+          for (let e = 1; e < N - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { want.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
+          const ins = R.map(x => x.a), outsOk = R.filter(x => x.why !== "open").every(x => dn(x.b - 1));
+          return { n: R.length, ok: R.length >= 3 && ins.join() === want.join() && outsOk, ins: ins.slice(0, 5), want: want.slice(0, 5), spec };
+        };
+        const daily = await judge(s200);
+        set("buy.0.when", "obj", String(e20w.id)); set("sell.0.when", "obj", String(e20w.id));
+        const weekly = await judge(e20w);
+        set("buy.0.when", "chip", String(r14.id)); set("buy.0.when", "what", "cross_up");
+        const ro = [...el("buy.0.when", "obj").options], rsiOk = ro[0].value === "num" && ro.filter(o => o.value && o.value !== "num" && o.value !== "line").map(o => o.value).join() === String(r14.id) && !!el("buy.0.when", "num");   // a number, or RSI 14 itself read at another offset (2026-10-16) - no other line and no candle measures RSI
+        ok = words && offeredOk && textOk && daily.ok && weekly.ok && rsiOk;
+        note = "words asked=" + words + " | the line menu offers SMA 200 and the weekly EMA 20, never RSI or SPY's EMA, only this chart's price lines=" + offeredOk + " (" + offered + ") | text=" + textOk + " (" + text + ") | against SMA 200: " + daily.n + " trades, entries after up-crosses, exits after down-crosses=" + daily.ok + (daily.ok ? "" : " " + daily.ins + " want " + daily.want) + " | against the weekly EMA 20: " + weekly.n + " trades=" + weekly.ok + (weekly.ok ? "" : " " + weekly.ins + " want " + weekly.want) + " | RSI 14: a number or itself, no candle, no other line=" + rsiOk;
+      } catch (e) { note = "THREW: " + (e && e.message || e); }
+      finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
+      log(ok, "a line against another line: EMA 50 crossing SMA 200, built in the editor, trades exactly at the served lines' crosses; its line menu offers only this chart's price lines (SMA 200, the weekly EMA 20 - never RSI or SPY's EMA); against the weekly EMA 20 it trades at the served weekly line's crosses; RSI offers a number and says no line measures the same", note);
+    } finally { back(); }
   });
 
   // A CLUSTER TRADED (2026-10-06, library/basket_strategy.py): a buy / sell strategy on a group average buys its members together at the next open and sells them together.
@@ -4001,26 +4051,29 @@
 
   // landed says "working..." on its row, then its total once it lands
   await step("the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", async () => {
-    const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, typeWas = $("indType").value;
-    let ok = false, note = "";
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {
-      _dockOpen.chart = true; selectedTicker = ID.AAPL;
-      setView(days(dates.length - 252, dates.length - 1, "1D"), true);
-      const sw = chipOf({ key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 3.7, unit: "wig", win: 20 });
-      activeInds.push(sw); flush();
-      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
-      const d = activeInds[activeInds.length - 1];
-      d.rule = { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] }; RX(d, "next_open", "next_open");
-      _ruleEdId = null; flush();
-      const tot = () => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return e ? e.textContent : null; };
-      const first = tot();
-      const landed = await until(() => tot() && tot() !== "working\u2026" && tot() !== "\u2026", 60000);   // "..." = the window's strip on its way (NO HELD FIGURE, 2026-10-29): not landed yet
-      const last = tot();
-      ok = first === "working\u2026" && landed && (last.startsWith("\u03a3") || last === "no trades here");
-      note = "while on its way: " + JSON.stringify(first) + " | landed: " + JSON.stringify(last);
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds = keep.slice(); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
-    log(ok, "the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", note);
+      const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, typeWas = $("indType").value;
+      let ok = false, note = "";
+      try {
+        _dockOpen.chart = true; selectedTicker = ID.AAPL;
+        setView(days(dates.length - 252, dates.length - 1, "1D"), true); await settled();   // the window's candles landed: its strip is drawn the moment the rule is
+        const sw = chipOf({ key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 3.7, unit: "wig", win: 20 });
+        activeInds.push(sw); flush();
+        $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+        const d = activeInds[activeInds.length - 1];
+        d.rule = { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] }; RX(d, "next_open", "next_open");
+        _ruleEdId = null; flush();
+        const tot = () => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return e ? e.textContent : null; };
+        const first = tot();
+        const landed = await until(() => tot() && tot() !== "working\u2026" && tot() !== "\u2026", 60000);   // "..." = the window's strip on its way (NO HELD FIGURE, 2026-10-29): not landed yet
+        const last = tot();
+        ok = first === "working\u2026" && landed && (last.startsWith("\u03a3") || last === "no trades here");
+        note = "while on its way: " + JSON.stringify(first) + " | landed: " + JSON.stringify(last);
+      } catch (e) { note = "THREW: " + (e && e.message || e); }
+      finally { activeInds = keep.slice(); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
+      log(ok, "the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", note);
+    } finally { back(); }
   });
 
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
@@ -4326,21 +4379,24 @@
 
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
-    const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
-    let ok = false, note = "";
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {
-      _dockOpen.chart = true; selectedTicker = ID.AAPL;
-      $("volOffex").checked = false; $("volOffex").dispatchEvent(new Event("change")); paint();
-      const offReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
-      const legOff = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
-      $("volOffex").checked = true; $("volOffex").dispatchEvent(new Event("change")); paint();
-      const onReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
-      const legOn = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
-      ok = offReqs === 0 && /^\u2610 off-exchange/.test(legOff) && onReqs >= 1 && /^\u2611 off-exchange/.test(legOn);
-      note = "off: " + offReqs + " off-exchange requests, legend '" + legOff + "' · on: " + onReqs + " request(s), legend '" + legOn + "'";
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("volOffex").checked = was; $("volOffex").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
-    log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
+      const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+      let ok = false, note = "";
+      try {
+        _dockOpen.chart = true; selectedTicker = ID.AAPL;
+        $("volOffex").checked = false; $("volOffex").dispatchEvent(new Event("change")); paint();
+        const offReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
+        const legOff = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
+        $("volOffex").checked = true; $("volOffex").dispatchEvent(new Event("change")); paint();
+        const onReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
+        const legOn = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
+        ok = offReqs === 0 && /^\u2610 off-exchange/.test(legOff) && onReqs >= 1 && /^\u2611 off-exchange/.test(legOn);
+        note = "off: " + offReqs + " off-exchange requests, legend '" + legOff + "' · on: " + onReqs + " request(s), legend '" + legOn + "'";
+      } catch (e) { note = "THREW: " + (e && e.message || e); }
+      finally { $("volOffex").checked = was; $("volOffex").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+      log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
+    } finally { back(); }
   });
 
   // pane, SMA 20 of dollar volume on the volume pane - and the served values those of the source's own column, by hand
@@ -4774,75 +4830,79 @@
   // each sleeve handed its allocation x the base at the first candle of each month, the equity = base + sum of (money - allocation x base));
   // every trade and event names its sleeve; the ledger reconciles; a line per sleeve served; the mix deleted at the end
   await step("the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted", async () => {
-    const NAME = "the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted";
-    const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · two sleeves";
-    let ok = false, note = "";
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });   // the step's own stage (self-contained)
     try {
-      const names = Object.keys(_savedStrats).filter(n => _savedStrats[n].universe && _savedStrats[n].universe.list && _savedStrats[n].universe.list.length === 1 && _savedStrats[n].spec).slice(0, 2);
-      if (names.length < 2) { throw new Error("the saved list holds fewer than two single-name sleeves with their rule as the engine reads it"); }
-      $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 5000);
-      const ed = $("mixEd");
-      const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); flush(); };   // the editor is drawn at the frame: the next control is read after it
-      const click = act => { const b = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === act); if (!b) { throw new Error("no button " + act); } b.click(); flush(); };
-      const unfinished0 = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "save").disabled;          // nothing typed: unfinished, cannot be saved
-      set('[data-mf="name"]', MIX);
-      for (let i = 0; i < 2; i++) { click("add"); set('[data-mf="sleeve"][data-i="' + i + '"]', names[i]); set('[data-mf="allocation"][data-i="' + i + '"]', "1"); }
-      const resetPick = "1D";                                                                   // the reset at the pane's own candle size (the size every request of this step runs at): a reset at every candle, so the rule by hand needs no grouping (the month boundary is mix.py's own rig)
-      if (![...ed.querySelectorAll('[data-mf="reset"] option')].some(o => o.value === resetPick)) { throw new Error("the reset select does not offer the pane's size"); }
-      set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
-      const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
-      const oneRow = [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
-      click("save");
-      await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
-      const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === resetPick && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
-      const MIX2 = MIX + " renamed";
-      set('[data-mf="name"]', MIX2);
-      const renameBtn = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"), saysRename = !!renameBtn && renameBtn.textContent.trim() === "rename";
-      if (renameBtn) { renameBtn.click(); }
-      await until(() => _savedMixes[MIX2] && !_savedMixes[MIX] && $("strategy").value === "mix:" + MIX2, 15000);
-      const moved = !!_savedMixes[MIX2] && !_savedMixes[MIX] && JSON.stringify(_savedMixes[MIX2]) === JSON.stringify(saved) && $("strategy").value === "mix:" + MIX2;
-      flush(); set('[data-mf="name"]', MIX);
-      const back = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"); if (back) { back.click(); }
-      await until(() => _savedMixes[MIX] && !_savedMixes[MIX2] && $("strategy").value === "mix:" + MIX, 15000);
-      const renamedOk = saysRename && moved && !!_savedMixes[MIX] && !_savedMixes[MIX2];
-      flush();
-      panelOpen = true; _dockOpen.chart = true; flush();                                     // the strategy side panel open: it draws the pick's record
-      const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
-      const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
-      const bt = (sk, extra) => fetch("/backtest?strategy=" + sk + "&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D" + extra).then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j; });
-      const J = await bt("mix", "&name=" + encodeURIComponent(MIX));
-      const M = J.bt, n = M.eq.length;
-      const singles = await Promise.all(names.map(nm => { const R = _savedStrats[nm]; return bt("signal", "&ticker=" + encodeURIComponent(R.universe.list[0]) + "&spec=" + encodeURIComponent(R.spec) + "&col=" + encodeURIComponent(R.spec) + "&exec=open"); }));
-      const sameN = singles.every(s => s.bt.eq.length === n) && M.sleeves.length === 2 && M.sleeves.every((sl, i) => sl.eq.length === n && sl.name === names[i]);
-      // by hand: the research's rule over the two sleeves' own paths (the pane's served singles), reset at every candle (the reset's size is the pane's), no borrowing:
-      // each candle the base is the equity before, each sleeve handed that base, so the equity = base x (1 + the sum of the sleeves' moves over the candle)
-      let base = 1.0, alloc = [1.0, 1.0], kr = 0; const hand = [1.0];
-      for (let k = 1; k < n; k++) {
-        base = hand[k - 1]; alloc = [base, base]; kr = k - 1;
-        const vals = singles.map((s, i) => alloc[i] * s.bt.eq[k] / s.bt.eq[kr]);
-        hand.push(base + vals.reduce((a, v, i) => a + v - alloc[i], 0));
-      }
-      let maxDiff = 0, kFirst = null; for (let k = 0; k < n && sameN; k++) { const d_ = Math.abs(M.eq[k] - hand[k]); maxDiff = Math.max(maxDiff, d_); if (kFirst == null && d_ > 1e-9) { kFirst = k; } }
-      const whereDiff = kFirst == null ? "" : " (first at " + kFirst + " " + nyLabel(M.starts[kFirst]) + ": served " + M.eq[kFirst].toFixed(6) + " by hand " + hand[kFirst].toFixed(6) + "; reset " + saved.reset + ")";
-      const sleevesOwn = sameN && singles.every((s, i) => Math.abs(s.bt.eq[n - 1] - M.sleeves[i].eq[n - 1]) < 1e-9);   // the served per-sleeve line IS the sleeve's own run
-      const legsOk = M.legs.length === singles.reduce((a, s) => a + s.bt.legs.length, 0) && M.legs.every(L => names.includes(L.sleeve)) && M.legs.length > 4;
-      const Ld = J.ledger, ledgerOk = Math.abs(Ld.resid) < 1e-9 && Ld.ev.every(e => names.includes(e.sleeve)) && Ld.interest === 0 && Math.abs(Ld.realized + Ld.openPnl - (M.eq[n - 1] - 1)) < 1e-9;
-      const resets = n - 1;
-      // the pane itself: the pick runs, the summary names the mix
-      await until(() => { flush(); const h = ($("sideHead") || {}).textContent; return /mix/.test(h) && h.includes(MIX) && !/backtesting|computing/.test(h); }, 120000);   // the pane's own run (its own window) lands
-      const head = ($("sideHead") || {}).textContent.replace(/\s+/g, " "), headOk = /mix/.test(head) && head.includes(MIX) && /2 sleeves/.test(head);
-      _panelList = "ledger"; paint();                                          // the panel's list as the ledger: every event with its sleeve
-      const tradeRows = [...document.querySelectorAll("#tradesList .trow .tk")].map(x => x.textContent), namedRows = tradeRows.filter(x => names.some(nm => x.startsWith(nm))), rowsName = namedRows.length > 0 && namedRows.length >= tradeRows.length / 2;   // the ledger's name spans (a kind label sits in a span of its own)
-      click("delete");
-      await until(() => !_savedMixes[MIX], 10000);
-      const deleted = !_savedMixes[MIX] && ![...$("strategy").options].some(o => o.value === "mix:" + MIX);
-      ok = unfinished0 && orderOk && oneRow && savedOk && renamedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && headOk && rowsName && deleted;
-      note = "unfinished until typed " + unfinished0 + " · the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " · saved as typed " + savedOk + " · renamed and back (the button says rename, the mix moved) " + renamedOk + " · " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
-        + " · a line per sleeve = its own run " + sleevesOwn + " · trades " + M.legs.length + " each with its sleeve " + legsOk + " · ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " · the pane: " + headOk + " (" + head.slice(0, 80) + ") · ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") · deleted " + deleted;
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
-    finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; flush(); }
-    log(ok, NAME, note);
+      _dockFocusPanel = "strategy"; setView(days(0, dates.length - 1, "1D"), true); paint();   // the strategy panel in front (the editor and the ledger are laid out in it), the whole history at one-day candles (the pane's run trades in its window)
+      const NAME = "the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted";
+      const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · two sleeves";
+      let ok = false, note = "";
+      try {
+        const names = Object.keys(_savedStrats).filter(n => _savedStrats[n].universe && _savedStrats[n].universe.list && _savedStrats[n].universe.list.length === 1 && _savedStrats[n].spec).slice(0, 2);
+        if (names.length < 2) { throw new Error("the saved list holds fewer than two single-name sleeves with their rule as the engine reads it"); }
+        $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 5000);
+        const ed = $("mixEd");
+        const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); flush(); };   // the editor is drawn at the frame: the next control is read after it
+        const click = act => { const b = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === act); if (!b) { throw new Error("no button " + act); } b.click(); flush(); };
+        const unfinished0 = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "save").disabled;          // nothing typed: unfinished, cannot be saved
+        set('[data-mf="name"]', MIX);
+        for (let i = 0; i < 2; i++) { click("add"); set('[data-mf="sleeve"][data-i="' + i + '"]', names[i]); set('[data-mf="allocation"][data-i="' + i + '"]', "1"); }
+        const resetPick = "1D";                                                                   // the reset at the pane's own candle size (the size every request of this step runs at): a reset at every candle, so the rule by hand needs no grouping (the month boundary is mix.py's own rig)
+        if (![...ed.querySelectorAll('[data-mf="reset"] option')].some(o => o.value === resetPick)) { throw new Error("the reset select does not offer the pane's size"); }
+        set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
+        const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
+        const oneRow = [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
+        click("save");
+        await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
+        const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === resetPick && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
+        const MIX2 = MIX + " renamed";
+        set('[data-mf="name"]', MIX2);
+        const renameBtn = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"), saysRename = !!renameBtn && renameBtn.textContent.trim() === "rename";
+        if (renameBtn) { renameBtn.click(); }
+        await until(() => _savedMixes[MIX2] && !_savedMixes[MIX] && $("strategy").value === "mix:" + MIX2, 15000);
+        const moved = !!_savedMixes[MIX2] && !_savedMixes[MIX] && JSON.stringify(_savedMixes[MIX2]) === JSON.stringify(saved) && $("strategy").value === "mix:" + MIX2;
+        flush(); set('[data-mf="name"]', MIX);
+        const back = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"); if (back) { back.click(); }
+        await until(() => _savedMixes[MIX] && !_savedMixes[MIX2] && $("strategy").value === "mix:" + MIX, 15000);
+        const renamedOk = saysRename && moved && !!_savedMixes[MIX] && !_savedMixes[MIX2];
+        flush();
+        panelOpen = true; _dockOpen.chart = true; flush();                                     // the strategy side panel open: it draws the pick's record
+        const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
+        const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
+        const bt = (sk, extra) => fetch("/backtest?strategy=" + sk + "&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D" + extra).then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j; });
+        const J = await bt("mix", "&name=" + encodeURIComponent(MIX));
+        const M = J.bt, n = M.eq.length;
+        const singles = await Promise.all(names.map(nm => { const R = _savedStrats[nm]; return bt("signal", "&ticker=" + encodeURIComponent(R.universe.list[0]) + "&spec=" + encodeURIComponent(R.spec) + "&col=" + encodeURIComponent(R.spec) + "&exec=open"); }));
+        const sameN = singles.every(s => s.bt.eq.length === n) && M.sleeves.length === 2 && M.sleeves.every((sl, i) => sl.eq.length === n && sl.name === names[i]);
+        // by hand: the research's rule over the two sleeves' own paths (the pane's served singles), reset at every candle (the reset's size is the pane's), no borrowing:
+        // each candle the base is the equity before, each sleeve handed that base, so the equity = base x (1 + the sum of the sleeves' moves over the candle)
+        let base = 1.0, alloc = [1.0, 1.0], kr = 0; const hand = [1.0];
+        for (let k = 1; k < n; k++) {
+          base = hand[k - 1]; alloc = [base, base]; kr = k - 1;
+          const vals = singles.map((s, i) => alloc[i] * s.bt.eq[k] / s.bt.eq[kr]);
+          hand.push(base + vals.reduce((a, v, i) => a + v - alloc[i], 0));
+        }
+        let maxDiff = 0, kFirst = null; for (let k = 0; k < n && sameN; k++) { const d_ = Math.abs(M.eq[k] - hand[k]); maxDiff = Math.max(maxDiff, d_); if (kFirst == null && d_ > 1e-9) { kFirst = k; } }
+        const whereDiff = kFirst == null ? "" : " (first at " + kFirst + " " + nyLabel(M.starts[kFirst]) + ": served " + M.eq[kFirst].toFixed(6) + " by hand " + hand[kFirst].toFixed(6) + "; reset " + saved.reset + ")";
+        const sleevesOwn = sameN && singles.every((s, i) => Math.abs(s.bt.eq[n - 1] - M.sleeves[i].eq[n - 1]) < 1e-9);   // the served per-sleeve line IS the sleeve's own run
+        const legsOk = M.legs.length === singles.reduce((a, s) => a + s.bt.legs.length, 0) && M.legs.every(L => names.includes(L.sleeve)) && M.legs.length > 4;
+        const Ld = J.ledger, ledgerOk = Math.abs(Ld.resid) < 1e-9 && Ld.ev.every(e => names.includes(e.sleeve)) && Ld.interest === 0 && Math.abs(Ld.realized + Ld.openPnl - (M.eq[n - 1] - 1)) < 1e-9;
+        const resets = n - 1;
+        // the pane itself: the pick runs, the summary names the mix
+        await until(() => { flush(); const h = ($("sideHead") || {}).textContent; return /mix/.test(h) && h.includes(MIX) && !/backtesting|computing/.test(h); }, 120000);   // the pane's own run (its own window) lands
+        const head = ($("sideHead") || {}).textContent.replace(/\s+/g, " "), headOk = /mix/.test(head) && head.includes(MIX) && /2 sleeves/.test(head);
+        _panelList = "ledger"; paint();                                          // the panel's list as the ledger: every event with its sleeve
+        const tradeRows = [...document.querySelectorAll("#tradesList .trow .tk")].map(x => x.textContent), namedRows = tradeRows.filter(x => names.some(nm => x.startsWith(nm))), rowsName = namedRows.length > 0 && namedRows.length >= tradeRows.length / 2;   // the ledger's name spans (a kind label sits in a span of its own)
+        click("delete");
+        await until(() => !_savedMixes[MIX], 10000);
+        const deleted = !_savedMixes[MIX] && ![...$("strategy").options].some(o => o.value === "mix:" + MIX);
+        ok = unfinished0 && orderOk && oneRow && savedOk && renamedOk && sameN && n > 1000 && maxDiff < 1e-9 && sleevesOwn && legsOk && ledgerOk && headOk && rowsName && deleted;
+        note = "unfinished until typed " + unfinished0 + " · the editor's order (name, sleeves with allocations, reset, borrowing) " + orderOk + ", a sleeve and its allocation on one row " + oneRow + " · saved as typed " + savedOk + " · renamed and back (the button says rename, the mix moved) " + renamedOk + " · " + n + " candles, " + resets + " resets (one a candle), the mix vs the rule by hand max diff " + maxDiff.toExponential(1) + whereDiff
+          + " · a line per sleeve = its own run " + sleevesOwn + " · trades " + M.legs.length + " each with its sleeve " + legsOk + " · ledger reconciles (resid " + Ld.resid.toExponential(1) + ") " + ledgerOk + " · the pane: " + headOk + " (" + head.slice(0, 80) + ") · ledger rows name their sleeve " + rowsName + " (" + tradeRows.length + " rows; first: " + JSON.stringify(tradeRows.slice(0, 2)) + "; list: " + ($("tradesHdr") || {}).textContent.replace(/\s+/g, " ").slice(0, 60) + ") · deleted " + deleted;
+      } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); } } catch (e2) { } }
+      finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; panelOpen = panelWas; _panelList = "holdings"; flush(); }
+      log(ok, NAME, note);
+    } finally { back(); }
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
@@ -5263,27 +5323,30 @@
 
   // request, the readout and the chart's follow read it - never the chart's pin at request time.
   await step("signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", async () => {
-    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, sigStockWas = _sigStock;
-    let ok = false, note = "";
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });   // the step's own stage (self-contained)
     try {
-      _dockOpen.chart = true; selectedTicker = ID.AAPL; paint();
-      const rd = chipOf({ key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" });
-      activeInds.push(rd); flush(); signalIndId = rd.id;
-      $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the SELECT starts the test: its stock is the chart's
-      const a1 = _sigStock === ID.AAPL && signalCfg() && signalCfg().tk === ID.AAPL && /AAPL/.test($("sideHead").textContent);
-      click($("dockChart"));                                                    // the real chart-close control: the pin goes, the test keeps its stock
-      const a2 = selectedTicker === null && _sigStock === ID.AAPL && signalCfg() && signalCfg().tk === ID.AAPL && /AAPL/.test($("sideHead").textContent);
-      click($("dockChart")); paint();                                            // reopened: the chart follows the test's stock
-      const a3 = _dockOpen.chart && selectedTicker === null && _shownStock === ID.AAPL;
-      selectedTicker = ID.MSFT; paint();                          // a pin while the test runs = test this
-      const a4 = _sigStock === ID.MSFT && signalCfg().tk === ID.MSFT;
-      $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the test ends: its stock goes
-      const a5 = _sigStock === null && signalIndId === null;
-      ok = a1 && a2 && a3 && a4 && a5;
-      note = "select starts on the chart's stock=" + a1 + " · chart closed, stock kept=" + a2 + " · reopened, chart follows it=" + a3 + " · a pin moves it=" + a4 + " · ended, dropped=" + a5;
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds = keep.slice(); signalIndId = sigWas; _sigStock = sigStockWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
-    log(ok, "signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", note);
+      const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, sigStockWas = _sigStock;
+      let ok = false, note = "";
+      try {
+        _dockOpen.chart = true; selectedTicker = ID.AAPL; paint();
+        const rd = chipOf({ key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" });
+        activeInds.push(rd); flush(); signalIndId = rd.id;
+        $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the SELECT starts the test: its stock is the chart's
+        const a1 = _sigStock === ID.AAPL && signalCfg() && signalCfg().tk === ID.AAPL && /AAPL/.test($("sideHead").textContent);
+        click($("dockChart"));                                                    // the real chart-close control: the pin goes, the test keeps its stock
+        const a2 = selectedTicker === null && _sigStock === ID.AAPL && signalCfg() && signalCfg().tk === ID.AAPL && /AAPL/.test($("sideHead").textContent);
+        click($("dockChart")); paint();                                            // reopened: the chart follows the test's stock
+        const a3 = _dockOpen.chart && selectedTicker === null && _shownStock === ID.AAPL;
+        selectedTicker = ID.MSFT; paint();                          // a pin while the test runs = test this
+        const a4 = _sigStock === ID.MSFT && signalCfg().tk === ID.MSFT;
+        $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the test ends: its stock goes
+        const a5 = _sigStock === null && signalIndId === null;
+        ok = a1 && a2 && a3 && a4 && a5;
+        note = "select starts on the chart's stock=" + a1 + " · chart closed, stock kept=" + a2 + " · reopened, chart follows it=" + a3 + " · a pin moves it=" + a4 + " · ended, dropped=" + a5;
+      } catch (e) { note = "THREW: " + (e && e.message || e); }
+      finally { activeInds = keep.slice(); signalIndId = sigWas; _sigStock = sigStockWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+      log(ok, "signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", note);
+    } finally { back(); }
   });
 
   await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
@@ -5384,23 +5447,26 @@
 
   // its fill, for a reason (signal / stop / time / open at the window's end); the chart and the list read the leg as it is.
   await step("trades layer: a box ends on the leg's own last day - an open leg at a past window end ends there, not at the chart's last bar - and carries why; the sell mark only for a closed leg", async () => {
-    const n0 = activeInds.length;
-    let ok = false, note = "";
+    const back = await stage({ panels: ["strategy"] });   // the step's own stage (self-contained)
     try {
-      const d0 = 1000000, bv = { n: 40, res: "1D", src: null, c: Array.from({ length: 40 }, (_, m) => 100 + m), candles: Array.from({ length: 40 }, (_, m) => ({ t: d0 + m * 1000, tEnd: d0 + (m + 1) * 1000 })), starts: Float64Array.from({ length: 40 }, (_, m) => d0 + m * 1000), ends: Float64Array.from({ length: 40 }, (_, m) => d0 + (m + 1) * 1000) };   // the bar space is slots: starts and ends (2026-10-29)   // forty candles a second apart; a leg lands on the candle holding its moment
-      activeInds.push(chipOf({ key: "trades", id: _indSeq++, color: pickIndColor(), auto: true }));
-      const legs = [
-        { ticker: "X", inT: d0 + 2000, outT: d0 + 5000, inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
-        { ticker: "X", inT: d0 + 8000, outT: d0 + 12000, inPrice: 100, outPrice: 104, ret: 0.04, why: "signal" },
-        { ticker: "X", inT: d0 + 20000, outT: d0 + 25000, inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },   // the window ended at the 25th candle, inside the bars: the box ends there
-      ];
-      const T = tradesLayer(bv, legs, []);
-      const tr = T.trades, downs = T.markers.filter(m => m.dir === "down").map(m => m.t);
-      ok = tr.length === 3 && tr[0].a === 2 && tr[0].b === 5 && tr[0].why === "stop" && tr[1].b === 12 && tr[1].why === "signal" && tr[2].a === 20 && tr[2].b === 25 && tr[2].why === "open" && downs.length === 2 && downs[0] === 5 && downs[1] === 12;
-      note = "boxes " + tr.map(t => t.a + "-" + t.b + ":" + t.why).join(" ") + " · sell marks at bars " + downs.join(",") + " (the bars end at 39)";
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); }
-    log(ok, "trades layer: a box ends on the leg's own last day - an open leg at a past window end ends there, not at the chart's last bar - and carries why; the sell mark only for a closed leg", note);
+      const n0 = activeInds.length;
+      let ok = false, note = "";
+      try {
+        const d0 = 1000000, bv = { n: 40, res: "1D", src: null, c: Array.from({ length: 40 }, (_, m) => 100 + m), candles: Array.from({ length: 40 }, (_, m) => ({ t: d0 + m * 1000, tEnd: d0 + (m + 1) * 1000 })), starts: Float64Array.from({ length: 40 }, (_, m) => d0 + m * 1000), ends: Float64Array.from({ length: 40 }, (_, m) => d0 + (m + 1) * 1000) };   // the bar space is slots: starts and ends (2026-10-29)   // forty candles a second apart; a leg lands on the candle holding its moment
+        activeInds.push(chipOf({ key: "trades", id: _indSeq++, color: pickIndColor(), auto: true }));
+        const legs = [
+          { ticker: "X", inT: d0 + 2000, outT: d0 + 5000, inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
+          { ticker: "X", inT: d0 + 8000, outT: d0 + 12000, inPrice: 100, outPrice: 104, ret: 0.04, why: "signal" },
+          { ticker: "X", inT: d0 + 20000, outT: d0 + 25000, inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },   // the window ended at the 25th candle, inside the bars: the box ends there
+        ];
+        const T = tradesLayer(bv, legs, []);
+        const tr = T.trades, downs = T.markers.filter(m => m.dir === "down").map(m => m.t);
+        ok = tr.length === 3 && tr[0].a === 2 && tr[0].b === 5 && tr[0].why === "stop" && tr[1].b === 12 && tr[1].why === "signal" && tr[2].a === 20 && tr[2].b === 25 && tr[2].why === "open" && downs.length === 2 && downs[0] === 5 && downs[1] === 12;
+        note = "boxes " + tr.map(t => t.a + "-" + t.b + ":" + t.why).join(" ") + " · sell marks at bars " + downs.join(",") + " (the bars end at 39)";
+      } catch (e) { note = "THREW: " + (e && e.message || e); }
+      finally { activeInds.splice(n0); }
+      log(ok, "trades layer: a box ends on the leg's own last day - an open leg at a past window end ends there, not at the chart's last bar - and carries why; the sell mark only for a closed leg", note);
+    } finally { back(); }
   });
 
   await step("trade list: the tag says why a leg ended - open, stop, time - and the strategy's own exit carries none", async () => {
@@ -5860,27 +5926,30 @@
   // a plain symbol): the server stamps each earnings and dividend row with the id of the security holding its symbol today; the pane
   // filters by id, labels by the record's name and charts on click.
   await step("events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", async () => {
-    const univWas = $("evUniv").value, dataWas = _evData;
-    let ok = false, note = "";
+    const back = await stage({ panels: ["events"] });   // the step's own stage (self-contained)
     try {
-      const d = await fetch("/events").then(r => r.json());
-      if (d.error) { throw new Error(d.error); }
-      const today = _nyLabel.format(Date.now()), end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
-      const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
-      const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
-      if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
-      else {
-        _evData = d; $("evUniv").value = "sp"; paint();
-        const r0 = rows.sort((x, y) => x.date.localeCompare(y.date))[0], row = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), inst = INSTR[r0.id];
-        const listed = !!row && !!inst && row.textContent.includes(inst.name) && row.textContent.includes(tickerOf(r0.id)) && row.textContent.includes("earnings");
-        $("evUniv").value = "market"; paint();
-        const rowM = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), sameUnderMarket = !!rowM && rowM.textContent.includes(inst.name);
-        ok = listed && sameUnderMarket;
-        note = total + " confirmed rows, " + stamped + " a security's, " + rows.length + " of the S&P's in the window · " + tickerOf(r0.id) + " on " + r0.date + " listed under S&P 500 by its id with its name and a chart link=" + listed + " · the same row under whole market=" + sameUnderMarket;
-      }
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("evUniv").value = univWas; _evData = dataWas; paint(); }
-    log(ok, "events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", note);
+      const univWas = $("evUniv").value, dataWas = _evData;
+      let ok = false, note = "";
+      try {
+        const d = await fetch("/events").then(r => r.json());
+        if (d.error) { throw new Error(d.error); }
+        const today = _nyLabel.format(Date.now()), end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
+        const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
+        const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
+        if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
+        else {
+          _evData = d; $("evUniv").value = "sp"; paint();
+          const r0 = rows.sort((x, y) => x.date.localeCompare(y.date))[0], row = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), inst = INSTR[r0.id];
+          const listed = !!row && !!inst && row.textContent.includes(inst.name) && row.textContent.includes(tickerOf(r0.id)) && row.textContent.includes("earnings");
+          $("evUniv").value = "market"; paint();
+          const rowM = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), sameUnderMarket = !!rowM && rowM.textContent.includes(inst.name);
+          ok = listed && sameUnderMarket;
+          note = total + " confirmed rows, " + stamped + " a security's, " + rows.length + " of the S&P's in the window · " + tickerOf(r0.id) + " on " + r0.date + " listed under S&P 500 by its id with its name and a chart link=" + listed + " · the same row under whole market=" + sameUnderMarket;
+        }
+      } catch (e) { note = "THREW: " + (e && e.message || e); }
+      finally { $("evUniv").value = univWas; _evData = dataWas; paint(); }
+      log(ok, "events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", note);
+    } finally { back(); }
   });
 
   await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % is the members' average move from the entry candle's open to the exit candle's open, by hand from their own 15-minute candles", async () => {
@@ -5923,84 +5992,87 @@
   });
 
   await step("treemap headers: click charts the ⌀ group average", async () => {
-    const selWas = selectedTicker, chartWas = _dockOpen.chart;
-    // (a) The index itself is SERVER-computed now (candles.group_index — its rigged construction, 100→120→120
-    // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
-    // group through the real path must land server candles whose base bar is exactly 100 and whose header
-    // says "group avg" — the browser holds only the group's identity, never a series.
-    const viewWas = { ...view };                    // THE RIG READS 1-DAY CANDLES over the whole history (its past and its first day): the window set for the measurement, restored after
-    setView({ a: null, b: "live", res: "1D", period: "max" }, true); paint();
-    const sliderWas = $("slider").value; thumb("slider", dates.length - 300);   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
-    chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
-    const gk = Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); });
-    await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
-    const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
-    const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
-    await groupLanded("⌀rig grp");
-    const fromD = dates[dates.length - 300 + 1], g0 = gc.findIndex(c => c.date === fromD);
-    const rmem = sgm("⌀rig grp").members || [], rown = {};
-    for (const t of rmem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); rown[t] = new Map(d.candles.map(c => [c.date, c])); }
-    const prevD = dates[dates.length - 300], mean = f => rmem.reduce((m, t) => m + f(rown[t].get(fromD), rown[t].get(prevD)), 0) / rmem.length;
-    const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) : null;   // REBALANCED, 100 AT ITS BIRTH (A CIRCLE IS BORN AT ITS CLOSE, 2026-10-28): the close it was chosen at is 100, so its first close after reads 100 x the mean of close / birth close
-    const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && sgm("⌀rig grp").bought === _calT.pre[dates.length - 300 + 1]
-      && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
-    thumb("slider", sliderWas);
-    const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
-    const watchHid = $("watchAdd").style.display === "none";
-    // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own
-    // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
-    // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses
-    // pointer-events entirely — .sector-label{pointer-events:none} shipped invisible to exactly
-    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-    // LAYOUT NORMALIZATION (2026-08-29): this check asserts header CLICKABILITY, but its pass rode on the
-    // INHERITED dock splits — with enough panels open the map narrows until every tight-core block is under
-    // the 52px label floor and the tspans are legitimately empty (labels hide when there is no room; that is
-    // presentation, not the regression this check exists for). Same precedent as exempting the suite's own
-    // log box: give the map its room for the measurement, restore the user's layout after.
-    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
-    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
-    panelOpen = false;                             // the strategy side panel eats map WIDTH too — it is the difference between labeled and label-less tight cores
-    paint();
-    const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const d2 = d3.select(t2).datum(), s = t2.querySelector("tspan"); return d2 && d2.data && d2.data.nd && s && s.textContent.trim(); });   // a MASS's header (its datum carries the node), with its name still on it
-    const t0k = Date.now();
-    while (Date.now() - t0k < 400000 && !(grpTexts("text.sector-label").length && grpTexts("text.sub-label").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
-      await new Promise(r => setTimeout(r, 500));
-    }
-    const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression
-      box.style.pointerEvents = "none";             // the suite's OWN log box is harness scaffolding no real user has — in the squashed pane it shadows most of the map and elementFromPoint returned IT (first run's fail). Exempting only the box: an APP element covering a header still fails honestly
-      try {
-        for (const el of cands.slice(0, 6)) {
-          const r = el.querySelector("tspan").getBoundingClientRect();
-          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-          if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return el; }
-        }
-        return null;
-      } finally { box.style.pointerEvents = ""; }
-    };
-    const clickDepth = async sel => {
-      const el = hitClick(grpTexts(sel));
-      if (!el) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
-      const dat = d3.select(el).datum(), want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(dat.data.nd);   // THE BOX'S MEMBERS, from the tree the page drew
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      const selWas = selectedTicker, chartWas = _dockOpen.chart;
+      // (a) The index itself is SERVER-computed now (candles.group_index — its rigged construction, 100→120→120
+      // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
+      // group through the real path must land server candles whose base bar is exactly 100 and whose header
+      // says "group avg" — the browser holds only the group's identity, never a series.
+      const viewWas = { ...view };                    // THE RIG READS 1-DAY CANDLES over the whole history (its past and its first day): the window set for the measurement, restored after
+      setView({ a: null, b: "live", res: "1D", period: "max" }, true); paint();
+      const sliderWas = $("slider").value; thumb("slider", dates.length - 300);   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
+      chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
+      let gk = null;                                  // the group's candle entry: asked by the chart list at the frame the pick makes - looked for at every try
+      await until(() => { gk = gk || Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); }); const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
+      const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
+      const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
+      await groupLanded("⌀rig grp");
+      const fromD = dates[dates.length - 300 + 1], g0 = gc.findIndex(c => c.date === fromD);
+      const rmem = sgm("⌀rig grp").members || [], rown = {};
+      for (const t of rmem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); rown[t] = new Map(d.candles.map(c => [c.date, c])); }
+      const prevD = dates[dates.length - 300], mean = f => rmem.reduce((m, t) => m + f(rown[t].get(fromD), rown[t].get(prevD)), 0) / rmem.length;
+      const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) : null;   // REBALANCED, 100 AT ITS BIRTH (A CIRCLE IS BORN AT ITS CLOSE, 2026-10-28): the close it was chosen at is 100, so its first close after reads 100 x the mean of close / birth close
+      const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && sgm("⌀rig grp").bought === _calT.pre[dates.length - 300 + 1]
+        && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
+      thumb("slider", sliderWas);
+      const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
+      const watchHid = $("watchAdd").style.display === "none";
+      // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own
+      // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
+      // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses
+      // pointer-events entirely — .sector-label{pointer-events:none} shipped invisible to exactly
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      // LAYOUT NORMALIZATION (2026-08-29): this check asserts header CLICKABILITY, but its pass rode on the
+      // INHERITED dock splits — with enough panels open the map narrows until every tight-core block is under
+      // the 52px label floor and the tspans are legitimately empty (labels hide when there is no room; that is
+      // presentation, not the regression this check exists for). Same precedent as exempting the suite's own
+      // log box: give the map its room for the measurement, restore the user's layout after.
+      const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+      for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+      panelOpen = false;                             // the strategy side panel eats map WIDTH too — it is the difference between labeled and label-less tight cores
       paint();
-      const key = selectedTicker || "";
-      await groupLanded(key, 120000);                 // the members arrive with the server's reply to the group's recipe
-      const ci = INSTR[key], sv = sgm(key);         // the record (its recipe) and the served facts (the reply's)
-      paint();
-      const served = sv.members ? sv.members.slice().sort().join(",") : "";
-      const same = served.length > 0 && served === (dat.data.own ? (dat.data.nd.atoms || []) : want).slice().sort().join(",");
-      const titled = $("stockTk").textContent.includes(" served: ");   // the title names what was served, never the box's label (the header the page drew from the reply)
-      const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
-      if (ci) { delete INSTR[key]; }
-      return { ok, note: key + " (" + (sv.members ? sv.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
-    };
-    const d1 = await clickDepth("text.sector-label"), d2 = await clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
-    delete INSTR["⌀rig grp"];
-    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); flush();
-    Object.assign(_dockOpen, dockWas); panelOpen = panelWas;   // the user's dock layout back exactly as inherited
-    selectedTicker = selWas; _dockOpen.chart = chartWas; view = viewWas; _applyView(); paint();
-    log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
-        (rigOk ? "server group candles: 100 at its first day's open, closes-only, no client series" : "group candles " + (gc.length ? "first day " + (g0 > 0 ? gc[g0].c : "none") + " want " + want1 + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
-        " · shown=" + rigShown + " watchHidden=" + watchHid + " · root mass " + d1.note + " · sub-mass " + d2.note);
+      const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const d2 = d3.select(t2).datum(), s = t2.querySelector("tspan"); return d2 && d2.data && d2.data.nd && s && s.textContent.trim(); });   // a MASS's header (its datum carries the node), with its name still on it
+      const t0k = Date.now();
+      while (Date.now() - t0k < 400000 && !(grpTexts("text.sector-label").length && grpTexts("text.sub-label").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
+        await new Promise(r => setTimeout(r, 500));
+      }
+      const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression
+        box.style.pointerEvents = "none";             // the suite's OWN log box is harness scaffolding no real user has — in the squashed pane it shadows most of the map and elementFromPoint returned IT (first run's fail). Exempting only the box: an APP element covering a header still fails honestly
+        try {
+          for (const el of cands.slice(0, 6)) {
+            const r = el.querySelector("tspan").getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return el; }
+          }
+          return null;
+        } finally { box.style.pointerEvents = ""; }
+      };
+      const clickDepth = async sel => {
+        const el = hitClick(grpTexts(sel));
+        if (!el) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
+        const dat = d3.select(el).datum(), want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(dat.data.nd);   // THE BOX'S MEMBERS, from the tree the page drew
+        paint();
+        const key = selectedTicker || "";
+        await groupLanded(key, 120000);                 // the members arrive with the server's reply to the group's recipe
+        const ci = INSTR[key], sv = sgm(key);         // the record (its recipe) and the served facts (the reply's)
+        paint();
+        const served = sv.members ? sv.members.slice().sort().join(",") : "";
+        const same = served.length > 0 && served === (dat.data.own ? (dat.data.nd.atoms || []) : want).slice().sort().join(",");
+        const titled = $("stockTk").textContent.includes(" served: ");   // the title names what was served, never the box's label (the header the page drew from the reply)
+        const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
+        if (ci) { delete INSTR[key]; }
+        return { ok, note: key + " (" + (sv.members ? sv.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
+      };
+      const d1 = await clickDepth("text.sector-label"), d2 = await clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
+      delete INSTR["⌀rig grp"];
+      $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas;   // the user's dock layout back exactly as inherited
+      selectedTicker = selWas; _dockOpen.chart = chartWas; view = viewWas; _applyView(); paint();
+      log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
+          (rigOk ? "server group candles: 100 at its first day's open, closes-only, no client series" : "group candles " + (gc.length ? "first day " + (g0 > 0 ? gc[g0].c : "none") + " want " + want1 + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
+          " · shown=" + rigShown + " watchHidden=" + watchHid + " · root mass " + d1.note + " · sub-mass " + d2.note);
+    } finally { back(); }
   });
 
   // THE PANE'S MASS IS A RECIPE TOO (2026-10-08): a still click on a mass of the co-move pane charts the node of the tree the pane shows, its
@@ -6172,35 +6244,38 @@
   // the wrong stack; a 5-quarter rich view silently replaced a 12-quarter one; the SVG rebuilt every
   // frame (flicker) via a scrollbar feedback loop.
   await step("Fundamentals tab: renders, sums, memoizes", async () => {
-    const wasOpen = _dockOpen.fund;
-    if (!selectedTicker || !INSTR[selectedTicker] || INSTR[selectedTicker].synth) {   // ensure a SUBJECT is charted — prior checks (ego survives-no-focus, 15L) clear the selection, and with none charted the panel sits on "click a stock first" forever. Chart via the REAL search box, like the PIT check.
-      const cand = stocks.find(x => x.first === _life[0]);
-      if (cand) { $("search").value = cand.t; $("search").dispatchEvent(new Event("input", { bubbles: true })); flush(); $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); paint(); }
-    }
-    if (!_dockOpen.fund) { click($("dockFund")); }
-    paint();
-    const inChartStack = await until(() => $("fundpane").offsetParent != null || $("fundHead").textContent.length > 0, 6000);
-    const landed = await until(() => $("fundBody").querySelector("svg") || /no quarterly XBRL|no decomposable/.test($("fundHead").textContent), 15000);   // "fetching" is NOT a terminal state — a stuck pipeline must FAIL here, not pass with a null svg that makes the memoize + sums sub-checks trivially true
-    const svg1 = $("fundBody").querySelector("svg");
-    let rebuilt = 0;
-    const mo = new MutationObserver(m => { rebuilt += m.length; });
-    mo.observe($("fundBody"), { childList: true });
-    for (let i = 0; i < 6; i++) { paint(); await new Promise(r => setTimeout(r, 60)); }   // 6 forced renders: the memo must skip every one
-    mo.disconnect();
-    const stable = rebuilt === 0 && svg1 === $("fundBody").querySelector("svg");
-    const uncoloured = svg1 ? [...svg1.querySelectorAll("[fill], [stroke]")].filter(el => /tone\(/.test((el.getAttribute("fill") || "") + (el.getAttribute("stroke") || ""))).length : 0;   // EVERY COLOUR A TOKEN'S VALUE: an attribute holding the call's text draws no colour (the net-income line, its dots and the grid did, 2026-10-2x..11-01)
-    // the identity: every stack sums to the dashed net-income line (checked on the loaded ticker's rows)
-    const t = selectedTicker || _shownStock;
-    const st = _fundaS.map[_fundaS.key(t)];
-    let sums = true, note = "";
-    if (!svg1) { note = "no stack drawn (the terminal explainer) - the sums law has nothing to sum"; }   // a filer with no decomposable components (AJG, 2026-09-06): the explainer IS the right answer
-    else if (st && st.q && st.q.length) {
-      for (const r of st.q) { const tot = r.oi - r.intx - r.tax + r.other;
-        if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
-    } else { note = "no quarters loaded (offline or foreign filer)"; }
-    if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
-    log(inChartStack && landed && stable && sums && !uncoloured, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render, every colour a value",
-        (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · " + rebuilt + " rebuilds in 6 renders · " + uncoloured + " attributes holding a call's text instead of a colour" + (note ? " · " + note : ""));
+    const back = await stage({ chart: ID.AAPL, panels: ["fund"] });   // the step's own stage (self-contained)
+    try {
+      const wasOpen = _dockOpen.fund;
+      if (!selectedTicker || !INSTR[selectedTicker] || INSTR[selectedTicker].synth) {   // ensure a SUBJECT is charted — prior checks (ego survives-no-focus, 15L) clear the selection, and with none charted the panel sits on "click a stock first" forever. Chart via the REAL search box, like the PIT check.
+        const cand = stocks.find(x => x.first === _life[0]);
+        if (cand) { $("search").value = cand.t; $("search").dispatchEvent(new Event("input", { bubbles: true })); flush(); $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); paint(); }
+      }
+      if (!_dockOpen.fund) { click($("dockFund")); }
+      paint();
+      const inChartStack = await until(() => $("fundpane").offsetParent != null || $("fundHead").textContent.length > 0, 6000);
+      const landed = await until(() => $("fundBody").querySelector("svg") || /no quarterly XBRL|no decomposable/.test($("fundHead").textContent), 15000);   // "fetching" is NOT a terminal state — a stuck pipeline must FAIL here, not pass with a null svg that makes the memoize + sums sub-checks trivially true
+      const svg1 = $("fundBody").querySelector("svg");
+      let rebuilt = 0;
+      const mo = new MutationObserver(m => { rebuilt += m.length; });
+      mo.observe($("fundBody"), { childList: true });
+      for (let i = 0; i < 6; i++) { paint(); await new Promise(r => setTimeout(r, 60)); }   // 6 forced renders: the memo must skip every one
+      mo.disconnect();
+      const stable = rebuilt === 0 && svg1 === $("fundBody").querySelector("svg");
+      const uncoloured = svg1 ? [...svg1.querySelectorAll("[fill], [stroke]")].filter(el => /tone\(/.test((el.getAttribute("fill") || "") + (el.getAttribute("stroke") || ""))).length : 0;   // EVERY COLOUR A TOKEN'S VALUE: an attribute holding the call's text draws no colour (the net-income line, its dots and the grid did, 2026-10-2x..11-01)
+      // the identity: every stack sums to the dashed net-income line (checked on the loaded ticker's rows)
+      const t = selectedTicker || _shownStock;
+      const st = _fundaS.map[_fundaS.key(t)];
+      let sums = true, note = "";
+      if (!svg1) { note = "no stack drawn (the terminal explainer) - the sums law has nothing to sum"; }   // a filer with no decomposable components (AJG, 2026-09-06): the explainer IS the right answer
+      else if (st && st.q && st.q.length) {
+        for (const r of st.q) { const tot = r.oi - r.intx - r.tax + r.other;
+          if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
+      } else { note = "no quarters loaded (offline or foreign filer)"; }
+      if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
+      log(inChartStack && landed && stable && sums && !uncoloured, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render, every colour a value",
+          (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · " + rebuilt + " rebuilds in 6 renders · " + uncoloured + " attributes holding a call's text instead of a colour" + (note ? " · " + note : ""));
+    } finally { back(); }
   });
 
   // 16b — freshness is judged by the PAGE'S OWN clock, and an unknown says so out loud.
@@ -6212,6 +6287,7 @@
   await step("freshness: the page judges staleness by its own clock", async () => {
     // THE EXCHANGE'S SESSIONS, NOT WEEKDAYS (2026-10-02): the page counts from the server's schedule - rigged here by construction
     // (Thanksgiving 2025 is not a session), then the real schedule must be sessions only
+    await until(() => Array.isArray(_sched) && _sched.length > 0, 30000);   // its own stage: the exchange's sessions landed (the first /datastatus reply)
     const realSched = _sched;
     _sched = ["2025-11-24", "2025-11-25", "2025-11-26", "2025-11-28", "2025-12-01"].map(d => ({ date: d, pre: 0, open: 0, close: Date.parse(d + "T21:00:00Z"), post: 0 }));
     const gap = _sessionsBetween("2025-11-24", "2025-12-01");   // the 25th, 26th, 28th, 1st = 4 (Thanksgiving skipped)
@@ -6360,6 +6436,7 @@
   });
 
   await step("data chip: setup / building / current / failed states render from the status shape", async () => {
+    await until(() => Array.isArray(_sched) && _sched.length > 0, 30000);   // its own stage: the exchange's sessions landed (the first /datastatus reply)
     const el = $("dataStatus"), saved = _dsSeen, bad = [];
     const now = new Date().toISOString().slice(0, 19), last = dates[dates.length - 1];
     const base = { target: last, checked: now, retry_s: 300, error: null, progress: null, audit: null };
