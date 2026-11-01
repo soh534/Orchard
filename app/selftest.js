@@ -3265,7 +3265,7 @@
       const bmk = (b && b.broker && b.broker.view && b.broker.view.positions) || {}, newestDay = dates[dates.length - 1];   // A POSITION'S MARK IS THE PANE'S NOW, A MARK SAYS ITS MOMENT (2026-10-31): the broker's mark where it marks, else a close between the book's last decided day and the data's newest
       const rowsNow = !!b && b.positions.every(p => p.mark == null ? p.mark_at == null : (bmk[p.ticker] && bmk[p.ticker].mark != null ? (p.mark_at === "IBKR" && Math.abs(p.mark - bmk[p.ticker].mark) < 1e-6) : (typeof p.mark_at === "number" && (!b.last_t || nyDate(p.mark_at) >= b.last_t) && nyDate(p.mark_at) <= newestDay)) && (p.mark_pct == null || Math.abs(p.mark_pct - 100 * (p.mark / p.entry - 1)) < 1e-6));
       const consistent = !!b && rowsNow && (!b.curve.length || b.equity === b.curve[b.curve.length - 1][1]) && b.resting.every(o => o.qty > 0 && ["BUY", "SELL"].includes(o.side));
-      const wasOpen = _dockOpen.books; _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = d; render(); renderBooksPanel();
+      const wasOpen = _dockOpen.books; _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = d; render(); flush();
       const row = $("booksBody").querySelector(`.bookrow[data-book="${bn}"]`);
       const m = (d.books || []).find(x => x.name === bn + ".mirror"), mrow = $("booksBody").querySelector(`.bookrow[data-book="${bn}.mirror"]`);   // THE MIRROR (2026-09-29): comes with the paper book, its own row right after it
       const mirrored = !!m && m.mirror_of === bn && m.mode === "sim" && !!mrow && mrow.textContent.includes("mirror of " + bn) && !!m.gap && "equity_now" in m.gap && Array.isArray(m.gap.fills) && mrow.querySelectorAll("button").length === 0 && !mrow.querySelector("input.capbox")   // no controls of its own (2026-09-29): it takes the commands of its book
@@ -5824,16 +5824,16 @@
       const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
       if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
       else {
-        _evData = d; $("evUniv").value = "sp"; renderEventsPanel(); paint();
+        _evData = d; $("evUniv").value = "sp"; flush(); paint();
         const r0 = rows.sort((x, y) => x.date.localeCompare(y.date))[0], row = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), inst = INSTR[r0.id];
         const listed = !!row && !!inst && row.textContent.includes(inst.name) && row.textContent.includes(tickerOf(r0.id)) && row.textContent.includes("earnings");
-        $("evUniv").value = "market"; renderEventsPanel(); paint();
+        $("evUniv").value = "market"; flush(); paint();
         const rowM = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), sameUnderMarket = !!rowM && rowM.textContent.includes(inst.name);
         ok = listed && sameUnderMarket;
         note = total + " confirmed rows, " + stamped + " a security's, " + rows.length + " of the S&P's in the window · " + tickerOf(r0.id) + " on " + r0.date + " listed under S&P 500 by its id with its name and a chart link=" + listed + " · the same row under whole market=" + sameUnderMarket;
       }
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("evUniv").value = univWas; _evData = dataWas; renderEventsPanel(); paint(); }
+    finally { $("evUniv").value = univWas; _evData = dataWas; flush(); paint(); }
     log(ok, "events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", note);
   });
 
@@ -6142,6 +6142,7 @@
     for (let i = 0; i < 6; i++) { paint(); await new Promise(r => setTimeout(r, 60)); }   // 6 forced renders: the memo must skip every one
     mo.disconnect();
     const stable = rebuilt === 0 && svg1 === $("fundBody").querySelector("svg");
+    const uncoloured = svg1 ? [...svg1.querySelectorAll("[fill], [stroke]")].filter(el => /tone\(/.test((el.getAttribute("fill") || "") + (el.getAttribute("stroke") || ""))).length : 0;   // EVERY COLOUR A TOKEN'S VALUE: an attribute holding the call's text draws no colour (the net-income line, its dots and the grid did, 2026-10-2x..11-01)
     // the identity: every stack sums to the dashed net-income line (checked on the loaded ticker's rows)
     const t = selectedTicker || _shownStock;
     const st = _fundaS.map[_fundaS.key(t)];
@@ -6152,8 +6153,8 @@
         if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
     } else { note = "no quarters loaded (offline or foreign filer)"; }
     if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
-    log(inChartStack && landed && stable && sums, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render",
-        (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · " + rebuilt + " rebuilds in 6 renders" + (note ? " · " + note : ""));
+    log(inChartStack && landed && stable && sums && !uncoloured, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render, every colour a value",
+        (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · " + rebuilt + " rebuilds in 6 renders · " + uncoloured + " attributes holding a call's text instead of a colour" + (note ? " · " + note : ""));
   });
 
   // 16b — freshness is judged by the PAGE'S OWN clock, and an unknown says so out loud.
