@@ -297,10 +297,12 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     import json as _json
     import basket_strategy as BS
     import candles as _c
+    import group_line as GL
     cal = cal or XT.Calendar.xnys()
     start = group.get("bought")                       # the moment the group is bought at the open of (selection.bought): the run's key holds it
     src = _line_source(group, source)
-    members = list(group["tickers"])
+    MB = BS.Membership(*GL.membership(group["recipe"]))     # THE GROUP'S MEMBERS OVER TIME (2026-11-02): the trade holds them as the line does
+    members = list(MB.names)
     notes = []
     if what[0] == "rule":
         import rule_strategy as RS
@@ -308,17 +310,17 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
             raise ValueError(RS.NO_RULE_SIZE)
         run_res = RS.decision_res(what[1], res)                   # it decides at the closes of the candles its words read
         wkey = ("rule", _json.dumps(what[1], sort_keys=True))
-        make = lambda _rres: BS.rule_basket(BS.LINE, members, what[1], res)
+        make = lambda _rres: BS.rule_basket(BS.LINE, MB, what[1], res, follow=group["avg"])
         note = RS.checks_note(what[1], res)
         if note:
             notes.append(note)
     else:
         wkey = ("swing", what[1], tuple(what[2]))
-        make = lambda eres: BS.swing_basket(BS.LINE, members, what[1], list(what[2]), ex, eres)
+        make = lambda eres: BS.swing_basket(BS.LINE, MB, what[1], list(what[2]), ex, eres, follow=group["avg"])
         if _rd.parse(what[1])["side"] == "both":
             notes.append(BS.SHORT_NOT_BUILT)
-    got = _runs(BS.LINE, ("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), group["avg"], start),
-                lambda src_, cal_, eres, end: BS.said(_go(("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), group["avg"], start, group.get("born"), eres, res),
+    got = _runs(BS.LINE, ("basket",) + wkey + (text(ex), tuple(members), tuple(MB.births), group["set"], float(group["floor"]), group["avg"], start),
+                lambda src_, cal_, eres, end: BS.said(_go(("basket",) + wkey + (text(ex), tuple(members), tuple(MB.births), group["set"], float(group["floor"]), group["avg"], start, group.get("born"), eres, res),
                                                           lambda: BS.basket_runs(make(eres), cal_), src_, end, source is None)[0]),
                 cands, res, i1, src, cal, run_res)
     if got is None:
@@ -339,14 +341,20 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     cl = list(line)
     door = TL.Door(TL.Clock(cands[hi]["tEnd"] * 1_000_000), src, cal)
     since = min([cands[0]["t"] * 1_000_000] + [t["entry_t"] for t, a, _b in shown if a < 0])   # from the first shown trade's entry: a member's last close before the chart counts
-    closes = {n: {c["t"] // 1_000_000: c["c"] for c in door.candles(n, res, since)} for n in members}   # the members' closes, by their candles' start
+    closes, endof = {}, {}
+    for n in members:                                          # the members' closes, by their candles' start; each candle's end (a trade's segment is in force from its fills' moment)
+        closes[n] = {}
+        for c in door.candles(n, res, since):
+            closes[n][c["t"] // 1_000_000] = c["c"]
+            endof[c["t"] // 1_000_000] = c["t_end"]
+    endof.update({c["t"]: c["tEnd"] * 1_000_000 for c in cands[:hi + 1]})
     marks, stopped = [], 0
     for t, a, b in shown:
         L0 = t["L0"]                                           # the line's close the entry was decided on
         end_k = b if b is not None else hi
         before = sorted(k for k in set().union(*[set(v) for v in closes.values()]) if k < keys[0]) if a < 0 else []   # a trade entered before the chart: its members' closes since the entry
         ses = keys[max(a, 0):end_k + 1]
-        pv = dict(zip(before + ses, BS.trade_path(t, closes, before + ses)))
+        pv = dict(zip(before + ses, BS.trade_path(t, closes, before + ses, [endof[k] for k in before + ses])))
         for k in range(a + 1, end_k):
             cl[k] = L0 * pv[keys[k]]                           # the trade's path: the members' real value at each close, on the line's scale
         if a >= 0:
