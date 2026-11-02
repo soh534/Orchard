@@ -217,15 +217,15 @@ def _books(log):
 
 def _cubes():
     """THE UNIVERSES' CUBES KEPT CURRENT (2026-11-03): world.bring_up_cubes once the world stands - in its own thread, so a long first lay
-    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). The saved strategies' books after them
-    (_books), in the same thread."""
+    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). The saved strategies' books FIRST
+    (_books: minutes, and what the first chart asks), the cubes after - a lay that fetches what the archive lacks can take hours."""
     with _w["lock"]:
         t = _w.get("cubes")
         if t is not None and t.is_alive():
             return
         import world
         log = lambda line: print(line, flush=True)
-        t = threading.Thread(target=lambda: (world.bring_up_cubes(log=log), _books(log)), name="world-cubes", daemon=True)
+        t = threading.Thread(target=lambda: (_books(log), world.bring_up_cubes(log=log)), name="world-cubes", daemon=True)
         _w["cubes"] = t
         t.start()
 
