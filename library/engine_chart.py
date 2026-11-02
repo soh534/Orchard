@@ -289,6 +289,37 @@ def _line_source(group, source):
     return ls
 
 
+def _with_places(src, group, rule, cal):
+    """THE LIFELONG CLUSTERS' PLACES A RULE READS (2026-11-02): each rank~l(line) the rule names, served as this lifelong cluster's own
+    series of places (lineage.rank_table at its clustering's candles) - the source as it is when the rule names none."""
+    import basket_strategy as BS
+    import candles as _c
+    import indicators as I
+    import lineage as _ln
+    import rule_strategy as RS
+    import selection as _sel
+    names = set()
+    for c in RS._clauses(rule):
+        for sp, _col in RS._value_keys(c):
+            ul = I.universe_line(sp) if I.LINEAGE_RANK in str(sp) else None
+            if ul is not None:
+                names.add(ul[1])
+    if not names:
+        return src
+    r = _sel.check(group["recipe"])
+    if r["kind"] != "lineage":
+        raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this group is a %s" % r["kind"])
+    lines = {}
+    for nm in names:
+        T = _ln.rank_table(_ln._grouping(r), group["avg"], nm[len(I.LINEAGE_RANK):-1])
+        row = T["row"].get(r["id"])
+        if row is None:
+            raise ValueError("no lineage %s in its clustering's table" % r["id"])
+        rows = [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None} for t, v in zip(T["starts"].tolist(), T["rank"][row].tolist())]
+        lines[nm] = [_c.Rows.of(r["res"], rows, cal)]
+    return BS.Served(src, lines)
+
+
 def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res=None):
     """A STRATEGY ON A CLUSTER CHART (2026-10-06, library/basket_strategy.py) - `what` = ("rule", the rule) or ("swing", its name, its
     parameters): the members bought and sold together at the next open, the run cut at the visible end like any strategy's, drawn on the
@@ -301,6 +332,8 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     cal = cal or XT.Calendar.xnys()
     start = group.get("bought")                       # the moment the group is bought at the open of (selection.bought): the run's key holds it
     src = _line_source(group, source)
+    if what[0] == "rule":
+        src = _with_places(src, group, what[1], cal)                # a lifelong cluster's place among its clustering's, under the name the rule reads it by
     MB = BS.Membership(*GL.membership(group["recipe"]))     # THE GROUP'S MEMBERS OVER TIME (2026-11-02): the trade holds them as the line does
     members = list(MB.names)
     notes = []

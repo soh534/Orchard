@@ -1807,6 +1807,34 @@ def _shift(items, off, n):
 _SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/([1-9][0-9]*[A-Za-z]))?(?=~|$)")   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
 
 
+def line_values(spec, closes):
+    """A LINE OVER A SERIES OF CLOSES ALONE (a lifelong cluster's line, 2026-11-02): `spec` - a machine that reads closes, a ratio or a
+    distance of two such, the machines over it - stepped over `closes`; a value per close, None where none. Refused by name for a line that
+    reads whole candles (a high, a low, a volume)."""
+    bars = [{"c": None if (x is None or x != x) else float(x)} for x in closes]
+
+    def side(p):
+        m_ = _OPERAND.match(p)
+        mm, kind, fan = machine(m_.group(1))
+        if kind != "c":
+            raise ValueError("%s reads whole candles: a line of closes alone has none" % m_.group(1))
+        col = [_feed(mm, kind, b_) for b_ in bars]
+        return [(v.get(m_.group(2)) if isinstance(v, dict) else v) for v in col] if m_.group(2) else col
+    rt = split_ratio(spec)
+    if rt is None:
+        return side(spec)
+    col = _ratio_cols(side(rt[1]), side(rt[2]), ratio_sep(spec) == DIST_SEP)
+    for o in reversed(rt[0]):
+        om, okind, ofan = machine(o)
+        if okind != "c" or ofan:
+            raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+        col = [om.step(v) for v in col]
+    return col
+
+
+LINEAGE_RANK = "rank~l("                                 # THE LIFELONG CLUSTERS' PLACE (2026-11-02): rank~l(line) - a lifelong cluster's place among its clustering's, by a line of its own (lineage.rank_table)
+
+
 def universe_line(spec):
     """THE UNIVERSE'S OR THE GROUP'S LINE A SPEC READS (breadth, 2026-10-20; a group's facts, 2026-10-23): (the outer specs outside in, the
     line's spec) when `spec` - its source tag split off - is a breadth line, a rank, a group fact or an indicator of one
@@ -1817,6 +1845,15 @@ def universe_line(spec):
     if base is not None and "~g" in base:
         import group_facts as _gf
         return _gf.line_of(spec)
+    if base is not None and LINEAGE_RANK in base:                    # the lifelong clusters' place, and the machines over it
+        outers = []
+        while not base.startswith(LINEAGE_RANK):
+            o, i = split_of(base)
+            if i is None or split_ratio(base) is not None:
+                return None
+            outers.append(o)
+            base = i
+        return outers, base
     if base is None or "~u" not in base:
         return None
     outers = []
@@ -2020,6 +2057,38 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, et
     return r
 
 
+def lineage_place(spec, recipe, avg, starts_ns):
+    """A LIFELONG CLUSTER'S PLACE AMONG ITS CLUSTERING'S by the line inside rank~l(line), under the averaging, at the candles beginning at
+    `starts_ns` (the clustering's own candles: the place of the candle holding each start) - the outer machines stepped over it; refused by
+    name for a group that is no lifelong cluster."""
+    import lineage as _ln
+    import selection as _sel
+    r = _sel.check(recipe)
+    if r["kind"] != "lineage":
+        raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this group is a %s" % r["kind"])
+    ul = universe_line(spec)
+    if ul is None:
+        raise ValueError("not a lifelong clusters' place: %r" % spec)
+    outers, base = ul
+    T = _ln.rank_table(_ln._grouping(r), avg, base[len(LINEAGE_RANK):-1])
+    row = T["row"].get(r["id"])
+    if row is None:
+        raise ValueError("no lineage %s in its clustering's table" % r["id"])
+    st = np.asarray(starts_ns, dtype=np.int64)
+    k = np.searchsorted(T["starts"], st, side="right") - 1
+    col = [None if (kk < 0 or T["rank"][row, kk] != T["rank"][row, kk]) else float(T["rank"][row, kk]) for kk in k.tolist()]
+    for o in reversed(outers):
+        om, okind, ofan = machine(o)
+        if okind != "c" or ofan:
+            raise ValueError("%s reads whole candles or draws several lines: it takes no place as its line" % o)
+        col = [om.step(v) for v in col]
+    return col
+
+
+def _lineage_place(spec, group, cands):
+    return lineage_place(spec, group["recipe"], group["avg"], [c_["t"] * 1_000_000 for c_ in cands])
+
+
 def _facts_value(spec):
     """Is the spec a value line of the language (facts.value_spec: one number per candle - a machine drawing one line, a ratio, a rank),
     not a reader or a strategy."""
@@ -2048,6 +2117,14 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
     members = []                                                 # THE MEMBERS' LINES ARE A LAYER (2026-10-30): the ids whose lines ride cols as "members:<id>" when the spec "members" is asked on a group
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
+        if LINEAGE_RANK in spec_in:                              # A LIFELONG CLUSTER'S PLACE AMONG ITS CLUSTERING'S (2026-11-02): its column of the rank table, at the chart's candles
+            try:
+                if group is None:
+                    raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this chart is a security's")
+                cols[spec_in] = _lineage_place(spec_in, group, cands)
+            except (ValueError, KeyError) as ex_:
+                meta[spec_in] = {"error": str(ex_)}
+            continue
         ul = universe_line(spec_in)
         if ul is not None:                                       # A UNIVERSE'S LINE (breadth, 2026-10-20): computed at its size from the universe's own matrix, an indicator of it stepped over its values, placed on the chart's candles
             try:

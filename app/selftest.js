@@ -945,6 +945,33 @@
     log(ok, "the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", note);
   });
 
+  await step("a lifelong cluster's place among its clustering's: rank~l by its distance above its SMA 50, 1 the largest, among those alive; a rule on its chart trading it while it is within the top 5, rebalanced when its members change", async () => {
+    const NAME = "a lifelong cluster's place among its clustering's: rank~l by its distance above its SMA 50, 1 the largest, among those alive; a rule on its chart trading it while it is within the top 5, rebalanced when its members change";
+    let ok = false, note = "";
+    try {
+      const b = _calT.post[dates.length - 1];
+      const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
+      const enc = o => btoa(unescape(encodeURIComponent(canon(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const L = await (await fetch("/lineages?set=sp500&b=" + b + "&win=all&res=1D&cad=1W")).json();   // the lineages alive at the clustering's last birth
+      const lin = (L.lineages || []).slice().sort((x, y) => (x.n || 0) - (y.n || 0)).find(x => (x.n || 0) >= 3) || (L.lineages || [])[0];
+      if (!lin) { throw new Error("no lineage served: " + JSON.stringify(L).slice(0, 200)); }
+      const rec = Object.assign({}, g, { as_of: b, id: lin.id }), q = "group=" + encodeURIComponent("\u2300" + lin.id) + "&recipe=" + enc(rec) + "&res=1D&avg=members";
+      const rk = "rank~l(close~%~sma:50)";
+      const r1 = await (await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(rk))).json();
+      const col = ((r1.cols || {})[rk] || []).filter(v => v != null), alive = (L.lineages || []).length;
+      const placesOk = col.length > 100 && col.every(v => v >= 1 && v <= Math.max(alive, 1) * 4 && Math.round(v) === v) && col.some(v => v === 1 || v <= 5);
+      const rule = { buy: [{ while: [{ src: rk, what: "top", obj: { num: 5 } }], exec: "next_open" }], sell: [{ while: [{ src: rk, what: "nottop", obj: { num: 5 } }], exec: "next_open" }] };
+      const sp = "rule:" + b64url(JSON.stringify(rule));
+      const r2 = await (await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(sp))).json();
+      const m2 = (r2.meta || {})[sp] || {}, R = (r2.rects || {})[sp] || [];
+      const tradesOk = !m2.error && R.length >= 1 && m2.trades >= 1;
+      ok = placesOk && tradesOk;
+      note = "lineage " + lin.id + " (" + (lin.n || "?") + " names) of " + alive + " alive · its places served " + col.length + ", the last " + col.slice(-5).join(", ") + " (whole numbers from 1) " + placesOk
+        + " · the rule within the top 5: " + (m2.error || (m2.trades + " trades, " + R.length + " boxes")) + " " + tradesOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    log(ok, NAME, note);
+  });
+
   // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land
   await step("a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", async () => {
     let ok = false, note = "";
