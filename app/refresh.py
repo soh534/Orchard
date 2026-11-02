@@ -42,6 +42,8 @@ import paths  # noqa: E402
 import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
+PORT = None                                     # the serving worker's port (serve.py sets it): where the saved strategies' books are asked
+
 _w = {"lock": threading.Lock(), "thread": None, "phase": None, "prog": None, "started": None,
       "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
 
@@ -179,15 +181,51 @@ def _worker():
         write_status()
 
 
+def _books(log):
+    """THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD (2026-11-03: a universe strategy's book took minutes at its first ask
+    after every world rebuild - the first chart opened waited for it). Every saved strategy over a universe whose words name their own
+    candles (rule_strategy.own_res) is asked of this server's /book once the world stands: the engine's child makes the book and keeps it,
+    and the first chart finds it. A strategy whose words read the chart's candles has a book per chart: the chart's to ask. A failure is
+    logged, never fatal."""
+    import urllib.parse
+    import urllib.request
+    import rule_strategy as RS
+    import rules as RL
+    import saved_strategies as _ss
+    if PORT is None:
+        return
+    for name, recipe in _ss.every().items():
+        u, spec = recipe.get("universe"), recipe.get("spec")
+        if not isinstance(u, dict) or "list" in u or not spec:
+            continue
+        t0 = _time.time()
+        try:
+            rule = RL.decode(spec)
+            own = RS.own_res(rule)
+            if own is None:
+                log("the book of %r: its words read the chart's candles - the chart's to ask" % name)
+                continue
+            url = "http://127.0.0.1:%d/book?%s" % (PORT, urllib.parse.urlencode({"spec": spec, "res": own, "job": "world-books"}))
+            with urllib.request.urlopen(url, timeout=3600) as r:
+                d = _json.loads(r.read().decode("utf-8"))
+            if d.get("error"):
+                raise ValueError(d["error"])
+            log("the book of %r stands: %d instruments, %d trades, %.0f s" % (name, len(d.get("instruments") or []), sum(len(v) for v in (d.get("fills") or {}).values()), _time.time() - t0))
+        except Exception as ex:
+            log("the book of %r: %s: %s" % (name, type(ex).__name__, str(ex)[:160]))
+
+
 def _cubes():
     """THE UNIVERSES' CUBES KEPT CURRENT (2026-11-03): world.bring_up_cubes once the world stands - in its own thread, so a long first lay
-    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be)."""
+    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). The saved strategies' books after them
+    (_books), in the same thread."""
     with _w["lock"]:
         t = _w.get("cubes")
         if t is not None and t.is_alive():
             return
         import world
-        t = threading.Thread(target=lambda: world.bring_up_cubes(log=lambda line: print(line, flush=True)), name="world-cubes", daemon=True)
+        log = lambda line: print(line, flush=True)
+        t = threading.Thread(target=lambda: (world.bring_up_cubes(log=log), _books(log)), name="world-cubes", daemon=True)
         _w["cubes"] = t
         t.start()
 
@@ -459,6 +497,49 @@ def _selftest():
         except OSError:
             pass
         STATUS = real_status
+    # THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: every saved strategy over a universe whose words name their own candles is asked of
+    # this server's /book with that size; a list is no book, a strategy reading the chart's candles is the chart's to ask; an error is a line
+    import urllib.parse as _up
+    import urllib.request as _ur
+    import rules as RL
+    import rule_strategy as RS
+    import saved_strategies as _ss
+    global PORT
+    asks, lines = [], []
+
+    class _R:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return self.body
+    was = (_ss.every, RL.decode, RS.own_res, _ur.urlopen, PORT)
+    try:
+        _ss.every = lambda path=None: {"u": {"universe": {"kind": "sp500"}, "spec": "rule:u"}, "l": {"universe": {"list": ["QQQ"]}, "spec": "rule:l"},
+                                       "c": {"universe": {"kind": "world"}, "spec": "rule:c"}, "g": {"universe": {"lineages": {}, "avg": "rebal"}, "spec": "rule:g"},
+                                       "e": {"universe": {"kind": "sp500"}, "spec": "rule:e"}}
+        RL.decode = lambda spec: {"own": {"rule:u": "1D", "rule:c": None, "rule:g": "4h", "rule:e": "1D"}[spec]}
+        RS.own_res = lambda rule: rule["own"]
+        _ur.urlopen = lambda url, timeout=None: asks.append(url) or _R(b'{"error": "no such universe"}' if "rule%3Ae" in url else b'{"instruments": ["A", "B"], "fills": {"A": [1, 2]}}')
+        PORT = 8999
+        _books(lines.append)
+    finally:
+        _ss.every, RL.decode, RS.own_res, _ur.urlopen, PORT = was
+    qs = sorted(((dict((k, v[0]) for k, v in _up.parse_qs(_up.urlparse(u).query).items()), _up.urlparse(u).netloc) for u in asks), key=lambda x: x[0]["spec"])
+    ok = qs == [({"spec": "rule:e", "res": "1D", "job": "world-books"}, "127.0.0.1:8999"), ({"spec": "rule:g", "res": "4h", "job": "world-books"}, "127.0.0.1:8999"),
+                ({"spec": "rule:u", "res": "1D", "job": "world-books"}, "127.0.0.1:8999")] \
+        and sum("stands: 2 instruments, 2 trades" in ln for ln in lines) == 2 and any("'c'" in ln and "the chart's to ask" in ln for ln in lines) \
+        and any("'e'" in ln and "no such universe" in ln for ln in lines) and not any("'l'" in ln for ln in lines)
+    print(("PASS  " if ok else "FAIL  ") + "THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: the universe strategies asked of this server's /book at their own size (u at 1D, g the lifelong clusters at 4h), "
+          "a list never, a strategy reading the chart's candles said to be the chart's to ask, a refused book a line", (qs, lines) if not ok else "")
+    if not ok:
+        fails.append("books")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 

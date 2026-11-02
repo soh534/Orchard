@@ -383,6 +383,8 @@ def _netflow_runs(cfg, src, cal, end):
 
 _RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and dataset version (memo.py: the request threads share it)
 _BOOKS = Memo(16)                                                # THE BOOK'S FILLS per strategy and data version (book_fills): read by every chart that draws the book's trades
+_FLIGHT = {}                                                     # the books being made now: key -> an Event the other asks of it wait on (book_fills)
+_FLIGHT_LOCK = threading.Lock()
 BOOK_FROM = None                                                 # THE BOOK IS THE ENGINE'S (2026-11-03): in a compute child of another family serve.py sets this to a callable (spec, chart_res) -> the book as the engine's child made it, so a chart's child never computes a book under its own lock
 
 
@@ -470,6 +472,29 @@ def book_fills(spec, chart_res):
     hit = _BOOKS.get(key)
     if hit is not None:
         return hit
+    import derivations as D
+    job = D.current()
+    while True:
+        with _FLIGHT_LOCK:
+            hit = _BOOKS.get(key)
+            if hit is not None:
+                return hit
+            fl = _FLIGHT.get(key)
+            if fl is None:
+                fl = _FLIGHT[key] = threading.Event()
+                break
+        while not fl.wait(0.25):
+            D._prog(job, 0, 1)                                       # a waiting ask's own job cancelled: it stops waiting (the making goes on under the first ask's job)
+    try:
+        return _book_make(key, spec, chart_res, cfg, own, rule, ds, cut)
+    finally:
+        with _FLIGHT_LOCK:
+            _FLIGHT.pop(key, None)
+        fl.set()
+
+
+def _book_make(key, spec, chart_res, cfg, own, rule, ds, cut):
+    """The book under `key`, made: the hook's (a chart's child asks the engine's child), the copy kept on disk, or the engine run here - kept in memory and on disk."""
     if BOOK_FROM is not None:                                        # a chart's child: the engine's child makes it (never under this child's lock); the reply kept here by the same key
         got = BOOK_FROM(spec, chart_res)
         if got is not None:
@@ -927,6 +952,17 @@ def _selftest():
             again = book_fills(sp, "1D")
             chk("a child of another family takes the book from its hook (the engine's child's), once per key - asked once, the second ask the kept reply, instruments a set",
                 len(asked) == 1 and asked[0] == (sp, "1D") and got["instruments"] == {"A", "B"} and again is got, (asked, got.get("instruments")))
+            import time as _tm
+            asked.clear(); _BOOKS.clear()
+            BOOK_FROM = lambda spec, res: (asked.append((spec, res)), _tm.sleep(0.4), dict(out_, instruments=["A", "B"]))[2]
+            got3 = [None] * 3
+            ths = [threading.Thread(target=lambda i_=i_: got3.__setitem__(i_, book_fills(sp, "1D"))) for i_ in range(3)]
+            for t_ in ths:
+                t_.start()
+            for t_ in ths:
+                t_.join()
+            chk("ONE BOOK AT A TIME PER KEY: three asks of one book at once - the hook asked once, the other two waited and read the same book",
+                len(asked) == 1 and all(g_ is got3[0] for g_ in got3) and got3[0] is not None and got3[0]["instruments"] == {"A", "B"}, (len(asked), [g_ is got3[0] for g_ in got3]))
         finally:
             dq._load, BOOK_FROM = real_load, real_from
             _BOOKS.clear()

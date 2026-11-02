@@ -235,6 +235,15 @@ def read_sizes(rule, chart_res):
     return CS.finer_first(XT.Calendar.xnys(), ({word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)} | held) or {chart_res})
 
 
+def own_res(rule):
+    """THE RULE'S OWN CANDLE SIZE WITHOUT A CHART (2026-11-03, the books made with the world): decision_res when every word names the candles it
+    reads; None when a word reads the chart's (its book is the chart's to ask)."""
+    sizes = [word_res(s_, None) for c in _clauses(rule) for s_ in _reads(c)] + [r for c in _clauses(rule) for r in _held_sizes(c, None)]
+    if not sizes or any(s_ is None for s_ in sizes):
+        return None
+    return decision_res(rule, sizes[0])
+
+
 def decision_res(rule, chart_res):
     """The candle size the rule's own words are stepped at (see the module head): the finest any of its words reads - the chart's when it
     has none. Every other size it reads must be made of it (exchange_time.nests: its candles lie inside theirs), else refused."""
@@ -1514,6 +1523,11 @@ def _selftest():
         nodiv = str(e_)
     chk("THE RULE'S OWN SIZE IS THE FINEST ITS WORDS READ, a word without a source reading the chart's: S's day and hour -> 1h; hours alone -> 1h; weeks alone -> 1W; the chart's day and SPY's 4 hours -> 4h; the chart's alone on a 15-minute chart -> 15m; SPY's week and the chart's day -> 1D; 10- and 15-minute candles, the larger not made of the smaller, refused",
         dres == ["1h", "1h", "1W", "4h", "15m", "1D"] and nodiv is not None and "10m and 15m" in nodiv, (dres, nodiv))
+    chk("THE RULE'S OWN SIZE WITHOUT A CHART: a rule whose words all name their candles has one (S's day and hour -> 1h); one with a word reading the chart's "
+        "(a swing on the chart's candles; a bare close beside SPY's 15 minutes) has none - its book is the chart's to ask",
+        own_res(rs5) == HR and own_res({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}) is None
+        and own_res({"buy": [{"while": [W("close~sSPY/15m", "above", {"src": "sma:2~sSPY/15m"})]}], "sell": [{"while": [W("close", "below", {"src": "sma:2"})]}]}) is None,
+        own_res(rs5))
     sw6 = {"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}
     chk("a swing event on the chart's own candles rests only while the rule steps at the chart's size: alone, both sides can; beside an hourly word the rule steps hourly and reads it through the chart's finished days, which give no level inside the hour - neither side rests",
         lines_facts(sw6, "1D")[1] == {("buy", 0), ("sell", 0)} and lines_facts(dict(sw6, sell=[{"when": W("swingscl:5", "downturn")}, {"while": [W("close~sSPY/1h", "below", {"src": "sma:2~sSPY/1h"})]}]), "1D")[1] == set(), lines_facts(sw6, "1D"))

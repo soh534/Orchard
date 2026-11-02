@@ -37,6 +37,7 @@ _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule, set here BEFORE paths is imported (it reads the environment once)
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
+refresh.PORT = PORT                                    # the data refresh asks this server for the saved strategies' books once the world stands (refresh._books)
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and
     the family that builds trees is the only one allowed to build them - measured with the browser's request timings, the
