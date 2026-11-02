@@ -36,8 +36,10 @@ the sum of its candles', its close the last of them, so the number is the same a
 
 Run: python world.py            (the facts, then the world matrix at 1D, when stale)
      python world.py --selftest (the rigs: the facts' provenance on the built file, the matrix laid by hand, the floor over slots by hand)"""
+import hashlib
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -446,15 +448,16 @@ class Matrix:
     x THE SLOTS OF THE ONE CUT over it - each cell what the one accessor returns (real units, every known split applied; NaN = no
     candle); `member` (name x slot: in the set on the slot's trading day - the S&P stretches, the liquidity floor, a curated list, the
     one membership dq.umask decides, read by the trading day each slot lies in; a named list: the security's own cells); `kept` (each
-    slot's trading day as an index into the kept 1D matrix). The world set at the kept size is a VIEW of the kept cube (no copy);
-    any other (set, size, stretch) is built through the accessor and kept in memory. A measure reads `vals(field, j0, j1)`: name x
+    slot's trading day as an index into the kept 1D matrix). The world set at the kept size is a VIEW of the kept cube (no copy), and so
+    is any ask the universes' cube at its size holds whole (2026-11-03: `cols` its slots among the cube's); any other (set, size, stretch)
+    is built through the accessor and kept in memory. A measure reads `vals(field, j0, j1)`: name x
     slot, NaN outside the matrix and, masked, outside membership - the same read at every size."""
 
-    def __init__(self, kind, floor, size, parts, a, b, ids, starts, ends, fields, cube, rows, off, member, kept, view):
+    def __init__(self, kind, floor, size, parts, a, b, ids, starts, ends, fields, cube, rows, off, member, kept, view, cols=None):
         self.kind, self.floor, self.size, self.parts, self.a, self.b = kind, floor, size, parts, a, b
         self.ids, self.row = ids, {t: i for i, t in enumerate(ids)}
         self.starts, self.ends, self.fields = starts, ends, fields
-        self._cube, self._rows, self._off = cube, rows, off
+        self._cube, self._rows, self._off, self._cols = cube, rows, off, cols   # cols: each slot's index in the cube (a view of the universes' cube: its slots among the cube's); None: the slots off .. off + m
         self.member, self.kept, self.view = member, kept, view
 
     @property
@@ -487,7 +490,10 @@ class Matrix:
         out = np.full((self.n, max(0, j1 - j0)), np.nan)
         s, e = max(0, j0), min(self.m, j1)
         if e > s:
-            blk = self._cube[:, self._off + s:self._off + e, fi] if self._rows is None else self._cube[self._rows, self._off + s:self._off + e, fi]
+            if self._cols is not None:
+                blk = self._cube[self._rows[:, None], self._cols[None, s:e], fi]
+            else:
+                blk = self._cube[:, self._off + s:self._off + e, fi] if self._rows is None else self._cube[self._rows, self._off + s:self._off + e, fi]
             blk = np.array(blk, dtype=np.float64)
             if masked:
                 blk = np.where(self.member[:, s:e], blk, np.nan)
@@ -500,7 +506,7 @@ class Matrix:
     @property
     def nbytes(self):
         """What the matrix holds in memory: its cube when built (a view's is the kept cube's), its own arrays, its names' index."""
-        own = sum(int(x.nbytes) for x in (self.starts, self.ends, self.member, self.kept, self._rows) if isinstance(x, np.ndarray))
+        own = sum(int(x.nbytes) for x in (self.starts, self.ends, self.member, self.kept, self._rows, self._cols) if isinstance(x, np.ndarray))
         return own + (0 if self.view else int(self._cube.nbytes)) + sys.getsizeof(self.ids) + sys.getsizeof(self.row)
 
 
@@ -598,6 +604,258 @@ def _own_full(ds, m):
     return full
 
 
+# ---------------------------------------------------------------- THE UNIVERSES' CUBE AT A SIZE (the market-wide table at every size, 2026-11-03)
+UNIVERSES_SET = "@universes"                             # the cube of every security a universe ever held (dataset_query.UNIVERSES), at a size the page asked
+ROOM = 8                                                 # a cube is laid with room for an eighth more names than the universes hold: a name that joins later takes a free row
+_CUBES = {}                                              # size -> (its json's mtime, the cube loaded): A VALUE KEPT IN MEMORY, the request threads share it
+_CUBES_LOCK = threading.Lock()
+_WANTED = set()                                          # the sizes this process has marked wanted (the marker touched once)
+
+
+def cube_json(size):
+    """The universes' cube's json at `size`: its names, which of them are laid whole, its slots, its reach, the cube file it names."""
+    return WORLD / str(size) / (UNIVERSES_SET + ".json")
+
+
+def universe_names(ds):
+    """THE NAMES THE UNIVERSES EVER HELD: every record in one of the treemap's universes (dataset_query.UNIVERSES) on any kept trading day,
+    in the kept matrix's row order - the rows of the universes' cube at every size."""
+    import dataset_query as dq
+    on = np.zeros(len(ds["recs"]), dtype=bool)
+    for kind in dq.UNIVERSES:
+        on |= members_of(ds, kind, dq.FLOOR).any(axis=1)
+    return [m["t"] for m, k in zip(ds["recs"], on) if k]
+
+
+def cube(size):
+    """THE UNIVERSES' CUBE AT `size` AS IT STANDS ON DISK, or None: {names (its rows, in order), row, laid (name -> the hash of the inputs its
+    row was laid from: the rows whose cells are whole), starts / ends (its slots: the one cut over every part of the trading day, from the
+    facts' start through the calendar's end when it was laid), reach (the moment through which its cells are laid), cube (memory-mapped,
+    read only - a row not in `laid` and a cell past `reach` are never read), fix_seq, laid_from, file, built}. Loaded again when its json
+    changed (keep_cube writes the cells in place and the json last)."""
+    j = cube_json(size)
+    try:
+        mt = fileio.stat(j).st_mtime
+    except FileNotFoundError:
+        return None
+    with _CUBES_LOCK:
+        hit = _CUBES.get(str(size))
+    if hit is not None and hit[0] == mt:
+        return hit[1]
+    d = fileio.read_json(j)
+    mm = np.memmap(j.parent / d["file"], dtype=np.float64, mode="r", shape=tuple(d["shape"]))
+    c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
+         "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": int(d["reach"]),
+         "cube": mm, "fix_seq": d["fix_seq"], "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
+    with _CUBES_LOCK:
+        _CUBES[str(size)] = (mt, c)
+    return c
+
+
+def cube_serves(C, names, starts, b):
+    """The rows and slot indexes of the universes' cube that answer an ask, or None: every name asked laid whole in it, the stretch inside
+    its reach, every slot asked one of its slots (an ask's parts are cut as the cube's every part is: its slots are among the cube's)."""
+    if C is None or int(b) > C["reach"] or not len(starts):
+        return None
+    rows = []
+    for t in names:
+        r = C["row"].get(t)
+        if r is None or t not in C["laid"]:
+            return None
+        rows.append(r)
+    cs_ = C["starts"]
+    if not len(cs_):
+        return None
+    j = np.searchsorted(cs_, starts)
+    if j[-1] >= len(cs_) or not np.array_equal(cs_[j], starts):
+        return None
+    return np.array(rows, dtype=np.int64), j
+
+
+def want(size):
+    """A CUBE ASKED FOR: an ask at a size with no universes' cube marks the size wanted (WORLD/<size>/@universes.wanted); the data refresh
+    lays it (bring_up_cubes). Touched once per process."""
+    if str(size) in _WANTED:
+        return
+    _WANTED.add(str(size))
+    try:
+        p = cube_json(size).with_suffix(".wanted")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch()
+    except OSError:
+        pass
+
+
+def _inputs_of(facts):
+    """Each security's own inputs to its cells (cube_inputs' per-security form: whether it holds its ticker, its tickers over time, its
+    splits), hashed: name -> hash. A row whose hash moved is laid again."""
+    return {f["t"]: hashlib.sha256(json.dumps([bool(f["holder"]), f["stretches"], f["split_moments"]], separators=(",", ":")).encode()).hexdigest()
+            for f in facts["securities"]}
+
+
+def _scopes_of(facts):
+    """The store's scopes (the tickers a security's candles are filed under) -> the names that carried them."""
+    out = {}
+    for f in facts["securities"]:
+        for st in f["stretches"]:
+            out.setdefault(str(st[0]).replace("-", "."), set()).add(f["t"])
+    return out
+
+
+def keep_cube(size, log=print):
+    """THE UNIVERSES' CUBE AT A SIZE, KEPT CURRENT (2026-11-03: the market-wide table at every candle size - a lifelong cluster's line at
+    a size other than the kept matrix's read its members file by file, minutes a stack). Laid once over the slots of the one cut from the
+    facts' start through the calendar's end (every part of the trading day; an ask's parts are among them), one row per name the universes
+    ever held (universe_names) with room for names that join; then CONTINUED IN PLACE at every call, the json last: the slots settled since
+    its reach laid for every laid row (the store's candles final through candles.settled_through); a name whose inputs changed (a split, a
+    ticker's stretch) or whose candles the store rewrote since (candle_store.fixes_since its fix_seq) laid again whole; a name the universes
+    took in laid in a free row. Laid anew - a new file, the old swept once no process maps it - when this builder's code changed, the
+    calendar's slots over the new stretch differ from the cube's (a changed holiday), the store's reach passed its last slot or its rows are
+    full. A name whose finest candles the archive does not hold whole is not laid (candles.quiet: the lay asks Polygon and the feed
+    nothing; the data refresh keeps them in over its passes) - a reader reads it through the accessor until it is. A row is written whole
+    before its name is listed as laid, so a reader never reads a half-laid row; a row laid again over a correction is rewritten under its
+    readers (the correction's new cells beside the old for a moment). During a new lay the json is written every minute: the names laid so
+    far serve. Returns {laid, again, continued, lacking, reach, why} - `why` the reason for a new lay, None when continued."""
+    import candles
+    import candle_store as cs
+    import dataset_query as dq
+    size = str(size)
+    ds = dq._load()
+    mx = ds["matrix"]
+    if mx is None:
+        raise RuntimeError("the world matrix is not built yet")
+    cal = XT.Calendar.xnys()
+    facts = load_facts(ds["built"])
+    inputs = _inputs_of(facts)
+    scopes = _scopes_of(facts)
+    names = universe_names(ds)
+    code = hashlib.sha256(HERE.read_bytes()).hexdigest()
+    final = candles.settled_through() * 1_000_000
+    fix_seq = cs.fix_seq()
+    j = cube_json(size)
+    j.parent.mkdir(parents=True, exist_ok=True)
+    a0 = int(mx["starts"][0])
+    with fileio.FileLock(j.with_suffix(".lock")):
+        C = cube(size)
+        why = None
+        if C is None:
+            why = "no cube yet"
+        elif C["laid_from"]["code"] != code:
+            why = "the builder changed"
+        elif final > int(C["ends"][-1]):
+            why = "the store's reach passed its last slot"
+        elif len([t for t in names if t not in C["row"]]) > C["cube"].shape[0] - len(C["names"]):
+            why = "its rows are full"
+        else:
+            k0 = int(np.searchsorted(C["starts"], C["reach"], side="left"))
+            sl = XT.slots(cal, C["reach"], final, size, EVERY_PART)
+            if [s for s, _e in sl] != C["starts"][k0:k0 + len(sl)].tolist() or [e for _s, e in sl] != C["ends"][k0:k0 + len(sl)].tolist():
+                why = "the calendar's slots moved"
+        if why is not None:
+            span_end = XT.horizon(cal)                                       # through the calendar's end: room for every slot it knows
+            sl = XT.slots(cal, a0, span_end, size, EVERY_PART)
+            starts = np.array([s for s, _e in sl], dtype=np.int64)
+            ends = np.array([e for _s, e in sl], dtype=np.int64)
+            cap = len(names) + max(64, len(names) // ROOM)
+            built = time.strftime("%Y-%m-%dT%H:%M:%S")
+            file = j.parent / (UNIVERSES_SET + "~" + built.replace("-", "").replace(":", "") + ".bin")
+            n_ = 0
+            while file.exists():                                              # A NEW FILE EACH LAY: nothing maps it yet, so its name is its own (two lays in a second: the second named apart)
+                n_ += 1
+                file = file.with_name(file.stem.split("-")[0] + "-%d.bin" % n_)
+            mm = np.memmap(file, dtype=np.float64, mode="w+", shape=(cap, len(starts), len(FIELDS)))   # its rows cost their bytes as they are laid
+            state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": [cap, len(starts), len(FIELDS)], "names": [], "laid": {},
+                     "starts": starts.tolist(), "ends": ends.tolist(), "reach": a0, "file": file.name, "built": built, "fix_seq": fix_seq,
+                     "laid_from": {"code": code}, "facts_built": facts["built"]}
+            again = set(names)
+            log(f"the universes' cube at {size}: {why} - laying {len(names)} names x {len(starts)} slots ({XT.wall(a0)} .. {XT.wall(span_end)}), room for {cap - len(names)} more")
+        else:
+            starts, ends = C["starts"], C["ends"]
+            mm = np.memmap(j.parent / C["file"], dtype=np.float64, mode="r+", shape=C["cube"].shape)
+            state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": list(C["cube"].shape), "names": list(C["names"]), "laid": dict(C["laid"]),
+                     "starts": starts.tolist(), "ends": ends.tolist(), "reach": C["reach"], "file": C["file"], "built": C["built"], "fix_seq": fix_seq,
+                     "laid_from": {"code": code}, "facts_built": facts["built"]}
+            fixed = set()
+            for fx in cs.fixes_since(C["fix_seq"]):
+                fixed |= scopes.get(str(fx.get("scope")), set())
+            again = {t for t in names if t not in C["laid"] or C["laid"][t] != inputs.get(t) or t in fixed}
+        for t in names:
+            if t not in state["names"]:
+                state["names"].append(t)
+        row_of = {t: i for i, t in enumerate(state["names"])}
+        old_reach = int(state["reach"])
+        reach = int(ends[np.searchsorted(ends, final, side="right") - 1]) if final >= int(ends[0]) else a0   # the end of the last slot ended by the store's final moment
+        done = {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": reach, "why": why}
+        order = [t for t in names if t in again] + ([t for t in names if t not in again] if reach > old_reach else [])
+        t_start = t_json = time.time()
+        for k, t in enumerate(order):
+            whole = t in again
+            lo = a0 if whole else old_reach
+            jlo, jhi = int(np.searchsorted(starts, lo, side="left")), int(np.searchsorted(ends, reach, side="right"))
+            if jhi <= jlo:
+                if whole:
+                    state["laid"][t] = inputs[t]                            # nothing settled yet to lay: whole by construction
+                continue
+            with candles.quiet() as q:
+                cols = candles.rows(t, size, lo, reach, EVERY_PART, False, False, world=ds)
+            if q.lacked:
+                done["lacking"] += 1
+                state["laid"].pop(t, None)                                  # read through the accessor until the archive holds it whole
+                continue
+            r = row_of[t]
+            on = (cols["start"] >= starts[jlo]) & (cols["start"] <= starts[jhi - 1])   # the accessor answers every candle overlapping [lo, reach); the cube holds those begun in it
+            if not on.all():
+                cols = {kk: v[on] for kk, v in cols.items()}
+            block = np.full((jhi - jlo, len(FIELDS)), np.nan)
+            lay(starts[jlo:jhi], cols["start"], cols, block)
+            mm[r, jlo:jhi, :] = block
+            if whole:
+                mm[r, jhi:, :] = np.nan
+                done["again" if (why is None and C is not None and t in C["laid"]) else "laid"] += 1
+                state["laid"][t] = inputs[t]
+            else:
+                done["continued"] += 1
+            if why is not None and time.time() - t_json > 60:              # a long first lay: the names laid so far serve
+                mm.flush()
+                fileio.write_json(j, dict(state, reach=reach))
+                t_json = time.time()
+                log(f"  {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
+        mm.flush()
+        del mm
+        state["reach"] = reach
+        state["brought"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        fileio.write_json(j, state)
+        if why is not None:
+            gone = sweep_cubes(j)
+            if gone:
+                log(f"  swept {', '.join(gone)}")
+    return done
+
+
+def bring_up_cubes(log=print):
+    """EVERY UNIVERSES' CUBE ON DISK OR WANTED, KEPT CURRENT (the data refresh, once the world stands): each size under WORLD with a cube json
+    or a wanted marker, keep_cube'd in turn; a wanted marker is removed once its cube stands. A failure is logged and the next size taken."""
+    out = {}
+    if not WORLD.exists():
+        return out
+    for d in sorted(p for p in WORLD.iterdir() if p.is_dir()):
+        j = d / (UNIVERSES_SET + ".json")
+        w = j.with_suffix(".wanted")
+        if not (j.exists() or w.exists()):
+            continue
+        t0 = time.time()
+        try:
+            r = keep_cube(d.name, log=log)
+            out[d.name] = r
+            log(f"the universes' cube at {d.name}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
+            if w.exists():
+                w.unlink()
+        except Exception as ex:
+            out[d.name] = {"error": str(ex)[:200]}
+            log(f"the universes' cube at {d.name}: {type(ex).__name__}: {str(ex)[:160]}")
+    return out
+
+
 def fit(ds, kind, floor, size, a, b, parts, ids=None):
     """What the matrix of the set at `size` over [a, b) would be, without building it: (names, slots, bytes, view) - the names in the set
     on any trading day the stretch touches, the slots of the one cut, the cube's bytes (a view of the kept cube costs none). `ds`: the
@@ -613,6 +871,11 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     if size == mx["size"]:
         return n, k1 - k0, 0, True
     m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
+    C = cube(size)                                                             # the universes' cube at this size holding every name whole: a view (the slots' identity the matrix checks itself)
+    if C is not None and b <= C["reach"]:
+        names = [t for t in ids if t in ds["by_t"]] if ids is not None else [ds["recs"][i]["t"] for i in np.flatnonzero(members_of(ds, kind, floor)[:, k0:k1].any(axis=1))]
+        if all(t in C["laid"] for t in names):
+            return n, m, 0, True
     return n, m, n * m * len(FIELDS) * 8, False
 
 
@@ -621,8 +884,10 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     it stands, or world_at(t), the world as known at a moment - handed in by the reader that owns the moment, never fetched here;
     2026-10-26): `kind` / `floor` the set (dq.umask's universes: sp500, sp500macro, expanded, world, full) or `ids` a named list (the
     watchlist, a benchmark - their own cells, member or not); `parts` the parts of the trading day the candles lie in; `flow`: with each
-    candle's money-flow volume and its lit volume (the accessor's flow columns). The kept size: a view of the kept cube; any other: built
-    through the accessor (settled candles) and kept in memory, keyed by the world's own identity."""
+    candle's money-flow volume and its lit volume (the accessor's flow columns). The kept size: a view of the kept cube; another size whose
+    universes' cube holds every name asked whole over the stretch: a view of that cube (2026-11-03, a stretch reaching past its reach read
+    as one with the rest built); any other: built through the accessor (settled candles) and kept in memory, keyed by the world's own
+    identity - and the size marked wanted (want: the data refresh lays its cube)."""
     import candles
     mx = ds["matrix"]
     if mx is None:
@@ -660,6 +925,9 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         recs = [ds["by_t"][t] for t in ids if t in ds["by_t"]]
         member1 = np.array([_own_full(ds, m)[k0:k1] for m in recs], dtype=bool).reshape(len(recs), k1 - k0)
     names = [m["t"] for m in recs]
+    C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
+    if C is not None and a < C["reach"] < b and all(t in C["laid"] for t in names):   # a stretch reaching past the cube's reach: what it holds a view of it, the rest built - read as one
+        return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow))
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
@@ -667,23 +935,29 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         sl = XT.slots(cal, a, b, size, parts)                         # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
-        fields = FIELDS + (("mfv", "lit") if flow else ())
-        cube = np.full((len(recs), len(starts), len(fields)), np.nan)
-        if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
-            candles.live_ahead(names, size)
-        import derivations as _dv
-        for i, m in enumerate(recs):
-            if not len(starts):
-                break                                                  # a stretch no slot begins in: an empty matrix, nothing read
-            _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
-            cols = candles.rows(m["t"], size, a, b, parts, False, flow)
-            on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
-            if not on.all():
-                cols = {k: v[on] for k, v in cols.items()}
-            lay(starts, cols["start"], cols, cube[i], fields)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)
-        M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, fields, cube, None, 0, member, kept, False)
+        at = cube_serves(C, names, starts, b)
+        if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
+            M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1])
+        else:
+            if C is None and not flow:
+                want(size)                                             # no cube at this size yet: the data refresh lays one
+            fields = FIELDS + (("mfv", "lit") if flow else ())
+            cells = np.full((len(recs), len(starts), len(fields)), np.nan)
+            if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
+                candles.live_ahead(names, size)
+            import derivations as _dv
+            for i, m in enumerate(recs):
+                if not len(starts):
+                    break                                                  # a stretch no slot begins in: an empty matrix, nothing read
+                _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
+                cols = candles.rows(m["t"], size, a, b, parts, False, flow)
+                on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
+                if not on.all():
+                    cols = {k: v[on] for k, v in cols.items()}
+                lay(starts, cols["start"], cols, cells[i], fields)
+            M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, fields, cells, None, 0, member, kept, False)
     if b > final and stamp is None:
         return M                                                               # candles the store can still write, read from no reply: built for the ask
     return _KEPT.put(key, M)
@@ -1034,6 +1308,128 @@ def _rig_selftest():
         "session's last candle (16:00 - the trading day has not ended) the previous day's (F F F F T) - one rule, the same number at every size",
         [bool(m15[k]) for k in last_of] == [False, False, False, True, True] and [bool(m15[k]) for k in first_of] == [False, False, False, False, True]
         and [bool(m15[k]) for k in at_close] == [False, False, False, False, True], ([bool(m15[k]) for k in last_of], [bool(m15[k]) for k in first_of], [bool(m15[k]) for k in at_close]))
+    # THE UNIVERSES' CUBE AT A SIZE (2026-11-03): laid from a hand world through the calendar's end, a view of it for the names it holds
+    # whole (every part, the session alone), continued in place as the store settles, a row laid again over a correction or changed
+    # inputs, a name that joins in a free row, a new file when the builder changed; a name the archive lacks read through the accessor
+    import candle_store as _cs2
+    import dataset_query as _dq2
+    G = globals()                                                              # the floor rig's loop above rebound g
+    cube_of = G["cube"]                                                        # the hand matrix above is named cube too
+    days4 = [d for d in cal.dates if d >= "2024-03-04"][:4]
+    st4d = XT.stretches(cal, [(d, d) for d in days4])
+    ss4 = np.array([s for s, _e in st4d], dtype=np.int64)
+    se4 = np.array([e for _s, e in st4d], dtype=np.int64)
+    recs4 = {t_: {"t": t_, "row": i_, "first": 0, "last": 3} for i_, t_ in enumerate(("A", "B", "L", "N"))}
+    ds_c = {"matrix": {"size": "1D", "starts": ss4, "ends": se4, "cube": np.zeros((4, 4, len(FIELDS))), "row": {t_: i_ for i_, t_ in enumerate(("A", "B", "L", "N"))}},
+            "recs": list(recs4.values()), "by_t": recs4, "mtime": "rig-cube", "built": "rig-cube"}
+    facts_c = {"built": "rig-cube", "securities": [{"t": t_, "holder": True, "stretches": [[t_, int(ss4[0]), int(se4[-1])]], "split_moments": []} for t_ in ("A", "B", "L")]}
+    names_c = ["A", "B", "L"]
+    lacking = {"L"}
+    ver_c, asked_c = [1.0], []
+    def rows_c(sid, size, t0=None, t1=None, parts=None, pool=False, flow=False, progress=None, world=None):
+        q_ = _cn._quiet()
+        if q_ is not None and sid in lacking:
+            q_.lacked = True
+        asked_c.append((sid, int(t0), int(t1), tuple(parts)))
+        sl = XT.slots(cal, t0, t1, size, parts)
+        out = {f: np.full(len(sl), ver_c[0]) for f in FIELDS}
+        out["start"], out["end"] = np.array([s for s, _e in sl], dtype=np.int64), np.array([e for _s, e in sl], dtype=np.int64)
+        return out
+    day_start = [int(XT.parts_ns(cal, d)[0]) for d in days4]
+    day_end = [int(XT.parts_ns(cal, d)[3]) for d in days4]
+    settled_c = [day_start[2]]                                                 # the store final through the third day's start: two days settled
+    fixes_c = []
+    saved = (_cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"])
+    _cn.rows, _cn.settled_through, _cn.live_ahead = rows_c, (lambda: settled_c[0] // 1_000_000), (lambda *a, **k: None)
+    _cn.known_by = lambda t: (int(t), None)
+    _cs2.fix_seq, _cs2.fixes_since = (lambda root=None: len(fixes_c)), (lambda seq, root=None: fixes_c[seq:])
+    _dq2._load, G["load_facts"], G["universe_names"] = (lambda: ds_c), (lambda built=None: facts_c), (lambda ds: list(names_c))
+    tdc = Path(tempfile.mkdtemp(prefix="orchard-world-cube-"))
+    G["WORLD"] = tdc
+    _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
+    a0c = int(ss4[0])
+    try:
+        r1 = keep_cube(hour, log=lambda *_: None)
+        C1 = cube_of(hour)
+        j1 = fileio.read_json(cube_json(hour))
+        reach1 = int(C1["ends"][np.searchsorted(C1["ends"], settled_c[0], side="right") - 1])
+        chk("THE UNIVERSES' CUBE LAID: no cube yet -> a new file with a row per name and room for more, the slots of the one cut over every part from the facts' start through the calendar's end, "
+            "A and B laid whole through the last slot the store had settled (the second day's end), L - whose candles the archive lacks - not laid",
+            r1["why"] == "no cube yet" and r1["laid"] == 2 and r1["lacking"] == 1 and r1["reach"] == reach1 == day_end[1] and C1["names"] == ["A", "B", "L"] and set(C1["laid"]) == {"A", "B"}
+            and j1["shape"][0] == 3 + 64 and int(C1["starts"][0]) == a0c and int(C1["ends"][-1]) == XT.horizon(cal) and (tdc / hour / j1["file"]).exists()
+            and all(s_ == s2 for s_, s2 in zip(C1["starts"].tolist(), [s for s, _e in XT.slots(cal, a0c, XT.horizon(cal), hour, EVERY_PART)])),
+            (r1, C1["names"], sorted(C1["laid"]), j1["shape"], XT.wall(reach1), XT.wall(day_end[1])))
+        n_asked = len(asked_c)
+        V = matrix(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B"])
+        Bt = matrix(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B", "L"])        # L unlaid: built through the accessor
+        n_built = len(asked_c)
+        every = XT.slots(cal, a0c, reach1, hour, EVERY_PART)
+        chk("A VIEW OF THE CUBE: the names it holds whole over a stretch inside its reach read nothing - a view (no cube of its own), its cells the accessor's cell for cell against the "
+            "built matrix that an unlaid name (L) still forces; the built one asked the accessor",
+            V.view and not isinstance(V, Joined) and V.ids == ["A", "B"] and V.m == len(every) and n_asked == len(asked_c) - (n_built - n_asked) and n_built > n_asked
+            and np.array_equal(V.vals("c", 0, V.m), Bt.vals("c", 0, Bt.m)[:2], equal_nan=True) and np.all(V.vals("c", 0, V.m) == 1.0) and V.nbytes < 10 ** 6 and not Bt.view,
+            (V.view, V.m, len(every), n_asked, n_built, V.nbytes))
+        S = matrix(ds_c, "full", 0.0, hour, a0c, reach1, _cn.SESSION, ids=["A", "B"])
+        sess = XT.slots(cal, a0c, reach1, hour, _cn.SESSION)
+        chk("...the session's slots alone: a view too - its slots the session's among the cube's every-part slots (a gap where the pre-market and after-hours slots lie), its cells 1.0",
+            S.view and S.m == len(sess) and S.starts.tolist() == [s for s, _e in sess] and np.all(S.vals("c", 0, S.m) == 1.0) and S._cols is not None
+            and int(np.diff(S._cols).max()) > 1 and len(asked_c) == n_built, (S.view, S.m, len(sess), S._cols[:6].tolist() if S._cols is not None else None))
+        fv = fit(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B"])
+        fb = fit(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B", "L"])
+        chk("fit says so: a view costing nothing for the names laid, a build's bytes with L", fv[2] == 0 and fv[3] and fb[2] > 0 and not fb[3], (fv, fb))
+        n0 = len(asked_c)
+        J = matrix(ds_c, "full", 0.0, hour, a0c, day_end[2], EVERY_PART, ids=["A", "B"])          # past the cube's reach: the stretch it holds a view, the rest built
+        chk("PAST THE CUBE'S REACH, READ AS ONE: the stretch the cube holds is a view, the third day built for the ask - the accessor asked from the reach on only, the cells 1.0 throughout",
+            isinstance(J, Joined) and J.m == len(XT.slots(cal, a0c, day_end[2], hour, EVERY_PART)) and np.all(J.vals("c", 0, J.m) == 1.0)
+            and all(t0_ >= reach1 for _s, t0_, _t1, _p in asked_c[n0:]) and len(asked_c) > n0, (type(J).__name__, J.m, [(XT.wall(x[1]), XT.wall(x[2])) for x in asked_c[n0:]]))
+        # the store settles the third day: the cube continued in place - the same file, the new slots laid for A and B from the old reach, L still lacking
+        ver_c[0], settled_c[0] = 2.0, day_start[3]
+        n0 = len(asked_c)
+        r2 = keep_cube(hour, log=lambda *_: None)
+        C2 = cube_of(hour)
+        reach2 = int(C2["ends"][np.searchsorted(C2["ends"], settled_c[0], side="right") - 1])
+        V2 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B"])
+        kk = int(np.searchsorted(V2.starts, day_start[2]))
+        chk("CONTINUED IN PLACE: the third day settled -> the same file, A and B continued from the old reach (the accessor asked from there), their first two days still 1.0 and the "
+            "third 2.0 in one view through the new reach; L still lacking",
+            r2["why"] is None and r2["continued"] == 2 and r2["again"] == 0 and r2["lacking"] == 1 and C2["file"] == C1["file"] and reach2 == day_end[2] and C2["reach"] == reach2
+            and all(t0_ == reach1 and t1_ == reach2 for _s, t0_, t1_, _p in asked_c[n0:] if _s != "L") and V2.view
+            and np.all(V2.vals("c", 0, kk) == 1.0) and np.all(V2.vals("c", kk, V2.m) == 2.0) and kk > 0 and V2.m > kk, (r2, C2["file"] == C1["file"], XT.wall(reach2), kk, V2.m))
+        # a correction of A's candles logged since: A laid again whole, B untouched
+        fixes_c.append({"seq": 1, "size": "1m", "scope": "A", "first": days4[0], "at": 0.0})
+        ver_c[0] = 3.0
+        n0 = len(asked_c)
+        r3 = keep_cube(hour, log=lambda *_: None)
+        V3 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B"])
+        chk("A CORRECTION LOGGED SINCE: A's row laid again whole (3.0 throughout, asked from the facts' start), B's cells as they were (1.0 then 2.0)",
+            r3["why"] is None and r3["again"] == 1 and r3["continued"] == 0 and [x[0] for x in asked_c[n0:] if x[0] != "L"] == ["A"] and asked_c[n0][1] == a0c
+            and np.all(V3.vals("c", 0, V3.m)[0] == 3.0) and np.all(V3.vals("c", 0, kk)[1] == 1.0) and np.all(V3.vals("c", kk, V3.m)[1] == 2.0), (r3, asked_c[n0:]))
+        # B's inputs change (a split): B laid again whole
+        facts_c["securities"][1]["split_moments"] = [[int(ss4[1]), 2.0]]
+        r4 = keep_cube(hour, log=lambda *_: None)
+        V4 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B"])
+        chk("B'S INPUTS MOVED (a split): B's row laid again whole (3.0 throughout), nothing else", r4["again"] == 1 and r4["continued"] == 0 and r4["laid"] == 0 and np.all(V4.vals("c", 0, V4.m)[1] == 3.0), r4)
+        # a name joins the universes: a free row; L's candles arrive: laid
+        names_c.append("N"); facts_c["securities"].append({"t": "N", "holder": True, "stretches": [["N", int(ss4[0]), int(se4[-1])]], "split_moments": []})
+        lacking.clear()
+        r5 = keep_cube(hour, log=lambda *_: None)
+        C5 = cube_of(hour)
+        VN = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B", "L", "N"])
+        chk("A NAME JOINS AND THE ARCHIVE CATCHES UP: N takes a free row and L is laid at last - the same file, four names whole, a view over all four",
+            r5["laid"] == 2 and r5["lacking"] == 0 and C5["file"] == C1["file"] and C5["names"] == ["A", "B", "L", "N"] and set(C5["laid"]) == {"A", "B", "L", "N"} and VN.view and VN.ids == ["A", "B", "L", "N"]
+            and np.all(VN.vals("c", 0, VN.m)[2:] == 3.0), (r5, C5["names"], sorted(C5["laid"]), VN.view))
+        # the builder changed: a new file, the old one named no more
+        jd = fileio.read_json(cube_json(hour)); jd["laid_from"] = {"code": "an older builder"}; fileio.write_json(cube_json(hour), jd)
+        r6 = keep_cube(hour, log=lambda *_: None)
+        C6 = cube_of(hour)
+        chk("THE BUILDER CHANGED: laid anew into a new file (every name whole again), the json naming it", r6["why"] == "the builder changed" and r6["laid"] == 4 and C6["file"] != C1["file"] and (tdc / hour / C6["file"]).exists(), (r6, C6["file"]))
+        two = XT.size_named(2, "hour")
+        W = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART, ids=["A"])
+        chk("A SIZE WITH NO CUBE: built through the accessor, and marked wanted for the data refresh (the marker beside where its cube will be)",
+            not W.view and cube_json(two).with_suffix(".wanted").exists() and cube_of(two) is None, (W.view, sorted(p_.name for p_ in (tdc / two).iterdir())))
+    finally:
+        _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
+        _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
     return not fails
 
 

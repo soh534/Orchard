@@ -476,14 +476,14 @@ def check_rows(rule, chart=None):
     return _check(rule, chart, False)
 
 
-UNIVERSES = ("sp500", "sp500macro", "world")        # THE UNIVERSE A STRATEGY TRADES (2026-10-20): the treemap's three (dataset_query.umask), or a list of names
 
 
 def universe_bad(u):
-    """Why a rule's universe is not one (None: it is): {"kind": one of UNIVERSES} - its members as they stood at each decision -,
+    """Why a rule's universe is not one (None: it is): {"kind": one of dataset_query.UNIVERSES, the treemap's} - its members as they stood at each decision -,
     {"list": [ids]} - the named securities, at least one - or {"lineages": a cluster grouping with a cadence, "avg": how a lifelong
     cluster's line averages its members (group_line.AVGS)} - every lifelong cluster of the clustering, each from its birth to its end
     (2026-11-02)."""
+    import dataset_query as dq
     if isinstance(u, dict) and set(u) == {"lineages", "avg"}:
         import group_line as _gl
         import lineage as _ln
@@ -494,9 +494,9 @@ def universe_bad(u):
             return "a universe of lifelong clusters: %s" % ex
         return None
     if not isinstance(u, dict) or set(u) not in ({"kind"}, {"list"}):
-        return "a universe is {kind: one of %s}, {list: [names]} or {lineages: a clustering, avg: its averaging}: %r" % (", ".join(UNIVERSES), u)
-    if "kind" in u and u["kind"] not in UNIVERSES:
-        return "a universe the treemap has (%s): %r" % (", ".join(UNIVERSES), u["kind"])
+        return "a universe is {kind: one of %s}, {list: [names]} or {lineages: a clustering, avg: its averaging}: %r" % (", ".join(dq.UNIVERSES), u)
+    if "kind" in u and u["kind"] not in dq.UNIVERSES:
+        return "a universe the treemap has (%s): %r" % (", ".join(dq.UNIVERSES), u["kind"])
     if "list" in u and (not isinstance(u["list"], list) or not u["list"] or not all(isinstance(x, str) and x for x in u["list"])):
         return "a universe's list names at least one security: %r" % (u.get("list"),)
     return None

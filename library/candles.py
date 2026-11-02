@@ -986,12 +986,37 @@ _ASKING = {}                                    # (size, scope) -> the lock its 
 _ASKING_GUARD = threading.Lock()
 
 
+_QUIET = threading.local()
+
+
+class quiet:
+    """A READ THAT ASKS NOTHING (2026-11-03, the universes' cube is laid from what the store holds): inside the block this thread's reads ask
+    the archive and the feed for nothing - what the store holds answers - and `lacked` says whether a read would have asked the archive
+    (the store lacks settled sessions of what was read)."""
+
+    def __enter__(self):
+        self.lacked = False
+        _QUIET.on = self
+        return self
+
+    def __exit__(self, *_):
+        _QUIET.on = None
+
+
+def _quiet():
+    return getattr(_QUIET, "on", None)
+
+
 def _held(size, scope, a, b, progress=None):
     """THE ON-DEMAND ASK (2026-10-08): the sessions a..b of `scope` the archive does not hold settled, asked of Polygon now and kept as
     sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing. Only what is
     MISSING: asking again (the periodic check) is the data worker's, never a reader's wait."""
     if XT.frozen():
         return                                              # THE FROZEN WORLD: nothing is asked of the archive
+    q = _quiet()
+    if q is not None:
+        q.lacked = True                                     # a quiet read: the archive is not asked, and the read says it lacked
+        return
     import ingest
     with _ASKING_GUARD:
         lk = _ASKING.setdefault((size, scope), threading.Lock())
@@ -1010,8 +1035,8 @@ def _live(size, scope):
     import candle_store as cs
     import ingest
     ny = XT.wall(XT.now_ns() - arc.FEED_DELAY)[:10]                  # the trading day the feed's reach lies in
-    if XT.frozen():
-        return ny                                           # THE FROZEN WORLD: nothing is asked of the feed
+    if XT.frozen() or _quiet() is not None:
+        return ny                                           # THE FROZEN WORLD, or a quiet read: nothing is asked of the feed
     fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))
     if fresh():
         return ny
@@ -1082,8 +1107,8 @@ def live_ahead(sids, size, workers=16):
     """THE SESSION UNDER WAY FOR MANY NAMES AT ONCE (2026-10-13): for each name, the record a read of `size` will take the day from (the
     largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
     500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies share the market's one reply."""
-    if XT.frozen():
-        return                                              # THE FROZEN WORLD: nothing is asked of the feed
+    if XT.frozen() or _quiet() is not None:
+        return                                              # THE FROZEN WORLD, or a quiet read: nothing is asked of the feed
     from concurrent.futures import ThreadPoolExecutor
     import candle_store as cs
     ds = dq._load()

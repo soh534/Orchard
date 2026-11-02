@@ -150,6 +150,7 @@ def _worker():
                 _w["error"] = None
                 _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
             _candles(prog)                                         # the dataset is current: the universe's candles, a budget a pass
+            _cubes()
             return
         _w.update(phase="build", prog=None)
         write_status()
@@ -169,12 +170,26 @@ def _worker():
         except Exception as e:
             print(f"data audit skipped ({str(e)[:120]})", flush=True)
         _candles(prog)                                             # the dataset is current again: the universe's candles, a budget a pass
+        _cubes()
     except Exception as e:
         _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
         print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
     finally:
         _w.update(phase=None, prog=None)
         write_status()
+
+
+def _cubes():
+    """THE UNIVERSES' CUBES KEPT CURRENT (2026-11-03): world.bring_up_cubes once the world stands - in its own thread, so a long first lay
+    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be)."""
+    with _w["lock"]:
+        t = _w.get("cubes")
+        if t is not None and t.is_alive():
+            return
+        import world
+        t = threading.Thread(target=lambda: world.bring_up_cubes(log=lambda line: print(line, flush=True)), name="world-cubes", daemon=True)
+        _w["cubes"] = t
+        t.start()
 
 
 def main():
