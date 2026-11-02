@@ -2369,6 +2369,21 @@ def _open_browser(url):
 
 _RELOAD_EXIT = 3                                      # worker -> supervisor exit code meaning "code changed, respawn me on the new version"
 import proving as _proving
+
+
+def _code_times():
+    """Every app/ and library/ .py file the app can run, with its modification time now - the code on disk at one look."""
+    d = {}
+    for dd in (HERE, HERE.parent / "library"):
+        for f in dd.glob("*.py"):
+            try:
+                d[f.resolve()] = f.stat().st_mtime_ns
+            except OSError:
+                pass
+    return d
+
+
+_CODE_TIMES = _code_times()
 _CODE_STAMP = _proving.code_stamp(HERE.parent)        # the code this process runs, named at its start (proving.code_stamp)
 
 
@@ -2423,6 +2438,7 @@ def _reload_watch(server):
         return d
 
     base = snap()
+    base.update({f: t for f, t in _CODE_TIMES.items() if f in base})
     import world as _w_
     import dataset_query as _dq_
     world_was = _w_.version(_dq_.SIZE, _dq_.SET) if XT.frozen() else None   # A PROVING INSTANCE STANDS ON ONE WORLD (2026-10-31): rebuilt, it starts again at the new world's moment
