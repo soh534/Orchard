@@ -200,6 +200,39 @@ def _measures_of(core, sec):
     return None
 
 
+def _reads_candles(spec):
+    """Does the line read whole candles (a high, a low, a volume) anywhere in it - a side of a ratio, the line under a machine, the line
+    itself - or its closes alone."""
+    import indicators as _ind
+    rt = _ind.split_ratio(spec)
+    if rt is not None:
+        return any(_reads_candles(_ind._OPERAND.match(p).group(1)) for p in rt[1:])
+    core = _ind.split_deriv(_ind.split_source(spec)[0])[0]
+    return _ind.machine(core)[1] == "bar"
+
+
+def group_take(spec):
+    """HOW A GROUP TAKES A LINE (2026-11-02: amounts add up, rates average). 'line': a line read from prices alone is the group's
+    own line's - its value on the group's path, where the chart draws it (an average, a return, a distance of prices). A line that reads
+    whole candles is its MEMBERS': 'sum' for an amount (dollars, volume - what the candles' trading adds up - and their changes), 'mean'
+    for a rate (a level of its own kind - IBS, the money flow ratio, beta - a ratio or a distance of two lines). Refused by name: a level
+    measured in its security's price (the ATR: a group has no price but its line, and its line has no highs and lows) and a line that says
+    nothing of what it measures."""
+    if not _reads_candles(spec):
+        return "line"
+    m = measures(spec)
+    if m is None:
+        raise ValueError("%s says nothing of what it measures: a group can neither add it up nor average it" % spec)
+    what = m[0]
+    while what.startswith("change of "):
+        what = what[len("change of "):]
+    if what in ("dollars", "volume"):
+        return "sum"
+    if what in PRICED_LEVELS:
+        raise ValueError("%s is measured in its security's price: a group has no price but its line, and its line has no highs and lows" % spec)
+    return "mean"
+
+
 def units(spec, chart=None):
     """WHAT A LINE IS COUNTED IN (2026-10-17, '+ k x line'): what may be added to it - ("price", security) for a price, an average of one,
     a distance in that price (the ATR) and a change of any of them; ("volume", security) and ("dollars",) likewise; a level its own kind
@@ -585,6 +618,15 @@ def _selftest():
     chk("loud: a price line against a level; against another security's price; a cross given nothing; an object with both a line and a number - each an error naming why",
         len(loud2) == 4 and "do not measure the same thing" in loud2[0] and "do not measure the same thing" in loud2[1], loud2)
     # THE CHART'S OWN LINES AND AN AVERAGE OF A LINE (2026-10-15)
+    def _refused(f):
+        try:
+            f()
+        except ValueError:
+            return True
+        return False
+    gt = [group_take(x) for x in ("close", "sma:50", "ret:21", "close~%~sma:50", "sum:21(flow)", "flow", "sma:20(dollars)", "volume", "dollars~d", "ibs", "cmf:20", "dollars~/~sma:50(dollars)", "rsi:14")]
+    chk("HOW A GROUP TAKES A LINE (2026-11-02): from prices alone the group's own line (the close, an SMA, a return, a distance of prices, RSI); from whole candles its members' - an amount summed (net flow, the money flow, an SMA of dollars, volume, a change of dollars), a rate averaged (IBS, money flow, a ratio of dollars); the ATR refused (a price's level)",
+        gt == ["line", "line", "line", "line", "sum", "sum", "sum", "sum", "sum", "mean", "mean", "mean", "line"] and _refused(lambda: group_take("atr:14")), gt)
     ms = [measures(x, A) for x in ("close", "volume", "dollars", "sma:20(volume)", "sma:20(dollars)", "sma:20(atr:14)", "ema:9(sma:20(volume))", "sma:9(macd:12,26,9:hist)", "rsi:14(volume)", "low~sQQQ/1D", "high~d", "position:entry", "position:sold", "position:held~s/1D", "trade:gain")]
     chk("what each line measures - the candle's parts (a price, shares, dollars on any security), an average its source (volume on its security, dollars on any, ATR on its security, nested through), a MACD line nothing, an RSI is RSI, another ticker's low its price, a change of the high the change of the price, the entry price the chart's price, the share sold, the candles held and the last trade's gain each its own kind",
         ms == [("price", A), ("volume", A), ("dollars",), ("volume", A), ("dollars",), ("atr", A), ("volume", A), None, ("rsi",), ("price", "QQQ"), ("change of price", A), ("price", A), ("sold",), ("held",), ("gain",)], ms)

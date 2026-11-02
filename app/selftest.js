@@ -996,6 +996,45 @@
     log(ok, "group average: the switch shows beside a group only, and bought and held draws the basket's value", note);
   });
 
+  await step("a group's line of whole candles is its members': sum 21 of money flow on a group's chart is its four members' own net flows added, IBS their mean, SMA 20 its own line's", async () => {
+    const NAME = "a group's line of whole candles is its members': sum 21 of money flow on a group's chart is its four members' own net flows added, IBS their mean, SMA 20 its own line's";
+    let ok = false, note = "";
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    try {
+      setView({ a: null, b: "live", res: "1D", period: "max" }, true);
+      _dockOpen.chart = true; paint();
+      const key = "\u2300suite flow basket";
+      chartGroupAvg("suite flow basket", rigRecipe(dates.length - 260, 1, 4), "suite"); paint();
+      const mem = await groupLanded(key);
+      const ask = async (q, spec) => { const r = await (await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec))).json(); return { col: (r.cols || {})[spec] || [], meta: (r.meta || {})[spec] || {} }; };
+      const gq = seriesQuery(key, "1D"), gc = await (await fetch("/candles?" + gq)).json();
+      const G = { flow: await ask(gq, "sum:21(flow)"), ibs: await ask(gq, "ibs"), sma: await ask(gq, "sma:20") };
+      const own = {};
+      for (const t of mem) {
+        const q = "ticker=" + encodeURIComponent(t) + "&res=1D&eth=0", cd = await (await fetch("/candles?" + q)).json();
+        const f = await ask(q, "sum:21(flow)"), b = await ask(q, "ibs");
+        own[t] = new Map(cd.candles.map((c, i) => [c.t, { flow: f.col[i], ibs: b.col[i] }]));
+      }
+      const settled = gc.candles.map((c, i) => [c, i]).filter(([c]) => !c.forming).slice(-5);
+      let flowOk = settled.length === 5, ibsOk = settled.length === 5, worst = 0;
+      for (const [c, i] of settled) {
+        const fs = mem.map(t => (own[t].get(c.t) || {}).flow).filter(v => v != null), bs = mem.map(t => (own[t].get(c.t) || {}).ibs).filter(v => v != null);
+        const wantF = fs.reduce((a, v) => a + v, 0), wantB = bs.reduce((a, v) => a + v, 0) / bs.length, gotF = G.flow.col[i], gotB = G.ibs.col[i];
+        const dF = gotF == null ? Infinity : Math.abs(gotF - wantF) / Math.max(1, Math.abs(wantF)); worst = Math.max(worst, dF);
+        flowOk = flowOk && fs.length === mem.length && dF < 1e-9;
+        ibsOk = ibsOk && bs.length >= 2 && gotB != null && Math.abs(gotB - wantB) < 1e-9;
+      }
+      const lineCs = gc.candles.map(c => c.c), kL = settled.length ? settled[settled.length - 1][1] : -1, wantS = kL >= 19 ? lineCs.slice(kL - 19, kL + 1).reduce((a, v) => a + v, 0) / 20 : null;
+      const smaOk = wantS != null && G.sma.col[kL] != null && Math.abs(G.sma.col[kL] - wantS) < 1e-9 * Math.abs(wantS);
+      const metaOk = G.flow.meta.group === "sum" && G.ibs.meta.group === "mean" && !G.sma.meta.group;
+      ok = mem.length === 4 && flowOk && ibsOk && smaOk && metaOk;
+      note = (mem || []).join(" ") + " · net flow 21 the members' sum on the last five candles " + flowOk + " (worst relative difference " + worst.toExponential(1) + ", the last " + (kL >= 0 && G.flow.col[kL] != null ? G.flow.col[kL].toFixed(1) : null) + " $M)"
+        + " · IBS their mean " + ibsOk + " · SMA 20 the line's own " + smaOk + " · the reply says how: " + JSON.stringify([G.flow.meta.group, G.ibs.meta.group, G.sma.meta.group || null]);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; view = viewWas; _applyView(); paint(); }
+    log(ok, NAME, note);
+  });
+
   // leader, so two cursors can open two different baskets both called ⌀AAPL. The page's stores were keyed by the name, so the second
   // basket drew the first one's SMA. The SMA the chart draws (the entry its own request reads) must be the open basket's, over its candles.
   await step("two group averages with one name: the second basket's chart draws its own SMA 20 - as long as its own candles and equal to the mean of its own last 20 closes - never the first basket's", async () => {
