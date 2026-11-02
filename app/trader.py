@@ -123,15 +123,17 @@ def day_end(t):
 
 
 def make_broker(book, brokers, root, data=ticker_data):
-    """The book's broker for this process. In sim (a mirror, a sim book, every replay): THE MATCHER'S BROKER (2026-10-02), rebuilt from
-    the ledger when the process is fresh - the state at the last orders record, its orders placed at the moment it states, carried
-    forward over the data as it stands at each settle (`data()`: by the broker's tickers), so a run started in the middle of a session
-    reports nothing twice. The book's execution says what an unclear candle does."""
+    """The book's broker. In sim (a mirror, a sim book, every replay): THE MATCHER'S BROKER (2026-10-02), REBUILT FROM THE LEDGER AT EVERY
+    ASK (2026-11-02, no memory between rounds - the mirror's broker too): the state at the last orders record, its orders placed at the
+    moment it states, carried forward over the data as it stands (`data()`: by the broker's tickers), so it reports nothing twice and
+    what it says is the ledger's and the data's alone. A cursor a long-running process carried past a session's open is never
+    remembered (2026-10-30: the long-running mirror's broker had carried COST, DELL and V past that open without their fills - from the
+    night's data, gone with the process; a broker built from the same ledger at the next close, on that close's data, filled all three
+    at the open - the trader decided from the close and the fills were never taken). The book's execution says what an unclear candle
+    does. An IBKR adapter is kept for the process (its session); `brokers` holds those alone."""
     if book.mode == "sim":
-        if book.name not in brokers:
-            brokers[book.name] = Sim.from_ledger(L.read(root, book.name), book.name, book.capital, costs=book.costs, data=data,
-                                                 unclear="halt" if book.mix is not None else B.model(book).ex.matcher_unclear)   # a mix book places market-on-open orders alone: no minute is ever unclear for it
-        return brokers[book.name]
+        return Sim.from_ledger(L.read(root, book.name), book.name, book.capital, costs=book.costs, data=data,
+                               unclear="halt" if book.mix is not None else B.model(book).ex.matcher_unclear)   # a mix book places market-on-open orders alone: no minute is ever unclear for it
     if book.mode in ("ibkr-paper", "ibkr-live"):
         from brokers.ibkr import Ibkr
         if book.name not in brokers:
@@ -1109,7 +1111,7 @@ def _selftest():
         def __init__(self, inner): self.inner = inner
         def __getattr__(self, k): return getattr(self.inner, k)
         def place(self, t, orders, at): raise RuntimeError("IBKR refused the order: Local order ID=x is already registered.")
-    r4 = cycle(book, td, _Failing(brokers4[book.name]), bars_of, root4, _at(td), log=quiet)
+    r4 = cycle(book, td, _Failing(make_broker(book, brokers4, root4, data=bars_of)), bars_of, root4, _at(td), log=quiet)
     recs4 = L.read(root4, "t1"); halt4 = [r for r in recs4 if r["kind"] == "halt"]
     chk("a broker failure halts the book, not the trader: the cycle returns halted, a halt record carries the broker's reason after the orders record, and the state reads halted",
         r4 == "halted" and len(halt4) == 1 and halt4[0]["reason"].startswith("broker: IBKR refused") and recs4[-1]["kind"] == "halt" and recs4[-2]["kind"] == "orders" and L.load_state(root4, "t1", 100000).status == "halted", str(recs4[-3:]))
@@ -1121,7 +1123,7 @@ def _selftest():
         def __getattr__(self, k): return getattr(self.inner, k)
         def place(self, t, orders, at): raise NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): Exchange is closed.")
     said5 = []
-    r5 = cycle(book, td, _NotYet(brokers5[book.name]), bars_of, root5, _at(td), log=said5.append)
+    r5 = cycle(book, td, _NotYet(make_broker(book, brokers5, root5, data=bars_of)), bars_of, root5, _at(td), log=said5.append)
     recs5_ = L.read(root5, "t1")
     chk("NOT ACCEPTED YET is not a failure (the 2026-09-30 halt): the cycle completes, no halt record, the orders stand in the ledger for the reconcile, and it is said",
         r5 != "halted" and not [r for r in recs5_ if r["kind"] == "halt"] and recs5_[-1]["kind"] == "done" and any(r["kind"] == "orders" and r["from"] == td for r in recs5_)
@@ -1131,7 +1133,7 @@ def _selftest():
     # field, the first attempt's the plain date) and the close is handled: its cycle, asked again (a fresh process), answers done already and writes nothing
     (Path(root4) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "resume"}) + "\n", encoding="utf-8")
     act_commands([book], brokers4, root4, td, _cmd_at(td), log=quiet, data=bars_of, newest_of=lambda b: td)
-    r4b = cycle(book, td, brokers4[book.name], bars_of, root4, _at(td), log=quiet)
+    r4b = cycle(book, td, make_broker(book, brokers4, root4, data=bars_of), bars_of, root4, _at(td), log=quiet)
     orders4 = [r for r in L.read(root4, "t1") if r["kind"] == "orders" and r["from"] == td]
     ids_first = [o["coid"] for o in orders4[0]["orders"]]; ids_second = [o["coid"] for o in orders4[-1]["orders"]]
     chk("one client id per submission: the resume's orders from the refused close carry a2 in the date field, the first attempt's the plain date; the close is handled - its cycle asked again writes nothing",
@@ -1247,7 +1249,7 @@ def _selftest():
             and by9.get(("Z", "turn"), {}).get("qty") == 192 and by9[("Z", "turn")]["level"] == 52.0 and by9[("Z", "turn")]["coid"] == "cp_Z_20260925a2_turn" and by9[("Z", "turn")]["children"][0]["qty"] == 192
             and by9.get(("Y", "resize"), {}).get("qty") == 100 and by9[("Y", "resize")]["side"] == "BUY" and by9[("Y", "resize")]["type"] == "MOO" and by9[("Y", "resize")]["coid"] == "cp_Y_20260925a2_resize"
             and by9.get(("Y", "turn-exit"), {}).get("qty") == 100, str((a9, st9.capital, st9.cash, last9)))
-        chk("the sim took the set from now: Z's entry rests for 192, Y's exit and resize rest", sorted((o.ticker, o.why, o.qty) for o in brokers9["cp"].resting()) == [("Y", "resize", 100), ("Y", "turn-exit", 100), ("Z", "turn", 192)], str([(o.ticker, o.why, o.qty) for o in brokers9["cp"].resting()]))
+        chk("the sim took the set from now: Z's entry rests for 192, Y's exit and resize rest", sorted((o.ticker, o.why, o.qty) for o in make_broker(bc, brokers9, root9, data=barsYZ).resting()) == [("Y", "resize", 100), ("Y", "turn-exit", 100), ("Z", "turn", 192)], str([(o.ticker, o.why, o.qty) for o in make_broker(bc, brokers9, root9, data=barsYZ).resting()]))
         q9.write_text(q9.read_text(encoding="utf-8") + json.dumps({"cmd": "capital", "value": 6000, "at": "x"}) + "\n", encoding="utf-8")
         act_commands([bc], brokers9, root9, "2026-09-26", _cmd_at("2026-09-26"), log=lambda m: None, data=barsYZ, newest_of=lambda b: "2026-09-25")
         recs9b = L.read(root9, "cp"); st9b = L.replay("cp", 10000, recs9b); last9b = next(r for r in reversed(recs9b) if r["kind"] == "orders")
@@ -1434,11 +1436,8 @@ def _selftest():
     cutM = [3]; brokersM = {}
     import candles as _C
     C_FINE = _C.FINEST
-    def boM(bk):
-        if bk.name not in brokersM:
-            recs = L.read(rootM, bk.name)
-            brokersM[bk.name] = Sim.from_ledger(recs, bk.name, bk.capital, costs=bk.costs, data=lambda: TL.TapeSource({"T": [(C_FINE, dayM[:cutM[0]])]}))
-        return brokersM[bk.name]
+    def boM(bk):                                                       # the mirror's broker as the trader asks it: from the ledger at every ask
+        return Sim.from_ledger(L.read(rootM, bk.name), bk.name, bk.capital, costs=bk.costs, data=lambda: TL.TapeSource({"T": [(C_FINE, dayM[:cutM[0]])]}))
     saidM = []
     o1 = fills_round([bpm, mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append, gw=False)
     recsM = L.read(rootM, mm.name)
@@ -1606,7 +1605,7 @@ def _selftest():
     rootN = tempfile.mkdtemp(prefix="orchard-trader-n-"); brokersN = {}
     for t in [b["date"] for b in tape[40:by_date[td]]]:
         cycle(book, t, make_broker(book, brokersN, rootN, data=bars_of), bars_of, rootN, _at(t), log=quiet)
-    wN0 = cycle(book, td, _Failing(brokersN[book.name]), bars_of, rootN, _at(td), log=quiet)
+    wN0 = cycle(book, td, _Failing(make_broker(book, brokersN, rootN, data=bars_of)), bars_of, rootN, _at(td), log=quiet)
     tn = tape[by_date[td] + 1]["date"]
     (Path(rootN) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "resume"}) + "\n", encoding="utf-8")
     act_commands([book], brokersN, rootN, tn, XT.stamp(XT.moment(XT.et(tn, "14:36"))), log=quiet, data=bars_of, newest_of=lambda b: td)
@@ -1764,6 +1763,18 @@ def _selftest():
         n1 = len(callsM)
         cycle(bookM2, "2026-02-02", make_broker(bookM2, {}, rootM2, data=tapeM), tapeM, rootM2, _at("2026-02-02"), log=quiet)
         chk("ONE MODEL PER ROUND: a second book of the same mix cycled at the same close (a mirror's case) asks the engine for nothing - the three models were computed once", n1 - n0 == 3 and len(callsM) == n1, str((n0, n1, len(callsM))))
+        bookM3 = B.validate({"name": "mb3", "rule": "mix:m", "capital": 100000, "mode": "sim"}, mixes={"m": {"sleeves": [{"name": "a", "allocation": 1.0}, {"name": "b", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}})
+        rootM3 = Path(tempfile.mkdtemp(prefix="orchard-mixbook3-")); brokersM3 = {}; _MODELS.clear()
+        cycle(bookM3, "2026-01-05", make_broker(bookM3, brokersM3, rootM3, data=tapeM), tapeM, rootM3, _at("2026-01-05"), log=quiet)
+        heldM3 = make_broker(bookM3, brokersM3, rootM3, data=tapeM)
+        calM3 = B._calendar(); passed = int(calM3.closes[calM3.index("2026-01-06")])
+        for tk in ("X", "Y"):
+            heldM3.upto[tk] = passed                                     # a process's memory: its cursor carried past 01-06's open, nothing filled
+        _MODELS.clear()
+        cycle(bookM3, "2026-01-06", make_broker(bookM3, brokersM3, rootM3, data=tapeM), tapeM, rootM3, _at("2026-01-06"), log=quiet)
+        fillsM3 = sorted((r["t"], r["sleeve"], r["ticker"], r["qty"], r["price"]) for r in L.read(rootM3, "mb3") if r["kind"] == "fill")
+        chk("NO MEMORY BETWEEN ASKS, THE MIRROR'S BROKER TOO: a broker whose cursor a process carried past 01-06's open without a fill is not the one the 01-06 close asks - the broker is the ledger's, and the three buys fill at 01-06's open",
+            fillsM3 == [("2026-01-06", "a", "X", 500, 100.0), ("2026-01-06", "a", "Y", 1000, 50.0), ("2026-01-06", "b", "X", 500, 100.0)] and brokersM3 == {}, str((fillsM3, list(brokersM3))))
     finally:
         MB.definition, MB.model = _defM, _modM
         globals()["id_data"], globals()["ticker_of"] = _idM, _tkM
