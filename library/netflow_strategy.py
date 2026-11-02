@@ -1,7 +1,8 @@
 """NET-FLOW FOLLOW ON THE ENGINE (2026-10-03, engine step 5 - the Strategy pane's strategy of that name, the same definition; at any
 candle size since 2026-10-13, step 4c): at each candle's end, every S&P 500 member's net money flow over the last W candles - each
-candle's dollar volume (close x volume) counted as inflow or outflow by where the close sits in the candle's range (the money flow
-multiplier: ((close - low) - (high - close)) / (high - low); a candle with no range counts nothing), the candles it was not a member
+candle's money flow (indicators.flow_of, the one definition since 2026-11-02 - the treemap's net flow and the chart's line: its dollar
+volume at its VWAP counted as inflow or outflow by where the close sits in the candle's range; a candle with no range counts nothing,
+nor one without its parts), the candles it was not a member
 counting nothing - and the member with the biggest net inflow is held, when that inflow is larger than the biggest outflow of any
 member; otherwise cash. A member counts in a candle it has one. Decided at the candle's end, traded at the next open; the matcher fills
 it (simulate.run_many). The candles come through the door, one closed candle at a time; the membership is the set's own (world.members_of:
@@ -18,6 +19,7 @@ from collections import deque
 
 import numpy as np
 
+import indicators as I
 import matcher as M
 import simulate as S
 
@@ -40,14 +42,6 @@ def membership(kind="sp500"):
     at.names = [ids[i] for i in np.flatnonzero(inside.any(axis=1))]
     at.first = int(starts[0])                                      # the moment the kept data begins (ns): a run over the history starts there
     return at
-
-
-def flow(c):
-    """A candle's money flow in dollars: the multiplier x volume x close; nothing without a range or a value."""
-    h, l, cl, v = c.get("h"), c.get("l"), c.get("c"), c.get("v")
-    if h is None or l is None or cl is None or v is None or not h > l:
-        return 0.0
-    return ((cl - l) - (h - cl)) / (h - l) * v * cl
 
 
 class NetFlow(S.Strategy):
@@ -77,7 +71,8 @@ class NetFlow(S.Strategy):
             if c["t_end"] != now or c.get("c") is None:          # the candle that just ended, with a close
                 continue
             q = self._win.setdefault(tk, deque())
-            f = flow(c)
+            f = I.flow_of(c)                                    # THE ONE MONEY FLOW (indicators.flow_of, 2026-11-02): the treemap's net flow and the chart's line
+            f = 0.0 if f is None else f                         # a candle without its parts counts nothing in the window
             q.append((k, f))
             self._sum[tk] = self._sum.get(tk, 0.0) + f
             while q and q[0][0] <= k - self.W:
@@ -125,7 +120,7 @@ def _selftest():
     size = XT.size_named(1, "day")
     k0 = cal.index("2025-03-03")
     dd = cal.dates[k0:k0 + 6]
-    C = lambda c, v, o: {"o": o, "h": 11.0, "l": 9.0, "c": c, "v": v}       # close 11 = all inflow, 9 = all outflow, 10 = none
+    C = lambda c, v, o: {"o": o, "h": 11.0, "l": 9.0, "c": c, "v": v, "vw": c}   # close 11 = all inflow, 9 = all outflow, 10 = none (the VWAP at the close: dollars = v x c)
     tape = {"A": [C(11, 100, 9.5), C(11, 100, 9.6), C(9, 100, 9.7), C(10, 100, 9.8), C(11, 1000, 9.9), C(10, 100, 10.1)],
             "B": [C(11, 50, 10.5), C(11, 200, 10.6), C(11, 200, 10.7), C(11, 200, 10.8), C(9, 500, 10.9), C(10, 100, 10.2)],
             "C": [C(9, 400, 9.1), C(10, 100, 9.2), C(10, 100, 9.3), C(10, 100, 9.4), C(9, 10000, 9.5), C(10, 100, 9.6)]}
@@ -138,7 +133,7 @@ def _selftest():
         return mem.get(XT.wall(got[0])[:10], []) if got else []
     members.names = ["A", "B", "C"]
     chk("a candle's flow: all inflow at the high, all outflow at the low, none in the middle or without a range",
-        flow(C(11, 100, 0)) == 1100 and flow(C(9, 100, 0)) == -900 and flow(C(10, 100, 0)) == 0 and flow({"h": 10, "l": 10, "c": 10, "v": 5}) == 0)
+        I.flow_of(C(11, 100, 0)) == 1100 and I.flow_of(C(9, 100, 0)) == -900 and I.flow_of(C(10, 100, 0)) == 0 and I.flow_of({"h": 10, "l": 10, "c": 10, "v": 5, "vw": 10}) == 0)
     r = run_netflow(2, src, cal, members=members, size=size)
     seq = sorted([(f["t"], tk, f["side"], f["price"]) for tk, fs in r.fills.items() for f in fs])
     want = [(cal.open(dd[3]), "B", "BUY", 10.8), (cal.open(dd[5]), "A", "BUY", 10.1), (cal.open(dd[5]), "B", "SELL", 10.2)]

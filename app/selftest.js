@@ -4708,6 +4708,44 @@
     finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); flush(); $("colorParamN").value = nWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); flush(); _cur.map = curWas; flush(); }
     log(ok, NAME, note);
   });
+  await step("net flow on the chart: sum 21 of money flow added through the controls, in a pane of its own, AAPL's value the treemap's net flow at the cursor", async () => {
+    const NAME = "net flow on the chart: sum 21 of money flow added through the controls, in a pane of its own, AAPL's value the treemap's net flow at the cursor";
+    const colWas = $("colorMetric").value, offWas = $("colorOffset").value, grpWas = $("mapGroup").value, typeWas = $("indType").value, tkWas = selectedTicker, n0 = activeInds.length;
+    let ok = false, note = "", curWas, d = null;
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockOpen.map = true; flush();
+      $("indType").value = "sum"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const offered = [...$("indOn").options].some(o => o.value === "line:flow");                                                       // the money flow among the lines a sum can read
+      $("indPeriod").value = "21"; $("indOn").value = "line:flow"; $("indOn").dispatchEvent(new Event("change", { bubbles: true }));
+      $("indAdd").click(); await until(() => activeInds.length > n0, 5000); flush();
+      d = activeInds[activeInds.length - 1];
+      const spec = d ? indSpec(d, 0, 10) : null, own = !!d && homeOf(d) === d.id && indRequests(0, 10, selectedTicker).some(r => r.d === d && r.kind === "pane");
+      const words = d ? indLabel(d) : "";
+      const cj0 = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json());
+      const settled0 = cj0.candles.findLastIndex(x => !x.forming); curWas = _cur.map;
+      $("mapGroup").value = "none"; $("mapGroup").dispatchEvent(new Event("change")); flush();
+      paneSet("map", cj0.candles[settled0].tEnd);                                                                                         // the cursor parked at the last settled candle's end
+      $("colorMetric").value = "netflow"; $("colorMetric").dispatchEvent(new Event("change")); flush();
+      $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change")); flush();
+      const keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith("netflow|") && k.includes("|-21|"));
+      await until(() => keyOf(), 120000); paint();
+      const C = _deriveCache[keyOf()], cv = Object.values(C).filter(v => typeof v === "number");
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent("sum:21(flow)")).then(x => x.json());
+      const chartV = (r.cols["sum:21(flow)"] || [])[settled0], mapV = C[ID.AAPL];
+      const same = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
+      const signedOk = cv.some(v => v < 0) && cv.some(v => v > 0);
+      ok = offered && spec === "sum:21(flow)" && own && words === "sum 21 of money flow" && cv.length > 400 && signedOk && same;
+      note = "money flow offered " + offered + " · the chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
+        + " · AAPL on the map " + (mapV == null ? null : mapV.toFixed(3)) + " $M vs its chart " + (chartV == null ? null : chartV.toFixed(3)) + " same " + same;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      if (d) { const i = activeInds.indexOf(d); if (i >= 0) { activeInds.splice(i, 1); } }
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true }));
+      $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("colorOffset").value = offWas; $("colorOffset").dispatchEvent(new Event("change"));
+      $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); if (curWas !== undefined) { _cur.map = curWas; } selectedTicker = tkWas; flush();
+    }
+    log(ok, NAME, note);
+  });
   await step("a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand", async () => {
     const NAME = "a rank in a universe by a line: AAPL's place in the S&P 500 by dollar volume - the chip through the controls, the served column a rank, a rule's words and its trades by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
