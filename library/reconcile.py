@@ -79,13 +79,19 @@ def orders_diff(intent_rows, live, filled_qty, held):
 
 
 def standing(orders, opened, filled):
-    """WHAT OF AN ORDERS RECORD STILL STANDS (2026-10-03, the order window at the reconcile's door): a next-open order (MOO) belongs to
-    the open its record names; once that open has passed (`opened`), one that did not fill is over - IBKR cancels an unfilled opening
-    order itself, and it is never handed over again for a later open - and the exits attached to it go with it; a filled one stands
-    (its exits live from the fill), as does every order resting at a level. `filled`: client id -> quantity filled."""
+    """WHAT OF AN ORDERS RECORD STILL STANDS, AND WHAT IBKR IS FINISHING (2026-10-03, the order window at the reconcile's door;
+    2026-11-02, AN OPENING ORDER'S END IS IBKR'S WORD): a next-open order (MOO) belongs to the opening auction of the open its record
+    names. Before that open it stands - handed over when missing, cancelled when not intended. Once the open has begun (`opened`), one
+    not yet filled is IBKR's to finish: the name's auction prints when its exchange opens it (an NYSE name seconds to minutes after
+    the bell) and IBKR reports the fill after that, or cancels an unfilled opening order itself - so the trader neither hands it over
+    again nor cancels it (2026-10-30: the clock called two buys over at the bell and the reconcile cancelled them 13 s after it, before
+    NYSE's auction had filled them). A filled one stands (its exits live from the fill), as does every order resting at a level.
+    `filled`: client id -> quantity filled. Returns (standing, finishing): the orders the trader keeps in sync, and the opening orders
+    IBKR is finishing."""
     if not opened:
-        return list(orders)
-    return [od for od in orders if od["type"] != "MOO" or filled.get(od["coid"])]
+        return list(orders), []
+    return ([od for od in orders if od["type"] != "MOO" or filled.get(od["coid"])],
+            [od for od in orders if od["type"] == "MOO" and not filled.get(od["coid"])])
 
 
 def positions_diff(mine, theirs):
