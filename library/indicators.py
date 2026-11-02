@@ -1110,6 +1110,32 @@ class DOLLARS:
         return _c.dollars_of(bar, "dollar volume")
 
 
+def flow_of(bar):
+    """A CANDLE'S MONEY FLOW (2026-11-02, one definition - the treemap's net flow, the chart's line, a rule's part, the net-flow strategy):
+    its dollar volume (candles.dollars_of, in millions of dollars) counted as inflow or outflow by where the close sits in its range - the
+    money flow multiplier ((close - low) - (high - close)) / (high - low), +1 at the high, -1 at the low; a candle with no range counts
+    nothing (0, the multiplier's convention); None for a candle with no trades or without its high, low or close. Net flow over n candles
+    is sum:n(flow)."""
+    d = _c.dollars_of(bar, "money flow")
+    if d is None:
+        return None
+    h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
+    if h is None or l is None or c is None or h != h or l != l or c != c:
+        return None
+    if h <= l:
+        return 0.0
+    return ((c - l) - (h - c)) / (h - l) * d
+
+
+class FLOW:
+    """THE CANDLE'S MONEY FLOW, in millions of dollars (flow_of): a line of its own, and the source of net flow - sum:n(flow)."""
+    def copy(self):
+        return FLOW()
+
+    def step(self, bar):
+        return flow_of(bar)
+
+
 class DIFF:
     """A LINE'S CHANGE PER CANDLE, k times (the ~d chain - the derivative chip): each value minus the one before it, None where either is
     not known (the chart's _diff, candle by candle) - so the engine reads the change the chart draws (2026-10-16: it read the line itself)."""
@@ -1192,6 +1218,7 @@ REGISTRY = {
     "volume": (lambda ps: VOLUME(), "bar", None),           # the chart's own volume as a line
     "ibs": (lambda ps: IBS(), "bar", None),                 # internal bar strength: where each candle closed in its range
     "dollars": (lambda ps: DOLLARS(), "bar", None),         # the chart's own dollar volume as a line
+    "flow": (lambda ps: FLOW(), "bar", None),               # the candle's money flow in dollars (2026-11-02): net flow over n candles = sum:n(flow)
     "kalman": (lambda ps: KALMAN(int(ps[0])), "c", None),
     "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
     "vwema": (lambda ps: VWEMA(int(ps[0])), "bar", None),
@@ -2513,6 +2540,14 @@ def _selftest():
     ib = _run("ibs", [{"h": 10, "l": 8, "c": 8.4}, {"h": 10, "l": 8, "c": 10}, {"h": 9, "l": 9, "c": 9}, {"h": 12, "l": 10, "c": 11}, {"h": None, "l": 1, "c": 1}])
     chk("IBS: where each candle closed in its own range - 0.2 (8.4 in 8..10), 1 (at its high), none for a candle with no range or a missing high, 0.5 in the middle",
         [None if v is None else round(v, 12) for v in ib] == [0.2, 1.0, None, 0.5, None] and machine("ibs")[1] == "bar" and _raises(lambda: machine("sma:3(ibs)")) is False, ib)
+    # THE CANDLE'S MONEY FLOW (2026-11-02): by hand - dollars at the VWAP, +1 at the high, -1 at the low, 0 in the middle or with no range
+    fl = _run("flow", [{"h": 10, "l": 8, "c": 10, "v": 2.0, "vw": 9.0}, {"h": 10, "l": 8, "c": 8, "v": 2.0, "vw": 9.0}, {"h": 10, "l": 8, "c": 9, "v": 2.0, "vw": 9.0},
+                       {"h": 9, "l": 9, "c": 9, "v": 1.0, "vw": 9.0}, {"h": 10, "l": 8, "c": 9.5, "v": 1.0, "vw": 9.2}, {"h": 10, "l": 8, "c": 9, "v": None, "vw": None}, {"h": None, "l": 8, "c": 9, "v": 1.0, "vw": 9.0}])
+    nf = _run("sum:2(flow)", [{"h": 10, "l": 8, "c": 10, "v": 2.0, "vw": 9.0}, {"h": 10, "l": 8, "c": 8, "v": 1.0, "vw": 9.0}, {"h": 10, "l": 8, "c": 9.5, "v": 1.0, "vw": 9.2}])
+    chk("THE CANDLE'S MONEY FLOW: 2 M shares at a VWAP of 9 = 18 $M, all in at the high (+18), all out at the low (-18), none in the middle (0); no range counts nothing (0); "
+        "a quarter in at 9.5 of 8..10 (+0.5 x 9.2); none without trades or without its high; net flow = sum:2(flow): none, 18 - 9 = 9, -9 + 4.6 = -4.4; a source line (an SMA of it)",
+        [None if v is None else round(v, 9) for v in fl] == [18.0, -18.0, 0.0, 0.0, 4.6, None, None] and [None if v is None else round(v, 9) for v in nf] == [None, 9.0, -4.4]
+        and machine("flow")[1] == "bar" and _raises(lambda: machine("sma:3(flow)")) is False, (fl, nf))
     # AN INDICATOR OF ANOTHER LINE (2026-10-15): by hand on five candles
     bars5 = [{"o": 10, "h": 11 + i, "l": 9 - i, "c": 10 + i, "v": 1.0 + i, "vw": 10.0 + i} for i in range(5)]
     vol3 = _run("sma:3(volume)", bars5)

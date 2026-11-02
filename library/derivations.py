@@ -201,7 +201,7 @@ CROWD_WINDOW = 126
 
 REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
     "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
-    "pocdist": _reach_one, "pocpct": _reach_asof, "cmf": _reach_asof, "netflow": _reach_asof, "vwapdist": _reach_asof,
+    "pocdist": _reach_one, "pocpct": _reach_asof, "cmf": _reach_asof, "vwapdist": _reach_asof,
     "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
     "cluster": _reach_one,                                                 # the clustering's returns: each candle over the one before
     "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
@@ -304,16 +304,6 @@ def _m_cmf(M, j0, j1, X):
     vv = np.where(ok, v, 0.0).sum(axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(vv > 0, mfv / np.where(vv > 0, vv, 1.0), np.nan)
-
-
-def _m_netflow(M, j0, j1, X):
-    """Net dollar flow ($ millions): sum(mfm x volume x close) over the candles inside where all exist; unknown with none."""
-    c = M.vals("c", j0, j1)
-    mfm = _mfm(M.vals("h", j0, j1), M.vals("l", j0, j1), c)
-    v = M.vals("v", j0, j1)
-    ok = np.isfinite(mfm) & np.isfinite(v) & np.isfinite(c)
-    s = np.where(ok, mfm * v * c, 0.0).sum(axis=1) / 1e6
-    return np.where(ok.any(axis=1), s, np.nan)
 
 
 def _m_rsrsp(M, j0, j1, X):
@@ -550,6 +540,7 @@ LANGUAGE_TEMPLATES = {
     "return": "ret:%d",                                                   # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
     "dollarvol": "sum:%d(dollars)",                                       # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
     "smadist": "close~%~sma:%d",
+    "netflow": "sum:%d(flow)",
 }                                                                      # served to the page by /machines (_language): the treemap's presets with a number and a basket's measure read the one table - %d the number, nothing else formatted
 LANGUAGE = {k: (lambda t_: (lambda n: t_.replace("%d", str(int(n)))))(t) for k, t in LANGUAGE_TEMPLATES.items()}
 _METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> value per name (NaN unknown)
@@ -557,7 +548,6 @@ _METRICS = {                                                           # per-nam
     "marketcap": _m_marketcap,
     "price": _m_price,
     "cmf": _m_cmf,
-    "netflow": _m_netflow,
     "rsdown": _m_rsdown,
     "rsup": _m_rsup,
     "beta": _m_beta,

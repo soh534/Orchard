@@ -236,11 +236,13 @@ def _selftest():
         n1b = len(laid)
         ok1 = all(np.array_equal(T1[s], whole(s), equal_nan=True) for s in T1)
         F["c"][:, 5] += 1.0
+        mk = W.hand(["A", "B", "C"], st_, en_, F, member)                 # THE NEXT REPLY IS A NEW WORLD (world.hand copies its arrays: an edit in place never reached the matrix)
         reply[0] = "the next reply"
         T2 = table("sma:2", "sp500", "1D")["vals"]
         new = laid[n1b:]
         ok2 = np.array_equal(T2, whole("sma:2"), equal_nan=True) and not np.array_equal(T2, T1["sma:2"], equal_nan=True)
         F["c"][:, 5] -= 1.0
+        mk = W.hand(["A", "B", "C"], st_, en_, F, member)
     finally:
         MATRIX = None
         dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was

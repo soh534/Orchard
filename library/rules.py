@@ -101,7 +101,7 @@ WORDS = {
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = {"open": ("price", True), "high": ("price", True), "low": ("price", True), "close": ("price", True),
-                "volume": ("volume", True), "dollars": ("dollars", False)}   # THE CANDLE'S OWN PARTS: what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
+                "volume": ("volume", True), "dollars": ("dollars", False), "flow": ("dollars", False)}   # THE CANDLE'S OWN PARTS (the money flow, 2026-11-02: dollars, signed): what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
 BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
 TIMED = ("volume", "dollars", "change of price", "change of volume", "change of dollars")   # what a line measures when its value is an amount over its candle's trading time
