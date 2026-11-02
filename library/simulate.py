@@ -33,6 +33,7 @@ import numpy as np
 import matcher as M
 import exchange_time as XT
 import timeline as TL
+import trades as T
 
 
 @dataclass
@@ -223,6 +224,7 @@ class Run:
         it). `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
         instants = [T for T in _moments(self.strategy, self.names, door, source, self.cal, end) if self.prev is None or T > self.prev]
+        ends = {n: source.ended(n) for n in self.names}           # each name's life's end (Source.ended): None while it lives
         kept = None
         for k, T in enumerate(instants):
             if progress is not None:
@@ -241,6 +243,9 @@ class Run:
                     self.assumed += assumed
                 if self.halted is not None:
                     break
+                self._lives(ends, source, self.prev, T)
+                if self.halted is not None:
+                    break
             door._clock.advance(T)
             if self.one:
                 view = self.books[self.names[0]].clone()
@@ -254,13 +259,37 @@ class Run:
                 self.halted = {"at": T, "why": str(ex)}
                 break
             self._apply(d, T)
+            for n, e in ends.items():
+                if e is not None and e <= T:
+                    self.books[n].orders = []                      # a name whose life has ended takes no orders: none could ever fill
             self.state = d.state
             self.decisions += 1
             self.prev = T
         self._door = None
         if keep_at is not None and kept is None and self.halted is None and self.prev is not None and self.prev <= keep_at:
             kept = self.dumps()
+        if self.halted is None and self.prev is not None:          # a life that ended after the last decision, inside what the data reaches
+            self._lives(ends, source, self.prev, end if end is not None else source.latest(), carry=True)
         return kept
+
+    def _lives(self, ends, source, t0, t1, carry=False):
+        """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): each name whose life ended
+        inside (t0, t1] (Source.ended; t1 None: no bound) - the market carried to its end first when `carry` (past the run's last
+        decision: its resting orders' last fills), then its orders gone and the position it holds closed at its last close
+        (matcher.life_end)."""
+        for n in self.names:
+            e = ends.get(n)
+            b = self.books[n]
+            if e is None or e <= t0 or (t1 is not None and e > t1) or (abs(b.pos) <= 1e-12 and not b.orders):
+                continue
+            try:
+                if carry and b.orders:
+                    b, assumed = M.advance(b, n, t0, e, source, self.cal, self.mode, self.unclear, stats=self.settled)
+                    self.assumed += assumed
+                self.books[n] = M.life_end(b, n, e, source, self.cal)
+            except M.Halt as ex:
+                self.halted = {"at": t0, "why": ("%s: %s" % (n, ex)) if not self.one else str(ex)}
+                return
 
     def _apply(self, d, T):
         if self.one:
@@ -303,6 +332,9 @@ class Run:
             try:
                 book, assumed = M.advance(book.clone(), name, self.prev, until, source, self.cal, self.mode, self.unclear, stats=res.settled)
                 res.assumed += assumed
+                e = source.ended(name)
+                if e is not None and self.prev < e <= until:
+                    book = M.life_end(book, name, e, source, self.cal)   # its life ended on the way: cash at its last close
             except M.Halt as ex:
                 res.halted = {"at": self.prev, "why": str(ex)}
         res.book = book
@@ -595,6 +627,50 @@ def _selftest():
         seq == want and rot.halted is None, str(seq))
     chk("every fill reaches the strategy: a name sold at an open and flat by the next decision still shows its sale (the strategy saw all %d fills)" % len(seq),
         sorted(hi.seen) == sorted((n, f["t"], f["side"]) for n, fs in rot.fills.items() for f in fs), str(sorted(hi.seen)))
+    # ends there; its life's end the end of that trading day). Bought at day 1's open and held, a stop resting far below: closed at day
+    # 5's close, why "ended", its orders gone - and the buy placed once flat at day 5's end gone as placed. Cut at day 3 the life is not
+    # over: held. A sale at the close placed a minute before the cutoff on day 5 fills first (nothing left to close). Alive: held.
+    lt = whole[:6]
+    e5 = XT.stretch(cal, dates[5], dates[5])[1]
+
+    class Hold(Strategy):
+        size = _DAY
+
+        def decide(self, door, book, state):
+            if book.pos == 0 and not book.orders:
+                return Decision(place=(M.Order("BUY", "MOO", qty=1.0, why="turn"),), state=state)
+            if book.pos > 0 and not book.orders:
+                return Decision(place=(M.Order("SELL", "STP", level=1.0, qty=book.pos, why="fixed"),), state=state)
+            return Decision(state=state)
+
+    class SellAtClose(Strategy):
+        size = _DAY
+        before_close = True
+
+        def decide(self, door, book, state):
+            now = door.now()
+            today = XT.wall(now)[:10]
+            if book.pos == 0 and not book.orders and today == dates[1]:
+                return Decision(place=(M.Order("BUY", "MOC", session=cal.open(today), why="turn"),), state=state)
+            if book.pos > 0 and today == dates[5]:
+                return Decision(place=(M.Order("SELL", "MOC", qty=book.pos, session=cal.open(today), why="at the close"),), state=state)
+            return Decision(state=state)
+
+    life = lambda: TL.TapeSource({"T": [(_DAY, lt)]}, ended={"T": e5})
+    fk5 = lambda r: [(_rig_day(f["session"]), f["side"], round(f["price"], 9), f["why"]) for f in r.fills]
+    rL = run(Hold(), "T", life(), cal)
+    chk("A LIFE ENDS: CASH AT ITS LAST CLOSE - bought at day 1's open, held with a stop resting far below; T's life ends with day 5: sold at day 5's close (filled at that close), why ended; its orders gone, the buy placed once flat at the end gone as placed",
+        fk5(rL) == [(dates[1], "BUY", round(lt[1]["o"], 9), "turn"), (dates[5], "SELL", round(lt[5]["c"], 9), "ended")] and rL.fills[-1]["t"] == cal.close(dates[5])
+        and rL.book.pos == 0 and rL.book.orders == [] and rL.halted is None and T.words("ended") == "life ended", (fk5(rL), rL.book.orders, rL.halted))
+    rC = run(Hold(), "T", TL.Truncated(life(), cal, XT.stretch(cal, dates[3], dates[3])[1]), cal)
+    chk("...the data cut at day 3: the life has not ended there - held, no sale",
+        fk5(rC) == [(dates[1], "BUY", round(lt[1]["o"], 9), "turn")] and rC.book.pos == 1.0, fk5(rC))
+    rS = run(SellAtClose(), "T", life(), cal)
+    chk("...a sale at day 5's close placed a minute before its cutoff fills at that close first: the life's end finds nothing left to close",
+        fk5(rS) == [(dates[1], "BUY", round(lt[1]["c"], 9), "turn"), (dates[5], "SELL", round(lt[5]["c"], 9), "at the close")] and rS.book.pos == 0, fk5(rS))
+    rA = run(Hold(), "T", TL.TapeSource({"T": [(_DAY, lt)]}), cal)
+    chk("...a name whose life has not ended keeps its position at its last candle",
+        fk5(rA) == [(dates[1], "BUY", round(lt[1]["o"], 9), "turn")] and rA.book.pos == 1.0, fk5(rA))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

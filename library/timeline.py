@@ -88,6 +88,14 @@ class Source:
         """True for a series that has its closes alone (a cluster's line - library/basket_strategy.py)."""
         return False
 
+    def ended(self, name):
+        """THE MOMENT A SERIES' LIFE ENDED (2026-11-02, the rule of 2026-10-06 in the engine: a held instrument that stops trading is cash
+        at its last close): the end of the last trading day `name` lived - a listing gone inactive (world.facts life), a lifelong cluster
+        ended by a re-forming - or None while it lives. Every source answers for itself, no default: a source that could not say would
+        hold a dead name's slot to the run's end at a frozen price (the 2026-10-05 book bug). The run closes a position held at it
+        (simulate.Run, matcher.life_end)."""
+        raise NotImplementedError("%s does not say when a series' life ended" % type(self).__name__)
+
     def finest(self, name):
         """The size of the finest prices there are (candles.FINEST - a fact of the world, not of the records this source holds: a source
         without them cannot settle what only they can tell)."""
@@ -118,9 +126,9 @@ class Source:
 class TapeSource(Source):
     """Hand-built candles: records = {name: [(size, [candle, ...]), ...]} - each candle {t: its start (a moment) or date: its trading day,
     o h l c v vw n} laid out by the one cut (candles.Rows.of); closes_only = the names that have their closes alone; born = {name: the
-    moment it exists from}."""
+    moment it exists from}; ended = {name: the moment its life ended}."""
 
-    def __init__(self, records=None, closes_only=(), born=None):
+    def __init__(self, records=None, closes_only=(), born=None, ended=None):
         cal = XT.Calendar.xnys()
         C = _c()
         self._r = {}
@@ -130,6 +138,7 @@ class TapeSource(Source):
             self._r[name] = sorted(got, key=lambda g: order.index(g.size))
         self._co = set(closes_only)
         self._born = dict(born or {})
+        self._ended = dict(ended or {})
 
     def records(self, name):
         return self._r.get(name, [])
@@ -142,6 +151,9 @@ class TapeSource(Source):
 
     def born(self, name):
         return self._born.get(name)
+
+    def ended(self, name):
+        return self._ended.get(name)
 
 
 class StoreSource(Source):
@@ -159,6 +171,9 @@ class StoreSource(Source):
     def latest(self):
         return XT.inst(XT.now())
 
+    def ended(self, name):
+        return _c().life_end(name)                                  # a security's life as the world states it
+
 
 class TickerSource(StoreSource):
     """THE BROKER'S AND THE LEDGER'S TICKERS (2026-10-11): a name is a ticker as IBKR says it, read each trading day as the security it named
@@ -168,6 +183,11 @@ class TickerSource(StoreSource):
         if name not in self._recs:
             self._recs[name] = _c().named_records(name)
         return self._recs[name]
+
+    def ended(self, name):
+        """None: a ticker as the broker says it is no security (a later one may carry it) - what became of a holding is the account's own
+        word (the ledger), never the store's."""
+        return None
 
 
 class _Cut:
@@ -245,6 +265,10 @@ class Truncated(Source):
 
     def born(self, name):
         return self._s.born(name)
+
+    def ended(self, name):
+        e = self._s.ended(name)
+        return e if (e is not None and e <= self._cut) else None             # a life that ended after the cut was alive at it
 
     def first(self, name, size):
         return self._s.first(name, size)
@@ -476,6 +500,9 @@ class WithLines(Source):
 
     def born(self, name):
         return None if self._line(name) else self._in.born(name)
+
+    def ended(self, name):
+        return None if self._line(name) else self._in.ended(name)
 
     def closes_only(self, name):
         return True if self._line(name) else self._in.closes_only(name)

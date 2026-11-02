@@ -5107,6 +5107,55 @@
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; }
     log(ok, NAME, note);
   });
+  await step("the lifelong clusters as a strategy's universe: TRADES offers them - unfinished, and said, until the treemap names a clustering with a cadence; chosen, the rule trades every lifelong cluster of the treemap's clustering as it stands (universe, window, size, cadence) with the chart's averaging, its own averaging select after it, the slots after that, the words saying so", async () => {
+    const NAME = "the lifelong clusters as a strategy's universe: TRADES offers them - unfinished, and said, until the treemap names a clustering with a cadence; chosen, the rule trades every lifelong cluster of the treemap's clustering as it stands (universe, window, size, cadence) with the chart's averaging, its own averaging select after it, the slots after that, the words saying so";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, avgWas = $("groupAvg").value, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockOpen.map = true;
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
+      activeInds.push(s50); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/1D") !== undefined && ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000);
+      flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); flush();
+      set("rule", "universe", "lineages");
+      set("rule", "slots", "3");
+      const offered = [...el("rule", "universe").options].some(o => o.value === "lineages" && o.textContent === "the lifelong clusters");
+      const unnamed = ruleServer(d, 0, 10) === null && ed.textContent.includes("set the treemap to lifelong clusters with a cadence");
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)];
+      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); flush();
+      $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      set("rule", "universe", ""); set("rule", "universe", "lineages"); set("rule", "slots", "3");   // chosen again: the treemap's clustering as it stands now
+      const w = comoveWindow("map"), want = { lineages: { g: "cluster", set: $("mapUniverse").value, window: w.win, res: w.res, cadence: cad }, avg: "members" };
+      const rs = ruleServer(d, 0, 10), fs = [...ed.querySelectorAll('[data-p="rule"]')].map(x => x.dataset.f);
+      const chosen = !!rs && canon(rs.universe) === canon(want) && rs.slots === 3 && !!el("rule", "universeAvg") && el("rule", "universeAvg").value === "members"
+        && fs.indexOf("universe") < fs.indexOf("universeAvg") && fs.indexOf("universeAvg") < fs.indexOf("slots");
+      const words = ruleText(d).startsWith("on the lifelong clusters (") && ruleText(d).includes("up to 3 names, 1/3 each") && ed.textContent.includes("re-formed each");
+      set("rule", "universeAvg", "hold");
+      const rs2 = ruleServer(d, 0, 10), avgOwn = !!rs2 && rs2.universe.avg === "hold" && canon(rs2.universe.lineages) === canon(want.lineages) && $("groupAvg").value === "members";
+      ok = offered && unnamed && chosen && words && avgOwn;
+      note = "offered " + offered + " · without a cadence unfinished and said " + unnamed + " · chosen " + chosen + " " + JSON.stringify(rs && rs.universe) + " · words " + words + " (" + ruleText(d).slice(0, 120) + ") · its own averaging, the chart's untouched " + avgOwn;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas;
+      $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, NAME, note);
+  });
   await step("a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand", async () => {
     const NAME = "a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
@@ -6073,7 +6122,7 @@
     } finally { back(); }
   });
 
-  await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % is the members' average move from the entry candle's open to the exit candle's open, by hand from their own 15-minute candles", async () => {
+  await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % by hand from the members' own 15-minute candles: equal at the entry candle's open, back to equal at every next open it holds through (rebalanced each candle), sold at the exit candle's open", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
@@ -6096,20 +6145,27 @@
       const dn = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] >= G[e - 1] && M[e] < G[e];
       const done = R.filter(x => x.why !== "open" && Lc[x.b].date < today);
       const entriesOk = R.filter(x => x.a >= 2 && Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.filter(x => x.b >= 2).every(x => dn(x.b - 1));   // a cross is read from two served candles (the one before it and its own): an entry on the window's second candle crossed on its first, whose predecessor lies before the window - no served value to hold it to (a run starts at the series' first candle)
-      const openAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.o])));
+      const openAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.o]))), closeAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.c])));
       let n = 0, bad = 0; const mism = [];
       for (const x of done.filter(x => x.a >= 0)) {               // entered on the chart: its members' own opens there
-        const ta = Lc[x.a].t, tb = Lc[x.b].t, ea = openAt.map(m => m.get(ta)), eb = openAt.map(m => m.get(tb));
-        if (ea.some(v => v == null) || eb.some(v => v == null)) { continue; }   // a member with no trade in the candle's block: not this check's case
-        const want = 100 * (ea.reduce((acc, v, i) => acc + eb[i] / v, 0) / mem.length - 1);
+        const ta = Lc[x.a].t, tb = Lc[x.b].t, ea = openAt.map(m => m.get(ta)), eb = openAt.map(m => m.get(tb)), ks = [];
+        for (let k = x.a; k <= x.b - 2; k++) { ks.push(k); }       // the decisions it holds through: each candle's end from its entry candle's to the one before the exit's
+        if (ea.some(v => v == null) || eb.some(v => v == null) || ks.some(k => closeAt.some(m => m.get(Lc[k].t) == null) || openAt.some(m => m.get(Lc[k + 1].t) == null))) { continue; }   // a member with no trade in a candle of the trade: not this check's case
+        // through, back to equal at the next open - a buy for the value short of 1/n of its worth at the decision's closes, a sale of the shares over it
+        const q = ea.map(v => (1 / mem.length) / v); let cash = 0;
+        for (const k of ks) {
+          const c = closeAt.map(m => m.get(Lc[k].t)), o = openAt.map(m => m.get(Lc[k + 1].t)), V = cash + q.reduce((acc, qi, i) => acc + qi * c[i], 0);
+          for (let i = 0; i < q.length; i++) { const dl = V / mem.length - q[i] * c[i]; if (dl > 1e-9 * V) { q[i] += dl / o[i]; cash -= dl; } else if (dl < -1e-9 * V) { const s_ = Math.min(q[i], -dl / c[i]); q[i] -= s_; cash += s_ * o[i]; } }
+        }
+        const want = 100 * (cash + q.reduce((acc, qi, i) => acc + qi * eb[i], 0) - 1);
         n++;
         if (Math.abs(x.pct - want) > 1e-6) { bad++; mism.push(nyLabel(ta) + "->" + nyLabel(tb) + " engine " + x.pct.toFixed(4) + " hand " + want.toFixed(4) + " (in " + ea.map(v => v.toFixed(2)).join("/") + " out " + eb.map(v => v.toFixed(2)).join("/") + ")"); }   // a failure's evidence is never cut
       }
       ok = drawnOk && R.length >= 3 && entriesOk && exitsOk && n >= 2 && bad === 0 && sp.startsWith("rule:");
-      note = "drawn at 15 minutes, no refusal=" + drawnOk + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute opens, mismatches " + bad + (mism.length ? " [" + mism.join("; ") + "]" : "");
+      note = "drawn at 15 minutes, no refusal=" + drawnOk + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute candles (back to equal at every next open), mismatches " + bad + (mism.length ? " [" + mism.join("; ") + "]" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
-    log(ok, "basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes, entries after up-crosses, each trade's % by hand from the members' own 15-minute opens", note);
+    log(ok, "basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes, entries after up-crosses, each trade's % by hand from the members' own 15-minute candles, back to equal at every next open it holds through", note);
   });
 
   await step("treemap headers: click charts the ⌀ group average", async () => {

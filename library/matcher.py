@@ -488,6 +488,34 @@ def close_auction(b, session, day, t_close):
     b.orders = [od for od in b.orders if od.session != session]
 
 
+def life_end(book, name, e, src, cal):
+    """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): a name whose life ended at the
+    moment e (Source.ended) trades no more - its orders are gone, and a position it holds is closed at its last close: the closing
+    auction of the last session at or before e it traded in, read as a session's close is read (the close of the stored candle holding
+    the whole session), filled at that close, why "ended". Returns the book."""
+    b = book.clone()
+    b.orders = []
+    if abs(b.pos) <= 1e-12:
+        return b
+    recs = src.records(name)
+    px = None
+    for k, op, cl in XT.sessions_closed_by(cal, e):
+        lv = _Levels(recs, k).get(0)
+        if lv is not None:
+            top = _day_cols(lv, k, op, cl)
+            whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
+            if len(whole):
+                px = float(top["c"][whole[0]])
+                break
+    if px is None:
+        raise Halt("%s: its life ended at %s holding a position, and no session of it has a close" % (name, XT.wall(int(e))))
+    b.seq += 1
+    t = int(cl)
+    od = Order("SELL" if b.pos > 0 else "BUY", "END", None, abs(b.pos), "ended", "DAY", None, (), int(op), b.seq, t)
+    _apply(b, od, px, {"t": t, "t_end": t, "t_open": t, "session": int(op), "res": "close", "coarse": False, "first_of_session": False}, at_open=False)
+    return b
+
+
 UNCLEAR = ("stopped", "held", "halt")
 
 

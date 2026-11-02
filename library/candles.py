@@ -960,6 +960,13 @@ def label_stretches(sid, start, end, ds=None):
     return out
 
 
+def life_end(name, ds=None):
+    """A SECURITY'S LIFE'S END (world.facts life): the end of its last trading day once its listing is inactive or a later security
+    carries its ticker; None while it lives, or for a series that is no security (a group's line)."""
+    m = (ds or dq._load())["by_t"].get(name) if name else None
+    return None if (m is None or m["life"][1] is None) else int(m["life"][1])
+
+
 def series_clock(name, ds=None):
     """THE CLOCK OF A SERIES (2026-10-13, after a 6M window of Sealed Air - taken private in April - was laid from the market's newest slot
     and held its last week alone): the moment a series' time has reached, which its newest candle is laid from. A security whose listing
@@ -967,9 +974,8 @@ def series_clock(name, ds=None):
     (world.facts life: the listing inactive in its reference record, or its ticker carried by a later security) stopped at the end of its
     life - its newest candle is its last. A series that is no security (a group's line) runs on the clock. Nanoseconds."""
     now = XT.now_ns()
-    m = (ds or dq._load())["by_t"].get(name) if name else None
-    end = m["life"][1] if m is not None else None
-    return now if end is None else min(now, int(end))
+    end = life_end(name, ds)
+    return now if end is None else min(now, end)
 
 
 # ---------------------------------------------------------------- A SECURITY'S MINUTES - the one door (2026-10-02)

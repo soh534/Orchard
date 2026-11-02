@@ -690,6 +690,15 @@ def session_at(cal, t):
     return (cal.opens[k], cal.closes[k]) if k >= 0 and int(t) < cal.closes[k] else None
 
 
+def sessions_closed_by(cal, t):
+    """THE SESSIONS CLOSED BY THE MOMENT t, NEWEST FIRST (2026-11-02, the last close of a life that ended): (k - the calendar's own index a
+    record's day is read by -, open, close)."""
+    k = bisect.bisect_right(cal.closes, int(t)) - 1
+    while k >= 0:
+        yield k, cal.opens[k], cal.closes[k]
+        k -= 1
+
+
 def session_for_close(cal, t):
     """The first session whose market-on-close cutoff is not yet past at t: (open, close) - a market-on-close placed at t fills at its
     closing auction. None past the calendar."""

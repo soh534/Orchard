@@ -42,6 +42,7 @@ import dataset_query as dq
 import exchange_time as XT
 import group_line as _gl
 import selection as sel
+import timeline as TL
 import world as _world
 from paths import KEPT
 
@@ -428,6 +429,7 @@ class LineagePath(_gl.Path):
         if self.ended_at is not None:
             L = np.where(self.ends > int(self.ended_at), np.nan, L)
         self.L = L
+        self.Lo = self._opens()                                      # THE INSTRUMENT'S OPEN (2026-11-02): what following the line from the close before is worth at the members' opens
         self.mbase = np.full(n, np.nan)
         self.mref = np.full(n, np.nan)
         if self.b0 is not None:
@@ -461,6 +463,45 @@ class LineagePath(_gl.Path):
     def periods(self):
         """THE MEMBERS OVER TIME: [(the birth they take effect from, their names)] - one per re-forming the lineage lived through."""
         return [(int(b), list(m)) for b, m in zip(self.pbirths.tolist(), self.pmems)]
+
+    def _opens(self):
+        """A LIFELONG CLUSTER'S OPEN (2026-11-02, an instrument with an open and a close: what a book buying it at the open buys into): at
+        each candle j, the line's holdings set at the close before - rebalanced each candle: the level at j - 1 times the mean of each member
+        in force's open / its close at j - 1 (the members priced at both); in a held stretch: the level at its base close times the mean of
+        each held member's open / its close at the base (a member with no open keeps its last close) - scaled as the line is; NaN where the
+        line has no level before it, or the lineage has ended."""
+        O, C, Cf, mask = np.asarray(self.O, dtype=np.float64), np.asarray(self.C, dtype=np.float64), self.last, self.mask
+        n, m = C.shape
+        eqo = np.full(m, np.nan)
+        if m < 2 or self.scale != self.scale:
+            return eqo
+        prev = np.concatenate([np.full((n, 1), np.nan), C[:, :-1]], axis=1)
+        ok = mask & (prev > 0) & (O > 0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            reb = np.where(ok, O / np.where(ok, prev, 1.0), 0.0)
+        cnt = ok.sum(axis=0)
+        eq_prev = np.concatenate([[np.nan], self.eq[:-1]])
+        eqo = np.where(cnt >= 2, eq_prev * reb.sum(axis=0) / np.maximum(cnt, 1), np.nan)   # rebalanced at the close before
+        if self.avg != "rebal":
+            Cprev = np.concatenate([np.full((n, 1), np.nan), Cf[:, :-1]], axis=1)
+            Oeff = np.where(O > 0, O, Cprev)                          # a member with no open keeps its last close
+            bj = self.basej
+            starts_ = [j for j in range(m) if bj[j] >= 0 and (j == 0 or bj[j] != bj[j - 1])]   # each held stretch: the candles sharing one base close
+            for lo in starts_:
+                hi = lo
+                while hi < m and bj[hi] == bj[lo]:
+                    hi += 1
+                base = int(bj[lo])
+                rows = (mask[:, lo] if self.avg == "members" else mask[:, min(self.b0 + 1, m - 1)]) & (Cf[:, base] > 0)
+                if rows.sum() >= 2:
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        eqo[lo:hi] = self.eq[base] * np.mean(Oeff[rows][:, lo:hi] / Cf[rows, base][:, None], axis=0)
+                else:
+                    eqo[lo:hi] = self.eq[base]
+        Lo = eqo * self.scale
+        if self.ended_at is not None:
+            Lo = np.where(self.ends > int(self.ended_at), np.nan, Lo)
+        return Lo
 
     def held(self, q):
         """Is candle q inside a held stretch (rebalanced when its members change: every candle after the line's first base; bought and
@@ -507,12 +548,13 @@ _RANKS = Memo(16)                                 # their places by a line: (lin
 
 
 def lines(g, avg, parts=_c.SESSION):
-    """EVERY LIFELONG CLUSTER'S LINE OF A CLUSTERING (2026-11-02, the universe a rank among them reads): each lineage's own LineagePath (the
-    one definition of its line, under the averaging) over cells sliced from ONE read of every member's candles - {ids, born, ended,
-    starts, ends, L (lineage x slot)}, kept per (grouping, averaging, parts, world, reach)."""
+    """EVERY LIFELONG CLUSTER'S LINE OF A CLUSTERING (2026-11-02, the universe a rank among them reads, the instruments a strategy trades):
+    each lineage's own LineagePath (the one definition of its line, under the averaging) over cells sliced from ONE read of every member's
+    candles - {ids, born, ended, starts, ends, L (its close: lineage x slot), Lo (its open)}, kept per (grouping, averaging, parts, world,
+    reach, the market reply)."""
     cal = XT.Calendar.xnys()
     b = XT.reach(cal, XT.now_ns(), g["res"])
-    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), dq._load_full()["mtime"], int(b), tuple(_c.known_by(b)))   # kept by what it read: the slot under way's candles are the market reply's
+    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), int(b)) + _cells_read(b)
     hit = _LINES.get(key)
     if hit is not None:
         return hit
@@ -531,16 +573,103 @@ def lines(g, avg, parts=_c.SESSION):
         def cells(ids):
             rows = [M.row[t] for t in ids if t in M.row]
             return st, en, O[rows], C[rows], [M.ids[r_] for r_ in rows]
-    Ls, born, ended = [], [], []
+    Ls, Los, born, ended = [], [], [], []
     for lid in lids:
         r = {"kind": "lineage", "set": g["set"], "as_of": int(b) // 1_000_000, "window": g["window"], "res": g["res"], "cadence": g["cadence"], "id": lid}
         P = LineagePath(r, avg, b, parts, cells=cells)
         Ls.append(P.L)
+        Los.append(P.Lo)
         born.append(P.born_at)
         ended.append(P.ended_at)
     out = {"ids": lids, "row": {t: i for i, t in enumerate(lids)}, "born": np.asarray(born, dtype=np.int64), "ended": ended, "starts": st, "ends": en,
-           "L": np.vstack(Ls) if Ls else np.zeros((0, len(st)))}
+           "L": np.vstack(Ls) if Ls else np.zeros((0, len(st))), "Lo": np.vstack(Los) if Los else np.zeros((0, len(st))), "key": key}
     return _LINES.put(key, out)
+
+
+def _cells_read(b):
+    """WHAT THE LINES' CELLS ARE READ FROM (their key): the rig's hand cells, else the world's version and what the market's data reaches
+    by b (candles.known_by: the slot under way's candles are the market reply's)."""
+    return ("rig",) if CELLS is not None else (dq._load_full()["mtime"], tuple(_c.known_by(b)))
+
+
+KEY = sel.GROUP_SIGN                             # A LIFELONG CLUSTER AS AN INSTRUMENT is named by its lineage id behind the group sign
+
+
+class Instruments(TL.Source):
+    """THE LIFELONG CLUSTERS AS INSTRUMENTS (2026-11-02, a rule that trades them): a timeline source serving each lineage KEY + id as its own
+    candles at its clustering's size - its open and its close (lineage.lines: following its line), no high, low or volume - from its first
+    birth (born) to the re-forming that ended it, and its place among them by a line (rank~l(line) tagged with the instrument, the name a
+    rule reads it by); every other name the inner source's."""
+
+    def __init__(self, inner, g, avg, cal):
+        self._in, self.g, self.avg, self.cal = inner, check(g), _gl.check_avg(avg), cal
+        self.X = lines(self.g, self.avg)
+        self._recs = {}
+        self.keys = [KEY + lid for lid in self.X["ids"]]
+
+    def _row(self, name):
+        return self.X["row"].get(name[len(KEY):]) if isinstance(name, str) and name.startswith(KEY) else None
+
+    def rows(self, name):
+        """What it serves for `name` (None: not its own) - an instrument's candles (its open and close where its line has a close), or its
+        place among them by a line (rank~l(line) tagged with it: the place at each candle, None where it has none)."""
+        import indicators as _ind
+        base, tk, _sres = _ind.split_source(name) if isinstance(name, str) else (name, None, None)
+        if isinstance(name, str) and _ind.LINEAGE_RANK in base and tk is not None and self._row(tk) is not None:
+            T = rank_table(self.g, self.avg, base[len(_ind.LINEAGE_RANK):-1])
+            i = T["row"][tk[len(KEY):]]
+            return [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None}
+                    for t, v in zip(T["starts"].tolist(), T["rank"][i].tolist())]
+        i = self._row(name)
+        if i is None:
+            return None
+        L, Lo = self.X["L"][i], self.X["Lo"][i]
+        return [{"t": int(t), "o": (None if o != o else float(o)), "h": None, "l": None, "c": float(c), "v": None, "vw": None, "n": None}
+                for t, o, c in zip(self.X["starts"].tolist(), Lo.tolist(), L.tolist()) if c == c]
+
+    def records(self, name):
+        if name in self._recs:
+            return self._recs[name]
+        rows = self.rows(name)
+        if rows is None:
+            return self._in.records(name)
+        self._recs[name] = [_c.Rows.of(self.g["res"], rows, self.cal)]
+        return self._recs[name]
+
+    def born(self, name):
+        i = self._row(name)
+        return int(self.X["born"][i]) if i is not None else self._in.born(name)
+
+    def ended(self, name):
+        import indicators as _ind
+        if isinstance(name, str) and _ind.LINEAGE_RANK in name:
+            return None
+        i = self._row(name)
+        if i is None:
+            return self._in.ended(name)
+        e = self.X["ended"][i]
+        return None if e is None else int(e)                          # the re-forming that ended it
+
+    def closes_only(self, name):
+        import indicators as _ind
+        if isinstance(name, str) and _ind.LINEAGE_RANK in name:
+            return True
+        return False if self._row(name) is not None else self._in.closes_only(name)
+
+    def latest(self):
+        return self._in.latest()
+
+    def horizon(self):
+        return self._in.horizon()
+
+    def files(self):
+        return self._in.files()
+
+    def first(self, name, size):
+        return TL.Source.first(self, name, size) if (self._row(name) is not None or (isinstance(name, str) and "rank~l(" in name)) else self._in.first(name, size)
+
+    def reach(self, name, k):
+        return TL.Source.reach(self, name, k) if (self._row(name) is not None or (isinstance(name, str) and "rank~l(" in name)) else self._in.reach(name, k)
 
 
 def rank_table(g, avg, spec, parts=_c.SESSION):
@@ -551,7 +680,7 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
     starts, ends, rank (lineage x slot)}."""
     import indicators as _ind
     X = lines(g, avg, parts)
-    key = (sel.packed(g), avg, tuple(parts), dq._load_full()["mtime"], int(X["ends"][-1]) if len(X["ends"]) else 0, tuple(_c.known_by(int(X["ends"][-1]))) if len(X["ends"]) else (), spec)
+    key = (X["key"], spec)                                              # kept by the lines it ranks
     hit = _RANKS.get(key)
     if hit is not None:
         return hit
@@ -690,6 +819,16 @@ def _selftest():
         except ValueError:
             refused = True
         chk("THE AVERAGING IS ONE OF THREE: a yes / no for it refused by name", refused)
+        # A LIFELONG CLUSTER'S OPEN (2026-11-02), by hand on the rig (its opens equal its closes): rebalanced each candle the open of
+        # candle 5 is the level at 4 times the mean of open 5 / close 4 over A B C F; when its members change, the open of candle 7 is the
+        # level at its base (candle 6) times the mean of open 7 / close 6 over A B; bought and held, the open of candle 3 is 100 times the
+        # mean of open 3 / close 1 over A B C
+        mo = lambda mem, j_, b_: float(np.mean([col(t)[j_] / col(t)[b_] for t in mem if col(t)[b_] > 0]))
+        PRb = LineagePath(rX, "rebal", int(en[7]), _c.SESSION)
+        open_ok = (abs(PRb.Lo[5] - PRb.L[4] * mo(["A", "B", "C", "F"], 5, 4)) < 1e-9 and abs(PM.Lo[7] - PM.L[6] * mo(["A", "B"], 7, 6)) < 1e-9
+                   and abs(PH.Lo[3] - 100.0 * mo(["A", "B", "C"], 3, 1)) < 1e-9 and np.isnan(PRb.Lo[0]))
+        chk("A LIFELONG CLUSTER'S OPEN, BY HAND: following the line from the close before at the members' opens - rebalanced at candle 5, held from candle 6's close at 7, bought and held from the birth at 3; none before a level",
+            open_ok, (PRb.Lo.tolist(), PM.Lo.tolist(), PH.Lo.tolist()))
         PY = LineagePath(rY, "rebal", int(en[7]), _c.SESSION)
         _LINES.clear()
         _RANKS.clear()
@@ -710,6 +849,20 @@ def _selftest():
             return {lid_: XR["rank"][XR["row"][lid_], j_] for lid_ in XR["ids"] if XR["rank"][XR["row"][lid_], j_] == XR["rank"][XR["row"][lid_], j_]}
         chk("THE LIFELONG CLUSTERS AS A UNIVERSE (2026-11-02): every lineage's line from one read is its own LineagePath, row for row; their places by the line at a candle - the lineages alive then (born, not ended) ordered by it, 1 the largest - by hand at candles 3 and 7",
             same_lines and len(XL["ids"]) >= 3 and got(7) == places(7) and got(3) == places(3) and len(got(7)) >= 2 and len(got(3)) >= 1, (same_lines, got(7), places(7), got(3), places(3)))
+        # THE LIFELONG CLUSTERS AS INSTRUMENTS (2026-11-02): each lineage served under its key as its own candles - its open (Lo) and close
+        # (its line) where the line has a close -, its place by a line under rank~l(line) tagged with it, its birth and end; a name not its
+        # own the inner source's; the tag's grammar reads a group as an instrument
+        import indicators as _ind
+        INS = Instruments(TL.TapeSource({}), g, "rebal", XT.Calendar.xnys())
+        rows_ok = all(INS.rows(KEY + lid_) == [{"t": int(st[j_]), "o": (None if XL["Lo"][XL["row"][lid_], j_] != XL["Lo"][XL["row"][lid_], j_] else float(XL["Lo"][XL["row"][lid_], j_])), "h": None, "l": None,
+                                                "c": float(XL["L"][XL["row"][lid_], j_]), "v": None, "vw": None, "n": None} for j_ in range(len(st)) if XL["L"][XL["row"][lid_], j_] == XL["L"][XL["row"][lid_], j_]]
+                      for lid_ in XL["ids"])
+        rk_ok = all([r_["c"] for r_ in INS.rows("rank~l(close)~s" + KEY + lid_)] == [None if v_ != v_ else float(v_) for v_ in XR["rank"][XR["row"][lid_]].tolist()] for lid_ in XL["ids"])
+        lid0 = XL["ids"][0]
+        life_ok = all(INS.born(KEY + lid_) == int(XL["born"][XL["row"][lid_]]) and INS.ended(KEY + lid_) == XL["ended"][XL["row"][lid_]] for lid_ in XL["ids"]) and INS.ended("rank~l(close)~s" + KEY + lid0) is None and INS.ended("A") is None and INS.rows("A") is None
+        tag_ok = _ind.split_source("rank~l(close~%~sma:50)~s" + KEY + lid0) == ("rank~l(close~%~sma:50)", KEY + lid0, None) and _ind.split_source("sma:5~s" + KEY + lid0 + "/1W") == ("sma:5", KEY + lid0, "1W")
+        chk("THE LIFELONG CLUSTERS AS INSTRUMENTS: each served as its own candles (its open and its line's close where it has one), its place by a line tagged with it, its birth and the re-forming that ended it; another name the inner source's; the source tag reads a group as an instrument (the inner ~sma of a distance is no tag)",
+            rows_ok and rk_ok and life_ok and tag_ok and any(XL["ended"][i_] is not None for i_ in range(len(XL["ids"]))), (rows_ok, rk_ok, life_ok, tag_ok))
         chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())
         nmX, mkX = P.members_at(P.starts, P.ends)
         nmY, mkY = PY.members_at(PY.starts, PY.ends)
