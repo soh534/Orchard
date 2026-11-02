@@ -55,7 +55,7 @@ def _family(path, *prefixes):
 CHILDREN = (   # THE COMPUTE CHILDREN, ONE TABLE (2026-10-31): each its own interpreter - its own lock - beside the serving worker, at the worker's port + its place here; a request goes to the child whose family takes it, the rest stay with the worker (the page, its ticks, the status)
     ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (p.startswith("/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
     ("world", lambda p: _family(p, "/world", "/wderive", "/predict", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
-    ("engine", lambda p: _family(p, "/backtest")),   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
+    ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
 )
 _CHILD_PORTS = {}      # name -> port: set in _serve() as each child is spawned; empty inside a child (it answers its family itself) and under --compute-off
@@ -1793,6 +1793,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
         # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
         # /backtest?strategy=netflow&W=21&t0=<ms>&t1=<ms>&res=1D | strategy=signal&...&ticker&spec&col&exec&own&side
+        if self.path.startswith("/book"):                  # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
+            from urllib.parse import urlparse, parse_qs
+            import strategy as _eng
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                B = _eng.book_fills((q.get("spec") or [""])[0], (q.get("res") or ["1D"])[0])
+                self._reply(json.dumps(dict(B, instruments=sorted(B["instruments"])), default=str).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
@@ -2641,7 +2653,7 @@ def _selftest():
         named and "outbound" in cap3.getvalue() and "gone" not in cap3.getvalue(), str((named, cap3.getvalue()[-200:])))
     fam = {"/derive?name=beta": "clustering", "/ranking?set=sp500": "clustering", "/setups?x=1": "clustering", "/comove?set=world": "clustering",
            "/gderive?name=dollarvol&kind=sector": "clustering", "/gderive?name=dollarvol&kind=tree": "world", "/world?set=world": "world",
-           "/wderive?x=1": "world", "/predict?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/candles?ticker=A": "candles",
+           "/wderive?x=1": "world", "/predict?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/book?x=1": "engine", "/candles?ticker=A": "candles",
            "/gains?series=a": "candles", "/indicators?ind=sma": "candles", "/profile?src=vol": "candles"}
     took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus"]}
     chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker",
@@ -2756,6 +2768,25 @@ class _Server(http.server.ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def _book_from_worker(wport, spec, res):
+    """A universe strategy's book asked of the worker (which hands the ask to the engine's child), under this ask's job - the page's bar
+    shows the engine's progress; the door's refusal (600 s) is this chip's error, said on the pane."""
+    import derivations as _dv
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    job = getattr(_dv._TL, "job", None)
+    url = "http://127.0.0.1:%d/book?%s" % (wport, urllib.parse.urlencode(dict({"spec": spec, "res": res}, **({"job": job} if job else {}))))
+    try:
+        with urllib.request.urlopen(url, timeout=3600) as r:
+            d = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise ValueError("the engine's child did not give this strategy's book: %s" % ((e.read().decode("utf-8", "replace") or str(e.code))[:200]))
+    if d.get("error"):
+        raise ValueError(d["error"])
+    return d
+
+
 def _serve_compute(port):
     """The COMPUTE child: same code, its own interpreter and GIL, serving the heavy family the
     worker proxies over (/derive, /setups, and their /progress + /cancel); the third child the engine's /backtest (2026-10-29). Spawned and OWNED by
@@ -2769,6 +2800,10 @@ def _serve_compute(port):
     sup = os.environ.get("ORCHARD_SUP_PID")
     if sup and sup.isdigit():
         Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()
+    fam, wport = os.environ.get("ORCHARD_FAMILY"), os.environ.get("ORCHARD_WORKER_PORT")
+    if fam and fam != "engine" and wport and wport.isdigit():   # THE BOOK IS THE ENGINE'S (2026-11-03): a child of another family asks the worker for a universe strategy's book - this child's lock stays free for its family's asks while the engine's child computes
+        import strategy as _eng
+        _eng.BOOK_FROM = lambda spec, res, _w=int(wport): _book_from_worker(_w, spec, res)
     Thread(target=_warm_world, daemon=True).start()   # THE CHILD WARMS ITSELF (2026-10-13): the world and the S&P membership loaded now, not inside the page's first ask (the gate's cold compute child answered its first six derives in 25 s each - the boot's 15 s budget blown by a load every ask then waited on)
     print(f"Orchard compute child at http://127.0.0.1:{port}/  (owned by worker pid {sup})")
     server.serve_forever()
@@ -2799,7 +2834,7 @@ def _serve():
             _cport = PORT + _k
             _free_port(_cport)                       # a straggler child from a hard-killed worker must not hold the port
             subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(_cport)],
-                             env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
+                             env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=_name), cwd=str(HERE))   # the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
             _CHILD_PORTS[_name] = _cport
     worker = "--worker" in sys.argv
     if worker:

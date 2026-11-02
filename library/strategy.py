@@ -29,6 +29,10 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import hashlib
+import json
+import os
+import paths
 import trades as T
 
 CASH = "$CASH"
@@ -379,6 +383,7 @@ def _netflow_runs(cfg, src, cal, end):
 
 _RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and dataset version (memo.py: the request threads share it)
 _BOOKS = Memo(16)                                                # THE BOOK'S FILLS per strategy and data version (book_fills): read by every chart that draws the book's trades
+BOOK_FROM = None                                                 # THE BOOK IS THE ENGINE'S (2026-11-03): in a compute child of another family serve.py sets this to a callable (spec, chart_res) -> the book as the engine's child made it, so a chart's child never computes a book under its own lock
 
 
 def reads_key(cfg):
@@ -416,6 +421,33 @@ def _engine_run(cfg):
     return _RUNS.put(key, out)
 
 
+def _book_path(key):
+    return paths.KEPT / "books" / ("book_" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16] + ".json")
+
+
+def _book_kept(path, key):
+    """THE BOOK KEPT ON DISK (2026-11-03): under `path`, made from exactly `key` (the data version, the sizes read, the reach, the
+    strategy) - read whole by every process of this machine (the engine's child after a restart, the standing server, live and dev alike);
+    None when there is none or it was made from something else."""
+    try:
+        if not path.exists():
+            return None
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if d.get("key") != json.loads(json.dumps(key, default=str)):
+        return None
+    d["instruments"] = set(d["instruments"])
+    return d
+
+
+def _book_keep(path, key, out):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(out, key=key, instruments=sorted(out["instruments"])), default=str), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def book_fills(spec, chart_res):
     """THE BOOK'S TRADES, AS THE FILLS THAT MADE THEM, PER INSTRUMENT (2026-11-03: a chart's boxes are the strategy's trades, never a signal it did not take). A strategy over a universe is ONE book: the rule
     run on every instrument of it (_engine_run) and the slot account over them all (account / trades.value_slots: a signal with no free slot
@@ -438,6 +470,15 @@ def book_fills(spec, chart_res):
     hit = _BOOKS.get(key)
     if hit is not None:
         return hit
+    if BOOK_FROM is not None:                                        # a chart's child: the engine's child makes it (never under this child's lock); the reply kept here by the same key
+        got = BOOK_FROM(spec, chart_res)
+        if got is not None:
+            got["instruments"] = set(got["instruments"])
+            return _BOOKS.put(key, got)
+    path = _book_path(key)
+    kept = _book_kept(path, key)
+    if kept is not None:
+        return _BOOKS.put(key, kept)
     books, halted, _own = _engine_run(cfg)
     names = [tk for tk, _f in books]
     Gb = grid(names, own, int(ds["matrix"]["starts"][0]), cut, _lineage_lines(cfg))   # the book's candles: its own size over the whole history
@@ -448,6 +489,7 @@ def book_fills(spec, chart_res):
     for t_ in acct["notTaken"]:
         not_taken[t_["key"]] = not_taken.get(t_["key"], 0) + 1
     out = {"instruments": set(names), "fills": fills, "notTaken": not_taken, "own": own, "slots": acct.get("slots"), "universe": rule["universe"], "halted": halted}
+    _book_keep(path, key, out)
     return _BOOKS.put(key, out)
 
 
@@ -859,9 +901,41 @@ def _selftest():
         chk("a run past the machine's budget is refused, naming its decisions", refused)
     finally:
         NF.membership = real_mem
+    # THE BOOK IS KEPT, AND RUNS IN THE ENGINE'S CHILD (2026-11-03): a book kept on disk is read back whole under its key and not under
+    # another; a child of another family takes the book its hook gives (the engine's child's) and keeps it by the same key, computing nothing
+    import tempfile as _tf
+    _td = Path(_tf.mkdtemp(prefix="orchard-book-"))
+    try:
+        key_ = (["rig", 1.0], ("reads", "1D"), 1234567890, "rule:x")
+        out_ = {"instruments": {"B", "A"}, "fills": {"A": [{"t": 1, "t_end": 1, "side": "BUY", "qty": 1.0, "price": 10.0, "why": "turn", "order": 3}]}, "notTaken": {"B": 2}, "own": "1D", "slots": 2, "universe": {"list": ["A", "B"]}, "halted": None}
+        pth = _td / "book_rig.json"
+        _book_keep(pth, key_, out_)
+        back = _book_kept(pth, key_)
+        other = _book_kept(pth, (["rig", 2.0], ("reads", "1D"), 1234567890, "rule:x"))
+        chk("a book kept on disk is read back whole under its key - instruments, fills, the signals not taken, slots - and not under another key",
+            back is not None and back["instruments"] == {"A", "B"} and back["fills"] == out_["fills"] and back["notTaken"] == {"B": 2} and back["slots"] == 2 and other is None, (back, other))
+        global BOOK_FROM
+        asked = []
+        real_load, real_from = dq._load, BOOK_FROM
+        dq._load = lambda: {"mtime": ("rig", 3.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}}   # a hand world: the key needs its version alone
+        BOOK_FROM = lambda spec, res: (asked.append((spec, res)), dict(out_, instruments=["A", "B"]))[1]
+        try:
+            import rules as RL
+            sp = RL.encode({"buy": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}], "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}], "slots": 2, "universe": {"list": ["A", "B"]}})
+            _BOOKS.clear()
+            got = book_fills(sp, "1D")
+            again = book_fills(sp, "1D")
+            chk("a child of another family takes the book from its hook (the engine's child's), once per key - asked once, the second ask the kept reply, instruments a set",
+                len(asked) == 1 and asked[0] == (sp, "1D") and got["instruments"] == {"A", "B"} and again is got, (asked, got.get("instruments")))
+        finally:
+            dq._load, BOOK_FROM = real_load, real_from
+            _BOOKS.clear()
+    finally:
+        import shutil as _sh
+        _sh.rmtree(_td, ignore_errors=True)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 12)
+    print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 14)
 
 
 if __name__ == "__main__":

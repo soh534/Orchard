@@ -949,6 +949,7 @@
     const NAME = "the book's trades on every cluster's chart: the leader rule built in the editor (the close over its SMA 50 read as its rank among the lifelong clusters; buy within the top 3, sell outside it; TRADES the lifelong clusters, 3 slots) as a chip on the stack - each pane's boxes are the trades the book took on that cluster - the newest ones, those on the pane's candles - trade for trade (the fills' prices, in order) with the Strategy run's legs on it; SPY's pane draws none and says it is not one the strategy trades; the run names each cluster";
     let ok = false, note = "";
     const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen }, n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    const viewWas = { ...view };
     try {
       _dockOpen.map = true; _dockOpen.chart = true; paint();
       $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
@@ -957,7 +958,7 @@
       const set0 = $("mapUniverse").value;
       await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.cad === cad && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);
       const mT = mapTree();
-      stackMode = "clusters"; paint();
+      stackMode = "clusters"; setView({ a: null, b: "live", res: mT.res, period: "max" }, true); paint();   // the stack at the clustering's own size over the whole history: its lines come from the one kept table (at another size each line is laid file by file - the gate's 1800 s went on 85 of them)
       const lk = [set0, mT.b, mT.win, mT.res, cad].join("|");
       await until(() => { paint(); const L = _lineCache[lk]; return !!(L && L.lineages && L.lineages.length && !L.computing); }, 900000);
       const L = _lineCache[lk];
@@ -987,6 +988,8 @@
       paint();
       const unpack = s2 => { const b64 = s2.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
       const spyTk = held("SPY"), paneTks = [...$("stockBody").querySelectorAll(".cpane")].map(pn => pn.querySelector("b[data-tk]").dataset.tk), lins = paneTks.filter(tk => tk !== spyTk);
+      await new Promise(r => setTimeout(r, 15000));                                 // THE CANDLES KEEP FLOWING WHILE THE BOOK COMPUTES (2026-11-03): the book is the engine child's; a candles ask meanwhile answers in seconds, not behind it
+      const tC = performance.now(); const cFlow = await (await fetch("/candles?ticker=" + encodeURIComponent(spyTk) + "&res=" + mT.res + "&eth=0")).json(); const candlesMs = Math.round(performance.now() - tC), flowing = !!(cFlow.candles && cFlow.candles.length) && candlesMs < 8000;
       const entryOf = frag => Object.entries(_indS.map).filter(([k, e]) => k.includes(frag) && e && !e.loading && e.rects && (spec in e.rects)).map(([k, e]) => e)[0] || null;
       const fragOf = tk => tk === spyTk ? "ticker=" + encodeURIComponent(tk) + "&" : "group=" + encodeURIComponent(tk) + "&";
       const want = Math.min(8, lins.length);                                         // the book is one run: eight panes landed prove every pane reads it (the rest are the suite's clock)
@@ -1010,12 +1013,12 @@
       const es = entryOf(fragOf(spyTk)), spyOk = !!es && (es.rects[spec] || []).length === 0 && /is not one the strategy trades/.test(((es.meta[spec] || {}).notes || [""])[0] || "");
       if (!spyOk) { diffs.push("SPY's pane: " + (es ? JSON.stringify({ meta: es.meta[spec] || null, rects: (es.rects[spec] || []).length }).slice(0, 300) : "no reply with the chip among " + Object.keys(_indS.map).filter(k => k.includes(fragOf(spyTk))).map(k => k.slice(0, 120)).join(" | "))); }
       const traded = Object.keys(byTk), namesOk = traded.length > 0 && traded.every(k => /^\S+ cluster \u00b7 \d+ names \u00b7 since \d{4}-\d\d-\d\d$/.test(names[k] || ""));
-      ok = built && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk;
-      note = "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
+      ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk;
+      note = "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
-      stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+      stackMode = stackWas; setView(viewWas, true); $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
   });
