@@ -607,6 +607,7 @@ def _own_full(ds, m):
 # ---------------------------------------------------------------- THE UNIVERSES' CUBE AT A SIZE (the market-wide table at every size, 2026-11-03)
 UNIVERSES_SET = "@universes"                             # the cube of every security a universe ever held (dataset_query.UNIVERSES), at a size the page asked
 ROOM = 8                                                 # a cube is laid with room for an eighth more names than the universes hold: a name that joins later takes a free row
+JSON_EVERY = 60.0                                        # seconds between the json writes along a lay (the names laid so far serve); a rig sets it to 0
 _CUBES = {}                                              # size -> (its json's mtime, the cube loaded): A VALUE KEPT IN MEMORY, the request threads share it
 _CUBES_LOCK = threading.Lock()
 _WANTED = set()                                          # the sizes this process has marked wanted (the marker touched once)
@@ -719,8 +720,10 @@ def keep_cube(size, log=print):
     lacked last, so the json written along the way serves the old cube's names within its first minute. A row is written whole before its name is listed as laid, so a reader
     never reads a half-laid row; a row laid again over a correction is rewritten under its readers (the correction's new cells beside the
     old for a moment). The json is written every minute along the way: the names laid so far serve, and in a continuation the reach stays
-    the old one until every laid row is continued. Returns {laid, again, continued, lacking, reach, why} - `why` the reason for a new lay,
-    None when continued."""
+    the old one until every laid row is continued; A NEW LAY OVER A CUBE ON DISK SERVES THAT CUBE UNTIL THE NEW ONE HOLDS EVERY NAME IT HAD
+    LAID (2026-11-03: the first minute's json of a relay named 65 names, and the stack's lines were built per ask for the forty minutes the
+    other 2,000 took - a name's file is first brought up to the new session, a second apiece). Returns {laid, again, continued, lacking,
+    reach, why} - `why` the reason for a new lay, None when continued."""
     import candles
     import candle_store as cs
     import dataset_query as dq
@@ -825,7 +828,8 @@ def keep_cube(size, log=print):
                 pending.discard(t)
             else:
                 done["continued"] += 1
-            if time.time() - t_json > 60:                                  # a long lay: the names laid so far serve - whole rows through the new reach, continued rows through the old one until all are
+            held = why is not None and C is not None and not set(C["laid"]) <= set(state["laid"])   # a new lay over a cube on disk: that cube serves until this one holds every name it had laid
+            if time.time() - t_json > JSON_EVERY and not held:              # a long lay: the names laid so far serve - whole rows through the new reach, continued rows through the old one until all are
                 mm.flush()
                 fileio.write_json(j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
                 t_json = time.time()
@@ -951,8 +955,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
             M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1])
         else:
-            if C is None and not flow and b <= final:
-                want(size)                                             # no cube at this size yet, and a settled stretch asked: the data refresh lays one
+            if C is None and not flow and b <= final and len(starts):
+                want(size)                                             # no cube at this size yet, and a settled stretch with slots asked: the data refresh lays one
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
             if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
@@ -1431,9 +1435,19 @@ def _rig_selftest():
             and np.all(VN.vals("c", 0, VN.m)[2:] == 3.0), (r5, C5["names"], sorted(C5["laid"]), VN.view))
         # the builder changed: a new file, the old one named no more
         jd = fileio.read_json(cube_json(hour)); jd["laid_from"] = {"code": "an older builder"}; fileio.write_json(cube_json(hour), jd)
-        r6 = keep_cube(hour, log=lambda *_: None)
+        seen_files, every_was = [], G["JSON_EVERY"]
+        G["JSON_EVERY"] = 0.0
+        rows_plain = _cn.rows
+        _cn.rows = lambda *a_, **k_: (seen_files.append(fileio.read_json(cube_json(hour))["file"]), rows_plain(*a_, **k_))[1]   # what the json names as each row is laid again
+        try:
+            r6 = keep_cube(hour, log=lambda *_: None)
+        finally:
+            _cn.rows, G["JSON_EVERY"] = rows_plain, every_was
         C6 = cube_of(hour)
-        chk("THE BUILDER CHANGED: laid anew into a new file (every name whole again), the json naming it", r6["why"] == "the builder changed" and r6["laid"] == 4 and C6["file"] != C1["file"] and (tdc / hour / C6["file"]).exists(), (r6, C6["file"]))
+        chk("THE BUILDER CHANGED: laid anew into a new file (every name whole again), the json naming it - and THE OLD CUBE SERVED UNTIL THE NEW ONE HELD EVERY NAME IT HAD: the json named the old file "
+            "while each of the four was laid again (written only once all four stood)",
+            r6["why"] == "the builder changed" and r6["laid"] == 4 and C6["file"] != C1["file"] and (tdc / hour / C6["file"]).exists()
+            and len(seen_files) == 4 and all(f_ == C5["file"] for f_ in seen_files), (r6, C6["file"], seen_files))
         two = XT.size_named(2, "hour")
         W = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART, ids=["A"])
         chk("A SIZE WITH NO CUBE: built through the accessor, and marked wanted for the data refresh (the marker beside where its cube will be)",
@@ -1447,8 +1461,10 @@ def _rig_selftest():
             XT.frozen = frozen_was
         settled_c[0] = day_start[3]
         W4 = matrix(ds_c, "full", 0.0, three, day_start[3], day_end[3], EVERY_PART, ids=["A"])        # the day under way: built for the ask, no want
-        chk("A WANT IS A READER'S, FOR A SETTLED STRETCH: a proving server (the frozen world) marks nothing, and the candles under way built for an ask mark nothing",
-            not W3.view and not W4.view and not cube_json(three).with_suffix(".wanted").exists(), sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
+        W5 = matrix(ds_c, "full", 0.0, three, day_end[2], day_start[3], EVERY_PART, ids=["A"])        # between one day's end and the next's start: no slot begins - nothing to want
+        chk("A WANT IS A READER'S, FOR A SETTLED STRETCH WITH SLOTS: a proving server (the frozen world) marks nothing, the candles under way built for an ask mark nothing, "
+            "and a stretch no slot begins in marks nothing",
+            not W3.view and not W4.view and W5.m == 0 and not cube_json(three).with_suffix(".wanted").exists(), sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
     finally:
         _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
         _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
