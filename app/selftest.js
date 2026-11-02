@@ -73,7 +73,8 @@
   const execUI = (set, d, entry, exit) => { d.rule.buy.forEach((_ln, i) => set("buy." + i, "exec", entry)); d.rule.sell.forEach((_ln, i) => set("sell." + i, "exec", exit)); };   // the same through each line's own select in the editor
   const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
-  const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
+  const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);
+  const mapFrameIs = (predicate, ms) => until(() => mapLanded() && predicate(), ms || 60000);   // THE TREEMAP'S CURRENT FRAME (2026-11-02): the frame asked is the frame drawn (no reply on its way, no job) and it is the one meant - a held frame that happens to match (the sector map sized by the measure before) is never read   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
   const mapStamp = a => { const m = $("map"); return m ? m.getAttribute("data-" + a) : null; };   // treemap frame stamp: asof (cursor date | "live") · group · focus · live · rows
   const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
@@ -219,7 +220,7 @@
   // legend (four "·" separators), and the solid-outlined (top 20%) / dashed (bottom 20%) tile
   // counts must equal the readout's own rounded band boundaries over the drawn tiles exactly.
   await step("rank-band readout == on-map cohort marks", async () => {
-    paint();
+    paint(); await mapFrameIs(() => $("map").querySelectorAll("g.leaf").length > 10);   // the current frame (a held one sized by another measure carries another ranking)
     const legT = $("legBands");
     const shown = legT.style.display !== "none" && /\((\d+)(?:[–-](\d+))? ea\)/.test(legT.textContent);
     if (!shown) { log(true, "rank-band readout == on-map cohort marks", "readout hidden this frame (too few names / ego) — nothing to mark"); return; }
@@ -944,7 +945,7 @@
       for (const k of Object.keys(_superCache)) { delete _superCache[k]; }   // the sets asked afresh
       window.fetch = (u, o) => String(u).startsWith("/superclusters?") ? held.then(() => fetch0(u, o)) : fetch0(u, o);   // RIGGED: the sets' reply is held while this stands - the waiting frame is the only frame (the wait exists by construction)
       $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      await until(() => $("map").querySelectorAll("g.leaf").length > 50, 60000); paint();   // the frame with tiles
+      await mapFrameIs(() => mapStamp("group") === "super" && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint();   // the grouping's own frame with tiles (the frame before it - the sector map - has tiles too)
       const top = topOf(), leaves = [...$("map").querySelectorAll("g.leaf")];
       const oneWaiting = top.length === 1 && !!(top[0].data && top[0].data.waiting && top[0].data.container) && /^superclusters: .*computing on the server/.test(top[0].data.name || "");
       const allUnder = leaves.length > 50 && leaves.every(g => { const d = d3.select(g).datum(); return d && d.parent === top[0]; });
@@ -1384,14 +1385,14 @@
     const wasGroup = $("mapGroup").value, wasSel = selectedTicker;
     let threw = null, tiles0 = null;
     $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true })); flush();
-    try { selectedTicker = null; paint(); tiles0 = document.querySelectorAll("#map .leaf").length; }
+    try { selectedTicker = null; paint(); await mapFrameIs(() => mapStamp("group") === "ego"); tiles0 = document.querySelectorAll("#map .leaf").length; }   // the ego grouping's own frame (the frame before it has tiles)
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
     const cand = INSTR[ID.AMAT];                     // AMAT by its permanent id (2026-10-18: INSTR.AMAT was gone since tickers became ids, and the fallback - the first stock listed - read Agilent's crowd, whose bands moved with the data)   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
     if (cand) {
       selectedTicker = cand.t; paint();
-      await awaitFrame(() => mapStamp("focus") === cand.t && [...document.querySelectorAll("#map .leaf")].some(el => { const dd = d3.select(el).datum(); return !!(dd && dd.data && dd.data.row && dd.data.row.ego); }), 30000);   // the crowd is server-computed (egoGet) — wait for THIS focus's crowd itself (2026-10-18: "more than 3 tiles" was met by the frame before it, and on the gate's cold server the step read before the crowd landed)
+      await mapFrameIs(() => mapStamp("focus") === cand.t && [...document.querySelectorAll("#map .leaf")].some(el => { const dd = d3.select(el).datum(); return !!(dd && dd.data && dd.data.row && dd.data.row.ego); }), 30000);   // the crowd is server-computed (egoGet) — wait for THIS focus's crowd itself (2026-10-18: "more than 3 tiles" was met by the frame before it, and on the gate's cold server the step read before the crowd landed)
       // NOT a left-to-right x sweep: a treemap WRAPS tiles into columns, so a 0.59 can sit directly
       // above a 0.70 at the same x. What the sort actually guarantees, and all that is honest to
       // assert: bands run strongest-first, and within a band the PLACEMENT SEQUENCE descends by
@@ -1418,7 +1419,7 @@
       const byCap = read(), capOk = ok(byCap);
       const wasSize = $("sizeMetric").value;
       $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      await awaitFrame(() => mapStamp("size") === "cmw" && mapStamp("focus") === cand.t, 8000);   // cmw is a server size metric — wait for the cmw-sized frame before measuring areas, or byWeight reads the stale mcap layout
+      await mapFrameIs(() => mapStamp("size") === "cmw" && mapStamp("focus") === cand.t);   // cmw is a server size metric — wait for the cmw-sized frame before measuring areas, or byWeight reads the stale mcap layout
       const byWeight = read(), wtOk = ok(byWeight);
       $("sizeMetric").value = wasSize; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint();
       orderOk = capOk && wtOk;
@@ -1959,7 +1960,7 @@
     panelOpen = false; 
     if (rankOn()) { setRank(false); }
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-    await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 8000);
+    await mapFrameIs(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50);
     const tk = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t);
     const sec = new Set(tk());
     $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush(); setOrder("tree"); paint();
@@ -2137,13 +2138,13 @@
       setRank(true); paint(); const logHid = $("sizeLog").parentElement.style.display === "none"; setRank(false); paint();
       okCtl = okCtl && logHid && $("sizeLog").parentElement.style.display !== "none";   // log exists only under "area"
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      const tSec = performance.now(); const secLanded = await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 60000); notes.push("sector frame landed=" + secLanded + " in " + Math.round(performance.now() - tSec) / 1000 + " s");   // a cold server's first sector frame (its territory scores) took longer than 8 s
+      const tSec = performance.now(); const secLanded = await mapFrameIs(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 60000); notes.push("sector frame landed=" + secLanded + " in " + Math.round(performance.now() - tSec) / 1000 + " s");   // a cold server's first sector frame (its territory scores) took longer than 8 s
       const sec = new Set([...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t));
       let top = topOf();
       const gics = top.map(c => GICS_ORDER.indexOf(c.data.name)); okSec = top.length >= 8 && nonDec(gics);   // sectors in GICS order
       setOrder("alpha"); paint(); top = topOf(); okSec = okSec && alphaOk(top.map(c => c.data.name)); setOrder("tree");
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
+      await until(() => mapLanded() && mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
       const wm = comoveWindow("map"), ent = mapTree().tree;
       const own = {}, walkOrder = []; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = (nd.atoms || []).filter(t2 => sec.has(t2)); if (own[nd.id].length) { walkOrder.push(nd.id); } } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
       const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
