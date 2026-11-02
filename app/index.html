@@ -940,7 +940,7 @@
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:var(--watch-ink)" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
-    <select id="groupAvg" style="font-size:11px;display:none" title="a GROUP AVERAGE's line: rebalanced at each candle of the size it was chosen from (each candle the members' changes averaged) or bought and held (equal dollars in every member on the line's first day, never traded after - the basket's actual value)"><option value="rebal">rebalanced each candle</option><option value="hold">bought and held</option></select>
+    <select id="groupAvg" style="font-size:11px;display:none" title="HOW A GROUP'S LINE HOLDS ITS MEMBERS (one choice for every group line the chart area shows - a strategy that trades the group follows it): rebalanced each candle (each candle the members' changes averaged); rebalanced when its members change (equal weights set at each re-forming of a lifelong cluster, held between - a group whose members never change has none to offer); bought and held (equal dollars in every member at its birth, never traded after - the basket's actual value)"><option value="rebal">rebalanced each candle</option><option value="members">rebalanced when its members change</option><option value="hold">bought and held</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); closes (a line through the closing prices only - and the swings, their readers and the Signal test then read closes only too: no pivot from a spike that did not hold, events judged and filled on the close; the wiggle and the ATR keep their real-range size); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">closes</option><option value="vwap">VWAP</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="show the NASDAQ-100 (QQQ) chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from QQQ's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showNdq"> QQQ</label>
     <label style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="show SPY (the S&amp;P 500) in its own pane above the stock, as the QQQ pane shows QQQ: same dates, its own price scale; an indicator added 'on SPY' draws there"><input type="checkbox" id="showSpy"> SPY</label>
@@ -2324,7 +2324,7 @@ function lazyStore(urlOf, land, onLand, opts) {
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
 function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the daily-family series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
-  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&recipe=" + s.recipe + "&res=" + res + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : "") + (own === "hold" ? "&avg=hold" : ""); }   // a ⌀ group is its RECIPE (library/selection.py, 2026-10-08): the server computes its members as of its close, its past and its first session - the page never hands over names
+  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&recipe=" + s.recipe + "&res=" + res + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : "") + (own === "hold" || own === "members" ? "&avg=" + own : ""); }   // a ⌀ group is its RECIPE (library/selection.py, 2026-10-08): the server computes its members as of its close, its past and its first session - the page never hands over names
   return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : "") + (eth ? "&eth=" + eth : "") + (own ? "&own=" + own : "");   // the window's stretch of moments, epoch ms (2026-10-11: a window is time, never dates)
 }
 // THE SERIES ADDRESS = six slots (tk, res, start, end, eth, own), always passed in their positions so a
@@ -4582,7 +4582,7 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
     const html = L.stack === "sectors" ? `SECTOR ROTATION <span style="color:var(--ink-5)">· 11 SPDR ETFs · ranked by the gap vs SPY · best → worst</span>`
       : L.linOn ? `LIFELONG CLUSTERS <span style="color:var(--ink-5)">· ${L.nLin} lineages alive at ${nyLabel(L.mT.b)} · re-formed every ${sizeWords(L.mT.cad)} · ranked by the gap vs SPY · best → worst${L.linNote}</span>`
       : `CLUSTERS <span style="color:var(--ink-5)">· ${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst${L.linNote}</span>`;
-    return { html, title: "", groupAvg: false, watch: null };
+    return { html, title: "", watch: null };
   }
   const t = L.t, inst = INSTR[t], own = R0.own, ownE = own ? (R0.st || null) : null, masked = !!(_quiz && !_quiz.revealed);
   const sg = inst.synth ? ((R0.st && R0.st.members) ? R0.st : servedGroup(t)) : null;   // a ⌀ group's served facts: the drawn entry's, else any landed entry of its recipe (THE SERVED FACTS ARE THE REPLY'S, 2026-10-27)
@@ -4591,7 +4591,7 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
       + ownBadgeHtml(t, own, ownE);
   const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, src: inst.src }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " members chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const canWatch = !masked && !inst.synth, persisted = _permWatch.has(t);   // the button TOGGLES: ☆ add when off the list, ★ remove when on it. Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
-  return { html, title, groupAvg: !!inst.synth, watch: canWatch ? { tk: t, persisted } : null };
+  return { html, title, watch: canWatch ? { tk: t, persisted } : null };
 }
 function chartRangeHtml(L, R0, ordered, G) {       // THE RANGE LINE: the lead's window and gain; what is still on its way
   const stillN = ordered.filter(r => !r.bv || r.pending).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading
@@ -4612,13 +4612,15 @@ derivedNames({                                     // THE LEAD CHART'S BAR SPACE
 uiView("the chart list", () => {                     // THE LIST'S VIEW: the header, the blocks in the served order (made once, moved only when the order moves them), the range line
   const M = chartListModel.value;
   if (!M) { return null; }
-  return { ordered: M.ordered, lead: M.L.lead, shared: !M.L.stack, head: M.head, range: M.range };
+  const grp = ts => ({ any: ts.some(t => INSTR[t] && INSTR[t].synth), changes: ts.some(t => INSTR[t] && INSTR[t].changes) });   // the group lines the area shows: any, and any whose members change
+  return { ordered: M.ordered, lead: M.L.lead, shared: !M.L.stack, head: M.head, range: M.range, groups: grp(M.ordered) };
 }, V => {
   const body = $("stockBody"), keep = new Set(V ? V.ordered : []);
   for (const [tk, ch] of _charts) { if (!keep.has(tk)) { chartGone(ch); } }   // a chart no longer listed: its block and its views go (its asks went with the list's need)
   if (!V) { $("stockRange").textContent = ""; return; }
   $("stockTk").innerHTML = V.head.html; $("stockTk").title = V.head.title;
-  $("groupAvg").style.display = V.head.groupAvg ? "" : "none";   // the group's averaging switch: only beside a group average (the conjuring law)
+  $("groupAvg").style.display = V.groups.any ? "" : "none";   // THE GROUP'S AVERAGING, ONE FOR THE AREA (2026-11-02): beside any group line the area shows - the single chart's or a stack's (the conjuring law)
+  $("groupAvg").querySelector('option[value="members"]').disabled = !V.groups.changes;   // offered where a group's members change (a lifelong cluster): elsewhere it is bought and held
   $("watchAdd").style.display = V.head.watch ? "" : "none";
   if (V.head.watch) {
     const wa = $("watchAdd"), p = V.head.watch.persisted, t = V.head.watch.tk;
@@ -5158,7 +5160,7 @@ $("indChips").addEventListener("click", e => {
   }
   
 });
-$("groupAvg").addEventListener("change", () => { say("group average: " + ($("groupAvg").value === "hold" ? "bought and held from the open of the candle after the one it was chosen from" : "rebalanced at each candle of the size it was chosen from")); });
+$("groupAvg").addEventListener("change", () => { say("a group's line: " + ({ hold: "bought and held from its birth", members: "rebalanced when its members change - equal weights at each re-forming, held between", rebal: "rebalanced at each candle of the size it was chosen from" })[$("groupAvg").value]); });
 $("ownMode").addEventListener("change", () => { _viewSig = ""; say(ownModeKind() ? "own-moves chart: price ÷ " + $("ownMode").selectedOptions[0].textContent.replace("÷ ", "") + " · anchored at the stock's first bar · P/E & $ readouts use the real price" : "raw price chart"); });
 $("viewMode").addEventListener("change", e => { e.target.blur(); });   // candles <-> line <-> curves
 $("yLockBtn").addEventListener("click", () => {   // freeze / release the vertical price range (scrub without rescaling)
@@ -5205,9 +5207,9 @@ const GICS_ORDER = ["Energy", "Materials", "Industrials", "Consumer Discretionar
 const PAIR_CUT = 0.38;                             // the treemap's ego band label / status "co-moves (≥ 0.38)" (comove.PAIR_CUT)
 const OWN_LABEL = { rspy: "SPY", rpair: "pairwise" };
 function ownLabel(kind) { return OWN_LABEL[kind] || kind; }
-function groupLens(t) {                            // a GROUP's averaging on its series address (2026-10-04): bought and held rides the lens slot ("hold"); rebalanced daily is the plain address
-  const s = INSTR[t];
-  return (s && s.synth && $("groupAvg").value === "hold") ? "hold" : null;   // at every candle size (2026-10-07: a group's intraday line)
+function groupLens(t) {                            // a GROUP's averaging on its series address (2026-10-04; one of three 2026-11-02): rebalanced when its members change and bought and held ride the lens slot; rebalanced each candle is the plain address
+  const s = INSTR[t], v = $("groupAvg").value;   // a control's value is its field (app/core.js bind): a tracked read - a stack's panes ask again when it changes
+  return (s && s.synth && v !== "rebal") ? v : null;   // at every candle size (2026-10-07: a group's intraday line)
 }
 function chartOwn(t) {                             // the lens the chart's series address carries for tk: the select's pick, on a DAILY-FAMILY view of a stock — a ⌀ group has no lens (its candles are a server composite), intraday has none (a residual has no intrabar truth: the server refuses it, and the header says so instead of asking)
   const kind = ownModeKind(), s = INSTR[t];
@@ -8594,7 +8596,7 @@ function memberColors(n) {
 function groupInstr(name, recipe, srcLbl) {
   const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
   if (!INSTR[key] || INSTR[key].recipe !== rec) {
-    INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec });
+    INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
   }
   return key;
 }

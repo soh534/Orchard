@@ -9,7 +9,10 @@ every candle size.
   OF THAT SIZE: at every candle's end the level is the previous end's level times the mean of the members' close / previous close over
   the members priced at both (fewer than two: no value; the next candle compounds from the level held), the whole path scaled so the
   birth candle's end reads 100 (the line carries its whole past: prices before the basket existed are not
-  forward-looking, only trading there would be). BOUGHT AND HELD (`hold`): one unit of every member priced at the birth, each worth 100
+  forward-looking, only trading there would be). THE AVERAGING (`avg`, 2026-11-02: one of AVGS, travelling with the group
+  wherever its line is read): 'rebal' the rebalanced line above; 'members' rebalanced when its members change - equal weights set at each
+  re-forming, held between (a group chosen at a moment has its birth for its only re-forming: bought and held); 'hold' BOUGHT AND HELD
+  (`hold`): one unit of every member priced at the birth, each worth 100
   there; from the next candle on, 100 times the mean of each member's last price / its birth close (a member that stops trading keeps
   its last close); before and at the birth, the rebalanced past scaled to 100 at the birth. The purchase - the open of the first candle
   of the recipe's size beginning at or after the moment - is the first TRADE in the instrument, the engine's and the book's, never the line's origin: a circle chosen at
@@ -26,8 +29,8 @@ every candle size.
   index or not; a stretch reaching the clock is the matrix's own business - the settled stretch kept, the slot under way built from the
   feed's tail), so the candle under way is the line's too.
 
-  columns(recipe, hold, size, t0, t1, parts) -> {start, end, c (closes alone)}     candles(...) -> the one candle dict (candles.dicts)
-  records(recipe, hold) -> the engine's records of the line (candles.LineRecord at the recipe's size and at the finest size)
+  columns(recipe, avg, size, t0, t1, parts) -> {start, end, c (closes alone)}     candles(...) -> the one candle dict (candles.dicts)
+  records(recipe, avg) -> the engine's records of the line (candles.LineRecord at the recipe's size and at the finest size)
 
 Run: python group_line.py (rigs on matrices built in memory)."""
 import sys
@@ -67,16 +70,27 @@ def _mean_ratio(num, den, ok):
     return np.where(cnt >= 2, r.sum(axis=0) / np.maximum(cnt, 1), np.nan)
 
 
+AVGS = ("rebal", "members", "hold")                    # A GROUP'S AVERAGING (2026-11-02): rebalanced each candle, rebalanced when its members change, bought and held
+
+
+def check_avg(avg):
+    """A group's averaging, refused by name when it is none of the three."""
+    if avg not in AVGS:
+        raise ValueError("a group's line is rebalanced each candle (rebal), rebalanced when its members change (members) or bought and held (hold), not %r" % (avg,))
+    return avg
+
+
 class Path:
     """THE LINE AT ITS RECIPE'S SIZE over the whole history to the moment b: the candles' starts and ends, the members' opens and closes
     (n x m), the level at each candle's end (`L`, NaN where none), and what the inside rule needs - the rebalanced levels before scaling
     (`eq`), the scale (`scale`), the purchase slot (`p`, None when none has begun by b), the members bought and their purchase opens
     (`base`, NaN for a member not bought) and `hold`."""
 
-    def __init__(self, recipe, hold, b, parts):
+    def __init__(self, recipe, avg, b, parts):
         r = sel.check(recipe)
         self.ids = sel.members(r)
-        self.hold = bool(hold)
+        self.avg = check_avg(avg)
+        self.hold = self.avg in ("hold", "members")                   # a group chosen at a moment: its birth is its only re-forming - rebalanced when its members change is bought and held
         self.born_at = sel.born(r)
         ds = dq._load()                                               # the line's candles in the world as it stands (today's units; the members were chosen as of the recipe's moment)
         mx = ds["matrix"]
@@ -124,6 +138,11 @@ class Path:
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
 
+    def held(self, q):
+        """Is candle q of the recipe's size inside a held stretch - its value the members' last prices against a base close, not a
+        rebalanced step (the inside rule reads it so)."""
+        return self.hold and self.b0 is not None and q > self.b0
+
     def members_at(self, starts, ends):
         """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - a group chosen at a moment holds
         its names at every candle (the basket is those names, its past and after)."""
@@ -147,34 +166,34 @@ class Path:
 
 
 PATHS_BUDGET = 512 * 1024 ** 2                                   # bytes of the lines' paths kept in memory
-_PATHS = Memo(budget=PATHS_BUDGET, weigh=lambda P: P.nbytes)     # (recipe, hold, parts, the moment reached, the dataset) -> its Path (memo.py: the request threads share it; bounded by its bytes alone - a count evicted a stack's own lines)
-_FIRSTS = Memo(256)                                              # (recipe, hold, size, parts, the dataset) -> the line's first candle of that size (first_moment)
+_PATHS = Memo(budget=PATHS_BUDGET, weigh=lambda P: P.nbytes)     # (recipe, avg, parts, the moment reached, the dataset) -> its Path (memo.py: the request threads share it; bounded by its bytes alone - a count evicted a stack's own lines)
+_FIRSTS = Memo(256)                                              # (recipe, avg, size, parts, the dataset) -> the line's first candle of that size (first_moment)
 _MISS = object()
 
 
-def path(recipe, hold, b, parts):
-    key = (sel.encode(recipe), bool(hold), tuple(parts), int(b), dq._load_full()["mtime"])
+def path(recipe, avg, b, parts):
+    key = (sel.encode(recipe), check_avg(avg), tuple(parts), int(b), dq._load_full()["mtime"])
     hit = _PATHS.get(key)
     if hit is not None:
         return hit
     if sel.check(recipe)["kind"] == "lineage":                         # THE LINEAGE'S PATH (2026-10-30, library/lineage.py): the same shape, the members of each period
         import lineage as _ln
-        P = _ln.LineagePath(recipe, hold, b, parts)
+        P = _ln.LineagePath(recipe, avg, b, parts)
     else:
-        P = Path(recipe, hold, b, parts)
+        P = Path(recipe, avg, b, parts)
     if int(b) > _c.settled_through() * 1_000_000:
         return P                                                      # THE SLOT UNDER WAY IS NEVER KEPT (2026-10-31): a path holding candles the store can still write is built for the ask - its final candles come from the matrix's kept piece
     return _PATHS.put(key, P)
 
 
-def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
+def columns(recipe, avg, size, t0=None, t1=None, parts=_c.SESSION):
     """THE LINE'S CANDLES OF `size` OVER [t0, t1) (nanoseconds; None open) as columns {start, end, c} - closes alone (o h l v vw NaN, n 0):
     at each candle's end the path's level when no candle of the recipe's size is under way there, else the inside rule over the members'
     candles of `size` since that candle began."""
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     reach = lambda size_: XT.reach(cal, now, size_)                   # the moment the data reaches (exchange_time.reach, 2026-10-31): the slot under way, filled so far; nothing under way, the last slot's end
-    P = path(recipe, hold, reach(sel.check(recipe)["res"]), parts)
+    P = path(recipe, avg, reach(sel.check(recipe)["res"]), parts)
     b = reach(size) if t1 is None else min(int(t1), reach(size))
     starts_r, ends_r = P.starts, P.ends
     m_r = len(starts_r)
@@ -209,7 +228,7 @@ def columns(recipe, hold, size, t0=None, t1=None, parts=_c.SESSION):
         inside = np.full(len(starts), np.nan)
         for qq in np.unique(q[under]):
             sel_ = under & (q == qq)
-            if P.hold and P.b0 is not None and qq > P.b0:                # held from the candle after the birth
+            if P.held(int(qq)):                                       # a held stretch: the members' last prices against its base close
                 before = P.last[:, qq - 1][:, None] if qq >= 1 else np.full((C.shape[0], 1), np.nan)
                 last = np.where(idx >= 0, px, before)                 # held: a member's last price by then - its candle inside the one under way, else its last close before it
                 inside[sel_] = P.inside(int(qq), last[:, sel_], ~np.isnan(last[:, sel_]))
@@ -254,7 +273,7 @@ def of_members(recipe, spec, size, starts_ms, ends_ms, parts):
     import rules as _rl
     how = _rl.group_take(spec)
     r = sel.check(recipe)
-    P = path(r, False, XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"]), parts)
+    P = path(r, "rebal", XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"]), parts)   # the members in force: whatever the averaging
     st = np.asarray([int(t) * 1_000_000 for t in starts_ms], dtype=np.int64)
     names, mask = P.members_at(st, np.asarray([int(t) * 1_000_000 for t in ends_ms], dtype=np.int64))
     T = _f.table(spec, r["set"], size, parts, _f.MATRIX)
@@ -270,40 +289,40 @@ def of_members(recipe, spec, size, starts_ms, ends_ms, parts):
     return [None if v != v else float(v) for v in out.tolist()]
 
 
-def candles(recipe, hold, size, t0=None, t1=None, eth="0"):
+def candles(recipe, avg, size, t0=None, t1=None, eth="0"):
     """The line's candles of `size` over [t0, t1) as the one candle dict (candles.dicts), the parts of the trading day the chart shows.
     THE MEMBERS' LINES ARE A LAYER (2026-10-30): a candle reply is candles; the members' lines are served by member_lines on the same
     arguments (the single chart's context, asked by it alone - a stack of eighty circles asks for the lines alone)."""
     parts, _pool = _c.parts_of_eth(eth)
-    return _c.dicts(columns(recipe, hold, size, t0, t1, parts))
+    return _c.dicts(columns(recipe, avg, size, t0, t1, parts))
 
 
-def member_lines(recipe, hold, size, t0=None, t1=None, eth="0"):
+def member_lines(recipe, avg, size, t0=None, t1=None, eth="0"):
     """THE MEMBERS' LINES (EACH MEMBER'S LINE BESIDE THE AVERAGE, 2026-10-27; a layer of its own 2026-10-30): each member's own line in the
     line's units at the candles of `size` over [t0, t1) - the same columns `candles` hands back for these arguments, so the arrays align
     with the candles by construction. {"members": the ids in the arrays' order, "m": [[the level or None per candle] per member]}."""
     parts, _pool = _c.parts_of_eth(eth)
-    cols = columns(recipe, hold, size, t0, t1, parts)
+    cols = columns(recipe, avg, size, t0, t1, parts)
     M = cols["m"]
     return {"members": list(cols["ids"]), "m": [[None if v != v else float(v) for v in M[j].tolist()] for j in range(M.shape[0])]}
 
 
-def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
+def first_moment(recipe, avg, size, parts=_c.SESSION, rows=None, t0=None):
     """THE LINE'S FIRST CANDLE OF A SIZE (2026-10-29, a chart that would not scroll back past a circle's birth): the start (epoch ms)
     of the first candle of `size` with a level - the line's own first candle, by the one rule its candles are laid by (columns from the
     history's start), the same whatever stretch a chart shows. A line has its past before its birth, so its first candle is never the
-    birth. Kept per recipe, hold, size and parts for the world as it stands. None when the line has no candle of that size.
+    birth. Kept per recipe, averaging, size and parts for the world as it stands. None when the line has no candle of that size.
     WITHOUT A SECOND PASS (the same evening: a sector's reply computed its line twice): `rows` and `t0` are the caller's own reply and
     the start it asked from - a reply that began at or before the history's start already holds the first candle; otherwise the rule
     is run over a stretch from the history's start that doubles until a candle appears (cheap where the data begins early)."""
-    key = (sel.encode(recipe), bool(hold), size, tuple(parts), dq._load_full()["mtime"])
+    key = (sel.encode(recipe), check_avg(avg), size, tuple(parts), dq._load_full()["mtime"])
     hit = _FIRSTS.get(key, _MISS)
     if hit is not _MISS:
         return hit
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     r = sel.check(recipe)
-    P = path(r, hold, XT.reach(cal, now, r["res"]), parts)
+    P = path(r, avg, XT.reach(cal, now, r["res"]), parts)
     if rows is not None and len(P.starts) and (t0 is None or int(t0) <= int(P.starts[0])):
         out = int(rows[0]["t"]) if len(rows) else None
     else:
@@ -312,7 +331,7 @@ def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
         if len(held):
             a0, t1, end = int(P.starts[0]), int(P.ends[int(held[0])]) + 1, int(P.ends[-1])
             while True:
-                cols = columns(recipe, hold, size, None, t1, parts)
+                cols = columns(recipe, avg, size, None, t1, parts)
                 if len(cols["start"]):
                     out = int(cols["start"][0]) // 1_000_000
                     break
@@ -322,13 +341,13 @@ def first_moment(recipe, hold, size, parts=_c.SESSION, rows=None, t0=None):
     return _FIRSTS.put(key, out)
 
 
-def records(recipe, hold):
+def records(recipe, avg):
     """THE ENGINE'S RECORDS OF THE LINE: its candles at the recipe's size and at the finest size there is (the door builds every other
     size from them, as a security's), worked out for the trading days asked (candles.LineRecord); the files they read are the members'."""
     r = sel.check(recipe)
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
-    P = path(r, hold, XT.reach(cal, now, r["res"]), _c.SESSION)
+    P = path(r, avg, XT.reach(cal, now, r["res"]), _c.SESSION)
     held = np.flatnonzero(~np.isnan(P.L))
     first_start = int(P.starts[held[0]]) if len(held) else None                                  # the first candle with a level
     first_inside = int(P.starts[held[0] + 1]) if len(held) and held[0] + 1 < len(P.starts) else None   # the first candle the inside rule can price: it reads the level before it
@@ -340,7 +359,7 @@ def records(recipe, hold):
             for rec in _c.store_records(t, ds, cal):
                 out |= rec.files()
         return out
-    make = lambda size: (lambda t0, t1: columns(r, hold, size, t0, t1, _c.SESSION))
+    make = lambda size: (lambda t0, t1: columns(r, avg, size, t0, t1, _c.SESSION))
     return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, files), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, files)]
 
 
@@ -408,7 +427,7 @@ def _selftest():
         R = {"kind": "sector", "set": "sp500", "as_of": D[1][1] // 1_000_000, "name": "x", "res": day}   # chosen at 01-03's end: BORN there; bought at 01-06's open
         sel.members = lambda r: ["A", "B", "C"]
         b_end = D[5][1]
-        cols = columns(R, False, day, None, b_end, _c.SESSION)
+        cols = columns(R, "rebal", day, None, b_end, _c.SESSION)
         # the rebalanced steps: 01-02 -> 01-03: A 10->20 (+100%), B 50->50, C 5->5: mean 1/3 -> eq 100, 133.33; 01-03 -> 01-06: A 20->10 (-50%), B 0, C 5->6 (+20%): mean -0.1 -> 120;
         # 01-06 -> 01-07: C has no candle: A 10->12 (+20%), B 50->55 (+10%): mean 0.15 -> 138; 01-07 -> 01-08: A 0, B 0 (C's previous missing): 138; 01-08 -> 01-10: A +25%, B -20%, C -50%: mean -0.15 -> 117.3
         eq = [100.0, 100 * 4 / 3, 120.0, 138.0, 138.0, 117.3]
@@ -417,7 +436,7 @@ def _selftest():
         chk("the rebalanced line at its recipe's size: compounded candle by candle over the members priced at both ends, 100 at the birth candle's end (01-03)",
             [round(v, 9) for v in got] == [round(v, 9) for v in want] and cols["start"].tolist() == S, (got, want))
         chk("closes alone", np.isnan(cols["o"]).all() and np.isnan(cols["v"]).all())
-        hc = columns(R, True, day, None, b_end, _c.SESSION)["c"].tolist()
+        hc = columns(R, "hold", day, None, b_end, _c.SESSION)["c"].tolist()
         # held: one unit of each at the birth closes A 20, B 50, C 5 - 100 at 01-03; 01-06: (10/20 + 50/50 + 6/5) / 3 x 100 = 90 (A's open of 25 plays no part); 01-07: C keeps 6 -> (12/20 + 55/50 + 6/5)/3 = 96.67; 01-08: the same; 01-10: (15/20 + 44/50 + 3/5)/3 = 74.33
         held = [100.0, 90.0, 100 * (0.6 + 1.1 + 1.2) / 3, 100 * (0.6 + 1.1 + 1.2) / 3, 100 * (0.75 + 0.88 + 0.6) / 3]
         past = [100.0 * eq[0] / eq[1]]                                # before the birth: the rebalanced past, 100 at the birth
@@ -425,20 +444,20 @@ def _selftest():
             [round(v, 9) for v in hc] == [round(v, 9) for v in past + held], hc)
         # EACH MEMBER'S OWN LINE: 100 x its close / its birth close at every candle - all three 100 at 01-03 (the lines meet at the birth, where the line is 100);
         # 01-02: A 50, B 100, C 100; 01-06: A 50, B 100, C 120 (their mean 90 = the held line); 01-07: C has no candle, no point
-        hm = columns(R, True, day, None, b_end, _c.SESSION)["m"]
+        hm = columns(R, "hold", day, None, b_end, _c.SESSION)["m"]
         mA = [100 * c / 20 for _o, c in px["A"]]; mB = [100 * c / 50 for _o, c in px["B"]]; mC = [100 * v[1] / 5 if v else None for v in px["C"]]
         got_m = [[None if x != x else round(x, 9) for x in col] for col in hm.T.tolist()]
         chk("each member's own line: 100 x its close over its birth close at every candle, none where it has no candle; all 100 at the birth; held, their mean is the line from the next candle on",
             got_m == [[round(a_, 9), round(b_, 9), None if c_ is None else round(c_, 9)] for a_, b_, c_ in zip(mA, mB, mC)]
             and all(abs(float(np.sum(hm[:, k])) / 3 - hc[k]) < 1e-9 for k in (1, 2, 5)), (got_m, hc))
-        rm = columns(R, False, day, None, b_end, _c.SESSION)["m"]
+        rm = columns(R, "rebal", day, None, b_end, _c.SESSION)["m"]
         chk("rebalanced, the members' lines are the same (the line is 100 at the birth either way)", np.array_equal(np.nan_to_num(rm, nan=-1.0), np.nan_to_num(hm, nan=-1.0)))
         R2 = dict(R, as_of=D[5][1] // 1_000_000)                        # chosen at 01-10's end: born there, its purchase a candle the data has not opened
-        um = columns(R2, True, day, None, b_end, _c.SESSION)
+        um = columns(R2, "hold", day, None, b_end, _c.SESSION)
         chk("a circle chosen at the latest close, its purchase not yet opened: the line is 100 at that close, every member 100 there (the lines meet at the birth, on screen), and before it each is 100 x its close / its birth close (A at 01-02: 100 x 10 / 15)",
             abs(um["c"][5] - 100.0) < 1e-9 and all(abs(um["m"][i, 5] - 100.0) < 1e-9 for i in range(3)) and abs(um["m"][0, 0] - 100 * 10 / 15) < 1e-9
             and abs(um["c"][1] - 100 * eq[1] / eq[5]) < 1e-9, (um["c"].tolist(), um["m"].tolist()))
-        m15 = columns(R, True, "15m", S[2], D[2][1], _c.SESSION)
+        m15 = columns(R, "hold", "15m", S[2], D[2][1], _c.SESSION)
         by_m = dict(zip(m15["start"].tolist(), [list(col) for col in m15["m"].T.tolist()]))
         isn = lambda v: v != v
         chk("inside the purchase candle at 15 minutes: a member's point where it has a candle (A 110 then 90, B 92), none elsewhere, C never",
@@ -446,36 +465,36 @@ def _selftest():
             and isn(by_m[q15[2]][0]) and abs(by_m[q15[3]][0] - 90.0) < 1e-9 and all(isn(v[2]) for v in by_m.values()), by_m)
         # INSIDE A CANDLE: 15-minute candles of 01-06 (the level at 01-03's end is 100, the birth; C's previous close 5, A's 20, B's 50)
         sc = 100.0 / eq[1]
-        c15 = columns(R, False, "15m", S[2], D[2][1], _c.SESSION)
+        c15 = columns(R, "rebal", "15m", S[2], D[2][1], _c.SESSION)
         by = dict(zip(c15["start"].tolist(), c15["c"].tolist()))
         chk("inside the candle under way: before two members have traded in it, no value (the first quarter-hour none; the second A alone none)", q15[0] not in by and q15[1] not in by)
         chk("...in the third A (22) and B (46) have traded: 133.33 x mean(22/20, 46/50) x the scale; in the fourth A's 18 replaces its 22; C never trades, never counts; the value holds to the session's end",
             abs(by[q15[2]] - eq[1] * sc * ((22 / 20 + 46 / 50) / 2)) < 1e-9 and abs(by[q15[3]] - eq[1] * sc * ((18 / 20 + 46 / 50) / 2)) < 1e-9 and abs(by[q15[10]] - by[q15[3]]) < 1e-9, by)
-        h15 = columns(R, True, "15m", S[2], D[2][1], _c.SESSION)
+        h15 = columns(R, "hold", "15m", S[2], D[2][1], _c.SESSION)
         hb = dict(zip(h15["start"].tolist(), h15["c"].tolist()))
         chk("held, inside the candle after the birth: 100 x the mean of last price / birth close over the members priced - the second quarter-hour A 22/20 with B and C at their last closes (50/50, 5/5): 103.33; the fourth (18/20 + 46/50 + 1)/3",
             abs(hb[q15[1]] - 100 * (22 / 20 + 1 + 1) / 3) < 1e-9 and abs(hb[q15[3]] - 100 * (18 / 20 + 46 / 50 + 1) / 3) < 1e-9, hb)
-        wk = columns(R, False, "1W", None, b_end, _c.SESSION)
+        wk = columns(R, "rebal", "1W", None, b_end, _c.SESSION)
         chk("a coarser size reads the path's value at its candles' ends (the week of 01-02 .. 01-03 ends at 01-03's level, the next at 01-10's)",
             [round(v, 9) for v in wk["c"].tolist()] == [round(want[1], 9), round(want[5], 9)], wk["c"].tolist())
-        f_day, f_wk, f_15r, f_15h, f_r2 = first_moment(R, False, day, _c.SESSION), first_moment(R, False, "1W", _c.SESSION), first_moment(R, False, "15m", _c.SESSION), first_moment(R, True, "15m", _c.SESSION), first_moment(R2, True, day, _c.SESSION)
+        f_day, f_wk, f_15r, f_15h, f_r2 = first_moment(R, "rebal", day, _c.SESSION), first_moment(R, "rebal", "1W", _c.SESSION), first_moment(R, "rebal", "15m", _c.SESSION), first_moment(R, "hold", "15m", _c.SESSION), first_moment(R2, "hold", day, _c.SESSION)
         chk("THE LINE'S FIRST CANDLE OF A SIZE (first_moment): at the recipe's size the first candle with a level - 01-02, before the birth at 01-03's end (the line has its past); coarser, the week holding it; finer, the first candle of that size with a value (the rig's finer data begins on 01-06: rebalanced its third quarter-hour, held its first); a circle chosen at the latest close the same 01-02 - never the birth; each the whole history's first candle at that size",
             f_day == S[0] // 1_000_000 and f_wk == int(wk["start"][0]) // 1_000_000 and f_15r == q15[2] // 1_000_000 == int(c15["start"][0]) // 1_000_000
-            and f_15h == q15[0] // 1_000_000 == int(columns(R, True, "15m", None, b_end, _c.SESSION)["start"][0]) // 1_000_000 and f_r2 == S[0] // 1_000_000,
+            and f_15h == q15[0] // 1_000_000 == int(columns(R, "hold", "15m", None, b_end, _c.SESSION)["start"][0]) // 1_000_000 and f_r2 == S[0] // 1_000_000,
             (f_day, f_wk, f_15r, f_15h, f_r2, S[0] // 1_000_000, q15[0] // 1_000_000, q15[2] // 1_000_000))
         R15 = dict(R, res="15m", as_of=q15[2] // 1_000_000)        # chosen from quarter-hour candles to the third one of 01-06: born there
-        c2 = columns(R15, False, "15m", S[2], D[2][1], _c.SESSION)
+        c2 = columns(R15, "rebal", "15m", S[2], D[2][1], _c.SESSION)
         chk("a recipe of quarter-hour candles makes a quarter-hour path: with no two members priced at consecutive candles there is no level (unknown is not zero)", not len(c2["c"]), c2["c"])
         settled_was = _c.settled_through
         try:
             _c.settled_through = lambda: S[4] // 1_000_000             # the store final through 01-08's start: from there it can still write
-            over1, over2 = path(R, False, D[5][1], _c.SESSION), path(R, False, D[5][1], _c.SESSION)
-            fin1, fin2 = path(R, False, D[3][1], _c.SESSION), path(R, False, D[3][1], _c.SESSION)
+            over1, over2 = path(R, "rebal", D[5][1], _c.SESSION), path(R, "rebal", D[5][1], _c.SESSION)
+            fin1, fin2 = path(R, "rebal", D[3][1], _c.SESSION), path(R, "rebal", D[3][1], _c.SESSION)
         finally:
             _c.settled_through = settled_was
         chk("THE SLOT UNDER WAY IS NEVER KEPT: a path reaching candles the store can still write is built for each ask; one ending where the store is final is kept",
             over1 is not over2 and fin1 is fin2)
-        recs = records(R, False)
+        recs = records(R, "rebal")
         chk("the engine's records: one at the recipe's size, one at the finest; the first's candles equal the columns", [r_.size for r_ in recs] == [day, _c.FINEST]
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)
         chk("the record at the recipe's size begins at the first candle with a level (01-02); the finest begins at the candle after it (01-03) - the inside rule reads the level before its candle, so a run at a finer size starts there and never asks a day the line cannot price",

@@ -1432,7 +1432,7 @@ def window_gains_of(items, t0, t1):
         parts, pool = _c.parts_of_eth(eth)
         if group is not None:
             import group_line as GL
-            cols = GL.columns(group["recipe"], group["hold"], res, t0, t1w, parts)
+            cols = GL.columns(group["recipe"], group["avg"], res, t0, t1w, parts)
         elif own is not None:
             cols = _own_cols(_c.candles(tk, res, t0, t1w, eth, own=own))
         else:
@@ -1724,7 +1724,7 @@ def series_candles(ticker=None, group=None, res="1D", t0=None, t1=None, eth="0",
     (group_line.candles), or a security's (its own-moves lens)."""
     if group is not None:
         import group_line as GL
-        return GL.candles(group["recipe"], group["hold"], res, t0, t1, eth)
+        return GL.candles(group["recipe"], group["avg"], res, t0, t1, eth)
     return _c.candles(ticker, res, t0, t1, eth, own=own)
 
 
@@ -2020,6 +2020,13 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, et
     return r
 
 
+def _facts_value(spec):
+    """Is the spec a value line of the language (facts.value_spec: one number per candle - a machine drawing one line, a ratio, a rank),
+    not a reader or a strategy."""
+    import facts as _f
+    return _f.value_spec(spec)
+
+
 def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", i0=None, i1=None, progress=None, own=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
     inputs -> aligned by construction; `own` = the series' own-moves lens, forwarded to candles.candles so
@@ -2071,7 +2078,7 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
             except (ValueError, RuntimeError) as ex_:
                 meta[spec_in] = {"error": str(ex_)}
             continue
-        if group is not None and spec_in != "members" and not spec_in.startswith("rule:") and split_source(spec_in)[1:] == (None, None):
+        if group is not None and split_source(spec_in)[1:] == (None, None) and _facts_value(spec_in):
             import rules as _rl
             try:
                 how_ = _rl.group_take(spec_in)
@@ -2225,7 +2232,7 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
         if name == "members":                                    # THE MEMBERS' LINES ARE A LAYER (2026-10-30): a group's members' own lines in the line's units at these same candles (group_line.member_lines on the same arguments: aligned by construction); a security has none
             if group is not None:
                 import group_line as GL
-                ml = GL.member_lines(group["recipe"], group["hold"], res, t0, t1, eth)
+                ml = GL.member_lines(group["recipe"], group["avg"], res, t0, t1, eth)
                 members = list(ml["members"])
                 for mid, arr in zip(members, ml["m"]):
                     cols["members:" + str(mid)] = arr

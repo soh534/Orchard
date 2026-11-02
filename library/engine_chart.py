@@ -281,10 +281,10 @@ def _line_source(group, source):
     import group_line as GL
     import selection as _sel
     ds = dq._load()
-    key = (_sel.encode(group["recipe"]), bool(group["hold"]), group.get("born"), ds["mtime"], id(source) if source is not None else None)
+    key = (_sel.encode(group["recipe"]), group["avg"], group.get("born"), ds["mtime"], id(source) if source is not None else None)
     ls = _LINES.get(key)
     if ls is None:
-        ls = _LINES.put(key, BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["hold"]),
+        ls = _LINES.put(key, BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["avg"]),
                                            born=group.get("born")))   # the line exists from the moment its members were chosen (selection.born): the engine refuses it before
     return ls
 
@@ -317,8 +317,8 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
         make = lambda eres: BS.swing_basket(BS.LINE, members, what[1], list(what[2]), ex, eres)
         if _rd.parse(what[1])["side"] == "both":
             notes.append(BS.SHORT_NOT_BUILT)
-    got = _runs(BS.LINE, ("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), bool(group["hold"]), start),
-                lambda src_, cal_, eres, end: BS.said(_go(("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), bool(group["hold"]), start, group.get("born"), eres, res),
+    got = _runs(BS.LINE, ("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), group["avg"], start),
+                lambda src_, cal_, eres, end: BS.said(_go(("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), group["avg"], start, group.get("born"), eres, res),
                                                           lambda: BS.basket_runs(make(eres), cal_), src_, end, source is None)[0]),
                 cands, res, i1, src, cal, run_res)
     if got is None:
