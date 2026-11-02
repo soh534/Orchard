@@ -711,11 +711,14 @@ def keep_cube(size, log=print):
     ticker's stretch) or whose candles the store rewrote since (candle_store.fixes_since its fix_seq) laid again whole; a name the universes
     took in laid in a free row. Laid anew - a new file, the old swept once no process maps it - when this builder's code changed, the
     calendar's slots over the new stretch differ from the cube's (a changed holiday), the store's reach passed its last slot or its rows are
-    full. A name whose finest candles the archive does not hold whole is not laid (candles.quiet: the lay asks Polygon and the feed
-    nothing; the data refresh keeps them in over its passes) - a reader reads it through the accessor until it is. A row is written whole
-    before its name is listed as laid, so a reader never reads a half-laid row; a row laid again over a correction is rewritten under its
-    readers (the correction's new cells beside the old for a moment). During a new lay the json is written every minute: the names laid so
-    far serve. Returns {laid, again, continued, lacking, reach, why} - `why` the reason for a new lay, None when continued."""
+    full. The lay reads through the accessor as any reader does - the archive asked for what it lacks (the data worker's own pass is where
+    fetching belongs) - and a name whose settled sessions the archive still lacks after asking is not laid (candles.lacking) and read again
+    next time; a reader reads it through the accessor until it is. A new lay takes the names the cube on disk held first and the ones it
+    lacked last, so the json written along the way serves the old cube's names within its first minute. A row is written whole before its name is listed as laid, so a reader
+    never reads a half-laid row; a row laid again over a correction is rewritten under its readers (the correction's new cells beside the
+    old for a moment). The json is written every minute along the way: the names laid so far serve, and in a continuation the reach stays
+    the old one until every laid row is continued. Returns {laid, again, continued, lacking, reach, why} - `why` the reason for a new lay,
+    None when continued."""
     import candles
     import candle_store as cs
     import dataset_query as dq
@@ -786,7 +789,10 @@ def keep_cube(size, log=print):
         old_reach = int(state["reach"])
         reach = int(ends[np.searchsorted(ends, final, side="right") - 1]) if final >= int(ends[0]) else a0   # the end of the last slot ended by the store's final moment
         done = {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": reach, "why": why}
-        order = [t for t in names if t in again] + ([t for t in names if t not in again] if reach > old_reach else [])
+        prev = C["laid"] if C is not None else {}
+        order = ([t for t in names if t in again and t in prev] + [t for t in names if t in again and t not in prev]   # the rows laid whole: the ones the cube on disk held first (their files exist: seconds), the ones it lacked last (the archive asked)
+                 + ([t for t in names if t not in again] if reach > old_reach else []))
+        pending = set(again)                                                  # the rows not yet laid whole in this call: not listed laid in a json written along the way
         t_start = t_json = time.time()
         for k, t in enumerate(order):
             whole = t in again
@@ -796,11 +802,12 @@ def keep_cube(size, log=print):
                 if whole:
                     state["laid"][t] = inputs[t]                            # nothing settled yet to lay: whole by construction
                 continue
-            with candles.quiet() as q:
+            with candles.lacking() as q:
                 cols = candles.rows(t, size, lo, reach, EVERY_PART, False, False, world=ds)
             if q.lacked:
                 done["lacking"] += 1
                 state["laid"].pop(t, None)                                  # read through the accessor until the archive holds it whole
+                pending.discard(t)
                 continue
             r = row_of[t]
             on = (cols["start"] >= starts[jlo]) & (cols["start"] <= starts[jhi - 1])   # the accessor answers every candle overlapping [lo, reach); the cube holds those begun in it
@@ -813,11 +820,12 @@ def keep_cube(size, log=print):
                 mm[r, jhi:, :] = np.nan
                 done["again" if (why is None and C is not None and t in C["laid"]) else "laid"] += 1
                 state["laid"][t] = inputs[t]
+                pending.discard(t)
             else:
                 done["continued"] += 1
-            if why is not None and time.time() - t_json > 60:              # a long first lay: the names laid so far serve
+            if time.time() - t_json > 60:                                  # a long lay: the names laid so far serve - whole rows through the new reach, continued rows through the old one until all are
                 mm.flush()
-                fileio.write_json(j, dict(state, reach=reach))
+                fileio.write_json(j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
                 t_json = time.time()
                 log(f"  {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
         mm.flush()
@@ -1310,7 +1318,8 @@ def _rig_selftest():
         and [bool(m15[k]) for k in at_close] == [False, False, False, False, True], ([bool(m15[k]) for k in last_of], [bool(m15[k]) for k in first_of], [bool(m15[k]) for k in at_close]))
     # THE UNIVERSES' CUBE AT A SIZE (2026-11-03): laid from a hand world through the calendar's end, a view of it for the names it holds
     # whole (every part, the session alone), continued in place as the store settles, a row laid again over a correction or changed
-    # inputs, a name that joins in a free row, a new file when the builder changed; a name the archive lacks read through the accessor
+    # inputs, a name that joins in a free row, a new file when the builder changed; a name the archive still lacks after asking read
+    # through the accessor
     import candle_store as _cs2
     import dataset_query as _dq2
     G = globals()                                                              # the floor rig's loop above rebound g
@@ -1327,7 +1336,7 @@ def _rig_selftest():
     lacking = {"L"}
     ver_c, asked_c = [1.0], []
     def rows_c(sid, size, t0=None, t1=None, parts=None, pool=False, flow=False, progress=None, world=None):
-        q_ = _cn._quiet()
+        q_ = _cn._lack()
         if q_ is not None and sid in lacking:
             q_.lacked = True
         asked_c.append((sid, int(t0), int(t1), tuple(parts)))
