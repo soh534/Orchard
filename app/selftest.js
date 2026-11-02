@@ -928,11 +928,20 @@
       const someLanded = await until(() => { paint(); const es = Object.values((chartListModel.value || { rows: {} }).rows).map(r => r.st).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null); return es.length >= want; }, 600000);
       const es = Object.values((chartListModel.value || { rows: {} }).rows).map(r => r.st).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null);
       const continuous = someLanded && es.length >= want && es.every(e => e.first < prevBirth);
-      ok = landed && titleOk && recipeOk && sinceOk && continuous;
+      const ddShown = $("groupAvg").style.display !== "none", memOn = !$("groupAvg").querySelector('option[value="members"]').disabled;   // THE AVERAGING (2026-11-02): one dropdown for the stack, its middle choice offered where members change
+      const tk1 = tks[0];
+      $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); flush();   // ONE FRAME, IN THIS TURN: no landing can come between - the change alone must re-ask
+      const memLanded = Object.keys(_candleS.map).some(k => k.includes("group=" + encodeURIComponent(tk1) + "&") && k.includes("&avg=members"));   // the pane ASKS with it at once - its address in the candle store (its line lands behind the stack's other lines: their landing is the stack's own step)
+      const q1 = seriesQuery(tk1, mT.res), rb = await (await fetch("/candles?" + q1)).json(), mb = await (await fetch("/candles?" + q1 + "&avg=members")).json();
+      const lastOf = d => (d.candles || []).filter(c => !c.forming).slice(-1)[0], lr = lastOf(rb), lm = lastOf(mb);
+      const differs = !!(lr && lm && lr.t === lm.t && Math.abs(lr.c - lm.c) > 1e-9);
+      $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      ok = landed && titleOk && recipeOk && sinceOk && continuous && ddShown && memOn && memLanded && differs;
       note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
-        + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous + (ok ? "" : " \u00b7 title=" + JSON.stringify($("stockTk").textContent.slice(0, 160)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
+        + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous
+        + " \u00b7 the averaging beside the stack=" + ddShown + ", 'when its members change' offered=" + memOn + ", chosen: " + tk1 + "'s pane asks with it=" + memLanded + ", its last close " + (lm ? lm.c.toFixed(3) : null) + " vs rebalanced " + (lr ? lr.c.toFixed(3) : null) + " (differs " + differs + ")" + (ok ? "" : " \u00b7 title=" + JSON.stringify($("stockTk").textContent.slice(0, 160)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
     } catch (e) { note = "threw: " + (e && e.message); }
-    finally { stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
+    finally { $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, "the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", note);
   });
 
@@ -980,7 +989,7 @@
       chartGroupAvg("suite basket", rigRecipe(dates.length - 260, 1, 4), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
-      const shownForGroup = $("groupAvg").style.display !== "none";
+      const shownForGroup = $("groupAvg").style.display !== "none", memOff = $("groupAvg").querySelector('option[value="members"]').disabled;   // a group chosen at a moment: its members never change - the middle choice is not offered
       const mem = await groupLanded(key), bv = _shownBv, bought = sgm(key).bought, born = sgm(key).born, kLast = (() => { let k = bv.n - 1; while (k > 0 && (!bv.candles[k] || bv.candles[k].forming)) { k--; } return k; })(), lastT = bv.candles[kLast].t, k0 = bv.candles.findIndex(c => c && c.t === bought);   // bought at the open of the candle beginning at the moment the server names; its past before it; checked at the last SETTLED candle (the candle under way is the feed's and moves between two reads)
       const own = {};
       for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.t, c])); }
@@ -988,8 +997,8 @@
       const want = 100 * mem.reduce((m, t) => m + own[t].get(lastT).c / birth(t).c, 0) / mem.length, got = bv.c[kLast];
       const want0 = 100 * mem.reduce((m, t) => m + own[t].get(bought).c / birth(t).c, 0) / mem.length;   // the first candle after the birth: the units' close-to-close move
       const rebal = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), rLast = (rebal.candles.find(c => c.t === lastT) || rebal.candles[rebal.candles.length - 1]).c;
-      ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(rLast - got) > 1e-6;
-      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " · " + (mem || []).join(" ") + " bought " + nyLabel(bought) + " (" + k0 + " candles of its past before it): the drawn line ends " + nyLabel(lastT) + " at " + got.toFixed(4)
+      ok = hiddenForStock && shownForGroup && memOff && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - want0) < 1e-9 * want0 && Math.abs(got - want) < 1e-9 * want && Math.abs(rLast - got) > 1e-6;
+      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + ", 'when its members change' not offered=" + memOff + " · " + (mem || []).join(" ") + " bought " + nyLabel(bought) + " (" + k0 + " candles of its past before it): the drawn line ends " + nyLabel(lastT) + " at " + got.toFixed(4)
         + ", the members' own closes say " + want.toFixed(4) + " · the rebalanced line ends at " + rLast.toFixed(4);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); flush(); selectedTicker = tkWas; _dockOpen.chart = dockWas; view = viewWas; _applyView(); paint(); }

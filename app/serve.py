@@ -729,7 +729,7 @@ def _group_of(q):
     import selection as _sel
     import dataset_query
     r = _sel.decode((q.get("recipe") or [""])[0])
-    return {"recipe": r, "tickers": _sel.members(r), "set": "full", "floor": dataset_query.FLOOR, "hold": _group_hold(q),
+    return {"recipe": r, "tickers": _sel.members(r), "set": "full", "floor": dataset_query.FLOOR, "avg": _group_avg(q),
             "born": _sel.born(r), "bought": _sel.bought(r), "chosen": _sel.chosen(r)}   # moments (ns): born - it exists; bought - the start of the candle it is bought at the open of; chosen - the end of the last candle it is chosen from
 
 
@@ -806,13 +806,12 @@ def _sp_names(ds):
     return hit
 
 
-def _group_hold(q):
-    """A group's averaging on its series address (avg=): rebal (rebalanced at each candle of the size it was chosen from, the default
-    address) or hold (bought at the open of the candle after the one it was chosen from and held). Anything else is refused."""
-    avg = (q.get("avg") or ["rebal"])[0]
-    if avg not in ("rebal", "hold"):
-        raise ValueError("a group's average is rebal or hold, not %r" % avg)
-    return avg == "hold"
+def _group_avg(q):
+    """A group's averaging on its series address (avg=, 2026-11-02 one of three - group_line.AVGS): rebal (rebalanced at each candle of the
+    size it was chosen from, the default address), members (rebalanced when its members change) or hold (bought and held). Anything else
+    is refused by name."""
+    import group_line as _gl_
+    return _gl_.check_avg((q.get("avg") or ["rebal"])[0])
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -1470,8 +1469,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if group is not None:
                     import group_line as _gl
                     g = _group_of(q)
-                    rows = _gl.candles(g["recipe"], g["hold"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _gl.first_moment(g["recipe"], g["hold"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
+                    rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")

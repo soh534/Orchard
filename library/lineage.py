@@ -361,14 +361,15 @@ class LineagePath(_gl.Path):
     and its own inside rule, the rest of the shape the Path's - the members of each period at equal weight, rebalanced at every candle,
     chained across the periods, 100 at the candle holding the first birth."""
 
-    def __init__(self, recipe, hold, b, parts):
+    def __init__(self, recipe, avg, b, parts):
         r = sel.check(recipe)
         T = table(_grouping(r))
         lid = r["id"]
         ks = [k for k, per in enumerate(T["periods"]) if lid in per]
         if not ks:
             raise ValueError("no lineage %s" % lid)
-        self.hold = False                                            # a lineage is held by a book, not by its line (the line is the rebalanced instrument)
+        self.avg = _gl.check_avg(avg)                                # THE AVERAGING (2026-11-02): rebalanced each candle, when its members change, or bought and held
+        self.hold = self.avg == "hold"
         self.born_at = int(T["births"][ks[0]])
         self.ended_at = T["ended"].get(lid)
         pbirths = [int(T["births"][k]) for k in ks]
@@ -396,6 +397,7 @@ class LineagePath(_gl.Path):
             mask[:, self.ends > int(self.ended_at)] = False               # after the birth that ended it: nothing (the candle ending at that birth is the last)
         self.mask = mask
         self.pbirths, self.pmems = np.asarray(pbirths, dtype=np.int64), pmems
+        self.kidx = kidx
         prev, cur = C[:, :-1], C[:, 1:]
         ok = mask[:, 1:] & (prev > 0) & (cur > 0)
         mean = _gl._mean_ratio(cur, prev, ok)
@@ -405,10 +407,15 @@ class LineagePath(_gl.Path):
             gg = np.cumprod(np.where(valid, np.nan_to_num(mean, nan=1.0), 1.0))
             eq[1:] = np.where(valid, 100.0 * gg, np.nan)
             eq[int(np.argmax(valid))] = 100.0
-        self.eq = eq
         self.last = np.where(_gl._ffill_index(C) >= 0, np.take_along_axis(C, np.maximum(_gl._ffill_index(C), 0), axis=1), np.nan)
         b0 = int(np.searchsorted(self.starts, self.born_at, side="left")) - 1   # THE BIRTH CANDLE HOLDS THE MOMENT: the last candle begun before the first birth
         self.b0 = b0 if 0 <= b0 < m else None
+        self.basej = np.full(m, -1, dtype=np.int64)                  # a held stretch's base close: the candle whose close the weights were set at (-1: none)
+        if self.avg == "members" and valid.any():
+            eq = self._held_levels(eq, int(np.argmax(valid)), lambda j: kidx[j] != kidx[j - 1])
+        elif self.avg == "hold" and self.b0 is not None and eq[self.b0] == eq[self.b0]:
+            eq = self._held_levels(eq, self.b0, lambda j: False)
+        self.eq = eq
         self.base = np.full(n, np.nan)
         self.scale = float("nan")
         L = np.full(m, np.nan)
@@ -424,6 +431,30 @@ class LineagePath(_gl.Path):
             priced = C[:, b0] > 0
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
+
+    def _held_levels(self, eq, b, reforms):
+        """THE HELD LINE FROM THE CANDLE b ON (2026-11-02): equal weights over the members in force priced at b's close, each member's
+        weight riding its own price (one that stops trading keeps its last close); at a candle j where `reforms(j)` - a new period begins
+        (rebalanced when its members change) - the weights are set equal again at the close before it over the new period's members priced
+        there. Before b, the rebalanced levels `eq` as they are; fewer than two members priced at a base: the level stands until the next."""
+        Cf, mask = self.last, self.mask
+        out = eq.copy()
+        rows = mask[:, min(b + 1, mask.shape[1] - 1)] & (Cf[:, b] > 0)
+        for j in range(b + 1, len(eq)):
+            if reforms(j):
+                b = j - 1
+                rows = mask[:, j] & (Cf[:, b] > 0)
+            self.basej[j] = b
+            if rows.sum() >= 2:
+                out[j] = out[b] * float(np.mean(Cf[rows, j] / Cf[rows, b]))
+            else:
+                out[j] = out[j - 1]
+        return out
+
+    def held(self, q):
+        """Is candle q inside a held stretch (rebalanced when its members change: every candle after the line's first base; bought and
+        held: after the birth)."""
+        return self.avg != "rebal" and 0 <= q < len(self.basej) and self.basej[q] >= 0
 
     def members_at(self, starts, ends):
         """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - the period whose birth is the last
@@ -443,11 +474,18 @@ class LineagePath(_gl.Path):
 
     def inside(self, q, px, traded):
         """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members in force when
-        candle q began (the last birth at or before its start), traded inside it."""
+        candle q began (the last birth at or before its start), traded inside it; in a held stretch the level at its base close times the
+        mean of each held member's last price / its close there."""
         if q < 1 or q >= self.mask.shape[1] or self.eq[q - 1] != self.eq[q - 1] or self.scale != self.scale:
             return np.full(px.shape[1], np.nan)
         if self.ended_at is not None and int(self.ends[q]) > int(self.ended_at):
             return np.full(px.shape[1], np.nan)
+        if self.held(q):
+            b = int(self.basej[q])
+            ref = self.last[:, b]
+            rows = (self.mask[:, q] if self.avg == "members" else self.mask[:, min(self.b0 + 1, self.mask.shape[1] - 1)]) & (ref > 0)
+            okh = traded & rows[:, None]
+            return self.eq[b] * self.scale * _gl._mean_ratio(px, ref[:, None], okh)
         ref = self.C[:, q - 1]
         okr = traded & (ref > 0)[:, None] & self.mask[:, q][:, None]
         return self.eq[q - 1] * self.scale * _gl._mean_ratio(px, ref[:, None], okr)
@@ -498,7 +536,7 @@ def _selftest():
             [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
         rX = {"kind": "lineage", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W", "id": X, "as_of": int(en[5]) // 1_000_000}
         chk("THE RECIPE: the members at its moment are the period's (A B C F inside the second period), the first birth is X's", members_at(rX) == ["A", "B", "C", "F"] and first_birth(rX) == bs[0], members_at(rX))
-        P = LineagePath(rX, False, int(en[7]), _c.SESSION)
+        P = LineagePath(rX, "rebal", int(en[7]), _c.SESSION)
         # by hand: the step into candle j is the mean of close / previous close over the members in force when candle j began (the last birth at or before its start)
         # candles 0-1: period 1's members A B C (the past before the birth with the first members); the birth candle is 1 (ends at bs[0]) -> 100 there
         # candles 2, 3, 4: period 1 (candle 4 ends AT bs[1]: the members chosen at that close take effect from candle 5, which begins there); candles 5, 6: period 2 (A B C F); candle 7 (begins at bs[2]): period 3 (A B)
@@ -547,7 +585,30 @@ def _selftest():
             k_first == len(bs) and t_first == len(bs) and k_back == 0 and t_back == 0 and k_moved == len(bs) and t_moved == 0
             and Tr["periods"] == Tw["periods"] and Tm["periods"] == Tw["periods"], (k_first, t_first, k_back, t_back, k_moved, t_moved))
         rY = dict(rX, id=Y)
-        PY = LineagePath(rY, False, int(en[7]), _c.SESSION)
+        # THE AVERAGING (2026-11-02), by hand on the same eight candles: rebalanced when its members change - equal at the line's first base
+        # (candle 0: A B C), held, set equal again at the close before each new period (candle 4: A B C F; candle 6: A B); bought and held -
+        # A B C bought at the birth's close (candle 1), held through every re-forming
+        col = lambda t: Cx[names8.index(t)]
+        held_ = lambda mem, b, j: float(np.mean([col(t)[j] / col(t)[b] for t in mem if col(t)[b] > 0]))
+        em = [100.0] + [100.0 * held_(["A", "B", "C"], 0, j) for j in range(1, 5)]
+        em += [em[4] * held_(["A", "B", "C", "F"], 4, j) for j in (5, 6)]
+        em += [em[6] * held_(["A", "B"], 6, 7)]
+        want_m = [100.0 * v / em[1] for v in em]
+        PM = LineagePath(rX, "members", int(en[7]), _c.SESSION)
+        want_h = [hand[0] if hand[0] is not None else None, 100.0] + [100.0 * held_(["A", "B", "C"], 1, j) for j in range(2, 8)]
+        PH = LineagePath(rX, "hold", int(en[7]), _c.SESSION)
+        near = lambda a_, b_: all((x_ is None and y_ != y_) or (x_ is not None and y_ == y_ and abs(x_ - y_) < 1e-9) for x_, y_ in zip(a_, b_))
+        chk("THE AVERAGING, BY HAND: rebalanced when its members change - equal at candle 0 over A B C, held; equal again at candle 4's close over A B C F and at candle 6's over A B; 100 at the birth (candle 1)",
+            near(want_m, PM.L.tolist()) and PM.held(5) and int(PM.basej[5]) == 4 and int(PM.basej[7]) == 6, (want_m, PM.L.tolist()))
+        chk("THE AVERAGING, BY HAND: bought and held - A B C at the birth's close, held through both re-formings (C kept after it left); the rebalanced past before the birth",
+            near(want_h[1:], PH.L.tolist()[1:]) and not PH.held(1) and PH.held(2), (want_h, PH.L.tolist()))
+        try:
+            LineagePath(rX, True, int(en[7]), _c.SESSION)
+            refused = False
+        except ValueError:
+            refused = True
+        chk("THE AVERAGING IS ONE OF THREE: a yes / no for it refused by name", refused)
+        PY = LineagePath(rY, "rebal", int(en[7]), _c.SESSION)
         chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())
         nmX, mkX = P.members_at(P.starts, P.ends)
         nmY, mkY = PY.members_at(PY.starts, PY.ends)
