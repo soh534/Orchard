@@ -126,7 +126,9 @@ def _candles(prog):
 
 def _worker():
     """sync -> (build -> audit if the store is complete and the dataset is stale) -> the 1-minute candles of CANDLE_SET once the dataset
-    is current. Every transition writes the status; any exception becomes the status' error and ends this pass."""
+    is current -> the world's derivations (_cubes: the saved strategies' books, the universes' cubes) - these also when the store is
+    missing sessions but a world stands (2026-11-03). Every transition writes the status; any exception becomes the status' error and
+    ends this pass."""
     import ingest
     try:
         _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
@@ -146,6 +148,8 @@ def _worker():
             _w["error"] = None                                     # THIS pass's sync is the truth about sync: a clean one retires the last one's error (a build error waits for the next build)
         st = ingest.store_status()
         if st["missing"] or not st["present"]:
+            if dataset_through() is not None:
+                _cubes()                                       # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
             return                                             # not buildable yet: the status says how far along the store is
         if not dataset_stale():
             if not rep.get("errors"):
