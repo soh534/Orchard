@@ -1833,6 +1833,19 @@ def line_values(spec, closes):
     return col
 
 
+def line_sized(spec, res):
+    """A LINE AS READ ON A SERIES AT ONE CANDLE SIZE (2026-11-03, the leader rule written in the editor: its rows name their candles, so the
+    line a lifelong cluster is ranked by came as close~s/1D~/~sma:50~s/1D): the spec with its operands' source tags taken off - an operand at
+    the series' own size, or naming none, reads the series; one at another size, or on another security, is refused by name (a lifelong
+    cluster's line is at its clustering's candles, its own closes alone)."""
+    base, tk, sres = split_source(spec)
+    if tk:
+        raise ValueError("%s reads another security's candles: a lifelong cluster is ranked by a line of its own closes alone" % spec)
+    if sres and sres != res:
+        raise ValueError("a lifelong cluster's line is at its clustering's candles (%s): %s reads %s candles - write the row at %s" % (XT.words(res), spec, XT.words(sres), XT.words(res)))
+    return base
+
+
 LINEAGE_RANK = "rank~l("                                 # THE LIFELONG CLUSTERS' PLACE (2026-11-02): rank~l(line) - a lifelong cluster's place among its clustering's, by a line of its own (lineage.rank_table)
 
 
@@ -1888,7 +1901,7 @@ def split_source(spec):
         if sizes[0] != sizes[1]:
             raise ValueError("both sides of a ratio read one candle size: %s reads %s, %s reads %s" % (a, sizes[0] or "the chart's", b, sizes[1] or "the chart's"))
         return join_ratio(outers, bases[0], bases[1], ratio_sep(spec)), (tks[0] if tks[0] == tks[1] else None), sizes[0]   # the spec's own separator: a distance stays a distance (2026-10-21)
-    m = _SOURCE.search(spec)
+    m = next((c_ for c_ in _SOURCE.finditer(spec) if spec.count("(", 0, c_.start()) == spec.count(")", 0, c_.start())), None)   # THE SPEC'S OWN TAG IS OUTSIDE ITS PARENTHESES (2026-11-03): a tag inside belongs to the inner line - rank~l(close~s/1D~/~sma:50~s/1D)~s/1D lost the close's tag to the first match and its ratio's sides then read two sizes
     if not m or not (m.group(1) or m.group(2)):
         return spec, None, None
     return spec[:m.start()] + spec[m.end():], m.group(1), m.group(2)
@@ -2027,13 +2040,15 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, et
     or intraday (2026-10-07)."""
     import engine_chart as _ec
     pspec, cost_model = split_costs(base)
+    book_ = False
     if pspec.startswith("rule:"):                                # the buy / sell rules (2026-10-06): on another ticker like a swing strategy - never at a candle size of their own (2026-10-07: they decide at their words')
         import rule_strategy as _rs
         if s_res:
             raise ValueError(_rs.NO_RULE_SIZE)
         rule_, execution_ = _ec.split_rule(pspec, res)
         what = ("rule", rule_)
-        run = lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw)
+        book_ = bool(rule_.get("universe"))                      # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - a chart shows the trades it took on its subject
+        run = (lambda tk, **kw: _ec.chart_book(*_ec.book_subject(tk, None), pspec, execution_, cands, res, i1, **kw)) if book_ else (lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw))
     else:
         pspec, execution_ = _ec.split_execution(pspec)
         if execution_ is None:
@@ -2048,7 +2063,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, et
     elif group is not None:
         if cost_model is not None:
             raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
-        r = _ec.chart_basket(group, what, execution_, cands, res, i1, run_res=s_res)
+        r = _ec.chart_book(*_ec.book_subject(None, group), pspec, execution_, cands, res, i1) if book_ else _ec.chart_basket(group, what, execution_, cands, res, i1, run_res=s_res)
     else:
         r = run(ticker)
     if cost_model is not None:
@@ -2229,7 +2244,9 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
                 if own:
                     raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
                 rule_, ex_ = _ec.split_rule(spec_in, res)
-                if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
+                if rule_.get("universe"):                      # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - this chart shows the trades it took on its subject
+                    r = _ec.chart_book(*_ec.book_subject(ticker, group), spec_in, ex_, cands, res, i1)
+                elif group is not None:                        # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
                     r = _ec.chart_basket(group, ("rule", rule_), ex_, cands, res, i1)
                 else:
                     r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)

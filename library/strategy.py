@@ -281,7 +281,7 @@ def _lineage_runs(rule, src, cal, res, end):
     import rule_strategy as RS
     g, avg = _lineage_universe(rule)
     if res != g["res"]:
-        raise ValueError("a lifelong cluster's candles are its clustering's (%s): the rule decides at %s - chart %s" % (XT.words(g["res"]), XT.words(res), XT.words(g["res"])))
+        raise ValueError("a lifelong cluster trades at its clustering's candles (%s): this rule decides at %s - write its rows at %s candles" % (XT.words(g["res"]), XT.words(res), XT.words(g["res"])))
     S_ = _ln.Instruments(src, g, avg, cal)
     books, halted = [], None
     for k, key in enumerate(S_.keys):
@@ -323,7 +323,7 @@ def _signal_runs(cfg, src, cal, end):
         rule, ex = _ec.split_rule(spec, res)
         own = RS.decision_res(rule, res)                                # THE CANDLES THE ENGINE DECIDES AT (2026-10-24): the finest the rule's rows read, the chart's when they name none
         if rule.get("universe") and "lineages" in rule["universe"]:     # A RULE THAT TRADES THE LIFELONG CLUSTERS (2026-11-02): every lineage that ever lived an instrument, the rule on each from its birth
-            return _lineage_runs(rule, src, cal, res, end) + (own,)
+            return _lineage_runs(rule, src, cal, own, end) + (own,)   # at the rule's own candles (the finest its rows read): the chart's size is a view, never the book's
         if rule.get("universe"):                                        # A STRATEGY OVER ITS UNIVERSE (2026-10-20): the rule on every name of it over the run, each its own book
             import derivations
             import selection as SEL
@@ -378,6 +378,7 @@ def _netflow_runs(cfg, src, cal, end):
 
 
 _RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and dataset version (memo.py: the request threads share it)
+_BOOKS = Memo(16)                                                # THE BOOK'S FILLS per strategy and data version (book_fills): read by every chart that draws the book's trades
 
 
 def reads_key(cfg):
@@ -400,7 +401,8 @@ def _engine_run(cfg):
     import timeline as TL
     cal = XT.Calendar.xnys()
     cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way - THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
-    key = (dq._load()["mtime"], ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "own"))
+    uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
+    key = (dq._load()["mtime"], ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own") + (() if uni else ("ticker", "col", "signalExec", "side")))
     hit = _RUNS.get(key)
     if hit is not None:
         return hit
@@ -412,6 +414,41 @@ def _engine_run(cfg):
     else:
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     return _RUNS.put(key, out)
+
+
+def book_fills(spec, chart_res):
+    """THE BOOK'S TRADES, AS THE FILLS THAT MADE THEM, PER INSTRUMENT (2026-11-03: a chart's boxes are the strategy's trades, never a signal it did not take). A strategy over a universe is ONE book: the rule
+    run on every instrument of it (_engine_run) and the slot account over them all (account / trades.value_slots: a signal with no free slot
+    not taken), through the data's end, at the strategy's own candles (rule_strategy.decision_res - the finest its rows read, the chart's
+    when they name none - so a rule whose rows name their candles has one book for every chart size). -> {instruments: every name the rule
+    ran on; fills: {instrument: the fills of the trades the book took on it}; notTaken: {instrument: how many of its signals found no free
+    slot}; own: the book's candle size; slots; universe; halted}. Kept per strategy, data version and reach (engine_chart.chart_book reads
+    it for every chart; the Strategy pane's run is the same book over its window)."""
+    import engine_chart as _ec
+    import rule_strategy as RS
+    cal = XT.Calendar.xnys()
+    rule, _ex = _ec.split_rule(spec, chart_res)
+    if not rule.get("universe"):
+        raise ValueError("a book is a strategy over a universe: this strategy trades the chart alone")
+    own = RS.decision_res(rule, chart_res)
+    cfg = {"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
+    ds = dq._load()
+    cut = XT.reach(cal, XT.now_ns(), own)
+    key = (ds["mtime"], ("reads", reads_key(cfg)), cut, spec)
+    hit = _BOOKS.get(key)
+    if hit is not None:
+        return hit
+    books, halted, _own = _engine_run(cfg)
+    names = [tk for tk, _f in books]
+    Gb = grid(names, own, int(ds["matrix"]["starts"][0]), cut, _lineage_lines(cfg))   # the book's candles: its own size over the whole history
+    acct = account(Gb, books, len(Gb["starts"]) - 1, _shares_of(cfg))
+    fills, not_taken = {}, {}
+    for t_ in acct["trades"]:
+        fills.setdefault(t_["key"], []).extend([t_["fill0"]] + [p["fill"] for p in t_["parts"]])
+    for t_ in acct["notTaken"]:
+        not_taken[t_["key"]] = not_taken.get(t_["key"], 0) + 1
+    out = {"instruments": set(names), "fills": fills, "notTaken": not_taken, "own": own, "slots": acct.get("slots"), "universe": rule["universe"], "halted": halted}
+    return _BOOKS.put(key, out)
 
 
 # ---------------------------------------------------------------- the book: its trades, its value, its ledger (library/trades.py) ----
@@ -445,9 +482,9 @@ def account(G, books, b, shares="one"):
     oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
     if isinstance(shares, tuple) and shares[0] == "slots":
         val, held, taken, skipped = T.value_slots(oc["trades"], closes, n, shares[1])
-        return {"trades": taken, "value": val, "held": held, "closes": closes, "skipped": len(skipped), "slots": int(shares[1])}
+        return {"trades": taken, "value": val, "held": held, "closes": closes, "skipped": len(skipped), "notTaken": skipped, "slots": int(shares[1])}
     val, held = T.value(oc["trades"], closes, n)
-    return {"trades": oc["trades"], "value": val, "held": held, "closes": closes, "skipped": 0}
+    return {"trades": oc["trades"], "value": val, "held": held, "closes": closes, "skipped": 0, "notTaken": []}
 
 
 def _held_of(h):
@@ -652,8 +689,15 @@ def run(cfg):
     out = _slice(bt, a, b)
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
-    return {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "res": cfg["res"],
-            "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
+    reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "res": cfg["res"],
+             "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
+    if _lineage_lines(cfg) is not None:                              # A LIFELONG CLUSTER'S TRADE IS NAMED BY ITS CLUSTER (2026-11-03): the words for every instrument the run traded, served with the run
+        import indicators as I
+        import lineage as _ln
+        import rules as RL
+        g, _avg = _lineage_universe(RL.decode(I.split_costs(cfg["spec"])[0]))
+        reply["names"] = {tk: _ln.label(g, tk[len(_ln.KEY):]) for tk, _f in books if tk.startswith(_ln.KEY)}
+    return reply
 
 
 # ---------------------------------------------------------------- selftest ------------------------------

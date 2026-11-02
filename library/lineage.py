@@ -338,6 +338,16 @@ def _grouping(r):
     return {"g": "cluster", "set": r["set"], "window": r["window"], "res": r["res"], "cadence": r["cadence"]}
 
 
+def label(g, lid):
+    """A LIFELONG CLUSTER IN WORDS (2026-11-03, a book's trade list names what it traded): what the treemap calls its circle (its bearer's
+    ticker), how many names it held in its last period, since its birth."""
+    T = table(g)
+    bearer = T["names"].get(lid)
+    n = next((len(per[lid]["members"]) for per in reversed(T["periods"]) if lid in per), 0)
+    born = T["born"].get(lid)
+    return "%s cluster \u00b7 %d names \u00b7 since %s" % (str(bearer).split("@")[0] if bearer else lid, n, XT.wall(int(born))[:10] if born is not None else "?")
+
+
 def members_at(recipe):
     """The lineage's members in the period in force at the recipe's moment (sel.chosen) - the names the instrument holds then."""
     r = sel.check(recipe)
@@ -679,6 +689,7 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
     larger values (equals share the better place: 1, 2, 2, 4); NaN where a lineage is not alive or its line has no value. {ids, row,
     starts, ends, rank (lineage x slot)}."""
     import indicators as _ind
+    spec = _ind.line_sized(spec, g["res"])                               # the line as the editor writes it (its rows name their candles): read at the clustering's own size, another refused by name (2026-11-03)
     X = lines(g, avg, parts)
     key = (X["key"], spec)                                              # kept by the lines it ranks
     hit = _RANKS.get(key)
@@ -835,6 +846,21 @@ def _selftest():
         XL = lines(g, "rebal", _c.SESSION)
         same_lines = all(np.array_equal(XL["L"][XL["row"][lid_]], LineagePath(dict(rX, id=lid_), "rebal", int(en[7]), _c.SESSION).L, equal_nan=True) for lid_ in XL["ids"])
         XR = rank_table(g, "rebal", "close", _c.SESSION)
+        XRs = rank_table(g, "rebal", "close~s/%s" % g["res"], _c.SESSION)   # THE LINE AS THE EDITOR WRITES IT (2026-11-03): its rows name their candles - at the clustering's own size it reads the same table
+        sized_bad = []
+        import candle_strategy as _cs
+        other_ = [s_ for s_ in _cs.finer_first(XT.Calendar.xnys(), {g["res"], XT.size_named(1, "week"), XT.size_named(1, "day")}) if s_ != g["res"]][0]   # a size that is not the clustering's, whichever the clustering's is
+        for bad_ in ("close~s/%s" % other_, "close~sSPY@2018-01-02", "close~s/%s~/~sma:3~sSPY@2018-01-02" % g["res"]):
+            try:
+                rank_table(g, "rebal", bad_, _c.SESSION)
+                sized_bad.append(False)
+            except ValueError:
+                sized_bad.append(True)
+        import indicators as _ind
+        tagged_ = "rank~l(close~s/%s~/~sma:3~s/%s)~s/%s" % (g["res"], g["res"], g["res"])            # the row as the editor writes it: the rank at the row's size, each side of its line at its own
+        own_tag = _ind.split_source(tagged_) == ("rank~l(close~s/%s~/~sma:3~s/%s)" % (g["res"], g["res"]), None, g["res"])   # the spec's own tag is the one outside its parentheses
+        chk("A LINE AS THE EDITOR WRITES IT: close at the clustering's own size ranks as close does (one table); another size, another security, a ratio's side on another security refused by name; the rank's own source tag is the one outside its parentheses, the sides' stay theirs",
+            XRs is XR and all(sized_bad) and own_tag, (XRs is XR, sized_bad, _ind.split_source(tagged_)))
 
         def places(j_):
             al = []

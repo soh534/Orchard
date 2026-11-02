@@ -1669,7 +1669,7 @@ function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; }
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
   (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + "&bench=" + encodeURIComponent(bench || "SPY")
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
-  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res }),
+  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
   { progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, swbreak/swtrail: sig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
@@ -2443,7 +2443,7 @@ function grpWords(grp) {                             // the grouping in words: i
 function rankWrap(r, base, tag) {                    // READ AS (2026-10-22 / 23): the metric as is, its rank in a universe, or its rank inside the ticker's group
   if (!r.rank) { return base + tag; }
   if (r.rank === "gin") { const gT = grpTag(r.grp); return gT ? "rank" + gT + "(" + base + ")" + tag : null; }
-  if (r.rank === "life") { return "rank~l(" + base + ")"; }   // ITS PLACE AMONG THE LIFELONG CLUSTERS (2026-11-02): a lifelong cluster's, by a line of its own - read on its own chart
+  if (r.rank === "life") { return "rank~l(" + base + ")" + tag; }   // ITS PLACE AMONG THE LIFELONG CLUSTERS (2026-11-02): a lifelong cluster's, by a line of its own - read on its own chart; the row's own candles after it (2026-11-03: without them the rule decided at the chart's size, and a 4-hour stack refused the book over clusters of 1-day candles)
   return "rank~u" + r.rank + "(" + base + ")" + tag;
 }
 function refSpec(r) {                                // A LINE IN A ROW AS THE ENGINE NAMES IT (2026-10-16): the candle's part on its security and candles, or an indicator's spec; null while unfinished
@@ -2805,7 +2805,7 @@ function ruleEditorHtml() {
   const subjectCtl = (r, p, pre) => {
     const secs = secOpts(); if (r.on && !secs.includes(r.on)) { secs.push(r.on); }
     const cur = r.gsub ? "grp:" + (r.grp || {}).g : r.uni ? "uni:" + r.uni : (r.on || "");
-    return sel(p, pre + "sec", opt("", "ticker", cur, false) + secs.map(sv => opt(sv, tickerOf(sv), cur, false)).join("") + UNIVERSES().map(([u, t]) => opt("uni:" + u, t, cur, false)).join("")
+    return sel(p, pre + "sec", opt("", subjectWord(), cur, false) + secs.map(sv => opt(sv, tickerOf(sv), cur, false)).join("") + UNIVERSES().map(([u, t]) => opt("uni:" + u, t, cur, false)).join("")
       + GROUP_KINDS.map(([g, w]) => opt("grp:" + g, "ticker's " + w, cur, false)).join(""));
   };
   const groupCtl = (r, p) => {
@@ -3023,7 +3023,8 @@ function indSpecOwn(d, a, b) {
   if (d.key === "crsi") { return "crsi"; }
   if (d.key === "ibs") { return "ibs"; }             // internal bar strength: no parameter
   if (d.key === "ratio") {
-    const side = (v, on) => { if (v === "price") { return "close" + (on || d.sres ? "~s" + (on || "") + (d.sres ? "/" + d.sres : "") : ""); } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): the price of any ticker, or a chip where it lives
+    const szOf = v2 => v2 === "price" ? (d.sres || null) : indSizeOf(lineById(v2));   // A RATIO'S PRICE SIDE READS AT THE OTHER SIDE'S CANDLES (2026-11-03): price ÷ SMA 50 · 1 day reads the close at 1 day too - a rule's row on the ratio names one size (the rule refused "close reads the chart's size")
+    const side = (v, on) => { if (v === "price") { const s_ = d.sres || szOf(v === d.a ? d.b : d.a) || null; return "close" + (on || s_ ? "~s" + (on || "") + (s_ ? "/" + s_ : "") : ""); } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): the price of any ticker, or a chip where it lives
     const A = side(d.a, d.aOn), B = side(d.b, d.bOn);
     return (A && B) ? A + (d.op === "%" ? "~%~" : "~/~") + B : null;   // a ratio, or the distance of A above B as a share of B (2026-10-21)
   }
@@ -6224,6 +6225,13 @@ function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is
 }
 function mapKind() { const v = $("mapGroup").value; return v === "life" ? "tree" : v; }   // THE GROUPING'S KIND (2026-10-30): lifelong clusters are the cluster tree over the lifelong window - every reader of the kind sees the tree
 function mapLife() { return $("mapGroup").value === "life"; }
+function subjectWord() {
+  if (stackMode === "clusters") { return mapLife() ? "this lifelong cluster (each pane's own)" : "this cluster (each pane's own)"; }
+  if (stackMode === "sectors") { return "this sector (each pane's own)"; }
+  const r = INSTR[selectedTicker];
+  if (r && r.synth) { return { lineage: "this lifelong cluster", sector: "this sector", super: "this supercluster", basket: "this basket" }[r.kind] || "this cluster"; }
+  return "ticker";
+}
 function comoveWindow(kind) {
   let k, b, win, res, wlbl, cad = null;            // kind "map" = the treemap's grouping — its cmWindow select and cmWinRes size, trailing into the CURSOR (scrubbed
   // frames cluster AS OF their era); kind "pane" = the co-move pane — its own cmPeriod and cmRes, ending at the pane's
@@ -8185,7 +8193,7 @@ const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run
     : `<b style="color:var(--amber)">backtesting ${st ? st.label : sk}${sk === "signal" ? " on " + (_sigStock ? tickerOf(_sigStock) : "") : ""} · ${M.la} → ${M.lb}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`;   // the Signal test names its subject while it computes: the test IS "this rule on this stock"
   return { blank, empty: M.state === "empty" };
 });
-function stratLabels(tks) { const o = {}; for (const t of tks) { if (t != null && !(t in o)) { o[t] = tickerOf(t); } } return o; }   // the tickers a run's names carry (a security is its id; the page shows its ticker)
+function stratLabels(tks, names) { const o = {}; for (const t of tks) { if (t != null && !(t in o)) { o[t] = (names && names[t]) || tickerOf(t); } } return o; }   // the tickers a run's names carry (a security is its id; the page shows its ticker; a lifelong cluster the words the run served for it, 2026-11-03)
 uiView("the strategy panel's head", () => {        // THE HEAD: the run's self-label, its gain, the server's self-audit and its notes; the drawdowns - or the panel's line
   const P = stratPanel.value;
   if (!P) { return null; }
@@ -8205,7 +8213,7 @@ uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdi
   const E = P.R.E, bt = E.bt, kind = bt.basket ? (_panelList === "ledger" ? "ledger" : "holdings") : "trades";
   const show = kind === "ledger" ? Math.min(_ledShow, E.ledger.ev.length) : 0;
   const tks = kind === "trades" ? bt.legs.map(L => L.ticker) : kind === "holdings" ? Object.keys((typeof bt.held[bt.b] === "object" && bt.held[bt.b]) || {}) : E.ledger.ev.slice(0, show).map(e => e.tk);
-  return { kind, E, show, cap: _ledCap, labels: stratLabels(tks), theme: _themeVer };
+  return { kind, E, show, cap: _ledCap, labels: stratLabels(tks, E.names), theme: _themeVer };
 }, V => {
   if (!V) { return; }
   if (V.blank) { $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; return; }
@@ -8607,7 +8615,7 @@ function memberColors(n) {
 function groupInstr(name, recipe, srcLbl) {
   const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
   if (!INSTR[key] || INSTR[key].recipe !== rec) {
-    INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
+    INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, kind: recipe.kind, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
   }
   return key;
 }

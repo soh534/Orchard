@@ -945,6 +945,81 @@
     log(ok, "the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", note);
   });
 
+  await step("the book's trades on every cluster's chart: the leader rule built in the editor (the close over its SMA 50 read as its rank among the lifelong clusters; buy within the top 3, sell outside it; TRADES the lifelong clusters, 3 slots) as a chip on the stack - each pane's boxes are the trades the book took on that cluster - the newest ones, those on the pane's candles - trade for trade (the fills' prices, in order) with the Strategy run's legs on it; SPY's pane draws none and says it is not one the strategy trades; the run names each cluster", async () => {
+    const NAME = "the book's trades on every cluster's chart: the leader rule built in the editor (the close over its SMA 50 read as its rank among the lifelong clusters; buy within the top 3, sell outside it; TRADES the lifelong clusters, 3 slots) as a chip on the stack - each pane's boxes are the trades the book took on that cluster - the newest ones, those on the pane's candles - trade for trade (the fills' prices, in order) with the Strategy run's legs on it; SPY's pane draws none and says it is not one the strategy trades; the run names each cluster";
+    let ok = false, note = "";
+    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen }, n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    try {
+      _dockOpen.map = true; _dockOpen.chart = true; paint();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 2)];   // a cadence two sizes above the map's: fewer re-formings, so fewer lifelong clusters ever lived - the book over them runs in the suite's minutes (at the next size up the Strategy run outlasted the compute child's wait)
+      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      const set0 = $("mapUniverse").value;
+      await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.cad === cad && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);
+      const mT = mapTree();
+      stackMode = "clusters"; paint();
+      const lk = [set0, mT.b, mT.win, mT.res, cad].join("|");
+      await until(() => { paint(); const L = _lineCache[lk]; return !!(L && L.lineages && L.lineages.length && !L.computing); }, 900000);
+      const L = _lineCache[lk];
+      await until(() => { paint(); return [...$("stockBody").querySelectorAll(".cpane")].length >= L.lineages.length + 1; }, 60000);
+      // THE LEADER RULE, BUILT IN THE EDITOR (2026-11-03): the close's distance above the SMA 50 (a ratio chip, as a share), read as its rank among the lifelong clusters; buy while within the top 3, sell while not; TRADES the lifelong clusters (the treemap's clustering as it stands, the stack's averaging), 3 slots
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: mT.res });
+      const dist = chipOf({ key: "ratio", id: _indSeq++, color: pickIndColor(), a: "price", b: s50.id, sres: mT.res });   // the close over its SMA 50: the same order among the clusters as the distance above it
+      activeInds.push(s50, dist); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab(indSpec(dist, 0, 10)) !== undefined, 15000); flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the row holds: " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f).join(" ")); } if (e2.type === "checkbox") { e2.checked = !!v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 20000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      for (const [p2, word] of [["buy.0.while.0", "top"], ["sell.0.while.0", "nottop"]]) {
+        set(p2, "chip", String(dist.id)); set(p2, "rank", "life"); await settle(p2);
+        set(p2, "what", word); set(p2, "num", "3"); set(p2.split(".while")[0], "exec", "next_open");   // a rank row's object is a number: its box stands alone
+      }
+      set("rule", "universe", "lineages"); set("rule", "slots", "3");
+      const spec = indSpec(d, 0, 10), rs = ruleServer(d, 0, 10);
+      if (!spec) { throw new Error("the rule is unfinished: " + ruleText(d)); }
+      const built = !!rs && !!rs.universe && !!rs.universe.lineages && rs.universe.lineages.cadence === cad && rs.slots === 3 && /^rank~l\(/.test(rs.buy[0].while[0].src) && rs.buy[0].while[0].src.includes("~/~") && rs.sell[0].while[0].what === "nottop";
+      paint();
+      const unpack = s2 => { const b64 = s2.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
+      const spyTk = held("SPY"), paneTks = [...$("stockBody").querySelectorAll(".cpane")].map(pn => pn.querySelector("b[data-tk]").dataset.tk), lins = paneTks.filter(tk => tk !== spyTk);
+      const entryOf = frag => Object.entries(_indS.map).filter(([k, e]) => k.includes(frag) && e && !e.loading && e.rects && (spec in e.rects)).map(([k, e]) => e)[0] || null;
+      const fragOf = tk => tk === spyTk ? "ticker=" + encodeURIComponent(tk) + "&" : "group=" + encodeURIComponent(tk) + "&";
+      const want = Math.min(8, lins.length);                                         // the book is one run: eight panes landed prove every pane reads it (the rest are the suite's clock)
+      const landed = await until(() => { paint(); return lins.filter(tk => entryOf(fragOf(tk))).length >= want && !!entryOf(fragOf(spyTk)); }, 1200000);
+      const spy = await (await fetch("/candles?ticker=" + encodeURIComponent(spyTk) + "&res=" + mT.res + "&eth=0")).json(), lastC = spy.candles[spy.candles.length - 1], t1 = lastC.tEnd || lastC.t + 1;   // through the END of the last candle: the panes draw through it (a window ending at its start left the last day's fills out of the run)
+      const R = await (await fetch("/backtest?strategy=signal&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&ticker=" + encodeURIComponent(spyTk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open")).json();
+      if (R.error) { throw new Error("the Strategy run: " + R.error); }
+      const legs = R.bt.legs, names = R.names || {};
+      const byTk = {}; for (const L_ of legs) { (byTk[L_.ticker] = byTk[L_.ticker] || []).push(L_); }
+      const trade = (p0, p1, open) => (+p0).toFixed(6) + "|" + (open ? "open" : (+p1).toFixed(6));
+      let compared = 0, same = 0, boxes = 0; const diffs = [];
+      for (const tk of lins) {
+        const e = entryOf(fragOf(tk)); if (!e) { continue; }
+        const rec = INSTR[tk] && INSTR[tk].recipe ? unpack(INSTR[tk].recipe) : null, key = rec ? "\u2300" + rec.id : null;
+        const chart = (e.rects[spec] || []).filter(x => x.a >= 0 && x.b >= x.a).map(x => trade(x.p0, x.p1, x.why === "open"));   // the trades by their fills' prices, in order (the pane's candles may be finer than the book's: a fill lands in the candle holding its moment)
+        const legsOn = byTk[key] || [], book = legsOn.slice(Math.max(0, legsOn.length - chart.length)).map(x => trade(x.inPrice, x.outPrice, x.why === "open"));   // the pane draws the trades on its candles: the newest of the book's on this cluster (one entered before the pane's first candle is not among its boxes)
+        compared++; boxes += chart.length;
+        if (chart.length > legsOn.length) { diffs.push(tk + ": more boxes (" + chart.length + ") than the book's legs on it (" + legsOn.length + ")"); continue; }
+        if (JSON.stringify(chart) === JSON.stringify(book)) { same++; } else if (diffs.length < 2) { const di = chart.findIndex((x, i) => x !== book[i]); diffs.push(tk + ": first difference at " + di + ": chart " + JSON.stringify(chart.slice(Math.max(0, di - 1), di + 2)) + " vs book " + JSON.stringify(book.slice(Math.max(0, di - 1), di + 2)) + " (" + chart.length + " / " + book.length + ") · the pane's reply: " + JSON.stringify({ n: e.n, meta: e.meta[spec] || null, rects: (e.rects[spec] || []).length, view: view.res }).slice(0, 400)); }
+      }
+      const es = entryOf(fragOf(spyTk)), spyOk = !!es && (es.rects[spec] || []).length === 0 && /is not one the strategy trades/.test(((es.meta[spec] || {}).notes || [""])[0] || "");
+      if (!spyOk) { diffs.push("SPY's pane: " + (es ? JSON.stringify({ meta: es.meta[spec] || null, rects: (es.rects[spec] || []).length }).slice(0, 300) : "no reply with the chip among " + Object.keys(_indS.map).filter(k => k.includes(fragOf(spyTk))).map(k => k.slice(0, 120)).join(" | "))); }
+      const traded = Object.keys(byTk), namesOk = traded.length > 0 && traded.every(k => /^\S+ cluster \u00b7 \d+ names \u00b7 since \d{4}-\d\d-\d\d$/.test(names[k] || ""));
+      ok = built && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk;
+      note = "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
+      stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, NAME, note);
+  });
+
   await step("a lifelong cluster's place among its clustering's: rank~l by its distance above its SMA 50, 1 the largest, among those alive; a rule on its chart trading it while it is within the top 5, rebalanced when its members change", async () => {
     const NAME = "a lifelong cluster's place among its clustering's: rank~l by its distance above its SMA 50, 1 the largest, among those alive; a rule on its chart trading it while it is within the top 5, rebalanced when its members change";
     let ok = false, note = "";
@@ -952,7 +1027,8 @@
       const b = _calT.post[dates.length - 1];
       const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
       const enc = o => btoa(unescape(encodeURIComponent(canon(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      const L = await (await fetch("/lineages?set=sp500&b=" + b + "&win=all&res=1D&cad=1W")).json();   // the lineages alive at the clustering's last birth
+      let L = null;
+      for (let k = 0; k < 180; k++) { L = await (await fetch("/lineages?set=sp500&b=" + b + "&win=all&res=1D&cad=1W")).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }   // the lineages alive at the clustering's last birth - the table is read into a cold server first (computing while it loads)
       const lin = (L.lineages || []).slice().sort((x, y) => (x.n || 0) - (y.n || 0)).find(x => (x.n || 0) >= 3) || (L.lineages || [])[0];
       if (!lin) { throw new Error("no lineage served: " + JSON.stringify(L).slice(0, 200)); }
       const rec = Object.assign({}, g, { as_of: b, id: lin.id }), q = "group=" + encodeURIComponent("\u2300" + lin.id) + "&recipe=" + enc(rec) + "&res=1D&avg=members";
@@ -5025,8 +5101,8 @@
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
-  await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken", async () => {
-    const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken";
+  await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said", async () => {
+    const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
@@ -5065,9 +5141,9 @@
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;                                     // from the run's first candle: every book worth 1 there, so the whole is the plain mean
       const bt = (tk, spec) => fetch("/backtest?strategy=signal&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open").then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j.bt; });
       const [whole, ...singles] = await Promise.all([bt(ID.AAPL, specU), ...ids.map(tk => bt(tk, spec1))]);
-      const ri = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(specU)).then(x => x.json());   // the chart's own path for the same rule (its machine cache pickles the machine)
-      const chartErr = ri.error || ((ri.meta || {})[specU] || {}).error || null, chartRects = (ri.rects && ri.rects[specU] || []).filter(x => x.a >= 0).length;   // every trade drawn, the open one too
-      const chartOk = !chartErr && chartRects === singles[0].legs.length;
+      const chartOf = async sp => { const ri = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(sp)).then(x => x.json()); return { err: ri.error || ((ri.meta || {})[sp] || {}).error || null, n: (ri.rects && ri.rects[sp] || []).filter(x => x.a >= 0).length, meta: (ri.meta || {})[sp] || {} }; };   // THE CHART DRAWS THE BOOK'S TRADES (2026-11-03): AAPL's chart with the universe strategy shows the trades the book took on AAPL - the same book the pane lists
+      const ch3 = await chartOf(specU), legs3 = whole.legs.filter(L => L.ticker === ID.AAPL).length;
+      const chartOk = !ch3.err && ch3.n === legs3 && ch3.meta.book === true && (ch3.meta.notes || []).some(x => x.startsWith("the book's trades on AAPL: " + legs3));
       const n = whole.eq.length, sameN = singles.every(s => s.eq.length === n);
       // (never more than the cash), marked at its close (the last known one), a part given back at its price; three names, one position each at a time, so no signal is ever skipped
       const closesOf = {};
@@ -5092,17 +5168,19 @@
       set("rule", "slots", "1");                                                              // ONE SLOT: a second name's signal while one is held finds no free slot
       const whole1 = await bt(ID.AAPL, indSpec(d, 0, 10));
       const oneSlot = whole1.legs.length < legsSum && (whole1.notes || []).some(x => /not taken/.test(x)) && whole1.legs.length > 10;
+      const ch1 = await chartOf(indSpec(d, 0, 10)), legs1 = whole1.legs.filter(L => L.ticker === ID.AAPL).length;   // one slot: AAPL's chart shows the trades the book took on AAPL - fewer than AAPL's own signals, and says how many found no free slot
+      const chartOne = !ch1.err && ch1.n === legs1 && legs1 < singles[0].legs.length && (ch1.meta.notes || []).some(x => /signals found no free slot/.test(x));
       set("rule", "slots", "3");
       const heldEnd = whole.held[n - 1], heldOk = heldEnd === null || (typeof heldEnd === "object" && Object.keys(heldEnd).every(k => ids.includes(k)));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "20"; $("indOn").value = "tk:"; $("indOn").dispatchEvent(new Event("change")); flush(); $("indOnTk").value = "nvda";   // a typed ticker outside the page's own names, through the add button
       const nAdd = activeInds.length; $("indAdd").click();
       await until(() => activeInds.length > nAdd, 15000);
       const typedOn = activeInds[activeInds.length - 1].on === ID.NVDA; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); flush(); $("indOnTk").value = "";
-      ok = slotsUnfinished && kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk && chartOk && oneSlot;
+      ok = slotsUnfinished && kindOk && emptyUnfinished && unknownSaid && asWritten && said && typedOn && sameN && n > 1000 && maxDiff < 1e-9 && legsOk && heldOk && chartOk && oneSlot && chartOne;
       note = "slots asked after the universe, unfinished until typed " + slotsUnfinished + " · kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs the slot book by hand max diff " + maxDiff.toExponential(1)
         + " · one slot: " + whole1.legs.length + " of " + legsSum + " trades taken, said " + oneSlot
         + " · legs " + whole.legs.length + " = " + singles.map(s => s.legs.length).join("+") + " " + legsOk + " · held at the end " + JSON.stringify(heldEnd) + " " + heldOk
-        + " · the chart's own path: " + (chartErr || chartRects + " trades on AAPL, its own run " + singles[0].legs.length) + " " + chartOk;
+        + " · AAPL's chart draws the book's trades on it: " + (ch3.err || ch3.n + " = the book's " + legs3) + " " + chartOk + " · with one slot " + (ch1.err || ch1.n + " = the book's " + legs1 + ", fewer than its own " + singles[0].legs.length) + " " + chartOne;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; }
     log(ok, NAME, note);
