@@ -7591,7 +7591,8 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   if (!rows.length) { return M; }                  // nothing to draw: an empty picture (an empty hierarchy would make the root its own leaf)
   const rowOf = new Map(rows.map(r => [r.s.t, r])), circOf = new Map();
   const leafOf = r => ({ value: r.area, row: r });
-  const groupOf = (o, extra) => Object.assign(o, { label: tickerOf(o.name), score: scoreOf(o.id || o.name) }, extra || {});
+  const tscoreOf = key => { for (const [gk] of kinds) { const t = gsTile[gk]; if (t && !t.loading && !t.err && !t.undef && t.values[key] != null) { return t.values[key]; } } return null; };   // a territory's own score of the tiling measure (the server's: an amount's sum, a rate's mean - 2026-11-02)
+  const groupOf = (o, extra) => Object.assign(o, { label: tickerOf(o.name), score: scoreOf(o.id || o.name), tscore: tscoreOf(o.id || o.name) }, extra || {});
   const treeRecipe = (nd, own) => ({ kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: !!own, tree: mT.tree.key });
   const treeNode = (nd, depth, ord) => {
     const nm = cluName(nd, mT.tree, "all");
@@ -7725,7 +7726,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   if (!M.hier) { svg.selectAll("*").remove(); $("legClu").style.display = "none"; _mapBare = 0; stamp(); return; }   // zero rows: an empty picture
   const lay = new Map();                           // the LAYOUT WEIGHTS the passes below bend (the data's values stay as they are: the labels and the tooltips print them)
   const weigh = d => lay.has(d) ? lay.get(d) : (d.value || 0);
-  const aggOf = n => { if (n.__agg === undefined) { const vals = n.leaves().filter(L => L.data && L.data.row && L.data.row.sz != null && isFinite(L.data.row.sz)).map(L => L.data.row.sz); n.__agg = vals.length ? d3.mean(vals) : null; } return n.__agg; };
+  const aggOf = n => { if (n.__agg === undefined) { if (n.data && n.data.tscore != null) { n.__agg = n.data.tscore; } else { const vals = n.leaves().filter(L => L.data && L.data.row && L.data.row.sz != null && isFinite(L.data.row.sz)).map(L => L.data.row.sz); n.__agg = vals.length ? d3.mean(vals) : null; } } return n.__agg; };   // A TERRITORY BY THE MEASURE: its own score where the measure has one (an amount's sum, a rate's mean - the rule a group's chart reads, 2026-11-02); a measure with its own code keeps the atoms' mean until it is a line of the language
   const root = d3.hierarchy(M.hier).sum(d => d.value).sort((a, b) => {
     const A = a.data, B = b.data;
     if (!A.row && !B.row) {

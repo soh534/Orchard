@@ -395,6 +395,7 @@ class LineagePath(_gl.Path):
         if self.ended_at is not None:
             mask[:, self.ends > int(self.ended_at)] = False               # after the birth that ended it: nothing (the candle ending at that birth is the last)
         self.mask = mask
+        self.pbirths, self.pmems = np.asarray(pbirths, dtype=np.int64), pmems
         prev, cur = C[:, :-1], C[:, 1:]
         ok = mask[:, 1:] & (prev > 0) & (cur > 0)
         mean = _gl._mean_ratio(cur, prev, ok)
@@ -423,6 +424,22 @@ class LineagePath(_gl.Path):
             priced = C[:, b0] > 0
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
+
+    def members_at(self, starts, ends):
+        """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - the period whose birth is the last
+        at or before the candle's start (before the first birth, the first members' picture, as the line has it); none for a candle ending
+        after the birth that ended the lineage. The line's own mask is this at its candles."""
+        st = np.asarray(starts, dtype=np.int64)
+        k = np.maximum(np.searchsorted(self.pbirths, st, side="right") - 1, 0)
+        mask = np.zeros((len(self.names), len(st)), dtype=bool)
+        for p_, mem in enumerate(self.pmems):
+            cols = np.flatnonzero(k == p_)
+            rows = [self.row[t] for t in mem if t in self.row]
+            if rows and len(cols):
+                mask[np.ix_(rows, cols)] = True
+        if self.ended_at is not None:
+            mask[:, np.asarray(ends, dtype=np.int64) > int(self.ended_at)] = False   # after the birth that ended it: nothing (the candle ending at that birth is the last)
+        return list(self.names), mask
 
     def inside(self, q, px, traded):
         """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members in force when
@@ -532,6 +549,10 @@ def _selftest():
         rY = dict(rX, id=Y)
         PY = LineagePath(rY, False, int(en[7]), _c.SESSION)
         chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())
+        nmX, mkX = P.members_at(P.starts, P.ends)
+        nmY, mkY = PY.members_at(PY.starts, PY.ends)
+        chk("THE MEMBERS IN FORCE AT A CANDLE (2026-11-02): at the line's own candles members_at is the line's own mask - X through its three periods, Y with nothing after the birth that ended it",
+            nmX == list(P.names) and np.array_equal(mkX, P.mask) and nmY == list(PY.names) and np.array_equal(mkY, PY.mask) and not mkY[:, 7].any(), (mkX.astype(int).tolist(), mkY.astype(int).tolist()))
         kept_ok, kept_err = False, None
         try:                                                          # A LINEAGE'S PATH IS A PATH (2026-11-01): kept by the lines' memo as any path - weighed by its bytes
             _gl._PATHS.put(("rig", "lineage"), P)

@@ -1235,6 +1235,25 @@ def _composite_ret(CL):
     return float(np.prod(1.0 + rbar) - 1.0)
 
 
+def _take_of(metric):
+    """How a territory takes a measure that is a line of the language (a preset's spec, a custom spec): rules.group_take's 'sum' or 'mean';
+    None for a line it does not take from its members (one read from prices alone) or a measure that is no line of the language."""
+    import derivations
+    import facts as _f
+    import rules as _rl
+    if metric in derivations._METRICS or metric in derivations._WHOLE:
+        return None                                                   # a measure with its own code (not yet a line of the language): no territory meaning by this rule
+    t = derivations.LANGUAGE_TEMPLATES.get(metric)
+    spec = t.replace("%d", "2") if t else (metric if _f.value_spec(metric) else None)
+    if spec is None:
+        return None
+    try:
+        how = _rl.group_take(spec)
+    except ValueError:
+        return None
+    return how if how in ("sum", "mean") else None
+
+
 def group_scores(S, kind, metric, am, bm, res=None):
     """{territoryKey: value|None} for the treemap's instrument hierarchy over the structure S, each territory measured over the stretch
     [am, bm) (the tiling or colour window) at the size `res` (the structure's when none), or {"_undef": True} for a metric with no
@@ -1242,13 +1261,16 @@ def group_scores(S, kind, metric, am, bm, res=None):
     pretend). Defined:
       return   - on the composite (instrument view, never mean-of-member-returns over the window)
       rsrsp    - (1 + composite return) / (1 + RSP's return over the same stretch) - 1
-      dollarvol, marketcap - sums of the SAME per-name values /derive serves (parity by construction)"""
+      marketcap - the sum of the SAME per-name values /derive serves (parity by construction)
+      a line of the language (a preset or a custom measure) that reads whole candles - its members' values taken as the line says (2026-11-02,
+      rules.group_take): an amount's sum (net flow, dollar volume), a rate's mean"""
     am, bm, res = int(am), int(bm), res or S.res
     key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, metric, am, bm, res, _c.known_by(bm))   # the reply the window's candles past the final moment were read from (2026-11-01)
     hit = _GS.get(key)
     if hit is not None:
         return hit
-    if metric not in ("return", "rsrsp", "dollarvol", "marketcap"):   # no territory meaning -> undef BEFORE the partition: a Price score must never cost a world tree (2026-09-06)
+    how = "composite" if metric in ("return", "rsrsp") else "sum" if metric == "marketcap" else _take_of(metric)
+    if how not in ("composite", "sum", "mean"):                         # no territory meaning -> undef BEFORE the partition: a Price score must never cost a world tree (2026-09-06)
         return _GS.put(key, {"_undef": True})
     terr = _territories(S, kind)
     out = {}
@@ -1264,13 +1286,13 @@ def group_scores(S, kind, metric, am, bm, res=None):
                 out[k2] = rc
             else:
                 out[k2] = ((1 + rc) / (1 + rb) - 1.0) if (rc is not None and rb is not None and rb > -1) else None
-    elif metric in ("dollarvol", "marketcap"):
+    else:
         import derivations
         vals = derivations.compute(metric, S.kind, S.floor, res, am, bm, eth=S.eth, ds=S.world if S.world is not None else dq._load())   # the structure's own world; a rig's hand structure reads the world as it stands
         for k2, ids in terr.items():
             got = [vals.get(t) for t in ids]
             got = [v for v in got if isinstance(v, (int, float))]
-            out[k2] = float(sum(got)) if got else None
+            out[k2] = (float(sum(got)) if how == "sum" else float(sum(got)) / len(got)) if got else None
     return _GS.put(key, out)
 
 

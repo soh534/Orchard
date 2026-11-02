@@ -2071,6 +2071,18 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
             except (ValueError, RuntimeError) as ex_:
                 meta[spec_in] = {"error": str(ex_)}
             continue
+        if group is not None and spec_in != "members" and not spec_in.startswith("rule:") and split_source(spec_in)[1:] == (None, None):
+            import rules as _rl
+            try:
+                how_ = _rl.group_take(spec_in)
+                if how_ != "line":
+                    import group_line as _gl
+                    cols[spec_in] = _gl.of_members(group["recipe"], spec_in, res, [c_["t"] for c_ in cands], [c_["tEnd"] for c_ in cands], _c.parts_of_eth(eth)[0])
+                    meta[spec_in] = {"group": how_}
+                    continue
+            except ValueError as ex_:
+                meta[spec_in] = {"error": str(ex_)}
+                continue
         rt = split_ratio(spec_in)
         if rt is not None:
             try:

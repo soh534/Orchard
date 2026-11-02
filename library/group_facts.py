@@ -11,8 +11,8 @@ groups.table. Four facts, each one number per name per candle, the one rule at e
                           candles); the bare line is 100 wherever the group stepped at the candle, NaN where it did not
   rank~g<T>(line)         the name's place among ITS GROUP'S members by the line's value at the candle (1 = the largest; equals share the
                           better place; members without a value are not counted - the line as facts.table has it)
-  grank~g<T>(line)        ITS GROUP'S place among the groups of the candle, by the mean of each group's members' values of the line
-                          (the treemap's territory score: an equal-weight mean), 1 = the largest
+  grank~g<T>(line)        ITS GROUP'S place among the groups of the candle, by each group's members' values of the line taken as the line
+                          says (rules.group_take, 2026-11-02: an amount's sum, a rate's mean), 1 = the largest
   breadth:n~g<T>          the share of its group's members whose close is above their own SMA n (breadth.share, the one definition);
                           NaN where fewer than two have one
   The security the fact is read FOR is the source tag every line carries ('~s/1D', '~sNVDA@2018-01-02/1D'). NaN where the name has no
@@ -173,9 +173,9 @@ def _within(vals, grp, count):
     return out
 
 
-def _among(vals, grp, count):
-    """name x slot -> its group's place among the slot's groups by the mean of their members' values (1 = the largest); NaN for a group
-    with no member valued."""
+def _among(vals, grp, count, how="mean"):
+    """name x slot -> its group's place among the slot's groups by their members' values taken as the line says (rules.group_take: an
+    amount's sum, a rate's mean - 2026-11-02), 1 = the largest; NaN for a group with no member valued."""
     n, m = vals.shape
     out = np.full((n, m), np.nan)
     for j in range(m):
@@ -184,7 +184,7 @@ def _among(vals, grp, count):
         for k in range(count[j]):
             ok = (col == k) & ~np.isnan(v)
             if ok.any():
-                means[k] = v[ok].mean()
+                means[k] = v[ok].sum() if how == "sum" else v[ok].mean()
         have = ~np.isnan(means)
         if not have.any():
             continue
@@ -241,7 +241,11 @@ def table(spec, size, parts=_c.SESSION):
         if T["ids"] != G["ids"]:
             raise RuntimeError("the group table and the line's table disagree on names")
         v = np.where(T["member"], T["vals"], np.nan)
-        vals = _within(v, G["group"], G["count"]) if name == "rank" else _among(v, G["group"], G["count"])
+        if name == "rank":
+            vals = _within(v, G["group"], G["count"])
+        else:
+            import rules as _rl
+            vals = _among(v, G["group"], G["count"], "sum" if _rl.group_take(inner) == "sum" else "mean")   # an amount by the members' sum, a rate by their mean
     else:
         Tc, Ta = _f.table("close", g["set"], size, parts, _f.MATRIX), _f.table("sma:%d" % inner, g["set"], size, parts, _f.MATRIX)
         if Tc["ids"] != G["ids"]:

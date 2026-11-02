@@ -124,6 +124,11 @@ class Path:
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
 
+    def members_at(self, starts, ends):
+        """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - a group chosen at a moment holds
+        its names at every candle (the basket is those names, its past and after)."""
+        return list(self.names), np.ones((len(self.names), len(starts)), dtype=bool)
+
     @property
     def nbytes(self):
         """What the path holds in memory: its arrays and its names."""
@@ -225,6 +230,44 @@ def _closes_only(starts, ends, c, m=None, ids=()):
     return {"start": np.asarray(starts, dtype=np.int64), "end": np.asarray(ends, dtype=np.int64), "o": nan.copy(), "h": nan.copy(), "l": nan.copy(),
             "c": np.asarray(c, dtype=np.float64), "v": nan.copy(), "vw": nan.copy(), "n": np.zeros(n),
             "m": np.zeros((0, n)) if m is None else np.asarray(m, dtype=np.float64), "ids": list(ids)}   # m: the members' own lines (members x candles) in the ids' order, NaN where a member has no candle
+
+
+def take(vals, mask, how):
+    """A LINE THE GROUP TAKES FROM ITS MEMBERS, per candle: `vals` members x candles (NaN: no value), `mask` the members in force; their
+    sum ('sum', an amount) or their mean ('mean', a rate) over the members in force with a value - NaN where none has one."""
+    ok = mask & ~np.isnan(vals)
+    cnt = ok.sum(axis=0)
+    tot = np.where(ok, vals, 0.0).sum(axis=0)
+    if how == "sum":
+        return np.where(cnt > 0, tot, np.nan)
+    if how == "mean":
+        return np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
+    raise ValueError("a group takes a line from its members as their sum or their mean: %r" % how)
+
+
+def of_members(recipe, spec, size, starts_ms, ends_ms, parts):
+    """A LINE A GROUP TAKES FROM ITS MEMBERS (2026-11-02: amounts add up, rates average - rules.group_take) at the candles of
+    `size` of `starts_ms` / `ends_ms`: each member's value of the line at each candle - the facts table over the recipe's set, the numbers
+    the treemap reads - over the members in force when the candle began (the path's members_at), summed or averaged; None where no member
+    has a value."""
+    import facts as _f
+    import rules as _rl
+    how = _rl.group_take(spec)
+    r = sel.check(recipe)
+    P = path(r, False, XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"]), parts)
+    st = np.asarray([int(t) * 1_000_000 for t in starts_ms], dtype=np.int64)
+    names, mask = P.members_at(st, np.asarray([int(t) * 1_000_000 for t in ends_ms], dtype=np.int64))
+    T = _f.table(spec, r["set"], size, parts, _f.MATRIX)
+    vals = np.full((len(names), len(st)), np.nan)
+    if len(T["starts"]) and len(st):
+        idx = np.minimum(np.searchsorted(T["starts"], st), len(T["starts"]) - 1)
+        hit = T["starts"][idx] == st                                   # the candles of the table's cut that are the chart's own
+        for i, t in enumerate(names):
+            row = T["row"].get(t)
+            if row is not None:
+                vals[i, hit] = T["vals"][row, idx[hit]]
+    out = take(vals, mask, how)
+    return [None if v != v else float(v) for v in out.tolist()]
 
 
 def candles(recipe, hold, size, t0=None, t1=None, eth="0"):
@@ -441,6 +484,16 @@ def _selftest():
         _world.matrix, dq._load, dq._load_full, sel.members = real
         _PATHS.clear()
         _FIRSTS.clear()
+    tv = np.array([[1.0, 2.0, np.nan], [3.0, np.nan, np.nan]])
+    tm = np.array([[True, True, True], [True, False, True]])
+    ts, tmn = take(tv, tm, "sum"), take(tv, tm, "mean")
+    try:
+        take(tv, tm, "median")
+        refused = False
+    except ValueError:
+        refused = True
+    chk("A LINE THE GROUP TAKES FROM ITS MEMBERS (2026-11-02): over the members in force with a value - the sum 4, 2 (the second not in force), none; the mean 2, 2, none; any other way refused",
+        ts[:2].tolist() == [4.0, 2.0] and np.isnan(ts[2]) and tmn[:2].tolist() == [2.0, 2.0] and np.isnan(tmn[2]) and refused, (ts, tmn))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
