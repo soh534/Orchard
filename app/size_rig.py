@@ -136,7 +136,7 @@ def build_world(cal, seq):
     recs = []
     for sid, ticker, d0, d1 in made.values():
         recs.append({"t": sid, "label": ticker, "holder": False, "labels": [[ticker, d0, d1]], "first": dates.index(d0), "last": dates.index(d1),
-                     "splits": [], "sector": None, "kind": "stock", "type": "CS", "off": {}})
+                     "splits": [], "sector": None, "kind": "stock", "type": "CS", "off": {}, "life": [0, None]})   # alive (world.facts life: open to the right)
     full = {"mtime": 1.0, "dates": dates, "buf": b"", "cell": np.dtype("<i8"), "scales": {}, "null": -2 ** 63, "fields": [], "recs": recs,
             "by_t": {m["t"]: m for m in recs}, "coverage": {}}
     return {size: (v[0], v[2], v[3]) for size, v in made.items()}, full

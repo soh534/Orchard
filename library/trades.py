@@ -21,7 +21,8 @@ import bisect
 import sys
 
 WHY = {"turn": "entry", "re-entry": "re-entry", "break": "break", "memo": "memo",    # an order's why -> the trade's words (what opened it, what ended it)
-       "trail": "stop", "fixed": "stop", "swing": "stop", "time": "time", "turn-exit": "signal", "swing-end": "turn", "event": "signal"}
+       "trail": "stop", "fixed": "stop", "swing": "stop", "time": "time", "turn-exit": "signal", "swing-end": "turn", "event": "signal",
+       "ended": "life ended"}                                   # what it held stopped trading: cash at its last close (matcher.life_end)
 FLAT = 1e-12                                                    # the matcher's flat: a position this small is none
 
 

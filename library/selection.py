@@ -31,6 +31,8 @@ import math
 import sys
 from memo import Memo
 
+GROUP_SIGN = "\u2300"                            # A GROUP AS AN INSTRUMENT is named by its id behind this sign (the page's group names, a lifelong cluster's key)
+
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT

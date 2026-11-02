@@ -32,6 +32,7 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 import readers as _rd
+import selection as _sel
 import swings as _sw
 
 
@@ -1804,7 +1805,7 @@ def _shift(items, off, n):
     return out
 
 
-_SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/([1-9][0-9]*[A-Za-z]))?(?=~|$)")   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
+_SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*|" + re.escape(_sel.GROUP_SIGN) + r"[^~/]+)?(?:/([1-9][0-9]*[A-Za-z]))?(?=~|$)")   # or a group as an instrument (its sign and its id - a lifelong cluster, 2026-11-02)   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
 
 
 def line_values(spec, closes):

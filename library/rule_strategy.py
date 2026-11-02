@@ -280,7 +280,7 @@ class Sourced:
             if self.swing or col is not None:
                 raise ValueError("a universe's line is a value: %r" % spec)
             import rank as _rk
-            self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
+            self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1] or I.LINEAGE_RANK in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
             for o in ul[0]:
                 om, okind, ofan = I.machine(o)
                 if okind != "c" or ofan:
@@ -1002,6 +1002,8 @@ class Rule(CS.CandleStrategy):
             return True
         if "kind" in u:
             return bool(_sel().member_at(u["kind"], self._name, t))
+        if "lineages" in u:
+            return True                                                  # a lifelong cluster trades inside its life alone: its candles are its life (lineage.Instruments), the run closes it at its end
         return self._name in u["list"]
 
     def _decide_close(self, st, kind):

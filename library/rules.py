@@ -480,10 +480,21 @@ UNIVERSES = ("sp500", "sp500macro", "world")        # THE UNIVERSE A STRATEGY TR
 
 
 def universe_bad(u):
-    """Why a rule's universe is not one (None: it is): {"kind": one of UNIVERSES} - its members as they stood at each decision - or
-    {"list": [ids]} - the named securities, at least one."""
+    """Why a rule's universe is not one (None: it is): {"kind": one of UNIVERSES} - its members as they stood at each decision -,
+    {"list": [ids]} - the named securities, at least one - or {"lineages": a cluster grouping with a cadence, "avg": how a lifelong
+    cluster's line averages its members (group_line.AVGS)} - every lifelong cluster of the clustering, each from its birth to its end
+    (2026-11-02)."""
+    if isinstance(u, dict) and set(u) == {"lineages", "avg"}:
+        import group_line as _gl
+        import lineage as _ln
+        try:
+            _ln.check(u["lineages"])
+            _gl.check_avg(u["avg"])
+        except ValueError as ex:
+            return "a universe of lifelong clusters: %s" % ex
+        return None
     if not isinstance(u, dict) or set(u) not in ({"kind"}, {"list"}):
-        return "a universe is {kind: one of %s} or {list: [names]}: %r" % (", ".join(UNIVERSES), u)
+        return "a universe is {kind: one of %s}, {list: [names]} or {lineages: a clustering, avg: its averaging}: %r" % (", ".join(UNIVERSES), u)
     if "kind" in u and u["kind"] not in UNIVERSES:
         return "a universe the treemap has (%s): %r" % (", ".join(UNIVERSES), u["kind"])
     if "list" in u and (not isinstance(u["list"], list) or not u["list"] or not all(isinstance(x, str) and x for x in u["list"])):
@@ -799,6 +810,11 @@ def _selftest():
         not u_ok({"kind": "sp500"}, None) and not u_ok({"kind": "sp500"}, 0) and not u_ok({"kind": "sp500"}, 2.5) and not s_ok(dict(base_u, slots=3)) and s_ok(base_u))
     chk("A DISTANCE MEASURES ITS OWN KIND (2026-10-21): close~%~sma:50 -> ('distance', price, price), a number compared; the ratio stays 'ratio'",
         measures("close~%~sma:50", "A")[0] == "distance" and measures("close~/~sma:50", "A")[0] == "ratio" and family("close~%~sma:50") == "line")
+    # A UNIVERSE OF LIFELONG CLUSTERS (2026-11-02): a cluster grouping with a cadence and the averaging stated - refused by name otherwise
+    _lg = {"g": "cluster", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W"}
+    _lb = [universe_bad({"lineages": _lg, "avg": "members"}), universe_bad({"lineages": _lg, "avg": "sometimes"}), universe_bad({"lineages": dict(_lg, cadence=None), "avg": "hold"}), universe_bad({"lineages": _lg})]
+    chk("A UNIVERSE OF LIFELONG CLUSTERS: a cluster grouping with a cadence and its averaging is one; an averaging none of the three, a grouping with no cadence and an averaging left out are refused by name",
+        _lb[0] is None and "rebalanced" in (_lb[1] or "") and "cadence" in (_lb[2] or "") and "lineages" in (_lb[3] or ""), _lb)
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

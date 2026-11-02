@@ -285,7 +285,7 @@ def _line_source(group, source):
     ls = _LINES.get(key)
     if ls is None:
         ls = _LINES.put(key, BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["avg"]),
-                                           born=group.get("born")))   # the line exists from the moment its members were chosen (selection.born): the engine refuses it before
+                                           born=group.get("born"), ended=GL.membership(group["recipe"])[1]))   # the line exists from the moment its members were chosen (selection.born): the engine refuses it before
     return ls
 
 
@@ -316,7 +316,7 @@ def _with_places(src, group, rule, cal):
         if row is None:
             raise ValueError("no lineage %s in its clustering's table" % r["id"])
         rows = [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None} for t, v in zip(T["starts"].tolist(), T["rank"][row].tolist())]
-        lines[nm] = [_c.Rows.of(r["res"], rows, cal)]
+        lines[nm + "~s" + BS.LINE] = [_c.Rows.of(r["res"], rows, cal)]   # read for the name the run trades: the cluster's line
     return BS.Served(src, lines)
 
 
@@ -393,7 +393,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
         if a >= 0:
             marks.append({"t": a, "v": L0, "dir": "up"})
         if b is not None:
-            marks.append({"t": b, "v": line[b - 1] if b > 0 and line[b - 1] is not None else line[b], "dir": "down"})
+            marks.append({"t": b, "v": (L0 * t["value"]) if t.get("at_close") else (line[b - 1] if b > 0 and line[b - 1] is not None else line[b]), "dir": "down"})   # an exit at a close (its cluster ended) marked at that close
             stopped += 1 if t["stopped"] else 0
         else:
             cl[hi] = L0 * pv[keys[hi]]                         # still held: marked at the last visible close

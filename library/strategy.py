@@ -104,7 +104,7 @@ def _universe_build(ds, key, kind, floor):
 
 
 # ---------------------------------------------------------------- the grid: candles of the window's size -------------------------
-def grid(names, res, a, b):
+def grid(names, res, a, b, lines=None):
     """THE ACCOUNTING'S ROWS: the candles of `res` over the moments [a, b) (nanoseconds) for `names` (ids; a name the dataset lacks is
     left out) - {starts, ends (nanoseconds per candle), px: {id: [close | None]}, o: {id: [open | None]}} from the world matrix over the
     named ids (each security's own cells)."""
@@ -117,6 +117,11 @@ def grid(names, res, a, b):
         C, O = M.vals("c", 0, M.m), M.vals("o", 0, M.m)
         for t in M.ids:
             out["px"][t] = nn(C[M.row[t]]); out["o"][t] = nn(O[M.row[t]])
+    for t, (st, op, cl) in (lines or {}).items():                     # A LIFELONG CLUSTER'S OWN CANDLES (2026-11-02): its open and close at the grid's candles that are its own
+        k = np.searchsorted(st, out["starts"])
+        hit = (k < len(st)) & (st[np.minimum(k, len(st) - 1)] == out["starts"]) if len(st) else np.zeros(len(out["starts"]), dtype=bool)
+        out["px"][t] = [float(cl[kk]) if (h and cl[kk] == cl[kk]) else None for kk, h in zip(k.tolist(), hit.tolist())]
+        out["o"][t] = [float(op[kk]) if (h and op[kk] == op[kk]) else None for kk, h in zip(k.tolist(), hit.tolist())]
     return out
 
 
@@ -159,16 +164,16 @@ def concat_grids(A, B):
     return out
 
 
-def grids(names, chart_res, own, res_b, g0, first, t1):
+def grids(names, chart_res, own, res_b, g0, first, t1, lines=None):
     """The chart's candles over the pane's span (g0, the candle before the window's first, through t1) and THE BOOK'S CANDLES, one
     sequence: its own size over the whole history before the span (from the data's first moment - the book's state at the span's start
     is every trade since the data began, sized at its own candles; trades need the whole history, 2026-10-09) and the finer of its own
     and the chart's inside the span (the valuation the pane can see: the chart's own grid itself when the sizes are the same, built
     once - at a 4-hour chart the 4-hour matrix over the history was fifteen minutes of minute data, twice). g0 is a chart candle's start,
     so a start at both sizes."""
-    G = grid(names, chart_res, g0, t1)
-    span = G if res_b == chart_res else grid(names, res_b, g0, t1)
-    return G, concat_grids(grid(names, own, first, g0), span)
+    G = grid(names, chart_res, g0, t1, lines)
+    span = G if res_b == chart_res else grid(names, res_b, g0, t1, lines)
+    return G, concat_grids(grid(names, own, first, g0, lines), span)
 
 
 def window_on(Gb, s, e):
@@ -258,6 +263,52 @@ def _engine_strategy(spec):
     return _rd.is_name(spec.split(":")[0])
 
 
+def _lineage_universe(rule):
+    """The lifelong clusters a rule trades: (the clustering, the averaging) - refused by name when it names none."""
+    import group_line as _gl
+    import lineage as _ln
+    u = rule.get("universe") or {}
+    if "lineages" not in u:
+        raise ValueError("a rule trades the lifelong clusters of a clustering: its universe names none")
+    return _ln.check(u["lineages"]), _gl.check_avg(u["avg"])
+
+
+def _lineage_runs(rule, src, cal, res, end):
+    """THE RULE ON EVERY LIFELONG CLUSTER (2026-11-02): each lineage an instrument (lineage.Instruments: its open and close - following its
+    line - from its birth), its own book; a rank among them read per instrument. (books, halt)."""
+    import derivations
+    import lineage as _ln
+    import rule_strategy as RS
+    g, avg = _lineage_universe(rule)
+    if res != g["res"]:
+        raise ValueError("a lifelong cluster's candles are its clustering's (%s): the rule decides at %s - chart %s" % (XT.words(g["res"]), XT.words(res), XT.words(g["res"])))
+    S_ = _ln.Instruments(src, g, avg, cal)
+    books, halted = [], None
+    for k, key in enumerate(S_.keys):
+        derivations.tick(k, len(S_.keys))
+        for r in RS.run_rule(key, rule, S_, cal, res=res, end=end):
+            books.append((key, r["result"].fills))
+            if r["result"].halted and halted is None:
+                halted = r["result"].halted
+    return books, halted
+
+
+def _lineage_lines(cfg):
+    """The lifelong clusters' own candles a grid prices them by: {instrument: (starts, opens, closes)} - None for a rule that trades none."""
+    spec = str(cfg.get("spec") or "")
+    if cfg.get("strategy") != "signal" or not spec.startswith("rule:"):
+        return None
+    import indicators as I
+    import lineage as _ln
+    import rules as RL
+    rule = RL.decode(I.split_costs(spec)[0])
+    if "lineages" not in (rule.get("universe") or {}):
+        return None
+    g, avg = _lineage_universe(rule)
+    X = _ln.lines(g, avg)
+    return {_ln.KEY + lid: (X["starts"], X["Lo"][i], X["L"][i]) for i, lid in enumerate(X["ids"])}
+
+
 def _signal_runs(cfg, src, cal, end):
     """The Signal test's books: [(ticker, fills)], one per matcher book the engine ran, and the run's halt (or None)."""
     import indicators as I
@@ -271,6 +322,8 @@ def _signal_runs(cfg, src, cal, end):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
         own = RS.decision_res(rule, res)                                # THE CANDLES THE ENGINE DECIDES AT (2026-10-24): the finest the rule's rows read, the chart's when they name none
+        if rule.get("universe") and "lineages" in rule["universe"]:     # A RULE THAT TRADES THE LIFELONG CLUSTERS (2026-11-02): every lineage that ever lived an instrument, the rule on each from its birth
+            return _lineage_runs(rule, src, cal, res, end) + (own,)
         if rule.get("universe"):                                        # A STRATEGY OVER ITS UNIVERSE (2026-10-20): the rule on every name of it over the run, each its own book
             import derivations
             import selection as SEL
@@ -570,7 +623,7 @@ def run(cfg):
     names = [tk for tk, _f in books] + ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"])                     # the candle before the window's first: the position held there is priced from it
     res_b = book_res(cal, cfg["res"], [own])                        # THE BOOK'S CANDLES (2026-10-24): the finer of the strategy's own and the chart's
-    G, Gb = grids(names, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"])   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
+    G, Gb = grids(names, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"], _lineage_lines(cfg))   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(cfg["res"]))
@@ -585,6 +638,9 @@ def run(cfg):
     bt, acct = backtest(Gb, cfg, books, ab, bb, bench=bench)
     if acct.get("skipped"):
         notes.append("%d signals not taken: no free slot (the book holds up to %d names, 1/%d each)" % (acct["skipped"], acct["slots"], acct["slots"]))
+    ended = sum(1 for L_ in bt["legs"] if L_["why"] == T.words("ended"))
+    if ended:
+        notes.append("%d trades ended where what they held stopped trading: cash at its last close" % ended)
     bt["notes"] = notes
     hb = bt["held"][bb]                                          # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
     names_b = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])

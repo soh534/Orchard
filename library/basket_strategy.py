@@ -48,15 +48,19 @@ class LineSource(TL.Source):
     trading-day value (candles.Rows.seen): the session under way is not worked out for it yet - it decides on its settled days alone
     (a call owed)."""
 
-    def __init__(self, inner, line, records, born=None):
+    def __init__(self, inner, line, records, born=None, ended=None):
         self._in, self.line, self._recs = inner, line, list(records)
         self._born = born                                  # the moment the line exists from: the close its members were chosen at (selection.born)
+        self._ended = ended                                # the moment its life ended: the re-forming that ended a lifelong cluster (None while it lives)
 
     def records(self, name):
         return self._recs if name == self.line else self._in.records(name)
 
     def born(self, name):
         return self._born if name == self.line else self._in.born(name)
+
+    def ended(self, name):
+        return self._ended if name == self.line else self._in.ended(name)
 
     def latest(self):
         return self._in.latest()
@@ -86,6 +90,9 @@ class Served(TL.Source):
 
     def born(self, name):
         return None if name in self._lines else self._in.born(name)
+
+    def ended(self, name):
+        return None if name in self._lines else self._in.ended(name)
 
     def latest(self):
         return self._in.latest()
@@ -319,6 +326,18 @@ class Basket(S.Strategy):
             self._vfills.append(self._vfill("SELL", tr["L0"] * value, tr["exit"], tr["why_out"], cal, tr["exit_t"], tr["kind_out"]))
             self._vpos = 0.0
             self._cur = tr = None
+        ended = self.membership.ended
+        if tr is not None and tr["phase"] == "held" and ended is not None and now >= ended:
+            _k, op_, cl_ = next(XT.sessions_closed_by(cal, ended))     # the last session it lived
+            px_ = {n: self._close_at(door, n, ended) for n, q in tr["owned"].items() if q > 1e-15}
+            if any(v is None for v in px_.values()):
+                raise ValueError("a held member with no close by the end of its cluster: %s" % sorted(n for n, v in px_.items() if v is None))
+            value = tr["cash"] + sum(tr["owned"][n] * v for n, v in px_.items())
+            self.trades.append({"entry": tr["entry"], "exit": int(op_), "entry_t": tr["entry_t"], "exit_t": int(cl_), "owned": dict(tr["segments"][0]["owned"]) if tr["segments"] else {},
+                                "cash": tr["cash"], "segments": list(tr["segments"]), "value": value, "stopped": [], "L0": tr["L0"], "why": "ended", "at_close": True})
+            self._vfills.append(self._vfill("SELL", tr["L0"] * value, int(op_), "ended", cal, int(cl_), "END"))
+            self._vpos = 0.0
+            self._cur = tr = None
         vbook = M.Book(self._vpos, self._vfills[-1]["price"] if self._vpos else None, [], list(self._vfills))
         d = self.inner.decide(door, vbook, state)
         place = []
@@ -334,6 +353,8 @@ class Basket(S.Strategy):
             else:                                          # after a session's close: at the next session's open
                 nxt = XT.next_session(cal, now)[0]
                 at = nxt
+            if od.side == "BUY" and ended is not None and now >= ended:
+                continue                                   # the cluster has ended: nothing is bought into it
             if od.side == "BUY":
                 w = self._weights(door, now, set(traded_()))
                 if w:
@@ -578,6 +599,16 @@ def _selftest():
     rebs = sorted({lab(f["session"]) for n in orb["result"].fills for f in orb["result"].fills[n] if f["why"] == "rebalance"})
     chk("...REBALANCED EACH CANDLE it trades back to equal at every decision it holds through where the prices moved apart (day 6's open in the first trade - day 4 closed where it opened -, days 9, 10, 11 in the second), C taken in at the re-forming",
         rebs == [days[6], days[9], days[10], days[11]] and any(f["side"] == "BUY" and f["why"] == "rebalance" for f in orb["result"].fills.get("C", [])), rebs)
+    # ended by the re-forming at day 5's close. In while the line is above 100.5: bought at day 4's open, equal; at day 5's end the trade is
+    # cash at day 5's closes (A 10.5, B 19.5), why ended - and nothing is bought after, though the line stays above 100.5 on day 7 on
+    MEn = Membership([(dend(days[0]), ["A", "B"])], ended=dend(days[5]))
+    oe = run_basket(rule_basket(L, MEn, XN(rin), follow="members"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
+    want_e = (0.5 / 10) * 10.5 + (0.5 / 20) * 19.5
+    te = oe["trades"]
+    late = [(n, lab(f["session"])) for n in oe["result"].fills for f in oe["result"].fills[n] if f["side"] == "BUY" and f["session"] > cal.open(days[5])]
+    chk("A CLUSTER'S TRADE ENDS WITH ITS LIFE: bought A and B at day 4's open; the re-forming at day 5's close ended the cluster - the trade is cash at day 5's closes (worth %.6f by hand), why ended, at that close; nothing bought after it" % want_e,
+        len(te) == 1 and abs(te[0]["value"] - want_e) < 1e-12 and te[0]["why"] == "ended" and te[0]["exit_t"] == cal.close(days[5]) and not late and oe["open"] is None
+        and oe["fills"][-1]["why"] == "ended" and abs(oe["fills"][-1]["price"] - te[0]["L0"] * want_e) < 1e-9, (te, late, oe["fills"][-1:]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
