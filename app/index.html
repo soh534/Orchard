@@ -2443,6 +2443,7 @@ function grpWords(grp) {                             // the grouping in words: i
 function rankWrap(r, base, tag) {                    // READ AS (2026-10-22 / 23): the metric as is, its rank in a universe, or its rank inside the ticker's group
   if (!r.rank) { return base + tag; }
   if (r.rank === "gin") { const gT = grpTag(r.grp); return gT ? "rank" + gT + "(" + base + ")" + tag : null; }
+  if (r.rank === "life") { return "rank~l(" + base + ")"; }   // ITS PLACE AMONG THE LIFELONG CLUSTERS (2026-11-02): a lifelong cluster's, by a line of its own - read on its own chart
   return "rank~u" + r.rank + "(" + base + ")" + tag;
 }
 function refSpec(r) {                                // A LINE IN A ROW AS THE ENGINE NAMES IT (2026-10-16): the candle's part on its security and candles, or an indicator's spec; null while unfinished
@@ -2816,7 +2817,8 @@ function ruleEditorHtml() {
   const readAsCtl = (r, p, pre) => {              // READ AS (2026-10-22 / 23): the metric itself, its place among a universe's members, its place inside the ticker's group; for a group subject, the group's place among the groups
     if (r.gsub) { const g = GROUP_KINDS.find(k => k[0] === (r.grp || {}).g) || ["?", "group", "groups"]; return sel(p, pre + "rank", opt("", "as is", r.rank || "", false) + opt("gamong", "its " + g[1] + "'s rank among " + g[2], r.rank || "", false)); }
     const cur = r.rank === "gin" ? "gin:" + (r.grp || {}).g : (r.rank || "");
-    return sel(p, pre + "rank", opt("", "as is", cur, false) + UNIVERSES().map(([u, t]) => opt(u, "its rank in " + t, cur, false)).join("") + GROUP_KINDS.map(([g, w]) => opt("gin:" + g, "its rank inside its " + w, cur, false)).join(""));
+    return sel(p, pre + "rank", opt("", "as is", cur, false) + UNIVERSES().map(([u, t]) => opt(u, "its rank in " + t, cur, false)).join("") + GROUP_KINDS.map(([g, w]) => opt("gin:" + g, "its rank inside its " + w, cur, false)).join("")
+      + opt("life", "its rank among the lifelong clusters", cur, false));   // a lifelong cluster's place among its clustering's (rank~l, 2026-11-02): the strategy read on each lifelong cluster's chart
   };
   const breadthCtl = (r, p, pre) => `<span class="rword">breadth above own SMA</span><input type="number" step="1" min="2" data-p="${p}" data-f="${pre}period" value="${r.period == null ? 50 : esc(r.period)}" style="width:52px">` + resCtl(r, p, pre);   // a universe's one metric for now
   const candleCtl = (r, p, pre, want) => {           // THE CANDLE'S PART, ITS SECURITY AND ITS CANDLES (2026-10-16): the part first, "this chart" and "as the chart" first - an object's part that measures something else than the row's line greyed

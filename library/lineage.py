@@ -42,6 +42,7 @@ import dataset_query as dq
 import exchange_time as XT
 import group_line as _gl
 import selection as sel
+import world as _world
 from paths import KEPT
 
 TABLE_DIR = KEPT / "lineage"
@@ -361,7 +362,7 @@ class LineagePath(_gl.Path):
     and its own inside rule, the rest of the shape the Path's - the members of each period at equal weight, rebalanced at every candle,
     chained across the periods, 100 at the candle holding the first birth."""
 
-    def __init__(self, recipe, avg, b, parts):
+    def __init__(self, recipe, avg, b, parts, cells=None):
         r = sel.check(recipe)
         T = table(_grouping(r))
         lid = r["id"]
@@ -376,7 +377,9 @@ class LineagePath(_gl.Path):
         pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
         self.ids = sorted(set().union(*[set(m_) for m_ in pmems]))
         row = {t: i for i, t in enumerate(self.ids)}
-        if CELLS is not None:
+        if cells is not None:
+            cells = cells(self.ids)                                  # sliced from one read of every lineage's members (lineage.lines)
+        elif CELLS is not None:
             cells = CELLS(self.ids, r["res"], None, int(b), parts)    # a rig's cells (the world is not read)
         else:
             ds = dq._load()
@@ -439,16 +442,20 @@ class LineagePath(_gl.Path):
         there. Before b, the rebalanced levels `eq` as they are; fewer than two members priced at a base: the level stands until the next."""
         Cf, mask = self.last, self.mask
         out = eq.copy()
-        rows = mask[:, min(b + 1, mask.shape[1] - 1)] & (Cf[:, b] > 0)
-        for j in range(b + 1, len(eq)):
-            if reforms(j):
-                b = j - 1
-                rows = mask[:, j] & (Cf[:, b] > 0)
-            self.basej[j] = b
+        m = len(eq)
+        cuts = [j for j in range(b + 1, m) if reforms(j)]               # the candles a new period begins at: each a stretch of its own
+        for lo, hi in zip([b + 1] + cuts, cuts + [m]):
+            if lo >= hi:
+                continue
+            base = lo - 1 if lo in cuts else b                        # the close the weights were set at: before the period's first candle
+            rows = (mask[:, lo] if lo in cuts else mask[:, min(b + 1, mask.shape[1] - 1)]) & (Cf[:, base] > 0)
+            self.basej[lo:hi] = base
             if rows.sum() >= 2:
-                out[j] = out[b] * float(np.mean(Cf[rows, j] / Cf[rows, b]))
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    out[lo:hi] = out[base] * np.mean(Cf[rows][:, lo:hi] / Cf[rows, base][:, None], axis=0)
             else:
-                out[j] = out[j - 1]
+                out[lo:hi] = out[base]                                # fewer than two priced at the base: the level stands
+            b = base
         return out
 
     def periods(self):
@@ -493,6 +500,77 @@ class LineagePath(_gl.Path):
         ref = self.C[:, q - 1]
         okr = traded & (ref > 0)[:, None] & self.mask[:, q][:, None]
         return self.eq[q - 1] * self.scale * _gl._mean_ratio(px, ref[:, None], okr)
+
+
+_LINES = Memo(4)                                  # every lineage's line of a clustering: (grouping, averaging, parts, world, reach) -> lines()
+_RANKS = Memo(16)                                 # their places by a line: (lines' key, the line) -> rank_table()
+
+
+def lines(g, avg, parts=_c.SESSION):
+    """EVERY LIFELONG CLUSTER'S LINE OF A CLUSTERING (2026-11-02, the universe a rank among them reads): each lineage's own LineagePath (the
+    one definition of its line, under the averaging) over cells sliced from ONE read of every member's candles - {ids, born, ended,
+    starts, ends, L (lineage x slot)}, kept per (grouping, averaging, parts, world, reach)."""
+    cal = XT.Calendar.xnys()
+    b = XT.reach(cal, XT.now_ns(), g["res"])
+    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), dq._load_full()["mtime"], int(b), tuple(_c.known_by(b)))   # kept by what it read: the slot under way's candles are the market reply's
+    hit = _LINES.get(key)
+    if hit is not None:
+        return hit
+    T = table(g)
+    lids = sorted(set().union(*[set(per) for per in T["periods"]]))
+    names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for x in per.values()]))
+    if CELLS is not None:
+        cells = lambda ids: CELLS(ids, g["res"], None, int(b), parts)   # a rig's cells (the world is not read)
+        st, en = cells(names)[:2]
+    else:
+        ds = dq._load()
+        M = _world.matrix(ds, "full", dq.FLOOR, g["res"], int(ds["matrix"]["starts"][0]), int(b), parts, ids=names)
+        st, en = np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64)
+        O, C = M.vals("o", 0, M.m), M.vals("c", 0, M.m)
+
+        def cells(ids):
+            rows = [M.row[t] for t in ids if t in M.row]
+            return st, en, O[rows], C[rows], [M.ids[r_] for r_ in rows]
+    Ls, born, ended = [], [], []
+    for lid in lids:
+        r = {"kind": "lineage", "set": g["set"], "as_of": int(b) // 1_000_000, "window": g["window"], "res": g["res"], "cadence": g["cadence"], "id": lid}
+        P = LineagePath(r, avg, b, parts, cells=cells)
+        Ls.append(P.L)
+        born.append(P.born_at)
+        ended.append(P.ended_at)
+    out = {"ids": lids, "row": {t: i for i, t in enumerate(lids)}, "born": np.asarray(born, dtype=np.int64), "ended": ended, "starts": st, "ends": en,
+           "L": np.vstack(Ls) if Ls else np.zeros((0, len(st)))}
+    return _LINES.put(key, out)
+
+
+def rank_table(g, avg, spec, parts=_c.SESSION):
+    """THE LIFELONG CLUSTERS' PLACES BY A LINE (2026-11-02, a strategy that buys and sells lifelong clusters - the QQQ / XLE leader made
+    general): at each candle of the clustering's size the lineages alive then - born at or before its start, not ended by its end - ordered
+    by the latest value of `spec` computed on each one's own line (its closes alone: indicators.line_values); a place is 1 + the count of
+    larger values (equals share the better place: 1, 2, 2, 4); NaN where a lineage is not alive or its line has no value. {ids, row,
+    starts, ends, rank (lineage x slot)}."""
+    import indicators as _ind
+    X = lines(g, avg, parts)
+    key = (sel.packed(g), avg, tuple(parts), dq._load_full()["mtime"], int(X["ends"][-1]) if len(X["ends"]) else 0, tuple(_c.known_by(int(X["ends"][-1]))) if len(X["ends"]) else (), spec)
+    hit = _RANKS.get(key)
+    if hit is not None:
+        return hit
+    n, m = X["L"].shape
+    V = np.full((n, m), np.nan)
+    for i in range(n):
+        col = _ind.line_values(spec, X["L"][i].tolist())
+        V[i] = [np.nan if v is None else float(v) for v in col]
+    alive = X["starts"][None, :] >= X["born"][:, None]
+    for i, e in enumerate(X["ended"]):
+        if e is not None:
+            alive[i, X["ends"] > int(e)] = False
+    R = np.full((n, m), np.nan)
+    for j in range(m):
+        ok = alive[:, j] & ~np.isnan(V[:, j])
+        if ok.any():
+            v = V[ok, j]
+            R[ok, j] = np.searchsorted(np.sort(-v), -v, side="left") + 1
+    return _RANKS.put(key, {"ids": X["ids"], "row": X["row"], "starts": X["starts"], "ends": X["ends"], "rank": R})
 
 
 # ---------------------------------------------------------------- the rig ---
@@ -613,6 +691,25 @@ def _selftest():
             refused = True
         chk("THE AVERAGING IS ONE OF THREE: a yes / no for it refused by name", refused)
         PY = LineagePath(rY, "rebal", int(en[7]), _c.SESSION)
+        _LINES.clear()
+        _RANKS.clear()
+        XL = lines(g, "rebal", _c.SESSION)
+        same_lines = all(np.array_equal(XL["L"][XL["row"][lid_]], LineagePath(dict(rX, id=lid_), "rebal", int(en[7]), _c.SESSION).L, equal_nan=True) for lid_ in XL["ids"])
+        XR = rank_table(g, "rebal", "close", _c.SESSION)
+
+        def places(j_):
+            al = []
+            for lid_ in XL["ids"]:
+                i_ = XL["row"][lid_]
+                v_ = XL["L"][i_, j_]
+                if XL["born"][i_] <= st[j_] and (XL["ended"][i_] is None or en[j_] <= XL["ended"][i_]) and v_ == v_:
+                    al.append((lid_, v_))
+            return {lid_: 1 + sum(1 for _o, w_ in al if w_ > v_) for lid_, v_ in al}
+
+        def got(j_):
+            return {lid_: XR["rank"][XR["row"][lid_], j_] for lid_ in XR["ids"] if XR["rank"][XR["row"][lid_], j_] == XR["rank"][XR["row"][lid_], j_]}
+        chk("THE LIFELONG CLUSTERS AS A UNIVERSE (2026-11-02): every lineage's line from one read is its own LineagePath, row for row; their places by the line at a candle - the lineages alive then (born, not ended) ordered by it, 1 the largest - by hand at candles 3 and 7",
+            same_lines and len(XL["ids"]) >= 3 and got(7) == places(7) and got(3) == places(3) and len(got(7)) >= 2 and len(got(3)) >= 1, (same_lines, got(7), places(7), got(3), places(3)))
         chk("A LINEAGE THAT ENDED: Y's line stops at the birth that ended it - a value at the candle ending there, none after", not np.isnan(PY.L[6]) and np.isnan(PY.L[7]) and PY.ended_at == bs[2], PY.L.tolist())
         nmX, mkX = P.members_at(P.starts, P.ends)
         nmY, mkY = PY.members_at(PY.starts, PY.ends)

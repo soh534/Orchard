@@ -176,7 +176,7 @@ _MISS = object()
 
 
 def path(recipe, avg, b, parts):
-    key = (sel.encode(recipe), check_avg(avg), tuple(parts), int(b), dq._load_full()["mtime"])
+    key = (sel.encode(recipe), check_avg(avg), tuple(parts), int(b), dq._load_full()["mtime"], tuple(_c.known_by(b)))   # KEPT BY WHAT IT READ (2026-11-02): the slot under way's candles are the market reply's - its stamp names them
     hit = _PATHS.get(key)
     if hit is not None:
         return hit
@@ -185,8 +185,6 @@ def path(recipe, avg, b, parts):
         P = _ln.LineagePath(recipe, avg, b, parts)
     else:
         P = Path(recipe, avg, b, parts)
-    if int(b) > _c.settled_through() * 1_000_000:
-        return P                                                      # THE SLOT UNDER WAY IS NEVER KEPT (2026-10-31): a path holding candles the store can still write is built for the ask - its final candles come from the matrix's kept piece
     return _PATHS.put(key, P)
 
 
@@ -497,15 +495,19 @@ def _selftest():
         R15 = dict(R, res="15m", as_of=q15[2] // 1_000_000)        # chosen from quarter-hour candles to the third one of 01-06: born there
         c2 = columns(R15, "rebal", "15m", S[2], D[2][1], _c.SESSION)
         chk("a recipe of quarter-hour candles makes a quarter-hour path: with no two members priced at consecutive candles there is no level (unknown is not zero)", not len(c2["c"]), c2["c"])
-        settled_was = _c.settled_through
+        known_was = _c.known_by
+        stamp = ["the first reply"]
         try:
-            _c.settled_through = lambda: S[4] // 1_000_000             # the store final through 01-08's start: from there it can still write
+            _c.known_by = lambda t: (int(t), stamp[0])                 # the market's reply the slot under way's candles were read from
+            _PATHS.clear()
             over1, over2 = path(R, "rebal", D[5][1], _c.SESSION), path(R, "rebal", D[5][1], _c.SESSION)
-            fin1, fin2 = path(R, "rebal", D[3][1], _c.SESSION), path(R, "rebal", D[3][1], _c.SESSION)
+            stamp[0] = "the next reply"
+            over3 = path(R, "rebal", D[5][1], _c.SESSION)
         finally:
-            _c.settled_through = settled_was
-        chk("THE SLOT UNDER WAY IS NEVER KEPT: a path reaching candles the store can still write is built for each ask; one ending where the store is final is kept",
-            over1 is not over2 and fin1 is fin2)
+            _c.known_by = known_was
+            _PATHS.clear()
+        chk("A PATH IS KEPT BY WHAT IT READ (2026-11-02): asked again with the same market reply, the same path (a 257-name lineage's had been built for every ask - 144 times in a run); with the next reply, built again",
+            over1 is over2 and over3 is not over1)
         recs = records(R, "rebal")
         chk("the engine's records: one at the recipe's size, one at the finest; the first's candles equal the columns", [r_.size for r_ in recs] == [day, _c.FINEST]
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)

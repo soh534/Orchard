@@ -74,6 +74,36 @@ class LineSource(TL.Source):
         return name == self.line or self._in.closes_only(name)
 
 
+class Served(TL.Source):
+    """A SOURCE WITH LINES SERVED BESIDE IT (2026-11-02): `lines` {name: records} - a lifelong cluster's place among its clustering's under
+    the name its rule reads it by (rank~l(line)); every other name the inner source's."""
+
+    def __init__(self, inner, lines):
+        self._in, self._lines = inner, dict(lines)
+
+    def records(self, name):
+        return self._lines[name] if name in self._lines else self._in.records(name)
+
+    def born(self, name):
+        return None if name in self._lines else self._in.born(name)
+
+    def latest(self):
+        return self._in.latest()
+
+    def files(self):
+        out = set(self._in.files())
+        for recs in self._lines.values():
+            for r in recs:
+                out |= r.files()
+        return out
+
+    def horizon(self):
+        return self._in.horizon()
+
+    def closes_only(self, name):
+        return name in self._lines or self._in.closes_only(name)
+
+
 def refusal(rule):
     """Why a rule cannot read a cluster's line (None: it can): everything it reads of the line must be closes alone - an indicator on
     another ticker reads that ticker's own candles (rule_strategy.Sourced)."""
@@ -184,6 +214,7 @@ class Basket(S.Strategy):
         self._vpos = 0.0
         self._cur = None                                   # the trade under way
         self._last = None                                  # the moment of the last decision (a re-forming since then rebalances a held trade)
+        self._base_close = {}                              # (member, a base's moment) -> its close then
         self.trades = []                                   # every trade: {entry, exit, owned, cash, segments, value, stopped}
         return self.inner.initial_state()
 
@@ -211,14 +242,19 @@ class Basket(S.Strategy):
         return v.last()["c"] if len(v) else None
 
     def _close_at(self, door, n, t):
-        """A member's close of the last trading day ended by the moment t (a re-forming's close, the birth's): None before its first."""
+        """A member's close of the last trading day ended by the moment t (a re-forming's close, the birth's): None before its first - read
+        from the newest candle back (a base is a recent close), kept per (member, moment): a past close never changes."""
+        key = (n, int(t))
+        if key in self._base_close:
+            return self._base_close[key]
         v = door.candles(n, DAY)
         best = None
-        for c in v:
+        for k in range(len(v) - 1, -1, -1):
+            c = v[k]
             if c["t_end"] <= t:
                 best = c["c"]
-            else:
                 break
+        self._base_close[key] = best
         return best
 
     def _traded(self, door, n, day):
@@ -286,7 +322,8 @@ class Basket(S.Strategy):
         vbook = M.Book(self._vpos, self._vfills[-1]["price"] if self._vpos else None, [], list(self._vfills))
         d = self.inner.decide(door, vbook, state)
         place = []
-        traded = [n for n in self.names if self._traded(door, n, today)]   # the members that traded in the decision's trading day by now
+        _tr = []
+        traded_ = lambda: _tr[0] if _tr else _tr.append([n for n in self.names if self._traded(door, n, today)]) or _tr[0]   # the members that traded in the decision's trading day by now - read only when orders go out
         exits = False
         for od in d.place:
             if od.kind not in ("MOO", "MKT") or od.children:
@@ -298,7 +335,7 @@ class Basket(S.Strategy):
                 nxt = XT.next_session(cal, now)[0]
                 at = nxt
             if od.side == "BUY":
-                w = self._weights(door, now, set(traded))
+                w = self._weights(door, now, set(traded_()))
                 if w:
                     self._cur = {"phase": "buying", "entry": nxt, "entry_t": at, "exit": None, "exit_t": None, "kind": od.kind, "kind_out": None, "owned": {}, "cash": 1.0,
                                  "segments": [], "L0": L0, "why_in": od.why, "why_out": None}
@@ -307,10 +344,12 @@ class Basket(S.Strategy):
             elif tr is not None:
                 exits = True
                 tr["phase"], tr["exit"], tr["exit_t"], tr["kind_out"], tr["why_out"] = "selling", nxt, at, od.kind, od.why
+                traded = traded_()
                 for n, q in tr["owned"].items():
                     if q > 1e-15 and n in traded:
                         place.append((n, M.Order("SELL", od.kind, qty=q, why=od.why)))
         if tr is not None and tr["phase"] == "held" and not exits and self._rebalances(now):   # THE TRADE TRADES AS THE LINE DOES: back to the line's weights at the next open
+            traded = traded_()
             w = self._weights(door, now, set(traded))
             px = {n: self._last_close(door, n) for n in set(tr["owned"]) | set(w)}
             V = tr["cash"] + sum(q * px[n] for n, q in tr["owned"].items() if px.get(n))
