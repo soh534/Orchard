@@ -89,7 +89,10 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"\bOrderedDict\b|\bnext\(iter\(|\.popitem\(", False),
     ("memo-subscript", "a memo read or written by subscript - a Memo is read by get and written by put; `name[key]` fails only when its line runs",
      None, False),   # read with the file: the names it makes a Memo (marks)
+    ("plain-name", "a top-level let or var of the page - a name that is none of state, a derivation, a store, a constant or the page's declared memory (memory({...}), app/core.js)",
+     r"^(?:let|var)\s", False),   # the page alone (marks): its every top-level name declares its kind
 )
+PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
 _MEMO_MADE = re.compile(r"^\s*(\w+)\s*=\s*Memo\(", re.M)
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
@@ -135,12 +138,40 @@ def _py_views(text):
     return "".join(code), "".join(bare)
 
 
+_RE_AFTER = set("(,=:[!&|?{};+-*%<>~^")                   # a / after one of these starts a regex literal (an expression begins there), never a division
+_RE_WORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await"}
+
+
+def _regex_end(text, i):
+    """The end of the regex literal that starts at text[i] (a /): its closing / - not one escaped or inside a [class] - and its flags;
+    None when the line ends first (then the / is no regex)."""
+    j, cls, n = i + 1, False, len(text)
+    while j < n and text[j] != "\n":
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == "[":
+            cls = True
+        elif ch == "]":
+            cls = False
+        elif ch == "/" and not cls:
+            j += 1
+            while j < n and (text[j].isalnum() or text[j] in "_$"):
+                j += 1
+            return j
+        j += 1
+    return None
+
+
 def _js_views(text):
     """(the code with its strings, the code without them) for the page and the suite: // and /* */ comments and <!-- --> blanked in
-    both; a string's text blanked in the second; a template literal's ${expressions} kept as code."""
+    both; a string's and a regex literal's text blanked in the second (a quote inside a regex opens no string); a template literal's
+    ${expressions} kept as code."""
     code, bare = list(text), list(text)
     i, n = 0, len(text)
     stack = []                                    # open quotes; "{" marks a ${...} expression inside a template literal
+    last, word = "", ""                           # the last character of code read (outside comments and spaces), and the word it ends
     while i < n:
         ch = text[i]
         top = stack[-1] if stack else None
@@ -161,16 +192,26 @@ def _js_views(text):
             continue
         if ch in "'\"`":
             stack.append(ch)
+            last, word = ch, ""
             i += 1
             continue
         if top == "{" and ch == "}":
             stack.pop()
+            last, word = "`", ""
             i += 1
             continue
         if ch == "{" and top == "{":
             stack.append("{")
+            last, word = ch, ""
             i += 1
             continue
+        if ch == "/" and not text.startswith("//", i) and not text.startswith("/*", i) and (last == "" or last in _RE_AFTER or word in _RE_WORDS):
+            j = _regex_end(text, i)
+            if j is not None:
+                _blank(bare, i + 1, j)
+                last, word = "/", ""
+                i = j
+                continue
         if text.startswith("//", i) and (i == 0 or text[i - 1] != ":"):
             j = text.find("\n", i)
             j = n if j < 0 else j
@@ -187,6 +228,9 @@ def _js_views(text):
                 i = j
                 break
         else:
+            if not ch.isspace():
+                word = word + ch if (ch.isalnum() or ch in "_$") else ""
+                last = ch
             i += 1
     return "".join(code), "".join(bare)
 
@@ -241,6 +285,8 @@ def marks(name, text):
                 continue                                     # the calendar, the rig files and a file's own rigs write days by their dates
             if rule == "hand-kept" and name in KEPT_EXEMPT:
                 continue                                     # the one locked memory keeps its values in an OrderedDict, under its lock
+            if rule == "plain-name" and name != PAGE:
+                continue                                     # THE PAGE'S MEMORY IS DECLARED (2026-11-02): the page's top-level names; a rig's locals are its own
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -352,6 +398,26 @@ if (isIntraday()) { }
 '''
     got = marks("x.html", html)
     check("a page: its HTML is words on the screen - only the script inside it is read", [(r, ln) for r, ln, _ in got] == [("size-helper", 3)], got)
+    rx = '''const t = `<b title="${s.replace(/"/g, "&quot;")}">x</b>`;
+if (isIntraday()) { }
+const r = a / b / c, q = s.split(/[/'`]/), u = isIntraday();
+return /\\/'/.test(x) && isIntraday();
+'''
+    got = sorted((r, ln) for r, ln, _ in marks("x.js", rx))
+    check("A REGEX LITERAL is no string: a quote inside one (in a template's ${}, a [class], escaped) hides no code after it; a division is no regex",
+          got == [("size-helper", 2), ("size-helper", 3), ("size-helper", 4)], got)
+    plain = '''<script>
+let _kept = null;
+var _seen = 0;
+memory({ _hit: [] });
+function f() { let k = 0; return k; }
+const g = (() => { let kept = null; return kept; })();
+const s = "let x = 1";
+</script>
+'''
+    check("A PLAIN NAME OF THE PAGE is a mark - a top-level let and var; declared memory, a function's or a closure's own let and a string are not; in a page alone",
+          sorted((r, ln) for r, ln, _ in marks(PAGE, plain) if r == "plain-name") == [("plain-name", 2), ("plain-name", 3)]
+          and not any(r == "plain-name" for r, _ln, _ in marks("x.html", plain)), marks(PAGE, plain))
     unit = '''    "m": Unit("minute", "minute", length=60 * NS, within="part"),
 step = 60 * NS
 '''

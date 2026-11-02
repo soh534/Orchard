@@ -28,6 +28,28 @@ function stateShallow(init) {                        // A REGISTRY HELD AS STATE
     Object.defineProperty(window, k, { get() { _leak(k); return S[k]; }, set(v) { S[k] = v && typeof v === "object" ? markRaw(shallowReactive(v)) : v; }, enumerable: true, configurable: false });
   }
 }
+// its hit list, its last painted frame, a timer, a drag under way, a counter. It is not state: nothing derived from state may read it (a
+// view-model, a derivation or a need that read it would not follow it). Each name is an accessor, so such a read is recorded (the suite
+// asserts none); a draw reads its own memory freely. Every top-level name of the page is state, a store, a constant or memory - declared.
+const MEMORY_READS = [];
+let _deriving = 0;                                   // a derivation computing now (its reads are its inputs)
+const _CORE_FNS = new Set(["get", "_memLeak", "noNeed", "fn", "run", "get value", "computed", "refreshComputed", "ReactiveEffect.run", "ComputedRefImpl.get value", "Object.get"]);
+function _readWhere() {                              // the page's functions that made a read, innermost first (the first three), for the record
+  const out = [];
+  for (const ln of String(new Error().stack || "").split("\n").slice(1)) {
+    const m = /^\s*at\s+(?:async\s+)?([\w$.<> ]+?)\s+\(/.exec(ln);
+    if (m && !_CORE_FNS.has(m[1]) && !/^(?:Object|Array|Map|Set|Reflect|Proxy)\./.test(m[1])) { out.push(m[1]); if (out.length === 3) { break; } }
+  }
+  return out.length ? " (" + out.join(" < ") + ")" : "";
+}
+function _memLeak(k) { const s = (NEED_NOW ? "the need '" + NEED_NOW.name + "'" : "a derivation") + " read " + k + _readWhere(); if (MEMORY_READS.length < 200 && !MEMORY_READS.includes(s)) { MEMORY_READS.push(s); } }
+function memory(init) {
+  const M = {};
+  for (const k of Object.keys(init)) {
+    M[k] = init[k];
+    Object.defineProperty(window, k, { get() { if ((_deriving > 0 || NEED_NOW) && !_drawing) { _memLeak(k); } return M[k]; }, set(v) { M[k] = v; }, enumerable: true, configurable: false });
+  }
+}
 function stateRaw(init) {                            // DATA HELD AS STATE (a tree, a registry): replaced whole, never proxied - the name is tracked, its contents are read as they are
   for (const k of Object.keys(init)) {
     S[k] = init[k] && typeof init[k] === "object" ? markRaw(init[k]) : init[k];
@@ -127,8 +149,10 @@ let NEED_NOW = null;                                 // the need running now: wh
 const ASKERS = new Map();                            // channel -> the needs asking it now
 const ASKED = shallowReactive({});                   // channel -> the labels of the needs asking it now (sorted, comma-joined)
 let onUnasked = null;                                // the page's: a channel no need asks any more (its work in flight is stopped)
-function noNeed(fn) { const up = NEED_NOW; NEED_NOW = null; try { return fn(); } finally { NEED_NOW = up; } }   // run with no need attributed
-function needAsk(channel, label) { if (NEED_NOW) { NEED_NOW.asks.set(channel, label || ""); } }   // the need running now asks this channel, for this label (its pane)
+function noNeed(fn) { const up = NEED_NOW; NEED_NOW = null; _deriving++; try { return fn(); } finally { _deriving--; NEED_NOW = up; } }   // a derivation computing: no need attributed, and what it reads is its input (the page's memory is recorded)
+function needAsk(channel) { if (NEED_NOW) { NEED_NOW.asks.set(channel, NEED_NOW.pane || ""); } }   // the need running now asks this channel, for the pane it asks for now
+function asking(pane) { if (NEED_NOW) { NEED_NOW.pane = pane; } }   // THE PANE A NEED ASKS FOR is the need's own: its asks from here on are for this pane (null: for none); a run begins asking for none
+function needPane() { return NEED_NOW ? NEED_NOW.pane : null; }   // the pane the running need asks for (a task carries it: the ring and the suite read who asked)
 function _asksChanged(n, was) {                      // a need's asks after its run against those before: the askers, ASKED, and the channels no need asks any more
   const changed = new Set();
   for (const [ch, lb] of n.asks) { if (was.get(ch) !== lb) { let s = ASKERS.get(ch); if (!s) { s = new Set(); ASKERS.set(ch, s); } s.add(n); changed.add(ch); } }
@@ -141,11 +165,11 @@ function _asksChanged(n, was) {                      // a need's asks after its 
   }
 }
 function need(name, fn) {                            // A NEED: what the state requires of the server, asked (and what it no longer requires, cancelled) - run at the frame before the views, again when what it read changes
-  const n = { name, dead: false, runs: 0, asks: new Map() };
+  const n = { name, dead: false, runs: 0, asks: new Map(), pane: null };
   n.effect = new ReactiveEffect(() => {
     n.runs++;
     const was = n.asks, up = NEED_NOW;
-    n.asks = new Map(); NEED_NOW = n;
+    n.asks = new Map(); n.pane = null; NEED_NOW = n;
     try { fn(); }
     finally { NEED_NOW = up; pauseTracking(); try { _asksChanged(n, was); } finally { resetTracking(); } }   // the bookkeeping is no dependency of the need
   });

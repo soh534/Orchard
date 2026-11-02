@@ -35,7 +35,7 @@
   const _KD = (() => { const S = _slots[slotKey("1D")]; let n = S.n; while (n > 0 && S.ends[n - 1] > _life[1]) { n--; } return n; })();   // the kept trading days: the 1-day slots ended by the kept data's end - the slots themselves reach the live edge (2026-10-15), whose day is no kept day
   const dates = Array.from(_slots[slotKey("1D")].starts.subarray(0, _KD), nyDate), _calT = { pre: _slots[slotKey("1D")].starts.subarray(0, _KD), post: _slots[slotKey("1D")].ends.subarray(0, _KD) };   // THE RIG'S OWN DAY GRID: the kept trading days as the 1-day slots lay them
   const thumb = (id, k) => { $(id).value = k; $(id).dispatchEvent(new Event("input", { bubbles: true })); flush(); };   // the rig's hand on a slider: a set or a restore is a move (the cursor is a moment; the thumb alone holds nothing)
-  const layerState = () => "layer{heavy " + _taskHeavyN + ", queued " + _taskQueue.length + " [" + _taskQueue.map(t => String(t.key).slice(0, 40)).join("|") + "], tasks [" + Object.keys(_tasks).map(k => k.slice(0, 40)).join("|") + "], candles loading " + Object.entries(_candleS.map).filter(([k2, e]) => e && e.loading).map(([k2]) => k2.slice(0, 50)).join("|") + ", drawn " + (_drawnWin ? (_drawnWin.pending ? "pending" : "ok n=" + (_drawnWin.bv && _drawnWin.bv.n)) : "none") + "}";   // the task layer as it stands, for a note
+  const layerState = () => { const T = taskLayer(); return "layer{heavy " + T.heavy + ", queued " + T.queued.length + " [" + T.queued.map(t => String(t.key).slice(0, 40)).join("|") + "], tasks [" + Object.keys(T.tasks).map(k => k.slice(0, 40)).join("|") + "], candles loading " + Object.entries(_candleS.map).filter(([k2, e]) => e && e.loading).map(([k2]) => k2.slice(0, 50)).join("|") + ", drawn " + (_drawnWin ? (_drawnWin.pending ? "pending" : "ok n=" + (_drawnWin.bv && _drawnWin.bv.n)) : "none") + "}"; };   // the task layer as it stands, for a note
   const slotLabel = (kind, k) => { const S = paneSlots(kind); return S ? nyLabel(S.ends[Math.max(0, Math.min(S.n - 1, k))]) : ""; };   // a cursor set at the slider's notch k reads as the moment that slot ends (the cursor is a moment)
   const dayIx = ms => dayOf(ms);                   // a moment's kept trading day (a record's life is moments: first, last)
   const _dayIdx = new Map(dates.map((d, i) => [d, i])), _dayEndedBy = ms => slotEndedBy("1D", ms);   // the rig's date -> day index, and the last trading day ended by a moment (the page's own were deleted with its day grid)
@@ -48,6 +48,7 @@
   const log = (ok, name, note) => {
     const stale = staleViews();                    // A VIEW-MODEL IS NEVER STALE (app/core.js): at every verdict, every live view's view-model equals one computed afresh - else a view reads something that is not state
     if (stale.length) { ok = false; note = String(note || "") + " · STALE VIEW-MODELS (a view reads something that is not state): " + stale.join(", "); }
+    if (MEMORY_READS.length) { ok = false; note = String(note || "") + " · THE PAGE'S MEMORY READ WHERE STATE IS (a derivation or a need would not follow it): " + MEMORY_READS.join(", "); MEMORY_READS.length = 0; }   // THE PAGE'S MEMORY IS DECLARED (app/core.js): at every verdict, no view-model, derivation or need read it since the last
     (window.__selftestLog = window.__selftestLog || []).push({ ok, name, note: String(note || "") });   // the FULL record, readable by a probe — the page line is capped for the eye, and a failing sub-assert cut off mid-word is undiagnosable (2026-09-02)
     lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}" title="${String(note || "").replace(/"/g, "&quot;")}">${ok ? "✓" : "✗"} ${name}${note ? ` <span style="color:#6b7480">— ${String(note).slice(0, 90)}</span>` : ""}</div>`);
     if (!ok) { fails.push(name); }
@@ -61,6 +62,7 @@
   const tradeDiff = (eng, hand, cs) => { let i = 0; while (i < eng.length && i < hand.length && eng[i] === hand[i]) { i++; } const lab = t => t.split(">").map(k => (cs && cs[+k] ? cs[+k].date || cs[+k].label : k)).join(">"); return "engine " + eng.length + ", by hand " + hand.length + "; they part at trade " + i + ": engine " + eng.slice(Math.max(0, i - 1), i + 3).map(t => t + " [" + lab(t) + "]") + " · by hand " + hand.slice(Math.max(0, i - 1), i + 3).map(t => t + " [" + lab(t) + "]") + " · last candle " + (cs && cs.length ? (cs[cs.length - 1].date || cs[cs.length - 1].label) + (cs[cs.length - 1].forming ? " (forming)" : "") : "-"); };   // where two trade lists part, with the candles' days
   const paneOf = id => { const c = (typeof _charts !== "undefined" && id) ? _charts.get(id) : null; return (c && c.box.isConnected) ? c.price : null; };   // THE CHART IS AN OBJECT (2026-10-31): a subject's price pane while its chart is in the list
   const paneText = id => { const p = paneOf(id); return p ? p.textContent : ""; };
+  const fitShown = () => { const v = paneVis.value; return v ? v.base : null; };   // THE CLUSTERING PANE'S FIT as its picture was cut with it (the walk's output; its held fit is the walk's own)
   const leadCh = () => { const p = $("priceChart"); return p && p._ch ? p._ch : null; };   // the lead chart (the single chart's; a stack's SPY)
   const stackClear = () => { if (typeof _charts !== "undefined") { for (const c of _charts.values()) { c.box.remove(); } _charts.clear(); } };   // a known-empty chart area: no prior frame can satisfy a count
   const sgm = key => (servedGroup(key) || {});   // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a group's members / birth / purchase from the landed entry of its recipe; {} until one lands
@@ -447,10 +449,10 @@
     if (!await showPanel("events", "dockEvents", "eventspane", "Events")) { log(false, "events: IPO rows present", "panel would not show"); return; }
     const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
     const tEv = Date.now();
-    await until(() => typeof _evData !== "undefined" && _evData, 180000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - three minutes: a fresh verify instance fetches it cold from Polygon (the desktop's gate; 60 s was not enough on 2026-09-28 23:08 JST with the US session open)
-    const declared = (_evData && _evData.ipos) ? _evData.ipos.length : 0, rendered = ipoRows();
-    const ok = !!_evData && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
-    log(ok, "events: IPO rows present", !_evData ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + _evBusy + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : "") + (_evData.err ? " · feed error: " + _evData.err : ""));
+    await until(() => !!evFeed(), 180000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - three minutes: a fresh verify instance fetches it cold from Polygon (the desktop's gate; 60 s was not enough on 2026-09-28 23:08 JST with the US session open)
+    const E = evFeed(), declared = (E && E.ipos) ? E.ipos.length : 0, rendered = ipoRows();
+    const ok = !!E && !E.err && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
+    log(ok, "events: IPO rows present", !E ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + !!(_evS.at() && _evS.at().loading) + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : "") + (E.err ? " · feed error: " + E.err : ""));
   });
 
   // 10 — List: every metric × S&P must render rows (or its own loud explainer, never a silent blank)
@@ -1505,13 +1507,13 @@
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
         const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; flush(); drawWorld(paneModel.value); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
-        const before = posAt(), vZ = { ...window.__worldVis }, baseB = _cmwBase && _cmwBase.key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
+        const before = posAt(), vZ = { ...window.__worldVis }, baseB = fitShown() && fitShown().key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
         const tryMode = async (md) => {
           $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input")); flush();
           const t4 = Date.now(); let vA = null;
           while (Date.now() - t4 < 400000) { flush(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(paneVis.value.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
           await new Promise(r => setTimeout(r, 500));
-          const after = posAt(), baseA = _cmwBase && _cmwBase.key, layA = _cmw.lay; let moved = 0, seen = 0;
+          const after = posAt(), baseA = fitShown() && fitShown().key, layA = _cmw.lay; let moved = 0, seen = 0;
           await new Promise(r => setTimeout(r, 150));
           const after2 = posAt(); let drift = 0;   // positions still changing 150ms later = a transition in flight at the read, not a layout fact
           for (const [k3, v3b] of after) { const w3 = after2.get(k3); if (w3 && Math.hypot(w3[0] - v3b[0], w3[1] - v3b[1]) > 1e-6) { drift++; } }
@@ -1560,7 +1562,7 @@
     if (!was) { click($("dockComove")); paint(); }
     $("cmNode").value = "zoom";                    // the collapsed case exists only under "one node until zoomed": a saved view in "circle only" collapses nothing and this step found "no closed nested atom" (desktop, 2026-09-02, after a probe left the select on ring)
     $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
-    while (Date.now() - t0p < 180000) { if (_cmw.lay && _cmwBase && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
+    while (Date.now() - t0p < 180000) { if (_cmw.lay && fitShown() && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
     if (ready) {
       const el = $("comovemap");
       const onMap = t => !svg.selectAll("g.leaf").filter(d => d.data.row.s.t === t).empty();
@@ -1580,8 +1582,8 @@
         const pulsedM = !cM.empty() && cM.attr("stroke") === "#fff";
         notes.push("collapsed: " + atom.t + " → its mass " + vid0 + " pulsed=" + pulsedM + " · camera still=" + still0 + " · status=" + ($("status").textContent.indexOf("collapsed at this zoom") >= 0));
         // THE USER ZOOMS IN until the family is open (the reveal threshold) — then pointAt flickers the atom itself, and still moves nothing
-        const need = (WT_R2 * 1.1) / (par.R * _cmwBase.F);
-        _cmwZ.k = Math.min(800, need); _cmwZ.tx = el.clientWidth / 2 - _cmwZ.k * (_cmwBase.cx + atom.x * _cmwBase.F); _cmwZ.ty = el.clientHeight / 2 - _cmwZ.k * (_cmwBase.cy + atom.y * _cmwBase.F);
+        const need = (WT_R2 * 1.1) / (par.R * fitShown().F);
+        _cmwZ.k = Math.min(800, need); _cmwZ.tx = el.clientWidth / 2 - _cmwZ.k * (fitShown().cx + atom.x * fitShown().F); _cmwZ.ty = el.clientHeight / 2 - _cmwZ.k * (fitShown().cy + atom.y * fitShown().F);
         _cmvTweenLive = 0; flush();
         await until(() => paneFrameReady(), 60000); flush();   // the revealed family's colours land, then the frame (the gate holds every paint, 2026-09-08) - the search finds the circle that IS drawn
         const cam1 = { ..._cmwZ };
@@ -1592,7 +1594,7 @@
         okW = vid0 !== atom.t && pulsedM && still0 && pulsedW && still1;
         notes.push("open: " + atom.t + " inside " + (par.nd && par.nd.medoid) + " at zoom " + _cmwZ.k.toFixed(2) + " · circle=" + !c.empty() + " · pulsed=" + pulsedW + " · camera still=" + still1);
         // REVERSE: a still click on that atom (mousedown + mouseup at its screen point) charts it and pulses its tile
-        const sx = _cmwZ.tx + _cmwZ.k * (_cmwBase.cx + atom.x * _cmwBase.F), sy = _cmwZ.ty + _cmwZ.k * (_cmwBase.cy + atom.y * _cmwBase.F);
+        const sx = _cmwZ.tx + _cmwZ.k * (fitShown().cx + atom.x * fitShown().F), sy = _cmwZ.ty + _cmwZ.k * (fitShown().cy + atom.y * fitShown().F);
         const r0 = el.getBoundingClientRect();
         const mev = ty => new MouseEvent(ty, { bubbles: true, clientX: r0.left + sx, clientY: r0.top + sy });
         el.dispatchEvent(mev("mousedown")); el.dispatchEvent(mev("mouseup"));
@@ -1644,7 +1646,7 @@
       const fam = (_cmw.tree && _cmw.tree.macro) || {};
       const atoms = [...document.querySelectorAll("#comovemap circle.wnode")].filter(c2 => c2.__data__ && c2.__data__.atom);
       const macro = atoms.filter(c2 => fam[c2.__data__.vid]);
-      const strokeOk = macro.length > 0 && macro.every(c2 => c2.getAttribute("stroke") === WT_FAMC[fam[c2.__data__.vid]]);
+      const strokeOk = macro.length > 0 && macro.every(c2 => c2.getAttribute("stroke") === famColors()[fam[c2.__data__.vid]]);
       const plainOk = atoms.filter(c2 => !fam[c2.__data__.vid]).every(c2 => c2.getAttribute("stroke") === "#1c2027" || c2.getAttribute("stroke") === "#fff");
       okA = strokeOk && plainOk;
       notes.push(macro.length + " macro atoms drawn (roster " + Object.keys(fam).length + "), family strokes " + (strokeOk ? "ok" : "WRONG") + ", plain atoms untouched " + (plainOk ? "ok" : "WRONG"));
@@ -1655,7 +1657,7 @@
       okT = ticks === expect && expect > 0;
       notes.push("ticks " + ticks + " = one per family per holding mass " + expect);
       $("cmMacro").checked = false; $("cmMacro").dispatchEvent(new Event("input")); flush();   // a view is drawn at the frame
-      const ticksOff = document.querySelectorAll("#comovemap circle.wmark").length, strokeOff = macro.every(c2 => c2.getAttribute("stroke") !== WT_FAMC[fam[c2.__data__.vid]]);
+      const ticksOff = document.querySelectorAll("#comovemap circle.wmark").length, strokeOff = macro.every(c2 => c2.getAttribute("stroke") !== famColors()[fam[c2.__data__.vid]]);
       okOff = ticksOff === 0 && strokeOff;
       notes.push("off: ticks " + ticksOff + ", strokes back " + strokeOff);
       $("cmMacro").checked = true; $("cmMacro").dispatchEvent(new Event("input")); flush();
@@ -1840,7 +1842,7 @@
       notes.push("left→right sibling overlaps " + ovT);
       okG = okG && okT;
       notes.push("left→right: " + nT + " items (masses right-of-parent-in-span, atoms inside their blob), " + badT + " violations · branches " + linksT + " = masses " + (ringsT - 1));
-      const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = paneVis.value; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (_cmwBase ? _cmwBase.W + "x" + _cmwBase.H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
+      const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = paneVis.value; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (fitShown() ? fitShown().W + "x" + fitShown().H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
       const fitL = inBox();
       $("cmLayout").value = "ttb"; $("cmLayout").dispatchEvent(new Event("input")); flush();
       const t3 = Date.now();
@@ -2742,7 +2744,7 @@
     const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
     let ok = false, note = "";
     const head = () => { const m = $("stockRange").textContent.match(/^(.+?) \u2192 (.+?) · (\d+) candles/); return m ? m[1] + " \u2192 " + m[2] : null; };   // the window's first and last candle, as the readout says them
-    const landed = t => until(() => { const W = drawn(); return !!W && !!W.bv.src && W.bv.src._args[0] === t && !W.bv.src.loading && !!head(); }, 30000);
+    const landed = t => until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && W.bv.src._args[0] === t && !W.bv.src.loading && !!head(); }, 30000);   // THE WINDOW ASKED IS THE WINDOW DRAWN (2026-11-02: a held stretch - the window before, drawn while this one's candles come - had been read as the window set)
     try {
       selectedTicker = ID.AAPL; setView(days(dates.length - 385, dates.length - 260, "1D"), true); paint();
       const v0 = JSON.stringify(view);
@@ -2787,10 +2789,10 @@
       ["profile (1m) over two years", b => `/profile?ticker=${encodeURIComponent(ID.AAPL)}&res=1m&t0=${b - 700 * 86400e3}&t1=${b}&src=volume`],
     ];
     for (const [what, url] of asks) {               // every ask once to completion first: the process that serves it warms (a cold load, a cold disk - neither is a loop), and the judged pass below measures the steady state
-      const b = fresh(); await Promise.race([fetch(url(b) + "&job=cw" + _pageId + "-" + (++_jobN)).then(r => r.json()).catch(() => null), new Promise(r => setTimeout(r, 60000))]);
+      const b = fresh(); await Promise.race([fetch(url(b) + "&job=" + newJob("cw")).then(r => r.json()).catch(() => null), new Promise(r => setTimeout(r, 60000))]);
     }
     for (const [what, url] of asks) {
-      const job = "cx" + _pageId + "-" + (++_jobN), b = fresh();
+      const job = newJob("cx"), b = fresh();
       const t0 = performance.now(); let tCancel = 0, reply = null, err = null;
       const p = fetch(url(b) + "&job=" + job).then(r => r.json()).then(d => { reply = d; }).catch(e => { err = String(e && e.message || e); });
       await new Promise(r => setTimeout(r, 300));
@@ -5557,7 +5559,7 @@
     try {
       _dockOpen.map = true; paint();
       const framesSince = t_ => performance.getEntriesByType("resource").filter(e => /\/derive\?/.test(e.name) && e.startTime > t_).length;   // the treemap's own frames (size / colour / price) STARTED after a moment: no other pane asks them; a cancelled ask lands its entry when its connection ends, so what was in flight is not counted
-      const inFlight = () => Object.values(_tasks).filter(x => x.pane === "map").length;
+      const inFlight = () => Object.values(taskLayer().tasks).filter(x => x.pane === "map").length;
       let k = 2, flying = 0;
       while (k < 60 && !flying) { paneSet("map", _calT.post[_KD - k]); paint(); flying = inFlight(); k += 3; }   // a cursor whose frame is not cached yet: its size / colour derive goes out on the map's pane
       const barBefore = mapJobsN() > 0 || /tiling|color /.test($("status").textContent), tClose = performance.now();
@@ -5593,9 +5595,9 @@
       await until(() => /could not convert/.test(line()), 15000);
       const said = line();
       want.tree = true; flush();
-      const flying = _tasks[treeCh], queued = !!(flying && flying.queued);   // the tree in flight (or queued behind other heavy asks), the need's
+      const flying = taskLayer().tasks[treeCh], queued = !!(flying && flying.queued);   // the tree in flight (or queued behind other heavy asks), the need's
       want.on = false; flush();                      // THE INPUT, in the same turn: the need asks neither
-      const after = _tasks[treeCh], stopped = !!flying && !after && (flying.ctrl.signal.aborted || queued), cleared = line() === "";   // a queued ask is stopped by never going out
+      const after = taskLayer().tasks[treeCh], stopped = !!flying && !after && (flying.ctrl.signal.aborted || queued), cleared = line() === "";   // a queued ask is stopped by never going out
       ok = /could not convert string to float: 'x'/.test(said) && stopped && cleared;
       note = "the treemap's error line while asked: '" + said + "' · the tree in flight=" + !!flying + " (queued " + queued + "), stopped at the need's next run=" + stopped + " (aborted " + !!(flying && flying.ctrl.signal.aborted) + ", still a task " + !!after + ", asked by '" + (ASKED[treeCh] || "") + "') · the line after: " + (cleared ? "gone" : "'" + line() + "'");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
@@ -5638,10 +5640,10 @@
     try {
       const sysBg = bg(), sysUp = tone("up");                                               // the system's scene (the suite's browser gives its own; the page follows it)
       document.documentElement.dataset.theme = "dark"; themeApply(); paint();                 // the dark scene pinned: the values the light ones are compared with
-      const darkUp = tone("up"), darkMid = PALETTE(0.5), darkBar = getComputedStyle($("bar")).backgroundColor;
+      const darkUp = tone("up"), darkMid = palette()(0.5), darkBar = getComputedStyle($("bar")).backgroundColor;
       document.documentElement.dataset.theme = "light"; themeApply(); paint();
-      const cs = getComputedStyle(document.body), lightBg = cs.backgroundColor, lightInk = cs.color, lightUp = tone("up"), lightMid = PALETTE(0.5), lightBar = getComputedStyle($("bar")).backgroundColor;
-      const groundLight = lum(lightBg) > 0.85, inkDark = lum(lightInk) < 0.3, rebuilt = lightUp !== darkUp && lightMid !== darkMid && SLEEVE_PAL[2] === lightUp;
+      const cs = getComputedStyle(document.body), lightBg = cs.backgroundColor, lightInk = cs.color, lightUp = tone("up"), lightMid = palette()(0.5), lightBar = getComputedStyle($("bar")).backgroundColor;
+      const groundLight = lum(lightBg) > 0.85, inkDark = lum(lightInk) < 0.3, rebuilt = lightUp !== darkUp && lightMid !== darkMid && sleevePalette()[2] === lightUp;
       const barLight = lum(lightBar) > 0.85 && lum(darkBar) < 0.2;                           // a styled element repainted from its token in both scenes
       const sheets = [], LIT = /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\(\s*\d/i;                   // the stylesheet: no literal outside the token blocks
       let literals = 0, rules = 0;
@@ -5929,17 +5931,19 @@
   await step("events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", async () => {
     const back = await stage({ panels: ["events"] });   // the step's own stage (self-contained)
     try {
-      const univWas = $("evUniv").value, dataWas = _evData;
+      const univWas = $("evUniv").value;
       let ok = false, note = "";
       try {
-        const d = await fetch("/events").then(r => r.json());
-        if (d.error) { throw new Error(d.error); }
+        await until(() => !!evFeed(), 180000);   // THE PAGE'S OWN FEED (2026-11-02: the step had fetched the reply itself and handed it to the page - the page's own ask was never tested)
+        const d = evFeed();
+        if (!d) { throw new Error("the page's schedule never landed"); }
+        if (d.err) { throw new Error(d.err); }
         const today = _nyLabel.format(Date.now()), end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
         const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
         const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
         if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
         else {
-          _evData = d; $("evUniv").value = "sp"; paint();
+          $("evUniv").value = "sp"; paint();
           const r0 = rows.sort((x, y) => x.date.localeCompare(y.date))[0], row = $("eventsBody").querySelector('.erow[data-tk="' + r0.id + '"]'), inst = INSTR[r0.id];
           const listed = !!row && !!inst && row.textContent.includes(inst.name) && row.textContent.includes(tickerOf(r0.id)) && row.textContent.includes("earnings");
           $("evUniv").value = "market"; paint();
@@ -5948,7 +5952,7 @@
           note = total + " confirmed rows, " + stamped + " a security's, " + rows.length + " of the S&P's in the window · " + tickerOf(r0.id) + " on " + r0.date + " listed under S&P 500 by its id with its name and a chart link=" + listed + " · the same row under whole market=" + sameUnderMarket;
         }
       } catch (e) { note = "THREW: " + (e && e.message || e); }
-      finally { $("evUniv").value = univWas; _evData = dataWas; paint(); }
+      finally { $("evUniv").value = univWas; paint(); }
       log(ok, "events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", note);
     } finally { back(); }
   });
@@ -6300,9 +6304,9 @@
     const realOk = Array.isArray(_sched) && _sched.length > 20 && _sched.every((s, i) => { const wd = new Date(s.date + "T12:00:00Z").getUTCDay(); return wd >= 1 && wd <= 5 && s.open < s.close && (i === 0 || _sched[i - 1].close < s.open); });
     const okMath = gap.n === 4 && same.n === 0 && hol.n === 0 && exp === "2025-12-01" && rigged.behind > 0 && rigged.more && realOk;
     const saved = _dsSeen;                                      // force the server-down branch: it must be VISIBLE
-    _dsSeen = false; renderDataStatus();
+    _dsSeen = false; paint();
     const down = $("dataStatus").textContent;
-    _dsSeen = saved; renderDataStatus();                        // put the real chip back
+    _dsSeen = saved; paint();                        // put the real chip back
     const okLoud = /no server|BEHIND|unverified/.test(down) && !/^\s*$/.test(down);
     log(okMath && okLoud, "freshness: the page judges staleness by its own clock",
         "gap across Thanksgiving=" + gap.n + " · on the holiday=" + hol.n + " · expected=" + exp + " · beyond the schedule: " + rigged.behind + (rigged.more ? "+" : "") + " · real schedule sessions only=" + realOk + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
@@ -6428,11 +6432,11 @@
   // THE ALERT BAR (2026-10-03): the supervisor's alerts drawn above everything - what happened and what resumes it; none = hidden
   await step("alert bar: the supervisor's alerts show what happened and what resumes it; with none the bar is hidden", async () => {
     const el = $("alertBar");
-    renderAlerts([{ key: "book weekly_paper halted", text: "broker: IBKR refused the order: <b>x</b>\n\nWHAT RESUMES IT: resume from the pane after the close." }]);
+    _alerts = ([{ key: "book weekly_paper halted", text: "broker: IBKR refused the order: <b>x</b>\n\nWHAT RESUMES IT: resume from the pane after the close." }]); paint();
     const shown = el && !el.hidden && el.textContent.includes("book weekly_paper halted") && el.textContent.includes("What resumes it: resume from the pane after the close") && !el.querySelector("b b") && el.textContent.includes("<b>x</b>");
-    renderAlerts([]);
+    _alerts = []; paint();
     const gone = el && el.hidden && el.textContent === "";
-    renderAlerts(_dsSeen && _dsSeen.alerts);
+    _alerts = (_dsSeen && _dsSeen.alerts) || []; paint();
     log(shown && gone, "alert bar: the supervisor's alerts show what happened and what resumes it; with none the bar is hidden", "shown " + shown + " · hidden after " + gone);
   });
 
@@ -6441,7 +6445,7 @@
     const el = $("dataStatus"), saved = _dsSeen, bad = [];
     const now = new Date().toISOString().slice(0, 19), last = dates[dates.length - 1];
     const base = { target: last, checked: now, retry_s: 300, error: null, progress: null, audit: null };
-    const render = d => { _dsSeen = d; renderDataStatus(); return el.textContent; };
+    const render = d => { _dsSeen = d; paint(); return el.textContent; };
     const _es = _expectedSession; _expectedSession = () => last;   // THE CLOCK HELD STILL (2026-09-29): the constructed statuses are judged as of the dataset's last date, whatever session the wall clock says has closed
     let t;
     try {
@@ -6466,7 +6470,7 @@
     const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
     const okLive = live && ["current", "waiting", "syncing", "building", "behind", "failed"].includes(live.state) && live.store && typeof live.store.expected === "number" && live.facts && typeof live.facts.expected === "number";
     if (!okLive) { bad.push("live /datastatus not a derived status: " + JSON.stringify(live).slice(0, 80)); }
-    _dsSeen = live || saved; renderDataStatus();
+    _dsSeen = live || saved; paint();
     log(!bad.length, "data chip: setup / building / current / failed states render from the status shape", bad.length ? bad.join(" | ") : "live=" + (live && live.state) + " store " + (live && live.store && live.store.present) + "/" + (live && live.store && live.store.expected));
   });
 

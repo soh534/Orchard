@@ -1052,19 +1052,20 @@
 // THE COLOURS THE DRAWING READS (2026-10-24): one token each, defined once in the stylesheet (:root), the dark scene as it always was and a
 // light scene beside it; tone(name) resolves a token through the stylesheet (cached per scheme), so canvas, SVG and the d3 ramps paint
 // with the same definition the CSS uses. The page follows the system's scheme and repaints when it changes; data-theme on the root
-// overrides it (the suite's hook). The constants built from tokens (the treemap's ramp, the indicator and sleeve palettes, the macro
-// families) are rebuilt on a change (themeConsts).
+// overrides it (the suite's hook). A colour made of tokens (the treemap's ramp, the indicator and sleeve palettes, the macro families) is
+// made once per scheme beside them (schemeConst); a derivation that resolves one reads the scheme's version, so it follows the scheme.
 const _tones = {};
 function tone(name) {
+  void S._themeVer;                                  // a derivation that resolves a colour follows the scheme (a draw's read is untracked: it redraws by its view-model's theme)
   if (!(name in _tones)) { const v = getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim(); if (!v) { throw new Error("no colour token --" + name); } _tones[name] = v; }
   return _tones[name];
 }
+function schemeConst(name, make) { void S._themeVer; const k = "@" + name; if (!(k in _tones)) { _tones[k] = make(); } return _tones[k]; }   // A COLOUR MADE OF TOKENS (a ramp, a palette): made once per scheme, beside the tokens it is made of
 bindControls();                                      // A CONTROL IS A VIEW OF ITS FIELD (app/core.js): every control's value a tracked read, a write through code or the reader's hand the field's write
 stateNames({ _themeVer: 0 });                        // THE SCHEME'S VERSION: a picture drawn in the page's colours reads it, so a scheme change redraws it
 function themeApply() {                              // the scheme changed (the system's, or data-theme): resolve the tokens again, rebuild the constants, repaint everything
   for (const k of Object.keys(_tones)) { delete _tones[k]; }
   _themeVer++;
-  if (typeof themeConsts === "function") { themeConsts(); }
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => themeApply());
 
@@ -1075,7 +1076,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => the
 // These globals are declared here (as `let`, not const) so the classic sidecar scripts selftest.js /
 // parity.js still resolve them in the shared global scope; boot() at the bottom of this script assigns
 // them once the fetches land, then runs the data-dependent init + the first render.
-let D, stocks, extras;
+stateRaw({ stocks: undefined, extras: [] });         // THE UNIVERSE AS SERVED (the S&P's records, /members at boot) and THE NAMES THIS SESSION ADDED for charting (fetchTicker, the watchlist's own) - each replaced whole
 stateNames({ _permWatch: new Set() });               // THE WATCHLIST (state: the chart header's button reads it)
 stateShallow({ INSTR: {} });                         // THE INSTRUMENTS THE PAGE KNOWS (a registry: an entry added or replaced is a tracked write, its record read as it is)
 stateNames({ _life: null });                       // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end
@@ -1091,10 +1092,10 @@ function lifeEnd() { return _edge || (_life ? _life[1] : Date.now()); }   // the
 // server meant no verdict and therefore no complaint. But the page holds the kept data's life and knows what
 // day it is: that comparison needs no network and now runs FIRST. ("Exists" != "current" — the same
 // rule the announcement bus applies to every per-ticker store, finally applied to the chip itself.)
-let _sched = null;                                   // THE EXCHANGE'S SESSIONS, as the server's calendar gives them (/datastatus "schedule": date, pre, open, close, post in ms) - the page keeps no calendar of its own (2026-10-02)
+stateRaw({ _sched: null });   // THE EXCHANGE'S SESSIONS, as the server's calendar gives them (/datastatus "schedule": date, pre, open, close, post in ms) - the page keeps no calendar of its own (2026-10-02)
 function _expectedSession() {                        // the last session whose close has passed - holidays and early closes by the exchange's calendar; null before the server has said
   if (!_sched) { return null; }
-  const now = Date.now(); let exp = null;
+  const now = _clockMin; let exp = null;                // the wall clock's minute (state): a view of it follows the clock
   for (const s of _sched) { if (s.close <= now) { exp = s.date; } }
   return exp;
 }
@@ -1109,11 +1110,14 @@ function _localFreshness(lastOverride) {             // lastOverride: rigged cas
   const b = last >= exp ? { n: 0, more: false } : _sessionsBetween(last, exp);
   return { last: last, exp: exp, behind: b.n, more: b.more };
 }
-let _dsSeen = null;                                  // null = not asked yet · false = server did NOT answer · object = payload
-function renderDataStatus() {
-  const el = document.getElementById("dataStatus");
-  if (!el) { return; }
-  const loc = _localFreshness(), d = (_dsSeen && typeof _dsSeen === "object") ? _dsSeen : null;
+stateRaw({ _dsSeen: null, _alerts: [] });   // THE SERVER'S DATA STATUS (/datastatus): null = not asked yet · false = server did NOT answer · object = payload; THE SUPERVISOR'S ALERTS it carries
+function _newSession(d) { const loaded = _life ? nyDate(_life[1] - 1) : null; return (d && loaded && d.through && d.through !== "None" && String(d.through) > loaded) ? { through: d.through, loaded } : null; }   // A NEWER SESSION ON THE SERVER: its data reaches past the kept data this page loaded
+function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MODEL: the dataset's end against the exchange's sessions first (no network needed), then the server's derived status - {html, title, reload, note}
+  const loc = _localFreshness(), d = (_dsSeen && typeof _dsSeen === "object") ? _dsSeen : null, V = { html: "", title: "", reload: false, note: (d && d.note) || "" };
+  const nw = _newSession(d);
+  if (nw) {                                          // the server holds a newer session than this page loaded (the poll reloads an idle page at the edge; otherwise the chip offers it)
+    return Object.assign(V, { html: '<span style="color:var(--yellow)">●</span> new session ' + nw.through + ' — click to load', title: "the server's data reaches " + nw.through + " - this page loaded through " + nw.loaded + "; click to load it", reload: true });
+  }
   const checkedAt = (d && d.checked) ? new Date(d.checked) : null;
   const checkedTxt = checkedAt ? checkedAt.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "";   // the moment it was checked, with its date
   const srv = _dsSeen === false ? " · no server" : checkedAt ? " · checked " + checkedTxt : "";
@@ -1122,27 +1126,27 @@ function renderDataStatus() {
     const fixing = !d ? "" : d.state === "building" ? " · building the dataset now"
       : d.state === "syncing" ? " · syncing now — " + (spr && spr.total ? spr.done + " of " + spr.total + " " + (spr.phase || "sessions") : "checking the calendar")
       : "";
-    el.innerHTML = '<span style="color:var(--down)">●</span> data → ' + loc.last + " · " + (loc.more ? "over " : "") + loc.behind
+    V.html = '<span style="color:var(--down)">●</span> data → ' + loc.last + " · " + (loc.more ? "over " : "") + loc.behind
       + " session" + (loc.behind > 1 || loc.more ? "s" : "") + " BEHIND · latest " + loc.exp + fixing + srv;
-    el.title = "the dataset ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
+    V.title = "the dataset ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
       + " completed session(s) missing." + (_dsSeen === false
         ? (location.protocol === "file:"
            ? " index.html was opened directly from disk (file://), so no server is involved and nothing can refresh — launch it with launch.bat."
            : " No server is answering /datastatus — launch it with launch.bat.")
         : " The server refreshes every 5 min; click to reload.");
-    el.style.cursor = "pointer"; el.onclick = () => location.reload();
-    return;
+    V.reload = true;
+    return V;
   }
   if (_dsSeen === false) {                           // unknown is NOT fine (this was a silent empty .catch)
-    el.innerHTML = '<span style="color:var(--amber-2)">●</span> data → ' + (loc ? loc.last : "?") + " · freshness unverified (no server)";
-    el.title = location.protocol === "file:"
+    V.html = '<span style="color:var(--amber-2)">●</span> data → ' + (loc ? loc.last : "?") + " · freshness unverified (no server)";
+    V.title = location.protocol === "file:"
       ? "Opened from disk (file://) — no server, so nothing refreshes. Launch with launch.bat."
       : "The server is not answering /datastatus. Launch with launch.bat.";
-    return;
+    return V;
   }
   if (!d) {                                          // not asked yet: say what we have, claim nothing about freshness
-    el.innerHTML = '<span style="color:var(--ink-5)">●</span> data ' + (loc ? "→ " + loc.last : "—");
-    return;
+    V.html = '<span style="color:var(--ink-5)">●</span> data ' + (loc ? "→ " + loc.last : "—");
+    return V;
   }
   // The status is DERIVED by refresh.py from real state (the store's completeness, the dataset's actual
   // through-date, the worker's phase + progress, the last error) — the chip renders it as-is: never
@@ -1171,49 +1175,51 @@ function renderDataStatus() {
   } else if (d.state === "behind") {
     msg = "no dataset yet — store " + (st.present || 0) + " of " + (st.expected || "?") + " sessions";
   }
-  el.innerHTML = '<span style="color:' + dot + '">●</span> ' + msg;
-  el.title = "market data through " + (d.through || "none") + (d.target ? " (latest expected " + d.target + ")" : "")
+  V.html = '<span style="color:' + dot + '">●</span> ' + msg;
+  V.title = "market data through " + (d.through || "none") + (d.target ? " (latest expected " + d.target + ")" : "")
     + (st.expected ? " — day store " + st.present + "/" + st.expected + " sessions" + (st.missing ? " (" + st.missing + " missing)" : "") : "")
     + (fx.expected ? " — reference facts " + fx.present + "/" + fx.expected + (fx.missing ? " (" + fx.missing + " missing)" : "") : "")
     + " — status derived " + (d.checked || "?").replace("T", " ") + " (" + checkedTxt + ")"
     + (d.note ? " — " + d.note : "") + (d.error ? " — last error (" + d.error.where + " @ " + d.error.when + "): " + d.error.msg : "")
     + (d.audit ? " — data audit: " + d.audit.fails + " FAIL / " + d.audit.warns + " WARN" : "") + ". Refresh the page to re-check.";
+  return V;
 }
-let _lastInputTs = Date.now();                       // for the auto-pickup below: reload out from under the user only when idle
+uiView("the data chip", dataStatusModel, V => {     // THE DATA CHIP (and the boot wait's status line), from its view-model alone
+  const el = $("dataStatus");
+  if (el) { el.innerHTML = V.html; el.title = V.title; el.style.cursor = V.reload ? "pointer" : ""; el.onclick = V.reload ? () => location.reload() : null; }
+  const w = $("bootWaitStatus");
+  if (w) { w.innerHTML = V.html + (V.note ? " — " + V.note : ""); }
+});
+memory({ _lastInputTs: Date.now() });   // for the auto-pickup below: reload out from under the user only when idle
 for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = Date.now(); }, { passive: true, capture: true }); }
-let _dsFast = null;                                  // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
-function renderAlerts(alerts) {
+memory({ _dsFast: null });   // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
+uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => { const parts = String(a.text || "").split("WHAT RESUMES IT:"); return { key: String(a.key || ""), what: parts[0].trim().slice(0, 240), why: parts[1] ? parts[1].trim() : "" }; }), list => {
   const el = $("alertBar");
   if (!el) { return; }
-  const list = Array.isArray(alerts) ? alerts : [];
   el.hidden = !list.length;
   el.textContent = "";
   for (const a of list) {
-    const parts = String(a.text || "").split("WHAT RESUMES IT:");
     const row = document.createElement("div"), b = document.createElement("b");
-    b.textContent = String(a.key || "");
+    b.textContent = a.key;
     row.appendChild(b);
-    row.appendChild(document.createTextNode(" — " + parts[0].trim().slice(0, 240)));
-    if (parts[1]) { const w = document.createElement("span"); w.className = "ab-why"; w.textContent = " What resumes it: " + parts[1].trim(); row.appendChild(w); }
+    row.appendChild(document.createTextNode(" — " + a.what));
+    if (a.why) { const w = document.createElement("span"); w.className = "ab-why"; w.textContent = " What resumes it: " + a.why; row.appendChild(w); }
     el.appendChild(row);
   }
-}
+});
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   fetch("/datastatus").then(r => r.json()).then(d => {
-    _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } renderDataStatus(); renderAlerts(d.alerts);
+    _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } _alerts = Array.isArray(d.alerts) ? d.alerts : [];
     const busy = d.state === "syncing" || d.state === "building";
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
     if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
-    const loadedEnd = _life ? nyDate(_life[1] - 1) : null;
-    if (loadedEnd && d.through && d.through !== "None" && String(d.through) > loadedEnd) {
+    if (_newSession(d)) {
       const atEdge = _cur.map == null, idle = Date.now() - _lastInputTs > 90e3;
-      if (atEdge && idle) { location.reload(); return; }
-      const el = document.getElementById("dataStatus");
-      if (el) { el.innerHTML = '<span style="color:var(--yellow)">●</span> new session ' + d.through + ' — click to load'; el.style.cursor = "pointer"; el.onclick = () => location.reload(); }
+      if (atEdge && idle) { location.reload(); return; }   // otherwise the chip offers the new session (its view-model)
     }
-  }).catch(() => { _dsSeen = false; renderDataStatus(); });   // server-down must be VISIBLE — the empty catch here is exactly why 5 stale sessions showed no signal at all
+  }).catch(() => { _dsSeen = false; });   // server-down must be VISIBLE — the empty catch here is exactly why 5 stale sessions showed no signal at all
 }
-// renderDataStatus() / _checkDataStatus() run in boot() — they read `dates`, which loads there now.
+// _checkDataStatus() runs in boot(): the chip's verdict needs the kept data's life, which loads there.
 try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
 // INSTR (every chartable/searchable name's METADATA record) is built in boot() after the /members
 // fetches land — the globals are declared at the top of this script.
@@ -1269,7 +1275,7 @@ function spreadBand(vals) {
 }
 // Slate diverging palette: vivid red/green, calm recedes into a dark mid
 // (replaces RdYlGn's muddy yellow). t=0 -> red, .5 -> slate, 1 -> green.
-let PALETTE;
+const palette = () => schemeConst("palette", () => d3.interpolateRgbBasis([tone("down"), tone("border"), tone("up")]));
 // readable label color for a given box fill: dark on bright, light on dark.
 function textColor(fill) {
   const c = d3.color(fill).rgb();
@@ -1336,34 +1342,78 @@ document.getElementById("colorMetric").value = "return";
 // server owns and caches the computation; latency is a data-availability problem, never a
 // reason to compute in the client.
 const _pageId = Math.random().toString(36).slice(2, 8);
-let _jobN = 0;      // this page life's job-id namespace (paneJob)
+const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
 // immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
 // feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
 // a store's slot ...); ONE task lives on a channel at a time. task(channel, key, url) sends the ask now with a job id the server binds
 // for the request's life (serve._get); a new key on the channel aborts the fetch in flight and tells the server to stop (/cancel: its
 // loop dies at its next check) before the new ask goes out - no settle hold, no grace. A reply {aborted} is the server's word that it
 // stopped: dropped, never kept.
-const _progWatch = new Map();                      // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
-let _progTimer = null;
-function progWatch(job, fn) { _progWatch.set(job, fn); if (!_progTimer) { _progTimer = setTimeout(_progPoll, 200); } }
-function progUnwatch(job) { _progWatch.delete(job); }
-function _progPoll() {
-  _progTimer = null;
-  if (!_progWatch.size) { return; }
-  const jobs = [..._progWatch.keys()];
-  fetch("/progress?jobs=" + encodeURIComponent(jobs.join(","))).then(r => r.json()).then(d => {
-    const all = (d && d.jobs) || {};
-    for (const j of jobs) { const fn = _progWatch.get(j); if (fn) { fn(all[j] || null); } }
-  }).catch(() => {}).finally(() => { if (_progWatch.size && !_progTimer) { _progTimer = setTimeout(_progPoll, 300); } });
-}
-const _tasks = {};                                 // channel -> { key, job, ctrl, promise, heavy, queued }
-let _askingPane = null;                            // THE PANE A NEED ASKS FOR NOW (asking(), around its asks): the label of its asks (ASKED), and the stamp of the tasks it makes
-const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
-function taskTouch(channel, ok) {                 // the need running now asks this channel (or finds it answered): the ask is its own while it keeps asking it; ok = the answer at hand is a value, so no error of this channel stands
-  needAsk(channel, _askingPane);
-  if (ok && channel in _chanErr) { delete _chanErr[channel]; }
-}
-function asking(pane) { _askingPane = pane; }      // a need's asks from here on are for this pane (null: for none)
+// flight, its queue and its poll live in its own scope - no need, derivation or view can name them; what it serves is its API below and
+// the state it writes (_chanErr, the stores' entries). The pane an ask is for is the asking need's own (app/core.js: asking, needPane).
+const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer } = (() => {
+  let jobN = 0, taskN = 0, heavyN = 0, progTimer = null;   // the page life's job ids and task ids, the heavy asks in flight, the poll's timer
+  const progW = new Map();                         // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
+  const tasks = {};                                // channel -> { key, job, ctrl, promise, heavy, queued }
+  const HEAVY = 5;                                 // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
+  const queue = [];                                // heavy tasks waiting for a connection, in the order asked
+  function newJob(prefix) { return prefix + _pageId + "-" + (++jobN); }   // a job id of this page life (the server binds it for the request's life)
+  function progWatch(job, fn) { progW.set(job, fn); if (!progTimer) { progTimer = setTimeout(progPoll, 200); } }
+  function progUnwatch(job) { progW.delete(job); }
+  function progPoll() {
+    progTimer = null;
+    if (!progW.size) { return; }
+    const jobs = [...progW.keys()];
+    fetch("/progress?jobs=" + encodeURIComponent(jobs.join(","))).then(r => r.json()).then(d => {
+      const all = (d && d.jobs) || {};
+      for (const j of jobs) { const fn = progW.get(j); if (fn) { fn(all[j] || null); } }
+    }).catch(() => {}).finally(() => { if (progW.size && !progTimer) { progTimer = setTimeout(progPoll, 300); } });
+  }
+  function taskTouch(channel, ok) {                 // the need running now asks this channel (or finds it answered): the ask is its own while it keeps asking it; ok = the answer at hand is a value, so no error of this channel stands
+    needAsk(channel);
+    if (ok && channel in _chanErr) { delete _chanErr[channel]; }
+  }
+  function next() {                             // a heavy task landed: the next queued one goes out
+    while (heavyN < HEAVY && queue.length) { const t = queue.pop(); if (t.queued) { t.queued = false; t.start(); } }
+  }
+  function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
+    const t = tasks[channel]; if (!t) { return; }
+    delete tasks[channel];
+    if (t.queued) { t.queued = false; t.settle({ aborted: true }); return; }
+    try { t.ctrl.abort(); } catch (x) {}
+    fetch("/cancel?job=" + t.job).catch(() => {});
+  }
+  function taskFlying(channel, key) { const t = tasks[channel]; return !!t && t.key === key; }   // this ask already in flight on its channel (its landing is attached once)
+  function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
+    const o = opts || {}, old = tasks[channel];
+    taskTouch(channel);
+    if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
+    if (old) { taskCancel(channel); }
+    const job = o.job || ("t" + _pageId + "-" + (++taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
+    const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: Date.now() };   /* url + since: the ring's frame names the asks in flight and their age */
+    let settle, fail;
+    me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
+    me.settle = settle;
+    me.start = () => {
+      if (heavy) { heavyN++; }
+      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json())
+        .then(d => {
+          if (tasks[channel] === me) { delete tasks[channel]; }
+          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
+          settle((d && d.aborted) ? { aborted: true } : d);
+        })
+        .catch(e => { if (tasks[channel] === me) { delete tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
+        .finally(() => { if (heavy) { heavyN--; next(); } });
+    };
+    tasks[channel] = me;
+    if (heavy && heavyN >= HEAVY) { me.queued = true; queue.push(me); }   // a connection for it later; a cancel meanwhile means it never goes out
+    else { me.start(); }
+    return me;
+  }
+  function taskLayer() { return { heavy: heavyN, queued: queue.slice(), tasks: { ...tasks } }; }   // the layer as it stands, read: the ring's frame and the suite's notes
+  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer };
+})();
+onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
 uiView("the panes' error lines", () => {          // EACH PANE'S ERROR LINE: the server's words for the asks its needs make now (AN ERROR TRAVELS UP UNTOUCHED AND IS SHOWN AT THE PANE THAT ASKED); the same words once
   const out = {};
   for (const ch of Object.keys(_chanErr)) { const who = ASKED[ch]; if (!who) { continue; } for (const p of who.split(",")) { if (p && !(out[p] || (out[p] = [])).includes(_chanErr[ch])) { out[p].push(_chanErr[ch]); } } }
@@ -1379,46 +1429,6 @@ function paneErrLine(pane) {                       // the pane's one error line,
   let el = host.querySelector(":scope > .paneErr");
   if (!el) { el = document.createElement("div"); el.className = "paneErr"; host.insertBefore(el, host.firstChild); }
   return el;
-}
-const TASK_HEAVY = 5;                              // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
-const _taskQueue = [];                             // heavy tasks waiting for a connection, in the order asked
-let _taskN = 0, _taskHeavyN = 0;
-function _taskNext() {                             // a heavy task landed: the next queued one goes out
-  while (_taskHeavyN < TASK_HEAVY && _taskQueue.length) { const t = _taskQueue.pop(); if (t.queued) { t.queued = false; t.start(); } }
-}
-function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
-  const t = _tasks[channel]; if (!t) { return; }
-  delete _tasks[channel];
-  if (t.queued) { t.queued = false; t.settle({ aborted: true }); return; }
-  try { t.ctrl.abort(); } catch (x) {}
-  fetch("/cancel?job=" + t.job).catch(() => {});
-}
-onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
-function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
-  const o = opts || {}, old = _tasks[channel];
-  taskTouch(channel);
-  if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
-  if (old) { taskCancel(channel); }
-  const job = o.job || ("t" + _pageId + "-" + (++_taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
-  const me = { key, job, ctrl, heavy, queued: false, pane: _askingPane, url, since: Date.now() };   /* url + since: the ring's frame names the asks in flight and their age */
-  let settle, fail;
-  me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
-  me.settle = settle;
-  me.start = () => {
-    if (heavy) { _taskHeavyN++; }
-    fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json())
-      .then(d => {
-        if (_tasks[channel] === me) { delete _tasks[channel]; }
-        if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
-        settle((d && d.aborted) ? { aborted: true } : d);
-      })
-      .catch(e => { if (_tasks[channel] === me) { delete _tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
-      .finally(() => { if (heavy) { _taskHeavyN--; _taskNext(); } });
-  };
-  _tasks[channel] = me;
-  if (heavy && _taskHeavyN >= TASK_HEAVY) { me.queued = true; _taskQueue.push(me); }   // a connection for it later; a cancel meanwhile means it never goes out
-  else { me.start(); }
-  return me;
 }
 const _deriveCache = shallowReactive({}), _deriveBusy = {}, _deriveSpy = shallowReactive({}), _deriveLaid = shallowReactive({});   // reactive: a landing notifies the readers of that address alone (the treemap's model)   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = shallowReactive({});
@@ -1459,7 +1469,7 @@ function lineagesGet(set, b, win, res, cad) {
   const k = [set, b, win, res, cad].join("|"), hit = _lineCache[k], ch = "lineages";
   if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err); return hit; }
   taskTouch(ch);
-  if (_tasks[ch] && _tasks[ch].key === k) { return hit || null; }
+  if (taskFlying(ch, k)) { return hit || null; }
   task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`).promise
     .then(d => {
       if (d && d.aborted) { return; }
@@ -1481,7 +1491,7 @@ function superGet(set, i, win, res) {
   const k = superKey(set, i, win, res), hit = _superCache[k], ch = "super";
   if (hit) { taskTouch(ch, !hit.err); return hit; }
   taskTouch(ch);                                   // one ask at a time: a moved cursor supersedes the one in flight at once
-  if (_tasks[ch] && _tasks[ch].key === k) { return null; }
+  if (taskFlying(ch, k)) { return null; }
   task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`).promise
     .then(d => { if (d && d.aborted) { return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
     .catch(e => { cacheFailed(_superCache, k, { err: "the superclusters did not arrive (" + String(e && e.message || e) + ")", sets: [] }); });
@@ -1493,7 +1503,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   const k = rankingKey(set, i, measure, w, cw, res, cwres), hit = _basketRankCache[k], ch = "ranking";
   if (hit) { taskTouch(ch, !hit.err); return hit; }
   taskTouch(ch);                                   // one ranking ask at a time: a moved cursor supersedes the one in flight at once
-  if (_tasks[ch] && _tasks[ch].key === k) { return null; }
+  if (taskFlying(ch, k)) { return null; }
   task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`).promise
     .then(d => { if (d && d.aborted) { return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
     .catch(e => { cacheFailed(_basketRankCache, k, { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
@@ -1532,7 +1542,7 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
 }
 const _rankSrv = shallowReactive({}), _rankSrvBusy = {};   // the List's landed replies by their request (reactive: its model reads them)
 
-let _edgeAgain = 60000;                            // how long before the feed may hold a newer candle (the server's reply): the edge is asked at the feed's own cadence, never faster
+memory({ _edgeAgain: 60000 });   // how long before the feed may hold a newer candle (the server's reply): the edge is asked at the feed's own cadence, never faster
 function edgeTick() {                              // THE EDGE FOLLOWED: asked of the server; when it moves, a size whose last laid slot it has left is laid again (the new slot among them) and a cursor standing at the edge renders there
   if (!_life) { return; }
   fetch("/edge?eth=0").then(r => r.json()).then(d => {
@@ -1596,20 +1606,20 @@ function setBar(host, o) {
 stateNames({ _mapWaitSince: 0 });                  // when the treemap's current wait began (the bar's elapsed counts from it); 0 = not waiting - its need writes it
 const _jobs = shallowReactive({});                 // THE SERVER JOBS A PANE WAITS ON, as state: job -> {pane, key, label, done, total, since} - each pane's line shows its own by their words and their progress
 function paneJob(pane, label, key) {               // a job a pane waits on: named, its progress the server's own (/progress), gone when stopped
-  const job = "j" + _pageId + "-" + (++_jobN), rec = reactive({ pane, key: key || "", label, done: null, total: null, since: performance.now() });
+  const job = newJob("j"), rec = reactive({ pane, key: key || "", label, done: null, total: null, since: performance.now() });
   _jobs[job] = rec;
   progWatch(job, p => { if (p && p.total && (rec.done !== p.done || rec.total !== p.total)) { rec.done = p.done; rec.total = p.total; } });
   return { job, stop() { progUnwatch(job); delete _jobs[job]; } };
 }
 function mapJobsN() { return Object.values(_jobs).filter(j => j.pane === "map").length; }
 stateNames({ _note: null, _mapBare: 0 });          // THE LAST THING SAID ({text, at}: a handler's message rides the status line for 8 s); the territories the picture could not name at its size (measured by its draw)
-let _noteTimer = 0;
+memory({ _noteTimer: 0 });
 function say(text) { _note = text ? { text, at: performance.now() } : null; clearTimeout(_noteTimer); if (text) { _noteTimer = setTimeout(() => { _note = null; }, 8000); } }   // SAY: the status line carries it beside the frame's line for 8 s
 function sayAlso(text) { const n = untracked(() => _note); say(n ? n.text + " · " + text : text); }   // say more beside what was just said
 
 const svg = d3.select("#map");
 const tip = $("tip");
-let playing = null;
+memory({ playing: null });
 stateNames({ _scrubLive: false });               // TRUE only while the treemap slider is being DRAGGED (pointer held) - the one gesture that previews with the last tree; every settled cursor obeys the frame law (the treemap's model)
 function placeTip(e) {                        // show #tip near the cursor, flipped to stay on-screen
   tip.style.opacity = 1;
@@ -1745,7 +1755,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   $("ddBody").innerHTML = rows;
 }
 
-let SLEEVE_PAL;   // a line per sleeve on the mix's graph (2026-10-24)
+const sleevePalette = () => schemeConst("sleeves", () => [tone("amber-2"), tone("sleeve-violet"), tone("up"), tone("sleeve-pink"), tone("sleeve-cyan"), tone("sleeve-orange")]);   // a line per sleeve on the mix's graph (2026-10-24)
 const fmtP = v => v == null ? "—" : v.toFixed(2);
 function legParts(L) {                            // a trade sold in parts (2026-10-18): each part its share, moment and price; what is still held at its mark
   const held = 1 - L.parts.reduce((t, p) => t + p.share, 0);
@@ -1855,7 +1865,7 @@ function renderHoldings(V) {                      // a basket's holdings at the 
 // the size it was made at (drawnAt); ONE ResizeObserver watches those boxes and, when one no longer has that size, draws again in the next
 // frame by taking the boxes again (its drawing is a view of its box) - whatever moved it. A divider drag keeps its own per-frame stretch and its release redraw.
 const _drawnAt = new WeakMap();
-let _sizeRaf = 0, _sizeRedraws = 0;                // _sizeRedraws: how many redraws a box's new size made (the suite tells them from any other)
+memory({ _sizeRaf: 0, _sizeRedraws: 0 });   // _sizeRedraws: how many redraws a box's new size made (the suite tells them from any other)
 const _sizeObs = new ResizeObserver(entries => {
   for (const e of entries) {
     if (!e.target.isConnected) { _sizeObs.unobserve(e.target); _drawnAt.delete(e.target); continue; }   // a drawing replaced by another: no longer watched
@@ -1887,7 +1897,7 @@ function drawnAt(el, w, h) {                         // a drawing made at w x h:
   if (!_drawnAt.has(el)) { _sizeObs.observe(el); }
   _drawnAt.set(el, { w, h });
 }
-let _chartCtx = null;                              // the equity chart's own memory: its scale and run, for the hover
+memory({ _chartCtx: null });   // the equity chart's own memory: its scale and run, for the hover
 function drawEquity(V) {                          // THE EQUITY CHART, from its view-model alone, laid out in its box
   const bt = V.bt, i = bt.b, logY = V.logY;            // equity (+ SPY) over [a,b]; cursor at current date
   const svg = d3.select("#chart"), node = svg.node();
@@ -1908,7 +1918,7 @@ function drawEquity(V) {                          // THE EQUITY CHART, from its 
          .attr("stroke", tone("border-2")).attr("stroke-dasharray", "2,2");
     }
     svg.append("path").attr("d", pathOf(bt.benchEq)).attr("fill", "none").attr("stroke", tone("ink-4")).attr("stroke-width", 1);
-    (bt.sleeves || []).forEach((sl, j) => { svg.append("path").attr("d", pathOf(sl.eq)).attr("fill", "none").attr("stroke", SLEEVE_PAL[j % SLEEVE_PAL.length]).attr("stroke-width", 0.8).attr("opacity", 0.85); });   // each sleeve's own path beside the mix (2026-10-24)
+    (bt.sleeves || []).forEach((sl, j) => { svg.append("path").attr("d", pathOf(sl.eq)).attr("fill", "none").attr("stroke", sleevePalette()[j % sleevePalette().length]).attr("stroke-width", 0.8).attr("opacity", 0.85); });   // each sleeve's own path beside the mix (2026-10-24)
     svg.append("path").attr("d", pathOf(bt.eq)).attr("fill", "none").attr("stroke", tone("blue")).attr("stroke-width", 1.5);
     svg.append("line").attr("id", "chartCursor").attr("y1", pad).attr("y2", H0 - pad)
        .attr("stroke", tone("ink")).attr("stroke-width", 1).attr("opacity", .55);
@@ -1925,7 +1935,7 @@ $("chart").addEventListener("mousemove", e => {
   const idx = Math.max(bt.a, Math.min(bt.b, Math.round(_chartCtx.x.invert(mx))));
   const pct = v => v != null ? ((v - 1) * 100 >= 0 ? "+" : "") + ((v - 1) * 100).toFixed(1) + "%" : "—";
   tip.innerHTML = `<b>${nyLabel(bt.starts[idx])}</b><br><span style="color:var(--blue)">${bt.sleeves ? "mix" : _chartCtx.bench === "buy & hold" ? "signal" : "strategy"}</span>: ${pct(bt.eq[idx])}` +
-    `<br><span style="color:var(--ink-4)">${_chartCtx.bench}</span>: ${pct(bt.benchEq[idx])}` + (bt.sleeves || []).map((sl, j) => `<br><span style="color:${SLEEVE_PAL[j % SLEEVE_PAL.length]}">${sl.name}</span>: ${pct(sl.eq[idx])}`).join("");
+    `<br><span style="color:var(--ink-4)">${_chartCtx.bench}</span>: ${pct(bt.benchEq[idx])}` + (bt.sleeves || []).map((sl, j) => `<br><span style="color:${sleevePalette()[j % sleevePalette().length]}">${sl.name}</span>: ${pct(sl.eq[idx])}`).join("");
   placeTip(e);
 });
 $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
@@ -1943,10 +1953,9 @@ async function holders(tickers) {                    // THE SECURITY HOLDING EAC
   if (ask.length) { const r = await fetch("/members?held=" + ask.map(encodeURIComponent).join(",")).then(x => x.json()); for (const t of ask) { HELD[t] = (r.held || {})[t] || null; } }
   const out = {}; for (const t of tickers) { const u = String(t).trim().toUpperCase(); if (u) { out[u] = HELD[u] || null; } } return out;
 }
-let stockH = 240;
 stateNames({ selectedTicker: null });               // the charted name (state)   // _shownBv: the bars the LEAD chart draws (the single chart's; a stack's SPY) - the page's bar space; null while loading. The panes' scales live on each chart object (THE CHART IS AN OBJECT, 2026-10-31)
-let _endedJump = null;                             // { tk, di } while the pane shows the "history ends before this window" note (dead names searched from a live window): one click jumps the anchor to di — an explicit intent, navPush'd, span/res untouched
-let _quizScore = { n: 0, w: 0 };
+memory({ _endedJump: null });   // { tk, di } while the pane shows the "history ends before this window" note (dead names searched from a live window): one click jumps the anchor to di — an explicit intent, navPush'd, span/res untouched
+memory({ _quizScore: { n: 0, w: 0 } });
 stateNames({ _quiz: null });                         // the quiz (state)     // chart quiz: {t, cut, hzn, revealed, ret, correct, died} + session score
 
 // same at 2 hours and at 5 years; the candle size only says which candles are drawn over it) =====
@@ -1961,7 +1970,7 @@ stateNames({ _quiz: null });                         // the quiz (state)     // 
 const DEFAULT_PERIOD = "6M";
 const AUTO_CANDLES = 300;                          // the automatic size: the smallest candles that put at most this many on screen
 stateNames({ view: { a: null, b: "live", res: "1D", period: "max", boot: true } });
-let _viewSig = "";                                 // last applied mid|len|res|name
+memory({ _viewSig: "" });   // last applied mid|len|res|name
 // THE PANES ARE VIEWS (the world program's step 4, 2026-10-13): a day-pane's cursor is a SLOT of a candle size - its own size menu
 // (mapCurRes, cmCurRes, rankCurRes) - over the kept data's life, the slots laid by the server's one cut (/slots); its numbers are as of
 // the slot's end (paneB), its readout the slot's start as the chart labels a candle (paneLabel). The page holds no list of trading days.
@@ -2114,7 +2123,7 @@ function setView(patch, pick) {
   
 }
 const SIZES = () => [...$("stockInterval").options].map(o => o.value);   // the size menu, as the page offers it
-let _askSeq = 0;
+memory({ _askSeq: 0 });
 function askWindow(ask, opts) {                    // A JUMP KEEPS THE CANDLE SIZE AND THE COUNT OF SLOTS (auto: false - start, now, the arrows, a row, sync); a period button, a wheel notch and a selection pick the size anew. THE SERVER LAYS THE WINDOW (/window): n slots of a size ending at / starting at / around a moment (end "live": now; first: the slot holding the security's first moment), or the page's own [a, b) - and picks THE AUTOMATIC SIZE by the real count of slots over it (unless the size is locked, or the ask keeps it). A later ask stands over an earlier one still on its way
   const o = opts || {}, auto = o.auto !== false && !barLock, seq = ++_askSeq;
   const q = { res: view.res, eth: ethSrv(), ticker: selectedTicker, ...ask };   /* the series: its newest candle is laid from ITS clock (the slot under way for a listing that is active, its last candle for one that has ended - candles.series_clock) */
@@ -2135,7 +2144,7 @@ function parseBack(key) {                          // a period button's or the s
   const m = /^(\d+)([A-Za-z])$/.exec(key);
   return m ? { n: +m[1], res: "1" + m[2] } : null;
 }
-let _winN = null;                                  // THE WINDOW'S OWN SLOT COUNT (2026-10-14): the server's `n` for a window it laid, the slots a drag / wheel / selection chose - what the arrows and strides keep (the drawn candles are fewer while the feed trails the clock: a live window of 40 slots draws 39, and a page laid from 39 landed one slot short of live)
+memory({ _winN: null });   // THE WINDOW'S OWN SLOT COUNT (2026-10-14): the server's `n` for a window it laid, the slots a drag / wheel / selection chose - what the arrows and strides keep (the drawn candles are fewer while the feed trails the clock: a live window of 40 slots draws 39, and a page laid from 39 landed one slot short of live)
 function _slotsShown() {                           // how many slots the window holds now (a drag, the arrows, start, now and sync keep it)
   if (_winN) { return _winN; }
   if (_drawnWin && _drawnWin.b >= _drawnWin.a) { return _drawnWin.b - _drawnWin.a + 1; }
@@ -2169,7 +2178,7 @@ function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or few
   askWindow({ a, b: bb }, { period: null });
 }
 // --- view history (browser-style ⟨ ⟩): snapshots on discrete jumps only — period clicks, selection zooms, interval changes, "now", quiz. Pan/wheel are naturally reversible and never recorded.
-let _navBack = [], _navFwd = [];
+memory({ _navBack: [], _navFwd: [] });
 function viewSnap() {                              // the snapshot IS the window (+ the name: cross-stock jumps must be undoable) - time, so it lands the same at any candle size
   return { tk: selectedTicker, v: { ...view } };
 }
@@ -2194,18 +2203,18 @@ function navFwd() { if (!_navFwd.length) { return; } _navBack.push(viewSnap()); 
 function navBtns() { $("navBackBtn").disabled = !_navBack.length; $("navFwdBtn").disabled = !_navFwd.length; }
 $("navBackBtn").addEventListener("click", () => { navBack(); });   // the buttons were rendered but never wired — Alt+arrows had a (broken) gate, clicks had nothing
 $("navFwdBtn").addEventListener("click", () => { navFwd(); });
-let SUBSECTORS = {}, SUBSEC_OF = {};              // curated subsector peer groups (viz/subsectors.json) — filled at boot; the server reads the same file for the composite/residual indicators
+stateRaw({ SUBSEC_OF: {} });   // each name's curated subsector peer group (viz/subsectors.json) — filled at boot; the server reads the same file for the composite/residual indicators
 stateNames({ activeInds: [] });
-let _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
+memory({ _indColorI: 0, _indSeq: 0 });   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 stateNames({ signalIndId: null, _sigStock: null });
 function setSigStock(tk) { if (tk !== _sigStock) { _sigStock = tk || null; } }   // THE ONE WRITER of the Signal test's stock (2026-09-14): the test is "this rule on this stock" and the stock is the test's own state, never read off the chart's pin at request time
 stateNames({ signalSide: "long" });
 stateNames({ signalExec: "open" });   //   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
-let IND_COLORS;   // 10 hues, spaced for a dark background
+const indColors = () => schemeConst("indicators", () => [tone("amber-2"), tone("blue-2"), tone("ind-violet"), tone("ind-green"), tone("ind-pink"), tone("yellow"), tone("ind-teal"), tone("ind-red"), tone("ind-lime"), tone("ind-indigo")]);   // 10 hues, spaced apart
 function pickIndColor() {                          // first color NOT worn by an active chip — the old blind ++ cycle handed the 7th chip the 1st chip's color, and removals never freed one
   const used = new Set(activeInds.map(d => d.color));
-  for (const c of IND_COLORS) { if (!used.has(c)) { return c; } }
-  return IND_COLORS[_indColorI++ % IND_COLORS.length];   // >10 live chips: palette exhausted, cycling is the only option left
+  for (const c of indColors()) { if (!used.has(c)) { return c; } }
+  return indColors()[_indColorI++ % indColors().length];   // >10 live chips: palette exhausted, cycling is the only option left
 }
 // CMF (fine) for DAILY/WEEKLY/MONTHLY charts, from the server's per-SESSION 1-minute sums
 // (Σ MFM·vol, Σ vol per session). Same 1-minute attribution as the intraday path — a daily
@@ -2250,7 +2259,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (opts && opts.slot) { entry._slot = opts.slot(...args); }
     st.map[key] = entry;
     let url = urlOf(...args);
-    entry._job = "lz" + _pageId + "-" + (++_jobN);                     // every ask carries its job (the layer sends it; the server binds it for the request's life)
+    entry._job = newJob("lz");                     // every ask carries its job (the layer sends it; the server binds it for the request's life)
     const channel = "store:" + key;                                    // each entry its own task (a render may want several stretches of one slot at once); the slot's sweep below cancels what the render no longer wants
     if (useProg) {
       progWatch(entry._job, p => {                                              // the one poller brings this entry's progress while it is in flight
@@ -2346,20 +2355,18 @@ const _gainsS = lazyStore(
   { slot: series => "gains|" + series.join(";"), lastKey: series => series.join(";") });   // THE LIST'S LAST RANKING (the store's fact): it orders the list while the next window's is on its way   // one window in flight per set of series: a moved window supersedes the last
 function windowAsked() { return [view.a == null ? null : view.a, view.b === "live" ? null : view.b]; }   // THE WINDOW AS THE SERVER HEARS IT: [a, b) in moments - a null = from the series' first candle, b null = through the candle under way (the same candles barsInWindow puts on screen)
 function seriesAddr(A) { return seriesQuery(A[0], A[1], null, null, A[4], A[5]); }   // a candle entry's series without its stretch: the address a windowed fact is read at
-let _gainsLast = null;                                // the series whose window gains are on screen (the stack's twelve or the chart's one): a live window's are re-asked by the refresh tick with its candles
-function gainsNeed(series) {                        // THE LIST'S GAINS, ASKED (2026-11-01, a draw writes no state): the window's reply for this list; the list shown recorded for the refresh tick; another list's ranking on its way cancelled (THE TASK SYSTEM)
+function gainsNeed(series) {                        // THE LIST'S GAINS, ASKED (2026-11-01, a draw writes no state): the window's reply for this list - another list's ranking on its way is asked no more, so it stops (THE TASK SYSTEM)
   const [a, b] = windowAsked();
-  if (_gainsLast && _gainsLast.join("\u0001") !== series.join("\u0001")) { const gk = _gainsS.key(_gainsLast, a, b); if (_gainsS.map[gk] && _gainsS.map[gk].loading) { _gainsS.abandon(gk); } }
-  _gainsLast = series;
   _gainsS.ensure(series, a, b);
 }
+function listGainSeries(L) { return L.subjects.map(([, , tk]) => seriesQuery(tk, L.interval, null, null, ethSrv(), lensOf(tk))); }   // the list's series, as its window's gains are asked
 function windowGains(series) {                      // the series' gains over the window shown ({rows, order}), or null while the window's reply is on its way or refused - a read (gainsNeed asks). NO HELD FIGURE (2026-10-29): a window's gain is a fact of that window alone - never a previous window's figure beside this window's candles; an unknown is shown as unknown
   const [a, b] = windowAsked(), e = _gainsS.map[_gainsS.key(series, a, b)];
   return (!e || e.loading || e.err) ? null : e;
 }
 function gainsTick() {                              // A LIVE WINDOW'S GAINS FOLLOW ITS CANDLES (2026-10-29): the tick that re-asks the candles drawn re-asks the window's gains too - the figure keeps until the new read lands (the same window, read again)
-  const [a, b] = windowAsked();
-  if (b == null && _gainsLast) { _gainsS.refresh(_gainsLast, a, b); }
+  const [a, b] = windowAsked(), L = _chartList;
+  if (b == null && L) { _gainsS.refresh(listGainSeries(L), a, b); }
 }
 const _stripS = lazyStore(                            // THE TRADE STRIP'S NUMBERS (2026-10-03, served - the page compounded them): each source's bands on screen -> its streaks and its total (readers.strip); the browser places and draws them
   (merge, rows) => "/strip?merge=" + (merge ? 1 : 0) + "&rows=" + encodeURIComponent(rows),
@@ -3332,7 +3339,7 @@ function barContaining(bv, g) {                    // the bar whose day-span hol
 // stays up (no flicker); the bar is the cue, and it carries the server's real counts wherever the compute
 // reports them (lazyStore's job poll fills .prog) and an honest elapsed second-counter otherwise.
 const CHART_DEPS = [["bars", () => _candleS], ["chip", () => _indS], ["volume profile", () => _profS]];
-let _chartBusySince = 0, _chartBusyFor = "";   // the elapsed counter belongs to ONE series: a ticker switch mid-wait starts a fresh count
+memory({ _chartBusySince: 0, _chartBusyFor: "" });   // the elapsed counter belongs to ONE series: a ticker switch mid-wait starts a fresh count
 function chartBusy(tk, res) {
   const pre = tk + "|" + res, out = [];
   for (const [what, get] of CHART_DEPS) {
@@ -4062,10 +4069,10 @@ uiView("the signal test's controls", () => ({ cands: activeInds.filter(d => ["ma
 stateNames({ paneWeights: { price: 4, vol: 1 } });          // draggable pane heights (flex-grow); subpanes keyed by "ind"+id
 stateNames({ vpGutW: null });                               // profile-column width in px (drag the divider to set; null = auto ~16% of the pane)
 stateNames({ yLock: null });
-let _lastPriceDom = null, _lastVolDom = null;   // y-axis lock: frozen {lo, hi, tk, vlo, vhi, iv}; _last*Dom = each pane's current domain (captured every draw)
+memory({ _lastPriceDom: null, _lastVolDom: null });   // y-axis lock: frozen {lo, hi, tk, vlo, vhi, iv}; _last*Dom = each pane's current domain (captured every draw)
 function volLock() { return (yLock && yLock.vlo != null && yLock.iv === $("stockInterval").value) ? { lo: yLock.vlo, hi: yLock.vhi } : null; }   // volume heights lock only at the bar size they were frozen on (volume per bar isn't comparable across sizes)
 stateNames({ barLock: false });                   // bar-SIZE lock: zooming changes only the window, never the candle size (state: the saved view carries it)
-let chartH = 130;
+memory({ chartH: 130 });
 $("chartSplit").addEventListener("mousedown", e => {         // strategy panel: resize the equity chart height
   e.preventDefault();
   const ch = $("chart"), h0 = ch.clientHeight || chartH, y0 = e.clientY;
@@ -4236,7 +4243,7 @@ const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "fin
 stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state is a view of it
 // a chart = a subject (a name, or a group's recipe: a sector ETF's security, a circle, a lineage) drawn over the one window at the one size, under the page's chips and the strategy's one run. It owns its block - a header, its price pane, its volume pane where the series has volume, the subpanes the chips ask, a grip - its drawn bars and its panes' scales. The page shows a LIST of charts: the single chart with QQQ / SPY above it behind their boxes, or a stack (SPY first, then the sector ETFs / the circles / the lineages in the window's served order). One drawing path for every one of them; the stack's own reduced drawer and the companion panes' own loop are gone.
 const _chartBox = shallowReactive({});            // subject -> its chart's box record (its panes' sizes as the observer reports them): STATE, born and gone with its chart - what asks by a chart's size (the profile column's pixel step) follows it
-let _charts = new Map();                           // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
+memory({ _charts: new Map() });   // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
 stateNames({ _chartH: {} });                                  // a stacked block's height by subject (the grip under it), persisted with the view
 const COMPANIONS = [["showNdq", "QQQ", "NASDAQ 100"], ["showSpy", "SPY", "S&P 500"]];
 function lensOf(t) { return chartOwn(t) || groupLens(t) || null; }   // the lens a subject's series address carries: the own-moves pick, or a group's averaging
@@ -4352,10 +4359,10 @@ need("the charts' layers", () => {                 // EVERY CHART'S LAYERS ASKED
   for (const tk of Object.keys(M.rows)) { for (const [st, args] of chartAsks(tk)) { st.ensure(...args); } }
 });
 function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DATA: its header, its height, and what its panes draw - each pane's plot - or the one message it says instead; read from the list's model and the stores, never from the page
-  const M = chartListModel.value, r = M && M.rows[tk], ch = _charts.get(tk);
-  if (!r || !ch) { return null; }
+  const M = chartListModel.value, r = M && M.rows[tk], bx = _chartBox[tk];   // the chart's box (state, born and gone with its chart)
+  if (!r || !bx) { return null; }
   const L = M.L, t = tk, lead = L.lead === tk, shared = !L.stack, inst = INSTR[t], own = r.own;
-  const P = { t, lead, shared, sizeVer: ch.rx.ver, theme: _themeVer, weights: { ...paneWeights },
+  const P = { t, lead, shared, sizeVer: bx.ver, theme: _themeVer, weights: { ...paneWeights },
               hdr: (lead && shared) ? "" : `<b data-tk="${t}" title="${inst && inst.synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
                 + (r.wait ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null))) };   // the window's gain and the gap vs SPY from the one /gains reply
   const say = msg => { const frames = paneFrames(t); return Object.assign(P, { kind: "message", msg, frames, height: shared ? "" : ((_chartH[t] || (110 + 60 * frames.length)) + "px") }); };
@@ -4373,7 +4380,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   }
   const legs = (_btLegsBy && _btLegsBy.get(t)) || [], adds = (_btAddsBy && _btAddsBy.get(t)) || [];
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
-    r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds), ch.rx));
+    r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds), bx));
   P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? 38 : 0) + 60 * P.subs.length)) + "px");   // a stacked block's height: its own (the grip), else room for its panes
   return P;
 }
@@ -4539,7 +4546,7 @@ need("the chart list", () => {
   if (!untracked(() => same(L, toRaw(was)))) { _chartList = L; }
   if (!L) { return; }
   for (const [, , tk] of L.subjects) { seriesNeed(tk, L.interval, lensOf(tk)); }
-  gainsNeed(L.subjects.map(([, , tk]) => seriesQuery(tk, L.interval, null, null, ethSrv(), lensOf(tk))));
+  gainsNeed(listGainSeries(L));
 });
 need("the charted name", () => {                   // WHAT CHARTING ANOTHER NAME ENDS: a quiz on another name (charting a different name ends it), a y-range frozen for another name (it only makes sense on the stock it was frozen for)
   const L = _chartList, t = L ? L.t : null;
@@ -4911,7 +4918,7 @@ const EXEC_WORDS = { entry: { resting: "resting buy", next_open: "buy at the nex
 function swInputLbl(d) { return d.input === "cl" ? " on closes" : d.input === "vw" ? " on VWAP" : d.input === "hl" ? " on highs and lows" : ""; }
 function swStaleLbl(d) { return (!d.input || ((d.key === "swturn" || d.key === "swbreak") && !d.exec)) ? " \u00b7 not drawn: made before the swings input - remove it and add it again" : ""; }
 function swExecLbl(d) { const x = d.exec; if (!x) { return " \u00b7 no execution stated"; } return " \u00b7 " + EXEC_WORDS.entry[x.entry] + " \u00b7 " + EXEC_WORDS.exit[x.exit] + (x.stop ? " \u00b7 " + EXEC_WORDS.stop[x.stop] : "") + (x.unclear ? " \u00b7 " + EXEC_WORDS.unclear[x.unclear] : ""); }
-let _execPanel = null;                                // the rule's last answer for the add row: {key: the choices it answered, p: library/execution.panel}
+memory({ _execPanel: null });   // the rule's last answer for the add row: {key: the choices it answered, p: library/execution.panel}
 function execKey() { return [addType(), $("indInput").value, $("indEntry").value, $("indExit").value, $("indStop").value, $("indStopForm").value].join("|"); }
 async function execCtl() {
   const v = addType(), reader = v === "swbreak" || v === "swturn";
@@ -5311,7 +5318,7 @@ document.addEventListener("keydown", e => {      // ← / → step the chart whe
   if (e.key === "End") { stepToNow(); return; }
   stepChart(e.key === "ArrowLeft" ? -1 : 1);
 });
-let _panS = null, _gutDrag = null, _selS = null;
+memory({ _panS: null, _gutDrag: null, _selS: null });
 $("stockBody").addEventListener("mousedown", e => {   // THE HAND ON ANY CHART (THE CHART IS AN OBJECT, 2026-10-31): a price pane pans the one window, shift-drags a selection, grabs its profile divider - the same at every block
   if (e.button !== 0) { return; }
   const pc = e.target.closest("svg.cprice"); if (!pc || !pc._ch) { return; }
@@ -5381,7 +5388,7 @@ function panMove(x) {                              // THE HAND AT x: the window 
   dragTo(_panS.st, dd);
 }
 window.addEventListener("mousemove", e => { panMove(e.clientX); });         // drag the chart to pan: the window moves by the candles under the hand, at every size
-let _dragAsk = null;                               // the count ask a released drag made (the suite awaits it)
+memory({ _dragAsk: null });   // the count ask a released drag made (the suite awaits it)
 window.addEventListener("mouseup", () => { if (_panS) { const moved = _panS.moved, el = _panS.el; _panS = null; if (el) { el.style.cursor = "grab"; } document.body.style.userSelect = ""; if (moved) { chartMoved(); if (view.b === "live") { _dragAsk = askWindow({ a: view.a, b: "live" }, { auto: false }); } } } });   // a drag released on a live window: the window is re-asked live (its count kept) so the newest candle lands in it
 $("stockBody").addEventListener("wheel", e => {    // scroll on any chart to zoom around the cursor: the window's length changes and the candle size follows it (unless bar-locked) - the same at every block
   const svg = e.target.closest("svg"); if (!svg || !_drawnWin) { return; }
@@ -5434,7 +5441,7 @@ function populateStrategySelect() {                // the strategy picker lists 
 populateStrategySelect();
 // THE PANE'S WINDOW IS TWO MOMENTS (step 4c): _bkt = { t0, t1 } (epoch ms; t1 null = through the newest candle), shown on the two sliders as
 // slots of the CHART'S candle size (bktSlots) - a size change keeps the window and re-lays the handles; a handle move sets the moments.
-let lastA = 0, lastB = 0;                     // the window before this move (for "fix period")
+memory({ lastA: 0, lastB: 0 });   // the window before this move (for "fix period")
 stateNames({ _bkt: { t0: null, t1: null, res: "" } });   // the pane's window; res = the size its handles are laid at right now
 function bktRes() { return $("stockInterval").value; }
 function bktSlots() { return slotsOf(bktRes()); }   // the chart size's slots, or null while they land
@@ -5493,7 +5500,7 @@ $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; 
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["benchPick", "sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
-let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
+memory({ _viewStamp: 0 });   // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function viewOf() {                                // THE SAVED VIEW: every fact the layout carries across a refresh (the layout's versions read with it: a change made in place is a change)
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -5522,7 +5529,7 @@ function writeView(json) {                         // the saved view written (it
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
 function saveView() { writeView(JSON.stringify(viewOf())); }   // written now (the page hiding; the suite)
-let _saveT = null, _saveJ = null;                  // the saved view's own memory: the facts waiting to be written, and the wait
+memory({ _saveT: null, _saveJ: null });   // the saved view's own memory: the facts waiting to be written, and the wait
 uiView("the saved view", () => _life ? JSON.stringify(viewOf()) : null, J => {   // THE SAVED VIEW IS A VIEW: written half a second after the facts rest (a drag writes once)
   if (!J) { return; }
   _saveJ = J;
@@ -5551,7 +5558,7 @@ function loadView() {
     _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq);   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
     const seen = new Set();                        // HEAL restored collisions: saved layouts carry colors assigned by the old blind cycle, so pickIndColor
     for (const d of activeInds) {                  // alone couldn't fix a refresh ("i just did a browser refresh and i still have two indicators of same
-      if (!d.color || seen.has(d.color)) { const free = IND_COLORS.find(c => !seen.has(c)); if (free) { d.color = free; } }   // color"). First wearer keeps its color; later duplicates take the first unused hue.
+      if (!d.color || seen.has(d.color)) { const free = indColors().find(c => !seen.has(c)); if (free) { d.color = free; } }   // color"). First wearer keeps its color; later duplicates take the first unused hue.
       seen.add(d.color);
     }
   }
@@ -5708,8 +5715,7 @@ function listShow(rows, metric, dir, info, F, ask) {   // THE ROWS: sorted by th
                                  watched: _permWatch.has(r.t), v: fmtV(r), long: metric === "setup" && r.pr === 0, up: r.ret >= 0, ret: (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%", dvol: "$" + fmtNum(r.dvol) + "M" })) };
 }
 const listModel = derive(listModelOf);
-let _listKept = null;                              // the List shown: the last model that waits for nothing
-const listShown = derive(() => { const M = listModel.value; if (M && !M.wait) { _listKept = M; } return _listKept; });
+const listShown = (() => { let kept = null; return derive(() => { const M = listModel.value; if (M && !M.wait) { kept = M; } return kept; }); })();   // the List shown: the last model that waits for nothing (its memory its own)
 need("the List", () => {                           // THE LIST'S NEED: the query its model reads, asked (one on the List's channel: a new one supersedes the one in flight), and the size menu's fit
   const F = listFrame.value, M = listModel.value;
   if (!F) { return; }
@@ -5785,19 +5791,13 @@ $("rankBody").addEventListener("click", e => {
 });
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
-stateRaw({ _evData: null });                       // the schedule as served (/events): macro, confirmed earnings, IPOs, dividends
-let _evBusy = false;
+const _evS = lazyStore(() => "/events", d => d, null);   // THE SCHEDULE AS SERVED (/events): macro, confirmed earnings, IPOs, dividends - one entry, asked while the panel is open, kept once landed
+function evFeed() { const e = _evS.at(); return e && !e.loading ? e : null; }   // the landed schedule (or the words of its failure, .err), else null - a read
 stateNames({ _clockMin: Math.floor(Date.now() / 60000) * 60000 });   // THE WALL CLOCK'S MINUTE (a moment): what a view of the calendar ahead reads for "now" - so the schedule's days move when the day does, not when something else redraws
 setInterval(() => { const m = Math.floor(Date.now() / 60000) * 60000; if (m !== _clockMin) { _clockMin = m; } }, 15000);
-need("the events", () => {                         // THE PANEL'S NEED: the schedule once, while the panel is open
-  if (!_dockOpen.events || _evData) { return; }
-  untracked(() => {
-    if (_evBusy) { return; }
-    _evBusy = true;
-    fetch("/events").then(r => r.json())
-      .then(d => { _evBusy = false; _evData = d.error ? { ipos: [], divs: [], err: d.error } : d; })
-      .catch(() => { _evBusy = false; _evData = { ipos: [], divs: [], err: "events feed unreachable (needs the server)" }; });
-  });
+need("the events", () => {                         // THE PANEL'S NEED: the schedule while the panel is open (a reply on its way when it closes is stopped; a landed one is kept)
+  if (!_dockOpen.events) { return; }
+  asking("events"); _evS.ensure(); asking(null);
 });
 // ===== Fund panel: quarterly NET-INCOME ANATOMY for the selected stock — the universal
 // income-statement decomposition (EDGAR XBRL via /fundamentals). Stacked contributions per
@@ -5890,13 +5890,14 @@ function drawFund(V) {                             // THE FUNDAMENTALS PANEL, fr
 }
 function eventsModelOf() {                         // THE SCHEDULE AHEAD: the rows the panel lists - each with its day, badge, colour (the scheme's: the model reads its version), name and words
   if (!_dockOpen.events) { return null; }
+  const E = evFeed();
   const today = _nyLabel.format(_clockMin);                                             // the exchange-time calendar day (the platform's zone rules)
   const past10 = new Date(_clockMin - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
   const end = new Date(_clockMin + 45 * 86400e3).toISOString().slice(0, 10);
   const past7 = new Date(_clockMin - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
-  const ev = ((_evData && _evData.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
+  const ev = ((E && E.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
-  for (const r of ((_evData && _evData.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
+  for (const r of ((E && E.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
   const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector
   const wl = () => [..._permWatch].map(t => INSTR[t]).filter(Boolean);
   const uni = evU === "watch" ? wl() : evU === "sp" ? stocks : evU === "both" ? stocks.concat(wl()) : null;   // null = whole market (every confirmed name)
@@ -5907,20 +5908,20 @@ function eventsModelOf() {                         // THE SCHEDULE AHEAD: the ro
   } else {                                           // whole market: every confirmed name in the window (tracked -> click-to-chart, untracked -> plain text)
     for (const t in cal) { const c = cal[t]; if (c.date < today || c.date > end) { continue; } const inst = c.id ? INSTR[c.id] : null; pushE(inst ? c.id : null, (inst && inst.name) || c.t, c); }
   }
-  if (_evData) {
+  if (E) {
     let tba = 0;
-    for (const r of (_evData.ipos || [])) {
+    for (const r of (E.ipos || [])) {
       if (r.date && (r.date < today || r.date > end)) { continue; }
       if (!r.date && ++tba > 15) { continue; }      // the pending pipeline is hundreds deep — show dated listings fully, cap the undated (TBA) tail
       ev.push({ date: r.date || "TBA", badge: "IPO", color: tone("long"), tk: r.t, label: (r.name || r.t) + (r.lo ? ` · $${r.lo}–$${r.hi}` : "") + (r.status ? " · " + r.status : "") });
     }
-    for (const r of (_evData.divs || [])) {
+    for (const r of (E.divs || [])) {
       if (!r.date || r.date > end) { continue; }
       ev.push({ date: r.date, badge: "DIV", color: tone("amber"), tk: r.id || null, label: (r.id ? "" : r.t + " ") + "ex-dividend $" + r.amt + (r.pay ? " · pays " + r.pay : "") });
     }
   }
   ev.sort((x, y) => x.date === "TBA" ? 1 : y.date === "TBA" ? -1 : x.date.localeCompare(y.date) || x.badge.localeCompare(y.badge));
-  return { landed: !!_evData, err: (_evData && _evData.err) || null, theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
+  return { landed: !!E, err: (E && E.err) || null, theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
 }
 uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from its view-model alone
   if (!V) { return; }
@@ -6116,8 +6117,8 @@ setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "vis
 // "who moves with whom", not "when". (The JS twin of the structure — _cmvCompute / cmvMedoid / _cmvLouvain —
 // was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
 stateNames({ _cmvHover: -1 });                     // the clustering pane's object under the pointer (its index in the drawn hit list): the picture marks it and says what it is
-let _cmvShown = null;
-let _cmvTweenLive = 0;                             // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own and the next repaint simply lands the final frame.
+memory({ _cmvShown: null });
+memory({ _cmvTweenLive: 0 });   // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own and the next repaint simply lands the final frame.
 function _cmvHash(t) {                             // FNV-1a over the ticker -> [0,1): the seed's jitter source. Same name, same nudge, every visit, every machine.
   let h = 2166136261;
   for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -6239,7 +6240,7 @@ function _cmwStructLbl() {                         // the shown STRUCTURE's labe
   const fz = cmFrozen();
   return fz && _cmw.b === fz.b ? "clusters as of " + fz.date + " (" + sizeWords(_cmw.win) + " of " + sizeWords(_cmw.res) + " candles into it, FROZEN)" : (_cmw.wlbl || "");
 }
-let _cmColorWinBefore = null;                        // the return window selected before "since freeze" was chosen: unfreezing puts it back (a temporary window must not eat the user's setting)
+memory({ _cmColorWinBefore: null });   // the return window selected before "since freeze" was chosen: unfreezing puts it back (a temporary window must not eat the user's setting)
 function cmFreezeOption(on, date) {              // the conjured colour option "since <freeze date>" - present only while frozen (a window anchored at the freeze date, ending at the cursor: the running gain/loss of holding each cluster from that date)
   const sel = $("cmColorWin"); if (!sel) { return; }
   const cur = [...sel.options].find(o => o.value === "freeze");
@@ -6257,7 +6258,7 @@ function mapFrozen() {                             // the TREEMAP's pinned struc
   if (!on || !(v > 0) || !paneSlots("map")) { return null; }
   return { b: v, k: slotEndedBy(paneRes("map"), v), date: nyDate(v - 1) };
 }
-let _colorOffsetBefore = null;                     // the colour window selected before "since freeze" was chosen on the map: unfreezing puts it back
+memory({ _colorOffsetBefore: null });   // the colour window selected before "since freeze" was chosen on the map: unfreezing puts it back
 function mapFreezeOption(on, date) {               // the conjured colour option "since <freeze date>" on the map's colour window - present only while frozen (the pane's cmFreezeOption, for the map)
   const sel = $("colorOffset"); if (!sel) { return; }
   const cur = [...sel.options].find(o => o.value === "freeze");
@@ -6335,7 +6336,7 @@ function applyFolds() { for (const pid in FOLDS) { const el = $(FOLDS[pid]); if 
 // (dockDefault, the rules that placed panes before: the starting layout and "reset layout"). The moves are pure (dockOut, dockIn,
 // dockNorm, dockVisible), rigged in the suite; _dockLog records every change.
 stateRaw({ _dockTree: null });                    // the layout, every placed pane (null: the default, placed by the dock's rule) - replaced whole, or changed in place with its version moved
-let _dockShown = null;                             // the layout drawn: the open panes (dockVisible), each split carrying its stored node and the stored places of its kids
+memory({ _dockShown: null });   // the layout drawn: the open panes (dockVisible), each split carrying its stored node and the stored places of its kids
 stateNames({ _dockFocusPanel: null });            // a pane to front (a view button, a strategy opening): the dock's rule fronts it and clears it
 stateNames({ _dockVer: 0, _dockLaid: 0 });        // THE LAYOUT'S VERSIONS: a pane placed, moved or fronted, the layout reset (the dock drawn again) - and its shares (a divider dragged: drawn already by the drag); the saved view reads both
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
@@ -6483,7 +6484,7 @@ need("the dock's places", () => {                  // A PANE OPENING FOR THE FIR
     _dockFocusPanel = null;
   }
 });
-let _dockShownKey = "";                            // the dock's own memory: the open set it drew last (its log names a change of it)
+memory({ _dockShownKey: "" });   // the dock's own memory: the open set it drew last (its log names a change of it)
 uiView("the dock", () => {                         // THE DOCK, drawn when the layout, the open set or the chart's content changed: the open panes placed, the closed ones hidden in their places
   if (!_life) { return null; }
   const open = dockPresent.value;
@@ -6597,8 +6598,8 @@ function dockStack(node) {
   stack.appendChild(body);
   return stack;
 }
-let _dockDragging = false;
-let _mapShownWH = null;                            // the treemap's last drawn size, for the divider-drag stretch
+memory({ _dockDragging: false });
+memory({ _mapShownWH: null });   // the treemap's last drawn size, for the divider-drag stretch
 function dragStretch() {
   const mapEl = (typeof svg !== "undefined" && svg.node) ? svg.node() : null;
   if (mapEl && _mapShownWH && _mapShownWH.w) {
@@ -6689,7 +6690,7 @@ uiView("the timeline's mark", () => {
   if (!_life) { return null; }
   return (paneT(paneKindOf(_curTouch)) - _life[0]) / (lifeEnd() - _life[0]) * 100;
 }, x => { const mk2 = $("tlmarker"); if (mk2 && x != null) { mk2.style.left = x + "%"; } });
-let _cmvScrub = false, _cmvScrubPend = false;      // THIS FRAME COMES FROM A CONTINUOUS GESTURE (a drag of the pane's cursor, a wheel): drawn without the 380ms frame tween - the hand provides the motion; steps and play keep the glide (a semantic distinction, not a clock). The gesture marks it pending; the frame takes it
+memory({ _cmvScrub: false, _cmvScrubPend: false });   // THIS FRAME COMES FROM A CONTINUOUS GESTURE (a drag of the pane's cursor, a wheel): drawn without the 380ms frame tween - the hand provides the motion; steps and play keep the glide (a semantic distinction, not a clock). The gesture marks it pending; the frame takes it
 frameRead(() => { _cmvScrub = _cmvScrubPend; _cmvScrubPend = false; });
 // their own date - moving one never moves another, and scrolling the chart never moves a cursor. Each records the moment it was set to; pressing
 // "sync" puts every pane at the moment set last (_lastSet) - one rule, no branches. The chart marks that moment with its cursor line.
@@ -6826,7 +6827,7 @@ function _predRead(T, co, set, mode) {             // the net's answers for a st
   return { vals, band: spreadBand(vals), sig, label };
 }
 function chanFill(c) {                             // A COLOUR CHANNEL'S FILL (a channel is plain data: vals by id, the band its spread): the diverging palette over the band; an id without a number, or a channel without a band, the empty fill
-  const scale = c && c.band != null ? d3.scaleDiverging(PALETTE).domain([-c.band, 0, c.band]).clamp(true) : null, vals = (c && c.vals) || {};
+  const scale = c && c.band != null ? d3.scaleDiverging(palette()).domain([-c.band, 0, c.band]).clamp(true) : null, vals = (c && c.vals) || {};
   return id => { const v = vals[id]; return (scale && typeof v === "number" && isFinite(v)) ? scale(v) : tone("empty-fill"); };
 }
 function _predChannel(T, co, set, mode) {        // the net's answers as a colour channel for a structure's nodes (the same shape as _cmwColor: vals, band, label, sig, loading) - asked
@@ -6865,17 +6866,9 @@ function _cmwMembers(nd) {
 }
 function _cmwHome(t) { const a = _cmvHash("⌂" + t) * 2 * Math.PI, rr = 430 * Math.sqrt(_cmvHash("⊕" + t)); return [Math.cos(a) * rr, Math.sin(a) * rr]; }   // every atom's FIXED disc home (hash of the ticker — same on every machine, every visit): uniform on the disc via √hash radius
 const _cmwZ = reactive({ k: 1, tx: 0, ty: 0 });   // THE PANE'S CAMERA: its zoom is the level of detail (state: the cut reads it); its pan is the picture's own (read when it draws)
-let _cmwBaseHeld = null, _cmwBase = null;           // THE FIT IS HELD ACROSS WINDOWS (2026-09-04): recomputed only when its key (the box, the universe, the layout, the ink mode) changes
 function paneZ() { return _cmwZ; }                   // the pane's one camera (one method, one renderer - 2026-09-03)
-let WT_FAMC;   // MACRO FAMILY colours — outlines and ticks only, never a fill (fill is the return channel; these must never be read as a return)
+const famColors = () => schemeConst("families", () => ({ rates: tone("fam-rates"), credit: tone("fam-credit"), fx: tone("fam-fx"), crypto: tone("fam-crypto"), metals: tone("yellow"), energy: tone("fam-energy"), agri: tone("ind-lime") }));   // MACRO FAMILY colours — outlines and ticks only, never a fill (fill is the return channel; these must never be read as a return)
 
-function themeConsts() {                           // the colour constants, from the tokens of the scheme in force (rebuilt by themeApply)
-  PALETTE = d3.interpolateRgbBasis([tone("down"), tone("border"), tone("up")]);
-  IND_COLORS = [tone("amber-2"), tone("blue-2"), tone("ind-violet"), tone("ind-green"), tone("ind-pink"), tone("yellow"), tone("ind-teal"), tone("ind-red"), tone("ind-lime"), tone("ind-indigo")];
-  SLEEVE_PAL = [tone("amber-2"), tone("sleeve-violet"), tone("up"), tone("sleeve-pink"), tone("sleeve-cyan"), tone("sleeve-orange")];
-  WT_FAMC = { rates: tone("fam-rates"), credit: tone("fam-credit"), fx: tone("fam-fx"), crypto: tone("fam-crypto"), metals: tone("yellow"), energy: tone("fam-energy"), agri: tone("ind-lime") };
-}
-themeConsts();
 const WT_A1 = 70, WT_A2 = 180;                      // the same cross-fade band for the TREE layout, keyed on the screen ARC a mass's children would get on the next ring (its room to open) instead of a disc radius
 const WT_R1 = 48, WT_R2 = 110;
 function _cmwLayout(tree, prevLay) {             // prevLay: the last painted frame's layout; tree.lineage (server) says which node continues which - an inherited node SEEDS at its predecessor's position and keeps its lineage key, so it holds its spot and its scene identity across steps (the S&P carry, computed server-side)
@@ -7127,31 +7120,29 @@ function _cmwLayoutLtr(tree, ttb) {
   lay.place(() => 0, 1000, 400);
   return lay;
 }
-function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk of the tree per paint, emitting draw items with camera-derived alphas — and the id sets the colour channel must serve (visible) and should pre-warm (about to open). A closed node accounts its whole count; an opening node's children account themselves: the walk PARTITIONS the measured atoms at every camera state (the selftest pins it).
+const _cmwWalk = (() => { let held = null; return function (W, H) {   // THE CAMERA'S CUT: one walk of the tree per paint, emitting draw items with camera-derived alphas — and the id sets the colour channel must serve (visible) and should pre-warm (about to open). A closed node accounts its whole count; an opening node's children account themselves: the walk PARTITIONS the measured atoms at every camera state (the selftest pins it).
+  // held, the walk's own: THE FIT IS HELD ACROSS WINDOWS (2026-09-04): recomputed only when its key (the box, the universe, the layout, the ink mode) changes
   if (!_cmw.lay) { return null; }
   const mode = ($("cmNode") || { value: "zoom" }).value;
   const alwaysOpen = mode !== "zoom";
   const smooth = u => { const t2 = Math.max(0, Math.min(1, u)); return t2 * t2 * (3 - 2 * t2); };
   const bkey = W + "x" + H + "|" + (_cmw.uni || "") + "|" + (_cmw.lay.kind || "nested") + "|" + (alwaysOpen ? "open" : "rest");   // no window in the key: the fit is held while the cursor moves
-  if (!_cmwBase || _cmwBase.key !== bkey) {
-    let nb = (_cmwBaseHeld && _cmwBaseHeld.key === bkey) ? _cmwBaseHeld : null;
-    if (!nb) {
-      const R0 = _cmw.lay.rootR || 0;
-      const fitOf = b2 => Math.min((W - 40) / Math.max(1e-9, b2.x1 - b2.x0), (H - 70) / Math.max(1e-9, b2.y1 - b2.y0));
-      let bnd = _cmw.lay.extent ? _cmw.lay.extent(alwaysOpen, W - 40, H - 70) : { x0: -R0, x1: R0, y0: -R0, y1: R0 };
-      let F = fitOf(bnd);
-      if (_cmw.lay.extent && !alwaysOpen) {        // a big mass's dot can already be past R1 at the closed fit, and this layout grows as it opens - so the rest fit is the FIXED POINT of (fit -> what opens at that fit -> its bounds -> fit): damped steps, then a last conservative step (a smaller fit opens less, so the tree at that fit is inside the pane)
-        const extAt = F2 => _cmw.lay.place(it2 => smooth((it2.R * F2 - WT_R1) / (WT_R2 - WT_R1)), W - 40, H - 70);
-        for (let i2 = 0; i2 < 4; i2++) { F = Math.sqrt(F * fitOf(extAt(F))); }
-        bnd = extAt(F); F = Math.min(F, fitOf(bnd));
-      }
-      nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: 44 + (H - 44 - 16) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };
-      const f = nb;                                // an item's place and radius on the pane: functions of the fit, made with it (one fit, one set of functions - the cut compares by them)
-      nb.px = it => f.cx + it.x * f.F; nb.py = it => f.cy + it.y * f.F; nb.pr = it => it.R * f.F; nb.prr = it => (it.Rr != null ? it.Rr : it.R) * f.F;   // the tree's bounds centred in the pane AT THIS MOMENT; the origin (the root) then stays where it is while the cursor moves
+  if (!held || held.key !== bkey) {
+    const R0 = _cmw.lay.rootR || 0;
+    const fitOf = b2 => Math.min((W - 40) / Math.max(1e-9, b2.x1 - b2.x0), (H - 70) / Math.max(1e-9, b2.y1 - b2.y0));
+    let bnd = _cmw.lay.extent ? _cmw.lay.extent(alwaysOpen, W - 40, H - 70) : { x0: -R0, x1: R0, y0: -R0, y1: R0 };
+    let F = fitOf(bnd);
+    if (_cmw.lay.extent && !alwaysOpen) {        // a big mass's dot can already be past R1 at the closed fit, and this layout grows as it opens - so the rest fit is the FIXED POINT of (fit -> what opens at that fit -> its bounds -> fit): damped steps, then a last conservative step (a smaller fit opens less, so the tree at that fit is inside the pane)
+      const extAt = F2 => _cmw.lay.place(it2 => smooth((it2.R * F2 - WT_R1) / (WT_R2 - WT_R1)), W - 40, H - 70);
+      for (let i2 = 0; i2 < 4; i2++) { F = Math.sqrt(F * fitOf(extAt(F))); }
+      bnd = extAt(F); F = Math.min(F, fitOf(bnd));
     }
-    _cmwBase = nb; _cmwBaseHeld = nb;
+    const nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: 44 + (H - 44 - 16) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };
+    const f = nb;                                // an item's place and radius on the pane: functions of the fit, made with it (one fit, one set of functions - the cut compares by them)
+    nb.px = it => f.cx + it.x * f.F; nb.py = it => f.cy + it.y * f.F; nb.pr = it => it.R * f.F; nb.prr = it => (it.Rr != null ? it.Rr : it.R) * f.F;   // the tree's bounds centred in the pane AT THIS MOMENT; the origin (the root) then stays where it is while the cursor moves
+    held = nb;
   }
-  const B = _cmwBase, Z = _cmwZ;
+  const B = held, Z = _cmwZ;
   const px = B.px, py = B.py, pr = B.pr;
   const dots = [], rings = [], edges = [], ids = new Set(), pref = new Set();
   let accounted = 0;
@@ -7198,7 +7189,7 @@ function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk
   const prr = B.prr;   // what a ring is drawn around: the blob (tidy tree) or the mass's own radius
   for (const d of dots) { d.lbl = tickerOf(d.nm); } for (const d of rings) { d.lbl = tickerOf(d.nm); }   // each item's name as its ticker (a security is its id)
   return { dots, rings, edges, links, ids: [...ids].sort(), pref: [...pref].sort(), accounted, px, py, pr, prr, mode, base: B };
-}
+}; })();
 function _cmwColor(ids) {                          // A READ                          // the world colour channel for an id set: node-composite / atom return over the pane's signed window (a size the server lays, of cmColorRes candles) — the app's one diverging return encoding, banded √(the window's candles)
   const fz = cmFrozen(), cur = paneT("pane");
   const sinceF = fz && $("cmColorWin").value === "freeze";
@@ -7293,7 +7284,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     const ent = sel.enter().append("circle").attr("class", "wnode")
       .attr("cx", d => (prev.get(d.it.lkey) || { x: PX(d) }).x).attr("cy", d => (prev.get(d.it.lkey) || { y: PY(d) }).y)
       .attr("r", d => Math.max(PR(d), (d.atom ? 1.8 : 3) / Z.k)).style("cursor", "pointer");
-    const all = ent.merge(sel).attr("stroke", d => d.vid === (_cmvHitHover || null) ? tone("select-halo") : (d.atom && fam[d.vid]) ? WT_FAMC[fam[d.vid]] : tone("tile-outline")).attr("stroke-width", d => (d.atom && fam[d.vid]) ? 2.2 / Z.k : 0.8 / Z.k);   // a macro atom wears its family's outline (fill stays the return)
+    const all = ent.merge(sel).attr("stroke", d => d.vid === (_cmvHitHover || null) ? tone("select-halo") : (d.atom && fam[d.vid]) ? famColors()[fam[d.vid]] : tone("tile-outline")).attr("stroke-width", d => (d.atom && fam[d.vid]) ? 2.2 / Z.k : 0.8 / Z.k);   // a macro atom wears its family's outline (fill stays the return)
     const paint = s2 => s2.attr("cx", d => PX(d)).attr("cy", d => PY(d)).attr("r", d => Math.max(PR(d), (d.atom ? 1.8 : 3) / Z.k)).attr("fill", d => fill(d.vid)).attr("opacity", d => d.alpha);
     if (_tw) { paint(all.transition("cmtw").duration(DUR).ease(EASE)); } else { paint(all); }
     for (const d of vis.dots) { _shownAcc.set(d.it.lkey, { x: PX(d), y: PY(d) }); }
@@ -7310,7 +7301,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     const all = ent.merge(sel).text(d => d.txt).attr("fill", tone("ink-3")).attr("font-size", 9.5 / Z.k).attr("opacity", d => Math.min(1, d.alpha));
     const place = s2 => s2.attr("x", d => d.x).attr("y", d => d.y);
     if (_tw) { place(all.transition("cmtw").duration(DUR).ease(EASE)); } else { place(all); }
-    all.each(function (d) { if (d.fam) { this.setAttribute("fill", WT_FAMC[d.fam]); } });   // a macro atom's name wears its family colour
+    all.each(function (d) { if (d.fam) { this.setAttribute("fill", famColors()[d.fam]); } });   // a macro atom's name wears its family colour
   }
   { const tick = [];                               // MACRO TICKS: a mass that CONTAINS macro atoms carries one family-coloured dot per family present — under a closed dot, at the top inside an open ring — so "which cluster holds the bonds" reads at every zoom without opening anything
     if (marks) {
@@ -7327,7 +7318,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     const sel = lg.selectAll("circle.wmark").data(tick, d => d.key);
     sel.exit().remove();
     sel.enter().append("circle").attr("class", "wmark").style("pointer-events", "none").merge(sel)
-      .attr("cx", d => d.x).attr("cy", d => d.y).attr("r", 2.4 / Z.k).attr("fill", d => WT_FAMC[d.f]).attr("stroke", tone("ground")).attr("stroke-width", 0.6 / Z.k).attr("opacity", d => Math.min(1, d.alpha));
+      .attr("cx", d => d.x).attr("cy", d => d.y).attr("r", 2.4 / Z.k).attr("fill", d => famColors()[d.f]).attr("stroke", tone("ground")).attr("stroke-width", 0.6 / Z.k).attr("opacity", d => Math.min(1, d.alpha));
   }
   window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _cmwCnt(V.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: V.kind, atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(V.tree.lineage || {}).length, prevB: V.tree.prevB };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
    // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
@@ -7353,11 +7344,11 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   if (marks) {                                     // the family legend: what the outlines and ticks mean
     let lx = 10;
     hdrG.append("text").attr("x", lx).attr("y", 43).attr("font-size", 10).attr("fill", tone("ink-3")).text("macro marks:"); lx += 70;
-    for (const f of Object.keys(WT_FAMC)) { hdrG.append("circle").attr("cx", lx + 4).attr("cy", 40).attr("r", 3.5).attr("fill", WT_FAMC[f]); hdrG.append("text").attr("x", lx + 11).attr("y", 43).attr("fill", tone("ink-3")).attr("font-size", 10).text(f); lx += 11 + f.length * 5.8 + 10; }
+    for (const f of Object.keys(famColors())) { hdrG.append("circle").attr("cx", lx + 4).attr("cy", 40).attr("r", 3.5).attr("fill", famColors()[f]); hdrG.append("text").attr("x", lx + 11).attr("y", 43).attr("fill", tone("ink-3")).attr("font-size", 10).text(f); lx += 11 + f.length * 5.8 + 10; }
   }
 }
-let _cmvHit = [], _cmvHitHover = null, _cmvDrawnBase = null, _cmvLastV = null;   // the picture's own memory: its hit list (the pointer's pick), the hovered object, the fit it drew at, the view-model it drew
-let _cmvHold = null;
+memory({ _cmvHit: [], _cmvHitHover: null, _cmvDrawnBase: null, _cmvLastV: null });   // the picture's own memory: its hit list (the pointer's pick), the hovered object, the fit it drew at, the view-model it drew
+memory({ _cmvHold: null });
 function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, spoken from the pane's TOP header line: the held picture stays, its header becomes the status, and the next complete paint rebuilds the header fresh
   let ht = svg.select("text.cmvhdr");
   if (ht.empty()) { ht = svg.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("font-size", 11); }
@@ -7368,7 +7359,7 @@ function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, sp
   if (!_cmvHold.tick) { _cmvHold.tick = setInterval(() => { const el2 = $("comovemap"), t2 = el2 ? d3.select(el2).select("text.cmvhdr") : null; if (!_cmvHold || !t2 || t2.empty()) { return; } t2.text(line()); }, 1000); }
 }
 function _cmvHoldEnd() { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold.tick); } _cmvHold = null; }   // a complete frame landed: the wait is over
-let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
+memory({ _cmPlaying: null });   // the co-move pane's own play token — its clock, its transport
 // THE TREEMAP IS A VIEW (2026-11-01, the page's rebuild, its third step - THE PAGE IS STATE, VIEW-MODELS AND VIEWS). Its FRAME is what
 // its controls and its cursor say the picture is (mapFrame); its NEED asks every reply the frame is made of; its MODEL reads the landed
 // replies into plain data - the rows, the groups, the colour scale, the legend and the frame's line - or says what the frame still
@@ -7701,8 +7692,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   return M;
 }
 const treemapModel = derive(treemapModelOf);
-let _mapKept = null;                               // the frame shown: the last model that waits for nothing
-const treemapShown = derive(() => { const M = treemapModel.value; if (M && !M.wait) { _mapKept = M; } return _mapKept; });
+const treemapShown = (() => { let kept = null; return derive(() => { const M = treemapModel.value; if (M && !M.wait) { kept = M; } return kept; }); })();   // the frame shown: the last model that waits for nothing (its memory its own)
 const _noNames = new Set();
 derivedNames({                                     // THE SHOWN FRAME'S FACTS, derived (were written by the draw): the names drawn, the unheld, the ranked baskets, the superclusters - the chart list, the search and the suite read them
   _mapRowIds: () => { const M = treemapShown.value; return M ? new Set(M.rowIds) : _noNames; },
@@ -7711,7 +7701,7 @@ derivedNames({                                     // THE SHOWN FRAME'S FACTS, d
   _mapSuper: () => { const M = treemapShown.value; return M ? M.super : null; },
 });
 function mapLanded() { return !untracked(() => { const M = treemapModel.value; return !!(M && M.wait); }) && !mapJobsN(); }   // the frame asked is drawn: no reply on its way (the play loop steps on from here)
-let _mapPrevPos = new Map();                       // the picture's own memory: the previous frame's tile places by ticker ("t:AAPL") and header places by lineage ("c:chain") - the slide starts there
+memory({ _mapPrevPos: new Map() });   // the picture's own memory: the previous frame's tile places by ticker ("t:AAPL") and header places by lineage ("c:chain") - the slide starts there
 uiView("the treemap", () => ({ M: treemapShown.value, box: { w: _mapBox.w, h: _mapBox.h }, theme: _themeVer, anim: !_scrubLive }), V => drawTreemap(V));
 function drawTreemap(V) {                          // THE PICTURE, from its view-model alone: the shown frame laid out in its box
   const M = V.M, node = svg.node();
@@ -7720,7 +7710,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   const { sizeKey, colorKey, sizeLabel, colorLabel, evenSize, showPrice, gmode } = M.F;
   const W0 = V.box.w, H0 = V.box.h;
   _mapShownWH = { w: W0, h: H0 };                  // the drawn size: the divider drag stretches FROM this
-  const color = M.scale.kind === "div" ? d3.scaleDiverging(PALETTE).domain(M.scale.domain).clamp(true) : d3.scaleSequential(PALETTE).domain(M.scale.domain);
+  const color = M.scale.kind === "div" ? d3.scaleDiverging(palette()).domain(M.scale.domain).clamp(true) : d3.scaleSequential(palette()).domain(M.scale.domain);
   const tileFill = v => v == null ? tone("tile-none") : color(v);   // a ranked basket's member with no colour draws GREY (unknown is not zero)
   const lab = d => d.data.label != null ? d.data.label : d.data.name;
   const mel = $("map");
@@ -7834,7 +7824,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   const hdrNodes = root.descendants().filter(d => d.depth >= 1 && d.children && !(d.data && d.data.flat) && !single1(d) && !collapsed.has(d) && !underCollapsed(d));
   // for it - over the footprint its member tiles had (below its header strip); boxes drawn parents first, each over its parent's fill.
   const P = M.pred, predOn = !!(P && (P.mode === "predicted" || P.mode === "surprise"));
-  const predScale = P && P.band != null ? d3.scaleDiverging(PALETTE).domain([-P.band, 0, P.band]).clamp(true) : null;
+  const predScale = P && P.band != null ? d3.scaleDiverging(palette()).domain([-P.band, 0, P.band]).clamp(true) : null;
   const predFill = id => { const v = P && P.vals ? P.vals[id] : null; return (typeof v === "number" && isFinite(v) && predScale) ? predScale(v) : tone("empty-fill"); };
   const solidTiles = M.solid;
   const boxValue = d => (predOn && P.vals) ? P.vals[d.data.id] : secMean(d);
@@ -8140,20 +8130,18 @@ function btModelOf() {                             // THE RUN: as landed, or wha
   return { state: "ready", sk: F.sk, sig: F.sig, E: e };
 }
 const btModel = derive(btModelOf);
-let _btKept = null;                                // the run shown: the last that landed - kept while the next window's run comes, dropped when the pick has none
-const btShown = derive(() => { const M = btModel.value; if (M.state === "ready") { _btKept = M; } else if (M.state !== "loading") { _btKept = null; } return _btKept; });
-let _btLegsFor = null, _btLegsMemo = null;
-const btLegs = derive(() => {                      // THE STRATEGY'S TRADES FOR THE CHARTS, by subject: the run's legs and staged adds - the last landed run of the same strategy and signal while the next one comes
+const btShown = (() => { let kept = null; return derive(() => { const M = btModel.value; if (M.state === "ready") { kept = M; } else if (M.state !== "loading") { kept = null; } return kept; }); })();   // the run shown: the last that landed - kept while the next window's run comes, dropped when the pick has none (its memory its own)
+const btLegs = (() => { let memoFor = null, memo = null; return derive(() => {   // (its memory its own: the run its maps were made for)                      // THE STRATEGY'S TRADES FOR THE CHARTS, by subject: the run's legs and staged adds - the last landed run of the same strategy and signal while the next one comes
   const M = btModel.value, K = btShown.value;
   const R = M.state === "ready" ? M : (M.state === "loading" && K && K.sk === M.sk && K.sig === M.sig) ? K : null;
   if (!R) { return null; }
-  if (R.E === _btLegsFor) { return _btLegsMemo; }  // the same run: the same maps (a chart's picture compares them by identity)
+  if (R.E === memoFor) { return memo; }  // the same run: the same maps (a chart's picture compares them by identity)
   const bt = R.E.bt, legsBy = new Map(), addsBy = new Map();
   for (const L of bt.legs) { if (!legsBy.has(L.ticker)) { legsBy.set(L.ticker, []); } legsBy.get(L.ticker).push(L); }
   if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.price != null) { if (!addsBy.has(a2.tk)) { addsBy.set(a2.tk, []); } addsBy.get(a2.tk).push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
-  _btLegsFor = R.E; _btLegsMemo = markRaw({ legsBy, addsBy });
-  return _btLegsMemo;
-});
+  memoFor = R.E; memo = markRaw({ legsBy, addsBy });
+  return memo;
+}); })();
 derivedNames({                                     // THE RUN'S FACTS OTHERS READ, derived (were written by the pass): the charts' trades, the name the chart shows, the benchmark's name
   _btLegsBy: () => { const L = btLegs.value; return L ? L.legsBy : null; },
   _btAddsBy: () => { const L = btLegs.value; return L ? L.addsBy : null; },
@@ -8330,8 +8318,7 @@ const paneModel = derive(() => {                  // THE PICTURE'S VIEW-MODEL: t
            marks: !!($("cmMacro") && $("cmMacro").checked), uniLabel: cmUniverseLabel(), structLabel: _cmwStructLbl(), frameAt: paneLabel("pane", cmFrozen() ? paneT("pane") : _cmw.b),
            split, mirror: split ? _predRead(_cmw, _cmwCo(), _cmw.uni, "predicted") : null, theme: _themeVer };
 });
-let _paneKept = null;
-const paneShown = derive(() => { const M = paneModel.value; if (M && M.gate.ready) { _paneKept = M; } return _paneKept; });   // the frame the picture shows: the last that waited for nothing
+const paneShown = (() => { let kept = null; return derive(() => { const M = paneModel.value; if (M && M.gate.ready) { kept = M; } return kept; }); })();   // the frame the picture shows: the last that waited for nothing
 uiView("the clustering pane", () => paneModel.value, V => drawWorld(V));
 uiView("the clustering pane's date", () => {
   if (!_life || !paneSlots("pane")) { return null; }
@@ -8456,13 +8443,13 @@ window.addEventListener("keydown", e => {
 });
 
 // --- watchlist chips (chart-only names outside the S&P) ---
-function renderWatchlist() {
+uiView("the watchlist", () => {                   // THE WATCHLIST'S CHIPS: the saved names and this session's added ones, alphabetical by the tickers shown
   const seen = new Set(), items = [];
   for (const t of _permWatch) { if (!seen.has(t)) { seen.add(t); const inst = INSTR[t]; items.push({ t, tip: (inst ? (inst.name || t) : t + " — data loads on click") + (inst && inst.extra ? " — not in the S&P 500" : ""), saved: true }); } }   // the saved watchlist (watchlist.txt): rendered even if the name isn't in the dataset yet (added since the last rebuild) — clicking fetches it
   for (const s of extras) { if (!seen.has(s.t) && s.session) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — SESSION ONLY, NOT SAVED: click the chart's ☆ to keep it", saved: false }); } }   // session-fetched chips only (s.session) — a baked extra REMOVED from the watchlist must not sneak in as a dashed chip
-  items.sort((a, b) => tickerOf(a.t).localeCompare(tickerOf(b.t)));   // alphabetical, by the tickers shown
-  $("watchlist").innerHTML = items.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${tickerOf(s.t)}</span>`).join("");
-}
+  for (const s of items) { s.shown = tickerOf(s.t); }
+  return items.sort((a, b) => a.shown.localeCompare(b.shown));
+}, V => { $("watchlist").innerHTML = V.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${s.shown}</span>`).join(""); });
 $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
   if (!c) { return; }
@@ -8476,7 +8463,7 @@ $("watchAdd").addEventListener("click", e => {
     fetch("/watchlist?remove=" + encodeURIComponent(tk), { method: "POST" })
       .then(r => r.json())
       .then(d => {
-        if (d.ok) { _permWatch.delete(tk); renderWatchlist(); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
+        if (d.ok) { _permWatch.delete(tk); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
         else { say(tk + ": NOT REMOVED — " + (d.error || "failed")); }
       })
       .catch(() => { say(tk + ": NOT REMOVED — watchlist server unreachable"); });
@@ -8486,19 +8473,18 @@ $("watchAdd").addEventListener("click", e => {
   fetch("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })   // ONE path for every name (S&P or not): the server file, or a loud failure — never a silent local-only save
     .then(r => r.json())
     .then(d => {
-      if (d.ok) { _permWatch.add(tk); renderWatchlist(); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
+      if (d.ok) { _permWatch.add(tk); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
       else { say(tk + ": NOT SAVED — " + (d.error || "add failed")); }
     })
     .catch(() => { say(tk + ": NOT SAVED — watchlist server unreachable"); });
 });
-// renderWatchlist() runs in boot() — it iterates _permWatch + reads INSTR, both loaded there now
 
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut. The DIE and
 // the SCORE are the server's (/quiz over the engine's universe matrix: a member with a year of history and a
 // live horizon; the round scored on the name's raw record) — the browser only jumps and shows. ---
 const QUIZ_HZN = ["5", "21", "63"];               // the prediction horizons: counts of candles of the kept size past the cut (2026-10-14: a window is a count and a size)
 function periodName(n) { return n + " candles"; }   // a quiz horizon as a person says it
-let _quizBusy = false;                              // one in-flight /quiz round-trip at a time (the deal / the score)
+memory({ _quizBusy: false });   // one in-flight /quiz round-trip at a time (the deal / the score)
 function startQuiz() {
   const hzn = _quiz ? _quiz.hzn : "21";
   if (_quizBusy) { return; }
@@ -8565,7 +8551,7 @@ function quizBar() {
 $("quizBtn").addEventListener("click", startQuiz);
 
 // --- wall-signal case browser: flip through random firings anywhere in the universe ---
-let _wallLast = "";                                // the last dealt case key — the die never serves the same case twice in a row (the server honors `not=`)
+memory({ _wallLast: "" });   // the last dealt case key — the die never serves the same case twice in a row (the server honors `not=`)
 function wallCaseJump() {
   const use1 = $("showWallSig").checked, use2 = $("showWallSig2").checked;   // the die deals ONLY from the versions you have switched on — it never touches your toggles
   if (!use1 && !use2) { say("wall case: turn on wall sig and/or wall sig2 first — the die deals from what you have on"); return; }
@@ -8629,7 +8615,7 @@ function fetchTicker(q) {                          // any-name search: the name'
       rec.extra = true;
       if (!INSTR[rec.t]) { INSTR[rec.t] = rec; }
       if (_fetchWant === q && rec.t !== q) { _fetchWant = rec.t; if (selectedTicker === q) { selectedTicker = rec.t; } q = rec.t; }   // the name handed over was a ticker: from here on the security is its id
-      if (!extras.some(s => s.t === q)) { rec.session = true; extras.push(rec); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
+      if (!extras.some(s => s.t === q)) { rec.session = true; extras = extras.concat([rec]); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
       if (_fetchWant === q) {                       // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
         _fetchWant = null;
         if (chartIt) { selectedTicker = q; }   // keep the current window/period — the searched stock shows the same dates
@@ -8756,7 +8742,7 @@ async function boot() {
   HELD = (held0 && held0.held) || {};
   for (const o of $("indOn").options) { if (o.value && !o.value.includes(":")) { o.value = held(o.textContent) || ""; } }   // "on QQQ / SPY": the security holding the ticker; the prefixed forms (tk: a typed ticker, line:, chip:) are not tickers - 2026-10-20: this loop had wiped 'another ticker ...' at boot
   const bench = await fetch("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
-  SUBSECTORS = subs.groups || {}; SUBSEC_OF = {}; for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
+  { const groups = subs.groups || {}, of = {}; for (const g in groups) { for (const t of groups[g]) { of[t] = g; } } SUBSEC_OF = of; }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   await mixesLoad();                                                   // the saved mixes before the select is filled (2026-10-24)
   populateStrategySelect();
@@ -8765,11 +8751,9 @@ async function boot() {
     const map = $("map");
     if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:var(--boot-ink);font-size:14px;line-height:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:var(--boot-ink-2)">asking the server what it is doing…</span></div>'; }
     const tick = () => fetch("/datastatus").then(r => r.json()).then(d => {
-      _dsSeen = d; renderDataStatus();
-      const w = $("bootWaitStatus"), el = $("dataStatus");
-      if (w && el) { w.innerHTML = el.innerHTML + (d.note ? " — " + d.note : ""); }
+      _dsSeen = d;                                              // the chip's view fills the wait's status line
       if (d.through && d.through !== "None") { location.reload(); }   // the dataset exists now: boot for real
-    }).catch(() => { _dsSeen = false; renderDataStatus(); });
+    }).catch(() => { _dsSeen = false; });
     tick(); setInterval(tick, 5000);
     throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
   }
@@ -8777,7 +8761,6 @@ async function boot() {
   edgeTick();                                                     // and the live edge now (the loop follows it at the feed's cadence)
   stocks = uni.members;
   extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked
-  D = { stocks, extras, drawdowns: (dd && dd.drawdowns) || [], watch: [] };
   _permWatch = new Set();
   INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; }
   for (const b of (bench.members || [])) { if (!INSTR[b.t]) { INSTR[b.t] = b; } }   // SPY / RSP: chartable + searchable identity records
@@ -8789,7 +8772,7 @@ async function boot() {
   }).catch(() => {});
   await slotsLoad("1D");                                          // THE TRADING DAYS' SLOTS: every pane's default cursor size, and the Strategy pane's day grid until step 4c
   if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window: the last six months the market traded, ending now (the suite waits for it)
-  (D.drawdowns || []).forEach(ev => {                            // timeline drawdown ribbon: each episode's moments over the life's span
+  ((dd && dd.drawdowns) || []).forEach(ev => {                            // timeline drawdown ribbon: each episode's moments over the life's span
     const span = lifeEnd() - _life[0];
     const band = document.createElement("div");
     band.className = "ddband";
@@ -8799,8 +8782,7 @@ async function boot() {
     band.addEventListener("click", e => { e.stopPropagation(); const S = paneSlots("map"); if (S) { paneSet("map", S.ends[slotEndedBy(paneRes("map"), ev.t)]); } });
     tl.appendChild(band);
   });
-  renderDataStatus(); _checkDataStatus(); setInterval(_checkDataStatus, 180000);
-  renderWatchlist();                                            // empty chips until the server list lands
+  _checkDataStatus(); setInterval(_checkDataStatus, 180000);
   loadView();
                                                       // treemap + chart up NOW — they don't need the watchlist extras
   // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
@@ -8813,9 +8795,10 @@ async function boot() {
     const want = [..._permWatch].filter(t => !INSTR[t]);
     if (want.length) {
       const got = await fetch("/members?names=" + want.map(encodeURIComponent).join(",")).then(r => r.json());
-      for (const rec of (got.members || [])) { rec.extra = true; INSTR[rec.t] = rec; extras.push(rec); }   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
+      const add = got.members || [];
+      for (const rec of add) { rec.extra = true; INSTR[rec.t] = rec; }
+      extras = extras.concat(add);   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
     }
-    renderWatchlist(); 
   } catch (e) { /* watchlist offline -> S&P still fully usable */ }
   if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
     const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
@@ -8848,7 +8831,7 @@ function ringFrame() {
   for (const id of _RING_TEXT) { const el = $(id); if (el) { text[id] = el.textContent; } }
   text.paneErr = [...document.querySelectorAll(".paneErr")].map(e => e.textContent).filter(Boolean);
   let cursor = null; try { cursor = { map: paneT("map"), pane: paneT("pane") }; } catch (e) {}
-  const asks = Object.entries(_tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
+  const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
   const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
   return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
     selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes };
