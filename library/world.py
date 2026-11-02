@@ -673,9 +673,11 @@ def cube_serves(C, names, starts, b):
 
 
 def want(size):
-    """A CUBE ASKED FOR: an ask at a size with no universes' cube marks the size wanted (WORLD/<size>/@universes.wanted); the data refresh
-    lays it (bring_up_cubes). Touched once per process."""
-    if str(size) in _WANTED:
+    """A CUBE ASKED FOR: a reader's ask at a size with no universes' cube marks the size wanted (WORLD/<size>/@universes.wanted); the data
+    refresh lays it (bring_up_cubes). A proving server - the frozen world: the suite's, the gate's, the standing server - marks nothing
+    (2026-11-03: the gate's steps had live laying a 15-minute cube of 32 GB no one asked for); the candle under way, built for the ask by
+    design, is no want either (world.matrix asks only for a settled stretch). Touched once per process."""
+    if XT.frozen() or str(size) in _WANTED:
         return
     _WANTED.add(str(size))
     try:
@@ -949,8 +951,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
             M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1])
         else:
-            if C is None and not flow:
-                want(size)                                             # no cube at this size yet: the data refresh lays one
+            if C is None and not flow and b <= final:
+                want(size)                                             # no cube at this size yet, and a settled stretch asked: the data refresh lays one
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
             if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
@@ -1436,6 +1438,17 @@ def _rig_selftest():
         W = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART, ids=["A"])
         chk("A SIZE WITH NO CUBE: built through the accessor, and marked wanted for the data refresh (the marker beside where its cube will be)",
             not W.view and cube_json(two).with_suffix(".wanted").exists() and cube_of(two) is None, (W.view, sorted(p_.name for p_ in (tdc / two).iterdir())))
+        three = XT.size_named(3, "hour")
+        frozen_was = XT.frozen
+        XT.frozen = lambda: True
+        try:
+            W3 = matrix(ds_c, "full", 0.0, three, a0c, reach2, EVERY_PART, ids=["A"])
+        finally:
+            XT.frozen = frozen_was
+        settled_c[0] = day_start[3]
+        W4 = matrix(ds_c, "full", 0.0, three, day_start[3], day_end[3], EVERY_PART, ids=["A"])        # the day under way: built for the ask, no want
+        chk("A WANT IS A READER'S, FOR A SETTLED STRETCH: a proving server (the frozen world) marks nothing, and the candles under way built for an ask mark nothing",
+            not W3.view and not W4.view and not cube_json(three).with_suffix(".wanted").exists(), sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
     finally:
         _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
         _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
