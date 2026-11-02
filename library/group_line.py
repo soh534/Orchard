@@ -138,6 +138,10 @@ class Path:
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
 
+    def periods(self):
+        """THE MEMBERS OVER TIME: [(the moment they take effect, their names)] - a group chosen at a moment holds its names from its birth."""
+        return [(int(self.born_at), list(self.names))]
+
     def held(self, q):
         """Is candle q of the recipe's size inside a held stretch - its value the members' last prices against a base close, not a
         rebalanced step (the inside rule reads it so)."""
@@ -262,6 +266,14 @@ def take(vals, mask, how):
     if how == "mean":
         return np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
     raise ValueError("a group takes a line from its members as their sum or their mean: %r" % how)
+
+
+def membership(recipe, parts=_c.SESSION):
+    """THE GROUP'S MEMBERS OVER TIME (2026-11-02, a strategy that trades the group holds them as its line does): (periods, ended) - [(the
+    moment they take effect, their names)] and the moment a lifelong cluster ended (None: it lives) - the path's own."""
+    r = sel.check(recipe)
+    P = path(r, "rebal", XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"]), parts)
+    return P.periods(), getattr(P, "ended_at", None)
 
 
 def of_members(recipe, spec, size, starts_ms, ends_ms, parts):

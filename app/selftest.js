@@ -3615,7 +3615,7 @@
   });
 
   // A CLUSTER TRADED (2026-10-06, library/basket_strategy.py): a buy / sell strategy on a group average buys its members together at the next open and sells them together.
-  await step("strategy chip on a group average: its members are bought together at the next open and sold together - a trade's % is the members' average open-to-open move, checked by hand from their own candles; a rule reading highs and lows is refused, saying why; on a stock the same strategy trades with no refusal", async () => {
+  await step("strategy chip on a group average: its members are bought together at the next open and sold together - a trade's % by hand from their own candles, bought and held (each member's share its close over its birth close at the decision); a rule reading highs and lows is refused, saying why; on a stock the same strategy trades with no refusal", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
@@ -3623,6 +3623,7 @@
       const key = "⌀rig strategy";
       const mc = chipOf({ key: "macd", id: _indSeq++, color: "#4cc9f0" }), at = chipOf({ key: "atr", id: _indSeq++, color: "#b07cff", period: 14 });
       const d = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }), "next_open", "next_open");
+      $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true }));   // BOUGHT AND HELD (2026-11-02): a trade buys at the line's weights since the birth and never rebalances - computable by hand
       const d2 = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [{ chip: at.id, what: "above", obj: { num: 1 }, not: false }] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }), "next_open", "next_open");
       chartGroupAvg("rig strategy", rigRecipe(dates.length - 600, 1, 3), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
@@ -3639,7 +3640,9 @@
       for (const t of mem) { day[t] = {}; for (const c of (await fetch("/candles?ticker=" + t + "&res=1D").then(y => y.json())).candles) { day[t][c.date] = c; } }
       const L = line.candles, dec = x ? L[x.a - 1].date : null, ea = x ? L[x.a].date : null, eb = x ? L[x.b].date : null;
       const traded = x ? mem.filter(t => day[t][dec]) : [];
-      const hand = x ? traded.reduce((v, t) => v + (1 / traded.length) * day[t][eb].o / day[t][ea].o, 0) - 1 : null;
+      const birthC = t => { let best = null; for (const c of Object.values(day[t])) { if (c.tEnd <= born && (!best || c.tEnd > best.tEnd)) { best = c; } } return best ? best.c : null; };   // each member's close at the birth
+      const raw = x ? Object.fromEntries(traded.map(t => [t, day[t][dec].c / birthC(t)])) : {}, tot = Object.values(raw).reduce((a, v) => a + v, 0);   // THE LINE'S WEIGHTS at the decision: each member's close / its birth close
+      const hand = x ? traded.reduce((v, t) => v + (raw[t] / tot) * day[t][eb].o / day[t][ea].o, 0) - 1 : null;
       const pctOk = !!x && R.length >= 5 && traded.length === 3 && Math.abs(hand * 100 - x.pct) < 1e-6;
       selectedTicker = ID.AAPL; flush();
       const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === ID.AAPL && !legend().includes("not drawn: a strategy") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
@@ -3647,8 +3650,8 @@
       note = "group average: trades drawn, the rule reading ATR refused saying why, no 'trades a security' refusal=" + onGroup + " | " + R.length + " trades; the first, decided " + dec + ": the members bought at " + ea + "'s open and sold at " + eb + "'s, by hand " + (hand == null ? "-" : (hand * 100).toFixed(4)) + " %, the box " + (x ? x.pct.toFixed(4) : "-") + " %: " + pctOk + " | AAPL: its trades drawn with no refusal=" + onStock;
       note += " | members " + mem.join(" ") + ", chosen at " + nyLabel(born) + "; the line from " + line.candles[0].date + ", every trade bought after that close=" + afterBorn;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
-    log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % the members' average open-to-open move by hand; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
+    finally { $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
+    log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % by hand from their own candles - bought and held, each member's share its close over its birth close at the decision, open to open; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
   });
 
   // A SWING STRATEGY ON A CLUSTER (2026-10-06): the swing turn trades the members together at the next open, as its buy / sell rule twin does.

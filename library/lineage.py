@@ -451,6 +451,10 @@ class LineagePath(_gl.Path):
                 out[j] = out[j - 1]
         return out
 
+    def periods(self):
+        """THE MEMBERS OVER TIME: [(the birth they take effect from, their names)] - one per re-forming the lineage lived through."""
+        return [(int(b), list(m)) for b, m in zip(self.pbirths.tolist(), self.pmems)]
+
     def held(self, q):
         """Is candle q inside a held stretch (rebalanced when its members change: every candle after the line's first base; bought and
         held: after the birth)."""
