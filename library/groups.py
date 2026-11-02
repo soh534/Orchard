@@ -59,9 +59,8 @@ def check(g):
     missing = [k for k in need if g.get(k) in (None, "")]
     if missing:
         raise ValueError("a %s grouping names %s: %r" % (g["g"], ", ".join(missing), g))
-    import rules as RL
-    if g["set"] not in RL.UNIVERSES:
-        raise ValueError("a grouping's set is one of the treemap's universes %s: %r" % (", ".join(RL.UNIVERSES), g["set"]))
+    if g["set"] not in dq.UNIVERSES:
+        raise ValueError("a grouping's set is one of the treemap's universes %s: %r" % (", ".join(dq.UNIVERSES), g["set"]))
     if g["g"] in ("cluster", "super") and not (g["window"] == "all" or (isinstance(g["window"], int) and g["window"] >= 2)):   # all = THE LIFELONG WINDOW (2026-10-30): every candle known at the slot
         raise ValueError("a %s grouping's window is a count of candles (2 or more), or all: %r" % (g["g"], g["window"]))
     if g["g"] == "basket" and not (isinstance(g["per"], int) and g["per"] >= 1):

@@ -714,6 +714,11 @@ def parts_at(cal, t):
     return (int(pre[k]), int(op[k]), int(cl[k]), int(post[k])) if k >= 0 and int(t) < post[k] else None
 
 
+def horizon(cal):
+    """THE MOMENT THE CALENDAR REACHES: the end of its last trading day (2026-11-03: the universes' cube is laid through it)."""
+    return int(_day_arrays(cal)[3][-1])
+
+
 def price_end(cal, end):
     """The moment a candle ending at `end` stops having prices: its own end, or - when it reaches past its last trading day's session - that
     session's close (the closing auction is the close's print; the engine reads the regular session)."""

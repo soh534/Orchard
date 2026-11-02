@@ -394,6 +394,7 @@ def _load_full():
     return _ds
 
 
+UNIVERSES = ("sp500", "sp500macro", "world")        # THE TREEMAP'S UNIVERSES (2026-10-20 in rules; here since 2026-11-03, the one owner): the sets umask decides membership in - what a strategy trades, and the names the universes' cube holds at every size (world.universe_names)
 FLOOR = 50e6                                       # THE UNIVERSE'S DOLLAR-VOLUME FLOOR (one constant, 2026-10-03): a name is a member on a day its trailing dollar volume clears it
 
 
