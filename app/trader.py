@@ -711,12 +711,13 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *
             filled[r["coid"]] = filled.get(r["coid"], 0) + int(r["qty"])
             if r["side"] == "BUY":
                 fill_px[r["coid"]] = float(r["price"])            # a trail child belongs pct under the FILL once known (the study's entry day, 2026-09-29)
-    intent = R.standing(last["orders"] if last else [], last is not None and XT.stamped(at) >= XT.Calendar.xnys().open(last["for"]), filled)   # THE ORDER WINDOW AT THE RECONCILE'S DOOR (2026-10-03): a next-open order past its open is over
+    intent, finishing = R.standing(last["orders"] if last else [], last is not None and XT.stamped(at) >= XT.Calendar.xnys().open(last["for"]), filled)   # THE ORDER WINDOW AT THE RECONCILE'S DOOR (2026-10-03): a next-open order past its open is IBKR's to finish (2026-11-02)
     live = broker.resting()
     prev = next(({k: v for k, v in r.items() if k not in ("t", "kind")} for r in reversed(recs) if r["kind"] == "sync"), None)   # the reconcile's last deed, as recorded
     judged = L.judged(recs)   # a level entry's children are off for the day (judge_entries): not expected at the broker
     rows = R.expected(intent, judged=judged, fills=fill_px)
-    d = R.orders_diff(rows, live, filled, held)
+    ibkrs = {r["coid"] for r in R.expected(finishing, judged=judged, fills=fill_px)}   # AN OPENING ORDER'S END IS IBKR'S WORD (2026-11-02): one IBKR still holds after the bell is neither extra nor missing - its auction fills it, or IBKR cancels it
+    d = R.orders_diff(rows, [o for o in live if o.coid not in ibkrs], filled, held)
     deed = {}
     if d["extra"]:
         broker.cancel_orders(d["extra"]); deed["cancelled"] = d["extra"]
@@ -1649,7 +1650,12 @@ def _selftest():
     L.append(rootO, "ow", {"t": "2026-09-28", "kind": "done"})
     fo = _FakeBroker()
     wO1 = reconcile_book(bo, fo, rootO, "2026-09-28", {}, at=XT.stamp(XT.moment(XT.et("2026-09-28", "16:10"))), log=lambda m: None)
-    placedO = list(fo.placed); fo.live = []; fo.placed = []
+    placedO = list(fo.placed); fo.placed = []
+    liveO = sorted(o.coid for o in fo.live)
+    wOm = reconcile_book(bo, fo, rootO, "2026-09-29", {}, at=XT.stamp(XT.moment(XT.et("2026-09-29", "09:30", 13))), log=lambda m: None)
+    chk("AN OPENING ORDER'S END IS IBKR'S WORD: 13 s after Tuesday's bell the next-open buy and its exit still rest at IBKR, unfilled (its exchange has not opened the name yet) - nothing cancelled, nothing placed again, in sync",
+        wOm == "in sync" and fo.cancelled == [] and fo.placed == [] and sorted(o.coid for o in fo.live) == liveO and len(liveO) >= 2, str((wOm, fo.cancelled, fo.placed, liveO)))
+    fo.live = []
     wO2 = reconcile_book(bo, fo, rootO, "2026-09-29", {}, at=XT.stamp(XT.moment(XT.et("2026-09-29", "10:00"))), log=lambda m: None)
     chk("the order window at the reconcile: Monday's next-open buy is handed over before Tuesday's open (with its exit); after that open, unfilled, it is over - nothing placed again, nothing missing",
         wO1 == "synced" and placedO and placedO[-1][1] == ["ow_HOOD_20260928_follow"] and wO2 == "in sync" and fo.placed == [], str((wO1, placedO, wO2, fo.placed)))
