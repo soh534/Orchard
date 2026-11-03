@@ -1004,10 +1004,25 @@ def cube(size):
     return c
 
 
-def cube_serves(C, names, starts, b):
-    """The rows and slot indexes of the universes' cube that answer an ask, or None: every name asked laid whole in it, the stretch inside
-    its reach, every slot asked one of its slots (an ask's parts are cut as the cube's every part is: its slots are among the cube's)."""
-    if C is None or int(b) > C["reach"] or not len(starts):
+def cube_slots(C, starts, ends, b):
+    """Each asked slot's index in the universes' cube, or None: the stretch inside its reach, every slot asked one of its slots (an ask's
+    parts are cut as the cube's every part is: its slots are among the cube's) AND ENDED BY b (2026-11-04: the cube holds a candle whole,
+    and a stretch ending inside it was handed its later close, a read of the future: that candle is read as it stood there)."""
+    if C is None or int(b) > C["reach"] or not len(starts) or int(ends[-1]) > int(b):
+        return None
+    cs_ = C["starts"]
+    if not len(cs_):
+        return None
+    j = np.searchsorted(cs_, starts)
+    if j[-1] >= len(cs_) or not np.array_equal(cs_[j], starts):
+        return None
+    return j
+
+
+def cube_serves(C, names, starts, ends, b):
+    """The rows and slot indexes of the universes' cube that answer an ask, or None: its slots (cube_slots), and every name asked laid whole in it."""
+    j = cube_slots(C, starts, ends, b)
+    if j is None:
         return None
     rows = []
     for t in names:
@@ -1015,12 +1030,6 @@ def cube_serves(C, names, starts, b):
         if r is None or t not in C["laid"]:
             return None
         rows.append(r)
-    cs_ = C["starts"]
-    if not len(cs_):
-        return None
-    j = np.searchsorted(cs_, starts)
-    if j[-1] >= len(cs_) or not np.array_equal(cs_[j], starts):
-        return None
     return np.array(rows, dtype=np.int64), j
 
 
@@ -1270,7 +1279,7 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     return n, m, n * m * len(FIELDS) * 8, False
 
 
-def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
+def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None):
     """THE MATRIX OF A SET AT A SIZE OVER [a, b) (moments, nanoseconds), LAID FROM THE WORLD `ds` (dataset_query._load(), the world as
     it stands, or world_at(t), the world as known at a moment - handed in by the reader that owns the moment, never fetched here;
     2026-10-26): `kind` / `floor` the set (dq.umask's universes: sp500, sp500macro, expanded, world, full) or `ids` a named list (the
@@ -1284,6 +1293,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
+    asked = b if asked is None else int(asked)
     final = candles.settled_through() * 1_000_000                               # the moment through which the store's candles are final
     stamp = None
     if b > final:                                                               # THE WORLD AS ITS DATA REACHES (2026-11-01): past that moment the stretch is what the market's data reaches by b (candles.known_by) - a candle nothing of which has come is not laid - kept by the reply it was read from
@@ -1292,14 +1302,14 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     kept_end = int(mx["ends"][-1])
     s_end = XT.slot_at(XT.Calendar.xnys(), b - 1, size, parts)
     if s_end is not None and a < s_end[0] and s_end[0] < b < s_end[1]:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
-        return Joined(matrix(ds, kind, floor, size, a, s_end[0], parts, ids, flow), matrix(ds, kind, floor, size, s_end[0], b, parts, ids, flow))
+        return Joined(matrix(ds, kind, floor, size, a, s_end[0], parts, ids, flow), matrix(ds, kind, floor, size, s_end[0], b, parts, ids, flow, asked))
     kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
-        return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow))
+        return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow, asked))
     s_fin = XT.slot_at(XT.Calendar.xnys(), final, size, parts)
     first_open = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
     if a < first_open < b:                                                      # the final candles kept under their own key, the rest built for the ask - read as one (Joined)
-        return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow))
+        return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow, asked))
     key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], stamp)   # the reply the candles the store can still write were read from
     hit = _KEPT.get(key)
     if hit is not None:
@@ -1316,8 +1326,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         member1 = np.array([_own_full(ds, m)[k0:k1] for m in recs], dtype=bool).reshape(len(recs), k1 - k0)
     names = [m["t"] for m in recs]
     C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
-    if C is not None and a < C["reach"] < b and all(t in C["laid"] for t in names):   # a stretch reaching past the cube's reach: what it holds a view of it, the rest built - read as one
-        return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow))
+    if C is not None and a < C["reach"] < b:                                   # a stretch reaching past the cube's reach: what it holds read from it, the rest built - read as one
+        return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow, asked))
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         w1 = max(v0, v1)                                                        # the view's days: the kept days the stretch holds - none for an empty stretch (the slice had been forced to a day: the facts table stepped the final candle twice at the first instant after it, 2026-11-03)
@@ -1328,7 +1338,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)
-        at = cube_serves(C, names, starts, b)
+        at = cube_serves(C, names, starts, ends, b)
         if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
             M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1], digests=C.get("digests"))
         else:
@@ -1336,6 +1346,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
                 want(size)                                             # no cube at this size yet, and a settled stretch with slots asked: the data refresh lays one
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
+            in_cube = cube_slots(C, starts, ends, b)
             if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
                 candles.live_ahead(names, size)
             import derivations as _dv
@@ -1343,7 +1354,10 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
                 if not len(starts):
                     break                                                  # a stretch no slot begins in: an empty matrix, nothing read
                 _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
-                cols = candles.rows(m["t"], size, a, b, parts, False, flow)
+                if in_cube is not None and m["t"] in C["laid"]:
+                    cells[i] = C["cube"][C["row"][m["t"]], in_cube]
+                    continue
+                cols = candles.rows(m["t"], size, a, asked, parts, False, flow)
                 on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
                 if not on.all():
                     cols = {k: v[on] for k, v in cols.items()}
@@ -2033,6 +2047,12 @@ def _rig_selftest():
         fin = matrix(ds_h, "full", 0.0, hour, a3, s3, EVERY_PART, ids=["A"])
         reply[0], reply[1] = s3 + 3 * 3_600 * XT.NS + 1, "a reply reaching three hours into the day"
         jr = matrix(ds_h, "full", 0.0, hour, a3, b3, EVERY_PART, ids=["A"])
+        t1_live = asked[-1][1]
+        reply[0], reply[1] = s3 + 5 * 3_600 * XT.NS + 1, "a reply reaching five hours in"
+        scrub = s3 + 2 * 3_600 * XT.NS + 1
+        matrix(ds_h, "full", 0.0, hour, a3, scrub, EVERY_PART, ids=["A"])
+        t1_scrub = asked[-1][1]
+        reply[0] = s3 + 3 * 3_600 * XT.NS + 1
         rec_v = {"t": "A", "row": 0, "first": 0, "last": 2, "sp": [[int(ss3[0]), int(se3[2])]], "holder": True, "label": "A", "kind": "stock", "type": "CS"}
         full_v = {"matrix": ds_h["matrix"], "recs": [rec_v], "by_t": {"A": rec_v}, "mtime": "rig-as-of-full"}
         view_v = {"matrix": ds_h["matrix"], "recs": [rec_v], "by_t": {"A": rec_v}, "mtime": ("rig-as-of", 1), "_full": full_v, "_H": 0, "_born": np.array([0])}   # a world as of a moment: one day closed
@@ -2046,6 +2066,8 @@ def _rig_selftest():
     chk("A STRETCH IN A WORLD AS OF A MOMENT, ENDING ON A DAY NOT CLOSED, ANSWERS (it failed in numpy's words): the world's own days, a slot on the day not closed taking the last it holds; a stretch at the kept size the same; one wholly past its days too; fit says the same",
         on_v.ids == ["A"] and on_v.m == len(XT.slots(cal, a3, b_v, hour, EVERY_PART)) and bool(np.asarray(on_v.member).all()) and on_v.member.shape == (1, on_v.m)
         and kept_v.ids == ["A"] and kept_v.m == 2 and kept_v.member.shape == (1, 2) and past_v.ids == ["A"] and past_v.m == 3 and past_v.member.shape == (1, 3) and fit_v[0] == 1, (on_v.member.shape, kept_v.member.shape, past_v.member.shape, fit_v))
+    chk("A READ IS TO THE MOMENT ASKED: past the data's reach a name's candles are read to the moment asked, so a tail a newer reply moved on mid-pass stands (no fall to the name's own feed ask); a moment before the reach reads to itself, the candle as it stood",
+        t1_live == b3 and t1_scrub == scrub, (t1_live, b3, t1_scrub, scrub))
     c1, c1b, c2 = j1.vals("c", 0, j1.m), j1b.vals("c", 0, j1b.m), j2.vals("c", 0, j2.m)
     k3 = int(np.searchsorted(j2.starts, s3))
     chk("THE SLOT UNDER WAY IS KEPT BY THE REPLY IT WAS READ FROM: a stretch reaching past the moment the store's candles are final through is the final candles kept under their own key "
@@ -2132,6 +2154,9 @@ def _rig_selftest():
         V = matrix(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B"])
         Bt = matrix(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B", "L"])        # L unlaid: built through the accessor
         n_built = len(asked_c)
+        chk("ONE NAME THE CUBE DOES NOT HOLD COSTS ONLY ITSELF: A and B beside the unlaid L are read from the cube, the accessor asked for L alone; A's and B's cells the view's, L's the accessor's",
+            [q[0] for q in asked_c[n_asked:n_built]] == ["L"] and np.array_equal(Bt.vals("c", 0, Bt.m)[:2], V.vals("c", 0, V.m), equal_nan=True) and np.all(Bt.vals("c", 0, Bt.m)[2] == ver_c[0]),
+            (asked_c[n_asked:n_built], Bt.ids))
         every = XT.slots(cal, a0c, reach1, hour, EVERY_PART)
         chk("A VIEW OF THE CUBE: the names it holds whole over a stretch inside its reach read nothing - a view (no cube of its own), its cells the accessor's cell for cell against the "
             "built matrix that an unlaid name (L) still forces; the built one asked the accessor",
@@ -2151,6 +2176,19 @@ def _rig_selftest():
         chk("PAST THE CUBE'S REACH, READ AS ONE: the stretch the cube holds is a view, the third day built for the ask - the accessor asked from the reach on only, the cells 1.0 throughout",
             isinstance(J, Joined) and J.m == len(XT.slots(cal, a0c, day_end[2], hour, EVERY_PART)) and np.all(J.vals("c", 0, J.m) == 1.0)
             and all(t0_ >= reach1 for _s, t0_, _t1, _p in asked_c[n0:]) and len(asked_c) > n0, (type(J).__name__, J.m, [(XT.wall(x[1]), XT.wall(x[2])) for x in asked_c[n0:]]))
+        one_ = XT.slots(cal, a0c, reach1, hour, EVERY_PART)[1]
+        inside_ = one_[0] + (one_[1] - one_[0]) // 2
+        n_in = len(asked_c)
+        M_in = matrix(ds_c, "full", 0.0, hour, one_[0], inside_, EVERY_PART, ids=["A", "B"])
+        chk("THE CUBE ANSWERS ONLY FOR CANDLES ENDED BY THE MOMENT ASKED: a stretch ending inside a candle the cube holds whole is not read from it - that candle is read as it stood there, through the accessor, to that moment; every name asked",
+            not M_in.view and sorted(q[0] for q in asked_c[n_in:]) == ["A", "B"] and all(q[2] == inside_ for q in asked_c[n_in:]), (M_in.view, asked_c[n_in:], inside_))
+        n_mix = len(asked_c)
+        Jm = matrix(ds_c, "full", 0.0, hour, a0c, day_end[2], EVERY_PART, ids=["A", "L"])          # past the cube's reach with a name it does not hold
+        rc_ = int(C1["reach"])
+        chk("ONE NAME THE CUBE DOES NOT HOLD, PAST ITS REACH: the stretch it holds asks the accessor for that name alone, the rest of the stretch for both, and it reads as one",
+            isinstance(Jm, Joined) and Jm.m == len(XT.slots(cal, a0c, day_end[2], hour, EVERY_PART)) and np.all(Jm.vals("c", 0, Jm.m) == ver_c[0])
+            and all(q[0] == "L" for q in asked_c[n_mix:] if q[1] < rc_) and {q[0] for q in asked_c[n_mix:] if q[1] >= rc_} == {"A", "L"},
+            (Jm.m, [q[:2] for q in asked_c[n_mix:]], rc_))
         # the store settles the third day: the cube continued in place - the same file, the new slots laid for A and B from the old reach, L still lacking
         ver_c[0], settled_c[0] = 2.0, day_start[3]
         n0 = len(asked_c)

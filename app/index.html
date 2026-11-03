@@ -706,6 +706,12 @@
   #chartHead { display: flex; justify-content: space-between; align-items: center; color: var(--ink-3); margin-top: 8px; }
   #chart { width: 100%; height: 130px; display: block; }
   #chartLegend { font-size: 11px; margin-top: 2px; }
+  #monthGrid { font-size: 10px; font-variant-numeric: tabular-nums; overflow-x: auto; margin-bottom: 6px; }
+  #monthGrid .mhead { color: var(--ink-3); margin-bottom: 3px; white-space: normal; }
+  #monthGrid table { border-collapse: collapse; }
+  #monthGrid th { color: var(--ink-3); font-weight: 400; text-align: right; padding: 0 3px; }
+  #monthGrid td { text-align: right; padding: 0 3px; white-space: nowrap; }
+  #monthGrid td.mtotal { border-left: 1px solid var(--tip-line); font-weight: 600; }
   #chartLegend i { font-style: normal; }
   #chartLegend .cs { color: var(--blue); }
   #chartLegend .cb { color: var(--ink-4); }
@@ -1040,6 +1046,7 @@
   <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
   </div>
   <div id="sideDD">
+  <div id="monthGrid"></div>
   <h4 id="ddHdr">Max drawdowns</h4>
   <div id="ddBody"></div>
   </div>
@@ -1323,7 +1330,7 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
                    cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
                    vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 
-METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["candles", 50, 1], spec: n => _language.smadist ? _language.smadist.spec.replace("%d", String(n)) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
+METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["candles", 50, 1], spec: n => _language.smadist ? lineFill("smadist", n) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
 function metricWin(sel) {                          // A MEASURE WITH A NUMBER OWNS ITS WINDOW (2026-10-22): its count is the typed period, its size the standard dropdown beside it - the window sent, the legend's words and the cursor's legal range read this one; null for a measure without a number
   const m = METRICS[document.getElementById(sel).value]; if (!m || !m.param) { return null; }
   const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= m.param[2] ? n : m.param[1]);
@@ -1342,7 +1349,7 @@ function metricBoxes() {
       if (have.has(k) || (k === "cmw" && sel !== "sizeMetric")) { continue; }   // SIZE only: colouring by it would just restate the grouping
       const o = document.createElement("option"); o.value = k; el.appendChild(o);
     }
-    for (const o of el.options) { o.textContent = METRICS[o.value].label; }
+    for (const o of [...el.options]) { if (METRICS[o.value]) { o.textContent = METRICS[o.value].label; } else { o.remove(); } }   // a saved line deleted leaves the box
     [...el.options].sort((a, b) => a.textContent.localeCompare(b.textContent)).forEach(o => el.appendChild(o));
   }
 }
@@ -1410,7 +1417,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     me.settle = settle;
     me.start = () => {
       if (heavy) { heavyN++; }
-      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json())
+      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
         .then(d => {
           if (tasks[channel] === me) { delete tasks[channel]; }
           if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
@@ -1507,9 +1514,10 @@ function superGet(set, i, win, res) {
   if (hit) { taskTouch(ch, !hit.err); return hit; }
   taskTouch(ch);                                   // one ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
-  task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`).promise
-    .then(d => { if (d && d.aborted) { return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
-    .catch(e => { cacheFailed(_superCache, k, { err: "the superclusters did not arrive (" + String(e && e.message || e) + ")", sets: [] }); });
+  const jb = paneJob("map", "superclusters: the sets never apart in any tree of the clustering window so far", k);
+  task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job }).promise
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
+    .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters did not arrive (" + String(e && e.message || e) + ")", sets: [] }); });
   return null;
 }
 function rankingKey(set, i, measure, w, cw, res, cwres) { return [set, curKey(i), measure, w, cw || 0, res || "", cwres || ""].join("|"); }
@@ -1519,9 +1527,10 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   if (hit) { taskTouch(ch, !hit.err); return hit; }
   taskTouch(ch);                                   // one ranking ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
-  task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`).promise
-    .then(d => { if (d && d.aborted) { return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
-    .catch(e => { cacheFailed(_basketRankCache, k, { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
+  const jb = paneJob("map", "the ranking of " + measureWords(measure) + " \u00b7 " + uniLabel(set), k);
+  task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
+    .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
 }
 function deriveSpy(name, set, i, w, res) { const v = _deriveSpy[name + "|" + set + "|" + curKey(i) + "|" + w + "|r" + (res || "")]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
@@ -1622,9 +1631,9 @@ function setBar(host, o) {
 stateNames({ _mapWaitSince: 0 });                  // when the treemap's current wait began (the bar's elapsed counts from it); 0 = not waiting - its need writes it
 const _jobs = shallowReactive({});                 // THE SERVER JOBS A PANE WAITS ON, as state: job -> {pane, key, label, done, total, since} - each pane's line shows its own by their words and their progress
 function paneJob(pane, label, key) {               // a job a pane waits on: named, its progress the server's own (/progress), gone when stopped
-  const job = newJob("j"), rec = reactive({ pane, key: key || "", label, done: null, total: null, since: performance.now() });
+  const job = newJob("j"), rec = reactive({ pane, key: key || "", label, done: null, total: null, said: null, since: performance.now() });
   _jobs[job] = rec;
-  progWatch(job, p => { if (p && p.total && (rec.done !== p.done || rec.total !== p.total)) { rec.done = p.done; rec.total = p.total; } });
+  progWatch(job, p => { if (p && p.total && (rec.done !== p.done || rec.total !== p.total || rec.said !== (p.said || null))) { rec.done = p.done; rec.total = p.total; rec.said = p.said || null; } });
   return { job, stop() { progUnwatch(job); delete _jobs[job]; } };
 }
 function mapJobsN() { return Object.values(_jobs).filter(j => j.pane === "map").length; }
@@ -1646,7 +1655,11 @@ function placeTip(e) {                        // show #tip near the cursor, flip
   tip.style.left = Math.max(0, x) + "px"; tip.style.top = Math.max(0, y) + "px";
 }
 
-function languageOf(key) { return _language[key] || Object.values(_language).find(t => t.re && t.re.test(key)) || null; }   // the language's measure a metric is, by its key or by its spec with its number (the map asks by the spec: a preset with a number)
+function lineFill(k, n) {                            // A SAVED LINE IS NAMED, NEVER COPIED (2026-11-04, ONE LANGUAGE): its name with its numbers, so a changed definition changes everything built on it; the number given fills its first open number, the others stand at their usual; a line that is a machine's own (return = ret:n) is that machine
+  const t = _language[k], nums = t.holes.map((h, i) => (i === 0 && n != null ? n : h.usual));
+  return t.machine ? t.spec.replace("%d", String(nums[0])) : "$" + k + (nums.length ? ":" + nums.join(",") : "");
+}
+function languageOf(key) { return _language[key] || Object.values(_language).find(t => t.re && (t.re.test(key) || t.named.test(key))) || null; }   // the language's measure a metric is, by its key or by its spec with its number (the map asks by the spec: a preset with a number)
 function fmt(metricKey, v) {
   if (v == null) return "—";
   if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
@@ -1687,7 +1700,7 @@ function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; }
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
   (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + "&bench=" + encodeURIComponent(bench || "SPY")
     + (spec ? (tk ? "&ticker=" + encodeURIComponent(tk) : "") + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
-  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
+  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null, instruments: d.instruments || null, clustering: d.clustering || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
   { progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, swbreak/swtrail: sig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
@@ -1739,7 +1752,10 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
     : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket && !_sk.startsWith("mix:") ? "turnover days" + (V.st.cadence ? " · " + V.st.cadence : (V.st.reb ? " · rebalanced " + V.st.reb : "")) + (V.st.volTarget && V.momVol ? ", vol-targeted 12%" : "") : "trades closed" + (_open ? " · " + _open + " open" : "") + _oneDay)}</div>`);
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:var(--amber-2)">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   let _line1;
-  if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
+  if (_sk === "signal" && V.sigOver) {         // THE STRATEGY ITSELF (2026-11-04, R2): its name, what it trades, what it holds at the window's end
+    const nH = (typeof h === "object" && h) ? Object.keys(h).length : 0;
+    _line1 = `<div><span class="muted">strategy</span> &middot; <b>${V.sigName || V.sigLabel}</b> &middot; <span class="muted">on ${V.sigStock}</span> &middot; ${nH ? `<b>${nH}</b> <span class="muted">held</span>` : '<span class="muted">flat</span>'}</div>`;
+  } else if (_sk === "signal") {               // self-label: "Signal test · <stock> · <signal> · long/flat"
     _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${V.sigStock || "(click a stock)"}</b> &middot; ` +   // the test's own stock (setSigStock); without one the line says what to do
       `<span class="muted">${V.sigLabel || "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:var(--down)">short</span>' : '<span style="color:var(--up)">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
@@ -1761,6 +1777,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
     `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
     `<div id="sideGross" class="muted" style="font-size:11px">gross: before costs and slip</div>` +
     _badge + _notes;
+  $("monthGrid").innerHTML = monthGridHtml(bt.months);
   const _bench = bt.ddBench;
   const _hdr = $("ddHdr");
   if (_hdr) { _hdr.innerHTML = `Max drawdowns ${_bench ? `<span class="muted" style="font-weight:400;font-size:11px">strat · <span style="color:var(--ink-4)">${V.bench}</span></span>` : ""}`; }
@@ -1785,10 +1802,21 @@ function legParts(L) {                            // a trade sold in parts (2026
   const held = 1 - L.parts.reduce((t, p) => t + p.share, 0);
   return L.parts.map(p => `${(p.share * 100).toFixed(0)}% ${nyLabel(p.outT)} $${fmtP(p.price)}`).join(" · ") + (L.why === "open" && held > 1e-9 ? ` · ${(held * 100).toFixed(0)}% held $${fmtP(L.outPrice)}` : "");
 }
+stateNames({ _tradesByName: false });                // the pane's list: every trade, or every name they held (R4)
+function renderInstruments(V) {                  // EVERY NAME THE TRADES HELD (2026-11-04, R4), as served: largest contribution first, each row opening that name's chart
+  const lab = t => V.labels[t] || t, rows = V.E.instruments;
+  $("tradesHdr").innerHTML = `<button data-by="trades">Trades (${V.E.bt.legs.length})</button> <b>Names (${rows.length})</b>`;
+  $("tradesList").innerHTML = rows.map(r => {
+    const closed = r.trades - r.open, pct = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+    return `<div class="trow hrow" data-tk="${r.t}"><span class="tk">${lab(r.t)}</span><span class="pnl ${r.book >= 0 ? "up" : "down"}">${pct(r.book)} of the book</span>`
+      + `<div class="tmeta">${r.trades} trade${r.trades === 1 ? "" : "s"}${r.open ? " \u00b7 " + r.open + " open" : ""}${closed ? " \u00b7 " + r.wins + " of " + closed + " won" : ""} \u00b7 ${pct(r.gain)} compounded</div></div>`;
+  }).join("");
+}
 function renderTradeList(V) {                    // a single name's trades, newest first, from the view-model alone
+  if (V.byName && V.E.instruments) { renderInstruments(V); return; }
   const bt = V.E.bt, lab = t => V.labels[t] || t;
   const legs = bt.legs;
-  $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>`;
+  $("tradesHdr").innerHTML = V.E.instruments ? `<b>Trades (${legs.length})</b> <button data-by="names">Names (${V.E.instruments.length})</button>` : `Trades <span class="muted">(${legs.length})</span>`;
   let html = "";
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
@@ -2294,8 +2322,8 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (useProg) {
       progWatch(entry._job, p => {                                              // the one poller brings this entry's progress while it is in flight
         if (st.map[key] !== entry) { progUnwatch(entry._job); return; }        // settled -> watched no more
-        if (p && p.total && (!entry.prog || entry.prog.done !== p.done || entry.prog.at !== p.at)) {  // only re-render when done advances (or the moment a run has reached)
-          entry.prog = { done: p.done, total: p.total, at: p.at || null }; st.seq++; if (onLand) { onLand(...args); }
+        if (p && p.total && (!entry.prog || entry.prog.done !== p.done || entry.prog.at !== p.at || entry.prog.said !== (p.said || null))) {  // only re-render when done advances (or the moment a run has reached, or what it waits on)
+          entry.prog = { done: p.done, total: p.total, at: p.at || null, said: p.said || null }; st.seq++; if (onLand) { onLand(...args); }
         }
       });
     }
@@ -2303,7 +2331,7 @@ function lazyStore(urlOf, land, onLand, opts) {
       const tk = task(channel, key, url, { job: entry._job });   // the ask as a task on its channel: the fetch and the server's job
       entry._ctrl = tk.ctrl;
       return tk.promise
-        .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error).slice(0, 80), transient: true, at: performance.now() } : { err: String(d.error).slice(0, 80) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
+        .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error), transient: true, at: performance.now() } : { err: String(d.error) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
         .catch(e => { if (st.map[key] !== entry) { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure)
     };   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
     go(0);
@@ -2456,7 +2484,7 @@ function grpDefault(g) {
 function grpRecipe(grp) {                            // the server's form of a grouping (library/groups.py), or null while unfinished
   if (!grp || !grp.g || !grp.set) { return null; }
   if (grp.g === "cluster" || grp.g === "super") { return (grp.window === "all" || grp.window >= 2) && grp.res ? { g: grp.g, set: grp.set, window: grp.window === "all" ? "all" : Math.round(grp.window), res: grp.res, ...(grp.g === "cluster" && grp.cadence ? { cadence: grp.cadence } : {}) } : null; }
-  if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: t.spec.replace("%d", String(Math.round(grp.n))), res: grp.res, per: Math.round(grp.per) } : null; }
+  if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: lineFill(grp.measure, Math.round(grp.n)), res: grp.res, per: Math.round(grp.per) } : null; }
   return grp.g === "sector" ? { g: "sector", set: grp.set } : null;
 }
 function grpTag(grp) {                               // '~g<recipe>': the one recipe encoding (selection.packed - canonical JSON, url-safe base64, no padding)
@@ -2548,6 +2576,7 @@ const _saveName = {}, _saveSay = shallowReactive({});   // the name box as typed
 const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
 function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); } }).catch(() => {}); }
 function fillSaved() {                               // THE DROPDOWN'S "saved" GROUP: the saved strategies in name order
+  populateStrategySelect();                          // a saved strategy over its universe is a pick in the Strategy box too
   const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats); let g = sel.querySelector('optgroup[label="saved"]');
   if (!names.length) { if (g) { g.remove(); } return; }   // there only when something is saved
   if (!g) { g = document.createElement("optgroup"); g.label = "saved"; sel.appendChild(g); }
@@ -2778,7 +2807,7 @@ function ruleWords(c, part) {                        // one row in words: its li
   if (c.chip == null) { return "(choose)"; }
   const v = rowVocab(c), w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
-  const ad = c.obj && c.obj.add, perW = c.obj && c.obj.per ? " per " + sizeWords(c.obj.per) + " candle" : (c.obj && "num" in c.obj && v && v.per && v.perOk && +c.obj.num !== 0 ? " per (a candle size)" : "");
+  const ad = c.obj && c.obj.add, perW = c.obj && c.obj.per && !(v && v.per && !v.perOk) ? " per " + sizeWords(c.obj.per) + " candle" : (c.obj && "num" in c.obj && v && v.per && v.perOk && +c.obj.num !== 0 ? " per (a candle size)" : "");
   const ob = !c.obj ? "" : "chip" in c.obj ? " " + refWords(c.obj) + (ad ? " + " + (ad.k == null ? "?" : ad.k) + " \u00d7 " + refWords(ad) : "") : " " + (c.obj.num == null ? "(a number)" : c.obj.num) + perW;
   return refWords(c) + " " + t + ob + ("each" in c ? " \u00b7 on each of the last " + (c.each == null ? "?" : c.each) + " candles" : "");
 }
@@ -2787,7 +2816,8 @@ function ruleLineWords(ln) {
   const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : ruleWords(c, "while"));
   const cs = ln.while.filter(c => !c.off && (c.fact !== "delay" || swing));
   const share = "part" in ln ? "sells " + (ln.part == null ? "?" : +(ln.part * 100).toFixed(2)) + "% of what is held " : "";   // a sell line's share (none said: all that remains)
-  if (m) { return share + "at the moment " + ruleWords(m, "when") + (cs.length ? ", if " + cs.map(cond).join(" and ") : ""); }
+  const read = c => cond(c) + (c.fact || c.chip === "trade" || c.chip === "position" ? "" : " at the close before");
+  if (m) { return share + "at the moment " + ruleWords(m, "when") + (cs.length ? ", if " + cs.map(read).join(" and ") : ""); }
   return cs.length ? share + "whenever " + cs.map(cond).join(" and ") : "(an empty line)";
 }
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
@@ -2806,13 +2836,14 @@ function ruleEditorHtml() {
   const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
+  const savedLines = () => { const o2 = Object.entries(_language).filter(([, t]) => !t.error).sort((p, q) => p[1].words.localeCompare(q[1].words)).map(([k, t]) => opt("savedline:" + k, t.words, null, false)).join(""); return o2 ? '<optgroup label="saved lines">' + o2 + "</optgroup>" : ""; };   // A SAVED LINE IS IN EVERY MENU THAT OFFERS A LINE: picked here, it comes onto the chart as a chip at its usual numbers
   const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
-    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "breadth" && id !== "gline" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+    + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "breadth" && id !== "gline" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "") + savedLines();
   const oneSeries = x => { const m = _machines[x.key]; if (!m) { return "it is not in the registry"; } if (m.reads !== "c") { return "it reads whole candles"; } if (x.of || x.ofId != null || x.key === "ratio") { return "it reads its own source line"; } return null; };   // why a chip cannot run over a group's line (null: it can)
   const groupChipOpts = c => {                       // THE METRICS OF THE TICKER'S GROUP (2026-10-23): its line, the chart's one-series indicators as machines over that line (one that reads whole candles or its own source line is greyed, saying why), its breadth
     return (c.chip == null ? opt("", "choose ...", "", false) : "") + opt("gline", "its line", c.chip, false)
       + activeInds.filter(x => x.key !== "rule").map(x => { const why = oneSeries(x); return opt(x.id, indLabelOwn(x) + (why ? "  (" + why + ")" : ""), c.chip, !!why); }).join("")
-      + opt("breadth", "breadth above own SMA n", c.chip, false);
+      + opt("breadth", "breadth above own SMA n", c.chip, false) + savedLines();
   };
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
     if (c.chip === "candle" || c.chip === "position" || c.chip === "trade" || c.chip === "breadth" || c.chip === "gline") { const v = rowVocab(c); return { v, why: c.chip !== "breadth" && c.chip !== "gline" && !c.part ? "choose its part" : c.chip === "breadth" && !refSpec(c) ? (c.gsub ? "its SMA's period, its grouping" : "its SMA's period") : c.chip === "gline" && !refSpec(c) ? "its grouping" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
@@ -3002,7 +3033,7 @@ function ruleKeepObj(old, c, part) {                 // a row's word changed: th
   const voc = rowVocab(c), w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : [];
   return ("chip" in old && kinds.includes("line")) || ("num" in old && kinds.includes("number")) ? old : fresh;
 }
-const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "crsi", "ibs", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
+const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "crsi", "ibs", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle", "ratio"];   // the chips a ratio can read: one value per bar, a ratio of its own among them (the language reads a side at any depth, 2026-11-04)
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
 function ruleExecWords(d) {                          // a strategy chip's execution in its label: each side's kind when its lines agree, else each line's (2026-10-17)
   const side = (k, words) => { const ks = d.rule[k].filter(ln => !ruleLineOff(ln)).map(ln => ln.exec || ""); if (ks.some(x => !x)) { return null; } const u = [...new Set(ks)]; return u.length === 1 ? words[u[0]] : (k === "buy" ? "buys: " : "exits: ") + ks.map(x => EXEC_LINE[x]).join(", "); };
@@ -3026,7 +3057,7 @@ function onSource(s, tag) {
   let depth = 0;
   for (let i = 0; i < s.length; i++) {
     if (s[i] === "(") { depth++; } else if (s[i] === ")") { depth--; }
-    else if (depth === 0) { for (const sep of ["~%~", "~/~"]) { if (s.startsWith(sep, i)) { return s.split(sep).map(p => p + tag).join(sep); } } }
+    else if (depth === 0) { for (const sep of ["~%~", "~/~"]) { if (s.startsWith(sep, i)) { const side = p => p[0] === "(" && p[p.length - 1] === ")" ? "(" + onSource(p.slice(1, -1), tag) + ")" : onSource(p, tag); return side(s.slice(0, i)) + sep + side(s.slice(i + sep.length)); } } }   // the sides at the line's own level, each by this rule: a side in parentheses carries the tag inside them
   }
   return s + tag;
 }
@@ -3052,7 +3083,7 @@ function homeOf(d) {                                 // WHERE A CHIP DRAWS (2026
 function daysMade(d) { return d.unit === "d" || d.lateUnit === "d"; }   // made with a period counted in days (before 2026-10-08): not converted - its label says to remove it and add it again
 function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
-  if (_language[d.key]) { return _language[d.key].spec.replace("%d", String(d.period)); }   // a measure of the language as a chip (2026-11-03): the table's spec with its number
+  if (_language[d.key]) { return lineFill(d.key, d.period); }   // a saved line as a chip: by its name
   if (CANDLE_PARTS.some(([q]) => q === d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)); }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
@@ -3069,7 +3100,7 @@ function indSpecOwn(d, a, b) {
   if (d.key === "ibs") { return "ibs"; }             // internal bar strength: no parameter
   if (d.key === "ratio") {
     const szOf = v2 => v2 === "price" ? (d.sres || null) : indSizeOf(lineById(v2));   // A RATIO'S PRICE SIDE READS AT THE OTHER SIDE'S CANDLES (2026-11-03): price ÷ SMA 50 · 1 day reads the close at 1 day too - a rule's row on the ratio names one size (the rule refused "close reads the chart's size")
-    const side = (v, on) => { if (v === "price") { const s_ = d.sres || szOf(v === d.a ? d.b : d.a) || null; return "close" + (on || s_ ? "~s" + (on || "") + (s_ ? "/" + s_ : "") : ""); } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): the price of any ticker, or a chip where it lives
+    const side = (v, on) => { if (v === "price") { const s_ = d.sres || szOf(v === d.a ? d.b : d.a) || null; return "close" + (on || s_ ? "~s" + (on || "") + (s_ ? "/" + s_ : "") : ""); } const x = activeInds.find(y => y.id === v); if (!x || !RATIO_OK.includes(x.key)) { return null; } const sp = indSpec(x, a, b); return sp && x.key === "ratio" ? "(" + sp + ")" : sp; };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): the price of any ticker, or a chip where it lives
     const A = side(d.a, d.aOn), B = side(d.b, d.bOn);
     return (A && B) ? A + (d.op === "%" ? "~%~" : "~/~") + B : null;   // a ratio, or the distance of A above B as a share of B (2026-10-21)
   }
@@ -3286,7 +3317,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else if (d.key === "dvol") {
       if (!dvolPane) { dvolPane = { d, opts: { lines: [], yfmt: { vol: true } } }; panes.push(dvolPane); }   // every $ volume window shares one pane (one unit, $M: the comparison is the point)
-      dvolPane.opts.lines.push({ name: name + " \u00b7 the mean day's dollar volume, $M", arr: C[r.spec] || [], color: d.color, w: 1.2 });
+      dvolPane.opts.lines.push({ name: name + " \u00b7 $M", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "beta") {
       if (!betaPane) { betaPane = { d, opts: { lines: [], refs: [1] } }; panes.push(betaPane); }   // every beta window shares one pane, with 1 (the market's own beta) as the reference line
@@ -3441,7 +3472,7 @@ function volArr(v, vw, c) {                        // volume-pane series: shares
   if (!$("volDollar").checked || !v) { return v; }
   return v.map((x, i) => x == null ? null : x * (vw && vw[i] != null ? vw[i] : (c && c[i] != null ? c[i] : 0)));
 }
-function volName() { return $("volDollar").checked ? "$ volume (M)" : "volume (M)"; }
+function volName() { return $("volDollar").checked ? "dollar volume (M)" : "volume (M)"; }
 function volFmt() { return $("volDollar").checked ? ((v, dec) => "$" + fmtNum(v, dec) + "M") : ((v, dec) => fmtNum(v, dec) + "M"); }
 function candleColUp(C, O, t) {                    // is bar t "up" per the active view's candle coloring? (net for hollow/gapless, session otherwise)
   if (candleNet()) { for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { return C[t] >= C[k]; } } return (O && O[t] != null) ? C[t] >= O[t] : true; }
@@ -3456,6 +3487,12 @@ function yTicks(y, n, log) {
   if (t.length > n + 2) { t = t.filter(v => [1, 2, 5].some(k => Math.abs(mant(v) - k) < 1e-9)); }
   if (t.length > n + 2) { t = t.filter(v => Math.abs(mant(v) - 1) < 1e-9); }
   return t;
+}
+function legendRows(lines, t, near, height) {      // the lines with a value at candle t, as many as the pane's height holds at the legend's row height: the nearest to the value under the pointer, in the lines' own order
+  const on = lines.filter(L => !L.quiet && L.arr[t] != null), fit = Math.max(1, Math.floor(height / 16) - 2);
+  if (on.length <= fit) { return { rows: on, more: 0 }; }
+  const kept = new Set([...on].sort((p, q) => Math.abs(p.arr[t] - near) - Math.abs(q.arr[t] - near)).slice(0, fit));
+  return { rows: on.filter(L => kept.has(L)), more: on.length - fit };
 }
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = fmtOf(opts.yfmt);   // the pane's number format, named in its plot
@@ -3990,7 +4027,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (opts.macro) { const mev = opts.macro.find(ev => ev.on === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
       if (_earnInfo[t]) { html += ` <span style="color:var(--violet-2)">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:var(--amber)">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
-      for (const L of lines) { if (!L.quiet && L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
+      const told = legendRows(lines, t, y.invert(ptr[1]), H0 - pt - pb);
+      for (const L of told.rows) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; }
+      if (told.more) { html += `<br><span style="color:var(--ink-3)">and ${told.more} more, the nearest to the pointer shown</span>`; }
       if (opts.pit && opts.pit.vintOf && opts.pit.vintOf[t] != null && opts.pit.vintOf[t] >= 0) {   // WHICH peer set was in force at THIS bar, and the beta fitted from its past (served metadata, bar-mapped)
         const vt = opts.pit.vints[opts.pit.vintOf[t]], bt = opts.pit.betaAt[t];
         html += `<br><span style="color:var(--ink-3)">peers @ ${vt.date} \u00b7 ${vt.members.length} names \u00b7 \u03b2 ${bt == null ? "\u2014" : bt.toFixed(2)}${vt.note === "cluster" ? "" : " \u00b7 " + vt.note}</span>`;
@@ -4053,7 +4092,7 @@ function indLabel(d) {                            // chip + pane label: its own,
   return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s;
 }
 function indLabelOwn(d) {
-  if (_language[d.key]) { return _language[d.key].words + " " + d.period; }   // a measure of the language as a chip (2026-11-03): the table's words
+  if (_language[d.key]) { return _language[d.key].words + (_language[d.key].holes.length ? " " + d.period : ""); }   // a saved line as a chip: its words, with its number when it has one
   if (CANDLE_PARTS.some(([q]) => q === d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
@@ -4081,7 +4120,6 @@ function indLabelOwn(d) {
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
   if (d.key === "rule") { return "strategy \u00b7 " + (d.saved ? d.saved + (savedEdited(d) ? " \u00b7 edited" : "") : ruleText(d)) + (ruleOld(d) ? " \u00b7 " + ruleOldWhy(d) + " - remove it and add it again" : ruleExecWords(d)); }
   if (d.key === "rangepct") { return "range % " + d.period; }
-  if (d.key === "dvol") { return "$ volume " + d.period; }
   if (d.key === "sum") { return "sum " + d.period; }   // a sum of a line no measure names; a sum of money flow is net flow and a sum of dollar volume the window's dollar volume - the measure's words, through languageWords (2026-11-03)
   if (d.key === "ret") { return "return " + d.period; }
   if (d.key === "beta") { return "beta " + d.period; }
@@ -4727,7 +4765,7 @@ uiView("the chart's wait", () => {                  // WHAT THE LEAD CHART WAITS
   if (!_chartBusySince || _chartBusyFor !== W.pre) { _chartBusySince = performance.now(); _chartBusyFor = W.pre; }   // the bar's own memory: when this wait began
   const withCounts = W.out.find(o => o.prog && o.prog.total);       // a server that reports counts wins the bar; otherwise the bar is honest-elapsed
   const label = "waiting: " + W.out.map(o => o.what + (o.spec ? " " + o.spec : "")).join(" · ");
-  setBar(host, withCounts ? { label, done: withCounts.prog.done, total: withCounts.prog.total } : { label, since: _chartBusySince });
+  setBar(host, withCounts ? { label: withCounts.prog.said ? label + " · " + withCounts.prog.said : label, done: withCounts.prog.done, total: withCounts.prog.total } : { label, since: _chartBusySince });
 });
 function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
@@ -4905,9 +4943,21 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
   else {
     const [o, k] = ruleEdAt(d, p), moment = k === "when", part = moment ? "when" : "while", c = o[k], ln = ruleLineAt(d, p);
     if (f === "chip") {                              // a row's metric: its first word of the row's kind; the row keeps its on/off and its subject (2026-10-22)
-      const nc = ruleNewClause(v, part, !!(c && c.not));
+      let picked = v;
+      if (String(v).startsWith("savedline:")) {      // a saved line picked in the row: a chip on the chart, as every line a row reads is
+        const k_ = v.slice("savedline:".length), h_ = _language[k_].holes[0], nx = chipOf({ key: k_, id: _indSeq++, color: pickIndColor() });
+        if (h_) { nx.period = h_.usual; }
+        activeInds.push(nx);
+        picked = String(nx.id);
+      }
+      const nc = ruleNewClause(picked, part, !!(c && c.not));
       if (nc && c) { for (const k2 of ["on", "res", "uni", "grp", "gsub"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } if (nc.chip === "breadth" && !nc.uni && !nc.gsub) { nc.uni = "sp500"; } if (nc.gsub && nc.chip !== "breadth") { delete nc.period; } }   // the row keeps its subject (a universe, the ticker's group)
       if (nc && c && c.off) { nc.off = true; }
+      if (nc && c && c.rank && !nc.fact && nc.chip !== "breadth" && nc.chip !== "gline") { nc.rank = c.rank; }
+      if (nc && c && c.what) {                        // ... and its word and object where the new line's words hold them; while its words are being asked it stands, and a word they do not hold is 'choose', never sent
+        const voc = rowVocab(nc);
+        if (voc === undefined || (voc && voc[part] && voc[part].some(e => e[0] === c.what))) { nc.what = c.what; nc.obj = voc ? ruleKeepObj(c.obj, nc, part) : c.obj; }
+      }
       o[k] = nc;
       ruleDropDelay(ln);
     }
@@ -5069,7 +5119,7 @@ const READER_PARAM = { swings: ["thr %", 2], swbreak: ["thr %", 2], swturn: ["th
 function machineParams(v) {                          // THE NUMBERS A TYPE TAKES - [[what it means, its usual value] ...] - from the registry (indicators.PARAMS via /machines, the one place, 2026-10-21), the language's table (a measure's count of candles and its usual) or the readers' own table
   const m = _machines[v];
   if (m && m.params && m.params.length) { return m.params; }
-  if (_language[v]) { return [["candles", _language[v].usual, _language[v].least]]; }
+  if (_language[v]) { const h = _language[v].holes[0]; return h ? [[h.words, h.usual, h.least]] : []; }   // a saved line's first open number; a line with none asks none
   return READER_PARAM[v] ? [READER_PARAM[v]] : [];
 }
 function indicatorMenu() {
@@ -5080,19 +5130,29 @@ function indicatorMenu() {
 indicatorMenu();
 function languageLanded() {
   const grp = $("indType").querySelector('optgroup[label="indicators"]');
+  let mine = $("indType").querySelector('optgroup[label="saved lines"]');
+  if (mine) { mine.remove(); mine = null; }          // said afresh from the table: a line deleted leaves every menu
+  for (const k of Object.keys(METRICS)) { if (METRICS[k].saved && !_language[k]) { delete METRICS[k]; } }
   for (const [k, t] of Object.entries(_language)) {
-    t.re = new RegExp("^" + t.spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("%d", "(\\d+)") + "$");   // the measure's spec with any number: a chip whose line matches it wears the measure's words (languageWords)
-    if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param) { METRICS[k].param = [METRICS[k].param[0], t.usual, t.least]; } }
-    const machine = (t.spec.match(/^([a-z][a-z0-9]*):%d$/) || [])[1], v = machine || k;
-    if (!machine) { IND_SERVER[k] = "pane"; }
-    let o = [...grp.children].find(x => x.value === v);
-    if (!o) { o = document.createElement("option"); o.value = v; grp.appendChild(o); }
+    if (t.error) { continue; }                       // a line that cannot be read says so where it is defined: one bad line never takes the menus down
+    const seen = new Set(), pat = t.line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{([a-z][a-z0-9_]*)\\\}/g, (_m, h) => { if (seen.has(h)) { return "\\k<" + h + ">"; } seen.add(h); return "(?<" + h + ">\\d+)"; });
+    t.re = new RegExp("^" + pat + "$");              // the line written out with any numbers: a chip whose line matches it wears the line's words (languageWords)
+    t.named = new RegExp("^\\$" + k + (t.holes.length ? ":" + t.holes.map(() => "(\\d+)").join(",") : "") + "$");   // and written by its name
+    t.machine = (t.spec.match(/^([a-z][a-z0-9]*):%d$/) || [])[1] || null;
+    if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param && t.holes[0]) { METRICS[k].param = [METRICS[k].param[0], t.usual, t.least]; } }
+    else { const h = t.holes[0]; METRICS[k] = { label: t.words, signed: !!t.signed, winFree: true, saved: true, spec: n => lineFill(k, n) }; if (h) { METRICS[k].param = [h.words, h.usual, h.least]; } }
+    const v = t.machine || k;
+    if (!t.machine) { IND_SERVER[k] = "pane"; }
+    if (!t.shipped && !mine) { mine = document.createElement("optgroup"); mine.label = "saved lines"; grp.after(mine); }
+    const home = t.shipped ? grp : mine;
+    let o = [...home.children].find(x => x.value === v);
+    if (!o) { o = document.createElement("option"); o.value = v; home.appendChild(o); }
     o.textContent = t.words;
   }
   metricBoxes(); indicatorMenu(); syncAddRow();
 }
 function specWords(s) {                              // the words of the measure a spec is - the table's, with its number - or null for a line no measure names
-  for (const t of Object.values(_language)) { const m = t.re ? s.match(t.re) : null; if (m) { return t.words + " " + m[1]; } }
+  for (const t of Object.values(_language)) { const m = t.re ? s.match(t.re) || s.match(t.named) : null; if (m) { return [t.words, ...m.slice(1)].join(" "); } }
   return null;
 }
 function languageWords(d) {                          // the words of the measure whose line this chip is - the table's, with the chip's number (a sum of money flow IS net flow, 2026-11-03) - or null for a line no measure names
@@ -5164,7 +5224,18 @@ function setStrategy(v) {
   syncStrategyInd();                               // the previous strategy auto chips go, this one come: the trades chip whenever a strategy is on - a chip removed with x returns on the next pick, whatever picked it
                          // keep the current period/zoom - never auto-reset it
 }
-$("strategy").addEventListener("change", () => { _mixEd = null; _mixSay = ""; setStrategy($("strategy").value); });
+$("strategy").addEventListener("change", () => {
+  _mixEd = null; _mixSay = "";
+  const v = $("strategy").value;
+  if (!v.startsWith("saved:")) { setStrategy(v); return; }
+  const nm = v.slice("saved:".length), d = activeInds.find(x => x.key === "rule" && x.saved === nm && !savedEdited(x)) || addSaved(nm);   // the saved strategy's own indicator, the one on the chart when it stands as saved
+  setSignalInd(d.id);
+  setStrategy("signal");
+});
+uiView("the strategy pick's words", () => { const d = activeInds.find(x => x.id === signalIndId); return { words: sigOverUniverse(d) ? (d.saved || "the strategy on the chart") : (STRATEGIES.signal || {}).label || null }; }, V => {   // the pick says what runs: a strategy over its own universe is not a test of a stock
+  const o = [...$("strategy").options].find(x => x.value === "signal");
+  if (o && V.words) { o.textContent = V.words; }
+});
 // equity), its reset (to the allocations at the first candle of each month, or never) and its borrowing (a rate a year on the positions beyond the
 // equity). Typed, never assumed: a mix is unfinished until each is set; it runs through the pane once saved (the server reads the saved mix).
 function mixEdFor(sk) {
@@ -5522,10 +5593,17 @@ $("tradesHdr").addEventListener("click", e => {          // the panel's list-mod
   _panelList = b.dataset.list; 
 });
 $("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; } });   // jump back to the strategy's stock
+$("tradesHdr").addEventListener("click", e => { const by = e.target.dataset && e.target.dataset.by; if (by) { _tradesByName = by === "names"; } });
+function instrumentKey(tk) {                         // A LIFELONG CLUSTER A RUN HELD OPENS ITS CHART, ALIVE OR ENDED (2026-11-04, R4): its record from the run's own clustering, as of the run's end
+  const K = btShown.value, g = K && K.E && K.E.clustering;
+  if (!String(tk).startsWith("\u2300") || INSTR[tk] || !g) { return tk; }
+  return groupInstr(tk.slice(1), { kind: "lineage", set: g.set, window: g.window, res: g.res, cadence: g.cadence, id: tk.slice(1), as_of: K.E.t1 }, (K.E.names || {})[tk] || tk.slice(1));
+}
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
   exitStack();
+  row.dataset.tk = instrumentKey(row.dataset.tk);
   if (row.dataset.at != null) {                        // LEDGER row: an EVENT click — center the row's own candle (the buy's on BUY rows, the sell's on SELL rows) in the
     const at0 = +row.dataset.at;
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
@@ -5555,6 +5633,8 @@ function populateStrategySelect() {                // the strategy picker lists 
     const o = document.createElement("option"); o.value = k; o.textContent = s.label;
     $("strategy").appendChild(o);
   }
+  const own = Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe);
+  if (own.length) { const g = document.createElement("optgroup"); g.label = "saved strategies"; for (const n of own) { const o = document.createElement("option"); o.value = "saved:" + n; o.textContent = n; g.appendChild(o); } $("strategy").appendChild(g); }
   $("strategy").value = stratOf(cur) && [...$("strategy").options].some(o => o.value === cur) ? cur : "none";
 }
 populateStrategySelect();
@@ -5808,7 +5888,7 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
 // the frame SHOWN is the last that waits for nothing (the rows and their date move together); its VIEWS draw the rows, the line (the
 // server's job and its progress while the query is on its way) and the date readout.
 function listFrameOf() {                           // THE LIST'S FRAME: its measure, direction, pool, window and size, as of its own cursor
-  if (!_life || !_dockOpen.rank || !paneSlots("rank")) { return null; }
+  if (!_life || !paneShows("rank") || !paneSlots("rank")) { return null; }
   return { metric: $("rankMetric").value, dir: $("rankDir").value, univ: $("rankUniv").value, i: rankCursor(), W: rankWin(), res: $("rankRes").value };
 }
 const listFrame = derive(listFrameOf);
@@ -5935,7 +6015,7 @@ const _fundaS = lazyStore(
   o => o && o.q ? o : { ...(o || {}), q: [] },       // keep announced/awaitingXbrl even when no rows yet
   null);                                           // a landed set of quarters is read by its address (the panel's view)
 const _fundBox = boxOf($("fundBody"));            // the panel's box as state: its picture is laid out in 16px steps of it
-need("the fundamentals", () => { const t = _dockOpen.fund ? (selectedTicker || _shownStock) : null; if (t) { _fundaS.ensure(t); } });   // THE PANEL'S NEED: the charted name's quarters, while the panel is open
+need("the fundamentals", () => { const t = paneShows("fund") ? (selectedTicker || _shownStock) : null; if (t) { _fundaS.ensure(t); } });   // THE PANEL'S NEED: the charted name's quarters, while the panel is open
 uiView("the fundamentals", () => {                 // THE PANEL'S VIEW-MODEL: the charted name, its quarters as landed, the box in 16px steps (an exact pixel never redraws it)
   if (!_dockOpen.fund) { return null; }
   const t = selectedTicker || _shownStock;
@@ -6077,7 +6157,7 @@ $("eventsBody").addEventListener("click", e => {
 // the OAuth keys live in gitignored .local/ibkr/); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
 stateRaw({ _portData: null });                     // the account as IBKR last answered (/portfolio), and when; a fetch in flight
 stateNames({ _portBusy: false, _portAt: 0 });
-need("the portfolio", () => { if (_dockOpen.portfolio) { const have = !!_portData; untracked(() => fetchPortfolio(!have)); } });   // THE PANEL'S NEED: asked when it opens (at once with nothing to show, else when 30 s old); the 45 s poll beside it
+need("the portfolio", () => { if (paneShows("portfolio")) { const have = !!_portData; untracked(() => fetchPortfolio(!have)); } });   // THE PANEL'S NEED: asked when it opens (at once with nothing to show, else when 30 s old); the 45 s poll beside it
 uiView("the portfolio's button", () => _portBusy, on => {   // the OAuth round-trip takes ~10s: the button itself is the feedback (a silent click read as "does nothing")
   const b = $("portRefresh");
   b.disabled = on; b.style.opacity = on ? ".5" : ""; b.textContent = on ? "refreshing…" : "refresh";
@@ -6093,7 +6173,7 @@ const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined,
 // THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader acts on them at its next cycle. Nothing is computed here.
 stateRaw({ _booksData: null });                    // the books as the server replays them from their ledgers (/books), when, a read in flight, and what a command said
 stateNames({ _booksAt: 0, _booksBusy: false, _booksSaid: "" });
-need("the books", () => { if (_dockOpen.books) { untracked(() => fetchBooks(false)); } });   // THE PANEL'S NEED: read when it opens (when 30 s old); the 30 s poll beside it
+need("the books", () => { if (paneShows("books")) { untracked(() => fetchBooks(false)); } });   // THE PANEL'S NEED: read when it opens (when 30 s old); the 30 s poll beside it
 uiView("the books' button", () => _booksBusy, on => { const btn = $("booksRefresh"); btn.disabled = on; btn.textContent = on ? "reading…" : "refresh"; });
 function fetchBooks(force) {
   if (_booksBusy || (!force && Date.now() - _booksAt < 30000)) { return; }
@@ -6229,7 +6309,7 @@ $("portBody").addEventListener("click", e => {
   const tk = r.dataset.tk;
   if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its mark and ATR come with every /portfolio poll regardless)
 });
-setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
+setInterval(() => { if (paneShows("portfolio") && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 
 // --- CO-MOVEMENT MAP: the residual-correlation clustering as a dock tab ---------------------------
 // The STRUCTURE is the SERVER's (viz/comove.py, /comove?wa&wb):
@@ -6473,7 +6553,7 @@ memory({ _dockShown: null });   // the layout drawn: the open panes (dockVisible
 stateNames({ _dockFocusPanel: null });            // a pane to front (a view button, a strategy opening): the dock's rule fronts it and clears it
 stateNames({ _dockVer: 0, _dockLaid: 0 });        // THE LAYOUT'S VERSIONS: a pane placed, moved or fronted, the layout reset (the dock drawn again) - and its shares (a divider dragged: drawn already by the drag); the saved view reads both
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { if (stackMode) { return true; } return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
+  if (id === "chart") { if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockDefault(open) {                       // THE DEFAULT LAYOUT (the Phase 1 rules): clustering a full-height column at the left, the treemap above the chart, the lists on the right
@@ -6530,6 +6610,12 @@ function dockAnchor(tree, at) {                    // the node a placement stand
   let k = 0;
   while (paths.every(q => q[k + 1] && q[k + 1].node === paths[0][k + 1].node)) { k++; }
   return paths[0][k];
+}
+function paneShows(pid) {
+  if (!_dockOpen[pid]) { return false; }
+  void _dockVer;                                    // a tab's click moves the stack in place: this is the name that says so
+  const f = _dockTree ? dockFind(_dockTree, pid) : null;
+  return !f || f.stack.panels[f.stack.active] === pid;
 }
 function dockActiveWith(pid) { const f = dockFind(_dockTree, pid); return f ? f.stack.panels[f.stack.active] : null; }   // the pane showing in pid's stack
 function dockNorm(node) {                          // empty stacks gone, a split of one is its child, a split inside one of its own direction merged, sizes summing to 1
@@ -6621,7 +6707,7 @@ memory({ _dockShownKey: "" });   // the dock's own memory: the open set it drew 
 uiView("the dock", () => {                         // THE DOCK, drawn when the layout, the open set or the chart's content changed: the open panes placed, the closed ones hidden in their places
   if (!_life) { return null; }
   const open = dockPresent.value;
-  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr };
+  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr, fn: _fetchNow };
 }, V => {
   if (!V) { return; }
   const shown = Object.keys(V.open).filter(k => V.open[k]).join(",");
@@ -6726,6 +6812,11 @@ function dockStack(node) {
     ph.textContent = pid === "chart" && _fetchErr ? "⚠ " + _fetchErr
                    : pid === "chart" && _fetchWant ? "fetching " + _fetchWant + " from Polygon… (a few seconds on first load)"
                    : pid ? DOCK_PANELS[pid].empty : node.empty;
+    if (pid === "chart" && _fetchErr && _fetchNow) {   // the ledger joined it: the current id offered, never swapped in unasked
+      const go = document.createElement("button"); go.className = "dplaceGo"; go.textContent = "chart " + _fetchNow; const now = _fetchNow;
+      go.addEventListener("click", () => { _fetchErr = null; _fetchNow = null; fetchTicker(now); });
+      ph.appendChild(document.createTextNode(" ")); ph.appendChild(go);
+    }
     body.appendChild(ph);
   }
   stack.appendChild(body);
@@ -6790,7 +6881,7 @@ $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen
 $("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
-setInterval(() => { if (_dockOpen.books && !document.hidden) { fetchBooks(true); } }, 30000);
+setInterval(() => { if (paneShows("books") && !document.hidden) { fetchBooks(true); } }, 30000);
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } });
 stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
 $("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
@@ -7499,7 +7590,7 @@ memory({ _cmPlaying: null });   // the co-move pane's own play token — its clo
 // its legend and its line move together); its VIEWS draw the picture, the legend, the controls it conjures and the status line, each
 // from its view-model alone. The picture's box is state (the observer writes it), so the layout reads no page.
 function mapFrameOf() {                            // THE TREEMAP'S FRAME: the moment, the universe, the two measures with their windows and sizes, the grouping
-  if (!_life || !paneSlots("map") || !_dockOpen.map) { return null; }
+  if (!_life || !paneSlots("map") || !paneShows("map")) { return null; }
   const i = paneT("map");
   const sizeM = METRICS[$("sizeMetric").value], colorM = METRICS[$("colorMetric").value];
   const sizeW = metricWin("sizeMetric") || (sizeM.winFree ? "-1" : mapWin());
@@ -8227,7 +8318,7 @@ uiView("the treemap's controls", () => {
 });
 uiView("the status line", () => {                  // THE STATUS LINE: a server job the map waits on (its words and its progress), else the frame's wait, else the frame's line - and the last thing said, for its few seconds
   const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value, note = _note ? _note.text : "";
-  if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
+  if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label + (j.said ? " \u00b7 " + j.said : "")).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
   if (M && M.wait) { return { bar: { label: M.wait.err ? "server not answering — retrying" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
   const S2 = M ? treemapShown.value : null, bare = S2 && _mapBare ? " · " + _mapBare + " territor" + (_mapBare === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)" : "";
   return { text: (S2 ? S2.line + bare : ""), note };
@@ -8277,6 +8368,14 @@ need("the strategy pick", () => {                  // THE PICK'S RULES: a saved 
     if (pin) { setSigStock(pin); }
   });
 });
+function monthGridHtml(G) {
+  if (!G) { return ""; }
+  const pct = v => v == null ? "" : (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%", cell = v => v == null ? "<td></td>" : `<td style="color:${v > 0 ? tone("up") : v < 0 ? tone("down") : tone("ink-3")}">${(v >= 0 ? "+" : "") + (v * 100).toFixed(1)}</td>`;
+  const head = `<div class="mhead">${pct(G.gainYr)} a year · deepest fall ${pct(G.fall)} · median month ${pct(G.medianMonth)} · worst month ${pct(G.worstMonth)} · months up ${G.upShare == null ? "" : Math.round(G.upShare * 100) + "%"} · ${G.trades} trades · up to ${G.heldMax} names at once · at work ${Math.round(G.atWork * 100)}%</div>`;
+  const names = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"].map(m => `<th>${m}</th>`).join("");
+  const rows = G.years.map(y => `<tr><th>${y.year}</th>${y.months.map(cell).join("")}<td class="mtotal" style="color:${y.total > 0 ? tone("up") : y.total < 0 ? tone("down") : tone("ink-3")}">${pct(y.total)}</td></tr>`).join("");
+  return head + `<table><tr><th></th>${names}<th>year</th></tr>${rows}</table>`;
+}
 function btModelOf() {                             // THE RUN: as landed, or what it waits for, or why there is none
   const F = stratFrame.value;
   if (!F.active) { return { state: "empty", sk: F.sk }; }
@@ -8313,7 +8412,7 @@ derivedNames({                                     // THE RUN'S FACTS OTHERS REA
   _benchPick: () => $("benchPick").value || "SPY",  // THE BENCHMARK CHOSEN (2026-10-25): the select's own field
   _benchLabel: () => sigHoldsStock($("strategy").value, signalIndId) ? "buy & hold" : _benchPick,   // the benchmark line's name: the chosen security, or the test's own stock held
 });
-function btCount(M) { return M.prog && M.prog.total > 1 ? " · " + M.prog.done + " of " + M.prog.total + " names" : ""; }
+function btCount(M) { const P = M.prog; return P ? (P.total > 1 ? " · " + P.done + " of " + P.total + " names" : "") + (P.said ? " · " + P.said : "") : ""; }
 const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead - and what is on its way
   if (!panelOpen) { return null; }
   const M = btModel.value, K = btShown.value, sk = $("strategy").value, st = stratOf(sk);
@@ -8325,7 +8424,7 @@ const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run
   const blank = M.state === "failed" ? `<span style="color:var(--down)">backtest failed: ${M.err}</span>`
     : M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — a chip trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
     : M.state === "empty" ? '<span class="muted">no strategy — pick one above to backtest it</span>'
-    : `<b style="color:var(--amber)">backtesting ${st ? st.label : sk}${sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : ""} · ${M.la} → ${M.lb}${btCount(M)}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`;   // the Signal test names its subject while it computes: the test IS "this rule on this stock"
+    : `<b style="color:var(--amber)">backtesting ${st ? st.label : sk}${sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : ""} · ${M.la} → ${M.lb}${btCount(M)}…</b>`;   // the Signal test names its subject while it computes: the test IS "this rule on this stock"
   return { blank, empty: M.state === "empty" };
 });
 function stratLabels(tks, names) { const o = {}; for (const t of tks) { if (t != null && !(t in o)) { o[t] = (names && names[t]) || tickerOf(t); } } return o; }   // the tickers a run's names carry (a security is its id; the page shows its ticker; a lifelong cluster the words the run served for it, 2026-11-03)
@@ -8334,7 +8433,7 @@ uiView("the strategy panel's head", () => {        // THE HEAD: the run's self-l
   if (!P) { return null; }
   if (P.blank) { return { blank: P.blank }; }
   const E = P.R.E, bt = E.bt, i = bt.b, h = bt.held[i], sk = P.R.sk, sd = sk === "signal" ? activeInds.find(d => d.id === signalIndId) : null;
-  return { E, i, sk, st: stratOf(sk), momVol: !!($("momVol") && $("momVol").checked), sigLabel: sd ? indLabel(sd) : null, sigReader: sigIsReader(sd), exec: signalExec, side: signalSide,
+  return { E, i, sk, st: stratOf(sk), momVol: !!($("momVol") && $("momVol").checked), sigLabel: sd ? indLabel(sd) : null, sigOver: sigOverUniverse(sd), sigName: sd ? sd.saved || null : null, sigReader: sigIsReader(sd), exec: signalExec, side: signalSide,
            sigStock: sigSubject(sd), held: (typeof h === "string" && h !== CASH) ? tickerOf(h) : null, bench: _benchLabel, theme: _themeVer };
 }, V => {
   if (!V) { return; }
@@ -8348,7 +8447,7 @@ uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdi
   const E = P.R.E, bt = E.bt, kind = bt.basket ? (_panelList === "ledger" ? "ledger" : "holdings") : "trades";
   const show = kind === "ledger" ? Math.min(_ledShow, E.ledger.ev.length) : 0;
   const tks = kind === "trades" ? bt.legs.map(L => L.ticker) : kind === "holdings" ? Object.keys((typeof bt.held[bt.b] === "object" && bt.held[bt.b]) || {}) : E.ledger.ev.slice(0, show).map(e => e.tk);
-  return { kind, E, show, cap: _ledCap, labels: stratLabels(tks, E.names), theme: _themeVer };
+  return { kind, E, show, cap: _ledCap, byName: _tradesByName, labels: stratLabels(tks, E.names), theme: _themeVer };
 }, V => {
   if (!V) { return; }
   if (V.blank) { $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; return; }
@@ -8412,7 +8511,7 @@ uiView("the chart's follow note", () => {          // THE FOLLOW NOTE: the chart
 // allow; a moment outside it clamped to the bound - a rule), and its DATE READOUT a view of the frame shown and the moment asked.
 function paneTreeKey(w, uni) { const prev = (_cmwPrevLay && _cmwPrevLay.b !== w.b) ? _cmwPrevLay.b : null; return [_cmwS.key(w.win, w.res, w.b, prev == null ? undefined : prev, uni), prev]; }   // the cursor's tree as asked: matched against the window painted before (the server carries names, events and chains)
 need("the clustering pane's tree", () => {         // THE PANE'S TREE: the cursor's own asked and ADOPTED when it lands; a universe never continues another's lineage
-  if (!_dockOpen.comove || !_life || !paneSlots("pane")) { return; }
+  if (!paneShows("comove") || !_life || !paneSlots("pane")) { return; }
   const w = comoveWindow("pane"), uni = cmUniverse(), kind = cmLayoutKind();
   const lk = "w5|" + uni + "|" + kind + "|" + w.win + "|" + w.res + "|" + w.b;
   if (_cmw.key === lk) { return; }
@@ -8730,6 +8829,10 @@ function wallCaseJump() {
 $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
+stateNames({ _fetchNow: null });   // the current id the server offered for a name the world no longer has (the ledger joined it)
+need("a kept name the world has not", () => {     // A NAME THE PAGE REMEMBERS AND THE WORLD DOES NOT HAVE (2026-11-04): a restored pick is asked of the dataset once, and its refusal stands where the pick is
+  if (_life && selectedTicker && !chartable(selectedTicker) && _fetchWant !== selectedTicker && !_fetchErr) { const q = selectedTicker; _fetchWant = q; queueMicrotask(() => fetchTicker(q)); }
+});
 stateNames({ _fetchWant: null, _fetchErr: null });   // the in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection
 function servedGroup(t) {                          // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a ⌀ group's members, birth, purchase and chosen moment as the server computed them from the record's recipe - read from a landed entry of that recipe in the candle store (every size's reply carries the same); null until one has landed
   const s = INSTR[t];
@@ -8768,7 +8871,7 @@ function chartGroupAvg(name, recipe, srcLbl) {
   say("⌀ " + name + " — its members chosen on the server from what was known then");
 }
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
-  _fetchWant = q; _fetchErr = null;
+  _fetchWant = q; _fetchErr = null; _fetchNow = null;
   const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
   if (chartIt) { exitStack(); selectedTicker = q; }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   say(q + ": loading from the dataset…");
@@ -8777,7 +8880,7 @@ function fetchTicker(q) {                          // any-name search: the name'
     .then(d => {
       if (d && d.error) { throw new Error(d.error); }
       const rec = (d.members || [])[0];
-      if (!rec) { _fetchErr = q + ": not in the dataset"; say(_fetchErr); return; }
+      if (!rec) { _fetchErr = d.said || q + ": not in the world"; _fetchNow = d.now || null; say(_fetchErr); return; }
       rec.extra = true;
       if (!INSTR[rec.t]) { INSTR[rec.t] = rec; }
       if (_fetchWant === q && rec.t !== q) { _fetchWant = rec.t; if (selectedTicker === q) { selectedTicker = rec.t; } q = rec.t; }   // the name handed over was a ticker: from here on the security is its id

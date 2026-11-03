@@ -118,7 +118,7 @@ def grid(names, res, a, b, lines=None):
     ids = [t for t in dict.fromkeys(names) if t]
     M = _world.matrix(dq._load(), "full", dq.FLOOR, res, int(a), int(b), _c.SESSION, ids=ids) if ids else None   # the engine's candles in the world as it stands (its door says what each moment may read)
     nn = lambda row: [None if x != x else float(x) for x in row.tolist()]
-    out = {"starts": np.asarray(M.starts, dtype=np.int64) if M is not None else np.zeros(0, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64) if M is not None else np.zeros(0, dtype=np.int64), "px": {}, "o": {}}
+    out = {"starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64), "px": {}, "o": {}} if M is not None else chart_candles(res, a, b)   # no name asked: the calendar's candles
     if M is not None and M.m:
         C, O = M.vals("c", 0, M.m), M.vals("o", 0, M.m)
         for t in M.ids:
@@ -176,16 +176,24 @@ def chart_candles(res, a, b):
     return {"starts": np.asarray([x for x, _y in s], dtype=np.int64), "ends": np.asarray([y for _x, y in s], dtype=np.int64), "px": {}, "o": {}}
 
 
-def grids(names, chart_res, own, res_b, g0, first, t1, lines=None):
+def names_read(books, beside, g0):
+    """WHAT A BOOK READS (2026-11-04: a kept universe book on a 6M pane at 4-hour candles, 161 s: 672 names asked, 104 ever
+    traded, 48 held in the pane's span): over its history the securities it traded, inside the span (from g0) the ones it holds there
+    (trades.held_from); `beside` (the benchmark, the chart's own stock) both. A trade reads its closes only while it stands, so a name
+    outside these is None there and no number moves. -> (the history's names, the span's)."""
+    return [tk for tk, f in books if len(f)] + list(beside), [tk for tk, f in books if T.held_from(f, g0)] + list(beside)
+
+
+def grids(whole, inside, chart_res, own, res_b, g0, first, t1, lines=None):
     """The chart's candles over the pane's span (g0, the candle before the window's first, through t1) and THE BOOK'S CANDLES, one
-    sequence: its own size over the whole history before the span (from the data's first moment - the book's state at the span's start
+    sequence (`whole`, `inside`: the names each part reads, names_read): its own size over the whole history before the span (from the data's first moment - the book's state at the span's start
     is every trade since the data began, sized at its own candles; trades need the whole history, 2026-10-09) and the finer of its own
     and the chart's inside the span (the valuation the pane can see: the chart's own grid itself when the sizes are the same, built
     once - at a 4-hour chart the 4-hour matrix over the history was fifteen minutes of minute data, twice). g0 is a chart candle's start,
     so a start at both sizes."""
-    span = grid(names, res_b, g0, t1, lines)
+    span = grid(inside, res_b, g0, t1, lines)
     G = span if res_b == chart_res else chart_candles(chart_res, g0, t1)
-    return G, concat_grids(grid(names, own, first, g0, lines), span)
+    return G, concat_grids(grid(whole, own, first, g0, lines), span)
 
 
 def window_on(Gb, s, e):
@@ -227,6 +235,41 @@ def view(bt, Gb, G, led=None):
     out["a"], out["b"] = at(bt["a"]), at(bt["b"])
     led_v = None if led is None else dict(led, ev=[dict(e, idx=at(e["idx"])) for e in led["ev"]])
     return out, led_v
+
+
+def year_months(ends, eq, held, legs, a, b):
+    """THE YEARS x MONTHS GRID (2026-11-04, R1): the book's value at each month's last candle over the window [a, b] of the book's own candles, so no chart's size moves it: {years: [{year, months: 12 x (share or None), total}], gainYr, fall, medianMonth, worstMonth, upShare, trades, heldMax, heldMean, atWork}. A candle belongs to the month its end falls in, as a label for a person; an unknown value is no month and no fall; the first month is from the window's first known value."""
+    last, start, t0, t1, peak, fall, n, work, hmax, hsum = {}, None, None, None, None, 0.0, 0, 0, 0, 0
+    for i in range(a, b + 1):
+        v = eq[i]
+        if v is None or v != v:
+            continue
+        if start is None:
+            start, t0 = v, int(ends[i])
+        t1 = int(ends[i])
+        last[XT.wall(t1 - 1)[:7]] = v
+        peak = v if peak is None or v > peak else peak
+        fall = min(fall, v / peak - 1.0) if peak else fall
+        h = held[i]
+        k = len(h) if isinstance(h, dict) else (1 if isinstance(h, str) and h != CASH else 0)
+        n, work, hmax, hsum = n + 1, work + (1 if k else 0), max(hmax, k), hsum + k
+    if start is None:
+        return None
+    years, rets, prev = {}, [], start
+    for ym in sorted(last):
+        r = last[ym] / prev - 1.0 if prev else None
+        prev = last[ym]
+        y = years.setdefault(int(ym[:4]), {"year": int(ym[:4]), "months": [None] * 12, "total": 1.0})
+        y["months"][int(ym[5:7]) - 1] = r
+        if r is not None:
+            y["total"] *= 1.0 + r
+            rets.append(r)
+    for y in years.values():
+        y["total"] -= 1.0
+    span = (t1 - t0) / (365.25 * 86400 * 10 ** 9)
+    final = eq[b] if eq[b] is not None and eq[b] == eq[b] else prev
+    return {"years": [years[k] for k in sorted(years)], "gainYr": (final / start) ** (1.0 / span) - 1.0 if span > 0 and start > 0 and final > 0 else None, "fall": fall, "medianMonth": float(np.median(rets)) if rets else None,
+            "worstMonth": min(rets) if rets else None, "upShare": sum(1 for r in rets if r > 0) / len(rets) if rets else None, "trades": len(legs), "heldMax": hmax, "heldMean": hsum / n if n else 0.0, "atWork": work / n if n else 0.0}
 
 
 # ---------------------------------------------------------------- series helpers ----------------------
@@ -487,6 +530,12 @@ def _shared_run(key, path, make):
         while not m.done.wait(0.25):
             p = D._PROGRESS.get(m.job)
             D._prog(job, p[0] if p else 0, p[1] if p else 1)      # this ask's own job cancelled: it stops waiting, the making goes on
+            said = D._SAID.get(m.job)
+            if job:                                               # what the making waits on, said to whoever waits on it
+                if said:
+                    D._SAID[job] = said
+                else:
+                    D._SAID.pop(job, None)
     finally:
         with _FLIGHT_LOCK:
             m.askers -= 1
@@ -637,7 +686,7 @@ def _book_make(key, spec, chart_res, cfg, own, rule, ds, cut):
         return _BOOKS.put(key, kept)
     books, halted, _own = _engine_run(cfg)
     names = [tk for tk, _f in books]
-    Gb = grid(names, own, int(ds["matrix"]["starts"][0]), cut, _lineage_lines(cfg))   # the book's candles: its own size over the whole history
+    Gb = grid(names_read(books, [], cut)[0], own, int(ds["matrix"]["starts"][0]), cut, _lineage_lines(cfg))   # the book's candles: its own size over the whole history, the names it traded
     acct = account(Gb, books, len(Gb["starts"]) - 1, _shares_of(cfg))
     fills, not_taken = {}, {}
     for t_ in acct["trades"]:
@@ -858,15 +907,18 @@ def run(cfg):
             cfg["ticker"] = ""                                         # A BOOK OVER ITS OWN UNIVERSE IS TESTED AS ITSELF (2026-11-03): the chart's name is not its subject, its benchmark the chosen one
         elif not cfg.get("ticker"):
             raise ValueError("the Signal test of a chip trades one stock: pin one")
-        elif cfg["ticker"] not in ds["by_t"]:
+        elif cfg["ticker"].startswith("\u2300"):
             raise ValueError("the Signal test of a chip trades one stock, and %s is a group's line" % cfg["ticker"].lstrip("\u2300"))
+        elif cfg["ticker"] not in ds["by_t"]:
+            raise dq.NoSuchSecurity(cfg["ticker"])
     books, halted, own = _engine_run(cfg)
     bench_id = dq.holder_of(cfg.get("bench") or "SPY", ds)                # THE BENCHMARK (2026-10-25): the security holding the chosen ticker today (SPY, QQQ), as SPY was resolved before
     bench = cfg["ticker"] if cfg["strategy"] == "signal" and cfg["ticker"] else bench_id
-    names = [tk for tk, _f in books] + ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
+    beside = ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"])                     # the candle before the window's first: the position held there is priced from it
     res_b = book_res(cal, cfg["res"], [own])                        # THE BOOK'S CANDLES (2026-10-24): the finer of the strategy's own and the chart's
-    G, Gb = grids(names, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"], _lineage_lines(cfg))   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
+    whole, inside = names_read(books, beside, g0)
+    G, Gb = grids(whole, inside, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"], _lineage_lines(cfg))   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(cfg["res"]))
@@ -885,6 +937,7 @@ def run(cfg):
     if ended:
         notes.append("%d trades ended where what they held stopped trading: cash at its last close" % ended)
     bt["notes"] = notes
+    bt["months"] = year_months(Gb["ends"], bt["eq"], bt["held"], bt["legs"], ab, bb)
     hb = bt["held"][bb]                                          # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
     names_b = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
     bt["prices"] = {tk: (Gb["px"].get(tk) or [None] * len(Gb["starts"]))[bb] for tk in names_b}
@@ -897,9 +950,41 @@ def run(cfg):
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
     reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "res": cfg["res"],
              "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
+    reply["instruments"] = by_instrument(out["legs"], led["pnl"])
     if _lineage_lines(cfg) is not None:
         reply["names"] = instrument_words(cfg, books)
+        reply["clustering"] = _lineage_clustering(cfg)
     return reply
+
+
+def by_instrument(legs, pnl):
+    """EVERY NAME THE WINDOW'S TRADES HELD (2026-11-04, R4: the stack shows the clusters alive now, while 266 of the 818 were
+    ever held): per instrument its trades, those still open, those closed with a gain, its trades' gains compounded (%) and what they added
+    to the book (% of its value at the window's start: the ledger's own figures, summed), largest first. A trade with no known gain counts
+    as a trade and moves neither figure."""
+    out = {}
+    for L, p in zip(legs, pnl):
+        r = out.setdefault(L["ticker"], {"t": L["ticker"], "trades": 0, "open": 0, "wins": 0, "gain": 1.0, "book": 0.0})
+        r["trades"] += 1
+        r["book"] += 100.0 * float(p)
+        if L["why"] == "open":
+            r["open"] += 1
+        if L["pct"] is not None:
+            r["gain"] *= 1.0 + L["pct"] / 100.0
+            if L["why"] != "open" and L["pct"] > 0:
+                r["wins"] += 1
+    rows = sorted(out.values(), key=lambda r: -r["book"])
+    for r in rows:
+        r["gain"] = 100.0 * (r["gain"] - 1.0)
+    return rows
+
+
+def _lineage_clustering(cfg):
+    """The clustering a run over the lifelong clusters trades: what the page charts one of its instruments by."""
+    import indicators as I
+    import rules as RL
+    g, _avg = _lineage_universe(RL.decode(I.split_costs(cfg["spec"])[0]))
+    return {k: g[k] for k in ("set", "window", "res", "cadence")}
 
 
 def instrument_words(cfg, books):
@@ -912,6 +997,33 @@ def instrument_words(cfg, books):
 
 
 # ---------------------------------------------------------------- selftest ------------------------------
+def _rig_by_instrument(chk):
+    """Every name the trades held, by hand: X two trades, one open; Y one, a loss; Z one with no known gain."""
+    L = lambda t, pct, why: {"ticker": t, "pct": pct, "why": why}
+    rows = by_instrument([L("X", 10.0, "signal"), L("Y", -5.0, "stop"), L("X", 20.0, "open"), L("Z", None, "signal")], [0.02, -0.01, 0.03, 0.0])
+    x = next(r for r in rows if r["t"] == "X")
+    y = next(r for r in rows if r["t"] == "Y")
+    z = next(r for r in rows if r["t"] == "Z")
+    chk("EVERY NAME THE TRADES HELD: X two trades, one open, one won, its gains compounded +32 %, +5 % of the book, first; Y one trade, no win, -5 %, -1 % of the book, last; Z a trade with no known gain moves neither figure",
+        [r["t"] for r in rows] == ["X", "Z", "Y"] and (x["trades"], x["open"], x["wins"]) == (2, 1, 1) and abs(x["gain"] - 32.0) < 1e-9 and abs(x["book"] - 5.0) < 1e-9
+        and (y["trades"], y["open"], y["wins"]) == (1, 0, 0) and abs(y["gain"] + 5.0) < 1e-9 and abs(y["book"] + 1.0) < 1e-9 and (z["trades"], z["wins"], z["gain"], z["book"]) == (1, 0, 0.0, 0.0), rows)
+
+
+def _rig_year_months(chk):
+    """The grid by hand: two years, a gap in the value, a month with no candle."""
+    cal = XT.Calendar.xnys()
+    ends = [int(XT.parts_ns(cal, d)[3]) for d in ("2023-11-29", "2023-12-28", "2024-01-30", "2024-01-31", "2024-03-27")]
+    eq = [1.0, 1.1, None, 0.99, 1.188]
+    held = ["AAA", {"AAA": 1, "BBB": 1}, None, CASH, {"AAA": 1, "BBB": 1, "CCC": 1}]
+    G = year_months(ends, eq, held, [{"why": "x"}, {"why": "y"}], 0, 4)
+    y23, y24 = G["years"]
+    ok = (y23["year"], y24["year"]) == (2023, 2024) and y23["months"][10] == 0.0 and abs(y23["months"][11] - 0.1) < 1e-12 and abs(y23["total"] - 0.1) < 1e-12
+    ok = ok and abs(y24["months"][0] - (0.99 / 1.1 - 1)) < 1e-12 and y24["months"][1] is None and abs(y24["months"][2] - 0.2) < 1e-12 and abs((1 + y23["total"]) * (1 + y24["total"]) - 1.188) < 1e-12
+    ok = ok and abs(G["fall"] - (0.99 / 1.1 - 1)) < 1e-12 and abs(G["worstMonth"] - (0.99 / 1.1 - 1)) < 1e-12 and G["upShare"] == 0.5 and abs(G["medianMonth"] - 0.05) < 1e-12 and G["trades"] == 2 and G["heldMax"] == 3 and G["atWork"] == 0.75 and abs(G["heldMean"] - 1.5) < 1e-12
+    chk("THE YEARS x MONTHS GRID: each month from the last value of the month before, a month with no candle no number, an unknown value no fall, each year's total the compound of its months, the years' product the whole gain; deepest fall, median and worst month, months up, trades, names held at once, time at work, by hand", ok, G)
+    chk("...nothing known: no grid", year_months(ends, [None] * 5, held, [], 0, 4) is None)
+
+
 def _rig_grid(px):
     """A grid by hand: N candles a second apart, one name X."""
     N = len(px)
@@ -928,6 +1040,8 @@ def _selftest():
     def chk(name, cond, detail=""):
         if not cond:
             fails.append(name + (": " + str(detail) if detail else ""))
+    _rig_year_months(chk)
+    _rig_by_instrument(chk)
     px = [100, 100, 100, 110, 120, 100, 104, 108, 100, 100, 100, 100]
     N = len(px)
     G = _rig_grid(px)
@@ -976,6 +1090,17 @@ def _selftest():
         chk("TWO GRIDS AS ONE SEQUENCE: A's six candles then B's six, X's closes joined, Y (only in B) None over A's candles",
             gC["starts"].tolist() == [k * 10 ** 9 for k in range(N)] and gC["ends"].tolist() == [(k + 1) * 10 ** 9 for k in range(N)] and gC["px"]["X"] == list(px) and gC["px"]["Y"] == [None] * 6 + [1.0] * 6,
             (gC["starts"].tolist()[:3], gC["px"]["Y"]))
+        booksR = [("X", [F(1, "BUY", 96.0, "turn"), F(3, "SELL", 99.0, "turn-exit")]), ("Y", [F(4, "BUY", 100.0, "turn"), F(8, "SELL", 104.0, "tp1", 0.5), F(9, "SELL", 105.0, "turn-exit", 0.5)]), ("Z", [F(9, "BUY", 105.0, "turn")]), ("W", [])]
+        wholeR, insideR = names_read(booksR, ["B"], 6 * 10 ** 9)
+        chk("WHAT A BOOK READS: over its history what it traded (not W, never traded), inside the span what it holds there (not X, wholly before it; Y, carried across it; Z, opened in it), the benchmark in both",
+            wholeR == ["X", "Y", "Z", "B"] and insideR == ["Y", "Z", "B"], (wholeR, insideR))
+        full_g = lambda: {"starts": G["starts"], "ends": G["ends"], "px": {t: list(px) for t in "XYZWB"}, "o": {t: list(px) for t in "XYZWB"}}
+        read_g = lambda inner: {"starts": G["starts"], "ends": G["ends"], "o": {}, "px": {t: [px[k] if (k < 6 or t in inner) else None for k in range(N)] for t in wholeR}}
+        said_a = lambda ac_: (ac_["value"], [repr(h_) for h_ in ac_["held"]], [(t_["key"], t_["a"], t_["end"], t_["p0"], t_["p1"], t_["gain"], t_["dd"], t_["cl"], t_["why"]) for t_ in ac_["trades"]])
+        chk("A BOOK READ BY WHAT IT HOLDS IS THE BOOK READ WHOLE, trade for trade and value for value, one book and slots",
+            all(said_a(account(full_g(), booksR, N - 1, sh_)) == said_a(account(read_g(insideR), booksR, N - 1, sh_)) for sh_ in ("one", ("slots", 3))), said_a(account(read_g(insideR), booksR, N - 1, "one"))[0])
+        chk("THE RIG CATCHES A FALSE READ: Y, held across the span, left out of its names, and the book's value differs",
+            said_a(account(full_g(), booksR, N - 1, "one"))[0] != said_a(account(read_g(["Z", "B"]), booksR, N - 1, "one"))[0])
         st3 = np.arange(0, N, 3, dtype=np.int64) * 10 ** 9
         Gv_ = {"starts": st3, "ends": st3 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(0, N, 3)]}, "o": {"X": [px[k] for k in range(0, N, 3)]}}   # 4 chart candles, each made of 3 book candles
         btB, acB = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 0, N - 1, bench="X")

@@ -331,14 +331,14 @@ def run(cfg):
         runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
     spy = dq.holder_of(cfg.get("bench") or "SPY", ds)                       # THE BENCHMARK (2026-10-25): the security holding the chosen ticker (SPY, QQQ)
-    names = [tk for _sl, _c, books, _h, _o in runs for tk, _f in books] + ([spy] if spy else [])
     g0 = XT.back(cal, t0, 2, res)
+    whole, inside = S.names_read([bk for _sl, _c, books, _h, _o in runs for bk in books], [spy] if spy else [], g0)
     owns = [own for _sl, _c, _b, _h, own in runs]
     own_m, res_b = S.own_res(cal, owns), S.book_res(cal, res, owns)       # THE MIX'S OWN CANDLES (the finest of its sleeves') and its book's inside the span (the finer of those and the chart's) - 2026-10-24
     lines = {}                                                               # a sleeve over the lifelong clusters: the lines its instruments are priced by, as a strategy's own run (strategy._lineage_lines)
     for _sl, c_, _b, _h, _o in runs:
         lines.update(S._lineage_lines(c_) or {})
-    G, Gb = S.grids(names, res, own_m, res_b, g0, int(ds["matrix"]["starts"][0]), t1, lines or None)   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
+    G, Gb = S.grids(whole, inside, res, own_m, res_b, g0, int(ds["matrix"]["starts"][0]), t1, lines or None)   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(res))
@@ -369,6 +369,7 @@ def run(cfg):
     bt["benchEq"] = benchEq
     bt["PF"] = "px"
     bt["dd"] = S.drawdown_tracks(Gb, bt["eq"], ab, bb)
+    bt["months"] = S.year_months(Gb["ends"], bt["eq"], bt["held"], bt["legs"], ab, bb)
     bt["ddBench"] = S.drawdown_tracks(Gb, benchEq, a0, bb) if a0 is not None else None
     bt["benchStart"] = a0
     bt["notes"] = notes
@@ -387,7 +388,7 @@ def run(cfg):
     for _sl, c_, books, _h, _o in runs:
         if S._lineage_lines(c_) is not None:
             words.update(S.instrument_words(c_, books))
-    return {"bt": out, "ledger": ledger, "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
+    return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
             "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": words or None,
             "mix": {"name": name, "sleeves": M["sleeves"], "reset": M["reset"], "borrowing": M["borrowing"]}}
 

@@ -70,7 +70,8 @@ _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in 
 from memo import Memo                         # A VALUE KEPT IN MEMORY (2026-10-31): the request threads share what is kept between requests
 def _said_of(e):
     """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
-    return str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
+    import dataset_query as _dq
+    return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity)) else f"{type(e).__name__}: {e}"
 
 
 ASK_STANDARD_S = 3.0
@@ -478,7 +479,7 @@ def _ticker_now(sid):
     import dataset_query as dq
     m = dq._load()["by_t"].get(sid)
     if m is None:
-        raise LookupError("%s: no such security in the dataset" % sid)
+        raise dq.NoSuchSecurity(sid)
     return dq.ticker_now(m)
 
 
@@ -1602,7 +1603,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     body = json.dumps({"held": {t: dataset_query.holder_of(t) for t in held}}).encode("utf-8")
                 elif find:
                     tk = dataset_query.resolve(find)
-                    body = dataset_query.members_named([tk]) if tk else json.dumps({"members": []}).encode("utf-8")
+                    if tk:
+                        body = dataset_query.members_named([tk])
+                    else:                                    # a name the world does not have: in words, with its current id where the ledger joined it
+                        gone = dataset_query.NoSuchSecurity(find)
+                        body = json.dumps({"members": [], "said": str(gone), "now": gone.now}).encode("utf-8")
                 elif names:
                     body = dataset_query.members_named(names)
                 else:
@@ -1963,7 +1968,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import lines as _lines
             import dataset_query as _dqw
             out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
-            out["_language"] = _lines.language()   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
+            out["_language"] = _lines.served()   # THE SAVED LINES, EVERY ONE, AS THE MENUS READ THEM (2026-11-04); THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
             self._reply(json.dumps(out).encode(), code=200)
             return
         if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy
@@ -2669,14 +2674,25 @@ def _reload_watch(server):
 
     base = snap()
     base.update({f: t for f, t in _CODE_TIMES.items() if f in base})
-    import world as _w_
-    import dataset_query as _dq_
-    world_was = _w_.version(_dq_.SIZE, _dq_.SET) if XT.frozen() else None   # A PROVING INSTANCE STANDS ON ONE WORLD (2026-10-31): rebuilt, it starts again at the new world's moment
+    world_of = None
+    if XT.frozen():
+        def world_of():
+            import world as _w_
+            import dataset_query as _dq_
+            return _w_.version(_dq_.SIZE, _dq_.SET)
+    try:
+        world_was = world_of() if world_of else None
+    except Exception:
+        world_was = None   # A PROVING INSTANCE STANDS ON ONE WORLD (2026-10-31): rebuilt, it starts again at the new world's moment
     pending = None
     reads_since = None                               # when we first started waiting on in-flight reads for THIS reload
     while True:
         time.sleep(2)
-        if world_was is not None and _w_.version(_dq_.SIZE, _dq_.SET) != world_was and not _writes_in_flight():
+        try:
+            moved = world_was is not None and world_of() != world_was
+        except Exception:
+            moved = False
+        if moved and not _writes_in_flight():
             print("the world was rebuilt - a proving instance starts again at its new moment.")
             os._exit(_RELOAD_EXIT)
         cur = snap()

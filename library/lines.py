@@ -268,11 +268,6 @@ def unknown_names(x, path=None):
     return sorted(_spec_names(x) - set(table(path)))
 
 
-def language(path=None):
-    """THE PAGE'S TABLE UNTIL ITS MENUS READ THE LINES (the design's step 3): the lines with one open number, the only kind it can fill (a repeated hole by name, see served). GET /lines has every line."""
-    return {k: r for k, r in served(path).items() if len(r["holes"]) == 1}
-
-
 def _reads(k, key, t, seen=None):
     """Does the line k name `key`, itself or through a line it names?"""
     seen = set() if seen is None else seen
@@ -435,9 +430,9 @@ def _selftest():
            "netflow": ("sum:%d(flow)", "net flow", 21, 1)}
     S = _seed()
     chk("THE SEED: the four the program ships first, in the old table's order, then CMF over its machine and the ledger's parts (2026-11-04), each flagged shipped", list(S)[:4] == list(old) and S["cmf"]["spec"] == "cmf:{n}" and {"vwapdist", "mom121", "volregime"} <= set(S) and all(S[k]["shipped"] is True for k in S), list(S))
-    lang_ = language(home / "none" / "lines.json")
+    lang_ = served(home / "none" / "lines.json")
     chk("THE PAGE'S TABLE HOLDS WHAT IT CAN FILL: one open number, one repeated by name; a line with its numbers fixed is on /lines alone until the page's menus read it",
-        lang_["vwapdist"]["spec"] == "$vwapdist:%d" and I.resolve(lang_["vwapdist"]["spec"].replace("%d", "21")) == "close~%~(sum:21(dollars)~/~sum:21(volume))" and "mom121" not in lang_ and "volregime" not in lang_ and "mom121" in served(home / "none" / "lines.json")
+        lang_["vwapdist"]["spec"] == "$vwapdist:%d" and I.resolve(lang_["vwapdist"]["spec"].replace("%d", "21")) == "close~%~(sum:21(dollars)~/~sum:21(volume))" and lang_["mom121"]["holes"] == [] and lang_["volregime"]["holes"] == [] and "mom121" in served(home / "none" / "lines.json")
         and I.resolve("$mom121") == "ret:231(lag:21)" and I.resolve("$volregime") == "std:21(ret:1)~/~std:252(ret:1)" and I.reach("$mom121") == 253 and I.reach("$volregime") == 253 and I.reach("$vwapdist:21") == 21, lang_)
     p0 = home / "none" / "lines.json"
     srv = served(p0)

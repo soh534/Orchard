@@ -251,7 +251,11 @@ def _polygon_session(c):
 
 def refresh(size, scope, arch=None, root=None):
     """THE FILE BROUGHT UP TO ITS PACK (see the module's doc). Returns its header (None when the archive holds nothing for the scope).
-    A size the archive keeps as whole-market replies: that pack is the source (refresh_market), the security's file read from there.
+    A size the archive keeps as whole-market replies: the file as the last finished refresh_market left it - A READER NEVER WRITES THE
+    MARKET'S STORE (2026-11-04: a first making died twice on its lock, the 2026-10-28 incident's family; the first reader
+    after the close wrote every security's file under one lock, every other reader failing after a minute). The refresh's process alone
+    brings it up (ingest.sync); a session it has not taken in yet is read from the market's reply, as it was a minute before, and the
+    state moves when the writing ends. What a proving instance has always done, now every process.
     A size Polygon does not publish: the file kept from its source file (_refresh_kept)."""
     if not published(size, arch):
         if not keepable(size, arch):
@@ -261,7 +265,6 @@ def refresh(size, scope, arch=None, root=None):
     if XT.frozen():                                          # THE FROZEN WORLD (2026-10-31): the machine's file as it is - a proving instance never writes it
         return _head(path) if path.exists() else None
     if market(size, arch):
-        refresh_market(size, arch, root)
         if path.exists() and _head(path) is None:            # a file of another format: this security's file written again from the whole pack
             _rebuild_one(size, scope, arch, root)
         return _head(path) if path.exists() else None
@@ -330,7 +333,7 @@ def _settled_sessions(size, scope, arch, root):
     """The sessions `scope`'s file of a published size holds settled - the archive's held sessions (a whole-market size: the pack's state),
     sorted; the file's tail (the session under way) is not among them."""
     if market(size, arch):
-        st = refresh_market(size, arch, root) or _read_state(_mstate_path(size, root)) or {}
+        st = _read_state(_mstate_path(size, root))
         return sorted(st.get("held") or [])
     return sorted(arc.held(archive_size(size), scope, arch))
 
@@ -832,7 +835,7 @@ def asked(size, scope, arch=None, root=None):
     if not published(size, arch):
         size = source_of(size, cal, arch)                 # a kept size's sessions were seen when its source's were
     if market(size, arch):
-        st = refresh_market(size, arch, root) or _read_state(_mstate_path(size, root))
+        st = _read_state(_mstate_path(size, root))
         key, ck, got = st["pack_bytes"], (size, str(_mstate_path(size, root))), (lambda: st["asked"])
     else:
         asz = archive_size(size)
@@ -1146,6 +1149,31 @@ def _selftest():
     refresh_market("1D", MP, MR)
     chk("...THE DAY SETTLED IN THE PACK: the reply is over (no session under way, no stamp); the reads are the archive's rows; a settling is no fix",
         reply("1D", MR) is None and market_tail("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and rd_c("A") == [10.0, 10.0, 11.75] and rd_c("Z") == [30.0, 30.0, 31.75] and fix_seq(MR) == seq_r, (rd_c("A"), fix_seq(MR), seq_r))
+    # A READER NEVER WRITES THE MARKET'S STORE (2026-11-04): the pack grows, the writer holds the lock for as long as it takes - a reader answers at once, from the last state; the session arrives when the writer is done
+    import threading
+    M2, MS2 = td / "archive_r", td / "store_r"
+    arc.add(mrep(d[0], [dbar("A", d[0], 10.0)]), M2)
+    refresh_market("1D", M2, MS2)
+    arc.add(mrep(d[1], [dbar("A", d[1], 11.0)]), M2)
+    locked, release = threading.Event(), threading.Event()
+
+    def writer_holds():
+        with fileio.FileLock(_mstate_path("1D", MS2).with_suffix(".lock")):
+            locked.set()
+            release.wait(30)
+    held_by = threading.Thread(target=writer_holds, daemon=True)
+    held_by.start()
+    locked.wait(10)
+    t_read = time.perf_counter()
+    before_writer = list(read("1D", "A", 0, END, M2, MS2)["c"])
+    t_read = time.perf_counter() - t_read
+    sessions_read = _settled_sessions("1D", "A", M2, MS2)
+    release.set()
+    held_by.join(10)
+    chk("A READER NEVER WRITES THE MARKET'S STORE: the pack has a new session and the writer holds the lock - a read answers at once from the last state, the session absent, the state not moved",
+        before_writer == [10.0] and t_read < 5.0 and sessions_read == [d[0]] and sorted(market_state("1D", MS2)["held"]) == [d[0]], (before_writer, t_read, sessions_read))
+    refresh_market("1D", M2, MS2)
+    chk("...and once the refresh's process has taken it in, the session reads", list(read("1D", "A", 0, END, M2, MS2)["c"]) == [10.0, 11.0], list(read("1D", "A", 0, END, M2, MS2)["c"]))
     # THE FROZEN WORLD (2026-10-31): a proving instance (exchange_time pinned) reads the machine's files as they are - never brought up to
     # the archive, never written - and every read, every session's asked moment, is cut at its moment; no tail is its
     was = XT._PINNED
@@ -1171,8 +1199,9 @@ def _selftest():
         c1, (list(fz["c"]), want))
     chk("...each session's asked moment is the machine's fact, read as it stands (a reader's cut bounds how far the data reaches - capping the fact had left the last candle unreached), and the file has no tail of the instance's", c2)
     chk("...the whole market's pack is not taken in: its state as it stands, no security's file written, its later session unread", c3, list(fm["c"]))
+    refresh_market("1D", M, MS)                                  # the refresh's process takes the market's later session in
     after, am = read("1m", "R", 0, END, A, S), read("1D", "A", 0, END, M, MS)
-    chk("...unpinned, the same reads bring the files up to the archive (the correction read and logged; the market's later session appended)",
+    chk("...unpinned, a security's file is brought up at its read and the market's by its refresh (the correction read and logged; the market's later session appended)",
         99.0 in list(after["c"]) and fix_seq(S) == seq0 + 1 and list(am["c"]) == [10.0, 11.5, 12.0, 13.0, 14.0], (list(after["c"]), list(am["c"])))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails

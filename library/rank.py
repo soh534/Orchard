@@ -78,14 +78,14 @@ def _ranks(vals, member):
     return out
 
 
-def table(spec, size, parts=_c.SESSION, matrix=None):
-    """THE RANK OF EVERY MEMBER AT EVERY CANDLE of `size` over the whole history: the ordering of the line's one table over the set
+def table(spec, size, parts=_c.SESSION, matrix=None, upto=None):
+    """`upto`: the moment read up to (facts.table: a past moment reads nothing live). THE RANK OF EVERY MEMBER AT EVERY CANDLE of `size` over the whole history: the ordering of the line's one table over the set
     (facts.table - every member's line as of each candle), once per (spec, size, parts) per world: {ids, row, starts, ends, rank}."""
     import facts as _f
     import indicators as I
     spec = I.resolve(spec)                                     # kept by what it reads: a changed saved line is another table
     kind, line = split(spec)
-    T = _f.table(line, kind, size, parts, matrix or MATRIX)
+    T = _f.table(line, kind, size, parts, matrix or MATRIX, upto=upto)
     key = (spec, T["key"])                                     # the table it ranks, by that table's own key (the reply its later candles were read from)
     hit = _TABLES.get(key)
     if hit is not None:
@@ -96,7 +96,7 @@ def table(spec, size, parts=_c.SESSION, matrix=None):
 
 def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION, matrix=None):
     """THE NAME'S RANK AT EACH CANDLE of `size` over [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the rank alone."""
-    T = table(spec, size, parts, matrix)
+    T = table(spec, size, parts, matrix, upto=t1)
     i = T["row"].get(name)
     starts, ends = T["starts"], T["ends"]
     if i is None:
