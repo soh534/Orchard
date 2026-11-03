@@ -34,10 +34,16 @@ _SPEC = re.compile(r"^rank~u([a-z0-9]+)\((.+)\)$")
 _TABLES = Memo(8)                                 # (spec, size, parts, the world's mtime) -> the table: the whole history, once per process (memo.py: the request threads share it)
 
 
-@functools.lru_cache(maxsize=None)
 def split(spec):
-    """'rank~usp500(sma:50(dollars))' -> ('sp500', 'sma:50(dollars)'); None when not a rank spec; a bad universe or line refused by name.
-    A pure reading of the string, memoized (2026-10-24: the engine asked it at every candle fetch)."""
+    """'rank~usp500(sma:50(dollars))' -> ('sp500', 'sma:50(dollars)'); None when not a rank spec; a bad universe or line refused by name. A saved
+    line's name in it is expanded first (indicators.resolve): what is memoized is the reading of the expanded string, which is pure."""
+    import indicators as I
+    return _split(I.resolve(spec))
+
+
+@functools.lru_cache(maxsize=None)
+def _split(spec):
+    """A pure reading of the string, memoized (2026-10-24: the engine asked it at every candle fetch)."""
     m = _SPEC.match(spec) if isinstance(spec, str) else None
     if m is None:
         return None
@@ -75,6 +81,8 @@ def table(spec, size, parts=_c.SESSION, matrix=None):
     """THE RANK OF EVERY MEMBER AT EVERY CANDLE of `size` over the whole history: the ordering of the line's one table over the set
     (facts.table - every member's line as of each candle), once per (spec, size, parts) per world: {ids, row, starts, ends, rank}."""
     import facts as _f
+    import indicators as I
+    spec = I.resolve(spec)                                     # kept by what it reads: a changed saved line is another table
     kind, line = split(spec)
     T = _f.table(line, kind, size, parts, matrix or MATRIX)
     key = (spec, T["key"])                                     # the table it ranks, by that table's own key (the reply its later candles were read from)

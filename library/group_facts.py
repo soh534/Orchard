@@ -44,6 +44,8 @@ _TABLES = Memo(8)                                 # the group facts' tables kept
 def split(spec):
     """('rank', grouping, 'sma:50(dollars)') for 'rank~g<T>(sma:50(dollars))'; ('breadth', grouping, 50); ('group', grouping, None); None when
     not a group fact; a wrong shape refused by name."""
+    import indicators as I
+    spec = I.resolve(spec)
     m = _SPEC.match(spec) if isinstance(spec, str) else None
     if m is None:
         return None
@@ -216,6 +218,8 @@ def _share(close, avg, grp, count):
 def table(spec, size, parts=_c.SESSION):
     """THE FACT FOR EVERY NAME OF THE GROUPING'S SET AT EVERY CANDLE of `size`, the whole history, once per (spec, size, parts) per world."""
     import facts as _f
+    import indicators as I
+    spec = I.resolve(spec)                                                     # kept by what it reads: a changed saved line is another table
     ds = dq._load()
     reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): its tables read through that moment
     key = (spec, size, parts, ds["mtime"], id(_g.MATRIX), id(_f.MATRIX), reach)
@@ -228,7 +232,6 @@ def table(spec, size, parts=_c.SESSION):
     outers, base = base
     if outers:
         raise ValueError("%s: the machines over a %s are the engine's - ask for the base %r" % (spec, split(base)[0], base))
-    import indicators as I
     core = base
     while not is_spec(core):                                                   # the machines over a group's line ride inside the base: the fact is the innermost
         core = I.split_of(core)[1]

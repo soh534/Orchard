@@ -30,6 +30,7 @@ grouping without its moment - a recipe, never a list:
 
 Run: python groups.py (rigs on matrices built in memory)."""
 import hashlib
+import re
 import sys
 import threading
 
@@ -67,6 +68,9 @@ def check(g):
         raise ValueError("a basket grouping's per is a count of names a box holds (1 or more): %r" % (g["per"],))
     if g["g"] in ("cluster", "basket", "super"):
         XT.size_of(g["res"])                                                  # a candle size, or refused naming it
+    if g["g"] == "basket" and "$" in g["line"]:                               # A BASKET'S LINE NAMING A SAVED LINE (2026-11-04): the grouping is what it reads now, its tables kept by that (indicators.resolve)
+        import indicators as I
+        g = dict(g, line=I.resolve(g["line"]))
     if g["g"] == "cluster" and g.get("cadence") not in (None, ""):
         XT.size_of(g["cadence"])                                              # THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): a cadence, a size of its own - the tree re-formed at the close of each of its slots
     return g
@@ -74,6 +78,18 @@ def check(g):
 
 def tag(g):
     return "~g" + sel.packed(check(g))
+
+
+_TAG = re.compile(r"~g[A-Za-z0-9_\-]+")
+
+
+def tags_resolved(spec):
+    """A SPEC WITH ITS GROUPINGS AS THEY READ NOW (2026-11-04): a tag whose recipe's line names a saved line, written again with that line expanded (check),
+    so what is kept under this spec moves with the definition; any other tag stands as it was written."""
+    def one(m):
+        g = sel.unpacked(m.group(0)[2:])
+        return tag(g) if isinstance(g, dict) and "$" in str(g.get("line") or "") else m.group(0)
+    return _TAG.sub(one, spec)
 
 
 def of_tag(t):

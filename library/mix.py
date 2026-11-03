@@ -25,6 +25,7 @@ sleeve, the ledger reconciled to the curve less the interest) and each sleeve's 
   combine(G, sleeves, a, b, reset, borrowing) -> (bt, ledger, extras)      the arithmetic on books already run (the rigs call it)
 
 Run: python mix.py (rigs on constructed books and a hand grid)."""
+import json
 import sys
 
 import numpy as np
@@ -116,6 +117,16 @@ def rename(old, new, m, path=None):
 
 
 # ---------------------------------------------------------------- the arithmetic
+def reads(name, path=None):
+    """WHAT A MIX'S RUN READS, for the key its reply is kept by (2026-11-04): the mix as saved and each sleeve's rule as its saved strategy states it now,
+    every saved line it names expanded - a sleeve replaced or a line it names changed is another run."""
+    import indicators as I
+    import saved_strategies
+    M = every(path).get(name)
+    saved = saved_strategies.every()
+    return json.dumps([M, {sl["name"]: I.resolve((saved.get(sl["name"]) or {}).get("spec")) for sl in (M or {}).get("sleeves", ())}], sort_keys=True)
+
+
 def _inv(h):
     """A sleeve's invested share at a close from what its book holds there: 0 flat; a slot book's {key: share}; one book's {.., w}."""
     if not h:
@@ -441,6 +452,25 @@ def _selftest():
         chk("THE STORE: a mix saved under its name, read back whole; RENAMED it moves - the edited content under the new name, the old gone - in one write; a rename onto a saved name, or of a mix not saved, refused by name; deleted by name; a nameless save refused",
             got == {"the frontier": m} and moved == {"the frontier 2": m2} and refused(lambda: rename("the frontier 2", "other", m2, p)) and refused(lambda: rename("nobody", "x", m2, p))
             and delete("the frontier 2", p) == {"other": m} and delete("other", p) == {} and refused(lambda: save("", m, p)), (got, moved))
+        import lines as LN
+        import rules as RL
+        import saved_strategies as SS
+        pl, ps, pm = Path(td) / "lines.json", Path(td) / "strategies.json", Path(td) / "mix.json"
+        rec = lambda spec: {"lines": {"hand": {"spec": spec, "words": "hand", "holes": [{"hole": "n", "words": "candles", "usual": 2}]}}, "removed": []}
+        row = {"exec": "next_open", "while": [{"src": "$hand:2", "what": "above", "obj": {"num": 0}}]}
+        spec_ = RL.encode({"buy": [row], "sell": [row]})
+        pl.write_text(json.dumps(rec("sum:{n}(flow)")), encoding="utf-8")
+        ps.write_text(json.dumps({sl_["name"]: {"spec": spec_} for sl_ in m["sleeves"]}), encoding="utf-8")
+        save("hand", m, pm)
+        was = LN.PATH, SS.PATH
+        LN.PATH, SS.PATH = pl, ps
+        try:
+            r0 = reads("hand", pm)
+            pl.write_text(json.dumps(rec("sum:{n}(dollars)")), encoding="utf-8")
+            r1 = reads("hand", pm)
+        finally:
+            LN.PATH, SS.PATH = was
+        chk("WHAT A MIX'S RUN READS moves with a saved line a sleeve names (the key its reply is kept by: a changed definition is another run)", r0 != r1 and "$" not in r0, (r0, r1))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

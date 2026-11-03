@@ -1255,11 +1255,11 @@ def _take_of(metric):
     None for a line it does not take from its members (one read from prices alone) or a measure that is no line of the language."""
     import derivations
     import facts as _f
+    import lines as _sl
     import rules as _rl
     if metric in derivations._METRICS or metric in derivations._WHOLE:
         return None                                                   # a measure with its own code (not yet a line of the language): no territory meaning by this rule
-    t = derivations.LANGUAGE_TEMPLATES.get(metric)
-    spec = t["spec"].replace("%d", "2") if t else (metric if _f.value_spec(metric) else None)
+    spec = _sl.usual(metric) if _sl.holds(metric) else (metric if _f.value_spec(metric) else None)
     if spec is None:
         return None
     try:
@@ -1279,8 +1279,9 @@ def group_scores(S, kind, metric, am, bm, res=None):
       marketcap - the sum of the SAME per-name values /derive serves (parity by construction)
       a line of the language (a preset or a custom measure) that reads whole candles - its members' values taken as the line says (2026-11-02,
       rules.group_take): an amount's sum (net flow, dollar volume), a rate's mean"""
+    import lines as _sl
     am, bm, res = int(am), int(bm), res or S.res
-    key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, metric, am, bm, res, _c.known_by(bm))   # the reply the window's candles past the final moment were read from (2026-11-01)
+    key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, _sl.stamp(metric), am, bm, res, _c.known_by(bm))   # the reply the window's candles past the final moment were read from (2026-11-01)
     hit = _GS.get(key)
     if hit is not None:
         return hit

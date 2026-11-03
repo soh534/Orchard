@@ -558,15 +558,44 @@ def decode(spec):
         raise ValueError(f"not a rule spec: {spec[:40]!r}")
     raw = spec[5:]
     try:
-        rule = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+        text = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+        rule = json.loads(text)
     except Exception as e:
         raise ValueError(f"unreadable rule spec ({type(e).__name__})")
-    return check(rule)
+    return check(_named_rows(rule) if ("$" in text or "~g" in text) else rule)
 
 
 def encode(rule):
     import base64, json
     return "rule:" + base64.urlsafe_b64encode(json.dumps(rule, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _named_rows(x):
+    """A rule with every line its rows name expanded (indicators.resolve): nothing under decode ever reads a saved line's name."""
+    import indicators as _ind
+    if isinstance(x, list):
+        return [_named_rows(v) for v in x]
+    if isinstance(x, dict):
+        return {k: (_ind.resolve(v) if (k == "src" and isinstance(v, str)) else _named_rows(v)) for k, v in x.items()}
+    return x
+
+
+def resolved(spec):
+    """A RULE NAMES SAVED LINES AS LINES DO (2026-11-04): its spec with every line its rows name expanded - the string its runs, its books and
+    their kept files are found by, so a changed definition is another run. A rule that names none is its own string, whatever wrote it (the
+    page's JSON and ours need not agree on a number's form); a ~c suffix stays after it."""
+    import base64, json
+    head, sep, tail = spec.partition("~")
+    raw = head[5:]
+    try:
+        text = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+        if "$" not in text and "~g" not in text:
+            return spec
+        rule = json.loads(text)
+    except Exception as e:
+        raise ValueError(f"unreadable rule spec ({type(e).__name__})")
+    named = _named_rows(rule)
+    return spec if named == rule else encode(named) + sep + tail
 
 
 # ---------------------------------------------------------------- the rigs ---

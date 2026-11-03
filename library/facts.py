@@ -16,6 +16,7 @@ a member's row through the door as records exact to their size (the door's clock
 
 Run: python facts.py (rigs on a matrix built in memory)."""
 import copy
+import functools
 import sys
 
 import numpy as np
@@ -107,6 +108,17 @@ def _stepped(M, spec, start=None):
     return out, after
 
 
+def _by_what_it_reads(fn):
+    """KEPT BY WHAT IT READS (2026-11-04): a spec reaches `fn` as its expansion (indicators.resolve), so a key made from it can never serve what a
+    changed saved line's old definition made."""
+    @functools.wraps(fn)
+    def read(spec, *a, **k):
+        import indicators as I
+        return fn(I.resolve(spec), *a, **k)
+    return read
+
+
+@_by_what_it_reads
 def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     """THE SPEC OVER THE SET AT THE SIZE, the whole history as far as the data reaches, in two pieces (2026-11-01, live tile numbers;
     the system's cost, piece C): the candles the store can no longer write, stepped once a final moment with each member's machine kept
@@ -160,7 +172,9 @@ def slot_at(T, b):
 def at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
     """{id: the spec's value as of the candle holding b, or None} over the set's members on that candle's trading day. A rank in a
     universe (rank.py) is the ordering of its line's table - read here as a value too."""
+    import indicators as I
     import rank as _rk
+    spec = I.resolve(spec)
     if _rk.is_spec(spec):
         R = _rk.table(spec, size, parts, matrix)
         T = table(_rk.split(spec)[1], _rk.split(spec)[0], size, parts, matrix)
@@ -252,6 +266,37 @@ def _selftest():
         "stepped on from copies - the same values as one stepping over the whole history (SMA 2, the dollar volume, a sum of it); asked again with the same reply: nothing laid; "
         "with the next reply: only the candles after the final ones laid again, the values the whole stepping's of the new data",
         ok1 and n1 == 6 and n1b == n1 and ok2 and len(new) == 1 and new[0][0] == int(st_[3]), (ok1, ok2, n1, n1b, new))
+    # KEPT BY WHAT IT READS (2026-11-04): a saved line's name is its expansion in the table's key, on a hand store
+    import json
+    import lines as _sl
+    import tempfile
+    from pathlib import Path
+    hand = Path(tempfile.mkdtemp(prefix="orchard-facts-")) / "lines.json"
+    rec = lambda spec: {"spec": spec, "words": "hand", "holes": [{"hole": "n", "words": "candles", "usual": 2}]}
+    hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(dollars)")}, "removed": []}), encoding="utf-8")
+    path_was = _sl.PATH
+    MATRIX = lambda ds, kind, floor, size, a, b, parts: mk(ds, kind, floor, size, a, b, parts)
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0}
+    _sl.PATH = hand
+    try:
+        _c.settled_through = lambda: int(en_[-1]) // 1_000_000
+        _c.known_by = lambda t: (int(t), "the reply")
+        _TABLES.clear()
+        _FINAL.clear()
+        T_named, T_plain = table("$hand:2", "sp500", "1D"), table("sum:2(dollars)", "sp500", "1D")
+        col = at("$hand:2", "sp500", "1D", int(en_[4]))
+        hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(volume)")}, "removed": []}), encoding="utf-8")
+        T_changed = table("$hand:2", "sp500", "1D")
+        chk("A SAVED LINE IN THE TABLE'S KEY: named or written it is one table, kept by its expansion; its definition changed, the key changes and the values are the new definition's - never the old table",
+            T_named is T_plain and T_named["key"][0] == "sum:2(dollars)" and col == at("sum:2(dollars)", "sp500", "1D", int(en_[4]))
+            and T_changed["key"][0] == "sum:2(volume)" and T_changed is not T_named and not np.array_equal(T_changed["vals"], T_named["vals"], equal_nan=True),
+            (T_named["key"][0], T_changed["key"][0]))
+    finally:
+        _sl.PATH = path_was
+        MATRIX = None
+        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        _TABLES.clear()
+        _FINAL.clear()
     refused = {}
     for bad in ("macd:12,26,9", "beta:63"):
         try:

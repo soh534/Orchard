@@ -17,6 +17,7 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import lines as _sl
 import world as _world
 from memo import Memo
 
@@ -547,14 +548,6 @@ def _m_dvspike(M, j0, j1, X):
     return pk
 
 
-LANGUAGE_TEMPLATES = {
-    "return": {"spec": "ret:%d", "words": "return", "usual": 21, "least": 1},        # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
-    "dollarvol": {"spec": "sum:%d(dollars)", "words": "dollar volume", "usual": 21, "least": 1},   # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
-    "smadist": {"spec": "close~%~sma:%d", "words": "distance to SMA", "usual": 50, "least": 1},
-    "netflow": {"spec": "sum:%d(flow)", "words": "net flow", "usual": 21, "least": 1},   # net flow (2026-11-02): each candle's money flow (indicators.flow_of: dollars at its VWAP, in or out by where it closed) summed over the window
-}
-                                                                       # treemap's two boxes, the chart's add menu, a chip's words and a basket's measure read this one table (%d the number, nothing else formatted); nothing on the page names a measure itself
-LANGUAGE = {k: (lambda t_: (lambda n: t_.replace("%d", str(int(n)))))(t["spec"]) for k, t in LANGUAGE_TEMPLATES.items()}
 _METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> value per name (NaN unknown)
     "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,
@@ -872,7 +865,7 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
     cal = _cal()
     a, b = int(a), int(b)
     parts, _pool = _c.parts_of_eth(eth)
-    key = (name, kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"], _c.known_by(b))   # the reply the candles past the final moment were read from
+    key = (_sl.stamp(name), kind, float(floor), res, a, b, (cw, cwres) if name == "rscrowd" else None, eth, ds["mtime"], _c.known_by(b))   # the reply the candles past the final moment were read from; a measure that is a saved line by what it reads now (lines.stamp)
     cw_ = (int(cw), cwres or res) if cw else None                 # the crowd window: a count of candles of its own size
     hit = _cache.get(key)
     if hit is not None:
@@ -886,12 +879,12 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
 
 def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, key, cw_):
     """compute's work for a missing measure - under its key's one build only."""
-    if name in LANGUAGE:                                               # a measure that is a line of the language: its table over the set, the column at the cursor
+    if _sl.holds(name):                                                # A MEASURE THAT IS A SAVED LINE (library/lines.py, 2026-11-04; the treemap's measures since 2026-10-21): over a window of n candles, its table over the set, the column at the cursor
         import facts as _f
         n = XT.count(cal, a, b, res, parts)
         if n < 1:
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
-        return _cache.put(key, _f.at(LANGUAGE[name](n), kind, res, b, parts))
+        return _cache.put(key, _f.at(_sl.over_window(name, n), kind, res, b, parts))
     if name not in _WHOLE and name not in _METRICS:
         import facts as _f
         if _f.value_spec(name):
