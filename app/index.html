@@ -971,7 +971,7 @@
     </span>
     <span id="indChips"></span><button id="indClear" style="display:none" title="remove every indicator and strategy on the chart">remove all</button>
     <span class="addind">
-      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="crsi">Connors RSI</option><option value="ibs" title="INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high">IBS</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="ret" title="THE RETURN OVER n CANDLES (the treemap's return, the language's ret:n): the change of its line from n candles back, a share">return over n candles</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sum" title="THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'">sum over n candles</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></optgroup><optgroup label="strategies"><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></optgroup></select>
+      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="crsi">Connors RSI</option><option value="ibs" title="INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high">IBS</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="ret" title="THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share"></option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sum" title="THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'">sum over n candles</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></optgroup><optgroup label="strategies"><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></optgroup></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
       <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings chip or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option><option value="vw">swings read: VWAP</option></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
@@ -1320,19 +1320,24 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
                    cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
                    vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 
-METRICS.smadist = { label: "Distance to SMA", signed: true, winFree: true, param: ["period", 50], spec: n => _language.smadist ? _language.smadist.replace("%d", String(n)) : null };   // its spec is the language's template (derivations.LANGUAGE, served by /machines): one definition
+METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["period", 50], spec: n => _language.smadist ? _language.smadist.spec.replace("%d", String(n)) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
 function metricWin(sel) {                          // A MEASURE WITH A NUMBER OWNS ITS WINDOW (2026-10-22): its count is the typed period, its size the standard dropdown beside it - the window sent, the legend's words and the cursor's legal range read this one; null for a measure without a number
   const m = METRICS[document.getElementById(sel).value]; if (!m || !m.param) { return null; }
   const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= 2 ? n : m.param[1]);
 }
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
-for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
+function metricBoxes() {
   for (const sel of ["sizeMetric", "colorMetric"]) {
-    if (k === "cmw" && sel !== "sizeMetric") { continue; }   // SIZE only: colouring by it would just restate the grouping
-    const o = document.createElement("option"); o.value = k; o.textContent = m.label;
-    document.getElementById(sel).appendChild(o);
+    const el = document.getElementById(sel), have = new Set([...el.options].map(o => o.value));
+    for (const k of Object.keys(METRICS)) {
+      if (have.has(k) || (k === "cmw" && sel !== "sizeMetric")) { continue; }   // SIZE only: colouring by it would just restate the grouping
+      const o = document.createElement("option"); o.value = k; el.appendChild(o);
+    }
+    for (const o of el.options) { o.textContent = METRICS[o.value].label; }
+    [...el.options].sort((a, b) => a.textContent.localeCompare(b.textContent)).forEach(o => el.appendChild(o));
   }
 }
+metricBoxes();
 document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
 
@@ -2416,7 +2421,7 @@ const CANDLE_PARTS = [["open", "open", "price"], ["high", "high", "price"], ["lo
 const partWords = q => (CANDLE_PARTS.find(x => x[0] === q) || [q, q])[1];
 const PART_RE = new RegExp("^(" + CANDLE_PARTS.map(x => x[0]).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 const GROUP_KINDS = [["cluster", "cluster", "clusters"], ["basket", "basket", "baskets"], ["sector", "sector", "sectors"], ["super", "supercluster", "superclusters"]];
-stateRaw({ _language: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE, served by /machines): {measure: its spec template, %d the number} - read by the treemap's presets and a basket's measure alike
+stateRaw({ _language: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE_TEMPLATES, served by /machines): {measure: {spec (%d the number), words, usual}} - read by the treemap's presets, the chart's menu, a chip's words and a basket's measure alike (ONE WORD FOR ONE FACT, 2026-11-03)
 function grpDefault(g) {
   const set = $("mapUniverse").value || "sp500";
   if (g === "cluster" || g === "super") { return { g, set, window: mapLife() ? "all" : (Math.abs(+$("cmWindow").value) || 126), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCadOn").checked ? { cadence: $("cmCad").value || "1W" } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
@@ -2426,7 +2431,7 @@ function grpDefault(g) {
 function grpRecipe(grp) {                            // the server's form of a grouping (library/groups.py), or null while unfinished
   if (!grp || !grp.g || !grp.set) { return null; }
   if (grp.g === "cluster" || grp.g === "super") { return (grp.window === "all" || grp.window >= 2) && grp.res ? { g: grp.g, set: grp.set, window: grp.window === "all" ? "all" : Math.round(grp.window), res: grp.res, ...(grp.g === "cluster" && grp.cadence ? { cadence: grp.cadence } : {}) } : null; }
-  if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: t.replace("%d", String(Math.round(grp.n))), res: grp.res, per: Math.round(grp.per) } : null; }
+  if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: t.spec.replace("%d", String(Math.round(grp.n))), res: grp.res, per: Math.round(grp.per) } : null; }
   return grp.g === "sector" ? { g: "sector", set: grp.set } : null;
 }
 function grpTag(grp) {                               // '~g<recipe>': the one recipe encoding (selection.packed - canonical JSON, url-safe base64, no padding)
@@ -2477,7 +2482,7 @@ const POS_PARTS = [["entry", "entry price"], ["sold", "share sold"], ["held", "c
 const TRADE_PARTS = [["gain", "gain %"]];            // THE LAST TRADE'S PART (2026-10-18): its gain in percent
 const EXEC_LINE = { resting: "rests at its level", next_open: "at the next open", at_close: "at the close" };   // a line's execution, as its header says it   // where a line is read: n of its candles, from k of them back
 stateRaw({ _machines: {} });                                                        // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
-fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; srcCtl();
+fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; languageLanded(); srcCtl();
 }).catch(() => {});
 savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
 function indSizeOf(d) {
@@ -3008,6 +3013,7 @@ function homeOf(d) {                                 // WHERE A CHIP DRAWS (2026
 function daysMade(d) { return d.unit === "d" || d.lateUnit === "d"; }   // made with a period counted in days (before 2026-10-08): not converted - its label says to remove it and add it again
 function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
+  if (_language[d.key]) { return _language[d.key].spec.replace("%d", String(d.period)); }   // a measure of the language as a chip (2026-11-03): the table's spec with its number
   if (CANDLE_PARTS.some(([q]) => q === d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)); }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
@@ -4011,11 +4017,13 @@ function swBBLbl(d) { return d.bb ? " \u00b7 outside Bollinger " + d.bb.n + "\u0
 function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + " candles" : ""; }
 function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
 function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a person says it - the server's words (/calendar words: exchange_time.words)
-function indLabel(d) {                            // chip + pane label: its own, the line it is of, and where it lives when that is another source
-  const s = indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? " of " + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
+function indLabel(d) {                            // chip + pane label: its own, the line it is of, and where it lives when that is another source - or a measure's words when its line is a measure's (ONE WORD FOR ONE FACT, 2026-11-03: "net flow 21", never "sum 21 of money flow")
+  const W = languageWords(d);
+  const s = W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? " of " + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s;
 }
 function indLabelOwn(d) {
+  if (_language[d.key]) { return _language[d.key].words + " " + d.period; }   // a measure of the language as a chip (2026-11-03): the table's words
   if (CANDLE_PARTS.some(([q]) => q === d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
@@ -4044,7 +4052,7 @@ function indLabelOwn(d) {
   if (d.key === "rule") { return "strategy \u00b7 " + (d.saved ? d.saved + (savedEdited(d) ? " \u00b7 edited" : "") : ruleText(d)) + (ruleOld(d) ? " \u00b7 " + ruleOldWhy(d) + " - remove it and add it again" : ruleExecWords(d)); }
   if (d.key === "rangepct") { return "range % " + d.period; }
   if (d.key === "dvol") { return "$ volume " + d.period; }
-  if (d.key === "sum") { return "sum " + d.period; }   // "sum 21 of money flow" = net flow over 21 candles (the treemap's net flow, 2026-11-02)
+  if (d.key === "sum") { return "sum " + d.period; }   // a sum of a line no measure names; a sum of money flow is net flow and a sum of dollar volume the window's dollar volume - the measure's words, through languageWords (2026-11-03)
   if (d.key === "ret") { return "return " + d.period; }
   if (d.key === "beta") { return "beta " + d.period; }
   if (d.key === "wiggle") { return "wiggle (lifetime)"; }
@@ -5001,10 +5009,36 @@ function swUnitSel() { const uv = $("indUnit").value, auto = uv.indexOf("auto") 
 function swingParamLbl() { const us = swUnitSel(); $("indPeriod").style.display = $("indPeriodLbl").style.display = us.auto ? "none" : ""; $("indPeriodLbl").textContent = us.unit === "pct" ? "thr" : "k"; }
 $("indUnit").addEventListener("change", () => { const v = addType(); if (v === "swings" || v === "swbreak" || v === "swturn") { swingParamLbl(); } });
 const READER_PARAM = { swings: ["thr %", 2], swbreak: ["thr %", 2], swturn: ["thr %", 2] };   // the readers' and the set lines' one number (not machines of the language): what it means, its usual value
-function machineParams(v) {                          // THE NUMBERS A TYPE TAKES - [[what it means, its usual value] ...] - from the registry (indicators.PARAMS via /machines, the one place, 2026-10-21) or the readers' own table
+function machineParams(v) {                          // THE NUMBERS A TYPE TAKES - [[what it means, its usual value] ...] - from the registry (indicators.PARAMS via /machines, the one place, 2026-10-21), the language's table (a measure's count of candles and its usual) or the readers' own table
   const m = _machines[v];
   if (m && m.params && m.params.length) { return m.params; }
+  if (_language[v]) { return [["candles", _language[v].usual]]; }
   return READER_PARAM[v] ? [READER_PARAM[v]] : [];
+}
+function indicatorMenu() {
+  const sel = $("indType"), grp = sel.querySelector('optgroup[label="indicators"]'), was = sel.value;
+  [...grp.children].sort((a, b) => a.textContent.localeCompare(b.textContent)).forEach(o => grp.appendChild(o));
+  if (was) { sel.value = was; }
+}
+indicatorMenu();
+function languageLanded() {
+  const grp = $("indType").querySelector('optgroup[label="indicators"]');
+  for (const [k, t] of Object.entries(_language)) {
+    t.re = new RegExp("^" + t.spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("%d", "(\\d+)") + "$");   // the measure's spec with any number: a chip whose line matches it wears the measure's words (languageWords)
+    if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param) { METRICS[k].param = [METRICS[k].param[0], t.usual]; } }
+    const machine = (t.spec.match(/^([a-z][a-z0-9]*):%d$/) || [])[1], v = machine || k;
+    if (!machine) { IND_SERVER[k] = "pane"; }
+    let o = [...grp.children].find(x => x.value === v);
+    if (!o) { o = document.createElement("option"); o.value = v; grp.appendChild(o); }
+    o.textContent = t.words;
+  }
+  metricBoxes(); indicatorMenu(); syncAddRow();
+}
+function languageWords(d) {                          // the words of the measure whose line this chip is - the table's, with the chip's number (a sum of money flow IS net flow, 2026-11-03) - or null for a line no measure names
+  const s = indSpecLine(d, 0, 10);
+  if (!s) { return null; }
+  for (const t of Object.values(_language)) { const m = t.re ? s.match(t.re) : null; if (m) { return t.words + " " + m[1]; } }
+  return null;
 }
 function syncAddRow() {
   const v = addType(), macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";

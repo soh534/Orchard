@@ -1244,7 +1244,7 @@ def _take_of(metric):
     if metric in derivations._METRICS or metric in derivations._WHOLE:
         return None                                                   # a measure with its own code (not yet a line of the language): no territory meaning by this rule
     t = derivations.LANGUAGE_TEMPLATES.get(metric)
-    spec = t.replace("%d", "2") if t else (metric if _f.value_spec(metric) else None)
+    spec = t["spec"].replace("%d", "2") if t else (metric if _f.value_spec(metric) else None)
     if spec is None:
         return None
     try:
