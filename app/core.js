@@ -115,22 +115,41 @@ function derive(fn) {                                // A VIEW-MODEL: recomputed
 
 const _pending = new Set();
 let _frame = 0, _frameTo = 0, _viewSeq = 0;
+const PERF = { frames: [], long: [], ring: [] };
+const PERF_KEEP = 60, PERF_SLOW_MS = 50;
+let _flushCost = null;                               // the frame being measured: {fam: {family: {n, vm, draw, drawn}}, top: [[vm, draw, view]]}
+try { new PerformanceObserver(l => { for (const e of l.getEntries()) { PERF.long.push({ t: Math.round(performance.timeOrigin + e.startTime), ms: Math.round(e.duration) }); } if (PERF.long.length > PERF_KEEP) { PERF.long.splice(0, PERF.long.length - PERF_KEEP); } }).observe({ entryTypes: ["longtask"] }); } catch (e) {}   // a browser without it has only the frames
 const VIEWS = new Set();                             // every live view, for the suite and the ring
 function _schedule() {                               // the next frame - or, where frames are frozen (a hidden or headless tab), a timer's turn: whichever comes first draws
   if (_frame || _frameTo) { return; }
-  _frame = requestAnimationFrame(flush); _frameTo = setTimeout(flush, 100);
+  _frame = requestAnimationFrame(() => flush(FRAME_BUDGET_MS)); _frameTo = setTimeout(() => flush(FRAME_BUDGET_MS), 100);
+}
+// its structure in its draw and leaves here how to measure it and how to paint it. After every view has written, the frame measures all that wait (one layout: no write between the reads) and paints them, those on screen first; a frame on the
+// clock stops at its budget and the next goes on (input is served between); flush() called by hand paints all. A newer paint under a key replaces the one waiting: only the latest picture is drawn.
+const _paints = new Map();                            // key -> {measure, paint, on}
+const FRAME_BUDGET_MS = 40;
+function afterLayout(key, measure, paint) { _paints.delete(key); _paints.set(key, { measure, paint, on: null }); _schedule(); }
+function perfPart(part, ms) { if (_flushCost) { _flushCost.parts[part] = (_flushCost.parts[part] || 0) + ms; } }   // a part of a draw, in the frame being measured
+function _costOf(fam, name, vm, draw) {               // a view's part of the frame being measured
+  if (!_flushCost) { return; }
+  const f = _flushCost.fam[fam] || (_flushCost.fam[fam] = { n: 0, vm: 0, draw: 0, drawn: 0 });
+  f.n++; f.vm += vm; f.draw += draw; if (draw > 0) { f.drawn++; }
+  if (vm + draw > 20) { _flushCost.top.push([Math.round(vm), Math.round(draw), name]); }
 }
 function uiView(name, vmOf, draw) {                    // A VIEW: draw(vm) runs when its view-model changed - once a frame at most, the DOM written from the view-model alone
   const vmc = typeof vmOf === "function" ? derive(vmOf) : vmOf, vmFn = typeof vmOf === "function" ? vmOf : () => vmOf.value;
   const v = { name, vmc, vmFn, draw, drawn: NONE, draws: 0, dead: false, err: null, seq: ++_viewSeq };   // seq: views are drawn in the order they were made (a chart's picture before its cursor)
+  const fam = name.split(" ")[0];                    // the family it is counted under (a chart's picture: "chart", its cursor: "cursor")
   const run = () => {
+    const t0 = performance.now();
     const m = vmc.value;                             // tracked: the view follows its view-model
-    if (m === v.drawn) { return; }
+    const t1 = performance.now();
+    if (m === v.drawn) { _costOf(fam, name, t1 - t0, 0); return; }
     v.drawn = m;
     pauseTracking(); _drawing = v.name;              // the draw reads nothing else: what it shows is its view-model (a read of state besides it is recorded)
     try { draw(m); v.draws++; v.err = null; }
     catch (e) { v.err = e; throw e; }                // recorded on the view; the frame draws the others, then throws it
-    finally { _drawing = null; resetTracking(); }
+    finally { _drawing = null; resetTracking(); _costOf(fam, name, t1 - t0, performance.now() - t1); }
   };
   v.effect = new ReactiveEffect(run);
   v.effect.scheduler = () => { if (!v.dead) { _pending.add(v); _schedule(); } };   // something it read may have changed: drawn at the frame, if its view-model did
@@ -180,18 +199,46 @@ function need(name, fn) {                            // A NEED: what the state r
 }
 const FRAME_READS = [];                              // WHAT THE FRAME READS OF THE PAGE BEFORE IT DRAWS (a box's size): the layout's facts become state at the frame's start, whether or not the browser has said they changed
 function frameRead(fn) { FRAME_READS.push(fn); }
-function flush() {                                   // THE FRAME: the page's boxes read, the needs asked, then every pending view drawn, in the order asked; what one asks or draws for another runs in this flush too
+function flush(budget) {                             // THE FRAME: the page's boxes read, the needs asked, then every pending view drawn, in the order asked; what one asks or draws for another runs in this flush too
   if (_frame) { cancelAnimationFrame(_frame); _frame = 0; }
   if (_frameTo) { clearTimeout(_frameTo); _frameTo = 0; }
   let first = null;
   const go = f => { try { f(); } catch (e) { if (!first) { first = e; } } };   // one that throws does not stop the others
+  const t0 = performance.now(); let tNeeds = 0;
+  _flushCost = { fam: {}, top: [], parts: {} };
+  const tr = performance.now();
   for (const f of FRAME_READS) { go(f); }
+  perfPart("reads", performance.now() - tr);
+  const tPass = performance.now();
   for (let guard = 0; (_needPending.size || _pending.size) && guard < 100; guard++) {
     const needs = [..._needPending]; _needPending.clear();
+    const tn = performance.now();
     for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
+    tNeeds += performance.now() - tn;
     if (_needPending.size) { continue; }
     const list = [..._pending].sort((p, q) => p.seq - q.seq); _pending.clear();
     for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
+  }
+  perfPart("pass", performance.now() - tPass);          // the needs and the views, the reads their view-models make included: what the families' own times leave out
+  if (_paints.size) {
+    const tm = performance.now();
+    for (const it of _paints.values()) { if (it.on === null) { go(() => { it.on = !!it.measure(); }); } }   // one layout: nothing is written between these reads
+    perfPart("measure", performance.now() - tm);
+    const tp = performance.now(), stop = typeof budget === "number" ? tp + budget : Infinity;
+    const order = [..._paints.entries()].sort((p, q) => (q[1].on ? 1 : 0) - (p[1].on ? 1 : 0));   // those on screen first, in the order asked (a chart before its cursor)
+    for (const [k, it] of order) {
+      if (performance.now() >= stop) { break; }
+      _paints.delete(k);
+      go(it.paint);
+    }
+    perfPart("paint", performance.now() - tp);
+    if (_paints.size) { _schedule(); }
+  }
+  const ms = performance.now() - t0, C = _flushCost; _flushCost = null;
+  if (ms >= PERF_SLOW_MS) {
+    const fam = {}; for (const [k, f] of Object.entries(C.fam)) { fam[k] = { n: f.n, drawn: f.drawn, vm: Math.round(f.vm), draw: Math.round(f.draw) }; }
+    PERF.frames.push({ t: Date.now(), ms: Math.round(ms), needs: Math.round(tNeeds), parts: Object.fromEntries(Object.entries(C.parts).map(([k, v]) => [k, Math.round(v)])), fam, top: C.top.sort((p, q) => (q[0] + q[1]) - (p[0] + p[1])).slice(0, 5) });
+    if (PERF.frames.length > PERF_KEEP) { PERF.frames.shift(); }
   }
   if (first) { throw first; }                        // AN ERROR TRAVELS UP UNTOUCHED: after the frame, to whoever asked for it (the page's error handler, the suite's catch)
 }

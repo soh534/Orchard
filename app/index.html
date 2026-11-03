@@ -651,6 +651,7 @@
   #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }   /* the panes keep a readable height (2026-10-07): when they outgrow a short chart the body scrolls */
   .cpane { display: flex; flex-direction: column; flex: 0 0 auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT, 2026-10-31): header, price, volume, subpanes, grip; a stacked block has its own height (the grip), the panes share it by their weights */
   .cpane.shared { flex: 1 1 0; min-height: 0; height: auto !important; }   /* THE SINGLE CHART'S LIST SHARES THE AREA (2026-10-31): the single chart and its companions are flex children of the chart area, each weighted by its panes (flex-grow set per block) */
+  .cpane:not(.shared) { contain: strict; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (2026-11-03, the flight recorder: a frame that drew one chart of the stack spent 500-700 ms in layout, the whole stack laid out again): its height is its own (the grip's), nothing in it changes anything outside it, so the browser lays out the block that changed and no other */
   .cpane.lead { border-bottom: 0; }
   .cpane.lead.shared > .chdr, .cpane.shared > .cgrip { display: none; }   /* the single chart's own header is the page's; a stack's lead (SPY) names itself like every block */   /* the single chart is named by the page header; a shared block's height is the area's share, no grip */
   .chdr { font-size: 11px; color: var(--ink-3); padding: 3px 6px 1px; flex: 0 0 auto; }
@@ -1891,6 +1892,12 @@ const _sizeObs = new ResizeObserver(entries => {
 stateNames({ _mapBox: { w: 0, h: 0 } });           // THE TREEMAP'S BOX (THE PASS READS NO LAYOUT): the picture is laid out in it
 const _boxEls = new Map();                         // element -> its box as state {w, h} (boxOf): a panel laid out in its box reads it here, never the page
 function boxOf(el) { if (!_boxEls.has(el)) { _boxEls.set(el, reactive({ w: el.clientWidth, h: el.clientHeight })); _sizeObs.observe(el); } return _boxEls.get(el); }
+function chartBoxTake(ch) {                          // A CHART'S PANES' SIZES, THE ONE READ OF THEM (2026-11-03): at the frame's start (boxesTake) and after the frame's charts wrote their structure (chartMeasure) - each pane's _box is what plotPane draws at, ch._boxSig what they were last read as; -> they changed
+  const sig = [ch.price, ch.vol, ...ch.subs].map(p => { const w = p.clientWidth, h = p.clientHeight; p._box = { w, h }; return w + "x" + h; }).join(",");
+  if (sig === ch._boxSig) { return false; }
+  ch._boxSig = sig; ch.rx.w = ch.price._box.w; ch.rx.h = ch.price._box.h;
+  return true;
+}
 function boxesTake() {                             // EVERY BOX THAT IS STATE, AS IT STANDS: the treemap's, and each chart's panes (its record's version moves when any of them changed size) - read at every frame's start and when the browser says a box changed (a hidden tab's frames are frozen and its resize notices with them: the old pass read the size at every draw)
   if (_dockDragging) { return; }                   // a divider drag is a projection: the boxes are taken at its release
   const el = svg.node(), w = el.clientWidth, h = el.clientHeight;
@@ -1898,8 +1905,7 @@ function boxesTake() {                             // EVERY BOX THAT IS STATE, A
   for (const [el, bx] of _boxEls) { const w2 = el.clientWidth, h2 = el.clientHeight; if (bx.w !== w2 || bx.h !== h2) { bx.w = w2; bx.h = h2; _sizeRedraws++; } }
   for (const ch of _charts.values()) {
     if (!ch.box.isConnected) { continue; }
-    const sig = [ch.price, ch.vol, ...ch.subs].map(p => p.clientWidth + "x" + p.clientHeight).join(",");
-    if (sig !== ch._boxSig) { ch._boxSig = sig; ch.rx.w = ch.price.clientWidth; ch.rx.h = ch.price.clientHeight; ch.rx.ver++; _sizeRedraws++; }
+    if (chartBoxTake(ch)) { ch.rx.ver++; _sizeRedraws++; }
   }
 }
 _sizeObs.observe(svg.node());
@@ -3371,7 +3377,6 @@ function chipWords(tk, spec) {
 
 function chartLoading(ch, msg, frames, weights) {           // the one loading/empty state for a chart's panes (candles not here yet - a real message, never a stale frame); frames: its pane chips' named frames (paneFrames, the picture's)
   ch.bv = null; ch.vx = null; ch.subxs = [];
-  ch.px = plotPane(ch.price, 0, 0, { lines: [], vpLoading: msg });
   d3.select(ch.vol).selectAll("*").remove();
   const want = frames;
   const have = new Map(ch.subs.map(svg => [svg.dataset.wkey, svg]));
@@ -3384,8 +3389,12 @@ function chartLoading(ch, msg, frames, weights) {           // the one loading/e
   for (const svg of ch.subs) { if (!subs.includes(svg)) { svg.remove(); } }
   for (const svg of subs) { ch.box.insertBefore(svg, ch.grip); }   // in the chips' order, after the price and volume panes, before the grip (a node already there is moved into place)
   ch.subs = subs;
-  for (const svg of ch.subs) { const d = want.find(x => "ind" + x.id === svg.dataset.wkey); plotPane(svg, 0, 0, { lines: [{ name: d.name, arr: [], color: d.color, w: 1 }] }); }   // the frame named by its chip, empty
   layoutChartPanes(ch, weights);
+  const panes = ch.subs.slice();
+  afterLayout("chart " + ch.t, () => chartMeasure(ch), () => {
+    ch.px = plotPane(ch.price, 0, 0, { lines: [], vpLoading: msg });
+    for (const svg of panes) { const d = want.find(x => "ind" + x.id === svg.dataset.wkey); plotPane(svg, 0, 0, { lines: [{ name: d.name, arr: [], color: d.color, w: 1 }] }); }   // the frame named by its chip, empty
+  });
 }
 function instFromBv(bv, base) {
   const earn = (base && base.earn && base.earn.length)
@@ -3425,8 +3434,10 @@ function yTicks(y, n, log) {
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = fmtOf(opts.yfmt);   // the pane's number format, named in its plot
   const PG = opts.page || {};                        // the page's switches the pane draws by - part of its plot, never read from the page (A PANE IS DRAWN FROM ITS PLOT ALONE, 2026-11-01)
-  const svg = d3.select(svgEl), W0 = svgEl.clientWidth || 256, H0 = svgEl.clientHeight || 80;
-  drawnAt(svgEl, svgEl.clientWidth, svgEl.clientHeight);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
+  const tRead = performance.now(), box = svgEl._box || { w: svgEl.clientWidth, h: svgEl.clientHeight };   // the size the frame read it at (chartBoxTake; A FRAME WRITES, READS ONCE, THEN PAINTS: a read here, after the panes before it wrote, is a layout of the whole document); a pane no frame has read yet reads its own
+  const svg = d3.select(svgEl), W0 = box.w || 256, H0 = box.h || 80;
+  perfPart("sizeRead", performance.now() - tRead);
+  drawnAt(svgEl, box.w, box.h);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
   const pt = 14, pb = 14, pl = 8, pr = 46;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
@@ -4487,7 +4498,7 @@ function chartObj(t) {                             // THE CHART OF A SUBJECT: ma
   });
   _charts.set(t, ch); _chartBox[t] = ch.rx;
   ch.view = uiView("chart " + t, () => chartPicture(t), P => drawChartPicture(ch, P));
-  ch.cursor = uiView("cursor " + t, () => ({ cm: cursorMoment(), P: ch.view.vmc.value }), C => drawCursor(ch, C));   // THE CURSOR LINE: moved when the moment moves, placed again when the picture changed
+  ch.cursor = uiView("cursor " + t, () => ({ cm: cursorMoment(), P: ch.view.vmc.value }), C => afterLayout("cursor " + t, () => { const r = ch.box.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }, () => drawCursor(ch, C)));   // THE CURSOR LINE (after its chart's paint): moved when the moment moves, placed again when the picture changed
   return ch;
 }
 function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PICTURE ALONE: the header, the height, the panes - plotPane per pane, the candle click and the pin bound here (a handler is the view's)
@@ -4500,20 +4511,34 @@ function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PIC
   const bv = P.bv, pinCb = bar => { const [p0, p1] = slotMs(bv, bar); togglePin({ t0: p0, t1: p1 }); };   // the stretch of time the candle covers
   ch.bv = bv; ch.subxs = [];                        // the chart's bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
   ch.price.dataset.members = P.members == null ? "" : String(P.members);   // the frame says how many members' lines it drew (the suite reads it)
-  ch.px = plotPane(ch.price, P.a, P.b, Object.assign({}, P.price, { onBarClick: pinCb }));
-  if (P.price.ledger && P.price.profile) { window.__lastLedger = { step: P.price.profile.step, nbins: P.price.profile.nbins, at: window.__lbsHW, win: P.a + "-" + P.b }; }   // observability for the geometry contract check
   ch.price.setAttribute("data-price", P.dataPrice);   // the series the price pane drew (a frame stamp, like the map's): candles / curves / closes / vwap
   ch.vol.style.display = P.vol ? "" : "none";   // a series with no volume has no volume pane (a group's line)
-  ch.vx = P.vol ? plotPane(ch.vol, P.a, P.b, Object.assign({}, P.vol, { onBarClick: pinCb })) : null;
-  if (!ch.vx) { d3.select(ch.vol).selectAll("*").remove(); }
+  if (!P.vol) { d3.select(ch.vol).selectAll("*").remove(); }
   for (const s of ch.subs) { s.remove(); } ch.subs = [];
-  for (const p of P.subs) {
+  const subs = P.subs.map(p => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", p.cls); svg.dataset.wkey = p.wkey; svg._ch = ch; ch.box.insertBefore(svg, ch.grip); ch.subs.push(svg);
     if (p.floor) { svg.dataset.wfloor = p.floor[0]; svg.dataset.wdef = p.floor[1]; }   // a pane that needs real height (seven rows): a weight below its floor reads as its own default
-    ch.subxs.push({ svg, x: plotPane(svg, P.a, P.b, Object.assign({}, p.opts, { onBarClick: pinCb })) });
-  }
-  layoutChartPanes(ch, P.weights);
+    return svg;
+  });
+  layoutChartPanes(ch, P.weights);                  // the structure first: the panes' shares set before any is measured (they were plotted first, then moved: a second pass)
+  afterLayout("chart " + ch.t, () => chartMeasure(ch), () => {
+    const tp0 = performance.now();
+    ch.px = plotPane(ch.price, P.a, P.b, Object.assign({}, P.price, { onBarClick: pinCb }));
+    perfPart("plotPrice", performance.now() - tp0);
+    if (P.price.ledger && P.price.profile) { window.__lastLedger = { step: P.price.profile.step, nbins: P.price.profile.nbins, at: window.__lbsHW, win: P.a + "-" + P.b }; }   // observability for the geometry contract check
+    const tv0 = performance.now();
+    ch.vx = P.vol ? plotPane(ch.vol, P.a, P.b, Object.assign({}, P.vol, { onBarClick: pinCb })) : null;
+    perfPart("plotVol", performance.now() - tv0);
+    const ts0 = performance.now();
+    P.subs.forEach((p, k) => { ch.subxs.push({ svg: subs[k], x: plotPane(subs[k], P.a, P.b, Object.assign({}, p.opts, { onBarClick: pinCb })) }); });
+    perfPart("plotSubs", performance.now() - ts0);
+  });
+}
+function chartMeasure(ch) {                         // A CHART'S PANES AT THEIR SIZES, read together with every other chart waiting (one layout): what they are drawn at, so the frame's reading of the boxes finds nothing to draw again; -> on screen
+  chartBoxTake(ch);                                 // no new version: it is about to be drawn at these sizes
+  const r = ch.box.getBoundingClientRect();
+  return r.bottom > 0 && r.top < innerHeight;
 }
 function drawCursor(ch, C) {                       // THE CURSOR AT ITS MOMENT: a fractional candle position at every size, on every pane of the chart
   const cpos = ch.bv && ch.bv.n ? momentPos(ch.bv, C.cm) : null;
@@ -8920,13 +8945,15 @@ function ringFrame() {
   const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
   const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
   return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
-    selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes };
+    selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes, perf: { frames: PERF.frames.splice(0), long: PERF.long.splice(0), ring: PERF.ring.splice(0) } };   // what the page cost since the frame before (core.js PERF)
 }
 function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.selected, f.view, f.dock, f.cursor]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
 const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ringPosted = 0;
 function ringPost() {                              // a frame now, posted unless it is the picture posted last -> the frame, or null
+  const t0 = performance.now();
   const f = ringFrame(), hsh = _ringHash(f);
-  if (hsh === _ringLast) { return null; }
+  f.perf.ring.push({ t: Date.now(), ms: Math.round(performance.now() - t0), kb: Math.round(Object.values(f.panes).reduce((s, x) => s + x.length, 0) / 1000) });
+  if (hsh === _ringLast) { PERF.frames.unshift(...f.perf.frames); PERF.long.unshift(...f.perf.long); PERF.ring.unshift(...f.perf.ring); return null; }   // no frame goes: what it would have carried waits for the next
   _ringLast = hsh; _ringQ.push(f);
   if (_ringQ.length > 20) { _ringQ.shift(); }      // the wire behind: the oldest frame yields
   if (!_ringBusy) { _ringDrain(); }
