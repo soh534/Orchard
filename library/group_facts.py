@@ -47,14 +47,13 @@ def split(spec):
     import indicators as I
     spec = I.resolve(spec)
     m = _SPEC.match(spec) if isinstance(spec, str) else None
-    if m is None:
+    if m is None or I._parse(spec).sep is not None:              # two facts, a ratio of them: no fact
         return None
     name, n, t, inner = m.group(1), m.group(2), m.group(3), m.group(4)
     g = _g.of_tag("~g" + t)
     if name in ("rank", "grank"):
         if not inner or n:
             raise ValueError("a %s names the line it orders by: %s~g<grouping>(line)" % (name, name))
-        import indicators as I
         if I.split_source(inner)[1:] != (None, None) or "~u" in inner or "~g" in inner:   # a source TAG (~s<id>, ~s/<size>), read by the one parser - the distance's '~%~sma' is no source (2026-10-30)
             raise ValueError("the line a %s orders by reads each member's own candles: %r names a source" % (name, inner))
         _m, _fed, fan = I.machine(inner)

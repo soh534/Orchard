@@ -288,6 +288,17 @@ def with_mirrors(books):
     return out
 
 
+def book_rules(path=None):
+    """Each book's name and its rule as its file states them, nothing checked: what who-names-what reads (lines.kept_names). path: the books' folder (default the machine's)."""
+    import paths
+    folder = str(path or paths.BOOKS)
+    for fn in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        if fn.endswith(".json"):
+            with open(os.path.join(folder, fn), encoding="utf-8") as f:
+                d = json.load(f)
+            yield str(d.get("name") or fn[:-5]), d.get("rule")
+
+
 def load(path):
     """Every books/*.json under `path` -> [Book], validated; a broken file is a loud error, never a skipped book. A file may not
     define a mirror: mirrors come with their books (with_mirrors)."""

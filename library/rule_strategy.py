@@ -92,13 +92,13 @@ class SwingWords:
     def __init__(self, spec):
         name, ps = I.parse_spec(spec)
         if not _sw.is_name(name):
-            raise ValueError("a rule's event source is a swings chip, not %r" % spec)
+            raise ValueError("a rule's event source is a swings chip, not %s" % I.spoken(spec))
         q = _sw.parse(name)
         if q["entry"] != "swings":
-            raise ValueError("a rule's swing source is a swings chip, not %r" % spec)
+            raise ValueError("a rule's swing source is a swings chip, not %s" % I.spoken(spec))
         k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
         if k == 0:
-            raise ValueError("an automatic turn size (auto k) is not written for the engine yet: %r" % spec)
+            raise ValueError("an automatic turn size (auto k) is not written for the engine yet: %s" % I.spoken(spec))
         self.spec, self.q, self.k = spec, q, k
         self.closes = q["basis"] in ("cl", "vw")
         self.unit = (SW.AtrUnit() if q["sunit"] == "atr" else SW.WiggleUnit(window=q["swin"])) if q["sunit"] in ("atr", "wig") else None
@@ -178,21 +178,21 @@ class ValueWords:
         self.src, self.col, self.m = src, col, None
         if I.split_ratio(src) is not None:                                 # a ratio of two lines: the one builder's machine (2026-10-20)
             if col is not None:
-                raise ValueError("a ratio draws one line, not %r" % col)
+                raise ValueError("a ratio draws one line, not %s" % col)
             self.m, self.kind, _keys = I.machine(src)
             return
         name, ps = I.parse_spec(src)
         if name in I.SERIES_FN:
-            raise ValueError("%r says events, not a value" % src)
+            raise ValueError("%s says events, not a value" % I.spoken(src))
         if name in I.BENCH_NEEDS:
-            raise ValueError("%r reads a benchmark beside the stock - not written for the engine yet (the door carries the stock alone)" % src)
+            raise ValueError("%s reads a benchmark beside the stock - not written for the engine yet (the door carries the stock alone)" % I.spoken(src))
         if name not in I.REGISTRY:
-            raise ValueError("no indicator %r" % name)
+            raise ValueError("no indicator %s" % I.spoken(src))
         self.m, self.kind, keys = I.machine(src)                           # the one builder: an indicator of another line comes with its source's machine
         if keys and col not in keys:
-            raise ValueError("%r has several columns (%s): name one" % (src, ", ".join(keys)))
+            raise ValueError("%s has several columns (%s): name one" % (I.spoken(src), ", ".join(keys)))
         if not keys and col is not None:
-            raise ValueError("%r has one column, not %r" % (src, col))
+            raise ValueError("%s has one column, not %s" % (I.spoken(src), col))
 
     def step(self, c):
         v = I._feed(self.m, self.kind, c)
@@ -287,13 +287,13 @@ class Sourced:
         ul = I.universe_line(spec)
         if ul is not None:                                                # A UNIVERSE'S LINE (breadth, 2026-10-20): fed through the door under its own name, an indicator of it stepped over its values
             if self.swing or col is not None:
-                raise ValueError("a universe's line is a value: %r" % spec)
+                raise ValueError("a universe's line is a value: %s" % I.spoken(spec))
             import rank as _rk
             self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1] or I.LINEAGE_RANK in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
             for o in ul[0]:
                 om, okind, ofan = I.machine(o)
                 if okind != "c" or ofan:
-                    raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % o)
+                    raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % I.spoken(o))
                 self.outers.append(om)
             self.outers.reverse()
             self.m, self.feed, self.side, self.ev = None, None, None, {}
@@ -304,9 +304,9 @@ class Sourced:
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
         rt = I.split_ratio(spec)
-        if rt is not None and any(I.split_source(I._OPERAND.match(p).group(1))[1] != tk for p in rt[1:]):   # A RATIO OF TWO SOURCES (2026-10-20): each side read where it lives
+        if rt is not None and len(I.securities(spec)) > 1:                 # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives
             if self.swing or col is not None:
-                raise ValueError("a ratio of two sources is a value: %r" % spec)
+                raise ValueError("a ratio of two sources is a value: %s" % I.spoken(spec))
             pair = []
             for p in rt[1:]:
                 m_ = I._OPERAND.match(p)
@@ -316,7 +316,7 @@ class Sourced:
             for o in rt[0]:                                               # the indicators of the ratio, inside out
                 om, okind, ofan = I.machine(o)
                 if okind != "c" or ofan:
-                    raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+                    raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % I.spoken(o))
                 self.outers.append(om)
             self.outers.reverse()
             self.m = None
@@ -429,17 +429,17 @@ def vocabulary(spec, chart=None):
     """What a rule can say with an indicator, as the engine reads it (2026-10-05) - the one list the editor offers: its family's words
     (rules.vocabulary) and what it measures on the chart `chart` (rules.measures: the editor offers as a word's line the other indicators
     that measure the same), {"refused": why} when the engine cannot read it (an automatic turn size, a benchmark beside the stock - each said
-    by the reader that refuses it), or None when it speaks no words."""
-    v = RL.vocabulary(spec)
-    if v is None:
-        return None
-    v["measures"] = RL.measures(spec, chart)
-    v["units"] = RL.units(spec, chart)                                # what may be added to it (+ k x line, 2026-10-17)
-    timed, chain = RL.per_chain(spec, chart)
-    v["per"], v["perOk"] = timed, chain is not None                  # its number is counted per a candle size (2026-10-18) - and can be
-    if RL.book_line(spec):
-        return v                                                    # the book's line: read from the book, nothing to feed
+    by the reader that refuses it, in words - a line the language cannot read among them), or None when it speaks no words."""
     try:
+        v = RL.vocabulary(spec)
+        if v is None:
+            return None
+        v["measures"] = RL.measures(spec, chart)
+        v["units"] = RL.units(spec, chart)                            # what may be added to it (+ k x line, 2026-10-17)
+        timed, chain = RL.per_chain(spec, chart)
+        v["per"], v["perOk"] = timed, chain is not None              # its number is counted per a candle size (2026-10-18) - and can be
+        if RL.book_line(spec):
+            return v                                                # the book's line: read from the book, nothing to feed
         if _sourced(spec):
             for s_, col in (_value_keys({"src": spec}) or [(spec, None)]):
                 Sourced(s_, col)
@@ -1342,6 +1342,15 @@ def _selftest():
     want_r = [w_ for w_ in want_r if w_[0] < len(rd)]
     chk("A RATIO OF TWO SOURCES: X's close over Y's close against its SMA 2, read on T's chart - each side where it lives, the ratio at the ends both have (Y missing day 5: no ratio that day, the average steps over the gap); the engine's fills are the ratio's own columns'",
         got_r == want_r and len(want_r) >= 3, (got_r, want_r))
+    RN = "sma:1(" + RX + ")~/~sma:2(" + RX + ")"
+    rule_n = {"buy": [{"while": [W(RN, "above", {"num": 1})]}], "sell": [{"while": [W(RN, "below", {"num": 1})]}]}
+    rn_ = run_rule("T", XR(rule_n, "next_open", "next_open"), src_r, cal, end=_rig_end(cal, rd[-1]))[0]
+    got_n = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rn_["result"].fills]
+    chk("A RATIO WHOSE SIDES ARE MACHINES OVER A RATIO OF TWO SOURCES: the engine reads each source where it lives at every depth, so the fills are the same as the plain ratio against its SMA 2 by hand (it would be none at all if the sources were lost: X / X is 1)",
+        got_n == want_r and I.securities(RN) == {"X", "Y"} and I.split_source(RN)[1] is None, (got_n, want_r))
+    v_n = vocabulary(RN, "T")
+    chk("... and its words: /vocab speaks of it as a line, and a line the language cannot read is refused in words, never a raw spec nor a failure",
+        v_n is not None and v_n.get("family") == "line" and "refused" not in v_n and "~" not in (vocabulary("a~/~b~/~c") or {}).get("refused", "~") and "two lines" in vocabulary("a~/~b~/~c")["refused"], (v_n, vocabulary("a~/~b~/~c")))
     KP = 5
     pois_r = {"T": tape_r["T"], "X": [dict(r_, c=r_["c"] * 0.3, o=r_["o"] * 0.3, h=r_["h"] * 0.3, l=r_["l"] * 0.3, vw=r_["vw"] * 0.3) if i_ > KP else r_ for i_, r_ in enumerate(tape_r["X"])],
               "Y": [dict(r_, c=r_["c"] * 2, o=r_["o"] * 2, h=r_["h"] * 2, l=r_["l"] * 2, vw=r_["vw"] * 2) if rd.index(r_["date"]) > KP else r_ for r_ in tape_r["Y"]]}

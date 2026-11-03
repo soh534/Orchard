@@ -23,6 +23,8 @@ the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD
 signal = EMA(sig) of the line, hist = line - signal.
 """
 
+import collections
+import functools
 import math
 import re
 
@@ -1138,6 +1140,15 @@ class FLOW:
         return flow_of(bar)
 
 
+class _SAME:
+    """The value it is fed: what a line's change stands on when it is a machine over a value (machine('~d'))."""
+    def copy(self):
+        return self
+
+    def step(self, x):
+        return x
+
+
 class DIFF:
     """A LINE'S CHANGE PER CANDLE, k times (the ~d chain - the derivative chip): each value minus the one before it, None where either is
     not known (the chart's _diff, candle by candle) - so the engine reads the change the chart draws (2026-10-16: it read the line itself)."""
@@ -1269,36 +1280,42 @@ def resolve(spec, t=None, _through=()):
         if key in _through:
             raise ValueError("the saved line %s names itself: %s" % (key, " -> ".join(_through + (key,))))
         out = resolve(_sl.filled(key, nums.split(",") if nums else [], t), t, _through + (key,))
-        return (_tagged(out, tag) if tag else out) + ds
+        out = _tagged(out, tag) if tag else out
+        beside = m.string[m.end():m.end() + 3] in RATIO_SEPS or m.string[max(0, m.start() - 3):m.start()] in RATIO_SEPS
+        return ("(" + out + ")" if (beside and _cuts(out)) else out) + ds           # a saved line that is a ratio, as one side of another or with its own change: one line
     out = _NAMED.sub(one, spec)
     if "$" in out:
-        raise ValueError("a saved line is named $name:numbers: %r" % spec)
-    i = out.rfind(")~s")
-    if i >= 0 and _closing(out, out.find("(")) == i and _SOURCE.fullmatch(out[i + 1:]) and ratio_sep(out[:i + 1]):      # a machine over a line that expanded to a ratio, with its tag after it: on the ratio's sides, where the grammar reads it
-        return _tagged(out[:i + 1], out[i + 1:])
+        raise ValueError("a saved line is named by its key and its numbers: this one is not")
     return out
 
 
 def _named(spec):
-    """A primitive's first read: a spec that names a saved line, expanded (resolve); any other as it stands."""
-    return resolve(spec) if isinstance(spec, str) and "$" in spec else spec
+    """A primitive's first read: a spec that names a saved line, expanded (resolve); any other as it stands, without the parentheses that only group the whole of it."""
+    if not isinstance(spec, str):
+        return spec
+    if "$" in spec:
+        spec = resolve(spec)
+    return _ungrouped(spec) if spec[:1] == "(" else spec
 
 
 def _tagged(spec, tag):
-    """THE LINE WHERE IT LIVES: `tag` after an expanded line, or on each side of a ratio or a distance - under any machines over it - both read
-    there (close~%~sma:50 + ~s/1D is close~s/1D~%~sma:50~s/1D); its change per candle stays the whole line's. A line that reads its own source
-    takes no other: refused by name."""
-    core, nd = split_deriv(spec)
-    rt = split_ratio(core)
-
-    def on(line, col=None):
-        if split_source(line)[1:] != (None, None):
-            raise ValueError("%s reads its own source or candles: it takes no other (%s)" % (spec, tag))
-        return line + tag + ((":" + col) if col else "")
+    """THE LINE WHERE IT LIVES: `tag` after an expanded line, or on each side of a ratio or a distance - at any depth, under any machines over it - all read
+    there (close~%~sma:50 + ~s/1D is close~s/1D~%~sma:50~s/1D); its change per candle stays the whole line's. A side that names its own security stays there and takes the candle
+    size (the close over SPY's close at a set size is both at that size); a side already at another size refuses it: one line reads one size."""
+    rt = split_ratio(spec)
     if rt is None:
-        return on(core) + "~d" * nd
-    sides = [on(*_OPERAND.match(part).groups()) for part in rt[1:]]
-    return join_ratio(rt[0], sides[0], sides[1], ratio_sep(core)) + "~d" * nd
+        core, nd = split_deriv(spec)
+        base, tk, res = split_source(core)
+        new = _SOURCE.fullmatch(tag)
+        if res and new.group(2) and res != new.group(2):
+            raise ValueError("%s reads %s candles: it takes no others" % (spoken(spec), XT.words(res)))
+        tk_, res_ = tk or new.group(1), res or new.group(2)
+        return base + "~s" + (tk_ or "") + ("/" + res_ if res_ else "") + "~d" * nd
+    sides = []
+    for part in rt[1:]:
+        m_ = _OPERAND.match(part)
+        sides.append(_tagged(m_.group(1), tag) + ((":" + m_.group(2)) if m_.group(2) else ""))
+    return join_ratio(rt[0], sides[0], sides[1], ratio_sep(spec))
 
 
 def spec_name(spec):
@@ -1317,35 +1334,110 @@ RATIO_SEPS = (RATIO_SEP, DIST_SEP)
 FACT_HEADS = ("rank", "grank", "breadth")             # a universe fact (rank.py, group_facts.py, breadth.py): what sits inside its parentheses is the line it orders by, read by its own grammar
 
 
-def _fact_wrapped(s, sep):
-    """A RANK ORDERS BY ANY LINE OF ITS SUBJECT (2026-10-30): does the first `sep` of `s` sit inside the parentheses of a universe fact
-    (rank~usp500(...), rank~g<T>(...), grank~g<T>(...)), under any chain of outer machines? Then `s` is not a two-line value - the
-    separator belongs to the fact's inner line (a cluster's place among clusters by the distance above an average: grank~g<T>(close~%~sma:50))."""
-    k = s.find(sep)
-    i = s.find("(")
-    while 0 <= i < k:
-        j = _closing(s, i)
-        if j < 0:
-            return False
-        if spec_name(s[:i]) in FACT_HEADS:
-            return k < j
-        if j != len(s) - 1:                                   # an outer machine wraps the whole rest, or this is a two-line value whose left side has parentheses
-            return False
-        s = s[i + 1:j]
-        k, i = s.find(sep), s.find("(")
-    return False
+_Line = collections.namedtuple("_Line", "sep a b head inner col nd rest tk size")
+_UNCLOSED = "this line's parentheses do not close"
+_THREE = "a ratio or a distance takes two lines: a third belongs inside one of them - in parentheses, under a machine, or as a saved line"
+_EMPTY = "a ratio or a distance takes two lines: one side is empty"
+_AFTER = "this line has something after its closing parenthesis the language does not read"
+_GROUP_TAG = "a ratio's source goes on each side of it, or after a machine over it"
+_NOTHING = "this line's parentheses hold no line"
+
+
+def _cuts(s):
+    """Where a two-line separator stands at this level of `s` (outside every parenthesis); parentheses that do not close are refused in words."""
+    out, depth, i = [], 0, 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                raise ValueError(_UNCLOSED)
+        elif depth == 0 and s.startswith(RATIO_SEPS, i):
+            out.append(i)
+            i += 3
+            continue
+        i += 1
+    if depth:
+        raise ValueError(_UNCLOSED)
+    return out
+
+
+def _ungrouped(s):
+    """`s` without the parentheses that only group the whole of it."""
+    while s.startswith("(") and _closing(s, 0) == len(s) - 1:
+        s = s[1:-1].strip()
+    return s
+
+
+def _grouped(s):
+    """A line as a side of a two-line value: in parentheses when it holds a separator at its own level."""
+    return "(" + s + ")" if _cuts(s) else s
+
+
+@functools.lru_cache(maxsize=8192)
+def _parse(spec):
+    """THE LINE BY ITS STRUCTURE (2026-11-04, ONE LANGUAGE: derivations on derivations, by construction; a study's SMA 1 of (close / SPY's close) over SMA 50 of the same ratio
+    was refused because the string was cut at its first separator). The grammar every primitive below reads:
+
+        line := term | term ~/~ term | term ~%~ term | ( line )         a ~d after a whole two-line value is that line's change; a side's own change is in parentheses
+        term := head [ ( line ) ] [ :column ] { ~d } [ source ]         head: name[:numbers], a universe's or a group's fact (rank~usp500, rank~g<T>, rank~l)
+        source := ~s<security>[/<size>] | ~s/<size>
+
+    -> _Line, its parts as text (what the primitives hand on): a two-line value's sep, a, b; a term's head and the line inside it (inner None: a leaf); nd its changes; rest its text
+    without its own source; tk, size its own source. A pure reading of the string, memoized. What it refuses, it refuses in words."""
+    _cuts(spec)                                                  # parentheses that do not close are refused before anything reads them
+    s = _ungrouped(spec.strip())
+    body, nd = s, 0
+    while body.endswith("~d"):
+        body, nd = body[:-2], nd + 1
+    body = _ungrouped(body)
+    cuts = _cuts(body)
+    if len(cuts) > 1:
+        raise ValueError(_THREE)
+    if cuts:
+        a, b = body[:cuts[0]].strip(), body[cuts[0] + 3:].strip()
+        if not a or not b:
+            raise ValueError(_EMPTY)
+        return _Line(body[cuts[0]:cuts[0] + 3], a, b, None, None, None, nd, s, None, None)
+    m = next((c_ for c_ in _SOURCE.finditer(s) if s.count("(", 0, c_.start()) == s.count(")", 0, c_.start())), None)   # THE SPEC'S OWN TAG IS OUTSIDE ITS PARENTHESES (2026-11-03): a tag inside belongs to the inner line - rank~l(close~s/1D~/~sma:50~s/1D)~s/1D
+    tagged = m is not None and bool(m.group(1) or m.group(2))
+    rest = s[:m.start()] + s[m.end():] if tagged else s
+    core, nd = rest, 0
+    while core.endswith("~d"):
+        core, nd = core[:-2], nd + 1
+    core = _ungrouped(core)
+    if tagged and _cuts(core):
+        raise ValueError(_GROUP_TAG)
+    i = core.find("(")
+    if i < 0:
+        return _Line(None, None, None, core, None, None, nd, rest, m.group(1) if tagged else None, m.group(2) if tagged else None)
+    j = _closing(core, i)
+    col = core[j + 2:] if core[j + 1:j + 2] == ":" else None
+    if j != len(core) - 1 and not (col and col.isalpha() and col.islower()):
+        raise ValueError(_AFTER)
+    if not core[i + 1:j].strip():
+        raise ValueError(_NOTHING)
+    return _Line(None, None, None, core[:i], core[i + 1:j].strip(), col, nd, rest, m.group(1) if tagged else None, m.group(2) if tagged else None)
+
+
+def _over(n):
+    """Does this term's parentheses hold a line a machine reads - not a universe's or a group's fact, whose parentheses are its own?"""
+    return n.inner is not None and spec_name(n.head) not in FACT_HEADS
 
 
 def ratio_sep(spec):
-    """The two-line separator a spec carries AS A TWO-LINE VALUE (the ratio's or the distance's), or None - a separator inside a universe
+    """The two-line separator a spec carries AS A TWO-LINE VALUE (the ratio's or the distance's) - its own or, under machines over it, theirs - or None: a separator inside a universe
     fact's parentheses is the fact's inner line, not this spec's (2026-10-30)."""
     if not isinstance(spec, str):
         return None
-    spec = _named(spec)
-    for sep in RATIO_SEPS:
-        if sep in spec and not _fact_wrapped(spec, sep):
-            return sep
-    return None
+    n = _parse(_named(spec))
+    while n.sep is None:
+        if not _over(n):
+            return None
+        n = _parse(n.inner)
+    return n.sep
 
 
 def _closing(spec, i):
@@ -1362,31 +1454,29 @@ def _closing(spec, i):
 
 
 def split_ratio(spec):
-    """A RATIO, EACH SIDE ITS OWN LINE (2026-10-20): 'A~/~B' -> ([], A, B); an indicator of a ratio - 'sma:50(A~/~B)', or one of that
-    ('ema:9(sma:50(A~/~B))') -> (the outer specs, outside in, A, B); a spec with no ratio -> None. Each side is an operand (a spec, with its
-    own source and a column after it: _OPERAND); a side may itself be an indicator of a line (sma:20(volume)~/~sma:50(volume))."""
-    spec = _named(spec)
-    sep = ratio_sep(spec)
-    if sep is None:
-        return None
-    outers, s = [], spec
+    """A RATIO, EACH SIDE ITS OWN LINE (2026-10-20; by its structure, 2026-11-04): 'A~/~B' -> ([], A, B); an indicator of a ratio - 'sma:50(A~/~B)', or one of that
+    ('ema:9(sma:50(A~/~B))') -> (the outer specs, outside in, A, B), a change of the line among them as '~d' (a machine of the one builder, machine('~d')); a spec with no ratio -> None,
+    and one whose source stands after it as a whole (sma:20(A~/~B)~s/1D): that line is read where it lives, as one. Each side is an operand (a spec, with its own source and a column
+    after it: _OPERAND), any line: an indicator of a line, or a ratio of its own (sma:1(A~/~B)~/~sma:50(A~/~B))."""
+    n = _parse(_named(spec))
+    outers = []
     while True:
-        i = s.find("(")
-        if i >= 0 and _closing(s, i) == len(s) - 1 and sep not in s[:i]:
-            outers.append(s[:i])
-            s = s[i + 1:-1]
-            continue
-        parts = s.split(sep)
-        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
-            raise ValueError("bad two-line spec %r (A%sB, each a line's spec[:column])" % (spec, sep))
-        return outers, parts[0].strip(), parts[1].strip()
+        if n.tk or n.size:
+            return None
+        outers += ["~d"] * n.nd
+        if n.sep is not None:
+            return outers, n.a, n.b
+        if not _over(n):
+            return None
+        outers.append(n.head)
+        n = _parse(n.inner)
 
 
 def join_ratio(outers, a, b, sep=RATIO_SEP):
     """The spec of a ratio (or a distance, sep=DIST_SEP) under its outer chain (split_ratio's inverse)."""
-    s = a + sep + b
+    s = _grouped(a) + sep + _grouped(b)
     for o in reversed(outers):
-        s = o + "(" + s + ")"
+        s = s + o if o == "~d" else o + "(" + s + ")"
     return s
 
 
@@ -1519,22 +1609,24 @@ def ranked(rows):
 
 def split_of(spec):
     """AN INDICATOR OF ANOTHER LINE: 'sma:20(atr:14)' -> ('sma:20', 'atr:14'); 'sma:9(macd:12,26,9:hist)' -> ('sma:9', 'macd:12,26,9:hist');
-    a spec with no source line -> (spec, None). The source line is everything between the first '(' and the last ')' - a spec itself, which
+    a spec with no source line, a two-line value among them -> (spec, None). The source line is what its parentheses hold - a spec itself, which
     may have its own (ema:9(sma:20(volume))), and a column after it when its indicator draws several lines (the ratio's notation)."""
     spec = _named(spec)
-    i = spec.find("(")
-    if i < 0:
+    n = _parse(spec)
+    if n.sep is not None or n.inner is None:
         return spec, None
-    if not spec.endswith(")"):
-        raise ValueError("bad source line in %r: an indicator of a line is name:params(line)" % spec)
-    return spec[:i], spec[i + 1:-1]
+    if n.nd or n.tk or n.size or n.col:
+        raise ValueError("an indicator of a line is its name, its numbers and the line: its change and its source are read apart")
+    return n.head, n.inner
 
 
 def machine(spec):
     """THE MACHINE OF A SPEC (2026-10-15, the one builder - every reader that feeds candles makes its machine here): (machine, what it is
     fed - 'c' the candle's close or 'bar' the candle, its columns or None). An indicator of another line is the line's machine feeding the
     indicator's (OF_LINE): only an indicator that reads one series takes a source line, and the line must have its own candle-by-candle
-    machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise."""
+    machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise. '~d' alone is a line's change as a machine over it (split_ratio's chain)."""
+    if spec == "~d":
+        return DIFF(_SAME(), 1), "c", None
     spec = _named(spec)
     core, nd = split_deriv(spec)
     if nd:                                                       # a change per candle: the line's machine, differenced as it steps
@@ -1546,42 +1638,42 @@ def machine(spec):
         for part in r[1:]:
             m_ = _OPERAND.match(part)
             line, col = m_.group(1), m_.group(2)
-            if "~" in line.replace("~d", ""):
-                raise ValueError("a ratio's sides live where the ratio is read: %r carries a source of its own" % part)
+            if split_source(line)[2] or securities(line) != {None}:
+                raise ValueError("a ratio's sides live where the ratio is read: %s carries a source of its own" % spoken(line))
             sm, skind, sfan = machine(line)
             if sfan and col not in sfan:
-                raise ValueError("%s draws several lines (%s): name one, as %s:%s" % (line, ", ".join(sfan), line, sfan[0]))
+                raise ValueError("%s draws several lines (%s): name one" % (spoken(line), ", ".join(sfan)))
             if not sfan and col is not None:
-                raise ValueError("%s draws one line, not %r" % (line, col))
+                raise ValueError("%s draws one line, not %r" % (spoken(line), col))
             sides += [sm, skind, col]
         return RATIO(*sides, dist=ratio_sep(spec) == DIST_SEP), "bar", None
     outer, inner = split_of(spec)
     name, ps = parse_spec(outer)
     if name not in REGISTRY:
-        raise ValueError("%s has no candle-by-candle machine" % outer)
+        raise ValueError("%s has no candle-by-candle machine" % spoken(outer))
     ctor, kind, fan = REGISTRY[name]
     fan = fan(ps) if callable(fan) else fan
     if inner is None:
         return ctor(ps), kind, fan
     if kind != "c":
-        raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % outer)
+        raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % spoken(outer))
     if split_ratio(inner) is not None:                           # an indicator of a ratio: the ratio's machine feeds it
         im, ikind, _f = machine(inner)
         return OF_LINE(ctor(ps), im, ikind, None), "bar", fan
     m_ = _OPERAND.match(inner.strip())
     line, col = m_.group(1), m_.group(2)
-    if "~" in line:
-        raise ValueError("a source line lives where its indicator does: %r carries a source of its own" % inner)
+    if split_source(line)[2] or securities(line) != {None}:
+        raise ValueError("a source line lives where its indicator does: %s carries a source of its own" % spoken(inner))
     lname = spec_name(line)
     if lname not in REGISTRY:
-        raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % line)
+        raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % spoken(line))
     if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
-        raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % line)
+        raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
     im, ikind, ifan = machine(line)
     if ifan and col not in ifan:
-        raise ValueError("%s draws several lines (%s): name one, as %s:%s" % (line, ", ".join(ifan), line, ifan[0]))
+        raise ValueError("%s draws several lines (%s): name one" % (spoken(line), ", ".join(ifan)))
     if not ifan and col is not None:
-        raise ValueError("%s draws one line, not %r" % (line, col))
+        raise ValueError("%s draws one line, not %r" % (spoken(line), col))
     return OF_LINE(ctor(ps), im, ikind, col), "bar", fan
 
 
@@ -1595,7 +1687,7 @@ def parse_spec(spec):
     spec = split_of(spec)[0]
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS):
-        raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(LAYERS)})")
+        raise ValueError("%s is no line of the language: a machine's name and its numbers, a count of candles with no unit" % spoken(spec))
     name, ps = m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
     for (what, _usual, least), p in zip(PARAMS.get(name, ()), ps):   # A NUMBER STANDS OR IS REFUSED (2026-11-03): no machine reads another number than the spec names
         if p < least:
@@ -1880,29 +1972,14 @@ _SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*|" + re.escape(_sel.GROUP_SIGN) +
 
 
 def line_values(spec, closes):
-    """A LINE OVER A SERIES OF CLOSES ALONE (a lifelong cluster's line, 2026-11-02): `spec` - a machine that reads closes, a ratio or a
-    distance of two such, the machines over it - stepped over `closes`; a value per close, None where none. Refused by name for a line that
-    reads whole candles (a high, a low, a volume)."""
-    spec = _named(spec)
-    bars = [{"c": None if (x is None or x != x) else float(x)} for x in closes]
-
-    def side(p):
-        m_ = _OPERAND.match(p)
-        mm, kind, fan = machine(m_.group(1))
-        if kind != "c":
-            raise ValueError("%s reads whole candles: a line of closes alone has none" % m_.group(1))
-        col = [_feed(mm, kind, b_) for b_ in bars]
-        return [(v.get(m_.group(2)) if isinstance(v, dict) else v) for v in col] if m_.group(2) else col
-    rt = split_ratio(spec)
-    if rt is None:
-        return side(spec)
-    col = _ratio_cols(side(rt[1]), side(rt[2]), ratio_sep(spec) == DIST_SEP)
-    for o in reversed(rt[0]):
-        om, okind, ofan = machine(o)
-        if okind != "c" or ofan:
-            raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
-        col = [om.step(v) for v in col]
-    return col
+    """A LINE OVER A SERIES OF CLOSES ALONE (a lifelong cluster's line, 2026-11-02): `spec` - any line that reads closes, by the one builder - stepped over `closes`; a value per close,
+    None where none. Refused by name for a line that reads whole candles (a high, a low, a volume)."""
+    m_ = _OPERAND.match(_named(spec))
+    if reads_bars(m_.group(1)):
+        raise ValueError("%s reads whole candles: a line of closes alone has none" % spoken(m_.group(1)))
+    mm, kind, _fan = machine(m_.group(1))
+    col = [_feed(mm, kind, {"c": None if (x is None or x != x) else float(x)}) for x in closes]
+    return [(v.get(m_.group(2)) if isinstance(v, dict) else v) for v in col] if m_.group(2) else col
 
 
 def line_sized(spec, res):
@@ -1910,11 +1987,11 @@ def line_sized(spec, res):
     line a lifelong cluster is ranked by came as close~s/1D~/~sma:50~s/1D): the spec with its operands' source tags taken off - an operand at
     the series' own size, or naming none, reads the series; one at another size, or on another security, is refused by name (a lifelong
     cluster's line is at its clustering's candles, its own closes alone)."""
-    base, tk, sres = split_source(spec)
-    if tk:
-        raise ValueError("%s reads another security's candles: a lifelong cluster is ranked by a line of its own closes alone" % spec)
+    base, _tk, sres = split_source(spec)
+    if securities(spec) != {None}:
+        raise ValueError("%s reads another security's candles: a lifelong cluster is ranked by a line of its own closes alone" % spoken(spec))
     if sres and sres != res:
-        raise ValueError("a lifelong cluster's line is at its clustering's candles (%s): %s reads %s candles - write the row at %s" % (XT.words(res), spec, XT.words(sres), XT.words(res)))
+        raise ValueError("a lifelong cluster's line is at its clustering's candles (%s): %s reads %s candles - write the row at %s" % (XT.words(res), spoken(spec), XT.words(sres), XT.words(res)))
     return base
 
 
@@ -1957,27 +2034,103 @@ def split_source(spec):
     """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
     'sma:200~sSPY@2018-01-02/1W' -> ('sma:200', 'SPY@2018-01-02', '1W') - computed on SPY's weekly candles (the source is the security's permanent id), read at the chart's; '~s/1W' = this series at
     weekly candles; '~sQQQ' = QQQ at the chart's size; '~sSPY/1h' = SPY's hours (2026-10-07: 4h, 2h, 1h, 15m, 5m, 1m - the chart's
-    sizes). No source -> (spec, None, None). A RATIO (2026-10-20): each side its own source - the base is the ratio of the bare sides under
-    its outer chain; the security is the sides' when they read one, None when they differ (the engine reads each side where it lives);
-    both sides read one candle size, or the ratio is refused."""
+    sizes). No source -> (spec, None, None). A RATIO (2026-10-20), at any depth: each side its own source - the base is the bare line, by its structure; the security is the sides' when
+    they all read one, None when they differ (the engine reads each side where it lives: securities); every side reads one candle size, or the line is refused. The tags inside a
+    machine's parentheses are the line's (a universe's or a group's fact keeps its own)."""
     spec = _named(spec)
-    r = split_ratio(spec)
-    if r is not None:
-        outers, a, b = r
+    n = _parse(spec)
+    if n.sep is not None:
         bases, tks, sizes = [], [], []
-        for part in (a, b):
+        for part in (n.a, n.b):
             m_ = _OPERAND.match(part)
             base_, tk_, res_ = split_source(m_.group(1))
             bases.append(base_ + ((":" + m_.group(2)) if m_.group(2) else ""))
             tks.append(tk_)
             sizes.append(res_)
         if sizes[0] != sizes[1]:
-            raise ValueError("both sides of a ratio read one candle size: %s reads %s, %s reads %s" % (a, sizes[0] or "the chart's", b, sizes[1] or "the chart's"))
-        return join_ratio(outers, bases[0], bases[1], ratio_sep(spec)), (tks[0] if tks[0] == tks[1] else None), sizes[0]   # the spec's own separator: a distance stays a distance (2026-10-21)
-    m = next((c_ for c_ in _SOURCE.finditer(spec) if spec.count("(", 0, c_.start()) == spec.count(")", 0, c_.start())), None)   # THE SPEC'S OWN TAG IS OUTSIDE ITS PARENTHESES (2026-11-03): a tag inside belongs to the inner line - rank~l(close~s/1D~/~sma:50~s/1D)~s/1D lost the close's tag to the first match and its ratio's sides then read two sizes
-    if not m or not (m.group(1) or m.group(2)):
+            raise ValueError("every side of a ratio reads one candle size: %s reads %s, %s reads %s" % (spoken(n.a), XT.words(sizes[0]) if sizes[0] else "the chart's", spoken(n.b), XT.words(sizes[1]) if sizes[1] else "the chart's"))
+        return join_ratio([], bases[0], bases[1], n.sep) + "~d" * n.nd, (tks[0] if tks[0] == tks[1] else None), sizes[0]   # the spec's own separator: a distance stays a distance (2026-10-21)
+    if _over(n):
+        m_ = _OPERAND.match(n.inner)
+        base_, tk_, res_ = split_source(m_.group(1))
+        if tk_ or res_ or securities(m_.group(1)) != {None}:
+            if n.tk or n.size:
+                raise ValueError("this line says its source twice: on its line and after it")
+            return n.head + "(" + base_ + ((":" + m_.group(2)) if m_.group(2) else "") + ")" + "~d" * n.nd, tk_, res_
+    if not (n.tk or n.size):
         return spec, None, None
-    return spec[:m.start()] + spec[m.end():], m.group(1), m.group(2)
+    return n.rest, n.tk, n.size
+
+
+def securities(spec):
+    """THE SECURITIES A LINE READS, by its structure: {None} this series alone; a security's id; two or more when its sides live apart (a ratio of two sources) - what split_source's one
+    security cannot say."""
+    n = _parse(_named(spec))
+    if n.sep is not None:
+        return securities(_OPERAND.match(n.a).group(1)) | securities(_OPERAND.match(n.b).group(1))
+    if _over(n) and n.tk is None:
+        return securities(_OPERAND.match(n.inner).group(1))
+    return {n.tk}
+
+
+def reads_bars(spec):
+    """Does the line read whole candles (a high, a low, a volume) anywhere in it - a side of a ratio, the line under a machine, the line itself - or its closes alone? By its structure:
+    what the line under a machine reads is what the machine reads. Its source aside."""
+    n = _parse(_named(spec))
+    if n.sep is not None:
+        return reads_bars(_OPERAND.match(n.a).group(1)) or reads_bars(_OPERAND.match(n.b).group(1))
+    if _over(n):
+        return reads_bars(_OPERAND.match(n.inner).group(1))
+    return machine(split_deriv(n.rest)[0])[1] == "bar"
+
+
+def _same_words(head):
+    """A term's head in words: a universe's or a group's fact by what it is; a machine by its name and its numbers; a candle's part by its word; a strategy by what it is."""
+    if head.startswith("rule:"):
+        return "this rule"
+    fact = re.match(r"^(rank|grank|breadth|group)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
+    if fact:
+        name, n, how, kind = fact.groups()
+        among = {"u": dq.UNIVERSE_WORDS.get(kind, kind), "g": "its group", "l": "the lifelong clusters"}[how]
+        return {"rank": "rank in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among}[name]
+    leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
+    if leaf:
+        return leaf.group(1).upper() + " " + leaf.group(2).replace(",", ", ") + (" " + leaf.group(3) if leaf.group(3) else "")
+    return head.split("~")[0].replace(":", " ")
+
+
+def spoken(spec):
+    """A LINE IN WORDS, by its structure (2026-11-04: a refusal printed the raw spec): what a refusal says of a line, never its spec. A line equal to a saved line's
+    definition wears that line's words ('net flow 21'); a machine its name and numbers, over the line it reads; a ratio its two sides; a source says where it lives. A line that cannot be
+    read is 'this line'."""
+    try:
+        s = _named(spec)
+        base, tk, res = split_source(s)
+        if securities(s) in ({None}, {tk}):
+            where = (tk.split("@")[0] + "'s " if tk else "")
+            at = " at " + XT.words(res) + " candles" if res else ""
+            core, nd = split_deriv(base)
+            return "change of " * nd + where + _bare_words(core) + at
+        n = _parse(s)
+        if n.sep is not None:
+            return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
+        return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
+    except ValueError:
+        return "this line"
+
+
+def _bare_words(core):
+    """A line with no source, in words."""
+    known = _sl.words_of(core)
+    if known:
+        return known
+    n = _parse(core)
+    if n.sep is not None:
+        return "change of " * n.nd + "(%s %s %s)" % (_bare_words(n.a), "/" if n.sep == RATIO_SEP else "% above", _bare_words(n.b))
+    if n.inner is not None:
+        by = " by " if spec_name(n.head) in FACT_HEADS else " of "
+        return "change of " * n.nd + _same_words(n.head) + by + _bare_words(_OPERAND.match(n.inner).group(1))
+    return "change of " * n.nd + _same_words(n.head)
 
 
 POLY_COLS = (":zig", ":tail")                     # the swings' lines from turn to turn: drawn as straight legs between their corners (_polyline)
@@ -2051,20 +2204,32 @@ def _ratio_of_sources(sides, outers, dist=False):
 
 
 def _ratio_on_source(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
+    """The ratio at its own candles (_ratio_at_ends), placed on the chart's candles by the one rule (candles.known_index)."""
+    ends, col = _ratio_at_ends(spec_in, rt, s_res, cands, ticker, group, t1, i1, own)
+    K = _c.known_index([{"tEnd": e} for e in ends], cands)
+    return [col[k] if k is not None else None for k in K]
+
+
+def _ratio_at_ends(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
     """A RATIO WHOSE SIDES READ ONE CANDLE SIZE (2026-10-24: an indicator's own candle size is set from its source - the SMA
     of XLE/QQQ at 1-day candles is a 1-day line on any chart): each side computed on its own series at that size (from its first candle
-    to the chart's end), the ratio and the indicators of it at those candles (_ratio_of_sources - the engine's rule), placed on the
-    chart's candles by the one rule (candles.known_index) - never divided or averaged over the chart's own candles."""
+    to the chart's end), the ratio and the indicators of it at those candles (_ratio_of_sources - the engine's rule) - never divided or averaged over the chart's own candles.
+    -> (its candles' ends, its values)."""
     eth = "0"
     outers = []
     for o in reversed(rt[0]):
         om, okind, ofan = machine(o)
         if okind != "c" or ofan:
-            raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+            raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % spoken(o))
         outers.append(om)
     sides = []
     for part in rt[1:]:
         m_ = _OPERAND.match(part)
+        rt_ = split_ratio(m_.group(1))
+        if rt_ is not None:                                       # a side that is a ratio of its own, at any depth: read where its own sides live, by this rule
+            ends_, col_ = _ratio_at_ends(m_.group(1), rt_, s_res, cands, ticker, group, t1, i1, own)
+            sides.append(dict(zip(ends_, col_)))
+            continue
         base_, tk_, _r = split_source(m_.group(1))
         src = {"ticker": tk_, "group": None, "own": None} if tk_ else {"ticker": ticker, "group": group, "own": own}
         scands = series_candles(src["ticker"], src["group"], s_res, None, t1, eth, src["own"])
@@ -2076,11 +2241,9 @@ def _ratio_on_source(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
             raise ValueError(err_)
         key_ = base_ + ((":" + m_.group(2)) if m_.group(2) else "")
         if key_ not in sub["cols"]:
-            raise ValueError("a ratio reads one column: %r gives %s" % (part, sorted(sub["cols"])))
+            raise ValueError("a ratio reads one column: %s gives %s" % (spoken(part), sorted(sub["cols"])))
         sides.append({c["tEnd"]: v for c, v in zip(scands, sub["cols"][key_])})
-    ends, col = _ratio_of_sources(sides, outers, ratio_sep(spec_in) == DIST_SEP)
-    K = _c.known_index([{"tEnd": e} for e in ends], cands)
-    return [col[k] if k is not None else None for k in K]
+    return _ratio_of_sources(sides, outers, ratio_sep(spec_in) == DIST_SEP)
 
 
 def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i0, i1, own):
@@ -2089,7 +2252,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
     own series."""
     name = parse_spec(split_deriv(base)[0])[0] if not base.startswith("rule:") else None
     if name is None or _rd.is_name(name) or name in WINDOW_FN or name in EVENT_FN:
-        raise ValueError("%s reads the chart's own series at the chart's candles" % base)
+        raise ValueError("%s reads the chart's own series at the chart's candles" % spoken(base))
     s_res_ = s_res or res
     eth = "0"
     src = {"ticker": s_tk, "group": None, "own": None} if s_tk else {"ticker": ticker, "group": group, "own": own}
@@ -2195,7 +2358,9 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
     for s_ in specs:
         try:
             read[s_] = resolve(s_)
+            split_source(read[s_])                               # its structure and its sizes read here, so what cannot be read is refused on its own chip, the chart's others drawn
         except ValueError as ex_:
+            read.pop(s_, None)
             refused[s_] = str(ex_)
     out = _lines_at(list(dict.fromkeys(read.values())), ticker, group, res, t0, t1, eth, i0, i1, progress, own)
     return _as_asked(out, read, refused)
@@ -2241,7 +2406,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
     members = []                                                 # THE MEMBERS' LINES ARE A LAYER (2026-10-30): the ids whose lines ride cols as "members:<id>" when the spec "members" is asked on a group
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
-        if LINEAGE_RANK in spec_in:                              # A LIFELONG CLUSTER'S PLACE AMONG ITS CLUSTERING'S (2026-11-02): its column of the rank table, at the chart's candles
+        if LINEAGE_RANK in spec_in and _parse(spec_in).sep is None:   # A LIFELONG CLUSTER'S PLACE AMONG ITS CLUSTERING'S (2026-11-02): its column of the rank table, at the chart's candles
             try:
                 if group is None:
                     raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this chart is a security's")
@@ -2271,7 +2436,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 for o in reversed(ul[0]):
                     om, okind, ofan = machine(o)
                     if okind != "c" or ofan:
-                        raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % o)
+                        raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % spoken(o))
                     col_u = [om.step(v) for v in col_u]
                 K = _c.known_index(ucands, cands)
                 cols[spec_in] = [(col_u[K[i]] if (K[i] is not None and 0 <= K[i] < len(col_u)) else None) for i in range(len(cands))]
@@ -2307,13 +2472,13 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     if err_:
                         raise ValueError(err_)
                     if key_ not in got["cols"]:
-                        raise ValueError("a ratio reads one column: %r gives %s" % (part, sorted(got["cols"])))
+                        raise ValueError("a ratio reads one column: %s gives %s" % (spoken(part), sorted(got["cols"])))
                     sides.append(got["cols"][key_])
                 col = _ratio_cols(sides[0], sides[1], ratio_sep(spec_in) == DIST_SEP)   # a ratio, or a distance (2026-10-21)
                 for o in reversed(rt[0]):
                     om, okind, ofan = machine(o)
                     if okind != "c" or ofan:
-                        raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % o)
+                        raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % spoken(o))
                     col = [om.step(v) if v is not None else om.step(None) for v in col]
                 cols[spec_in] = col
             except (ValueError, ZeroDivisionError) as ex_:
@@ -2822,6 +2987,81 @@ def _selftest():
     print(("PASS  " if chk_ok else "FAIL  ") + "the distance of a line above another: close~%~sma:3 = close / SMA 3 - 1 (none before the average); the grammar splits and joins it under an outer chain; the two separators told apart")
     if not chk_ok:
         fails.append("distance")
+    # THE LINE'S GRAMMAR BY ITS STRUCTURE (2026-11-04): derivations on derivations by construction
+    def chk2(name, cond, note=""):
+        print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
+        if not cond:
+            fails.append(name)
+    SP, TG = "~sSPY@2018-01-02/1D", "~s/1D"
+    inner_ = "close" + TG + "~/~sma:1" + SP
+    R = "sma:1(" + inner_ + ")~/~sma:50(" + inner_ + ")"
+    chk2("A STUDY'S LINE PARSES: SMA 1 of (close / SPY's SMA 1) over SMA 50 of the same ratio is a ratio of two machines, each over a ratio; every side one size; its base bare; the securities it reads both named",
+         split_ratio(R) == ([], "sma:1(" + inner_ + ")", "sma:50(" + inner_ + ")") and ratio_sep(R) == RATIO_SEP and split_source(R) == ("sma:1(close~/~sma:1)~/~sma:50(close~/~sma:1)", None, "1D") and securities(R) == {None, "SPY@2018-01-02"},
+         (split_ratio(R), split_source(R), securities(R)))
+    chk2("the separator is the one at its own level: a distance of two machines over ratios is a distance; a machine over it, the distance still; a fact's parentheses keep their own",
+         ratio_sep("sma:1(a~/~b)~%~c") == DIST_SEP and ratio_sep("sma:1(a~%~b)~/~c") == RATIO_SEP and ratio_sep("ema:9(sma:1(a~/~b)~%~c)") == DIST_SEP and ratio_sep("rank~usp500(close~%~sma:50)") is None
+         and ratio_sep("sma:20(rank~usp500(close~%~sma:50))") is None and split_ratio("rank~usp500(close~%~sma:50)") is None and ratio_sep("sma:50") is None)
+    three = "ema:2(sma:2(close~/~sma:2)~/~sma:3(close~/~sma:2))~%~sma:2(close)"
+    bars3 = [{"c": c_, "h": c_, "l": c_} for c_ in (10.0, 12.0, 11.0, 13.0, 15.0, 14.0, 16.0, 17.0)]
+    m_in, k_in, _f = machine("close~/~sma:2")
+    r_col = [_feed(m_in, k_in, b_) for b_ in bars3]
+    s2, s3, e2, s2b = SMA(2), SMA(3), EMA(2), SMA(2)
+    want3 = []
+    for v_, b_ in zip(r_col, bars3):
+        a_, c_ = s2.step(v_), s3.step(v_)
+        want3.append(two_lines(e2.step(two_lines(a_, c_)), s2b.step(b_["c"]), True))
+    m3, k3, f3 = machine(three)
+    got3 = [_feed(m3, k3, b_) for b_ in bars3]
+    chk2("A THREE-DEEP NEST: a distance of (EMA of (a ratio of two SMAs of a ratio)) above an SMA steps as those machines stepped by hand; it reads closes alone", got3 == want3 and got3[-1] is not None and f3 is None and not reads_bars(three) and line_values(three, [b_["c"] for b_ in bars3]) == want3, (got3, want3))
+    chk2("A WHOLE LINE'S CHANGE IS THE CHANGE OF THAT LINE, as the page writes it and the engine reads it: a ~d after a two-line value is a machine over it; a side's own change is in parentheses; a source stays on the sides",
+         split_ratio("close~/~sma:5~d") == (["~d"], "close", "sma:5") and split_ratio("close~/~(sma:5~d)") == ([], "close", "(sma:5~d)") and split_ratio("sma:3(close~/~sma:5)~d") == (["~d", "sma:3"], "close", "sma:5")
+         and split_source("close" + TG + "~/~sma:5" + TG + "~d") == ("close~/~sma:5~d", None, "1D") and join_ratio(["~d", "sma:3"], "close", "sma:5") == "sma:3(close~/~sma:5)~d" and split_deriv("close~/~sma:5~d") == ("close~/~sma:5", 1))
+    md, kd, _fd = machine("close~/~sma:2~d")
+    me, ke, _fe = machine("close~/~sma:2")
+    vals_ = [_feed(me, ke, b_) for b_ in bars3]
+    chk2("... stepped: each value minus the one before it", [_feed(md, kd, b_) for b_ in bars3] == _diff(vals_), vals_)
+    chk2("A MACHINE TAKES ANY LINE: an average of a change, its source after it or inside it (one reading), a ratio with its source after the machine read there as one line; a line that reads whole candles still says so",
+         _run("sma:2(close~d)", [{"c": 1.0}, {"c": 3.0}, {"c": 7.0}])[-1] == 3.0 and split_source("sma:5(close" + TG + ")") == ("sma:5(close)", None, "1D") and split_source("sma:5(close)" + TG) == ("sma:5(close)", None, "1D")
+         and split_ratio("sma:5(close~/~sma:2)" + TG) is None and split_source("sma:5(close~/~sma:2)" + TG) == ("sma:5(close~/~sma:2)", None, "1D") and reads_bars("sma:5(volume)") and reads_bars("close~/~sma:5(volume)") and not reads_bars("sma:5(ema:3)"))
+    chk2("a bare group reads as what it holds; a ratio of a ratio; a tag after a group refused", ratio_sep("(a~/~b)") == RATIO_SEP and split_ratio("(close~/~sma:2)~/~sma:3") == ([], "(close~/~sma:2)", "sma:3") and machine("(close~/~sma:2)~/~sma:3")[0] is not None
+         and spec_name("(sma:5)") == "sma" and _raises(lambda: split_source("(close~/~sma:2)" + TG)))
+    bad = {"three lines at one level": "a~/~b~/~c", "a separator with no side": "a~/~", "parentheses that do not close": "sma:5(close", "a closing one too many": "sma:5)", "text after a closing parenthesis": "sma:5(close)zz",
+           "two sizes": "close~s/1D~/~close~s/1W", "a source twice": "sma:5(close" + TG + ")" + TG}
+    said = {}
+    for k_, s_ in bad.items():
+        try:
+            split_source(s_)
+            split_of(s_)
+            said[k_] = None
+        except ValueError as ex_:
+            said[k_] = str(ex_)
+    chk2("A REFUSAL IS IN WORDS, NEVER THE SPEC: three lines at one level, an empty side, parentheses that do not close, text after them, two sizes, a source said twice", all(said.values()) and not any(("~" in v_ or s_ in v_) for (k_, s_), v_ in zip(bad.items(), said.values())), said)
+    # THE CHART READS A NESTED RATIO WHERE EACH SIDE LIVES (the seam with the engine's Sourced, the rule_strategy rig's same line): hand series, Y missing one candle
+    x_c, y_c = [10.0, 11.0, 13.0, 12.0, 10.0, 9.0, 12.0, 14.0], [10.0, 10.0, 8.0, 10.0, None, 10.0, 5.0, 10.0]
+    ends_ = [(k + 1) * 100 for k in range(8)]
+    tape_ = {"X": [{"t": e_ - 100, "tEnd": e_, "c": v_} for e_, v_ in zip(ends_, x_c)], "Y": [{"t": e_ - 100, "tEnd": e_, "c": v_} for e_, v_ in zip(ends_, y_c) if v_ is not None]}
+    seam = "sma:1(close~sX/1D~/~close~sY/1D)~/~sma:2(close~sX/1D~/~close~sY/1D)"
+    calls_ = []
+
+    def stub_indicators(specs, ticker=None, res=None, **_kw):
+        calls_.append((specs[0], ticker, res))
+        return {"cols": {specs[0]: _run(specs[0], tape_[ticker])}, "meta": {}}
+    was_ = globals()["indicators"], globals()["series_candles"]
+    globals()["indicators"], globals()["series_candles"] = stub_indicators, (lambda tk, g, r, t0, t1, e, o: tape_[tk])
+    try:
+        ends_got, col_got = _ratio_at_ends(seam, split_ratio(seam), "1D", [], None, None, None, None, None)
+    finally:
+        globals()["indicators"], globals()["series_candles"] = was_
+    both = [(e_, x_ / y_) for e_, x_, y_ in zip(ends_, x_c, y_c) if y_ is not None]
+    sm2 = [None] + [(both[j][1] + both[j - 1][1]) / 2 for j in range(1, len(both))]
+    want_ends = [e_ for e_, _v in both]
+    want_col = [(v_ / s_ if s_ else None) for (_e, v_), s_ in zip(both, sm2)]
+    chk2("THE CHART'S NESTED RATIO: each source read where it lives at every depth (X and Y each asked of their own series), the inner ratio at the ends both have, each machine stepped once per ratio, the outer ratio of those: the same numbers by hand",
+         ends_got == want_ends and all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-12) for a_, b_ in zip(col_got, want_col))
+         and {c_[1] for c_ in calls_} == {"X", "Y"} and len(calls_) == 4 and {c_[2] for c_ in calls_} == {split_source(seam)[2]}, (ends_got, col_got, want_col, calls_))
+    chk2("A LINE IN WORDS: a machine, a source, a ratio at any depth, a rank, a change; nothing the language writes left in them",
+         spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by SMA 50 of dollars"
+         and "~" not in spoken(R) and "SPY" in spoken(R) and spoken("((") == "this line", spoken(R))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

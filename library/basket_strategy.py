@@ -120,15 +120,17 @@ def refusal(rule):
             continue
         if RL.family(base) == "swings":
             if _sw.parse(I.parse_spec(base)[0])["basis"] != "cl":
-                return "a cluster's line has its closes alone: read the swings on the closes (%s reads highs and lows)" % c["src"]
+                return "a cluster's line has its closes alone: read the swings on the closes (%s reads highs and lows)" % I.spoken(c["src"])
             continue
         for src, _col in RS._value_keys(dict(c, src=base)):
             if I.universe_line(src) is not None:                              # a universe's line (breadth) is closes alone: a cluster's rule may read it
                 continue
-            parts = [I._OPERAND.match(p.strip()).group(1) for p in src.split(I.RATIO_SEP)] if I.RATIO_SEP in src else [src]
-            for sp in parts:
-                if (I.REGISTRY.get(I.parse_spec(sp)[0]) or (None, None))[1] != "c":
-                    return "a cluster's line has its closes alone: %s reads highs, lows or volume" % sp
+            try:
+                bars = I.reads_bars(src)
+            except ValueError as ex:
+                return "a cluster's line has its closes alone: %s" % ex
+            if bars:
+                return "a cluster's line has its closes alone: %s reads highs, lows or volume" % I.spoken(src)
     return None
 
 
@@ -515,7 +517,7 @@ def _selftest():
         except ValueError as e:
             bad.append(str(e))
     chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a swing strategy on highs and lows, its short side, its resting orders",
-        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "atr:14" in bad[2] and bad[3] and "adx:14" in bad[3]
+        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "ATR 14" in bad[2] and bad[3] and "ADX 14" in bad[3]
         and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY, bad)
     sw_rule = {"buy": [{"when": {"src": "swingscl:3", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3", "what": "downturn"}}]}
     a_ = run_basket(swing_basket(L, MB, "swturncl", [3], NN, follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
