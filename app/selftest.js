@@ -6737,15 +6737,23 @@
       $("map").dataset.ringProbe = String(t0r);                                   // a change the page settles on (an attribute on a pane, outside the quiet set) - then no paint() for a while: the recorder's 400 ms pass and it posts
       await new Promise(r => setTimeout(r, 900));
       const rects = s => (s || "").split("<rect").length - 1;
-      let fr = null;
-      for (let i = 0; i < 80 && !fr; i++) { const lst = (await fetch("/ring?browser=" + _ringId).then(r => r.json())).frames || []; fr = lst.filter(x => x.page === _pageId && x.t >= t0r - 2000).pop() || null; if (!fr) { await new Promise(r => setTimeout(r, 250)); } }
-      const f = fr ? await fetch("/ring?browser=" + _ringId + "&frame=" + encodeURIComponent(fr.name)).then(r => r.json()) : null;
+      let fr = null, f = null, seen = "";                                        // THE PAGE'S CLOCK IS THE FROZEN MOMENT, THE SERVER'S IS THE MACHINE'S (2026-11-03): a frame is listed by the server's clock at its arrival and the probe is stamped by the page's - on a proving server they differ by hours or days - so the probe's frame is known by what it carries (the probe inside its map), never by comparing the two clocks
+      for (let i = 0; i < 80 && !fr; i++) {
+        const lst = ((await fetch("/ring?browser=" + _ringId).then(r => r.json())).frames || []).filter(x => x.page === _pageId);
+        const newest = lst.length ? lst[lst.length - 1] : null;
+        if (newest && newest.name !== seen) {
+          seen = newest.name;
+          const g = await fetch("/ring?browser=" + _ringId + "&frame=" + encodeURIComponent(newest.name)).then(r => r.json());
+          if (((g.panes || {}).map || "").includes('data-ring-probe="' + t0r + '"')) { fr = newest; f = g; }
+        }
+        if (!fr) { await new Promise(r => setTimeout(r, 250)); }
+      }
       const shapes = f ? shown.map(id => [id, rects((f.panes || {})[id]), $(id).querySelectorAll("rect").length]) : [];
       const panesOk = !!f && shown.length > 0 && shown.every(id => typeof f.panes[id] === "string" && f.panes[id].startsWith("<svg")) && shapes.every(([, a, b]) => a === b);
       const ctlOk = !!f && f.controls.sizeMetric === $("sizeMetric").value && Object.keys(f.controls).length > 50 && f.browser === _ringId && Array.isArray(f.asks) && Array.isArray(f.errors);
       const me = ((await fetch("/ring").then(r => r.json())).browsers || {})[_ringId];
       ok = drawnMap && panesOk && ctlOk && !!me && me.frames >= 1 && shapes.some(([, a]) => a > 50);
-      note = "map drawn=" + drawnMap + " · frame " + (fr ? fr.name + " (" + fr.size + " B gz, " + (fr.t - t0r) + " ms after the change)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b]) => id + " rects served/now " + a + "/" + b + " (" + ((f && f.panes[id]) || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · browser record: " + JSON.stringify(me);
+      note = "map drawn=" + drawnMap + " · frame " + (fr ? fr.name + " (" + fr.size + " B gz, " + (f.t - t0r) + " ms after the change by the page's clock)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b]) => id + " rects served/now " + a + "/" + b + " (" + ((f && f.panes[id]) || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · browser record: " + JSON.stringify(me);
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
     log(ok, "the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole", note);
   });
