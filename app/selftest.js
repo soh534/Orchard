@@ -4865,10 +4865,10 @@
     finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); flush(); $("colorParamN").value = nWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); flush(); _cur.map = curWas; flush(); }
     log(ok, NAME, note);
   });
-  await step("net flow on the chart: sum 21 of money flow added through the controls, in a pane of its own, AAPL's value the treemap's net flow at the cursor", async () => {
-    const NAME = "net flow on the chart: sum 21 of money flow added through the controls, in a pane of its own, AAPL's value the treemap's net flow at the cursor";
+  await step("net flow on the chart: 'net flow' in the add menu by the table's word and a sum of money flow built by hand are one chip 'net flow 21' in a pane of its own, the map's box says the same word, AAPL's value the treemap's net flow at the cursor", async () => {
+    const NAME = "net flow on the chart: 'net flow' in the add menu by the table's word and a sum of money flow built by hand are one chip 'net flow 21' in a pane of its own, the map's box says the same word, AAPL's value the treemap's net flow at the cursor";
     const colWas = $("colorMetric").value, offWas = $("colorOffset").value, grpWas = $("mapGroup").value, typeWas = $("indType").value, tkWas = selectedTicker, n0 = activeInds.length;
-    let ok = false, note = "", curWas, d = null;
+    let ok = false, note = "", curWas, d = null, d2 = null;
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockOpen.map = true; flush();
       $("indType").value = "sum"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
@@ -4878,6 +4878,12 @@
       d = activeInds[activeInds.length - 1];
       const spec = d ? indSpec(d, 0, 10) : null, own = !!d && homeOf(d) === d.id && indRequests(0, 10, selectedTicker).some(r => r.d === d && r.kind === "pane");
       const words = d ? indLabel(d) : "";
+      const grp = $("indType").querySelector('optgroup[label="indicators"]'), texts = [...grp.children].map(o => o.textContent);                       // ONE WORD FOR ONE FACT (2026-11-03): the menu offers the measure by the table's word, in one alphabetical list
+      const menuOk = texts.includes("net flow") && texts.includes("return") && texts.includes("distance to SMA") && !texts.includes("return over n candles") && texts.every((x, i) => i === 0 || texts[i - 1].localeCompare(x) <= 0);
+      $("indType").value = "netflow"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const n1 = activeInds.length; $("indPeriod").value = "21"; $("indAdd").click(); await until(() => activeInds.length > n1, 5000); flush();
+      d2 = activeInds[activeInds.length - 1]; const spec2 = d2 ? indSpec(d2, 0, 10) : null, words2 = d2 ? indLabel(d2) : "", own2 = !!d2 && homeOf(d2) === d2.id;   // the menu's net flow: the same spec, the same words, its own pane
+      const mapWord = [...$("colorMetric").options].find(o => o.value === "netflow").textContent;
       const cj0 = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json());
       const settled0 = cj0.candles.findLastIndex(x => !x.forming); curWas = _cur.map;
       $("mapGroup").value = "none"; $("mapGroup").dispatchEvent(new Event("change")); flush();
@@ -4891,12 +4897,12 @@
       const chartV = (r.cols["sum:21(flow)"] || [])[settled0], mapV = C[ID.AAPL];
       const same = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
       const signedOk = cv.some(v => v < 0) && cv.some(v => v > 0);
-      ok = offered && spec === "sum:21(flow)" && own && words === "sum 21 of money flow" && cv.length > 400 && signedOk && same;
-      note = "money flow offered " + offered + " · the chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
+      ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "sum:21(flow)" && words2 === "net flow 21" && own2 && mapWord === "net flow" && cv.length > 400 && signedOk && same;
+      note = "money flow offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
         + " · AAPL on the map " + (mapV == null ? null : mapV.toFixed(3)) + " $M vs its chart " + (chartV == null ? null : chartV.toFixed(3)) + " same " + same;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
-      if (d) { const i = activeInds.indexOf(d); if (i >= 0) { activeInds.splice(i, 1); } }
+      for (const x of [d, d2]) { if (x) { const i = activeInds.indexOf(x); if (i >= 0) { activeInds.splice(i, 1); } } }
       $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true }));
       $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("colorOffset").value = offWas; $("colorOffset").dispatchEvent(new Event("change"));
       $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); if (curWas !== undefined) { _cur.map = curWas; } selectedTicker = tkWas; flush();

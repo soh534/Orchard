@@ -1753,7 +1753,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rank as _rk
             out["rank"] = {"reads": "c", "lines": None, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
             import derivations as _dv
-            out["_language"] = dict(_dv.LANGUAGE_TEMPLATES)   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - the page's presets with a number and a basket's measure read this one table
+            out["_language"] = dict(_dv.LANGUAGE_TEMPLATES)   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
             self._reply(json.dumps(out).encode(), code=200)
             return
         if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy
