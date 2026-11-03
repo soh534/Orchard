@@ -125,6 +125,7 @@ def _answers():
 
 
 class Ibkr(Broker):
+    _word_told = False
     def __init__(self, config="paper.json", client=None, account=None, store=None, book=None, factory=None, session=None, clock=None):
         self.clock = clock or (lambda: XT.inst(XT.now()))       # the moment (the rig injects it): when IBKR takes a next-open order
         self.cal = XT.Calendar.xnys()
@@ -296,10 +297,15 @@ class Ibkr(Broker):
         """This book's live orders (the account's, polled up to three times - a fresh session's first snapshot is often empty - then
         kept to the ones whose client id is this book's)."""
         c = self.client()
+        said = []
         for attempt in range(4):
             res = c.live_orders(force=(attempt == 0), account_id=self.account).data   # force once (a fresh snapshot), then read the snapshot it builds - the first read of a session is often empty
             rows = (res or {}).get("orders") or []
+            said.append(((res or {}).get("snapshot"), len(rows)))
             if rows or attempt == 3:
+                if rows and (attempt > 0 or not Ibkr._word_told):   # THE ORDERS' OWN WORD, THE EVIDENCE (2026-11-04): IBKR's reply says `snapshot` beside its orders; before this poll may read it instead of guessing from emptiness, what it says when orders do rest, and when an empty read came first (each read: its word, its rows)
+                    Ibkr._word_told = True
+                    print("[ibkr] the orders' word, read by read after a force: %s" % said, flush=True)
                 return [r for r in rows if self.mine(r.get("order_ref") or r.get("orderRef") or "")]
             time.sleep(1.5)
         return []

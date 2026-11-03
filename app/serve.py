@@ -139,6 +139,31 @@ class _Drops:
 
 
 _DROPS = _Drops()
+ASK_STANDS_S = 15.0                            # a long ask first says where it stands at this age, then at each doubling
+
+
+def _ask_recorder():
+    """THE ASK THAT TAKES LONG SAYS WHERE IT STANDS (2026-11-04: an ask of 189.8 s spent 175 s on neither its CPU nor a named wait, and the next could not be caught from outside): one line per long ask at doubling ages, in the log of the process serving it. A worker's thread forwarding to a child says nothing: the child's says it."""
+    import traceback
+    told = {}
+    while True:
+        time.sleep(2.0)
+        frames = sys._current_frames()
+        now = time.time()
+        for tid in [t for t in told if t not in _ASKS]:
+            told.pop(tid, None)
+        for tid, a in list(_ASKS.items()):
+            f = frames.get(tid)
+            age = now - a["at"]
+            if f is None or age < told.get(tid, ASK_STANDS_S):
+                continue
+            told[tid] = 2 * max(age, ASK_STANDS_S)
+            st = traceback.extract_stack(f)
+            if any(x.name == "_forwarded" for x in st):
+                continue
+            where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-5:]))
+            sys.stderr.write("%s [ask] pid %d %s stands at +%.0f s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
+            sys.stderr.flush()
 _BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _SETUPS = Memo(24)                            # /setups replies by (dataset mtime, size, window, names)
 _WALLCASES = Memo(512)                        # a name's wall cases over the kept history, by (dataset mtime, name)
@@ -913,6 +938,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask0 = (time.perf_counter(), time.thread_time())        # the ask begins here: a kept connection's wait for its next request is no ask's
         self._ask_waits = {}
         self._ask_stopped = None
+        self._ask_child = None
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
         if ok:
@@ -1043,6 +1069,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for _ in range(20):
             try:
                 with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
+                    self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())
                     body = r.read()
                     self.send_response(r.status)
                     self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
@@ -1051,6 +1078,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.wfile.write(body)
                     return
             except urllib.error.HTTPError as e:            # a real reply with an error status: relay it verbatim
+                self._ask_child = (e.headers.get("X-Ask-Work") or 0, e.headers.get("X-Ask-Ended") or time.time())
                 body = e.read()
                 self.send_response(e.code)
                 self.send_header("Content-Type", e.headers.get("Content-Type") or "application/json")
@@ -2044,6 +2072,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             import derivations
             q = parse_qs(urlparse(self.path).query)
+            arrived = time.time()                # the moment the cancel arrived: a reply that finished is judged against it (the server's own clock, never the page's)
             derivations.cancel_job((q.get("job") or [""])[0] or None)
             for _cp in _CHILD_PORTS.values():   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
                 try:
@@ -2051,7 +2080,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read()
                 except Exception:
                     pass                         # fire-and-forget end to end: the client never waits on this
-            self._reply(b'{"ok": true}', code=200)
+            self._reply(json.dumps({"ok": True, "at": arrived}).encode(), code=200)
             return
         if self.path.startswith("/progress"):      # ONE POLL FOR EVERY JOB (the task layer): /progress?jobs=a,b,c -> {"jobs": {job: {done, total, at} | null}} - ours answered here, the rest asked of each child once (one proxied ask per child, every job at once); the old /progress?job= form answers one
             from urllib.parse import urlparse, parse_qs
@@ -2536,6 +2565,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, max-age=0, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
+        if getattr(self, "_ask0", None) is not None:     # THE SERVER'S OWN TIME ON EVERY REPLY (2026-11-04): X-Ask-Work, what the ask cost its thread (ms, the child's when it was forwarded), and X-Ask-Ended, the moment it was ready to go: what the suite's waits spend and a cancel is judged by
+            work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())
+            self.send_header("X-Ask-Work", "%.1f" % float(work))
+            self.send_header("X-Ask-Ended", repr(float(ended)))
         self._replied = True                             # the reply has begun: a failure after this point closes the connection instead of answering twice
         super().end_headers()
 
@@ -2703,28 +2736,6 @@ def _watchdog(server):
             print("browser closed - shutting down.")
             server.shutdown()
             return
-
-
-def _data_refresher():
-    """Self-refreshing market data — the GEV July-22 lesson: the −8% session of the year's biggest
-    earnings story sat posted at Polygon for hours while the data ended a day earlier, because the
-    staleness check only ran on PAGE LOAD (and the already-open page needed a SECOND reload after
-    that). Every 5 minutes: the same refresh.main() a page load runs — it starts the data worker
-    (ingest.sync -> dataset build -> audit) if none is running: a no-op when current, a fetch+rebuild
-    the moment a new session posts (ingest's own cooldowns pace the retries while Polygon hasn't posted
-    yet), the hourly volume re-settle and the split re-basing riding along; a failed pass is retried by
-    this cadence and says so in the status meanwhile. Completed sessions land minutes after the close
-    with no human in the loop; the browser's /datastatus poll picks them up (auto-reload at the live
-    edge, a loud chip otherwise)."""
-    cycle = 0
-    while True:
-        time.sleep(300)
-        cycle += 1
-        try:                                         # a gate measures the code: refresh.main starts no pass while the machine is held (one under way ends by itself)
-            with _refresh_lock:
-                (None if _VERIFY else refresh.main())
-        except Exception as e:
-            refresh.note_error("auto-refresh", e)     # recorded in the status, never swallowed; the thread lives on and retries next cycle
 
 
 def _adopt_running():
@@ -2996,6 +3007,7 @@ def _serve_compute(port):
     if fam and fam != "engine" and wport and wport.isdigit():   # THE BOOK IS THE ENGINE'S (2026-11-03): a child of another family asks the worker for a universe strategy's book - this child's lock stays free for its family's asks while the engine's child computes
         import strategy as _eng
         _eng.BOOK_FROM = lambda spec, res, _w=int(wport): _book_from_worker(_w, spec, res)
+    Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
     Thread(target=_warm_world, daemon=True).start()   # THE CHILD WARMS ITSELF (2026-10-13): the world and the S&P membership loaded now, not inside the page's first ask (the gate's cold compute child answered its first six derives in 25 s each - the boot's 15 s budget blown by a load every ask then waited on)
     print(f"Orchard compute child at http://127.0.0.1:{port}/  (owned by worker pid {sup})")
     server.serve_forever()
@@ -3031,6 +3043,7 @@ def _serve():
                              env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=_name), cwd=str(HERE))   # the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
             _CHILD_PORTS[_name] = _cport
     worker = "--worker" in sys.argv
+    Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
         if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm
@@ -3040,8 +3053,6 @@ def _serve():
             Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()   # supervisor gone -> don't leak
     if "--watchdog" in sys.argv:                      # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
-    if "--no-autorefresh" not in sys.argv:            # on by default: completed sessions land minutes after the close, no page load needed
-        Thread(target=_data_refresher, daemon=True).start()
     if "--open" in sys.argv and not worker:           # a lone process opens its own browser; under a supervisor the parent already did (a reload must not pop a new window)
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(0.6, lambda: _open_browser(open_url)).start()
