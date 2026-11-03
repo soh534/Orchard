@@ -240,6 +240,36 @@
   });
 
   // 3 — period button: daily readout with both window gains
+  await step("the pane's window is moments: with the Strategy pane open, a period that moves the chart to a coarser size draws, the window kept, no error", async () => {
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
+    let ok = false, note = "";
+    const skWas = $("strategy").value, errs = [], onErr = e => { errs.push(e.message || String(e.reason || e)); };
+    window.addEventListener("error", onErr);
+    try {
+      const d = chipOf({ key: "cmf", id: _indSeq++, color: pickIndColor(), period: 20 }); activeInds.push(d); flush();
+      setStrategy("signal"); paint();
+      $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      click(periodBtn("6M")); paint();
+      await until(() => lenIs("6M"), 15000); await until(() => { paint(); return stratFrame.value.BS === true || !!stratFrame.value.BS; }, 15000);
+      const fine = $("stockInterval").value, t0Fine = stratFrame.value.la;
+      click(periodBtn("Max"));                                               // the size moves when the window lands: every frame from here on, the handles are still the finer size's until they are laid again
+      const moved = await until(() => { paint(); return $("stockInterval").value !== fine; }, 30000);
+      paint();
+      const F = stratFrame.value, res = $("stockInterval").value, S = bktSlots();
+      const coarser = moved && res !== fine, slotsOk = !S || (F.BS && F.a >= 0 && F.b < S.n && F.a <= F.b && typeof F.la === "string" && !/Invalid/.test(F.la));
+      await until(() => { paint(); return !!bktSlots(); }, 30000);
+      const F2 = stratFrame.value, kept = F2.BS && F2.a >= 0 && F2.b < bktSlots().n;
+      ok = coarser && slotsOk && kept && errs.length === 0;
+      note = "from " + fine + " (" + t0Fine + ") to " + res + ": the frame's slots of the new size " + slotsOk + ", held once its slots landed " + kept + (errs.length ? " · threw " + errs[0] : " · no error");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      window.removeEventListener("error", onErr);
+      setStrategy("none"); if (skWas !== "none") { setStrategy(skWas); }
+      activeInds.splice(activeInds.findIndex(x => x.key === "cmf" && x.period === 20), 1); flush(); back();
+    }
+    log(ok, "the pane's window is moments: with the Strategy pane open, a period that moves the chart to a coarser size draws, the window kept, no error", note);
+  });
+
   await step("6M period: dates + stock & SPY gains", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {
@@ -1070,6 +1100,32 @@
     log(ok, NAME, note);
   });
 
+  await step("a lifelong cluster's rank by net flow: its place among the clustering's by the members' sum, the same number its chart draws", async () => {
+    const NAME = "a lifelong cluster's rank by net flow: its place among the clustering's by the members' sum, the same number its chart draws";
+    let ok = false, note = "";
+    try {
+      const W = await slotsLoad("1W", ethSrv(), null), b = W.ends[W.ends.length - 2], g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
+      let L = null;
+      for (let k = 0; k < 180; k++) { L = await (await fetch("/lineages?set=sp500&b=" + b + "&win=all&res=1D&cad=1W")).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const pick = (L.lineages || []).slice(0, 6), enc = o => encodeURIComponent(b64url(JSON.stringify(o)));
+      const line = "sum:21(flow)", rk = "rank~l(" + line + ")";
+      const got = [];
+      for (const lin of pick) {
+        const q = "group=" + encodeURIComponent("\u2300" + lin.id) + "&recipe=" + enc(Object.assign({}, g, { as_of: b, id: lin.id })) + "&res=1D&avg=rebal";
+        const r = await (await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(line) + "," + encodeURIComponent(rk))).json();
+        if (r.error) { throw new Error(r.error); }
+        const refused = ((r.meta || {})[rk] || {}).error;
+        if (refused) { throw new Error(refused); }
+        const V = (r.cols || {})[line] || [], R = (r.cols || {})[rk] || [];
+        let j = V.length - 1; while (j >= 0 && (V[j] == null || R[j] == null)) { j--; }
+        got.push({ id: lin.id, v: j >= 0 ? V[j] : null, rank: j >= 0 ? R[j] : null, at: j });
+      }
+      const known = got.filter(x => x.v != null), byV = known.slice().sort((x, y) => y.v - x.v), ordered = known.length >= 3 && byV.every((x, k) => k === 0 || x.rank > byV[k - 1].rank);
+      ok = ordered;
+      note = known.length + " lineages: the larger the members' net flow on its own chart, the better its place " + ordered + " · " + byV.slice(0, 4).map(x => x.rank + ":" + Math.round(x.v)).join(" ");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    log(ok, NAME, note);
+  });
   await step("a lifelong cluster's place among its clustering's: rank~l by its distance above its SMA 50, 1 the largest, among those alive; a rule on its chart trading it while it is within the top 5, rebalanced when its members change", async () => {
     const NAME = "a lifelong cluster's place among its clustering's: rank~l by its distance above its SMA 50, 1 the largest, among those alive; a rule on its chart trading it while it is within the top 5, rebalanced when its members change";
     let ok = false, note = "";
@@ -3316,7 +3372,7 @@
       const hiddenForSma = $("indSigma").style.display === "none";
       $("indPeriod").value = "7";
       $("indType").value = "boll"; $("indType").dispatchEvent(new Event("change")); flush();
-      const opened = $("indPeriod").value === "20" && $("indSigma").style.display !== "none" && $("indSigma").value === "2" && $("indPeriodLbl").textContent === "window";
+      const opened = $("indPeriod").value === "20" && $("indSigma").style.display !== "none" && $("indSigma").value === "2" && $("indPeriodLbl").textContent === "candles";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "boll"), spec = d ? indSpec(d, 0, 10) : "";
       const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
@@ -3465,7 +3521,7 @@
     let ok = false, note = "";
     try {
       $("indType").value = "dvol"; $("indType").dispatchEvent(new Event("change")); flush();
-      const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "window" && $("indUnit").style.display === "none";   // a count of candles: no unit box
+      const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "candles" && $("indUnit").style.display === "none";   // a count of candles: no unit box
       $("indAdd").click(); const d21 = activeInds[activeInds.length - 1];
       $("indType").value = "dvol"; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "63"; $("indAdd").click(); const d63 = activeInds[activeInds.length - 1];
       $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change")); flush();
@@ -3489,7 +3545,7 @@
     let ok = false, note = "";
     try {
       $("indType").value = "beta"; $("indType").dispatchEvent(new Event("change")); flush();
-      const opens252 = $("indPeriod").value === "252" && $("indPeriodLbl").textContent === "window" && $("indUnit").style.display === "none";
+      const opens252 = $("indPeriod").value === "252" && $("indPeriodLbl").textContent === "candles" && $("indUnit").style.display === "none";
       $("indAdd").click(); const d = activeInds[activeInds.length - 1];
       $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change")); flush();
       const listed = [...$("indRatA").options].some(o => o.value === String(d.id));
@@ -4329,7 +4385,7 @@
       $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change")); flush();
       const hiddenForEma = $("indRatA").style.display === "none" && $("indRatB").style.display === "none";
       $("indType").value = "rangepct"; $("indType").dispatchEvent(new Event("change")); flush();
-      const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "window";
+      const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "candles";
       const r21 = add("rangepct", 21), r63 = add("rangepct", 63);
       $("indType").value = "wiggle"; $("indType").dispatchEvent(new Event("change")); flush();
       const noBox = $("indPeriod").style.display === "none";
@@ -4386,7 +4442,7 @@
     try {
       $("indPeriod").value = "7";
       $("indType").value = "chop"; $("indType").dispatchEvent(new Event("change")); flush();
-      const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "window" && $("indPeriod").style.display !== "none";
+      const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "candles" && $("indPeriod").style.display !== "none";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "chop"), spec = d ? indSpec(d, 0, 10) : "";
       const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
@@ -4407,7 +4463,7 @@
     try {
       $("indPeriod").value = "7";
       $("indType").value = "adx"; $("indType").dispatchEvent(new Event("change")); flush();
-      const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "period" && $("indPeriod").style.display !== "none";
+      const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "candles" && $("indPeriod").style.display !== "none";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "adx"), spec = d ? indSpec(d, 0, 10) : "";
       const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
@@ -5376,6 +5432,19 @@
       $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
+  });
+  await step("a signed amount compares with zero: net flow 21 above 0 runs with no candle size asked, above 5 is refused in words", async () => {
+    let ok = false, note = "";
+    try {
+      const mk = n => "rule:" + b64url(JSON.stringify({ buy: [{ while: [{ src: "sum:21(flow)", what: "above", obj: { num: n } }], exec: "next_open" }], sell: [{ while: [{ src: "sum:21(flow)", what: "below", obj: { num: 0 } }], exec: "next_open" }] }));
+      const z = mk(0), f = mk(5), q = seriesQuery(ID.AAPL, "1D");
+      const R = await fetch("/indicators?" + q + "&ind=" + [z, f].map(encodeURIComponent).join(",")).then(x => x.json());
+      if (R.error) { throw new Error(R.error); }
+      const zm = (R.meta || {})[z] || {}, fm = (R.meta || {})[f] || {}, trades = ((R.rects || {})[z] || []).length;
+      ok = !zm.error && trades >= 5 && /no number converts/.test(fm.error || "") && !/ValueError/.test(fm.error || "");
+      note = "above 0: " + (zm.error || trades + " trades") + " · above 5: " + fm.error;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "a signed amount compares with zero: net flow 21 above 0 runs with no candle size asked, above 5 is refused in words", note);
   });
   await step("a rule with costs draws: its boxes the same trades as without, each net of the costs, the rule read past its suffix", async () => {
     const NAME = "a rule with costs draws: its boxes the same trades as without, each net of the costs, the rule read past its suffix";

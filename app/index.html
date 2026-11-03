@@ -1321,7 +1321,7 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
                    cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
                    vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 
-METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["period", 50, 1], spec: n => _language.smadist ? _language.smadist.spec.replace("%d", String(n)) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
+METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["candles", 50, 1], spec: n => _language.smadist ? _language.smadist.spec.replace("%d", String(n)) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
 function metricWin(sel) {                          // A MEASURE WITH A NUMBER OWNS ITS WINDOW (2026-10-22): its count is the typed period, its size the standard dropdown beside it - the window sent, the legend's words and the cursor's legal range read this one; null for a measure without a number
   const m = METRICS[document.getElementById(sel).value]; if (!m || !m.param) { return null; }
   const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= m.param[2] ? n : m.param[1]);
@@ -2736,7 +2736,7 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
       if (c.obj.num == null || !isFinite(c.obj.num)) { return null; }
       o.obj = { num: +c.obj.num };
       const v = rowVocab(c); if (v === undefined) { return null; }   // asked: whether its number is counted per a candle size
-      if (v && v.per) { if (!c.obj.per) { return null; } o.obj.per = c.obj.per; }   // A NUMBER PER A CANDLE SIZE (2026-10-18): unfinished until it says per which
+      if (v && v.per && +c.obj.num !== 0) { if (!v.perOk || !c.obj.per) { return null; } o.obj.per = c.obj.per; }   // A NUMBER PER A CANDLE SIZE (2026-10-18): unfinished until it says per which; zero is zero at any scale; a line no number converts takes 0 alone, and says so at its box
     }
     return o;
   };
@@ -2775,7 +2775,7 @@ function ruleWords(c, part) {                        // one row in words: its li
   if (c.chip == null) { return "(choose)"; }
   const v = rowVocab(c), w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
-  const ad = c.obj && c.obj.add, perW = c.obj && c.obj.per ? " per " + sizeWords(c.obj.per) + " candle" : (c.obj && "num" in c.obj && v && v.per ? " per (a candle size)" : "");
+  const ad = c.obj && c.obj.add, perW = c.obj && c.obj.per ? " per " + sizeWords(c.obj.per) + " candle" : (c.obj && "num" in c.obj && v && v.per && v.perOk && +c.obj.num !== 0 ? " per (a candle size)" : "");
   const ob = !c.obj ? "" : "chip" in c.obj ? " " + refWords(c.obj) + (ad ? " + " + (ad.k == null ? "?" : ad.k) + " \u00d7 " + refWords(ad) : "") : " " + (c.obj.num == null ? "(a number)" : c.obj.num) + perW;
   return refWords(c) + " " + t + ob + ("each" in c ? " \u00b7 on each of the last " + (c.each == null ? "?" : c.each) + " candles" : "");
 }
@@ -2897,7 +2897,7 @@ function ruleEditorHtml() {
     if (!c.obj) { return ""; }
     const I_ = rowInfo(c), w = I_.v && !I_.why ? I_.v[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : ["number"];
     const meas = I_.v ? I_.v.measures : null, unit = meas ? ({ volume: "M shares", dollars: "$M", held: "candles", gain: "%" })[meas[0]] : null;   // the dataset's units: volume in millions of shares, dollar volume in millions of dollars; the candles held, the last trade's gain in percent
-    const perSel = I_.v && I_.v.per ? `<span class="rword">per</span>` + sel(p, "per", (c.obj.per ? "" : opt("", "a candle size ...", "", false)) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, o.textContent, c.obj.per || "", false)).join("")) + `<span class="rword">candle</span>` : "";   // A NUMBER PER A CANDLE SIZE (2026-10-18): an amount over a candle's trading time says per which
+    const perSel = I_.v && I_.v.per && !I_.v.perOk ? `<span class="rword">0 alone: no other number converts to this line - compare it with a line</span>` : I_.v && I_.v.per && +c.obj.num !== 0 ? `<span class="rword">per</span>` + sel(p, "per", (c.obj.per ? "" : opt("", "a candle size ...", "", false)) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, o.textContent, c.obj.per || "", false)).join("")) + `<span class="rword">candle</span>` : "";   // A NUMBER PER A CANDLE SIZE (2026-10-18): an amount over a candle's trading time says per which
     const num = `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">` + (unit ? `<span class="rword">${unit}</span>` : "") + perSel;
     if (!kinds.includes("line")) { return num; }
     const own = refSpec(c), M = meas ? JSON.stringify(meas) : null;
@@ -3007,16 +3007,29 @@ function ruleExecWords(d) {                          // a strategy chip's execut
   return b && x ? " \u00b7 " + b + " \u00b7 " + x + (d.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.unclear] : "") : " \u00b7 choose each line's execution";
 }
 function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOUT A STRATEGY'S RUN (library/engine_chart.py), in the legend - the one place for every strategy chip (the swing strategies, the buy / sell rules):
-  if (meta.error) { lines.push({ name: "not drawn: " + meta.error, arr: [], color: d.color, quiet: false }); return true; }   // a refusal - true: nothing of it is drawn
+  if (meta.error) { lines.push({ name: "not drawn: " + refusalWords(meta.error), arr: [], color: d.color, quiet: false }); return true; }   // a refusal - true: nothing of it is drawn
   for (const h of meta.halted || []) { lines.push({ name: "the run stopped at " + h.at + ": " + h.why, arr: [], color: tone("short"), quiet: false }); }   // no minutes where the market could not otherwise be told: nothing after it is drawn
   if (meta.assumed) { lines.push({ name: meta.assumed + " fills in an unclear minute (" + EXEC_WORDS.unclear[d.key === "rule" ? d.unclear : (d.exec || {}).unclear] + ")", arr: [], color: d.color, quiet: false }); }
   for (const n of meta.notes || []) { lines.push({ name: n, arr: [], color: d.color, quiet: false }); }   // what the run could not do and said (a cluster's short side)
   if (meta.stopped) { lines.push({ name: meta.stopped + (meta.stopped > 1 ? " trades" : " trade") + " held a member that stopped trading - counted at its last close", arr: [], color: d.color, quiet: false }); }   // a cluster's trade (library/basket_strategy.py)
   return false;
 }
+function refusalWords(msg) {
+  let out = String(msg);
+  for (const [sp, w] of activeInds.map(d => [indSpecLine(d, 0, 10), indLabel(d)]).filter(x => x[0] && x[1]).sort((x, y) => y[0].length - x[0].length)) { out = out.split(sp).join(w); }
+  return out;
+}
+function onSource(s, tag) {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") { depth++; } else if (s[i] === ")") { depth--; }
+    else if (depth === 0) { for (const sep of ["~%~", "~/~"]) { if (s.startsWith(sep, i)) { return s.split(sep).map(p => p + tag).join(sep); } } }
+  }
+  return s + tag;
+}
 function indSpec(d, a, b) {                          // a chip's spec: its own, the line it is of, and its source when it lives on another (~s: QQQ / SPY, a set candle size - the server computes it there and reads it at the chart's candles)
   const s = indSpecLine(d, a, b);
-  return s && (d.on || d.sres) && d.key !== "ratio" ? s + "~s" + (d.on || "") + (d.sres ? "/" + d.sres : "") : s;   // a ratio's sides carry their own sources (2026-10-20): nothing after the whole
+  return s && (d.on || d.sres) && d.key !== "ratio" ? onSource(s, "~s" + (d.on || "") + (d.sres ? "/" + d.sres : "")) : s;   // a ratio's sides carry their own sources (2026-10-20): nothing after the whole
 }
 function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WHERE IT LIVES (2026-10-15): its own, and the line it is of - name:params(line) - the chart's volume or dollar volume, or another chip's own spec (its column after it); null when that chip is gone
   const s = indSpecOwn(d, a, b);
@@ -3709,7 +3722,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
     const parts = [(tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
-    if (tr.cl != null && tr.cl >= 0.05) { parts.push("cost −" + tr.cl.toFixed(1) + "%"); }
+    if (tr.cl != null && tr.cl >= 0.05) { parts.push("against entry −" + tr.cl.toFixed(1) + "%"); }
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
     const rows = est(one) <= rw ? [one]              // one line when it fits; otherwise STACK — the rects are tall, so narrow boxes carry the numbers
       : [parts[0], ...parts.slice(1).filter(s2 => est(s2) <= rw)];   // vertically instead of dropping them ("when the boxes are narrow, it sometimes doesn't show")
@@ -3988,7 +4001,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         const tp = tr.pct;
         html += `<br><span style="color:${tp >= 0 ? tone("up") : tone("down")}">${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : tr.memo ? "entered at the memo level " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
           + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
-          + (tr.cl != null && tr.cl >= 0.05 ? ` · cost −${tr.cl.toFixed(1)}%` : "")
+          + (tr.cl != null && tr.cl >= 0.05 ? ` · against entry −${tr.cl.toFixed(1)}%` : "")
           + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? ` · ${tr.members} names at the close` : "") + `</span>`;
       } }
       if (hist && hist[t] != null) { html += `<br>${opts.histShort || "hist"}: ${fmtNum((opts.histSigned ? opts.histSigned[t] : hist[t]))}`; }
@@ -4785,7 +4798,8 @@ function swSrcCtl() {
 $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indOn").addEventListener("change", () => { $("indOnTk").style.display = $("indOn").value === "tk:" ? "" : "none"; });
 $("indClear").addEventListener("click", () => {
-  activeInds.splice(0, activeInds.length); _ruleEdId = null; 
+  activeInds.splice(0, activeInds.length); _ruleEdId = null;
+  if (signalIndId != null) { setSignalInd(null); if ($("strategy").value === "signal") { setStrategy("none"); } }
 });
 $("indAdd").addEventListener("click", async () => {
   if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
@@ -5546,15 +5560,21 @@ populateStrategySelect();
 memory({ lastA: 0, lastB: 0 });   // the window before this move (for "fix period")
 stateNames({ _bkt: { t0: null, t1: null, res: "" } });   // the pane's window; res = the size its handles are laid at right now
 function bktRes() { return $("stockInterval").value; }
-function bktSlots() { return slotsOf(bktRes()); }   // the chart size's slots, or null while they land
+function bktSlots() { const S = slotsOf(bktRes()); return S && S.n ? S : null; }   // the chart size's slots, or null while they land
+function bktWindow(S, res) {
+  const fresh = _bkt.t0 == null && _bkt.t1 == null && _bkt.res === "" && view && view.a != null;
+  const t0 = fresh ? view.a : _bkt.t0, t1 = fresh ? (view.b === "live" ? null : view.b) : _bkt.t1;
+  return [t0 == null ? 0 : Math.max(0, slotBegunBy(res, t0)), t1 == null ? S.n - 1 : Math.max(0, slotBegunBy(res, t1 - 1))];
+}
 function bktLay() {                             // the handles from the moments at the current size (once per size); the moments from the handles otherwise
   const S = bktSlots(); if (!S) { return null; }
   const res = bktRes();
   if (_bkt.t0 == null && _bkt.t1 == null && _bkt.res === "" && view && view.a != null) { _bkt.t0 = view.a; _bkt.t1 = view.b === "live" ? null : view.b; }   // THE PANE'S WINDOW STARTS AS THE CHART'S (step 4c): the strategy is judged over what the chart shows, at its candle size; the handles widen or narrow it from there
   if (_bkt.res !== res) {
     $("bktStart").max = S.n - 1; $("bktEnd").max = S.n - 1;
-    $("bktStart").value = _bkt.t0 == null ? 0 : Math.max(0, slotBegunBy(res, _bkt.t0));
-    $("bktEnd").value = _bkt.t1 == null ? S.n - 1 : Math.max(0, slotBegunBy(res, _bkt.t1 - 1));
+    const win = bktWindow(S, res);
+    $("bktStart").value = win[0];
+    $("bktEnd").value = win[1];
     _bkt.res = res; lastA = +$("bktStart").value; lastB = +$("bktEnd").value;
   }
   return S;
@@ -8211,7 +8231,8 @@ function stratFrameOf() {                          // THE STRATEGY'S FRAME: what
   const BS = bktSlots();
   if (!BS) { return { sk, active: true, BS: false, sig: sk === "signal" ? signalIndId : null }; }   // the chart size's slots on their way
   const W = +$("stratWindow").value, n = BS.n, warmup = Math.min(n - 1, warmupOf(sk, W));   // the earliest candle the strategy can trade at - the SERVER's rule per lookback
-  let a = Math.max(warmup, +$("bktStart").value), b = Math.max(warmup, +$("bktEnd").value);
+  const win = bktWindow(BS, bktRes());
+  let a = Math.max(warmup, win[0]), b = Math.max(warmup, win[1]);
   if (a > b) { const t = a; a = b; b = t; }
   const empty = (sk === "signal" && !signalCfg()) || (sk.startsWith("mix:") && !_savedMixes[sk.slice(4)]);   // a Signal test with nothing to test; a mix not saved
   return { sk, active: true, BS: true, W, n, warmup, a, b, la: nyLabel(BS.starts[a]), lb: nyLabel(BS.starts[b]), empty, sig: sk === "signal" ? signalIndId : null,

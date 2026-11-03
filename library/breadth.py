@@ -30,7 +30,7 @@ SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle s
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^breadth:([1-9][0-9]*)~u([a-z0-9]+)$")
 NAME = "breadth"
-PARAMS = [("period", 50, 2)]                      # ITS NUMBER: what it means, its usual value, its least (2026-11-03, as indicators.PARAMS): a close against its own SMA of one candle is against itself
+PARAMS = [("candles", 50, 2)]                      # ITS NUMBER: what it means, its usual value, its least (2026-11-03, as indicators.PARAMS): a close against its own SMA of one candle is against itself
 
 
 @functools.lru_cache(maxsize=None)

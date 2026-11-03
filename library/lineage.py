@@ -347,6 +347,22 @@ def first_birth(recipe):
     return int(T["born"][r["id"]])
 
 
+def _in_force(pbirths, pmems, ended_at, names, starts, ends):
+    """THE MEMBERS IN FORCE (the one rule): names x candles - the period whose birth is the last at or before the candle's start (before the first birth, the first members' picture); none for a candle ending after the birth that ended the lineage."""
+    st = np.asarray(starts, dtype=np.int64)
+    row = {t: i for i, t in enumerate(names)}
+    k = np.maximum(np.searchsorted(np.asarray(pbirths, dtype=np.int64), st, side="right") - 1, 0)
+    mask = np.zeros((len(names), len(st)), dtype=bool)
+    for p_, mem in enumerate(pmems):
+        cols = np.flatnonzero(k == p_)
+        rows = [row[t] for t in mem if t in row]
+        if rows and len(cols):
+            mask[np.ix_(rows, cols)] = True
+    if ended_at is not None:
+        mask[:, np.asarray(ends, dtype=np.int64) > int(ended_at)] = False   # after the birth that ended it: nothing (the candle ending at that birth is the last)
+    return mask
+
+
 class LineagePath(_gl.Path):
     """THE LINEAGE'S LINE AT ITS CLUSTERING'S SIZE over the whole history to the moment b - a group_line.Path (A LINEAGE'S PATH IS A PATH,
     2026-11-01: a copy of the shape lacked the byte weight the lines' memo reads, and every lineage line answered 500): its own construction
@@ -502,17 +518,7 @@ class LineagePath(_gl.Path):
         """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - the period whose birth is the last
         at or before the candle's start (before the first birth, the first members' picture, as the line has it); none for a candle ending
         after the birth that ended the lineage. The line's own mask is this at its candles."""
-        st = np.asarray(starts, dtype=np.int64)
-        k = np.maximum(np.searchsorted(self.pbirths, st, side="right") - 1, 0)
-        mask = np.zeros((len(self.names), len(st)), dtype=bool)
-        for p_, mem in enumerate(self.pmems):
-            cols = np.flatnonzero(k == p_)
-            rows = [self.row[t] for t in mem if t in self.row]
-            if rows and len(cols):
-                mask[np.ix_(rows, cols)] = True
-        if self.ended_at is not None:
-            mask[:, np.asarray(ends, dtype=np.int64) > int(self.ended_at)] = False   # after the birth that ended it: nothing (the candle ending at that birth is the last)
-        return list(self.names), mask
+        return list(self.names), _in_force(self.pbirths, self.pmems, self.ended_at, self.names, starts, ends)
 
     def inside(self, q, px, traded):
         """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members in force when
@@ -597,8 +603,18 @@ class Instruments(TL.Source):
         self._recs = {}
         self.keys = [KEY + lid for lid in self.X["ids"]]
 
+    member_lines = True                                               # a rule's row on one of these reads a line of whole candles from its members (Sourced, tagged with the instrument)
+
     def _row(self, name):
         return self.X["row"].get(name[len(KEY):]) if isinstance(name, str) and name.startswith(KEY) else None
+
+    def _line_on(self, name):
+        """A line tagged with one of these instruments (a rank among them, a line of its members): (the line, the instrument) - served here as its values; else None."""
+        if not isinstance(name, str):
+            return None
+        import indicators as _ind
+        base, tk, _sres = _ind.split_source(name)
+        return (base, tk) if tk is not None and self._row(tk) is not None else None
 
     def rows(self, name):
         """What it serves for `name` (None: not its own) - an instrument's candles (its open and close where its line has a close), or its
@@ -610,6 +626,10 @@ class Instruments(TL.Source):
             i = T["row"][tk[len(KEY):]]
             return [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None}
                     for t, v in zip(T["starts"].tolist(), T["rank"][i].tolist())]
+        on = self._line_on(name)
+        if on is not None:
+            vals = member_line(self.g, on[1][len(KEY):], on[0], self.X, _c.SESSION)
+            return [{"t": int(t), "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None, "n": None} for t, v in zip(self.X["starts"].tolist(), vals)]
         i = self._row(name)
         if i is None:
             return None
@@ -631,8 +651,7 @@ class Instruments(TL.Source):
         return int(self.X["born"][i]) if i is not None else self._in.born(name)
 
     def ended(self, name):
-        import indicators as _ind
-        if isinstance(name, str) and _ind.LINEAGE_RANK in name:
+        if self._line_on(name) is not None:
             return None
         i = self._row(name)
         if i is None:
@@ -641,8 +660,7 @@ class Instruments(TL.Source):
         return None if e is None else int(e)                          # the re-forming that ended it
 
     def closes_only(self, name):
-        import indicators as _ind
-        if isinstance(name, str) and _ind.LINEAGE_RANK in name:
+        if self._line_on(name) is not None:
             return True
         return False if self._row(name) is not None else self._in.closes_only(name)
 
@@ -656,10 +674,20 @@ class Instruments(TL.Source):
         return self._in.files()
 
     def first(self, name, size):
-        return TL.Source.first(self, name, size) if (self._row(name) is not None or (isinstance(name, str) and "rank~l(" in name)) else self._in.first(name, size)
+        return TL.Source.first(self, name, size) if (self._row(name) is not None or self._line_on(name) is not None) else self._in.first(name, size)
 
     def reach(self, name, k):
-        return TL.Source.reach(self, name, k) if (self._row(name) is not None or (isinstance(name, str) and "rank~l(" in name)) else self._in.reach(name, k)
+        return TL.Source.reach(self, name, k) if (self._row(name) is not None or self._line_on(name) is not None) else self._in.reach(name, k)
+
+
+def member_line(g, lid, spec, X, parts):
+    """A LINE A LIFELONG CLUSTER TAKES FROM ITS MEMBERS at its clustering's candles: group_line.taken, the reading its chart draws by, over its members in force from the kept table (its line's closes are not needed: a path per lineage cost minutes each, 2026-11-03). A value per candle, None where none."""
+    T = table(g)
+    ks = [k for k, per in enumerate(T["periods"]) if lid in per]
+    pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
+    names = sorted(set().union(*[set(m_) for m_ in pmems]))
+    mask = _in_force([int(T["births"][k]) for k in ks], pmems, T["ended"].get(lid), names, X["starts"], X["ends"])
+    return _gl.taken(names, mask, X["starts"], spec, g["set"], g["res"], parts)
 
 
 def rank_table(g, avg, spec, parts=_c.SESSION):
@@ -677,8 +705,10 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
         return hit
     n, m = X["L"].shape
     V = np.full((n, m), np.nan)
+    import rules as RL
+    own_line = RL.group_take(spec) == "line"                            # A GROUP TAKES A LINE BY WHAT IT MEASURES, IN THE ENGINE TOO (2026-11-03, R6: a rank by net flow was refused while the cluster's chart drew it): a line of prices its own line's, a line of whole candles its members'; one it cannot take refused by name
     for i in range(n):
-        col = _ind.line_values(spec, X["L"][i].tolist())
+        col = _ind.line_values(spec, X["L"][i].tolist()) if own_line else member_line(g, X["ids"][i], spec, X, parts)
         V[i] = [np.nan if v is None else float(v) for v in col]
     alive = X["starts"][None, :] >= X["born"][:, None]
     for i, e in enumerate(X["ended"]):
@@ -694,6 +724,10 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
 
 
 # ---------------------------------------------------------------- the rig ---
+class _ToyInner:
+    """The inner source a rig's Instruments never reads."""
+
+
 def _selftest():
     global TREES, BIRTHS, CELLS, TABLE_DIR, VERSION
     fails = []
@@ -839,6 +873,31 @@ def _selftest():
         import indicators as _ind
         tagged_ = "rank~l(close~s/%s~/~sma:3~s/%s)~s/%s" % (g["res"], g["res"], g["res"])            # the row as the editor writes it: the rank at the row's size, each side of its line at its own
         own_tag = _ind.split_source(tagged_) == ("rank~l(close~s/%s~/~sma:3~s/%s)" % (g["res"], g["res"]), None, g["res"])   # the spec's own tag is the one outside its parentheses
+        _of_was = _gl.taken
+        asked_ = []
+        try:
+            def _hand(names_, mask_, st_, sp_, set_, size_, parts_):
+                asked_.append((tuple(names_), sp_, set_, size_))
+                return np.array([float(mask_[:, k_].sum()) if mask_[:, k_].any() else np.nan for k_ in range(mask_.shape[1])])   # the count of its members in force: a number by hand, per lineage per candle
+            _gl.taken = _hand
+            _RANKS.clear()
+            XF = rank_table(g, "rebal", "sum:2(flow)", _c.SESSION)
+            alive_j = [lid_ for lid_ in XL["ids"] if XF["rank"][XL["row"][lid_], -1] == XF["rank"][XL["row"][lid_], -1]]
+            count_j = {lid_: len(T["periods"][-1][lid_]["members"]) for lid_ in alive_j}
+            flow_ok = bool(asked_) and all(a_[1] == "sum:2(flow)" and a_[3] == g["res"] for a_ in asked_) and len(alive_j) >= 2 and all(XF["rank"][XL["row"][lid_], -1] == 1 + sum(1 for o_ in alive_j if count_j[o_] > count_j[lid_]) for lid_ in alive_j)
+            SR = Instruments(_ToyInner(), g, "rebal", XT.Calendar.xnys())
+            on_ = "sum:2(flow)~s" + KEY + XL["ids"][0]
+            rows_ = SR.rows(on_)
+            line_ok = len(rows_) == len(XL["starts"]) and any(r_["c"] is not None for r_ in rows_) and SR.closes_only(on_) is True and SR.ended(on_) is None and SR.rows(KEY + XL["ids"][0]) is not None
+            try:
+                rank_table(g, "rebal", "atr:14", _c.SESSION)
+                atr_ok = False
+            except ValueError as ex_:
+                atr_ok = "price" in str(ex_)
+        finally:
+            _gl.taken = _of_was
+            _RANKS.clear()
+        chk("A GROUP TAKES A LINE BY WHAT IT MEASURES, IN THE ENGINE TOO: a rank by a line of whole candles reads each lineage's members in force through group_line.taken (the chart's reading); an instrument serves the same line to a rule's row, its values as closes; a line measured in a price refused by name", flow_ok and line_ok and atr_ok, (flow_ok, line_ok, atr_ok, asked_[:2]))
         chk("A LINE AS THE EDITOR WRITES IT: close at the clustering's own size ranks as close does (one table); another size, another security, a ratio's side on another security refused by name; the rank's own source tag is the one outside its parentheses, the sides' stay theirs",
             XRs is XR and all(sized_bad) and own_tag, (XRs is XR, sized_bad, _ind.split_source(tagged_)))
 

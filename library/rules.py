@@ -420,15 +420,17 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
         return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
     if num:
         timed, chain = per_chain(c["src"], chart)
+        if obj["num"] == 0 and "per" not in obj:
+            timed = None
         if timed and chain is None:
-            return "%s is an amount over its candle's trading time averaged in a way no number converts exactly - compare it with a line" % c["src"]
+            return "%s is an amount over its candle's trading time averaged in a way no number converts exactly - compare it with a line, or with 0" % c["src"]
         if timed and "per" not in obj:
             return "a number compared with %s is an amount over a candle's trading time: say per which candle size (per 1 day, per 1 hour ...)" % c["src"]
         if timed and (not isinstance(obj["per"], str) or not _size_ok(obj["per"])):
             return "per is a candle size the calendar knows: %r" % (obj["per"],)
         if timed and any(k in c for k in ("take", "n", "since")):
             return "the highest / lowest of a stretch has no one candle's trading time - read %s at one moment to compare it with a number per a candle size" % c["src"]
-        if not timed and "per" in obj:
+        if timed is False and "per" in obj:
             return "%s is not an amount over its candle's trading time - its number takes no per" % c["src"]
     if line:
         bad = _side_bad(obj, side)
@@ -737,6 +739,19 @@ def _selftest():
             gone.append(str(e))
     chk("the position-held and last-trade rows are lines now: each refused by name, to add again", len(gone) == 3 and all("are lines now" in g for g in gone), gone)
     # A NUMBER PER A CANDLE SIZE (2026-10-18)
+    zero_ = {"buy": [{"while": [{"src": "sum:21(flow)", "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": "sum:21(flow)", "what": "below", "obj": {"num": 0}}], "exec": "next_open"}]}
+    five_ = {"buy": [{"while": [{"src": "sum:21(flow)", "what": "above", "obj": {"num": 5}}], "exec": "next_open"}], "sell": zero_["sell"]}
+    bad_five = None
+    try:
+        check_rows(five_, A)
+    except ValueError as e_:
+        bad_five = str(e_)
+    good_zero = True
+    try:
+        check_rows(zero_, A)
+    except ValueError as e_:
+        good_zero = str(e_)
+    chk("ZERO IS THE SIGN OF A SIGNED AMOUNT: net flow above and below 0 stands, no candle size asked; above 5 refused in the words it has", good_zero is True and bool(bad_five) and "no number converts" in bad_five, (good_zero, bad_five))
     chains = [per_chain(x, A) for x in ("volume", "dollars~s/1D", "sma:30(volume)", "ema:9(sma:20(dollars))", "close~d", "sma:50~d", "kama:10(volume)", "vwema:20(volume)", "close", "rsi:14", "atr:14", "position:held", "volume~d")]
     chk("which lines are an amount over their candle's trading time, and the averages a number converts through: volume and dollar volume as they are, SMA 30 of volume, EMA 9 of SMA 20 of dollar volume (innermost first), a change of the close, a change of SMA 50 (its change the candle's), a change of volume; an adaptive or weighted average of volume converts no number; a price, a level, the ATR, the candles held are no amount",
         chains == [(True, []), (True, []), (True, ["sma:30"]), (True, ["sma:20", "ema:9"]), (True, []), (True, ["sma:50"]), (True, None), (True, None), (False, None), (False, None), (False, None), (False, None), (True, [])], chains)

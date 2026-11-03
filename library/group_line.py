@@ -279,14 +279,19 @@ def of_members(recipe, spec, size, starts_ms, ends_ms, parts):
     `size` of `starts_ms` / `ends_ms`: each member's value of the line at each candle - the facts table over the recipe's set, the numbers
     the treemap reads - over the members in force when the candle began (the path's members_at), summed or averaged; None where no member
     has a value."""
-    import facts as _f
-    import rules as _rl
-    how = _rl.group_take(spec)
     r = sel.check(recipe)
     P = path(r, "rebal", XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"]), parts)   # the members in force: whatever the averaging
     st = np.asarray([int(t) * 1_000_000 for t in starts_ms], dtype=np.int64)
     names, mask = P.members_at(st, np.asarray([int(t) * 1_000_000 for t in ends_ms], dtype=np.int64))
-    T = _f.table(spec, r["set"], size, parts, _f.MATRIX)
+    return taken(names, mask, st, spec, r["set"], size, parts)
+
+
+def taken(names, mask, st, spec, set_name, size, parts):
+    """The line over `names` x the candles beginning at `st` (nanoseconds), as a group takes it (rules.group_take) over the members `mask` holds in force: the facts table's numbers, the treemap's. The one reading of a group's line of whole candles: its chart's (of_members) and the engine's (lineage.member_line)."""
+    import facts as _f
+    import rules as _rl
+    how = _rl.group_take(spec)
+    T = _f.table(spec, set_name, size, parts, _f.MATRIX)
     vals = np.full((len(names), len(st)), np.nan)
     if len(T["starts"]) and len(st):
         idx = np.minimum(np.searchsorted(T["starts"], st), len(T["starts"]) - 1)
