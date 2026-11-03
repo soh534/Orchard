@@ -4,16 +4,15 @@ The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
   world.build()  the securities' facts and the world matrix (.local/derived/world) from the store, when the store or a fact cache moved past them
   audit_data.run()       the data audit's verdict (viz/.data_audit.json)
-serve.py calls main() on every page load and every 5 minutes. main() never blocks: it starts the
-refresh's own process if none runs and asks it for a pass (sync -> build -> audit). A cold machine
-and a machine one session behind take the same path — the pass just has more to do, and the status
-shows real counts while it does.
+The supervisor runs this as a process of its own (--process): a pass (sync -> build -> audit) at its start,
+every RETRY_S and when a page load asks (main(), which never blocks). A cold machine and a machine one
+session behind take the same path — the pass just has more to do, and the status shows real counts while it does.
 
 STATUS IS DERIVED, NEVER ASSERTED (viz/.data_status.json, served by /datastatus): every write reads
 what IS — the store's completeness (ingest.store_status), the dataset's actual through-date, the
 worker's current phase and progress, the last error with its message and time — and it is written at
 every transition INCLUDING failures. A failure in sync or build lands in the status as failed-with-why;
-the worker ends; the next call (5 min, or a page load) starts a fresh one, so the retry is the cadence.
+the pass ends; the next (5 min, or a page load) starts fresh, so the retry is the cadence.
 Nothing here raises to the caller: an exception is a status, not a crash.
 """
 
@@ -36,7 +35,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 STATUS = HERE / ".data_status.json"            # the derived status, surfaced to the browser (/datastatus)
 AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit_data.run)
+ASKED = HERE / ".refresh_asked"                # a page load's ask for a pass: this file's moment moving (main)
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
+RELOAD_EXIT = 3                                # 'code changed - start me again' (the supervisor's RELOAD_EXIT, the server's, the trader's)
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import fileio  # noqa: E402
 import paths  # noqa: E402
@@ -44,7 +45,7 @@ import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
 
-_w = {"lock": threading.Lock(), "process": None, "phase": None, "prog": None, "started": None,
+_w = {"lock": threading.Lock(), "phase": None, "prog": None, "started": None,
       "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
 
 
@@ -228,25 +229,14 @@ def _cubes():
 
 
 def main():
-    """THE REFRESH IS ITS OWN PROCESS (2026-11-04, the machine's map: Python held the serving worker's interpreter lock at 764 of 1500 sampled
-    instants, nearly all of them this pass's loops, 18 of them serving asks; every ask the worker relays waited beside it): start it if none
-    runs and ask it for a pass. Never blocks, never raises. THE ONE PLACE A PASS IS ASKED FOR (a page load, the server's 5-minute cadence, the
-    server's start). A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing the data work writes while it
-    runs; below normal priority neither the gate nor a page waits for its CPU. Its pipe is its leash: the worker gone, it ends."""
-    with _w["lock"]:
+    """A PAGE LOAD ASKS FOR A PASS (the server's page route and its start): the moment of a file the refresh's process reads. Never blocks, never
+    raises. The status file stands before any page asks (served)."""
+    try:
         if not STATUS.exists():
-            write_status()                             # /datastatus reads the file (served): it exists before the first page asks
-        p = _w["process"]
-        if p is not None and p.poll() is not None:
-            note_error("the refresh's process", RuntimeError("it ended with code %s, started again" % p.returncode))   # a process that keeps ending is said in the status, never only in a log
-        if p is None or p.poll() is not None:
-            p = _w["process"] = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--process"], stdin=subprocess.PIPE, cwd=str(HERE),
-                                                 creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if _os.name == "nt" else 0)
-        try:
-            p.stdin.write(b"pass\n")
-            p.stdin.flush()
-        except OSError as e:                           # it ended between the two lines: the next ask starts it again
-            note_error("the refresh's process", e)
+            write_status()
+        fileio.write_text(ASKED, str(_time.time()))
+    except Exception as e:
+        note_error("asking the refresh for a pass", e)
 
 
 def served():
@@ -254,29 +244,72 @@ def served():
     return fileio.read_json(STATUS)
 
 
-def _passes(asked):
-    """One pass at a time, each when asked; an ask while a pass runs is that pass."""
+def _asked_at():
+    try:
+        return fileio.stat(ASKED).st_mtime_ns
+    except OSError:
+        return None
+
+
+def _passes(state, clock=_time.time, pause=1.0, stop=None):
+    """One pass at a time: at the start, every RETRY_S, and when a page load asked; an ask while a pass runs is that pass."""
+    seen, last = _asked_at(), None
+    while stop is None or not stop():
+        now, asked = clock(), _asked_at()
+        if last is None or now - last >= RETRY_S or asked != seen:
+            seen, last = asked, now
+            state["pass"] = True
+            try:
+                try:
+                    import ingest
+                    ingest.ensure_members_mirror()     # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: every later line of the pass said so)
+                except Exception as e:
+                    note_error("members mirror", e)
+                _worker()
+            finally:
+                state["pass"] = False
+            seen = _asked_at()
+        _time.sleep(pause)
+
+
+def _below_normal():
+    """Neither a page nor a gate's suite waits for this process's CPU."""
+    if _os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)   # BELOW_NORMAL_PRIORITY_CLASS
+    else:
+        _os.nice(5)
+
+
+def _leash(state, every=1.0, head_every=10.0):
+    """The supervisor gone: this process ends, nothing lingers. The code changed: it exits RELOAD_EXIT for the supervisor to start it again, between
+    passes - a pass under way ends first (the books and the cubes, their own thread, are kept on disk as they go and begin again)."""
+    import procs
+    sup = _os.environ.get("ORCHARD_SUP_PID")
+    born, checked = procs.head(ROOT), _time.time()
     while True:
-        asked.wait()
-        try:
-            import ingest
-            ingest.ensure_members_mirror()             # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: edgar_status -> fact_universe reads a mirror the sync's own step 0 had not written yet)
-        except Exception as e:
-            note_error("members mirror", e)
-        _worker()
-        asked.clear()
+        _time.sleep(every)
+        if sup and sup.isdigit() and not procs.pid_alive(int(sup)):
+            print("supervisor gone - the refresh's process ends.", flush=True)
+            _os._exit(0)
+        if not state["pass"] and _time.time() - checked >= head_every:
+            checked = _time.time()
+            now = procs.head(ROOT)
+            if now != born:
+                print("code changed (%s -> %s) - exiting for the supervisor to start me again" % (str(born)[:7], str(now)[:7]), flush=True)
+                _os._exit(RELOAD_EXIT)
 
 
 def _process():
-    """The refresh's own process (main): each line on its pipe an ask for a pass, the pipe's end the worker's end."""
-    asked = threading.Event()
-
-    def pipe():
-        for _line in sys.stdin.buffer:
-            asked.set()
-        _os._exit(0)
-    threading.Thread(target=pipe, name="the worker's pipe", daemon=True).start()
-    _passes(asked)
+    """THE REFRESH IS ITS OWN PROCESS, THE SUPERVISOR'S CHILD (2026-11-04, the machine's map: Python held the serving worker's interpreter lock at
+    764 of 1500 sampled instants, nearly all of them this pass's loops, 18 serving asks; after, 36 and none of them this): a crash is the
+    supervisor's record and storm handling (crashes_refresh.json), its lines in logs/refresh.log, below normal priority so neither a page nor a gate waits for it.
+    A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing the data work writes while it runs."""
+    _below_normal()
+    state = {"pass": False}
+    threading.Thread(target=_leash, args=(state,), name="the supervisor's leash", daemon=True).start()
+    _passes(state)
 
 
 def note_error(where, e):
@@ -382,7 +415,7 @@ def write_status():
 def _selftest():
     """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
     failure lands as failed with its message; a store read failure is itself a status."""
-    global STATUS
+    global STATUS, ASKED
     fails = []
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
     base = {"expected": 2167, "present": 2167, "missing": [], "through": "2026-08-17", "calendar_through": "2026-08-17", "target": "2026-08-17"}
@@ -559,66 +592,71 @@ def _selftest():
           "a list never, a strategy reading the chart's candles said to be the chart's to ask, a refused book a line", (asks, lines) if not ok else "")
     if not ok:
         fails.append("books")
-    code = ("import sys; sys.argv = ['refresh.py']; import refresh, ingest; ingest.ensure_members_mirror = lambda: None; n = [0]\n"
-            "def one():\n    n[0] += 1; print('pass', n[0], flush=True)\n"
-            "refresh._worker = one; refresh._process()\n")
-    pr = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=str(HERE), text=True,
-                          creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if _os.name == "nt" else 0)
-    pr.stdin.write("pass\n")
-    pr.stdin.flush()
-    first = pr.stdout.readline().strip()
-    pr.stdin.write("pass\n")
-    pr.stdin.flush()
-    second = pr.stdout.readline().strip()
-    pr.stdin.close()
+    import tempfile
+    td = Path(tempfile.mkdtemp(prefix="orchard-refresh-"))
+    was_status, was_asked = STATUS, ASKED
     try:
-        ended = pr.wait(timeout=20)
+        STATUS, ASKED = td / "status.json", td / "asked"
+        made, t = [], [1000.0]
+        import ingest as _in
+        was_mirror, was_worker = _in.ensure_members_mirror, globals()["_worker"]
+        _in.ensure_members_mirror = lambda: None
+        state = {"pass": False}
+        during = []
+
+        def one():
+            made.append(t[0])
+            during.append(state["pass"])
+            if len(made) == 3:
+                main()                                 # an ask while a pass runs is that pass
+        globals()["_worker"] = one
+        steps = [0]
+
+        def script():
+            steps[0] += 1
+            if steps[0] == 2:
+                main()                                 # a page load asks
+            if steps[0] == 4:
+                t[0] += RETRY_S                        # the cadence
+            if steps[0] == 6:
+                t[0] += RETRY_S / 2                    # nothing asked, not yet its time
+            return steps[0] >= 8
+        _passes(state, clock=lambda: t[0], pause=0.0, stop=script)
+        globals()["_worker"], _in.ensure_members_mirror = was_worker, was_mirror
+        had_file = served().get("state") is not None
+        ok = len(made) == 3 and all(during) and not state["pass"] and had_file
+        print(("PASS  " if ok else "FAIL  ") + "ONE PASS AT A TIME: at the start, when a page load asks, at the cadence; an ask while a pass runs is that pass, half the cadence with no ask is none; the status file stands before any page asks, and served() reads it", (made, during, had_file) if not ok else "")
+        if not ok:
+            fails.append("the passes")
+    finally:
+        STATUS, ASKED = was_status, was_asked
+    leash = ("import sys, time; import refresh, procs; refresh.RETRY_S = 10 ** 9; heads = iter(['a'] + ['a'] * %d + ['b'] * 1000); procs.head = lambda root: next(heads)\n"
+             "n = [0]\n"
+             "def one():\n    import numpy, world, candle_store; n[0] += 1; print('pass', n[0], flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
+             "refresh._worker = one\n"
+             "real = refresh._leash\n"
+             "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
+             "refresh.STATUS = refresh.Path(%r) / 'st.json'; refresh.ASKED = refresh.Path(%r) / 'asked'\n"
+             "refresh._process()\n")
+    sup = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    pr = subprocess.Popen([sys.executable, "-c", leash % (10 ** 6, str(td), str(td))], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_SUP_PID=str(sup.pid)))
+    first = pr.stdout.readline().strip()
+    sup.kill()
+    try:
+        gone = pr.wait(timeout=20)
     except subprocess.TimeoutExpired:
         pr.kill()
-        ended = None
-    ok = first == "pass 1" and second == "pass 2" and ended == 0
-    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process over its real pipe: each ask a pass, and the worker's end (the pipe's end) ends it", (first, second, ended) if not ok else "")
+        gone = None
+    pr2 = subprocess.Popen([sys.executable, "-c", leash % (2, str(td), str(td))], stdout=subprocess.PIPE, cwd=str(HERE), text=True)
+    try:
+        code2 = pr2.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        pr2.kill()
+        code2 = None
+    ok = first == "pass 1" and gone == 0 and code2 == RELOAD_EXIT
+    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
-    spawned, wrote = [], []
-
-    class _Child:
-        code = None
-
-        def __init__(self, cmd, **kw):
-            spawned.append(cmd)
-            self.stdin = self
-
-        def poll(self):
-            return self.code
-
-        def write(self, b):
-            wrote.append(b)
-
-        def flush(self):
-            pass
-    was_pop, was_status, was_p = subprocess.Popen, STATUS, _w["process"]
-    try:
-        import tempfile
-        STATUS = Path(tempfile.mkdtemp(prefix="orchard-refresh-")) / "status.json"
-        subprocess.Popen = _Child
-        _w["process"] = None
-        main()
-        main()
-        one_child = len(spawned) == 1 and len(wrote) == 2 and "--process" in spawned[0]
-        had_file = served().get("state") is not None
-        _w["process"].code = 1
-        _w["process"].returncode = 1
-        main()
-        again = len(spawned) == 2 and len(wrote) == 3 and "ended with code 1" in str(_w["error"])
-        _w["error"] = None
-    finally:
-        subprocess.Popen, _w["process"] = was_pop, was_p
-        STATUS = was_status
-    ok = one_child and had_file and again
-    print(("PASS  " if ok else "FAIL  ") + "main(): one process however often it is asked, each ask a line on its pipe, a process that ended started again; the status file stands before any page asks, and served() reads it", (spawned, wrote) if not ok else "")
-    if not ok:
-        fails.append("main")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 

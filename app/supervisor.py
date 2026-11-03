@@ -154,7 +154,7 @@ def now_s():
 
 def log_files():
     """Every log the status page can show: the supervisor's captures and the two the processes write themselves."""
-    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision", "dev", "capture")}
+    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "refresh", "trader", "gate", "provision", "dev", "capture")}
     d["gateway"] = logs_dir() / "gateway.log"            # the session owner's narration (app/gateway.py --own, the supervisor's child)
     d["gateway-java"] = LOCAL / "ibkr" / "gateway-java.log"   # the Java's console, written by the owner
     d["trader-own"] = LOCAL / "state" / "trader.log"
@@ -549,7 +549,8 @@ def run_rig(cmd, cwd, env, timeout):
 def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     app = Path(live) / "app"
     kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
-                  blocked=lambda: ("port %d is answered by a server the supervisor did not start - close it" % server_port) if port_answers(server_port) else None)]
+                  blocked=lambda: ("port %d is answered by a server the supervisor did not start - close it" % server_port) if port_answers(server_port) else None),
+            Child("refresh", [PY, app / "refresh.py", "--process"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)})]   # THE REFRESH IS ITS OWN PROCESS (2026-11-04): the worker only routes; a crash here is this table's record and storm handling
     if trader:
         kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live),
                           probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said

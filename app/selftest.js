@@ -73,7 +73,20 @@
   const RX = (d, entry, exit) => { for (const ln of d.rule.buy) { ln.exec = entry; } for (const ln of d.rule.sell) { ln.exec = exit; } return d; };   // a strategy chip whose buy lines act `entry` and sell lines `exit` (each line states its execution, 2026-10-17)
   const specExec = sp => { const m = /^rule:([A-Za-z0-9_-]+)$/.exec(sp || ""); if (!m) { return null; } const j = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))); return [...new Set(j.buy.map(l => l.exec))].join(",") + "/" + [...new Set(j.sell.map(l => l.exec))].join(","); };   // a strategy chip's spec -> its buy lines' executions / its sell lines'
   const execUI = (set, d, entry, exit) => { d.rule.buy.forEach((_ln, i) => set("buy." + i, "exec", entry)); d.rule.sell.forEach((_ln, i) => set("sell." + i, "exec", exit)); };   // the same through each line's own select in the editor
-  const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
+  // A WAIT SPENDS THE SERVER'S OWN TIME (2026-11-04, world's finding: every wait that ended a step was a wall-clock assertion while an ask of the page was still working, so a loaded machine reddened correctness steps; 9 of the gate's red lines were one such clock): a wait's budget counts each reply's work on the server (X-Ask-Work, its thread's CPU) and the wall only while the page has no ask in flight. A slow server cannot fail a correctness step; a page that never asks still fails; a page looping asks still ends; an ask that never answers is the suite's cap to say. How slow is the slow-ask log's and the machine's map's to show, never the suite's to redden.
+  const __ask = window.__ask = window.__ask || { flying: 0, work: 0, idle: 0, last: Date.now(), credited: 0 };
+  const spent = () => { const now = Date.now(); if (__ask.flying === 0) { __ask.idle += now - __ask.last; } __ask.last = now; return __ask.idle + __ask.work; };
+  const until = async (f, ms) => {
+    const s = spent(); let quiet = 0;
+    for (;;) {
+      try { if (f()) { return true; } } catch (e) {}
+      const used = spent() - s;
+      if (__ask.flying > 0) { quiet = 0; }
+      if (used >= ms && ((__ask.flying === 0 && ++quiet > 4) || used >= 2 * ms)) { return false; }   // the budget spent: the last reply gets its frames to draw
+      await new Promise(r => setTimeout(r, 250)); paint();
+    }
+  };
+  const lands = async (p, ms) => { let done = false; p.then(() => { done = true; }, () => { done = true; }); await until(() => done, ms); return done; };   // a promise settled, within a wait's budget
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
   const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);
   const mapFrameIs = (predicate, ms) => until(() => mapLanded() && predicate(), ms || 60000);   // THE TREEMAP'S CURRENT FRAME (2026-11-02): the frame asked is the frame drawn (no reply on its way, no job) and it is the one meant - a held frame that happens to match (the sector map sized by the measure before) is never read   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
@@ -107,8 +120,13 @@
     const fetch0 = window.fetch.bind(window);
     window.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : (input && input.url) || String(input), t0 = performance.now(), at = new Date().toISOString().slice(11, 23);
+      spent(); __ask.flying++;
+      const began = Date.now();
       try {
-        return await fetch0(input, init);
+        const reply = await fetch0(input, init), work = +reply.headers.get("X-Ask-Work"), now = Date.now();
+        const credit = Math.min(work, now - Math.max(__ask.credited, began));   // a wait never runs faster than the wall: five asks landing together are credited once over the time they share
+        if (credit > 0) { __ask.work += credit; __ask.credited = now; }
+        return reply;
       } catch (e) {
         if (e && e.name === "TypeError") {
           const ms = Math.round(performance.now() - t0);
@@ -119,7 +137,7 @@
           try { e.message = e.message + " " + tag; } catch (_) {}
         }
         throw e;
-      }
+      } finally { spent(); __ask.flying--; }
     };
   }
   const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
@@ -270,6 +288,27 @@
     log(ok, "the pane's window is moments: with the Strategy pane open, a period that moves the chart to a coarser size draws, the window kept, no error", note);
   });
 
+  await step("a wait spends the server's own time: a wait with no ask in flight runs on the wall and ends; an ask in flight spends nothing until its reply says what it cost, and never faster than the wall; every reply, forwarded or not, says its work and its end", async () => {
+    let ok = false, note = "";
+    try {
+      const w0 = Date.now(), none = await until(() => false, 1500), wIdle = Date.now() - w0;
+      const idleOk = none === false && wIdle >= 1500 && wIdle < 6000;
+      const own = await fetch("/edge?eth=0"), fwd = await fetch("/derive?" + new URLSearchParams({ name: "return", set: "sp500macro", b: String(lifeEnd()), win: "-21", res: "1D" }).toString());
+      await own.text(); await fwd.text();
+      const stamped = r => r.headers.get("X-Ask-Work") != null && +r.headers.get("X-Ask-Ended") > 1e9;
+      const n = 1000 + Math.floor(Math.random() * 8000), s0 = spent(), wall0 = Date.now(), work0 = __ask.work;
+      const p = fetch("/derive?" + new URLSearchParams({ name: "sum:" + n + "(dollars)", set: "sp500macro", b: String(lifeEnd()), win: "-21", res: "1D" }).toString());
+      await new Promise(r => setTimeout(r, 1000));
+      const during = spent() - s0;                                                  // in flight a second: the wall is not spent
+      const reply = await p; await reply.text();
+      const after = spent() - s0, wall = Date.now() - wall0, charged = __ask.work - work0;
+      const flyingOk = during < 300, chargedOk = charged > 0 && charged <= wall + 50 && after <= wall + 50;
+      ok = idleOk && stamped(own) && stamped(fwd) && flyingOk && chargedOk;
+      note = "with nothing in flight it ended on the wall " + idleOk + " (" + wIdle + " ms) · both replies stamped " + stamped(own) + " " + stamped(fwd) + " · a second of an ask in flight spent " + during + " ms · on landing charged " + Math.round(charged) + " ms of its " + wall + " ms wall (its reply said " + reply.headers.get("X-Ask-Work") + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    log(ok, "a wait spends the server's own time: a wait with no ask in flight runs on the wall and ends; an ask in flight spends nothing until its reply says what it cost, and never faster than the wall; every reply, forwarded or not, says its work and its end", note);
+  });
+
   await step("a cancel reaches the work: an ask the page drops (its connection closed, no cancel sent) stops within a member's candles by the server's own stamp, its job given by the worker; a job already cancelled is never started", async () => {
     let ok = false, note = "";
     try {
@@ -280,8 +319,8 @@
       await new Promise(r => setTimeout(r, 700));
       ctl.abort();
       const find = async () => { const d = await (await fetch("/asks")).json(); const C = d.clustering || {}; const key = "sum%3A" + n + "%28"; return { running: (C.asks || []).some(a => a.path.includes(key)), done: (C.done || []).filter(a => a.path.includes(key)).pop() }; };
-      let seen = null, s0 = Date.now();
-      while (Date.now() - s0 < 30000) { const f = await find(); if (!f.running && f.done) { seen = f.done; break; } await new Promise(r => setTimeout(r, 100)); }
+      let seen = null, s0 = spent();
+      while (spent() - s0 < 30000) { const f = await find(); if (!f.running && f.done) { seen = f.done; break; } await new Promise(r => setTimeout(r, 100)); }
       const stopped = seen && seen.stopped_ms != null && seen.stopped_ms <= 1500, gaveJob = seen && /[?&]job=ask-/.test(seen.path);
       const job = "rig-never-" + n;
       await fetch("/cancel?job=" + job);
@@ -1769,8 +1808,8 @@
     if (!was) { click($("dockComove")); paint(); }
     $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
     let ok = false;                                // PASSIVE poll: the tree computes on the server; each land repaints and re-enters the gate
-    const t0c = Date.now();
-    while (Date.now() - t0c < 400000) {
+    const t0c = spent();
+    while (spent() - t0c < 400000) {
       flush();
       if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }
       await new Promise(r => setTimeout(r, 400));
@@ -1783,7 +1822,7 @@
       let medOk = 0;
       for (const c2 of lvl1) { if (c2.medoid && _cmwMembers(c2).indexOf(c2.medoid) >= 0) { medOk += 1; } }   // the medoid law at every node: the name IS a member (the server picks the most central by correlation)
       structOk = n >= 400 && n <= 520 && lvl1.length >= 2 && medOk === lvl1.length && paneVis.value.accounted === n;   // >= 2: a root with one mass and no residual children is the degenerate tree worth catching; how MANY masses is the data's (the COVID year 2020-03 -> 2021-03 gives [483, 6], the live edge 13)
-      note = n + " S&P atoms measured · " + _cmw.wlbl + " · root " + (kids.length === 1 ? "one mass -> " + lvl1.length + " residual clusters" : kids.length + " raw masses") + " · medoid in members " + medOk + "/" + lvl1.length + " · camera partition " + paneVis.value.accounted + "=" + n + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
+      note = n + " S&P atoms measured · " + _cmw.wlbl + " · root " + (kids.length === 1 ? "one mass -> " + lvl1.length + " residual clusters" : kids.length + " raw masses") + " · medoid in members " + medOk + "/" + lvl1.length + " · camera partition " + paneVis.value.accounted + "=" + n + " · " + Math.round((spent() - t0c) / 1000) + "s";
     }
     $("cmUniverse").value = wasU; $("cmUniverse").dispatchEvent(new Event("input")); flush();
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
@@ -1803,8 +1842,8 @@
     $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
     _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0;
     let ok = false;                                // PASSIVE poll (15f lesson): the world tree computes on the server; each land repaints and re-enters the gate
-    const t0w = Date.now();
-    while (Date.now() - t0w < 180000) {
+    const t0w = spent();
+    while (spent() - t0w < 180000) {
       flush();
       if (_cmw.uni === "world" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0 && _cmw.lay && _cmw.lay.kind === "nested" && window.__worldVis && window.__worldVis.k === 1 && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }   // the NESTED frame it declared, painted - the saved view's tidy frame satisfied the looser check and read as "rings 1→1" (2026-09-03)   // the WORLD universe's frame has painted (one renderer: the previous universe's frame satisfies every other test of "a frame" - 2026-09-03, read 500 S&P atoms as the world)
       await new Promise(r => setTimeout(r, 400));
@@ -1822,24 +1861,24 @@
       const cur = +$("cmSlider").value, want = Math.max(0, cur - 5), b0 = comoveWindow("pane").b;
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input")); flush();
       const b1 = comoveWindow("pane").b;         // the stepped-back window's end (a slot's end, five notches back)
-      const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === b0) break; await new Promise(r => setTimeout(r, 400)); }
+      const t2 = spent();
+      while (spent() - t2 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", want) && _cmw.tree && _cmw.tree.prevB === b0) break; await new Promise(r => setTimeout(r, 400)); }
       const v3 = { ...window.__worldVis };
       const linOk = v3.prevB === b0 && v3.continued >= 3;
       lawOk = lawOk && linOk;
       notes.push("carry: " + v3.continued + " nodes continue the shown window (server lineage " + v3.prevB + " vs the shown window's end " + b0 + (b0 === _edge ? ", the live edge" : "") + ", wb " + cur + ")" + (linOk ? "" : " WRONG"));   // the moments named: a WRONG without them is undiagnosable
       $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input")); flush();
       {
-        const t3 = Date.now();
-        while (Date.now() - t3 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
+        const t3 = spent();
+        while (spent() - t3 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
         const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; flush(); drawWorld(paneModel.value); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
         const before = posAt(), vZ = { ...window.__worldVis }, baseB = fitShown() && fitShown().key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
         const tryMode = async (md) => {
           $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input")); flush();
-          const t4 = Date.now(); let vA = null;
-          while (Date.now() - t4 < 400000) { flush(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(paneVis.value.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
+          const t4 = spent(); let vA = null;
+          while (spent() - t4 < 400000) { flush(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(paneVis.value.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
           await new Promise(r => setTimeout(r, 500));
           const after = posAt(), baseA = fitShown() && fitShown().key, layA = _cmw.lay; let moved = 0, seen = 0;
           await new Promise(r => setTimeout(r, 150));
@@ -1862,19 +1901,19 @@
       notes.push("conjured+ghosts " + (cjOk ? "ok" : "WRONG (" + ghosts + " foreign)"));
       gateOk = typeof paneFrameReady === "function";
       const hdr = (document.querySelector("#comovemap text.cmvhdr") || { textContent: "" }).textContent;
-      notes.push(hdr.indexOf("world") === 0 || hdr.indexOf("⏳") === 0 ? "header speaks" : "header WRONG: " + hdr.slice(0, 40));
+      notes.push(hdr.indexOf(uniLabel("world")) === 0 || hdr.indexOf("⏳") === 0 ? "header speaks" : "header WRONG: " + hdr.slice(0, 40));
     }
     $("cmNode").value = mWas; $("cmLayout").value = lWas;   // the user's ink rule and layout come back with the user's universe
     $("cmUniverse").value = was2; $("cmUniverse").dispatchEvent(new Event("input")); flush();
     Object.assign(_cmwZ, zWas);
     await new Promise(r => setTimeout(r, 600));
-    { const t1 = Date.now();                     // the universe the user had comes back and PAINTS (one renderer - nothing to sweep)
-      while (Date.now() - t1 < 400000) { flush(); if (_cmw.uni === was2 && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
+    { const t1 = spent();                     // the universe the user had comes back and PAINTS (one renderer - nothing to sweep)
+      while (spent() - t1 < 400000) { flush(); if (_cmw.uni === was2 && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
       backOk = _cmw.uni === was2 && $("comovemap").querySelectorAll("circle.wnode").length > 0;
       notes.push("back to " + was2 + ": " + (backOk ? "painted" : "NO FRAME")); }
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
     log(ok && lawOk && cjOk && gateOk && backOk, "clustering pane: world strategy — camera cut partitions, conjured controls",
-        (ok ? "" : "no world frame in 180s · ") + notes.join(" · ") + " · " + Math.round((Date.now() - t0w) / 1000) + "s");
+        (ok ? "" : "no world frame in 180s · ") + notes.join(" · ") + " · " + Math.round((spent() - t0w) / 1000) + "s");
   });
 
   // co-move pane; under the world strategy the pane ZOOMS TO REVEAL (camera in until the name's family is
@@ -1884,13 +1923,13 @@
   // strategy pulses too. Pulse strokes are read SYNCHRONOUSLY after the call (set before the fade starts).
   await step("point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", async () => {
     const was = _dockOpen.comove, was2 = $("cmUniverse").value, zWas = { ..._cmwZ }, selWas = selectedTicker, chartWas = _dockOpen.chart, mWas = $("cmNode").value;
-    const t0p = Date.now(); let ready = false;
+    const t0p = spent(); let ready = false;
     let notes = [], okW = false, okR = false, okS = false;
     try {                                          // RESTORE ON EVERY EXIT: a throw mid-step must not poison the steps after it (2026-09-02: the pane was left in world mode at 18x zoom and two unrelated feeds "never landed")
     if (!was) { click($("dockComove")); paint(); }
     $("cmNode").value = "zoom";                    // the collapsed case exists only under "one node until zoomed": a saved view in "circle only" collapses nothing and this step found "no closed nested atom" (desktop, 2026-09-02, after a probe left the select on ring)
     $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
-    while (Date.now() - t0p < 180000) { if (_cmw.lay && fitShown() && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
+    while (spent() - t0p < 180000) { if (_cmw.lay && fitShown() && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
     if (ready) {
       const el = $("comovemap");
       const onMap = t => !svg.selectAll("g.leaf").filter(d => d.data.row.s.t === t).empty();
@@ -1932,8 +1971,8 @@
       }
     } else { notes.push("no world frame in 180s"); }
     $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
-    const t1p = Date.now();
-    while (Date.now() - t1p < 400000) { flush(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 400)); }
+    const t1p = spent();
+    while (spent() - t1p < 400000) { flush(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && _cmw.lay && paneVis.value && $("comovemap").querySelectorAll("circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 400)); }
     if (_cmw.uni === "sp500" && _cmw.lay && paneVis.value) {
       const shownS = new Set(paneVis.value.ids);
       const itS = [..._cmw.lay.items.values()].find(it => it.t && INSTR[it.t]);
@@ -1954,7 +1993,7 @@
       if (!was) { click($("dockComove")); paint(); }
       flush();
     }
-    log(okW && okR && okS, "point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", notes.join(" · ") + " · " + Math.round((Date.now() - t0p) / 1000) + "s");
+    log(okW && okR && okS, "point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", notes.join(" · ") + " · " + Math.round((spent() - t0p) / 1000) + "s");
   });
 
   // In "circle only" mode at k=1 every atom is drawn, so every macro atom the tree holds must wear its
@@ -1963,14 +2002,14 @@
   await step("macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", async () => {
     const was = _dockOpen.comove, was2 = $("cmUniverse").value, mWas = $("cmMacro").checked, nWas = $("cmNode").value, zWas = { ..._cmwZ };
     let notes = [], okA = false, okT = false, okOff = false, okSp = false;
-    const t0m = Date.now();
+    const t0m = spent();
     try {
       if (!was) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
       $("cmNode").value = "ring"; $("cmMacro").checked = true;
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
       $("cmNode").dispatchEvent(new Event("input")); flush();
-      while (Date.now() - t0m < 180000) { flush(); const v = window.__worldVis; if (_cmw.lay && paneVis.value && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      while (spent() - t0m < 180000) { flush(); const v = window.__worldVis; if (_cmw.lay && paneVis.value && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       const fam = (_cmw.tree && _cmw.tree.macro) || {};
       const atoms = [...document.querySelectorAll("#comovemap circle.wnode")].filter(c2 => c2.__data__ && c2.__data__.atom);
       const macro = atoms.filter(c2 => fam[c2.__data__.vid]);
@@ -1990,8 +2029,8 @@
       notes.push("off: ticks " + ticksOff + ", strokes back " + strokeOff);
       $("cmMacro").checked = true; $("cmMacro").dispatchEvent(new Event("input")); flush();
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
-      const t1m = Date.now();
-      while (Date.now() - t1m < 400000) { flush(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && paneVis.value && document.querySelectorAll("#comovemap circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
+      const t1m = spent();
+      while (spent() - t1m < 400000) { flush(); if (_cmw.uni === "sp500" && _cmvShown && String(_cmvShown.sig).indexOf("w5|sp500|") === 0 && paneVis.value && document.querySelectorAll("#comovemap circle.wnode").length > 0) { break; } await new Promise(r => setTimeout(r, 300)); }
       const under = document.querySelectorAll("#comovemap circle.wmark").length;
       okSp = under === 0 && _cmw.uni === "sp500" && document.querySelectorAll("#comovemap circle.wnode").length > 0;
       notes.push("S&P universe: " + under + " marks (the index holds no macro atoms)");
@@ -2002,7 +2041,7 @@
       if (!was) { click($("dockComove")); paint(); }
       flush();
     }
-    log(okA && okT && okOff && okSp, "macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", notes.join(" · ") + " · " + Math.round((Date.now() - t0m) / 1000) + "s");
+    log(okA && okT && okOff && okSp, "macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", notes.join(" · ") + " · " + Math.round((spent() - t0m) / 1000) + "s");
   });
 
   // function of its consumer's windows - N-1 sessions of history before it for a trailing window of N, M after it for a
@@ -2077,15 +2116,15 @@
       if (wasF) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); flush(); }
       $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
-      const landed = async (wb, ms) => { const t1 = Date.now(); while (Date.now() - t1 < ms) { flush(); if (_cmw.uni === "world" && _cmw.k === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + _calT.post[wb] + "|") > 0 && !(_cmwColor(paneVis.value.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
+      const landed = async (wb, ms) => { const t1 = spent(); while (spent() - t1 < ms) { flush(); if (_cmw.uni === "world" && _cmw.k === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + _calT.post[wb] + "|") > 0 && !(_cmwColor(paneVis.value.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
       const cur0 = +$("cmSlider").value;
       if (!(await landed(cur0, 400000))) { notes.push("the cursor's frame never landed"); }
       const treeKey0 = _cmw.key, snap = () => { const m2 = new Map(); for (const it of _cmw.lay.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; }, pos0 = snap(), csig0 = _cmwColor(paneVis.value.ids).sig;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input")); flush();
       const cur1 = Math.max(0, cur0 - 5);
       $("cmSlider").value = cur1; $("cmSlider").dispatchEvent(new Event("input")); flush();
-      const t2 = Date.now(); let coloured = false;
-      while (Date.now() - t2 < 400000) { flush(); const c2 = _cmwColor(paneVis.value.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
+      const t2 = spent(); let coloured = false;
+      while (spent() - t2 < 400000) { flush(); const c2 = _cmwColor(paneVis.value.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
       okPin = _cmw.key === treeKey0 && _cmw.k === cur0 && +$("cmSlider").value === cur1;   // the structure stayed at the freeze date while the cursor moved
       let moved = 0; for (const [id2, p2] of pos0) { const q2 = _cmw.lay.items.get(id2); if (!q2 || Math.hypot(q2.x - p2[0], q2.y - p2[1]) > 1e-9) { moved += 1; } }
       okPos = moved === 0 && _cmw.lay.items.size === pos0.size;
@@ -2114,13 +2153,13 @@
   await step("tree layout: children outward inside their parent's wedge, branches when open, modes keep their meaning", async () => {
     const was = _dockOpen.comove, wasU = $("cmUniverse").value, wasL = $("cmLayout").value, wasN = $("cmNode").value, zWas = { ..._cmwZ };
     let notes = [], okG = false, okB = false, okM = false, okBack = false;
-    const t0t = Date.now();
+    const t0t = spent();
     try {
       if (!was) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "world"; $("cmLayout").value = "tree"; $("cmNode").value = "ring";
       _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
       $("cmLayout").dispatchEvent(new Event("input")); flush();
-      while (Date.now() - t0t < 180000) { flush(); const v = window.__worldVis; if (_cmw.uni === "world" && _cmw.lay && _cmw.lay.kind === "tree" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|tree|") === 0 && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      while (spent() - t0t < 180000) { flush(); const v = window.__worldVis; if (_cmw.uni === "world" && _cmw.lay && _cmw.lay.kind === "tree" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|tree|") === 0 && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       let n = 0, bad = 0;
       for (const it of _cmw.lay.items.values()) {
         if (it.par == null) { continue; }
@@ -2153,8 +2192,8 @@
       notes.push("none: " + (noneOk ? "atoms only" : "INK LEFT") + " · zoom@k=1: partition " + v2.accounted + "=" + v2.root + ", " + v2.rings + " open, " + v2.links + " branches");
       // LEFT -> RIGHT: the same tree, depth -> x, wedge -> y. The law in its coordinate: every item to the RIGHT of its parent, inside the parent's y-span; branches exact under "circle only"
       $("cmNode").value = "ring"; $("cmLayout").value = "ltr"; $("cmLayout").dispatchEvent(new Event("input")); flush();
-      const t2 = Date.now();
-      while (Date.now() - t2 < 400000) { flush(); const v3 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ltr" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ltr|") === 0 && v3 && v3.mode === "ring" && v3.atoms === v3.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      const t2 = spent();
+      while (spent() - t2 < 400000) { flush(); const v3 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ltr" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ltr|") === 0 && v3 && v3.mode === "ring" && v3.atoms === v3.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       let nT = 0, badT = 0;
       for (const it of _cmw.lay.items.values()) {
         if (it.par == null) { continue; }
@@ -2173,8 +2212,8 @@
       const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = paneVis.value; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (fitShown() ? fitShown().W + "x" + fitShown().H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
       const fitL = inBox();
       $("cmLayout").value = "ttb"; $("cmLayout").dispatchEvent(new Event("input")); flush();
-      const t3 = Date.now();
-      while (Date.now() - t3 < 400000) { flush(); const v5 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ttb" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ttb|") === 0 && v5 && v5.mode === "ring" && v5.atoms === v5.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      const t3 = spent();
+      while (spent() - t3 < 400000) { flush(); const v5 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ttb" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|ttb|") === 0 && v5 && v5.mode === "ring" && v5.atoms === v5.root && !(_cmwColor(paneVis.value.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
       let nB = 0, badB = 0;
       for (const it of _cmw.lay.items.values()) {
         if (it.par == null) { continue; }
@@ -2206,8 +2245,8 @@
       notes.push("rigged: purity " + impure + " moved · nudge 2% of the root level's spread (target shift " + shift2.toFixed(1) + " units): the mass moved " + own2.toFixed(1) + ", max other " + maxOther.toFixed(1) + " (" + (maxOther / Math.max(1e-9, shift2)).toFixed(2) + "x), " + pushed + " objects moved further than the shift, restore " + restored + " off");
       $("cmNode").value = "zoom";
       $("cmLayout").value = "nested"; $("cmLayout").dispatchEvent(new Event("input")); flush();
-      const t1 = Date.now();
-      while (Date.now() - t1 < 90000) { flush(); if (_cmw.lay && _cmw.lay.kind === "nested" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0) { break; } await new Promise(r => setTimeout(r, 300)); }
+      const t1 = spent();
+      while (spent() - t1 < 90000) { flush(); if (_cmw.lay && _cmw.lay.kind === "nested" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0) { break; } await new Promise(r => setTimeout(r, 300)); }
       okBack = !!_cmw.lay && _cmw.lay.kind === "nested" && document.querySelectorAll("#comovemap line.wlink").length === 0;
       notes.push("back to nested: " + document.querySelectorAll("#comovemap line.wlink").length + " branches");
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
@@ -2217,7 +2256,7 @@
       if (!was) { click($("dockComove")); paint(); }
       flush();
     }
-    log(okG && okB && okM && okBack, "tree layout: children outward inside their parent's wedge, branches when open, modes keep their meaning", notes.join(" · ") + " · " + Math.round((Date.now() - t0t) / 1000) + "s");
+    log(okG && okB && okM && okBack, "tree layout: children outward inside their parent's wedge, branches when open, modes keep their meaning", notes.join(" · ") + " · " + Math.round((spent() - t0t) / 1000) + "s");
   });
 
   // treemap"; one clustering algorithm, the treemap draws it). Through the REAL group select. Asserts:
@@ -2589,8 +2628,8 @@
       notes.push(masses.length + " mass headers = the circle's one name, inside their box=" + okTree);
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); paint();
-      const t1 = Date.now();
-      while (Date.now() - t1 < 120000) { flush(); const tr = _cmw && _cmw.tree; if (tr && tr.names && paneVis.value && paneVis.value.rings.length) { okPane = paneVis.value.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].name); break; } await new Promise(r => setTimeout(r, 500)); }
+      const t1 = spent();
+      while (spent() - t1 < 120000) { flush(); const tr = _cmw && _cmw.tree; if (tr && tr.names && paneVis.value && paneVis.value.rings.length) { okPane = paneVis.value.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].name); break; } await new Promise(r => setTimeout(r, 500)); }
       notes.push("pane rings carry the circle's one name for their window=" + okPane);
     } catch (e3) { notes.push("THREW: " + (e3 && e3.message || e3)); }
     finally {
@@ -2611,8 +2650,8 @@
     try {
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      const t1 = Date.now(); let rings = [], dots = 0, filled = 0, valueless = 0;
-      while (Date.now() - t1 < 120000) { flush(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; const cc = paneVis.value ? _cmwColor(paneVis.value.ids) : { loading: true }; valueless = cc.loading || !cc.vals ? 0 : rings.filter(r => { const d = r.__data__ || {}, vid = d.vid || d.id; return (r.getAttribute("fill") || "") === "#3a3f47" && (vid in cc.vals) && cc.vals[vid] == null; }).length; if (rings.length > 3 && filled + valueless === rings.length && paneVis.value && paneVis.value.mode === "solid" && !cc.loading) { break; } /* a real return colour on every circle, or the channel's own null for it (a composite needs >= 2 priced contributors every day of the window: a member under the liquidity floor on one day is a gap - HP and RIG in {HAL, HP, RIG} at 2020-08-03) - never the #3a3f47 placeholder of a colour still loading */ await new Promise(r => setTimeout(r, 400)); }
+      const t1 = spent(); let rings = [], dots = 0, filled = 0, valueless = 0;
+      while (spent() - t1 < 120000) { flush(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; const cc = paneVis.value ? _cmwColor(paneVis.value.ids) : { loading: true }; valueless = cc.loading || !cc.vals ? 0 : rings.filter(r => { const d = r.__data__ || {}, vid = d.vid || d.id; return (r.getAttribute("fill") || "") === "#3a3f47" && (vid in cc.vals) && cc.vals[vid] == null; }).length; if (rings.length > 3 && filled + valueless === rings.length && paneVis.value && paneVis.value.mode === "solid" && !cc.loading) { break; } /* a real return colour on every circle, or the channel's own null for it (a composite needs >= 2 priced contributors every day of the window: a member under the liquidity floor on one day is a gap - HP and RIG in {HAL, HP, RIG} at 2020-08-03) - never the #3a3f47 placeholder of a colour still loading */ await new Promise(r => setTimeout(r, 400)); }
       const hdr = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;
       ok = rings.length > 3 && filled + valueless === rings.length && dots === 0 && /circles filled by their return, holding \d+ names/.test(hdr);
       note = rings.length + " circles, " + filled + " filled, " + valueless + " valueless (the channel served null), " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
@@ -2661,8 +2700,8 @@
       $("cmColorWin").value = fresh; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const hdr0 = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;   // read SYNCHRONOUSLY: the hold is written by the paint itself
       const rings0 = $("comovemap").querySelectorAll("circle.wring").length;
-      const t1 = Date.now(); let greyFrames = 0, samples = 0;
-      while (Date.now() - t1 < 60000) {
+      const t1 = spent(); let greyFrames = 0, samples = 0;
+      while (spent() - t1 < 60000) {
         const rings = [...$("comovemap").querySelectorAll("circle.wring")];
         samples += 1;
         if (rings.length && rings.every(r => (r.getAttribute("fill") || "") === "#3a3f47")) { greyFrames += 1; }
@@ -2672,7 +2711,7 @@
       }
       const landed = $("comovemap").querySelectorAll("circle.wring").length;
       ok = rings0 === 0 && /⏳ computing returns/.test(hdr0) && greyFrames === 0 && landed > 3;
-      note = "at the paint: " + rings0 + " circles, header '" + hdr0.slice(0, 48) + "' · " + samples + " samples, all-grey frames " + greyFrames + " · landed " + landed + " circles in " + (Date.now() - t1) + " ms";
+      note = "at the paint: " + rings0 + " circles, header '" + hdr0.slice(0, 48) + "' · " + samples + " samples, all-grey frames " + greyFrames + " · landed " + landed + " circles in " + (spent() - t1) + " ms";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("cmColorWin").value = wasWin; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush(); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "the pane's first frame holds until its colours land: the wait line, never a grey structure", note);
@@ -3117,20 +3156,20 @@
       ["profile (1m) over two years", b => `/profile?ticker=${encodeURIComponent(ID.AAPL)}&res=1m&t0=${b - 700 * 86400e3}&t1=${b}&src=volume`],
     ];
     for (const [what, url] of asks) {               // every ask once to completion first: the process that serves it warms (a cold load, a cold disk - neither is a loop), and the judged pass below measures the steady state
-      const b = fresh(); await Promise.race([fetch(url(b) + "&job=" + newJob("cw")).then(r => r.json()).catch(() => null), new Promise(r => setTimeout(r, 60000))]);
+      const b = fresh(); await lands(fetch(url(b) + "&job=" + newJob("cw")).then(r => r.json()).catch(() => null), 60000);
     }
     for (const [what, url] of asks) {
       const job = newJob("cx"), b = fresh();
-      const t0 = performance.now(); let tCancel = 0, reply = null, err = null;
-      const p = fetch(url(b) + "&job=" + job).then(r => r.json()).then(d => { reply = d; }).catch(e => { err = String(e && e.message || e); });
+      let reply = null, err = null, ended = null;
+      const p = fetch(url(b) + "&job=" + job).then(r => { ended = +r.headers.get("X-Ask-Ended"); return r.json(); }).then(d => { reply = d; }).catch(e => { err = String(e && e.message || e); });
       await new Promise(r => setTimeout(r, 300));
-      tCancel = performance.now(); await fetch("/cancel?job=" + job).catch(() => {});
-      await Promise.race([p, new Promise(r => setTimeout(r, 8000))]);
-      const dt = Math.round(performance.now() - tCancel), done = reply != null || err != null;
+      const cancelled = await (await fetch("/cancel?job=" + job)).json();
+      const done = await lands(p, 60000);
       const aborted = !!(reply && reply.aborted), finished = !!(reply && !reply.aborted && !reply.error);   // finished before the cancel landed: a quick ask, never a failure
-      const srv = aborted && reply.after_ms != null ? reply.after_ms : null;                 // THE SERVER'S OWN STAMP: from the cancel's arrival to the abort (the contract's number; the page's connections never inflate it)
-      const ok = done && (srv != null ? srv <= 1000 : dt <= 1000) && (aborted || finished || (reply && reply.error));
-      results.push({ what, ok, dt, how: (aborted ? "aborted" : finished ? "finished first" : reply && reply.error ? "error: " + String(reply.error).slice(0, 50) : err ? "threw: " + err.slice(0, 40) : "no answer in 8 s") + (srv != null ? " (the server's own " + srv + " ms)" : "") });
+      const srv = aborted ? reply.after_ms : (ended && cancelled.at ? Math.round((ended - cancelled.at) * 1000) : null);   // THE SERVER'S OWN STAMPS, NO SECOND CLOCK: an abort says how long after the cancel's arrival it stopped; a reply that finished or refused says when it ended, against the moment the cancel arrived. A reply with no stamp is a defect of the reply
+      const dt = srv;
+      const ok = done && srv != null && srv <= 1000 && (aborted || finished || (reply && reply.error));
+      results.push({ what, ok, dt, how: (aborted ? "aborted" : finished ? "finished first" : reply && reply.error ? "error: " + String(reply.error).slice(0, 50) : err ? "threw: " + err.slice(0, 40) : "no answer") + (srv == null ? " (NO STAMP from the server: a defect of the reply)" : "") + (srv != null ? " (the server's own " + srv + " ms)" : "") });
     }
     log(results.every(r => r.ok), "cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile",
         results.map(r => r.what + ": " + r.how + " " + r.dt + " ms after the cancel" + (r.ok ? "" : " FAIL")).join(" · "));
@@ -4347,7 +4386,7 @@
   await step("every drawing follows its box: the price pane drawn while the rule editor stands under it, the editor closed - drawn again at its new size by itself (with its watcher off, the same moves leave it stretched)", async () => {
     const keep = activeInds.slice(), edWas = _ruleEdId, mapWas = _dockOpen.map, tkWas = selectedTicker, typeWas = $("indType").value;
     let ok = false, note = "";
-    const settle = async (f, ms) => { const s0 = Date.now(); while (Date.now() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
+    const settle = async (f, ms) => { const s0 = spent(); while (spent() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
     try {
       _dockOpen.map = false; _dockOpen.chart = true; selectedTicker = ID.AAPL;
       setView(days(dates.length - 147, dates.length - 22, "1D"), true);   // a window a month back: at the live edge the minute tick (candleTick, market hours) may draw the pane again inside the control's wait (2026-10-09)
@@ -5259,7 +5298,9 @@
         if (![...ed.querySelectorAll('[data-mf="reset"] option')].some(o => o.value === resetPick)) { throw new Error("the reset select does not offer the pane's size"); }
         set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
         const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
-        const oneRow = [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
+        const rowsOne = () => [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
+        const widthWas = ed.style.width; ed.style.width = "220px"; const oneRowNarrow = rowsOne(); ed.style.width = widthWas;   // a narrow pane too (the whole suite's stage has one): a row may wrap around the pair, never between them
+        const oneRow = rowsOne() && oneRowNarrow;
         click("save");
         await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
         const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === resetPick && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
@@ -6607,8 +6648,8 @@
       panelOpen = false;                             // the strategy side panel eats map WIDTH too — it is the difference between labeled and label-less tight cores
       paint();
       const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const d2 = d3.select(t2).datum(), s = t2.querySelector("tspan"); return d2 && d2.data && d2.data.nd && s && s.textContent.trim(); });   // a MASS's header (its datum carries the node), with its name still on it
-      const t0k = Date.now();
-      while (Date.now() - t0k < 400000 && !(grpTexts("text.sector-label").length && grpTexts("text.sub-label").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
+      const t0k = spent();
+      while (spent() - t0k < 400000 && !(grpTexts("text.sector-label").length && grpTexts("text.sub-label").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
         await new Promise(r => setTimeout(r, 500));
       }
       const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression
