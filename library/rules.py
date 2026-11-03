@@ -112,7 +112,8 @@ HELD_GONE = "the position held and the last trade are lines now (2026-10-18): th
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
 OWN_KIND = {"ret": "return"}                         # lines that are their own kind of number (2026-10-21): the return over n candles (signed, a share)
 OF_INNER = ("sum",)                                  # lines that measure what their source line measures: a sum of dollars is dollars
-LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle", "breadth")   # breadth: a universe's line (breadth.py, 2026-10-20) - its own kind of number
+AVERAGES_OF_DOLLARS = {"dvol": "sma"}                # THE ONE DOLLAR VOLUME (2026-11-04): an average of the candle's dollars under its own name: it measures dollars, an amount; a group adds it up
+LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "beta", "wiggle", "breadth")   # breadth: a universe's line (breadth.py, 2026-10-20) - its own kind of number
 PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security, added to its price
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
 
@@ -143,7 +144,7 @@ def family(spec):
         return "rank"
     if name == "group":                                          # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read
         return "line"
-    if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER:
+    if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER or name in AVERAGES_OF_DOLLARS:
         return "line"
     return None
 
@@ -185,6 +186,8 @@ def _measures_of(core, sec):
         import group_facts as _gf
         sp = _gf.split(core)
         return ("group", _gf._g.tag(sp[1])) if sp else None
+    if name in AVERAGES_OF_DOLLARS:
+        return ("dollars",)
     if name in OF_INNER:                                        # a sum over n candles measures what it sums
         return None if inner is None else measures(_ind._OPERAND.match(inner.strip()).group(1), sec)
     if name in CANDLE_PARTS and inner is None:
@@ -303,6 +306,8 @@ def per_chain(spec, chart=None):
                 return True, chain[::-1]
             if name in LINEAR:                                  # an average of the close: its change is the candle's
                 return True, (chain + [own])[::-1]
+            if name in AVERAGES_OF_DOLLARS:                     # an average of the candle's own dollars, by the average it is
+                return True, (chain + [AVERAGES_OF_DOLLARS[name] + own[len(name):]])[::-1]
             return True, None
         if name not in LINEAR:
             return True, None

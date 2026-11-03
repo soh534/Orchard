@@ -3639,11 +3639,11 @@
       $("indRatA").value = String(d21.id); $("indRatB").value = String(d63.id); $("indAdd").click(); const q = activeInds[activeInds.length - 1];
       const s21 = indSpec(d21, 0, 10), s63 = indSpec(d63, 0, 10), sq = indSpec(q, 0, 10);
       const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + [s21, s63, sq].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
-      const k = c.candles, t = k.length - 1; let sum = 0, n = 0;
-      for (let i = t; i >= 0 && n < 21; i--) { if (k[i].v != null) { sum += k[i].v * (k[i].vw != null ? k[i].vw : k[i].c); n++; } }   // the candles' own: the last 21 bars with volume
+      const k = c.candles, t = k.length - 1, count = +d21.period; let sum = 0, n = 0;
+      for (let i = t; i > t - count; i--) { if (k[i].v != null) { sum += k[i].v * (k[i].vw != null ? k[i].vw : k[i].c); n++; } }   // the candles' own: those that traded among the chip's count of candles
       const want = sum / n, a = r.cols[s21], b = r.cols[s63], qq = r.cols[sq];   // v is served in millions of shares, so v x vwap is $M already
-      const math = a[t] != null && a[t] > 100 && Math.abs(a[t] - want) < 1e-6 * want && Math.abs(qq[t] - a[t] / b[t]) < 1e-12 && a[3] == null && a[4] != null;   // AAPL trades billions a day: the unit is $M, not a scale slip
-      const labels = indLabel(d21) === "$ volume 21" && indLabel(q) === "$ volume 21 \u00f7 $ volume 63" && s21 === "dvol:21" && sq === "dvol:21~/~dvol:63";
+      const math = a[t] != null && a[t] > 100 && Math.abs(a[t] - want) < 1e-6 * want && Math.abs(qq[t] - a[t] / b[t]) < 1e-12 && a[count - 2] == null && a[count - 1] != null;   // AAPL trades billions a day: the unit is $M, not a scale slip
+      const labels = indLabel(d21) === "average dollar volume 21" && indLabel(q) === "average dollar volume 21 \u00f7 average dollar volume 63" && s21 === "dvol:21" && sq === "dvol:21~/~dvol:63";
       ok = opens21 && listed && math && labels;
       note = "opens at 21 with a window box=" + opens21 + ", the ratio pickers list it=" + listed + " | AAPL last bar: $ volume 21 = " + (a[t] == null ? "null" : a[t].toFixed(1)) + " $M vs the candles' own " + want.toFixed(1) + ", 21/63 = " + (qq[t] == null ? "null" : qq[t].toFixed(3)) + "; math=" + math + " labels=" + labels;
     } catch (e) { note = "ERR " + e.message; }

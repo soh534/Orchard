@@ -1035,7 +1035,7 @@ def _selftest():
     chk("tree scores: the mass's return = its equal-weight composite rebalanced every candle over the window (the last 10 trading days, by hand), the root scored too",
         abs(gs[abc[0]["id"]] - _composite_ret(CL3)) < 1e-12 and abs(gs[abc[0]["id"]] - (by_hand - 1.0)) < 1e-9 and gs.get(root["id"]) is not None and CL3.shape == (3, 11))
     chk("a metric with no territory meaning -> _undef (honest, never a member-sum pretend)", group_scores(S0, "tree", "price", am10, bm10).get("_undef") is True)
-    chk("A TERRITORY TAKES A SAVED LINE AS THE LINE SAYS: a CMF box is a mean over its members, as every rate is; net flow a sum; a measure with code of its own has no meaning by this rule", (_take_of("cmf"), _take_of("netflow"), _take_of("price")) == ("mean", "sum", None), str((_take_of("cmf"), _take_of("netflow"), _take_of("price"))))
+    chk("A TERRITORY TAKES A SAVED LINE AS THE LINE SAYS: a CMF box is a mean over its members, as every rate is; net flow a sum; a measure with code of its own has no meaning by this rule", (_take_of("cmf"), _take_of("netflow"), _take_of("price")) == ("mean", "sum", None) and _take_of("dollarvol") == "sum", str((_take_of("cmf"), _take_of("netflow"), _take_of("price"))))
     # (1c) the medoid rule by construction: 3 names where X correlates 0.9 with both others and they 0.5 with each other
     Cx = np.array([[1, .9, .9], [.9, 1, .5], [.9, .5, 1]])
     chk("medoid = the member with the highest mean corr (X), avg 0.9", _medoid([1, 0, 2], Cx) == (0, 0.9))
