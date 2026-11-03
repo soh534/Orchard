@@ -4579,13 +4579,12 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
   }
   const linOn = !!(mT && mapLife() && mT.cad), linRows = lin && lin.lineages ? lin.lineages : [];
   const linNote = !mT ? "" : (mapLife() && !mT.cad) ? " · tick the cadence for the lineages' lines" : !linOn ? "" : !lin ? " · the lineages on their way…" : lin.err ? " · lineages: " + lin.err : lin.computing ? ` · computing the lineages on the server (${lin.done} of ${lin.total} clusterings)…` : "";
-  const seenNm = new Set();
   for (const L of linRows) {                         // a lineage's pane is its RECIPE: the clustering (set, window, size, cadence), its id and the birth in force - its line through every re-forming
-    let nm = tickerOf(L.name || L.id) || L.id; if (seenNm.has(nm)) { nm = nm + "·" + L.node; } seenNm.add(nm);   // two lineages with one bearer (a circle and the circle inside it): the inner one named by its place too
+    const nm = tickerOf(L.name);
     tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, lineageRecipe(mT, L), "lineage " + (mT.wlbl || ""))]);
   }
   for (const nd of circles) {                        // a circle's pane is its RECIPE - the record the treemap's header click registers, through the one construction (groupInstr): the tree's node, as of the tree's moment, over the tree's window
-    const nm = tickerOf(cluName(nd, mT.tree, "own"));
+    const nm = tickerOf(cluName(nd, mT.tree));
     const life = (nd.atoms || []).length, now = _mapRowIds.size ? (nd.atoms || []).filter(a => _mapRowIds.has(a)).length : life;
     tail.push([nm, now + " names" + (now !== life ? " · " + life + " over its life" : ""), groupInstr(nm, { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key }, "clusters " + (mT.wlbl || ""))]);
   }
@@ -6253,12 +6252,12 @@ function worldFind(q) {
   while (!shown.has(vid) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid = hop ? hop.id : vid; }
   _cmvPulse(d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid));
   const par = it.par != null ? _cmw.lay.items.get(it.par) : null;
-  say(tickerOf(q) + " — on the world map" + (par && par.nd ? " · inside " + tickerOf(cluName(par.nd, _cmw.tree, "all")) + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : ""));
+  say(tickerOf(q) + " — on the world map" + (par && par.nd ? " · inside " + tickerOf(cluName(par.nd, _cmw.tree)) + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : ""));
   return true;
 }
-function cluName(nd, tree, scope) {
-  const r = tree && tree.names && tree.names[nd.id], t = r && (scope === "own" ? r.own : r.all);
-  return t || (nd.medoid || nd.id);                // the name is a security (its leader, by id) - drawn as the ticker it carries (tickerOf)
+function cluName(nd, tree) {
+  const r = tree && tree.names && tree.names[nd.id];
+  return r ? r.name : nd.medoid;
 }
 function ownCircles(tree) {
   const out = [];
@@ -6272,7 +6271,7 @@ function cluMark(nd, tree) {                       // the event's glyph on the h
   const ev = cluEvent(nd, tree); if (!ev) { return ""; }
   return !ev.prev ? "\u2726" : ev.split && ev.merged ? "\u2442\u22c8" : ev.split ? "\u2442" : ev.merged ? "\u22c8" : "";
 }
-function cluHover(nd, tree, scope, L, gone) {
+function cluHover(nd, tree, L, gone) {
   if (L) { return (gone ? " \u00b7 " + gone + " more clustered over the window, not in the set now" : "") + " \u00b7 lineage since " + nyLabel(L.since); }   /* the birth's label as the stack's header says it */
   const ev = cluEvent(nd, tree), ch = cluChain(nd, tree);
   const since = ch && /^(\d+):/.test(ch) ? nyDate(+ch.split(":")[0]) : null;   // a chain is born at a moment (epoch ms): shown as its trading day
@@ -7264,15 +7263,15 @@ const _cmwWalk = (() => { let held = null; return function (W, H) {   // THE CAM
     const leaf = !((nd.children || []).length + (nd.atoms || []).length);
     const rootOpen = treeL && nd.id === _cmw.tree.root.id;   // in the tree the root is always open: the universe as one dot says nothing, its masses ARE the top of the world
     if ((dR < R1 && !alwaysOpen && !rootOpen) || leaf) {   // CLOSED: one composite dot wearing the mass's return
-      dots.push({ it, vid: nd.id, alpha: vis, atom: false, nm: cluName(nd, _cmw.tree, "all"), cnt: it.cnt });
+      dots.push({ it, vid: nd.id, alpha: vis, atom: false, nm: cluName(nd, _cmw.tree), cnt: it.cnt });
       ids.add(nd.id);
       accounted += _cmwCnt(nd);
       if (dR > R1 * 0.55) { for (const c2 of nd.children || []) { pref.add(c2.id); } for (const t2 of nd.atoms || []) { pref.add(t2); } }   // approaching the band: pre-warm the reveal's colours
       return;
     }
     const childA = (alwaysOpen || rootOpen) ? 1 : smooth((dR - R1) / (R2 - R1)), fillA = 1 - childA;
-    if (fillA > 0.02) { dots.push({ it, vid: nd.id, alpha: vis * fillA, atom: false, nm: cluName(nd, _cmw.tree, "all"), cnt: it.cnt }); ids.add(nd.id); }
-    if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.tree, "all"), cnt: it.cnt, vid: nd.id }); if (mode === "solid") { ids.add(nd.id); } }
+    if (fillA > 0.02) { dots.push({ it, vid: nd.id, alpha: vis * fillA, atom: false, nm: cluName(nd, _cmw.tree), cnt: it.cnt }); ids.add(nd.id); }
+    if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.tree), cnt: it.cnt, vid: nd.id }); if (mode === "solid") { ids.add(nd.id); } }
     const nc = (nd.children || []).length;
     for (const c2 of nd.children || []) { walk(c2, vis * childA); }
     for (const t2 of nd.atoms || []) {
@@ -7554,7 +7553,7 @@ need("the followed cluster", () => {
   const f = _follow, mT = _mapSub ? mapTree() : null;
   if (!f || !mT) { return; }
   if (mT.b === f.b) {                              // its own frame: its name as this frame names it (the LOST line says what was last seen)
-    const nd = mapNodeOf(mT.tree, f.nodeId), nm = nd ? cluName(nd, mT.tree, mapKind() === "flat" ? "own" : "all") : null;
+    const nd = mapNodeOf(mT.tree, f.nodeId), nm = nd ? cluName(nd, mT.tree) : null;
     if (nm && nm !== f.name) { _follow = { ...f, name: nm }; }
     return;
   }
@@ -7710,7 +7709,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   const groupOf = (o, extra) => Object.assign(o, { label: tickerOf(o.name), score: scoreOf(o.id || o.name), tscore: tscoreOf(o.id || o.name) }, extra || {});
   const treeRecipe = (nd, own) => ({ kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: !!own, tree: mT.tree.key });
   const treeNode = (nd, depth, ord) => {
-    const nm = cluName(nd, mT.tree, "all");
+    const nm = cluName(nd, mT.tree);
     const kids = (nd.children || []).map((c2, k2) => treeNode(c2, depth + 1, k2)).filter(Boolean);
     const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
     for (const a2 of atoms) { circOf.set(a2.row.s.t, nm); }
@@ -7718,7 +7717,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
     const L = LN[nd.id] || null, gone = L ? Math.max(0, _cmwCnt(nd) - L.n) : 0;   // THE CIRCLE IS ITS LINEAGE (2026-11-03): its count the names in the set now; the clustered names that left the set, counted apart
     return groupOf({ name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children },
-                   { cnt: L ? L.n : _cmwCnt(nd), gone, L, ownN: (nd.atoms || []).length, hover: (L || (nd.atoms || []).length) ? cluHover(nd, mT.tree, "all", L, gone) : "", recipe: L ? lineageRecipe(mT, L) : treeRecipe(nd, false), avgLabel: (L ? "lineage " : "clusters ") + (mT.wlbl || "") });
+                   { cnt: L ? L.n : _cmwCnt(nd), gone, L, ownN: (nd.atoms || []).length, hover: (L || (nd.atoms || []).length) ? cluHover(nd, mT.tree, L, gone) : "", recipe: L ? lineageRecipe(mT, L) : treeRecipe(nd, false), avgLabel: (L ? "lineage " : "clusters ") + (mT.wlbl || "") });
   };
   const withContainers = kids => {                 // the two CONTAINERS after the groups: "other" (the root's own atoms) and "not in the tree" (the day's names the window never held) - never scored, never charted
     const loose = (mT.tree.root.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
@@ -7775,10 +7774,10 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     if (mT) {
       const out = [];
       for (const nd of ownCircles(mT.tree)) {      // the circles, one definition (the clusters stack reads the same list)
-        const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree, "own");
+        const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree);
         for (const a2 of atoms) { circOf.set(a2.row.s.t, nm2); }
         if (atoms.length) { out.push(groupOf({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children: atoms },
-                                             { cnt: _cmwCnt(nd), ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "own") : "", recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
+                                             { cnt: _cmwCnt(nd), ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree) : "", recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
       }
       top = withContainers(out);
     } else { top = waitingTop(waitNote("all clusters: the tree", _mapTree.lastErr)); }
@@ -8059,7 +8058,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     else {
       el.style.display = ""; el.style.color = "";
       el.textContent = (C.flat ? "all clusters · " + C.wlbl + " · " + (root.children || []).filter(c2 => c2.data.own).length + " circles with names of their own, every name once" : (C.life ? "lifelong clusters · " : "clusters · ") + C.wlbl + " · " + C.roots + " masses at the root · raw at the root, residual within") + C.order
-        + " · names: by continuity (a lineage keeps its name while the bearer stays; a newborn takes its largest market cap)" + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "")
+        + " · names: by continuity (a lineage keeps its name while the bearer stays; a newborn takes its largest market cap; two circles never share one, the younger takes its next member)" + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "")
         + (C.unheld ? " · " + C.unheld + " name" + (C.unheld === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + (C.unheldHidden ? " · hidden by the checkbox" : "") : "");
     } }
   const leaf = svg.append("g").selectAll("g").data(solidTiles ? [] : root.leaves().filter(d => d.data && d.data.row && !underCollapsed(d))).join("g")

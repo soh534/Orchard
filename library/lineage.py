@@ -101,17 +101,13 @@ def _tree(g, birth):
 
 
 def _bearers(S, tree, prev_birth, by, mem):
-    """{node id: the name that stands for the circle} - THE TREEMAP'S OWN NAMING (comove.cluster_names_resolved: the largest market cap
-    under the circle, the name kept by continuity while its bearer stays), so a lineage is called what the treemap calls its circle at
-    that moment; a rig's hand tree names a circle by its first member."""
-    if S is None:
-        return {nid: _top(by[nid], list(mem[nid])) for nid in mem}
+    """{node id: the name that stands for the circle} - THE TREEMAP'S OWN NAME (comove.cluster_names_resolved: one name a circle, none on two, the older lineage
+    keeps a bearer), so a lineage is called what the treemap calls its circle at that moment; a rig's hand tree goes through the same rule over its members."""
     import comove as cm
-    try:
-        nm = cm.cluster_names_resolved(S, prev_birth)
-    except Exception:
-        nm = {}
-    return {nid: ((nm.get(nid) or {}).get("all") or _top(by[nid], list(mem[nid]))) for nid in mem}
+    if S is None:
+        return cm.distinct_names({nid: ((0, -len(mem[nid])), None, _ranked(by[nid], list(mem[nid]))) for nid in mem})
+    nm = cm.cluster_names_resolved(S, prev_birth)
+    return {nid: nm[nid]["name"] for nid in mem}
 
 
 def _struct_key(g, birth):
@@ -124,19 +120,6 @@ def _struct_key(g, birth):
         return _struct(g, birth).key + "|" + cm.WTREE
     except ValueError:
         return "none"
-
-
-def _living(S):
-    """The names in the set at the structure's last candle (its membership there) - what a clustering in force at the moment is made of;
-    None for a rig's hand tree (every name lives)."""
-    if S is None:
-        return None
-    try:
-        member = np.asarray(S.M.member, dtype=bool)
-        j = min(max(int(S.j1) - 1, 0), member.shape[1] - 1)
-        return {t for t, ok in zip(list(S.M.ids), member[:, j]) if ok}
-    except Exception:
-        return None
 
 
 def _nodes(tree):
@@ -155,12 +138,10 @@ def _nodes(tree):
     return by, mem
 
 
-def _top(nd, members):
-    """The bearer's candidate for a node: its top dollar-volume member when the tree names one among its members, else its first member."""
+def _ranked(nd, members):
+    """A rig's hand circle's members, best first: its top dollar-volume member when the tree names one among its members, then in order."""
     t = nd.get("topdv")
-    if isinstance(t, str) and t in members:
-        return t
-    return members[0] if members else None
+    return ([t] if isinstance(t, str) and t in members else []) + [m for m in members if m != t]
 
 
 def _version():
@@ -172,7 +153,7 @@ def _version():
 
 
 def _path_of(g):
-    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v3").encode()).hexdigest()[:16] + ".json")   # v3 (2026-10-30 night): the members are the names in the set at the birth
+    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v4").encode()).hexdigest()[:16] + ".json")   # v3 (2026-10-30 night): the members are the names in the set at the birth; v4 (2026-11-03): one name a circle (comove.distinct_names)
 
 
 def _load(path):
@@ -222,7 +203,7 @@ def _build(g, key):
                 per = {}
             else:
                 by, mem = _nodes(tree)
-                alive = _living(S)                                       # A CLUSTERING IN FORCE IS MADE OF THE NAMES IN THE SET AT ITS MOMENT (2026-10-30): a name that no longer trades is in the lifelong tree's matrix (it traded once) but in no cluster a person can hold
+                alive = None if S is None else cm.in_the_set(S)          # A CLUSTERING IN FORCE IS MADE OF THE NAMES IN THE SET AT ITS MOMENT (2026-10-30): a name that no longer trades is in the lifelong tree's matrix (it traded once) but in no cluster a person can hold
                 if alive is not None:
                     mem = {nid: [t for t in names if t in alive] for nid, names in mem.items()}
                     mem = {nid: names for nid, names in mem.items() if len(names) >= 2}   # fewer than two living names: no lineage (no line, nothing to hold)
@@ -342,10 +323,9 @@ def label(g, lid):
     """A LIFELONG CLUSTER IN WORDS (2026-11-03, a book's trade list names what it traded): what the treemap calls its circle (its bearer's
     ticker), how many names it held in its last period, since its birth."""
     T = table(g)
-    bearer = T["names"].get(lid)
     n = next((len(per[lid]["members"]) for per in reversed(T["periods"]) if lid in per), 0)
     born = T["born"].get(lid)
-    return "%s cluster \u00b7 %d names \u00b7 since %s" % (str(bearer).split("@")[0] if bearer else lid, n, XT.wall(int(born))[:10] if born is not None else "?")
+    return "%s cluster \u00b7 %d names \u00b7 since %s" % (str(T["names"][lid]).split("@")[0], n, XT.wall(int(born))[:10] if born is not None else "?")
 
 
 def members_at(recipe):
