@@ -389,7 +389,7 @@ class RANGEPCT:
     unit's own arithmetic (swings.trail_atr_pct, the same numbers bar for bar - a rig holds them equal) with the window a parameter
     (the unit itself is 63). The building block of the ratio that separated the swing turn's trades."""
     def __init__(self, n):
-        self.n, self.prev, self.q, self.sm = max(1, n), None, [], 0.0
+        self.n, self.prev, self.q, self.sm = n, None, [], 0.0
 
     def copy(self):
         o = RANGEPCT(self.n); o.prev, o.q, o.sm = self.prev, list(self.q), self.sm; return o
@@ -404,7 +404,7 @@ class RANGEPCT:
                 r = tr / c; self.q.append(r); self.sm += r
         while len(self.q) > self.n:
             self.sm -= self.q.pop(0)
-        return (100.0 * self.sm / len(self.q)) if len(self.q) >= 5 else None
+        return (100.0 * self.sm / len(self.q)) if len(self.q) >= min(self.n, 5) else None   # a window of fewer than five has its value once it is full (2026-11-03: it never drew)
 
 
 class DVOL:
@@ -413,7 +413,7 @@ class DVOL:
     up and the turn's trades pay from there): the building block - "$ volume 21 / $ volume 63" and "/ lifetime" are ratio
     indicators over it, the same shape as the range ratios."""
     def __init__(self, n):
-        self.n, self.q, self.sm = max(1, n), [], 0.0
+        self.n, self.q, self.sm = n, [], 0.0
 
     def copy(self):
         o = DVOL(self.n); o.q, o.sm = list(self.q), self.sm; return o
@@ -424,7 +424,7 @@ class DVOL:
             self.q.append(d); self.sm += d
         while len(self.q) > self.n:
             self.sm -= self.q.pop(0)
-        return (self.sm / len(self.q)) if len(self.q) >= 5 else None
+        return (self.sm / len(self.q)) if len(self.q) >= min(self.n, 5) else None   # a window of fewer than five has its value once it is full (2026-11-03: it never drew)
 
 
 class WIGGLE:
@@ -457,7 +457,7 @@ class CHOP:
     the bars ended up in: 100 = all movement, no progress (a range); toward 0 = a straight line. TR = max(h-l, |h-pc|, |pc-l|),
     the first bar's TR = h-l; a closes-only bar uses its close as its range. None until n bars are in, and while the box is flat."""
     def __init__(self, n):
-        self.n, self.pc, self.q = max(2, n), None, []
+        self.n, self.pc, self.q = n, None, []
 
     def copy(self):
         o = CHOP(self.n); o.pc, o.q = self.pc, list(self.q); return o
@@ -494,7 +494,7 @@ class ADX:
     100 x |+DI - -DI| / (+DI + -DI), 0 when both are 0; ADX = Wilder's average of DX over n - the first at the (2n)th bar.
     A closes-only bar uses its close as its high and low; a bar with no close carries the value."""
     def __init__(self, n):
-        self.n, self.ph, self.pl = max(2, n), None, None
+        self.n, self.ph, self.pl = n, None, None
         self.tr, self.pdm, self.mdm, self.adx = ATR(self.n), WilderAvg(self.n), WilderAvg(self.n), WilderAvg(self.n)
 
     def copy(self):
@@ -847,7 +847,7 @@ class BETA:
     number (against the S&P 500; the window and bar are the spec's). Defined once 20 pairs are in, over the last n (partial
     until full); a bar missing either side adds no pair and CARRIES the value - unknown is not zero."""
     def __init__(self, n):
-        self.n = max(2, n); self.pc = self.pb = None
+        self.n = n; self.pc = self.pb = None
         self.win, self.sI, self.sM, self.sIM, self.sMM, self.out = [], 0.0, 0.0, 0.0, 0.0, None
 
     def copy(self):
@@ -988,7 +988,7 @@ class POLY:
     """Trailing local quadratic (the browser's polySeries): each bar fits ONLY its last W bars (W = max(5, n)),
     zero future data; needs >= 5 priced bars in the window; the fitted value at the bar itself."""
     def __init__(self, n):
-        self.W, self.buf = max(5, n), []
+        self.W, self.buf = n, []
 
     def copy(self):
         o = POLY(self.W); o.buf = list(self.buf); return o
@@ -1175,13 +1175,13 @@ class OF_LINE:
 
 
 PARAMS = {
-    "ema": [("period", 20)], "sma": [("period", 20)], "wma": [("period", 20)], "kama": [("period", 10)], "vwema": [("period", 20)],   # one definition); /machines serves it to the page
-    "boll": [("window", 20), ("sigmas", 2)], "spectrum": [("max period", 200)], "align": [("max period", 126)],
-    "rsi": [("period", 14)], "atr": [("period", 14)], "adx": [("period", 14)], "chop": [("window", 14)], "rangepct": [("window", 21)], "dvol": [("window", 21)],
-    "beta": [("window", 252)], "cmf": [("period", 20)], "cmffine": [("period", 20)], "streak": [("candles", 2)], "ret": [("candles", 21)], "sum": [("candles", 21)],
-    "macd": [("fast", 12), ("slow", 26), ("signal", 9)], "fmacd": [("fast", 12), ("slow", 26), ("signal", 9)], "frate": [("fast", 12), ("slow", 26), ("signal", 9)],
-    "kalman": [("gain", 0.1)], "poly": [("window", 20)], "effort": [("window", 20)], "effpct": [("window", 20)], "offex": [("window", 20)], "impact": [("window", 20)],
-    "rspy": [("roll bars", 21)], "rbeta": [("roll bars", 21)], "rsec": [("roll bars", 21)], "rsub": [("roll bars", 21)],
+    "ema": [("period", 20, 1)], "sma": [("period", 20, 1)], "wma": [("period", 20, 1)], "kama": [("period", 10, 1)], "vwema": [("period", 20, 1)],   # one definition); /machines serves it to the page
+    "boll": [("window", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
+    "rsi": [("period", 14, 1)], "atr": [("period", 14, 1)], "adx": [("period", 14, 1)], "chop": [("window", 14, 2)], "rangepct": [("window", 21, 1)], "dvol": [("window", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
+    "beta": [("window", 252, 2)], "cmf": [("period", 20, 1)], "cmffine": [("period", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)],
+    "macd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "fmacd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "frate": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)],
+    "kalman": [("gain", 0.1, 0)], "poly": [("window", 20, 5)], "effort": [("window", 20, 1)], "effpct": [("window", 20, 1)], "offex": [("window", 20, 1)],
+    "rspy": [("roll bars", 21, 0)], "rbeta": [("roll bars", 21, 0)], "rsec": [("roll bars", 21, 0)], "rsub": [("roll bars", 21, 0)],   # 0 = the ratio (rspy:0), chosen by the page's mode box: its box asks at least 1
 }
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
@@ -1529,7 +1529,11 @@ def parse_spec(spec):
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS):
         raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(LAYERS)})")
-    return m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
+    name, ps = m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
+    for (what, _usual, least), p in zip(PARAMS.get(name, ()), ps):   # A NUMBER STANDS OR IS REFUSED (2026-11-03): no machine reads another number than the spec names
+        if p < least:
+            raise ValueError("%s: its %s is at least %s, not %s" % (name, what, least, p))
+    return name, ps
 
 
 def _feed(machine, kind, bar):
@@ -2605,6 +2609,21 @@ def _selftest():
     b6 = bars([1, 2, 3, 4, 5, 6])
     v = _run("spectrum:5", b6)
     chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2", b6) and [x["5"] for x in v] == _run("ema:5", b6), str(v[-1]))
+    ntape = [{"t": i, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 1.0 + i, "vw": 100.0 + i} for i in range(12)]
+    def _refused(s):
+        try:
+            parse_spec(s)
+        except ValueError:
+            return True
+        return False
+    below = ["%s:%s" % (nm, ps_[0][2] - 1) for nm, ps_ in PARAMS.items() if ps_[0][2] >= 1]
+    chk("a number below the machine's least is refused by name, its least stands (every machine of the registry)", all(_refused(s) for s in below) and not any(_refused("%s:%s" % (nm, ps_[0][2])) for nm, ps_ in PARAMS.items()), str([s for s in below if not _refused(s)]))
+    closes_ = [b["c"] for b in ntape]
+    chk("over one candle: a sum, an SMA, an EMA are the line itself, a return that candle's change, $ volume its dollars, range % its range",
+        _run("sum:1", ntape) == closes_ and _run("sma:1", ntape) == closes_ and _run("ema:1", ntape) == closes_ and _run("ret:1", ntape)[0] is None and abs(_run("ret:1", ntape)[5] - (closes_[5] / closes_[4] - 1)) < 1e-12
+        and all(abs(x - b["v"] * b["vw"]) < 1e-9 for x, b in zip(_run("dvol:1", ntape), ntape)) and all(x is not None for x in _run("rangepct:1", ntape)), "")
+    chk("a window under five has its value once full ($ volume 3, range % 3); five and over as before, from the fifth candle", _run("dvol:3", ntape)[1] is None and _run("dvol:3", ntape)[2] is not None and _run("rangepct:3", ntape)[2] is not None and _run("dvol:7", ntape)[3] is None and _run("dvol:7", ntape)[4] is not None, "")
+    chk("a machine holds the number asked, never another", machine("adx:1")[0].n == 1 and machine("chop:2")[0].n == 2 and machine("beta:2")[0].n == 2 and machine("dvol:1")[0].n == 1 and machine("rangepct:1")[0].n == 1 and machine("poly:5")[0].W == 5, "")
     fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder", fan == ("2", "3", "4", "5"), str(fan))
     up = _run("align:5", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
     chk("alignment: None until the LONGEST EMA seeds, then 1.0 on a straight rise", all(x["v"] is None for x in up[:4]) and up[5]["v"] == 1.0 and up[-1]["v"] == 1.0, str([x["v"] for x in up]))

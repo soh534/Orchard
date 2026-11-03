@@ -537,10 +537,10 @@ def _m_dvspike(M, j0, j1, X):
 
 
 LANGUAGE_TEMPLATES = {
-    "return": {"spec": "ret:%d", "words": "return", "usual": 21},        # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
-    "dollarvol": {"spec": "sum:%d(dollars)", "words": "dollar volume", "usual": 21},   # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
-    "smadist": {"spec": "close~%~sma:%d", "words": "distance to SMA", "usual": 50},
-    "netflow": {"spec": "sum:%d(flow)", "words": "net flow", "usual": 21},   # net flow (2026-11-02): each candle's money flow (indicators.flow_of: dollars at its VWAP, in or out by where it closed) summed over the window
+    "return": {"spec": "ret:%d", "words": "return", "usual": 21, "least": 1},        # spec with n, read for every member at the cursor's candle (facts.at); their hand code is deleted
+    "dollarvol": {"spec": "sum:%d(dollars)", "words": "dollar volume", "usual": 21, "least": 1},   # dollar volume at each candle's VWAP (candles.dollars_of, the one definition), summed over the window
+    "smadist": {"spec": "close~%~sma:%d", "words": "distance to SMA", "usual": 50, "least": 1},
+    "netflow": {"spec": "sum:%d(flow)", "words": "net flow", "usual": 21, "least": 1},   # net flow (2026-11-02): each candle's money flow (indicators.flow_of: dollars at its VWAP, in or out by where it closed) summed over the window
 }
                                                                        # treemap's two boxes, the chart's add menu, a chip's words and a basket's measure read this one table (%d the number, nothing else formatted); nothing on the page names a measure itself
 LANGUAGE = {k: (lambda t_: (lambda n: t_.replace("%d", str(int(n)))))(t["spec"]) for k, t in LANGUAGE_TEMPLATES.items()}

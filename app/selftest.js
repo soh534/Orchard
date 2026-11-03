@@ -705,8 +705,9 @@
       const B = blocks(), nWhole = B.filter(whole).length, solo = B.filter(b => b.classList.contains("shared")).length;   // a stack's blocks are not the single chart's shared list
       const named = B.every(b => getComputedStyle(b.querySelector(".chdr")).display !== "none" && !!b.querySelector(".chdr b[data-tk]"));   // every stacked block names its subject
       const oneLead = B.filter(b => b.querySelector("svg#priceChart")).length === 1 && !!B[0].querySelector("svg#priceChart");   // the lead's panes carry the page's names: SPY's, first
-      ok = onSingle && all && solo === 0 && named && oneLead;
-      note = "the single chart drew the chip, a trade box and the macro lines=" + onSingle + " | " + B.length + " blocks, " + nWhole + " whole (chip + trade boxes + macro lines + volume pane) | none solo=" + (solo === 0) + " | every block named=" + named + " | one lead, SPY first=" + oneLead;
+      const volRoom = B.every(b => { const v = b.querySelector("svg.cvol"), bars = [...v.querySelectorAll("rect")].filter(r => +r.getAttribute("height") > 1); return v.getBoundingClientRect().height >= STACK_VOL - 1 && bars.length > 0; });
+      ok = onSingle && all && solo === 0 && named && oneLead && volRoom;
+      note = "the single chart drew the chip, a trade box and the macro lines=" + onSingle + " | " + B.length + " blocks, " + nWhole + " whole (chip + trade boxes + macro lines + volume pane) | none solo=" + (solo === 0) + " | every volume row has room and bars=" + volRoom + " | every block named=" + named + " | one lead, SPY first=" + oneLead;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); $("showMacro").checked = macWas; if (stackMode !== stackWas) { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } if (stackWas) { click($(stackWas === "clusters" ? "clustersBtn" : "sectorsBtn")); } } selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
     log(ok, "every chart of a stack is the whole chart: an SMA chip, the macro lines, a swing turn's trade boxes and the volume pane draw on every block of the sectors stack, as on the single chart", note);
@@ -917,6 +918,7 @@
       const L = _lineCache[lk] || { lineages: [] };
       await until(() => { paint(); return [...$("stockBody").querySelectorAll(".cpane")].length >= L.lineages.length + 1; }, 60000);
       const panes = [...$("stockBody").querySelectorAll(".cpane")], hdrs = panes.map(pn => pn.querySelector(".chdr").textContent);
+      const boxesOk = await until(() => { paint(); const B = new Map(); for (const el of document.querySelectorAll("#map *")) { const x = el.__data__; if (x && x.data && x.data.L) { B.set(x.data.L.id, x.data); } } return B.size > 0 && [...B.values()].every(b => b.recipe && b.recipe.kind === "lineage" && b.recipe.id === b.L.id && b.recipe.as_of === mT.b && b.cnt === b.L.n && L.lineages.some(x => x.id === b.L.id && x.n === b.cnt)); }, 60000);
       const titleOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && $("stockRange").textContent.includes(L.lineages.length + " lineages alive at " + nyLabel(mT.b)) && $("stockRange").textContent.includes("ranked by the gap vs SPY") && $("stockTk").scrollWidth <= $("stockTk").clientWidth;   // the name fits its slot, its words on the window's line (A NAME IN ITS SLOT)
       const tks = panes.map(pn => pn.querySelector("b[data-tk]").dataset.tk).filter(tk0 => tk0 !== held("SPY"));
       const unpack = s => { const b64 = s.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
@@ -936,8 +938,8 @@
       const lastOf = d => (d.candles || []).filter(c => !c.forming).slice(-1)[0], lr = lastOf(rb), lm = lastOf(mb);
       const differs = !!(lr && lm && lr.t === lm.t && Math.abs(lr.c - lm.c) > 1e-9);
       $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      ok = landed && titleOk && recipeOk && sinceOk && continuous && ddShown && memOn && memLanded && differs;
-      note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
+      ok = landed && titleOk && boxesOk && recipeOk && sinceOk && continuous && ddShown && memOn && memLanded && differs;
+      note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 the treemap's boxes count and chart them=" + boxesOk + " \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
         + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous
         + " \u00b7 the averaging beside the stack=" + ddShown + ", 'when its members change' offered=" + memOn + ", chosen: " + tk1 + "'s pane asks with it=" + memLanded + ", its last close " + (lm ? lm.c.toFixed(3) : null) + " vs rebalanced " + (lr ? lr.c.toFixed(3) : null) + " (differs " + differs + ")" + (ok ? "" : " \u00b7 title=" + JSON.stringify(($("stockTk").textContent + " | " + $("stockRange").textContent).slice(0, 220)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
     } catch (e) { note = "threw: " + (e && e.message); }
@@ -4884,6 +4886,8 @@
       const n1 = activeInds.length; $("indPeriod").value = "21"; $("indAdd").click(); await until(() => activeInds.length > n1, 5000); flush();
       d2 = activeInds[activeInds.length - 1]; const spec2 = d2 ? indSpec(d2, 0, 10) : null, words2 = d2 ? indLabel(d2) : "", own2 = !!d2 && homeOf(d2) === d2.id;   // the menu's net flow: the same spec, the same words, its own pane
       const mapWord = [...$("colorMetric").options].find(o => o.value === "netflow").textContent;
+      const axisRe = /^-?\$[\d,]+(\.\d+)?M$/, axisTicks = () => [...$("stockBody").querySelectorAll('svg[data-wkey="ind' + d.id + '"] text.ytick')].map(x => x.textContent);   // A PANE'S AXIS SAYS WHAT ITS LINE MEASURES: millions of dollars, its unit on every tick
+      const axisOk = await until(() => { paint(); const t = axisTicks(); return t.length > 0 && t.every(x => axisRe.test(x)); }, 60000);
       const cj0 = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json());
       const settled0 = cj0.candles.findLastIndex(x => !x.forming); curWas = _cur.map;
       $("mapGroup").value = "none"; $("mapGroup").dispatchEvent(new Event("change")); flush();
@@ -4897,8 +4901,8 @@
       const chartV = (r.cols["sum:21(flow)"] || [])[settled0], mapV = C[ID.AAPL];
       const same = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
       const signedOk = cv.some(v => v < 0) && cv.some(v => v > 0);
-      ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "sum:21(flow)" && words2 === "net flow 21" && own2 && mapWord === "net flow" && cv.length > 400 && signedOk && same;
-      note = "money flow offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
+      ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "sum:21(flow)" && words2 === "net flow 21" && own2 && mapWord === "net flow" && axisOk && cv.length > 400 && signedOk && same;
+      note = "money flow offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the axis " + axisOk + " (" + axisTicks().slice(0, 2).join(", ") + ") · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
         + " · AAPL on the map " + (mapV == null ? null : mapV.toFixed(3)) + " $M vs its chart " + (chartV == null ? null : chartV.toFixed(3)) + " same " + same;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
@@ -4906,6 +4910,31 @@
       $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true }));
       $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("colorOffset").value = offWas; $("colorOffset").dispatchEvent(new Event("change"));
       $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); if (curWas !== undefined) { _cur.map = curWas; } selectedTicker = tkWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+  await step("a typed number stands or is refused: net flow over 1 candle is 'net flow 1' (sum:1(flow)), SMA 1 is the close itself; choppiness's box says its least of 2 and 1 there adds nothing and says so; a blank box adds nothing; 2 stands", async () => {
+    const NAME = "a typed number stands or is refused: net flow over 1 candle is 'net flow 1' (sum:1(flow)), SMA 1 is the close itself; choppiness's box says its least of 2 and 1 there adds nothing and says so; a blank box adds nothing; 2 stands";
+    const typeWas = $("indType").value, tkWas = selectedTicker, added = [];
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const pick = type => { $("indType").value = type; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const add = (type, v) => { pick(type); $("indPeriod").value = v; const n1 = activeInds.length; $("indAdd").click(); flush(); const d = activeInds.length > n1 ? activeInds[activeInds.length - 1] : null; if (d) { added.push(d); } return d; };
+      const nf = add("netflow", "1"), nfOk = !!nf && indSpec(nf, 0, 10) === "sum:1(flow)" && indLabel(nf) === "net flow 1";
+      const sm = add("sma", "1"), smOk = !!sm && indSpec(sm, 0, 10) === "sma:1" && sm.period === 1;
+      pick("chop"); const least = $("indPeriod").min, usual = $("indPeriod").value;
+      const low = add("chop", "1"), said = $("indDecides").style.display !== "none" ? $("indDecides").textContent : "", refused = low === null && /at least 2/.test(said);
+      const blank = add("sma", ""), blankRefused = blank === null && $("indDecides").style.display !== "none" && /at least 1/.test($("indDecides").textContent);
+      const two = add("chop", "2"), twoOk = !!two && indSpec(two, 0, 10) === "chop:2" && $("indDecides").style.display === "none";
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent("sum:1(flow),sma:1")).then(x => x.json());
+      const served = (r.cols && Array.isArray(r.cols["sum:1(flow)"]) && r.cols["sum:1(flow)"].some(v => v != null)) && (r.cols && Array.isArray(r.cols["sma:1"]) && r.cols["sma:1"].some(v => v != null));
+      ok = nfOk && smOk && least === "2" && usual === "14" && refused && blankRefused && twoOk && served;
+      note = "net flow 1 " + nfOk + " (" + (nf ? indLabel(nf) + " " + indSpec(nf, 0, 10) : null) + ") · SMA 1 " + smOk + " · choppiness opens " + usual + ", least " + least + " · 1 refused " + refused + " ('" + said + "') · blank refused " + blankRefused + " · 2 stands, the refusal gone " + twoOk + " · served " + served;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      for (const x of added) { const i = activeInds.indexOf(x); if (i >= 0) { activeInds.splice(i, 1); } }
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; flush();
     }
     log(ok, NAME, note);
   });
@@ -4998,7 +5027,7 @@
       const fB = fields(P), afterB = fB.slice(fB.indexOf("sec") + 1, fB.indexOf("chip")).join();
       set(P, "grp.measure", "return"); set(P, "grp.n", "21"); set(P, "grp.per", "10"); set(P, "chip", "breadth");
       const rb = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], recB = grpRecipe(rb.grp);
-      const basketOk = afterB === "grp.set,grp.measure,grp.n,grp.res,grp.per" && recB && recB.line === "ret:21" && recB.per === 10 && refSpec(rb) === "breadth:50" + grpTag(rb.grp) && /^its basket \(S&P 500 .* Return 21 .* 10 a box\)'s breadth above own SMA 50/.test(refWords(rb));
+      const basketOk = afterB === "grp.set,grp.measure,grp.n,grp.res,grp.per" && recB && recB.line === "ret:21" && recB.per === 10 && refSpec(rb) === "breadth:50" + grpTag(rb.grp) && /^its basket \(S&P 500 .* return 21 .* 10 a box\)'s breadth above own SMA 50/.test(refWords(rb));
       // THE TICKER READ AS ITS RANK INSIDE ITS SECTOR by SMA 50: the group's controls after the read-as; the served place by hand
       set(P, "sec", ""); set(P, "chip", String(s50.id)); set(P, "res", "1D"); set(P, "rank", "gin:sector"); await settle(P);
       const fG = fields(P), gAfter = fG.indexOf("grp.set") === fG.indexOf("rank") + 1;

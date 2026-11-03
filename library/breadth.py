@@ -30,6 +30,7 @@ SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle s
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^breadth:([1-9][0-9]*)~u([a-z0-9]+)$")
 NAME = "breadth"
+PARAMS = [("period", 50, 2)]                      # ITS NUMBER: what it means, its usual value, its least (2026-11-03, as indicators.PARAMS): a close against its own SMA of one candle is against itself
 
 
 @functools.lru_cache(maxsize=None)
@@ -42,6 +43,8 @@ def split(spec):
     if not m:
         return None
     n, kind = int(m.group(1)), m.group(2)
+    if n < PARAMS[0][2]:
+        raise ValueError("breadth: its %s is at least %s, not %s" % (PARAMS[0][0], PARAMS[0][2], n))
     if kind not in KINDS:
         raise ValueError("breadth is of a universe the treemap has (%s): %r" % (", ".join(KINDS), kind))
     return n, kind

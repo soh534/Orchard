@@ -1753,9 +1753,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             for name, (_ctor, kind, fan) in _ind.REGISTRY.items():
                 out[name] = {"reads": kind, "lines": None if (fan is None or callable(fan)) else list(fan),
                              "source": not callable(fan) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED,
-                             "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # the numbers it takes: (what each means, its usual value) - indicators.PARAMS, the one place (2026-10-21)
+                             "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
             import breadth as _br
-            out[_br.NAME] = {"reads": "c", "lines": None, "source": True, "universes": list(_br.KINDS)}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
+            out[_br.NAME] = {"reads": "c", "lines": None, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
             import rank as _rk
             out["rank"] = {"reads": "c", "lines": None, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
             import derivations as _dv
