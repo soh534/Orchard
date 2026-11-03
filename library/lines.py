@@ -42,6 +42,7 @@ _KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _HOLE = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 _NUMBERS = re.compile(r"(\$?[a-z][a-z0-9_]*):([^:()~]*)")      # a machine's or a saved line's numbers, as a spec writes them
 _NAMES = re.compile(r"\$([a-z][a-z0-9_]*)")
+_GROUP_TAG = re.compile(r"~g([A-Za-z0-9_\-]+)")                    # a grouping's recipe, packed
 _PARSED = Memo(8)                                               # (the file, its version) -> what it holds: read once per version, by every process's own reader (a save in one process is the next read's in another)
 
 
@@ -184,6 +185,86 @@ def served(path=None):
     return out
 
 
+def words_of(core, t=None):
+    """A LINE WRITTEN OUT THAT IS A SAVED LINE WEARS ITS WORDS (the design's step 5, for a refusal): 'sum:21(flow)' -> 'net flow 21'; None when it is none."""
+    t = table() if t is None else t
+    for r in t.values():
+        if "$" in r["spec"]:
+            continue
+        rx = "".join(re.escape(p) if i % 2 == 0 else "(?P<%s>[0-9.]+)" % p for i, p in enumerate(_HOLE.split(r["spec"])))
+        try:
+            m = re.fullmatch(rx, core)
+        except re.error:                                          # a hole twice: a definition this reading does not name
+            continue
+        if m:
+            return " ".join([r["words"]] + [m.group(h["hole"]) for h in r["holes"]])
+    return None
+
+
+def _spec_names(x):
+    """The saved lines a kept value names, wherever it carries them: a text; a rule's spec (its rows, packed); a grouping's tag (its recipe, packed); any list or map of those."""
+    import rules as RL
+    import selection as SEL
+    if isinstance(x, dict):
+        return set().union(*[_spec_names(v) for v in x.values()]) if x else set()
+    if isinstance(x, (list, tuple)):
+        return set().union(*[_spec_names(v) for v in x]) if x else set()
+    if not isinstance(x, str):
+        return set()
+    out = set(_NAMES.findall(x))
+    if x.startswith("rule:"):
+        try:
+            out |= _spec_names(RL.text_of(x))
+        except ValueError:
+            pass                                                  # an unreadable rule names nothing that can be found
+    for tag in _GROUP_TAG.findall(x):
+        try:
+            out |= _spec_names(SEL.unpacked(tag))
+        except ValueError:
+            pass
+    return out
+
+
+def kept_names(path=None):
+    """WHO NAMES WHAT, THE ONE READER (2026-11-04: the construction must not be able to hold a name that resolves to nothing): every name kept in every store that can
+    carry one, as (the holder in words, what it names): ("line", key) a saved line named inside a spec, ("strategy", name) a mix's sleeve, ("mix", name) a book trading a saved mix.
+    The stores: the saved lines, the saved strategies, the saved mixes, the books."""
+    import books as BK
+    import mix as MX
+    import saved_strategies as SS
+    for k, r in table(path).items():
+        for name in _NAMES.findall(r["spec"]):
+            yield "the saved line %r" % r["words"], ("line", name)
+    for name, recipe in SS.every().items():
+        for key in _spec_names(recipe):
+            yield "the saved strategy %r" % name, ("line", key)
+    for name, m in MX.every().items():
+        for sl in m.get("sleeves") or ():
+            yield "the mix %r" % name, ("strategy", sl.get("name"))
+    for book, rule in BK.book_rules():
+        for key in _spec_names(rule):
+            yield "the book %r" % book, ("line", key)
+        if str(rule).startswith(BK.MIX_RULE):
+            yield "the book %r" % book, ("mix", str(rule)[len(BK.MIX_RULE):])
+
+
+def named_by(kind, name, path=None):
+    """Who names this definition, each once, in words: [] when none does."""
+    return sorted({who for who, what in kept_names(path) if what == (kind, name)})
+
+
+def refuse_if_named(kind, name, words, path=None):
+    """A definition something kept names is not deleted: refused in words, each holder by its own name."""
+    who = named_by(kind, name, path)
+    if who:
+        raise ValueError("%s is named by %s: change those first" % (words, ", ".join(who)))
+
+
+def unknown_names(x, path=None):
+    """The saved lines a value names that are not in the store: what a saved strategy may not be saved with."""
+    return sorted(_spec_names(x) - set(table(path)))
+
+
 def _reads(k, key, t, seen=None):
     """Does the line k name `key`, itself or through a line it names?"""
     seen = set() if seen is None else seen
@@ -204,7 +285,7 @@ def _value_line(key, t):
     import rank as RK
     spec = I.resolve(usual(key, t), t)
     if not F.value_spec(spec):
-        raise ValueError("%s is not a value line (one number per name per candle): %s" % (t[key]["words"], spec))
+        raise ValueError("%s is not a value line (one number per name per candle)" % t[key]["words"])
     base = I.split_source(spec)[0]
     if not RK.is_spec(base):
         I.machine(base)                                                # its numbers stand or are refused by name (indicators.parse_spec)
@@ -301,8 +382,8 @@ def save(key, record, path=None, seed=None):
 
 
 def delete(key, path=None, seed=None):
-    """A line another names is refused by name (a saved line never reads a name that is gone); a shipped one is remembered as removed, so the
-    next start's merge leaves it out. -> every()."""
+    """A line anything kept names is refused, each holder by its own name (kept_names: the construction holds no name that resolves to nothing); a shipped one is remembered as removed,
+    so the next start's merge leaves it out. -> every()."""
     p = _path(path)
     sd = _seed(seed)
     with _lock(p):
@@ -310,9 +391,7 @@ def delete(key, path=None, seed=None):
         lines = store["lines"]
         if key not in lines:
             raise ValueError("no saved line named %r" % (key,))
-        namers = [k for k in lines if k != key and _reads(k, key, lines)]
-        if namers:
-            raise ValueError("%s is named by %s: change those first" % (lines[key]["words"], ", ".join(lines[k]["words"] for k in namers)))
+        refuse_if_named("line", key, lines[key]["words"], p)
         _write(p, {"lines": {k: r for k, r in lines.items() if k != key}, "removed": store["removed"] + ([key] if key in sd else [])})
     return every(path)
 
@@ -375,13 +454,36 @@ def _selftest():
     chk("the machine of a name steps as the machine of its expansion", [I._feed(m_, kind_, b_) for b_ in bars] == [I._feed(m2, kind2, b_) for b_ in bars] and fan_ is None and I.line_values("$smadist:2", [10.0, 12.0, 14.0]) == I.line_values("close~%~sma:2", [10.0, 12.0, 14.0]))
     chk("A TAG AFTER A NAME GOES ON EACH SIDE WHEN IT EXPANDS TO A RATIO (d4cddfc: the tag after the literal ratio is refused, the two sides read two sizes): both sides read that size; under a machine over it too; after it with a change kept the whole line's",
         I.split_source("$smadist:50" + TAG) == ("close~%~sma:50", None, "1D") and refused(lambda: I.split_source("close~%~sma:50" + TAG)) is not None
-        and I.resolve("sma:20($smadist:50)" + TAG) == "sma:20(close" + TAG + "~%~sma:50" + TAG + ")" and I.split_source("sma:20($smadist:50)" + TAG) == ("sma:20(close~%~sma:50)", None, "1D")
+        and I.resolve("sma:20($smadist:50)" + TAG) == "sma:20(close~%~sma:50)" + TAG and I.split_source("sma:20($smadist:50)" + TAG) == ("sma:20(close~%~sma:50)", None, "1D")
         and I.resolve("$smadist:50~d" + TAG) == "close" + TAG + "~%~sma:50" + TAG + "~d" and I.resolve("$smadist:50" + TAG + "~d") == "close" + TAG + "~%~sma:50" + TAG + "~d"
         and I.resolve("rank~l($smadist:50" + TAG + ")" + TAG) == "rank~l(close" + TAG + "~%~sma:50" + TAG + ")" + TAG, I.resolve("sma:20($smadist:50)" + TAG))
     chk("a side of a ratio named by each, each tagged; a tag inside a rank's parentheses stays there, the fact's own (never the ratio inside it)",
         I.resolve("$netflow:5" + TAG + "~/~$dollarvol:5" + TAG) == "sum:5(flow)" + TAG + "~/~sum:5(dollars)" + TAG and I.resolve("rank~usp500($smadist:50)" + TAG) == "rank~usp500(close~%~sma:50)" + TAG)
     chk("a spec with no name, and a malformed name: the first as it stands, the second refused by the words of the language",
         I.resolve("sum:21(flow)") == "sum:21(flow)" and I.resolve(None) is None and refused(lambda: I.resolve("$Bad")) is not None and refused(lambda: I.spec_name("$nosuch")) is not None)
+
+    chk("A SAVED LINE AS ONE SIDE OF A RATIO: a saved line that is a ratio keeps its own two lines in parentheses, tagged on all its sides; alone it needs none; a line over it reads it whole",
+        I.resolve("$smadist:50~/~close") == "(close~%~sma:50)~/~close" and I.resolve("close~/~$smadist:50") == "close~/~(close~%~sma:50)" and I.resolve("$smadist:50") == "close~%~sma:50"
+        and I.resolve("sma:5($smadist:50)") == "sma:5(close~%~sma:50)" and I.resolve("$smadist:50" + TAG + "~/~close" + TAG) == "(close" + TAG + "~%~sma:50" + TAG + ")~/~close" + TAG
+        and I.resolve("$smadist:50~d~/~close") == "(close~%~sma:50)~d~/~close" and I.split_ratio("$smadist:50~/~close") == ([], "(close~%~sma:50)", "close") and I.ratio_sep("$smadist:50~/~close") == I.RATIO_SEP,
+        I.resolve("$smadist:50~/~close"))
+    m3, k3, _f3 = I.machine("$smadist:2~/~sma:2")
+    m3a, k3a, _x3a = I.machine("close~%~sma:2")
+    m3b, k3b, _x3b = I.machine("sma:2")
+    bars3 = [{"c": c_} for c_ in (10.0, 12.0, 14.0, 13.0)]
+    want3 = [I.two_lines(I._feed(m3a, k3a, b_), I._feed(m3b, k3b, b_)) for b_ in bars3]
+    chk("... and its machine steps as those two lines divided: a ratio of a distance and an average", [I._feed(m3, k3, b_) for b_ in bars3] == want3 and want3[-1] is not None, want3)
+    keep_store = globals()["PATH"]
+    globals()["PATH"] = home / "tag.json"
+    try:
+        (home / "tag.json").write_text(json.dumps({"lines": {"rel": {"spec": "close~/~close~sSPY@2018-01-02", "words": "relative", "holes": []}, "inweek": {"spec": "sma:{n}~s/1W", "words": "weekly", "holes": [{"hole": "n", "words": "candles", "usual": 5}]}}, "removed": []}), encoding="utf-8")
+        chk("A TAG AFTER A SAVED LINE THAT NAMES ITS SECURITY: its side stays there and takes the candle size; a line at another size refuses it, one line one size, in words",
+            I.resolve("$rel" + TAG) == "close" + TAG + "~/~close~sSPY@2018-01-02/1D" and I.split_source("$rel" + TAG) == ("close~/~close", None, "1D") and I.securities("$rel") == {None, "SPY@2018-01-02"}
+            and "~" not in (refused(lambda: I.resolve("$inweek:5" + TAG)) or "~"), I.resolve("$rel" + TAG))
+    finally:
+        globals()["PATH"] = keep_store
+    chk("A LINE WRITTEN OUT WEARS THE SAVED LINE'S WORDS; a refusal says them, never the spec", I.spoken("sum:21(flow)") == "net flow 21" and I.spoken("$smadist:50" + TAG) == "distance to SMA 50 at 1 day candles" and "~" not in I.spoken("$smadist:50" + TAG),
+        I.spoken("$smadist:50" + TAG))
 
     # ---- the chart's door: answered under the words it was asked by ----
     calls = []
@@ -419,6 +521,41 @@ def _selftest():
         and I.resolve("rank" + other + "(close)") == "rank" + other + "(close)"
         and I.resolve(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.encode(top("rank" + plain_tag + "(close)" + TAG)) and RL.decode(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.decode(RL.encode(top("rank" + plain_tag + "(close)" + TAG)))
         and I.resolve(RL.encode(top("rank" + other + "(close)" + TAG))) == RL.encode(top("rank" + other + "(close)" + TAG)), (I.resolve("rank" + named_tag + "(close)"), plain_tag))
+
+    # ---- who names what: one reader over every store that can carry a name ----
+    import books as BK
+    import mix as MX
+    import paths as PT
+    import saved_strategies as SS
+    who_home = home / "who"
+    (who_home / "books").mkdir(parents=True)
+    pl_ = who_home / "lines.json"
+    Hh = lambda spec, words: {"spec": spec, "words": words, "holes": [{"hole": "n", "words": "candles", "usual": 5}]}
+    pl_.write_text(json.dumps({"lines": {"flowy": dict(Hh("sum:{n}(flow)", "flowy")), "over": dict(Hh("$flowy:{n}~/~close", "over")), "free": dict(Hh("ret:{n}", "free")), "bk": dict(Hh("ret:{n}", "bk")), "tagged": dict(Hh("ret:{n}", "tagged"))}, "removed": []}), encoding="utf-8")
+    row_ = lambda s: {"exec": "next_open", "while": [{"src": s, "what": "above", "obj": {"num": 0}}]}
+    named_rule = {"buy": [row_("$flowy:21~s/1D")], "sell": [row_("$flowy:21~s/1D")]}
+    packed_rule = RL.encode({"buy": [row_("$tagged:3")], "sell": [row_("$tagged:3")]})
+    (who_home / "strategies.json").write_text(json.dumps({"leader": {"rule": named_rule, "spec": RL.encode(named_rule)}, "packed": {"rule": {"buy": [], "sell": []}, "spec": packed_rule}, "plain": {"rule": {"buy": [], "sell": []}, "spec": "rule:x"}}), encoding="utf-8")
+    (who_home / "mixes.json").write_text(json.dumps({"the mix": {"sleeves": [{"name": "leader", "allocation": 1.0}], "reset": "never", "borrowing": 0}}), encoding="utf-8")
+    (who_home / "books" / "b1.json").write_text(json.dumps({"name": "b1", "rule": "mix:the mix", "capital": 1, "mode": "paper"}), encoding="utf-8")
+    (who_home / "books" / "b2.json").write_text(json.dumps({"name": "b2", "rule": RL.encode({"buy": [row_("$bk:3")], "sell": [row_("$bk:3")]})}), encoding="utf-8")
+    keep = globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS
+    globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = pl_, who_home / "strategies.json", who_home / "mixes.json", who_home / "books"
+    try:
+        said_l = refused(lambda: delete("flowy"))
+        chk("WHO NAMES WHAT: a saved line named by a saved line and a saved strategy is not deleted; the refusal names each, by its own name", said_l is not None and "the saved line 'over'" in said_l and "the saved strategy 'leader'" in said_l and holds("flowy"), said_l)
+        chk("... a name packed in a rule's spec is found; a book's rule too", "the saved strategy 'packed'" in (refused(lambda: delete("tagged")) or "") and "the book 'b2'" in (refused(lambda: delete("bk")) or ""))
+        said_s = refused(lambda: SS.delete("leader"))
+        chk("ONE RULE FOR EVERY DEFINITION: a saved strategy a mix's sleeve names is refused, by the mix's name; one no mix names goes", said_s is not None and "the mix 'the mix'" in said_s and "plain" not in str(SS.delete("plain")) and "leader" in SS.every(), said_s)
+        said_m = refused(lambda: MX.delete("the mix"))
+        said_r = refused(lambda: MX.rename("the mix", "another", MX.every()["the mix"]))
+        chk("... a saved mix a book trades is refused at its delete and at its rename, by the book's name", said_m is not None and "the book 'b1'" in said_m and said_r is not None and "the book 'b1'" in said_r and "the mix" in MX.every(), (said_m, said_r))
+        delete("free")
+        chk("a definition nothing names is deleted", not holds("free"))
+        said_u = refused(lambda: SS.save("ghost", {"rule": {"buy": [row_("$nosuch:3")], "sell": []}}))
+        chk("A SAVED STRATEGY MAY NOT NAME A LINE THAT DOES NOT EXIST: refused at its save, by the line's name", said_u is not None and "nosuch" in said_u and "ghost" not in SS.every(), said_u)
+    finally:
+        globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = keep
 
     # ---- the merge ----
     seedf, p = home / "seed.json", home / "store" / "lines.json"

@@ -165,10 +165,10 @@ def measures(spec, chart=None):
     rt = _ind.split_ratio(spec)
     if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures; an average of it measures the same;
         outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too
-        if any(_ind.spec_name(o) not in PRICE_LINES for o in outers):
+        if any(_ind.spec_name(o) not in PRICE_LINES for o in outers if o != "~d"):
             return None
         ma, mb = (measures(_ind._OPERAND.match(p).group(1), chart) for p in (a, b))
-        return None if (ma is None or mb is None) else ("distance" if _ind.ratio_sep(spec) == _ind.DIST_SEP else "ratio", ma, mb)
+        return None if (ma is None or mb is None) else ("change of " * outers.count("~d") + ("distance" if _ind.ratio_sep(spec) == _ind.DIST_SEP else "ratio"), ma, mb)
     base, tk, _res = _ind.split_source(spec)
     core, k = _ind.split_deriv(base)
     m = _measures_of(core, tk or chart)
@@ -204,11 +204,7 @@ def _reads_candles(spec):
     """Does the line read whole candles (a high, a low, a volume) anywhere in it - a side of a ratio, the line under a machine, the line
     itself - or its closes alone."""
     import indicators as _ind
-    rt = _ind.split_ratio(spec)
-    if rt is not None:
-        return any(_reads_candles(_ind._OPERAND.match(p).group(1)) for p in rt[1:])
-    core = _ind.split_deriv(_ind.split_source(spec)[0])[0]
-    return _ind.machine(core)[1] == "bar"
+    return _ind.reads_bars(spec)
 
 
 def group_take(spec):
@@ -218,18 +214,19 @@ def group_take(spec):
     for a rate (a level of its own kind - IBS, the money flow ratio, beta - a ratio or a distance of two lines). Refused by name: a level
     measured in its security's price (the ATR: a group has no price but its line, and its line has no highs and lows) and a line that says
     nothing of what it measures."""
+    import indicators as _ind
     if not _reads_candles(spec):
         return "line"
     m = measures(spec)
     if m is None:
-        raise ValueError("%s says nothing of what it measures: a group can neither add it up nor average it" % spec)
+        raise ValueError("%s says nothing of what it measures: a group can neither add it up nor average it" % _ind.spoken(spec))
     what = m[0]
     while what.startswith("change of "):
         what = what[len("change of "):]
     if what in ("dollars", "volume"):
         return "sum"
     if what in PRICED_LEVELS:
-        raise ValueError("%s is measured in its security's price: a group has no price but its line, and its line has no highs and lows" % spec)
+        raise ValueError("%s is measured in its security's price: a group has no price but its line, and its line has no highs and lows" % _ind.spoken(spec))
     return "mean"
 
 
@@ -344,12 +341,12 @@ def _side_bad(d, side):
     bk = book_line(who)
     if bk:
         if BOOK[bk][1] == "sell" and side != "sell":
-            return "%s: the position's - a sell line's (a buy is decided while nothing is held)" % who
+            return "%s: the position's - a sell line's (a buy is decided while nothing is held)" % _ind.spoken(who)
         _b, tk, res = _ind.split_source(who)
         if tk or (res is not None and (bk != "position:held" or not _size_ok(res))):
-            return "%s: the book's line is its own - only the candles held may name a candle size: %r" % (bk, who)
+            return "%s: the book's line is its own - only the candles held may name a candle size" % _ind.spoken(bk)
         if any(k in d for k in READING):
-            return "%s is read as it stands: no offset, no at entry, no highest / lowest" % who
+            return "%s is read as it stands: no offset, no at entry, no highest / lowest" % _ind.spoken(who)
         return None
     off = d.get("offset", 0)
     if not _whole(off) or off > 0:
@@ -385,19 +382,20 @@ def _reading(d):
 
 
 def _clause_ok(c, part, negatable, chart=None, side="buy"):
+    import indicators as _ind
     allowed = {"src", "what", "obj", "each", "last"} | set(READING) | ({"not"} if negatable else set())
     if not isinstance(c, dict) or set(c) - allowed or "src" not in c or "what" not in c:
-        return "a %s is a line, one of its words and its object: %r" % (part, c)
+        return "a %s is a line, one of its words and its object" % part
     f = family(c["src"])
     if f is None:
-        return "%r speaks no words a rule can use" % c["src"]
+        return "%s speaks no words a rule can use" % _ind.spoken(c["src"])
     w = WORDS[f][part].get(c["what"])
     if w is None:
-        return "%r is not a %s of %s (%s)" % (c["what"], part, c["src"], ", ".join(WORDS[f][part]) or "it has none")
+        return "%r is not a %s of %s (%s)" % (c["what"], part, _ind.spoken(c["src"]), ", ".join(WORDS[f][part]) or "it has none")
     if f == "swings" and any(k in c for k in READING + ("last", "each")):
-        return "%s speaks of its structure's events and state at the candle the row is read at: no offset, no at entry, no highest / lowest, no each" % c["src"]
+        return "%s speaks of its structure's events and state at the candle the row is read at: no offset, no at entry, no highest / lowest, no each" % _ind.spoken(c["src"])
     if f == "macd" and any(k in c for k in ("take", "n", "since")):
-        return "%s compares its line with its signal (or zero) candle by candle: read at one moment, not as the highest / lowest of a stretch" % c["src"]
+        return "%s compares its line with its signal (or zero) candle by candle: read at one moment, not as the highest / lowest of a stretch" % _ind.spoken(c["src"])
     bad = _side_bad(c, side)
     if bad:
         return bad
@@ -411,46 +409,46 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
         if book_line(c["src"]) or (isinstance(obj, dict) and book_line(obj.get("src"))):
             return "the book's lines stand as they are - no row on them holds on each of its last candles"
     if not kinds:
-        return None if obj is None else "%r takes no object: %r" % (c["what"], c)
+        return None if obj is None else "%r takes no object" % (c["what"],)
     if not isinstance(obj, dict):
-        return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
+        return "%r takes %s" % (c["what"], " or ".join(OBJECTS[k] for k in kinds))
     num = "number" in kinds and "num" in obj and not (set(obj) - {"num", "per"}) and _num(obj["num"])
     line = "line" in kinds and isinstance(obj.get("src"), str) and not (set(obj) - {"src", "add", "last"} - set(READING))
     if not (num or line):
-        return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
+        return "%r takes %s" % (c["what"], " or ".join(OBJECTS[k] for k in kinds))
     if num:
         timed, chain = per_chain(c["src"], chart)
         if obj["num"] == 0 and "per" not in obj:
             timed = None
         if timed and chain is None:
-            return "%s is an amount over its candle's trading time averaged in a way no number converts exactly - compare it with a line, or with 0" % c["src"]
+            return "%s is an amount over its candle's trading time averaged in a way no number converts exactly - compare it with a line, or with 0" % _ind.spoken(c["src"])
         if timed and "per" not in obj:
-            return "a number compared with %s is an amount over a candle's trading time: say per which candle size (per 1 day, per 1 hour ...)" % c["src"]
+            return "a number compared with %s is an amount over a candle's trading time: say per which candle size (per 1 day, per 1 hour ...)" % _ind.spoken(c["src"])
         if timed and (not isinstance(obj["per"], str) or not _size_ok(obj["per"])):
             return "per is a candle size the calendar knows: %r" % (obj["per"],)
         if timed and any(k in c for k in ("take", "n", "since")):
-            return "the highest / lowest of a stretch has no one candle's trading time - read %s at one moment to compare it with a number per a candle size" % c["src"]
+            return "the highest / lowest of a stretch has no one candle's trading time - read %s at one moment to compare it with a number per a candle size" % _ind.spoken(c["src"])
         if timed is False and "per" in obj:
-            return "%s is not an amount over its candle's trading time - its number takes no per" % c["src"]
+            return "%s is not an amount over its candle's trading time - its number takes no per" % _ind.spoken(c["src"])
     if line:
         bad = _side_bad(obj, side)
         if bad:
             return bad
         if not comparable(c["src"], obj["src"], chart):
-            return "%s and %s do not measure the same thing - a line is compared only with a line it is comparable with (the same security's price; its volume; a level of its own kind)" % (c["src"], obj["src"])
+            return "%s and %s do not measure the same thing - a line is compared only with a line it is comparable with (the same security's price; its volume; a level of its own kind)" % (_ind.spoken(c["src"]), _ind.spoken(obj["src"]))
         add = obj.get("add")
         if add is not None:
             if not isinstance(add, dict) or set(add) - {"k", "src", "last"} - set(READING) or not _num(add.get("k")) or not isinstance(add.get("src"), str):
                 return "+ k x line is a number k and a line: %r" % (add,)
             if family(add["src"]) != "line":
-                return "%r is not a line that can be added" % add["src"]
+                return "%s is not a line that can be added" % _ind.spoken(add["src"])
             bad = _side_bad(add, side)
             if bad:
                 return bad
             if not same_units(obj["src"], add["src"], chart):
-                return "%s is not counted in %s's units - a line adds only what is counted as it is (a price and a distance in that price, the ATR; a volume and a volume)" % (add["src"], obj["src"])
+                return "%s is not counted in %s's units - a line adds only what is counted as it is (a price and a distance in that price, the ATR; a volume and a volume)" % (_ind.spoken(add["src"]), _ind.spoken(obj["src"]))
         if obj["src"] == c["src"] and add is None and _reading(obj) == _reading(c):
-            return "%s against itself read the same way says nothing - read one side at another offset, or over a stretch" % c["src"]
+            return "%s against itself read the same way says nothing - read one side at another offset, or over a stretch" % _ind.spoken(c["src"])
     return None
 
 
@@ -555,14 +553,23 @@ def decode(spec):
     """'rule:<base64url JSON>' -> the rule (checked). The page builds it from the strategy's editor."""
     import base64, json
     if not spec.startswith("rule:"):
-        raise ValueError(f"not a rule spec: {spec[:40]!r}")
-    raw = spec[5:]
+        raise ValueError("this is not a rule")
+    text = text_of(spec)
     try:
-        text = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
         rule = json.loads(text)
     except Exception as e:
         raise ValueError(f"unreadable rule spec ({type(e).__name__})")
     return check(_named_rows(rule) if ("$" in text or "~g" in text) else rule)
+
+
+def text_of(spec):
+    """A rule's spec, its rows' JSON as it was written: 'rule:<base64url>[~suffix]' -> the text."""
+    import base64
+    raw = spec.partition("~")[0][5:]
+    try:
+        return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+    except Exception as e:
+        raise ValueError(f"unreadable rule spec ({type(e).__name__})")
 
 
 def encode(rule):
@@ -584,13 +591,12 @@ def resolved(spec):
     """A RULE NAMES SAVED LINES AS LINES DO (2026-11-04): its spec with every line its rows name expanded - the string its runs, its books and
     their kept files are found by, so a changed definition is another run. A rule that names none is its own string, whatever wrote it (the
     page's JSON and ours need not agree on a number's form); a ~c suffix stays after it."""
-    import base64, json
-    head, sep, tail = spec.partition("~")
-    raw = head[5:]
+    import json
+    _head, sep, tail = spec.partition("~")
+    text = text_of(spec)
+    if "$" not in text and "~g" not in text:
+        return spec
     try:
-        text = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
-        if "$" not in text and "~g" not in text:
-            return spec
         rule = json.loads(text)
     except Exception as e:
         raise ValueError(f"unreadable rule spec ({type(e).__name__})")

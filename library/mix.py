@@ -34,6 +34,7 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 import fileio
+import lines
 import paths
 import trades as T
 
@@ -81,9 +82,19 @@ def every(path=None):
     return {k: got[k] for k in sorted(got, key=str.casefold)}
 
 
+def _sleeves_saved(m):
+    """A mix names saved strategies: the construction holds no name that resolves to nothing."""
+    import saved_strategies
+    saved = saved_strategies.every()
+    gone = [sl["name"] for sl in m["sleeves"] if sl["name"] not in saved]
+    if gone:
+        raise ValueError("the mix's sleeve %s is not among the saved strategies" % ", ".join(repr(x) for x in gone))
+
+
 def save(name, m, path=None):
     n = _name(name)
     check(m)
+    _sleeves_saved(m)
     got = every(path)
     got[n] = m
     fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
@@ -95,6 +106,7 @@ def delete(name, path=None):
     got = every(path)
     if n not in got:
         raise ValueError("no saved mix named %r" % n)
+    lines.refuse_if_named("mix", n, "the mix %r" % n)
     del got[n]
     fileio.write_json(_path(path), got, indent=1)
     return every(path)
@@ -105,11 +117,14 @@ def rename(old, new, m, path=None):
     under the new name, the old name gone, one write; a new name already taken, or an old name not saved, refused by name."""
     o, n = _name(old), _name(new)
     check(m)
+    _sleeves_saved(m)
     got = every(path)
     if o not in got:
         raise ValueError("no saved mix named %r to rename" % o)
     if n != o and n in got:
         raise ValueError("a mix named %r exists already: delete it first, or choose another name" % n)
+    if n != o:
+        lines.refuse_if_named("mix", o, "the mix %r" % o)
     del got[o]
     got[n] = m
     fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
@@ -442,7 +457,11 @@ def _selftest():
     import tempfile
     from pathlib import Path
     with tempfile.TemporaryDirectory() as td:
+        import saved_strategies as SS_store
         p = Path(td) / "mixes.json"
+        strat_was = SS_store.PATH
+        SS_store.PATH = Path(td) / "sleeves.json"
+        SS_store.PATH.write_text(json.dumps({"frontier \u00b7 ibs": {"spec": "rule:x"}, "bear": {"spec": "rule:x"}}), encoding="utf-8")
         m = {"sleeves": [{"name": "frontier · ibs", "allocation": 1.0}, {"name": "bear", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}
         save("the frontier", m, p)
         got = every(p)
@@ -452,6 +471,9 @@ def _selftest():
         chk("THE STORE: a mix saved under its name, read back whole; RENAMED it moves - the edited content under the new name, the old gone - in one write; a rename onto a saved name, or of a mix not saved, refused by name; deleted by name; a nameless save refused",
             got == {"the frontier": m} and moved == {"the frontier 2": m2} and refused(lambda: rename("the frontier 2", "other", m2, p)) and refused(lambda: rename("nobody", "x", m2, p))
             and delete("the frontier 2", p) == {"other": m} and delete("other", p) == {} and refused(lambda: save("", m, p)), (got, moved))
+        chk("A MIX NAMES SAVED STRATEGIES: a sleeve not saved is refused at the save and at a rename, in its name", "nobody" in str(refused(lambda: save("x", dict(m, sleeves=[{"name": "nobody", "allocation": 1.0}]), p)))
+            or refused(lambda: save("x", dict(m, sleeves=[{"name": "nobody", "allocation": 1.0}]), p)) and "x" not in every(p))
+        SS_store.PATH = strat_was
         import lines as LN
         import rules as RL
         import saved_strategies as SS
@@ -461,10 +483,10 @@ def _selftest():
         spec_ = RL.encode({"buy": [row], "sell": [row]})
         pl.write_text(json.dumps(rec("sum:{n}(flow)")), encoding="utf-8")
         ps.write_text(json.dumps({sl_["name"]: {"spec": spec_} for sl_ in m["sleeves"]}), encoding="utf-8")
-        save("hand", m, pm)
         was = LN.PATH, SS.PATH
         LN.PATH, SS.PATH = pl, ps
         try:
+            save("hand", m, pm)
             r0 = reads("hand", pm)
             pl.write_text(json.dumps(rec("sum:{n}(dollars)")), encoding="utf-8")
             r1 = reads("hand", pm)

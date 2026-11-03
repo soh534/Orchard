@@ -1709,7 +1709,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import re as _re
             import derivations
             q = parse_qs(urlparse(self.path).query)
-            specs = [s for s in _re.split(r",(?=[a-z$])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
+            specs = [s for s in _re.split(r",(?=[a-z$(])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
             t0, t1 = _window(q)

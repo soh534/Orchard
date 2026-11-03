@@ -3910,7 +3910,7 @@
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
       activeInds.push(mc, at, d, d2); flush();
       const legend = () => $("priceChart").textContent;   // the price pane's legend: its lines are the pane's SVG text
-      const refusedSaid = "not drawn: a cluster's line has its closes alone: atr:14 reads highs, lows or volume";
+      const refusedSaid = "not drawn: a cluster's line has its closes alone: ATR 14 reads highs, lows or volume";
       const onGroup = await until(() => { paint(); return selectedTicker === key && legend().includes(refusedSaid) && /[+\-\u2212]\d+\.\d%/.test(legend()) && !legend().includes("a strategy trades a security"); }, 30000);
       const sp = indSpec(d, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));   // the chart's own address: its averaging included
       const [r, line] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json())]);
