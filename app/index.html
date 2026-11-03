@@ -661,9 +661,9 @@
   .cprice { flex: 4 1 0; min-height: 0; width: 100%; display: block; cursor: grab; }
   .cvol { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
-  .cpane.lead > .cprice { min-height: 160px; }
+  .cpane.lead.shared > .cprice { min-height: 160px; }   /* THE FLOORS ARE THE SHARED LAYOUT'S (2026-11-03: a stacked lead's net flow pane drew over the next block's price pane): a shared block takes the height its panes need; a stacked block's height is its own - its panes share it, nothing spills */
   .cpane.shared:not(.lead) > .cprice { min-height: 110px; }   /* a companion keeps a readable height in a short chart */
-  .cpane.lead > .subpane { min-height: 110px; }
+  .cpane.lead.shared > .subpane { min-height: 110px; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: var(--splitter); }
   #stockPeriod, #stockStep { font-size: 11px; color: var(--ink-3); display: inline-flex; gap: 2px; align-items: center; }
   #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn, #clustersBtn { background: var(--splitter); color: var(--ink-3); border: 1px solid var(--border-2); border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
@@ -3357,23 +3357,9 @@ function barContaining(bv, g) {                    // the bar whose day-span hol
 // reports them (lazyStore's job poll fills .prog) and an honest elapsed second-counter otherwise.
 const CHART_DEPS = [["bars", () => _candleS], ["chip", () => _indS], ["volume profile", () => _profS]];
 memory({ _chartBusySince: 0, _chartBusyFor: "" });   // the elapsed counter belongs to ONE series: a ticker switch mid-wait starts a fresh count
-function chartBusy(tk, res) {
-  const pre = tk + "|" + res, out = [];
-  for (const [what, get] of CHART_DEPS) {
-    const st = get(); const m = (st && st.map) || {};
-    for (const k in m) {
-      const e = m[k];
-      if (!e || !e.loading || !e._args || e._args[0] !== tk || e._args[1] !== res) { continue; }   // this series' loads, read from what each was asked
-      out.push({ what, spec: what === "chip" ? (e._args[6] || "") : "", prog: e.prog || null });
-    }
-  }
-  const host = document.getElementById("stockBusy");
-  if (!host) { return; }
-  if (!out.length) { _chartBusySince = 0; _chartBusyFor = ""; setBar(host, null); return; }
-  if (!_chartBusySince || _chartBusyFor !== pre) { _chartBusySince = performance.now(); _chartBusyFor = pre; }
-  const withCounts = out.find(o => o.prog && o.prog.total);       // a server that reports counts wins the bar; otherwise the bar is honest-elapsed
-  const label = "waiting: " + out.map(o => o.what + (o.spec ? " " + o.spec : "")).join(" · ");
-  setBar(host, withCounts ? { label, done: withCounts.prog.done, total: withCounts.prog.total } : { label, since: _chartBusySince });
+function chipWords(tk, spec) {
+  const r = indRequests(0, 10, tk).find(x => x.d && x.spec === spec);   // the tape's asks (shelves, walls) ride the same store with no chip: their spec stands
+  return r ? indLabel(r.d) : spec;
 }
 
 function chartLoading(ch, msg, frames, weights) {           // the one loading/empty state for a chart's panes (candles not here yet - a real message, never a stale frame); frames: its pane chips' named frames (paneFrames, the picture's)
@@ -4662,7 +4648,7 @@ uiView("the chart's wait", () => {                  // WHAT THE LEAD CHART WAITS
   const tk = M.L.lead, res = M.L.interval, out = [];
   for (const [what, get] of CHART_DEPS) {
     const st = get(), m = (st && st.map) || {};
-    for (const k in m) { const e = m[k]; if (e && e.loading && e._args && e._args[0] === tk && e._args[1] === res) { out.push({ what, spec: what === "chip" ? (e._args[6] || "") : "", prog: e.prog ? { done: e.prog.done, total: e.prog.total } : null }); } }
+    for (const k in m) { const e = m[k]; if (e && e.loading && e._args && e._args[0] === tk && e._args[1] === res) { out.push({ what, spec: what === "chip" ? chipWords(tk, e._args[6] || "") : "", prog: e.prog ? { done: e.prog.done, total: e.prog.total } : null }); } }
   }
   return { pre: tk + "|" + res, out };
 }, W => {
@@ -6177,7 +6163,7 @@ function _cmvHash(t) {                             // FNV-1a over the ticker -> 
 derivedNames({ _mapSub: () => _dockOpen.map && (mapKind() === "tree" || mapKind() === "flat") });
 const _gsS = lazyStore(
   (kind, sw, metric, j, w, set, res) => "/gderive?name=" + metric + "&kind=" + kind + "&" + structQ(sw) + "&b=" + j + "&" + (String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)) + "&set=" + (set || "sp500") + (res ? "&res=" + encodeURIComponent(res) : ""),   // metric as its tiles) — /gderive per (partition = a structure {win, res, b} as structKey writes it, measure window, metric, size): comove.group_scores
-  d => ({ undef: !!d.undef, values: d.values || {} }),
+  d => ({ undef: !!d.undef, how: d.how || null, values: d.values || {} }),   // how the territories took the measure: the composite, the members' sum or their mean (the legend's word, 2026-11-03)
   null);                                           // a landed score set is read by its address (the treemap's model)              // a landed score set is a frame input: repaint resolves the held frame
 function rawTree(nd) { markRaw(nd); for (const c of (nd.children || [])) { rawTree(c); } }   // a tree's nodes are data: compared by identity, never proxied
 function _cmvPulse(sel) {
@@ -6222,7 +6208,8 @@ function cluMark(nd, tree) {                       // the event's glyph on the h
   const ev = cluEvent(nd, tree); if (!ev) { return ""; }
   return !ev.prev ? "\u2726" : ev.split && ev.merged ? "\u2442\u22c8" : ev.split ? "\u2442" : ev.merged ? "\u22c8" : "";
 }
-function cluHover(nd, tree, scope) {               // the lineage in hover: continues / born, the shared count, split / merged, and since when the chain has existed
+function cluHover(nd, tree, scope, L, gone) {
+  if (L) { return (gone ? " \u00b7 " + gone + " more clustered over the window, not in the set now" : "") + " \u00b7 lineage since " + nyLabel(L.since); }   /* the birth's label as the stack's header says it */
   const ev = cluEvent(nd, tree), ch = cluChain(nd, tree);
   const since = ch && /^(\d+):/.test(ch) ? nyDate(+ch.split(":")[0]) : null;   // a chain is born at a moment (epoch ms): shown as its trading day
   if (!ev) { return since ? " \u00b7 lineage since " + since : ""; }
@@ -7386,7 +7373,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     const q = _cmvHit[hov], v = (c.vals || {})[q.vid];
     const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
     const g2 = hg.append("g");
-    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree, "all") : "");
+    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree, "all", q.L || null, q.gone || 0) : "");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", tone("ground")).attr("stroke", tone("line-3")).attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", tone("ink")).attr("font-size", 11)
       .text(htxt);
@@ -7529,6 +7516,13 @@ need("the treemap's wait clock", () => {           // WHEN THE WAIT BEGAN: the f
   const M = treemapModel.value, w = !!(M && M.wait);
   untracked(() => { if (w && !_mapWaitSince) { _mapWaitSince = performance.now(); } else if (!w && _mapWaitSince) { _mapWaitSince = 0; } });
 });
+function takeWords(t) { return !t || !t.how ? "" : t.how === "sum" ? " (the atoms' sum)" : t.how === "mean" ? " (mean of the atoms)" : " (the composite)"; }
+function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE SHOWN, BY NODE (2026-11-03): under lifelong clusters with a cadence, the table's record of each circle in force at the tree's birth - the same reply the stack reads (lineagesGet); {} otherwise, or while it is on its way
+  if (!mT || !F.life || !mT.cad) { return {}; }
+  const lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad), out = {};
+  for (const L of (lin && lin.lineages) || []) { out[L.node] = L; }
+  return out;
+}
 function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain data read from the landed replies - the rows, the groups, the colour scale, the legend and the frame's line; a frame still waiting says what for
   const F = mapFrame.value;
   if (!F) { return null; }
@@ -7560,6 +7554,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     else { gsErr = kinds.some(([gk]) => gsTile[gk].err || gsColor[gk].err); gsUndef = gsErr || kinds.some(([gk]) => gsTile[gk].undef); }
   }
   const mT = F.tree ? mapTree() : null;
+  const LN = lineByNode(F, mT);                    // THE CIRCLE IS ITS LINEAGE (2026-11-03): each circle's count and birth are its lineage's where one stands
   const pred = (F.predMode !== "off" && mT) ? _predRead(mT, F.coW, mT.set || set, F.predMode === "surprise" ? "surprise" : "predicted") : null;
   if (pred && pred.loading) { whys.push(pred.label.replace(/…$/, "")); }
   if (F.tree && !F.scrub && mapCluGate() === "computing") { whys.push("clustering the TREEMAP grouping · " + F.tree.wlbl + " · " + stocks.length + " candidates"); }
@@ -7656,8 +7651,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     for (const a2 of atoms) { circOf.set(a2.row.s.t, nm); }
     if (!kids.length && !atoms.length) { return null; }
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
+    const L = LN[nd.id] || null, gone = L ? Math.max(0, _cmwCnt(nd) - L.n) : 0;   // THE CIRCLE IS ITS LINEAGE (2026-11-03): its count the names in the set now; the clustered names that left the set, counted apart
     return groupOf({ name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children },
-                   { cnt: _cmwCnt(nd), ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "all") : "", recipe: treeRecipe(nd, false), avgLabel: "clusters " + (mT.wlbl || "") });
+                   { cnt: L ? L.n : _cmwCnt(nd), gone, L, ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "all", L, gone) : "", recipe: treeRecipe(nd, false), avgLabel: "clusters " + (mT.wlbl || "") });
   };
   const withContainers = kids => {                 // the two CONTAINERS after the groups: "other" (the root's own atoms) and "not in the tree" (the day's names the window never held) - never scored, never charted
     const loose = (mT.tree.root.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
@@ -7716,8 +7712,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       for (const nd of ownCircles(mT.tree)) {      // the circles, one definition (the clusters stack reads the same list)
         const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree, "own");
         for (const a2 of atoms) { circOf.set(a2.row.s.t, nm2); }
+        const L2 = LN[nd.id] || null, gone2 = L2 ? Math.max(0, _cmwCnt(nd) - L2.n) : 0;   // THE CIRCLE IS ITS LINEAGE (2026-11-03)
         if (atoms.length) { out.push(groupOf({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children: atoms },
-                                             { cnt: _cmwCnt(nd), ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "own") : "", recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
+                                             { cnt: L2 ? L2.n : _cmwCnt(nd), gone: gone2, L: L2, ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "own", L2, gone2) : "", recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
       }
       top = withContainers(out);
     } else { top = waitingTop(waitNote("all clusters: the tree", _mapTree.lastErr)); }
@@ -7733,7 +7730,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   M.solid = (F.grpClu && F.solidPick) || F.predMode === "predicted" || F.predMode === "surprise";
   M.pred = pred ? { mode: F.predMode, vals: pred.vals || {}, band: pred.band == null ? null : pred.band, label: pred.label, loading: !!pred.loading } : null;
   M.tree = mT ? { wlbl: mT.wlbl || "" } : null;
-  M.clu = mT ? { flat: gmode === "flat", life: F.life, wlbl: mT.wlbl || "", roots: (mT.tree.root.children || []).length, order: M.sort.alpha ? " · alphabetical" : M.sort.measure ? " · by " + sizeM.label + " (mean of the atoms)" : " · clustering order",
+  M.clu = mT ? { flat: gmode === "flat", life: F.life, wlbl: mT.wlbl || "", roots: (mT.tree.root.children || []).length, order: M.sort.alpha ? " · alphabetical" : M.sort.measure ? " · by " + sizeM.label + takeWords(kinds.map(([gk]) => gsTile[gk]).find(t => t && t.how)) : " · clustering order",
                  unheld: M.unheld.length, unheldHidden: !F.showUnheld }
         : F.tree ? { wait: _mapTree.lastErr ? "clusters: " + _mapTree.lastErr : "clusters: computing the tree on the server…" }
         : gmode === "rank" && M.ranked ? { text: M.ranked.err ? "ranked baskets: " + M.ranked.err : "ranked baskets · " + M.ranked.names + " names by " + (sizeM.label || sizeKey) + ", highest first, as of " + at + " (computed as of that candle's end) · " + M.ranked.baskets.length + " baskets of " + M.ranked.n + (M.ranked.names % M.ranked.n ? " (the last " + (M.ranked.names % M.ranked.n) + ")" : "") + (M.ranked.hidden ? " · " + M.ranked.hidden + " ranked names have no tile" : "") + " · a header charts its basket" }
@@ -7988,7 +7985,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : (predOn ? _pct(boxValue(d)) : fmt(colorKey, solidTiles ? boxValue(d) : gsAgg(d))));
     clipLabels(subG);
-    subG.append("title").text(d => lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " atoms): its box holds its sub-masses and its own atoms · measured over " + ((M.tree && M.tree.wlbl) || "") + " · click: chart its equal-weight average (⌀)");
+    subG.append("title").text(d => lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · click: chart its equal-weight average (⌀)");   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
   }
   _mapBare = bareHdrs;                             // MEASURED: the territories too narrow to name at this size - the status line says it (widen the pane and every name returns)
   { const el = $("legClu"), C = M.clu;             // THE CLUSTERING STATEMENT, in the legend row: the drawn picture's caption (how many masses this size left closed is the picture's own fact)

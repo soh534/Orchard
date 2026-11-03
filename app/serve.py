@@ -2021,8 +2021,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
-            self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "",
-                                    "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else out), **_laid(res, a_, b_, eth)}).encode(), code=200)
+            self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "", "how": out.get("_how"),   # how the territories took the measure (comove.group_scores): the legend's word (2026-11-03)
+                                    "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else {k: v for k, v in out.items() if k != "_how"}), **_laid(res, a_, b_, eth)}).encode(), code=200)
             return
         # recursive divisive clustering (raw at the root, parent-residual below) + the above-cut merge order per node (agg). The client
         # cuts the tree; the server measures it. /world?set=world&res=<size>&win=<size>&b=<epoch ms>[&prev=<the previously shown window's b, epoch ms>][&floor=&eth=]
