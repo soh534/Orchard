@@ -2432,6 +2432,8 @@ def _rig_selftest():
         chk("fit says so: a view costing nothing for the names laid, a build's bytes with L", fv[2] == 0 and fv[3] and fb[2] > 0 and not fb[3], (fv, fb))
         n0 = len(asked_c)
         J = matrix(ds_c, "full", 0.0, hour, a0c, day_end[2], EVERY_PART, ids=["A", "B"])          # past the cube's reach: the stretch it holds a view, the rest built
+        chk("HOW FAR THE CELLS ARE LAID, ONE ANSWER: laid_through says without building a candle what a matrix past the cube's reach holds as its settled stretch (settled_m)",
+            int(J.ends[settled_m(J) - 1]) == laid_through(ds_c, hour) == reach1, (XT.wall(int(J.ends[settled_m(J) - 1])), XT.wall(laid_through(ds_c, hour)), XT.wall(reach1)))
         chk("PAST THE CUBE'S REACH, READ AS ONE: the stretch the cube holds is a view, the third day built for the ask - the accessor asked from the reach on only, the cells 1.0 throughout",
             isinstance(J, Joined) and J.m == len(XT.slots(cal, a0c, day_end[2], hour, EVERY_PART)) and np.all(J.vals("c", 0, J.m) == 1.0)
             and all(t0_ >= reach1 for _s, t0_, _t1, _p in asked_c[n0:]) and len(asked_c) > n0, (type(J).__name__, J.m, [(XT.wall(x[1]), XT.wall(x[2])) for x in asked_c[n0:]]))

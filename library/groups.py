@@ -181,21 +181,42 @@ def _marks_at(g, M, j):
     return out
 
 
-def _slot_keys(g, M, start=0):
-    """Every slot's input key from the slot `start`: the structure's key (or 'none' where no tree is known), and the day's membership of the set. Slots of one period share their tree's key, hashed once."""
+def _candle_ids(g, M):
+    """WHAT EACH CANDLE A TABLE'S KEYS READ IS (2026-11-04: 16.7 s for a window whose trees were all made): a digest of every name's close on it and who was in the set, kept beside the
+    keys, so that a cell moved re-hashes only the slots whose window holds it. None for a table whose keys read no candle (its slots are not the tree's candles)."""
+    if TREE is None and getattr(M, "size", None) != g["res"]:
+        return None
+    closes, member = np.asarray(M.vals("c", 0, M.m), dtype=np.float64), np.asarray(M.member, dtype=bool)
+    return [hashlib.blake2b(closes[:, j].tobytes() + member[:, j].tobytes(), digest_size=8).hexdigest() for j in range(M.m)]
+
+
+def _slot_keys(g, M, start=0, kept=None, candles=None):
+    """Every slot's input key from the slot `start`: the structure's key (or 'none' where no tree is known), and the day's membership of the set. Slots of one period share their tree's key, hashed once;
+    a key is the window's closes over every name, so one whose candles (`candles`) are those the table `kept` read stands as it was kept, hashed not at all."""
     import comove as cm
+    import derivations as _dv
     out = []
     member = np.asarray(M.member, dtype=bool)
     keys_of = {}
+    was = (kept or {}).get("candles")
+    moved = np.cumsum([j >= len(was) or candles[j] != was[j] for j in range(M.m)]) if was and candles else None   # how many of them moved up to each slot
+
+    def key_at(jb, win):
+        if jb not in keys_of:
+            a = max(0, jb - win)
+            held = moved is not None and moved[jb] == (moved[a - 1] if a else 0)
+            keys_of[jb] = kept["keys"][jb].rsplit("|m", 1)[0] if held else _slot_key(g, M, jb)
+        return keys_of[jb]
     for j in range(int(start), M.m):
+        _dv.count(j - int(start), M.m - int(start))
         jb = _born_slot(g, M, j)                                                # the slot whose tree is in force here (j itself without a cadence): slots of one period share their key
         win = _win_n(g, max(jb, 0))
         if jb < 0:
             sk = "none"
         elif TREE is not None:
-            sk = keys_of[jb] = keys_of[jb] if jb in keys_of else _slot_key(g, M, jb)   # a rig's hand trees stand at every slot: the key is the hand matrix's content
+            sk = key_at(jb, win)                                                # a rig's hand trees stand at every slot: the key is the hand matrix's content
         elif getattr(M, "size", None) == g["res"] and (win - 1 if jb >= win else jb) >= cm.CMV_MIN_OVERLAP:
-            sk = keys_of[jb] = keys_of[jb] if jb in keys_of else _slot_key(g, M, jb)
+            sk = key_at(jb, win)
         elif getattr(M, "size", None) == g["res"]:
             sk = "none"
         else:
@@ -220,19 +241,19 @@ def _table_load(path, ids, starts):
         st = z["starts"]
         if len(st) > len(starts) or not np.array_equal(st, np.asarray(starts)[:len(st)]):
             return None
-        return {"keys": meta["keys"], "read": meta.get("read"), "read_k": meta.get("read_k"), "group": z["group"], "since": z["since"] if "since" in z else None, "cls": z["cls"] if "cls" in z else None,
+        return {"keys": meta["keys"], "candles": meta.get("candles"), "read": meta.get("read"), "read_k": meta.get("read_k"), "group": z["group"], "since": z["since"] if "since" in z else None, "cls": z["cls"] if "cls" in z else None,
                 "born": z["born"] if "born" in z else None, "fresh": z["fresh"] if "fresh" in z else None}
     except Exception:
         return None
 
 
-def _table_save(path, ids, starts, keys, arrays, read, read_k):
+def _table_save(path, ids, starts, keys, candles, arrays, read, read_k):
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".npz.tmp")
     with open(tmp, "wb") as f:
         np.savez(f, starts=np.asarray(starts, dtype=np.int64), **{k: v for k, v in arrays.items() if v is not None})
     fileio.replace(tmp, path.with_suffix(".npz"))
-    fileio.write_json(path.with_suffix(".json"), {"ids": list(ids), "keys": list(keys), "read": read, "read_k": read_k, "written": XT.now_ns() // 1_000_000})
+    fileio.write_json(path.with_suffix(".json"), {"ids": list(ids), "keys": list(keys), "candles": candles, "read": read, "read_k": read_k, "written": XT.now_ns() // 1_000_000})
 
 
 def _cluster(g, M, kept=None, keys=None):
@@ -242,7 +263,7 @@ def _cluster(g, M, kept=None, keys=None):
     member = np.asarray(M.member, dtype=bool)
     import derivations as _dv
     for j in range(M.m):
-        _dv.check()                                                           # the asking job's cancellation ends the walk here
+        _dv.count(j, M.m)                                                     # the walk's own number, and the asking job's cancellation ends it here
         if kept is not None and j < len(kept["keys"]) and kept["keys"][j] == keys[j]:   # the slot's inputs unchanged: its groups are the kept table's
             out[:, j] = kept["group"][:, j]
             continue
@@ -300,7 +321,7 @@ def _super(g, M, kept=None, keys=None):
             born = born_h[:, j0 - 1].copy()
             fresh = [bool(x) for x in fresh_h[:, j0 - 1]]
     for j in range(j0, m):
-        _dv.check()                                                           # the asking job's cancellation ends the walk here
+        _dv.count(j - j0, m - j0)                                             # the walk's own number (a pass below it does not speak for the ask), and the asking job's cancellation ends it here
         top = {t: ".".join(nid.split(".")[:2]) for t, nid in _marks_at(g, M, j).items()}   # each name's own node lifted to the circle under the root (r.3.2.1 -> r.3)
         if top:
             marks = [("c", top[t]) if (member[i, j] and t in top) else NONE for i, t in enumerate(ids)]
@@ -421,15 +442,16 @@ def table(g, size, parts=_c.SESSION):
             kept = _table_load(path, M.ids, M.starts) if path is not None else None
             read_k = W.settled_m(M)
             whole = kept is not None and kept["read_k"] is not None and kept["read_k"] <= M.m and kept["read"] == W.set_id(M, kept["read_k"])   # A TABLE WHOSE CANDLES AND MEMBERSHIP ARE THE SAME holds through there: nothing hashed, only the slots after it keyed
-            keys = (kept["keys"][:kept["read_k"]] + _slot_keys(g, M, kept["read_k"])) if whole else _slot_keys(g, M)
+            candles = _candle_ids(g, M)
+            keys = (kept["keys"][:kept["read_k"]] + _slot_keys(g, M, kept["read_k"])) if whole else _slot_keys(g, M, 0, kept, candles)
             if g["g"] == "super":
                 group, since, cls_h, born_h, fresh_h = _super(g, M, kept, keys)
                 arrays = {"group": group, "since": since, "cls": cls_h, "born": born_h, "fresh": fresh_h}
             else:
                 group = _cluster(g, M, kept, keys)
                 arrays = {"group": group}
-            if path is not None and not (whole and keys == kept["keys"] and len(kept["group"][0]) == M.m and kept["read_k"] == read_k):
-                _table_save(path, M.ids, M.starts, keys, arrays, W.set_id(M, read_k), read_k)
+            if path is not None and not (whole and keys == kept["keys"] and candles == kept["candles"] and len(kept["group"][0]) == M.m and kept["read_k"] == read_k):
+                _table_save(path, M.ids, M.starts, keys, candles, arrays, W.set_id(M, read_k), read_k)
         else:
             group = {"basket": lambda: _basket(g, M, size, parts), "sector": lambda: _sector(g, M)}[g["g"]]()
         hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
@@ -618,6 +640,38 @@ def _selftest():
             chk("RESUMED FROM THE FIRST CHANGED SLOT: a close changed at slot 5 - the slots from 5 on are computed again (2 of 7), the ones before are the kept table's, and the result is the table built from nothing (A and B one set through slot 5 now, since slot 1)",
                 resumed == 2 and _MARKS_CALLS == S7 and np.array_equal(G7c["group"], G7d["group"]) and np.array_equal(G7c["since"], G7d["since"]) and G7c["group"][0, 5] == G7c["group"][1, 5] >= 0 and G7c["since"][0, 5] == 1,
                 (resumed, _MARKS_CALLS, G7c["group"].tolist(), G7d["group"].tolist()))
+            was_close, C6[1, 1] = C6[1, 1], 77.0                                               # another close moves: its slot and the window's two after it read it, the rest do not
+            MATRIX = world6()
+            hashed_keys = []
+            globals()["_slot_key"] = lambda g_, M_, j_: (hashed_keys.append(j_), sk_was(g_, M_, j_))[1]
+            try:
+                _TABLES.clear(); _MARKS_CALLS = 0
+                G7m = table(gs, "1D")
+            finally:
+                globals()["_slot_key"] = sk_was
+            moved_keys = list(hashed_keys)
+            _sh.rmtree(TABLE_DIR, ignore_errors=True); TABLE_DIR.mkdir()
+            _TABLES.clear()
+            G7n = table(gs, "1D")
+            chk("...A MOVED CELL RE-HASHES ONLY THE SLOTS WHOSE WINDOW HOLDS IT: a close at slot 1 under a window of 2 hashes slots 1, 2 and 3 of the 7, and the table is the one made from nothing",
+                moved_keys == [1, 2, 3] and np.array_equal(G7m["group"], G7n["group"]) and np.array_equal(G7m["since"], G7n["since"]), (moved_keys, G7m["group"].tolist(), G7n["group"].tolist()))
+            C6[1, 1] = was_close
+            MATRIX = world6()
+            _sh.rmtree(TABLE_DIR, ignore_errors=True); TABLE_DIR.mkdir()
+            _TABLES.clear()
+            table(gs, "1D")
+            js_ = _table_path(gs, "1D", _c.SESSION).with_suffix(".json")
+            meta_ = fileio.read_json(js_)
+            chk("...the candles are kept beside the keys, one per slot, in order", len(meta_["candles"]) == S7, meta_.get("candles"))
+            fileio.write_json(js_, {k_: v_ for k_, v_ in meta_.items() if k_ != "candles"})
+            hashed_keys = []
+            globals()["_slot_key"] = lambda g_, M_, j_: (hashed_keys.append(j_), sk_was(g_, M_, j_))[1]
+            try:
+                _TABLES.clear(); _MARKS_CALLS = 0
+                table(gs, "1D")
+            finally:
+                globals()["_slot_key"] = sk_was
+            chk("...a table kept before they were, its read standing, hashes nothing and takes them on at this read", hashed_keys == [] and _MARKS_CALLS == 0 and fileio.read_json(js_).get("candles") == meta_["candles"], (hashed_keys, _MARKS_CALLS))
             gc = {"g": "cluster", "set": "sp500", "window": 2, "res": "1D"}
             _TABLES.clear(); _MARKS_CALLS = 0
             Gc1 = table(gc, "1D"); b1 = _MARKS_CALLS
@@ -634,6 +688,27 @@ def _selftest():
         dq._load = load_was
         _TABLES.clear(); _f._TABLES.clear()
         TABLE_DIR = table_dir_was
+    import derivations as _dv_c
+    marks_real, seen_c = _marks_at, {}
+    M_c = _W.hand(ids, st_, en_, F, member)({"matrix": {"starts": st_}, "mtime": 0, "by_t": {}}, "sp500", 0, "1D", int(st_[0]), int(en_[-1]), _c.SESSION)
+    for name_c, walk_c in (("super", _super), ("cluster", _cluster)):
+        said_c = []
+
+        def marks_c(g_, M_, j_):
+            said_c.append(_dv_c._PROGRESS.get("rig count"))
+            _dv_c.tick(7, 521)
+            return {}
+        globals()["_marks_at"] = marks_c
+        _dv_c.bind("rig count")
+        try:
+            walk_c({"g": name_c, "set": "sp500", "window": 3, "res": "1D"}, M_c)
+        finally:
+            _dv_c._progdone("rig count")
+            globals()["_marks_at"] = marks_real
+        seen_c[name_c] = said_c
+    m_c = M_c.m
+    chk("A GROUP'S TABLE COUNTS ITS OWN WALK: the number moves with the slots, a tick below it stops on a cancel and leaves the number alone",
+        all([x[:2] for x in seen_c[k]] == [(j_, m_c) for j_ in range(m_c)] for k in seen_c), seen_c)
     print("groups: ALL PASS" if not fails else "groups: %d FAILED" % len(fails))
     return not fails
 

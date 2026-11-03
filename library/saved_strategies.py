@@ -41,6 +41,12 @@ def every(path=None):
     return {k: got[k] for k in sorted(got, key=str.casefold)}
 
 
+def served(path=None):
+    """What the page reads: every saved strategy with its lines as the menus name them now (lines.in_names); the store keeps what was saved."""
+    import lines as _lines
+    return _lines.in_names(every(path))
+
+
 def save(name, recipe, path=None):
     n = _name(name)
     rule = recipe.get("rule") if isinstance(recipe, dict) else None

@@ -142,7 +142,7 @@ def family(spec):
         return "macd"
     if name in ("rank", "grank"):                              # a rank in a universe, inside a group, or a group's among groups (group_facts, 2026-10-23)
         return "rank"
-    if name == "group":                                          # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read
+    if name in ("group", "gvalue"):                              # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line
         return "line"
     if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER or name in AVERAGES_OF_DOLLARS:
         return "line"
@@ -182,9 +182,11 @@ def _measures_of(core, sec):
     inner = _ind.split_of(core)[1]
     if name in OWN_KIND:                                        # the return over n candles: its own kind, on any security (2026-10-21)
         return (OWN_KIND[name],)
-    if name == "group":                                         # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
+    if name in ("group", "gvalue"):                             # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
         import group_facts as _gf
         sp = _gf.split(core)
+        if sp and sp[0] == "gvalue":                            # a line it takes from its members measures what that line measures
+            return measures(sp[2], sec)
         return ("group", _gf._g.tag(sp[1])) if sp else None
     if name in AVERAGES_OF_DOLLARS:
         return ("dollars",)
@@ -318,12 +320,22 @@ def per_chain(spec, chart=None):
         core = _ind.split_deriv(m_.group(1))[0]
 
 
+def own_base(spec):
+    """A GROUP'S BARE LINE IS ITS OWN BASE (group_facts: the path of the candle's members, scaled to 100 at that candle): 100 at every candle, so a number or the line itself against it is a constant. Only a machine over it says anything."""
+    import group_facts as _gf
+    import indicators as _ind
+    base = _ind.split_source(spec)[0] if isinstance(spec, str) and "~g" in spec else None
+    sp = _gf.split(base) if base is not None else None
+    return sp is not None and sp[0] == "group" and sp[2] is None
+
+
 def vocabulary(spec):
     """What the editor offers for an indicator: {"family", "when": [[what, words, obj]], "while": [...]} - or None when it speaks none."""
     f = family(spec)
     if f is None:
         return None
-    return {"family": f, "when": [[w, t, o] for w, (t, o) in WORDS[f]["when"].items()], "while": [[w, t, o] for w, (t, o) in WORDS[f]["while"].items()]}
+    takes = (lambda o: "line" if o == "number|line" else o) if own_base(spec) else (lambda o: o)
+    return {"family": f, "when": [[w, t, takes(o)] for w, (t, o) in WORDS[f]["when"].items()], "while": [[w, t, takes(o)] for w, (t, o) in WORDS[f]["while"].items()]}
 
 
 def _whole(x):
@@ -406,6 +418,8 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
         return bad
     kinds = w[1].split("|") if w[1] else []
     obj = c.get("obj")
+    if own_base(c["src"]) and isinstance(obj, dict) and ("src" not in obj or own_base(obj["src"])):
+        return "%s is 100 at every candle, its own base: a number or the line itself against it says nothing - compare it with a machine over that line" % _ind.spoken(c["src"])
     if "each" in c:
         if not _whole(c["each"]) or c["each"] < 2:
             return "on each of the last n candles: n is 2 or more, got %r" % (c["each"],)
@@ -870,6 +884,24 @@ def _selftest():
     _lb = [universe_bad({"lineages": _lg, "avg": "members"}), universe_bad({"lineages": _lg, "avg": "sometimes"}), universe_bad({"lineages": dict(_lg, cadence=None), "avg": "hold"}), universe_bad({"lineages": _lg})]
     chk("A UNIVERSE OF LIFELONG CLUSTERS: a cluster grouping with a cadence and its averaging is one; an averaging none of the three, a grouping with no cadence and an averaging left out are refused by name",
         _lb[0] is None and "rebalanced" in (_lb[1] or "") and "cadence" in (_lb[2] or "") and "lineages" in (_lb[3] or ""), _lb)
+    # A GROUP'S BARE LINE IS ITS OWN BASE (2026-11-04)
+    import groups as _grp
+    GT_ = _grp.tag({"g": "sector", "set": "sp500"})
+    bare_ = "group" + GT_ + "~s/1D"
+    over_ = "sma:50(group" + GT_ + ")~s/1D"
+
+    def row_(src, obj):
+        try:
+            check({"buy": [{"exec": "next_open", "while": [{"src": src, "what": "above", "obj": obj}]}], "sell": [{"exec": "next_open", "while": [{"src": src, "what": "below", "obj": obj}]}]}, "T")
+        except ValueError as e:
+            return str(e)
+        return None
+    v_b, v_o = vocabulary(bare_), vocabulary(over_)
+    chk("A GROUP'S BARE LINE IS ITS OWN BASE: its words take a line alone, a machine over it keeps a number and a line; only the bare line is the base",
+        all(e[2] == "line" for e in v_b["when"] + v_b["while"]) and all(e[2] == "number|line" for e in v_o["when"] + v_o["while"]) and own_base(bare_) and not own_base(over_) and not own_base("close~s/1D") and not own_base("rank" + GT_ + "(close)"), (v_b, v_o))
+    n_, s_, b_, m_, t_ = row_(bare_, {"num": 100}), row_(bare_, {"src": bare_, "offset": -1}), row_(bare_, {"src": over_}), row_(over_, {"num": 95}), row_(over_, {"src": bare_})
+    chk("...refused in words, a number and the line itself: it says why, naming no spec; the line against a machine over it, a machine against a number and against the line stand",
+        "100 at every candle" in (n_ or "") and "~g" not in n_ and "100 at every candle" in (s_ or "") and b_ is None and m_ is None and t_ is None, (n_, s_, b_, m_, t_))
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

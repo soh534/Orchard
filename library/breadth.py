@@ -93,7 +93,7 @@ def _closes_only(starts, ends, c):
 
 def candles(spec, size, t0=None, t1=None, eth="0"):
     parts, _pool = _c.parts_of_eth(eth)
-    return _c.dicts(columns(spec, size, t0, t1, parts))
+    return _c.dicts(columns(spec, size, t0, t1, parts), parts)
 
 
 def records(spec):

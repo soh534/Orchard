@@ -737,7 +737,7 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
     accessor's candles over the moments [t0, t1) (nanoseconds; None = open) as dicts, the same at every size - t, tEnd (start and end,
     the chart's epoch-ms), key (its start), date / dateStart (the trading day it ends / starts in), di / diStart (their index in the
     dataset's calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label, forming
-    (A CANDLE UNDER WAY: its end still ahead of the clock - drawn with what is known so far and updated until its end passes, the
+    (A CANDLE UNDER WAY: dicts - drawn with what is known so far and updated until nothing more can come into it, the
     2026-10-12 call, IBKR's way); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). eth: the parts of the trading day (parts_of_eth). forming=False: THE SETTLED READ - never the feed, and only the
     candles whose last trading day the dataset's calendar holds (the engine, the trader and the picks decide on these alone).
     own=rspy|rall|rclu|rpair: the security's OWN-MOVES path under that lens (comove.py) - closes-only candles carrying its raw volume."""
@@ -752,7 +752,7 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
                 c["mfv"], c["lit"], c["offExchFrac"] = r.get("mfv"), r.get("lit"), r.get("offExchFrac")
         return out
     parts, pool = parts_of_eth(eth)
-    out = dicts(rows(ticker, res, t0, t1, parts, pool, flow, progress=progress), cal, flow)
+    out = dicts(rows(ticker, res, t0, t1, parts, pool, flow, progress=progress), parts, cal, flow)
     if not forming:
         out = [c for c in out if c["di"] is not None]
     return out
@@ -795,12 +795,14 @@ def _day_index(dates=None):
     return _DI["map"]
 
 
-def dicts(cols, cal=None, flow=False, dates=None):
+def dicts(cols, parts, cal=None, flow=False, dates=None):
     """THE ONE CANDLE AS A DICT, at every size (the chart's, the indicators', a line's): t, tEnd (its start and end, epoch-ms - the
     browser's clock), key (its start), date / dateStart (the trading days it ends / starts in), di / diStart (their index in the dataset's
     calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label (the moment it
-    starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (A CANDLE UNDER WAY: its end still ahead of the clock,
-    whatever its numbers came from - the month on a weekend as much as the minute at 10:07); `flow`: mfv, lit (millions) and offExchFrac
+    starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (A CANDLE UNDER WAY, 2026-11-04: the amber words
+    on QQQ's candle with the market shut, its slot's end at midnight read as the data still coming: the market still has trading to come into it
+    in the parts it holds, as far as the market's data reaches - the calendar's latest_traded, read as the live edge reads it, known_by's reach,
+    whatever its numbers came from and whatever its size); `flow`: mfv, lit (millions) and offExchFrac
     (1 - lit / v: the off-exchange share). A value the candle does not have is None - a line of closes alone has no open, high, low,
     volume or VWAP."""
     cal = cal or _cal()
@@ -810,7 +812,8 @@ def dicts(cols, cal=None, flow=False, dates=None):
     st_ns, t_, te_ = cols["start"].tolist(), (cols["start"] // 1_000_000).tolist(), (cols["end"] // 1_000_000).tolist()
     o_, h_, l_, c_, vw_ = (cols[k].tolist() for k in ("o", "h", "l", "c", "vw"))
     v_, n_ = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist()
-    clock = XT.now_ns() // 1_000_000
+    edge = XT.latest_traded(cal, known_by(XT.now_ns())[0], parts)
+    ends_ns = cols["end"].tolist()
     if flow:
         mf_, li_ = cols["mfv"].tolist(), cols["lit"].tolist()
     nn = lambda x: None if x != x else x
@@ -824,7 +827,7 @@ def dicts(cols, cal=None, flow=False, dates=None):
         c = {"t": t_[j], "tEnd": te_[j], "key": t_[j], "date": d1, "dateStart": d0, "di": di.get(d1), "diStart": di.get(d0),
              "o": nn(o_[j]), "h": nn(h_[j]), "l": nn(l_[j]), "c": nn(c_[j]), "v": nn(v_[j]), "vw": nn(vw_[j]), "n": n_[j],
              "label": XT.wall(st_ns[j])}
-        if te_[j] > clock:
+        if ends_ns[j] > edge and XT.latest_traded(cal, ends_ns[j] - 1, parts) > edge:
             c["forming"] = True
         if flow:
             mf, li = mf_[j], li_[j]
@@ -916,11 +919,15 @@ class LineRecord(Record):
         if not missing:
             return
         pre, _op, _cl, post = XT.day_parts(self.cal)
-        for i in range(0, len(missing), self.AHEAD):
-            chunk = missing[i:i + self.AHEAD]
-            r = Rows(self.size, self._make(int(pre[chunk[0]]), int(post[chunk[-1]])), self.cal)
-            for k in chunk:
-                self._by_day[k] = r.read(k, k)
+        start = 0
+        for i in range(1, len(missing) + 1):                  # ONE ASK PER CONTIGUOUS STRETCH (2026-11-04, a kept run continued: its door reads a rank's whole past, and asked it 126 times, 16 days at a time)
+            if i == len(missing) or missing[i] != missing[i - 1] + 1:
+                chunk = missing[start:i]
+                r = Rows(self.size, self._make(int(pre[chunk[0]]), int(post[chunk[-1]])), self.cal)
+                lo, hi = np.searchsorted(r._days, chunk, side="left").tolist(), np.searchsorted(r._days, chunk, side="right").tolist()   # its days in order: each day a slice of the one read
+                for k, a, b in zip(chunk, lo, hi):
+                    self._by_day[k] = {f: v[a:b] for f, v in r.cols.items()}
+                start = i
 
     def held(self, k0, k1, want=None):
         self._ensure(k0, k1)
@@ -958,7 +965,7 @@ def line_candles(records, size, cal=None, t0=None, t1=None, dates=None):
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return []
-    return dicts(reduce(cover(records, size, cal, k0, k1), size, cal, t0, t1, EVERY_PART), cal, dates=dates)
+    return dicts(reduce(cover(records, size, cal, k0, k1), size, cal, t0, t1, EVERY_PART), EVERY_PART, cal, dates=dates)
 
 
 def closes_candles(dates, levels, size, t0=None, t1=None, vols=None):
@@ -1358,10 +1365,10 @@ def _accessor_selftest(chk):
         f1 = candles("F", "15m", *XT.stretch(cal, week[4], week[4]))
         chk("THE SESSION UNDER WAY IS THE STORE'S TAIL (2026-10-13): Friday's candle from the market's one reply (F's record of the day so far), written as the 1D file's tail, "
             "marked forming; the week takes it in; the settled read asks nothing (the tail is fresh) and returns the days the dataset holds; a 15-minute read asks the name's own "
-            "minutes (the pre-market minute is not the session's) and the file's tail holds them - at 11:00 the 10:45 candle has just ended, nothing is under way at that size",
+            "minutes (the pre-market minute is not the session's) and the file's tail holds them - at 11:00 a candle ending past what the feed's data reaches is still under way, one ended by it is not",
             n_live == 1 and asked[0][1] == "F" and cs.market(asked[0][0]) and live[-1]["date"] == week[4] and live[-1].get("forming") is True and near(vals(live[-1]), by_hand(feed[1:]))
             and [c["date"] for c in sett] == week[:4] and n_sett == n_live and lw[-1]["c"] == feed[-1]["c"] and lw[-1].get("forming") is True
-            and asked[-1][1] == "F" and not cs.market(asked[-1][0]) and len(f1) == 6 and f1[0]["o"] == feed[1]["o"] and not f1[-1].get("forming") and cs.tail_of("1m", "F") is not None and cs.tail_of("1m", "F")[0] == week[4],
+            and asked[-1][1] == "F" and not cs.market(asked[-1][0]) and len(f1) == 6 and f1[0]["o"] == feed[1]["o"] and f1[-1].get("forming") is True and not f1[0].get("forming") and all((c.get("forming") is True) == (c["tEnd"] * 1_000_000 > known_by(XT.now_ns())[0]) for c in f1) and cs.tail_of("1m", "F") is not None and cs.tail_of("1m", "F")[0] == week[4],
             (asked, len(f1)))
         # THE MARKET'S REPLY STAMPED; WHAT A MOMENT'S DATA REACHES (2026-11-01): the whole market's reply asked once a feed candle, its
         # moment stamped in the store; inside Friday's session (not held) the data reaches the ask less the feed's delay, never past the moment
@@ -1505,6 +1512,35 @@ def _selftest():
         at.append(settled_through())
     finally:
         XT.frozen, XT.now_ns, _cs.sizes, _cs.market, _cs.market_state = was_f, was_n, was_sz, was_mk, was_ms
+    was_k, was_n2 = known_by, XT.now_ns
+    try:
+        cal_u = _cal()
+        dd_u = [d for d in cal_u.dates if d.startswith("2026-06-")][:5]
+        day_u = dd_u[2]
+        pu = cal_u.parts(day_u)
+        hour_u = 3_600 * XT.NS
+        day_slot = XT.span(cal_u, pu[1], "1D")
+        week_slot = XT.span(cal_u, pu[1], "1W")
+
+        def under_u(now, reach, slot, parts):
+            XT.now_ns = lambda: int(now)
+            globals()["known_by"] = lambda t: (int(reach), None)
+            nan_u = np.full(1, np.nan)
+            return dicts({"start": np.array([slot[0]], dtype=np.int64), "end": np.array([slot[1]], dtype=np.int64), "o": nan_u, "h": nan_u, "l": nan_u, "c": nan_u, "v": nan_u, "vw": nan_u, "n": np.zeros(1)}, parts, cal_u, dates=[day_u])[0].get("forming") is True
+        delay_u = arc.FEED_DELAY
+        saturday_u = week_slot[1] + 12 * hour_u
+        cases_u = [("an hour into the session", under_u(pu[1] + hour_u, pu[1] + hour_u - delay_u, day_slot, SESSION), True),
+                   ("its close passed, the feed not there yet", under_u(pu[2] + delay_u // 2, pu[2] - delay_u // 2, day_slot, SESSION), True),
+                   ("its close passed and the feed there, the slot's end hours ahead", under_u(pu[2] + 2 * hour_u, pu[2] + 2 * hour_u, day_slot, SESSION), False),
+                   ("the same moment with the after-hours shown: more can come", under_u(pu[2] + 2 * hour_u, pu[2] + 2 * hour_u, day_slot, EVERY_PART), True),
+                   ("its week midweek", under_u(pu[1] + hour_u, pu[1] + hour_u, week_slot, SESSION), True),
+                   ("its week with the market shut for the weekend", under_u(saturday_u, saturday_u, week_slot, SESSION), False)]
+        edge_u = XT.latest_traded(cal_u, pu[2] + 2 * hour_u, SESSION)
+    finally:
+        XT.now_ns = was_n2
+        globals()["known_by"] = was_k
+    chk("A CANDLE IS UNDER WAY WHILE THE MARKET STILL HAS TRADING TO COME INTO IT, AS FAR AS ITS DATA REACHES: the same rule at each size, the parts shown, the feed; with the market shut none is, and the live edge stands at the close the candle stopped at",
+        all(got == want for _w, got, want in cases_u) and edge_u == pu[2], [(w, got) for w, got, want in cases_u if got != want])
     chk("THE MOMENT THE STORE'S CANDLES ARE FINAL THROUGH: inside a session its day's start; the session over, its day's start until every whole-market pack holds it settled, then the next day's start; a frozen instance's, now",
         at == [pre(dd[1]), pre(dd[1]), pre(dd[2]), (int(cal_s.parts(dd[1])[3]) + 3_600 * XT.NS) // 1_000_000], (at, [pre(d) for d in dd]))
     # WHAT A MOMENT'S DATA REACHES (2026-11-01) when the market's reply is another day's, or there is none: the day's start, nothing of it known
