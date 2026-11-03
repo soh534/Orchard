@@ -749,7 +749,7 @@
       const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= (r2.forming ? 0.5 : 0.051));
       const exOk = cRows.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
       const orderOk = cRows.every((r2, k) => k === 0 || cRows[k - 1].ex >= r2.ex);
-      const titleOk = /^CLUSTERS/.test($("stockTk").textContent) && $("stockTk").textContent.includes(n + " circles");
+      const titleOk = /^CLUSTERS/.test($("stockTk").textContent) && $("stockRange").textContent.includes(n + " circles") && $("stockTk").scrollWidth <= $("stockTk").clientWidth;   // the name fits its slot, its words on the window's line (A NAME IN ITS SLOT)
       // A STACK THE READER OPENED IS THEIRS TO CLOSE: another grouping on the treemap leaves the stack and its button standing
       setGroup("tree"); paint();
       const stays = stackMode === "clusters" && $("clustersBtn").style.display !== "none" && $("stockBody").querySelectorAll(".cpane").length === n + 1;
@@ -917,7 +917,7 @@
       const L = _lineCache[lk] || { lineages: [] };
       await until(() => { paint(); return [...$("stockBody").querySelectorAll(".cpane")].length >= L.lineages.length + 1; }, 60000);
       const panes = [...$("stockBody").querySelectorAll(".cpane")], hdrs = panes.map(pn => pn.querySelector(".chdr").textContent);
-      const titleOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && $("stockTk").textContent.includes(L.lineages.length + " lineages alive at " + nyLabel(mT.b));
+      const titleOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && $("stockRange").textContent.includes(L.lineages.length + " lineages alive at " + nyLabel(mT.b)) && $("stockRange").textContent.includes("ranked by the gap vs SPY") && $("stockTk").scrollWidth <= $("stockTk").clientWidth;   // the name fits its slot, its words on the window's line (A NAME IN ITS SLOT)
       const tks = panes.map(pn => pn.querySelector("b[data-tk]").dataset.tk).filter(tk0 => tk0 !== held("SPY"));
       const unpack = s => { const b64 = s.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
       const recipes = tks.map(tk0 => INSTR[tk0] && INSTR[tk0].recipe ? unpack(INSTR[tk0].recipe) : null);
@@ -939,7 +939,7 @@
       ok = landed && titleOk && recipeOk && sinceOk && continuous && ddShown && memOn && memLanded && differs;
       note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
         + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous
-        + " \u00b7 the averaging beside the stack=" + ddShown + ", 'when its members change' offered=" + memOn + ", chosen: " + tk1 + "'s pane asks with it=" + memLanded + ", its last close " + (lm ? lm.c.toFixed(3) : null) + " vs rebalanced " + (lr ? lr.c.toFixed(3) : null) + " (differs " + differs + ")" + (ok ? "" : " \u00b7 title=" + JSON.stringify($("stockTk").textContent.slice(0, 160)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
+        + " \u00b7 the averaging beside the stack=" + ddShown + ", 'when its members change' offered=" + memOn + ", chosen: " + tk1 + "'s pane asks with it=" + memLanded + ", its last close " + (lm ? lm.c.toFixed(3) : null) + " vs rebalanced " + (lr ? lr.c.toFixed(3) : null) + " (differs " + differs + ")" + (ok ? "" : " \u00b7 title=" + JSON.stringify(($("stockTk").textContent + " | " + $("stockRange").textContent).slice(0, 220)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
     } catch (e) { note = "threw: " + (e && e.message); }
     finally { $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, "the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", note);
@@ -6029,7 +6029,7 @@
         mem.forEach((_t, i) => { const own = M15[i].find(x => x.t === c.t), w = own ? 100 * own.c / bp[i] : null, v2 = mcol[i][kc]; if ((w == null) !== (v2 == null) || (w != null && Math.abs(v2 - w) > 1e-6 * w)) { badM++; } else if (w != null) { mSeen++; } });   // by hand: 100 x its own 15-minute close in this candle over its purchase open; no point where it has no candle
       }
       const dayLine = gd.candles.filter(c => c.t >= bought).length >= 3;   // the 1-day line stands over the same stretch (its own candles, by the members' 1-day closes)
-      const memberLines = (() => { paint(); return $("priceChart").dataset.ylog === "1" && $("stockTk").querySelectorAll("span[data-mem]").length === mem.length; })();   // drawn: the title's coloured names, the logarithmic axis
+      const memberLines = (() => { paint(); return $("priceChart").dataset.ylog === "1" && $("stockRange").querySelectorAll("span[data-mem]").length === mem.length; })();   // drawn: the title's coloured names, the logarithmic axis
       ok = drawnOk && closesOnly && n > 50 && bad === 0 && sessions.size >= 3 && dayLine && badM === 0 && mSeen > 50 && memberLines;
       note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " 15-minute closes over " + sessions.size + " sessions by hand from the members' own 15-minute closes, mismatches " + bad + " | the 1-day line over the stretch=" + dayLine;
       note += " | each member's own line (the members layer on the same address, " + (layerOk ? "aligned" : "NOT aligned") + "): 100 x its 15-minute close / its birth close at " + mSeen + " points, none where it has no candle, by hand: " + (badM === 0) + " | drawn: coloured names in the title and a logarithmic axis=" + memberLines;
@@ -6052,15 +6052,15 @@
       await groupLanded("⌀rig other");
       await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === "⌀rig other"; }, 60000);
       chartGroupAvg("rig again", R, "suite");                      // the same recipe: a new record, the entry already in the store - nothing lands again
-      const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /served:/.test($("stockTk").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockTk").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
+      const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /\d+ names, /.test($("stockRange").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockRange").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
       const strokes = [...$("priceChart").querySelectorAll("path")].map(p => p.getAttribute("stroke") || "").filter(s => s.startsWith("oklch("));   // the members' lines: the only oklch strokes on the page
-      const names = [...$("stockTk").querySelectorAll("span[data-mem]")].map(sp => sp.style.color);
+      const names = [...$("stockRange").querySelectorAll("span[data-mem]")].map(sp => sp.style.color);
       const wheel = strokes.length === (mem || []).length && new Set(strokes).size === strokes.length && names.length === strokes.length && new Set(names).size === names.length;   // A MEMBER'S COLOUR IS ITS PLACE ON THE WHEEL (2026-10-28): every member its own hue, in the pane and in the title
       const paths = [...$("priceChart").querySelectorAll("path")], memIx = paths.map((p, i) => (p.getAttribute("stroke") || "").startsWith("oklch(") ? i : -1).filter(i => i >= 0);   // THE MEMBERS ARE THE CONTEXT (2026-10-28): every member's line at the token's opacity, every one drawn before the group's own line
       const veiled = memIx.length > 0 && memIx.every(i => paths[i].getAttribute("stroke-opacity") === tone("member-line-opacity"));
       const lineIx = paths.map((p, i) => p.getAttribute("stroke") === tone("ink-2") ? i : -1).filter(i => i >= 0), beneath = lineIx.length > 0 && Math.max(...memIx) < Math.max(...lineIx);
       ok = !!mem && mem.length >= 2 && first && again && wheel && veiled && beneath;
-      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: title says served=" + /served:/.test($("stockTk").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockTk").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel + " · every member's line at the token's opacity=" + veiled + ", drawn beneath the group's line=" + beneath;
+      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: the line says names and the averaging=" + /\d+ names, /.test($("stockRange").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockRange").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel + " · every member's line at the token's opacity=" + veiled + ", drawn beneath the group's line=" + beneath;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
     log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);
@@ -6280,7 +6280,7 @@
       const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && sgm("⌀rig grp").bought === _calT.pre[dates.length - 300 + 1]
         && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
       thumb("slider", sliderWas);
-      const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
+      const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group line");
       const watchHid = $("watchAdd").style.display === "none";
       // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own
       // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
@@ -6323,7 +6323,7 @@
         paint();
         const served = sv.members ? sv.members.slice().sort().join(",") : "";
         const same = served.length > 0 && served === (dat.data.own ? (dat.data.nd.atoms || []) : want).slice().sort().join(",");
-        const titled = $("stockTk").textContent.includes(" served: ");   // the title names what was served, never the box's label (the header the page drew from the reply)
+        const titled = /\d+ names, /.test($("stockRange").textContent);   // the title names what was served - N names and the averaging - never the box's label (the header the page drew from the reply)
         const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
         if (ci) { delete INSTR[key]; }
         return { ok, note: key + " (" + (sv.members ? sv.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
