@@ -627,7 +627,8 @@
   #stockHead input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
   #stockHead .addind { display: flex; flex-wrap: wrap; gap: 4px; row-gap: 3px; align-items: center; min-width: 0; }   /* THE ADD ROW WRAPS (with the Books pane open the chart was narrower, the labels stacked word by word and "+ add" fell off the edge): a narrow pane gets a second line, never a cut */
   #stockHead .addind label, #stockHead .addind > span { white-space: nowrap; }
-  #stockHead .chip { border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }
+  #stockHead .chip { display: inline-flex; align-items: baseline; max-width: 100%; box-sizing: border-box; vertical-align: top; white-space: nowrap; margin-bottom: 2px; border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }   /* a chip is one box: its words end in an ellipsis inside it, its pencil and its cross always there */
+  #stockHead .chip .cw { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #stockHead .chip .ce { margin-left: 4px; opacity: .8; }   /* the pencil on a strategy chip: opens its editor */
   #stockHead .chip.strat { border-style: double; border-width: 3px; padding: 0 5px; }   /* a strategy chip (swing turn, swing break, the rules): the things that trade wear a double border */
   #ruleEd { flex-basis: 100%; border: 1px solid var(--rule-line); border-radius: 6px; padding: 6px 8px; margin: 4px 0 2px; font-size: 11px; color: var(--ink-3); background: var(--editor-bg); }
@@ -896,10 +897,10 @@
 </div>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--ground)">
   <div style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:4px 8px;font-size:11px;color:var(--ink-3)">
-    <select id="rankWindow" style="font-size:11px" title="the List ranking's own window, trailing into the cursor — the List no longer borrows the map's window (window-ownership design)."></select><select id="rankRes" style="font-size:11px" title="the candles the List's measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select> <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the List's OWN window (the select on the left) trailing into the date slider's cursor — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
+    <select id="rankWindow" style="font-size:11px" title="the List ranking's own window, trailing into the cursor — the List no longer borrows the map's window (window-ownership design)."></select><select id="rankRes" style="font-size:11px" title="the candles the List's measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select> <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the List's OWN window (the select on the left) trailing into the date slider's cursor — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red candles</option><option value="dvol">average dollar volume</option><option value="dsurge">$vol spike (loudest candle)</option><option value="dshift">$vol shift (window)</option><option value="vol">average volume</option><option value="vsurge">vol spike (loudest candle)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
-    <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M/day on the cursor day). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
+    <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M in the candle at the cursor). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
     <span id="rankInfo" style="color:var(--ink-5);font-size:10px"></span>
   </div>
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:0 8px 4px;border-bottom:1px solid var(--control);font-size:11px;color:var(--ink-3)">
@@ -991,7 +992,7 @@
       <span id="indSigmaLbl" style="font-size:11px;color:var(--ink-5);display:none">σ</span><input id="indSigma" type="number" min="0.1" step="0.1" value="2" style="width:40px;display:none" title="BOLLINGER'S WIDTH: the bands sit this many standard deviations of the window's closes above and below their mean; 2 by convention.">
       <span id="indStopLbl" style="font-size:11px;color:var(--ink-5);display:none">stop</span><select id="indStop" style="display:none" title="THE STOP on a swing reader: none = the rule's own flip exits; trailing = the peak close less a distance; fixed = the entry close less a distance; last swing low = the structure's last confirmed low; time = after N bars. Exit on the close, whichever comes first; having left early, the position waits for the rule's next fresh entry. THE STOP IS LIVE FROM THE FILL: placed from the entry fill and judged on the entry day as far as a daily bar can order it - an entry at the open leaves the whole day after it (the low decides), an entry at a level inside the day is judged by the close (the last print; a low beyond the stop with the close back above it waits for the next day). A same-day stop-out is a one-day trade."><option value="">none</option><option value="trail">trailing</option><option value="fixed">fixed</option><option value="swing">last swing low</option><option value="time">time</option></select>
       <input id="indStopK" type="number" min="0.1" step="0.1" value="2" style="width:44px;display:none" title="the stop's distance: this many of the unit beside it (an empty box takes the default: 2 units, or 5 %). Number then unit, so the stop reads as a sentence - trailing 1 %; the swing's own unit comes before its k because that selector can replace the number (auto).">
-      <select id="indStopUnit" style="display:none" title="the stop's distance unit: a typical day's range over the last 63 bars (x ATR), the stock's lifetime median day's range (x wiggle, no window), or a percent"><option value="atr">×ATR</option><option value="wig">×wiggle</option><option value="pct">%</option></select><label id="indStopWinLbl" style="display:none;align-items:center;gap:3px;font-size:11px;color:var(--ink-5)" title="THE STOP'S WIGGLE WINDOW: its own, apart from the turn size's - checked = the median over the last N candles; unchecked = lifetime"><input type="checkbox" id="indStopWinOn">window</label><input id="indStopWin" type="number" min="2" step="1" value="63" style="width:48px;display:none" title="the stop's window: this many candles of the size in use">
+      <select id="indStopUnit" style="display:none" title="the stop's distance unit: a typical candle's range over the last 63 candles (x ATR), the stock's lifetime median day's range (x wiggle, no window), or a percent"><option value="atr">×ATR</option><option value="wig">×wiggle</option><option value="pct">%</option></select><label id="indStopWinLbl" style="display:none;align-items:center;gap:3px;font-size:11px;color:var(--ink-5)" title="THE STOP'S WIGGLE WINDOW: its own, apart from the turn size's - checked = the median over the last N candles; unchecked = lifetime"><input type="checkbox" id="indStopWinOn">window</label><input id="indStopWin" type="number" min="2" step="1" value="63" style="width:48px;display:none" title="the stop's window: this many candles of the size in use">
       <select id="indStopForm" style="font-size:11px;display:none" title="THE TRAILING STOP'S FORM: IBKR trailing stop = one order whose line moves with every new high by itself, all day; replaced at each decision = an ordinary stop order whose level the strategy replaces after each decision. IBKR's rests at the broker, so it needs exits resting."><option value="">trail: choose</option><option value="trailing">IBKR trailing stop</option><option value="replaced">stop replaced at each decision</option></select>
       <span id="indStopBarsLbl" style="font-size:11px;color:var(--ink-5);display:none">bars</span><input id="indStopBars" type="number" min="1" step="1" value="10" style="width:44px;display:none" title="the time stop: leave after this many bars in the trade">
       <label id="indReenterLbl" style="font-size:11px;color:var(--ink-3);display:none;align-items:center;gap:3px" title="RE-ENTRY: after a stop-out a resting entry sits at the stop-out price - a buy-stop for a long, a sell-stop for a short - in force from the next bar; the price coming back through it re-enters (at the level, at the open through it); the stop restarts from that fill; the rule's next turn cancels it, and so does the swing turning against the side (re-enter only while the swing's leg is still going up); a position the re-entry opened leaves when its swing is confirmed ended - at the confirmation level, beside its stop (its label says turn). The resting level draws as a dotted stair while it waits."><input type="checkbox" id="indReenter"> re-enter</label>
@@ -1303,14 +1304,14 @@ const METRICS = {
   return:    { label: "Return (window)", signed: true },
   price:     { label: "Price", signed: false, winFree: true },
   dollarvol: { label: "Dollar volume (window)", signed: false },
-  dvspike: { label: "$vol spike (loudest day)", signed: false },   // the List screen's exact quantity (derivations._peak_of), served as a size metric: the window's loudest day's $ volume vs the name's own prior-20-day median. The GREEN screen's definition is untouched — greenness stays the screen's business
+  dvspike: { label: "$vol spike (loudest candle)", signed: false },   // the List screen's exact quantity (derivations._peak_of), served as a size metric: the window's loudest day's $ volume vs the name's own prior-20-day median. The GREEN screen's definition is untouched — greenness stays the screen's business
   align: { label: "Spectrum alignment (window = max period)", signed: false, zeroOk: true },
-  alignvel: { label: "Alignment slope (day over day; window = max period)", signed: true },
-  alignacc: { label: "Alignment concavity (day vs prior day; window = max period)", signed: true },   // today's change minus yesterday's — the instantaneous second difference; positive = the curve bending upward
+  alignvel: { label: "Alignment slope (candle over candle; window = max period)", signed: true },
+  alignacc: { label: "Alignment concavity (candle vs prior candle; window = max period)", signed: true },   // today's change minus yesterday's — the instantaneous second difference; positive = the curve bending upward
   cmf:       { label: "Money flow (CMF, window)", signed: true },
   netflow:   { label: "Net flow ($, window)", signed: true },
-  rsdown:    { label: "RS on red days (vs SPY)", signed: true },     // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction
-  rsup:      { label: "RS on up days (vs SPY)", signed: true },      // rsdown's twin (mean excess on SPY-up days ≥ +0.5%) — the beta untangler: strong-red AND not-weak-up = accumulation; strong-red + weak-up = just low beta
+  rsdown:    { label: "RS on red candles (vs SPY)", signed: true },     // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction
+  rsup:      { label: "RS on up candles (vs SPY)", signed: true },      // rsdown's twin (mean excess on SPY-up days ≥ +0.5%) — the beta untangler: strong-red AND not-weak-up = accumulation; strong-red + weak-up = just low beta
   beta:      { label: "Beta vs SPY (window)", signed: true },        // OLS slope of daily returns on SPY's over the window — THE control lens: where any ranking's color pattern matches the beta map's, that ranking was beta in a costume
   ownvol:    { label: "Own-news vol (ex-market, window)", signed: false },   // the std of the beta-regression residuals, per day: the movement NOT imported from the market (total² = (beta·SPYvol)² + own²). The DIVERSIFIABLE risk — own-news averages out across a basket, the beta part never does; the high-own/low-beta corner is where the idiosyncratic edges live
   volregime: { label: "Vol regime (21d ÷ 252d vol)", signed: false, winFree: true },   // PAT-2's trigger verbatim (fixed periods, the mine's definition): ≥ 2× = the confirmed break zone — −19..−33 bp/day for weeks, then the hangover, then nothing
@@ -1378,6 +1379,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   const tasks = {};                                // channel -> { key, job, ctrl, promise, heavy, queued }
   const HEAVY = 5;                                 // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
   const queue = [];                                // heavy tasks waiting for a connection, in the order asked
+  const errOf = {};                                // channel -> the ask its error line answers: another ask on the channel takes the line down
   function newJob(prefix) { return prefix + _pageId + "-" + (++jobN); }   // a job id of this page life (the server binds it for the request's life)
   function progWatch(job, fn) { progW.set(job, fn); if (!progTimer) { progTimer = setTimeout(progPoll, 200); } }
   function progUnwatch(job) { progW.delete(job); }
@@ -1412,6 +1414,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     taskTouch(channel);
     if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
     if (old) { taskCancel(channel); }
+    if (channel in _chanErr && errOf[channel] !== key) { delete _chanErr[channel]; }
     const job = o.job || ("t" + _pageId + "-" + (++taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
     const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: Date.now() };   /* url + since: the ring's frame names the asks in flight and their age */
     let settle, fail;
@@ -1422,7 +1425,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
       fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
         .then(d => {
           if (tasks[channel] === me) { delete tasks[channel]; }
-          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
+          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
           settle((d && d.aborted) ? { aborted: true } : d);
         })
         .catch(e => { if (tasks[channel] === me) { delete tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
@@ -1455,6 +1458,8 @@ function paneErrLine(pane) {                       // the pane's one error line,
 }
 const _deriveCache = shallowReactive({}), _deriveBusy = {}, _deriveSpy = shallowReactive({}), _deriveLaid = shallowReactive({});   // reactive: a landing notifies the readers of that address alone (the treemap's model)   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = shallowReactive({});
+const _deriveRefused = shallowReactive({});
+function deriveRefusalsDrop() { for (const k of Object.keys(_deriveRefused)) { delete _deriveRefused[k]; } }
 // (the derive channels' flight tracking and settle hold are gone
 function uniLabel(set) { return _universeWords[set] || ""; }   // the universe's short name for every wait label
 function curKey(i) { return String(i); }   // a cursor as a store's key: its moment
@@ -1464,26 +1469,28 @@ function measureWords(name) { return (METRICS[name] || {}).label || specWords(na
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -> {ticker: value|{v,c}} once landed, else null with the ask made (a need's, the suite's). chan = the consumer it serves (size | color | price ...): the task layer holds one ask on it and cancels the one in flight the instant a new key comes. cw = a crowd measure's own window
   const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set);
   if (k in _deriveCache) { taskTouch(ch, true, k); return _deriveCache[k]; }
-  taskTouch(ch);
-  if (_deriveBusy[k] || _deriveErr[ch]) { return null; }   // in flight; or a failure standing - asked again when it expires (deriveFailed)
+  if (k in _deriveRefused) { taskTouch(ch, false, k); if (_chanErr[ch] !== _deriveRefused[k]) { _chanErr[ch] = _deriveRefused[k]; } return null; }
+  taskTouch(ch);   // answered: its words stand on the pane's line while this address is the one asked
+  if (_deriveBusy[k] || _deriveErr[k]) { return null; }   // in flight; or a failure standing at this address - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
   const jb = paneJob("map", (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + measureWords(name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""), k);
   task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
       if (d && d.aborted) { return; }              // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
-      if (d && d.error) { deriveFailed(ch, String(d.error)); return; }   // the server's refusal is no value: never cached, said on the pane's line (the layer recorded it), asked again after the backoff
-      delete _deriveErr[ch];                       // the server answered: the transport is healthy again
+      if (d && d.error && d.transient) { deriveFailed(k, String(d.error), false); return; }   // the server failed: no answer, said on the pane's line (the layer recorded it), asked again after the backoff
+      if (d && d.error) { _deriveRefused[k] = String(d.error); return; }   // the server's answer: no value, said on the pane's line, kept at its address
+      delete _deriveErr[k];
       _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? markRaw({ ...d.laid, from: d.from, to: d.to }) : null;
       _deriveCache[k] = markRaw(d.values || {});   // whoever reads the address follows (the treemap's model)
     })
-    .catch(e => { delete _deriveBusy[k]; jb.stop(); deriveFailed(ch, String(e && e.message || e)); });   // a transport failure, said out loud (our own aborts land as {aborted}, never here)
+    .catch(e => { delete _deriveBusy[k]; jb.stop(); deriveFailed(k, String(e && e.message || e), true); });   // a transport failure, said out loud (our own aborts land as {aborted}, never here)
   return null;
 }
-function deriveFailed(ch, msg) {                   // a channel's failure stands 4 s - the line says the server is not answering - then expires, and whoever needs the values asks again
-  const e = { msg };
-  _deriveErr[ch] = e;
-  setTimeout(() => { if (_deriveErr[ch] === e) { delete _deriveErr[ch]; } }, 4000);
+function deriveFailed(k, msg, down) {              // an address's failure stands 4 s - the line says which - then expires, and whoever needs the values asks again
+  const e = { msg, down };
+  _deriveErr[k] = e;
+  setTimeout(() => { if (_deriveErr[k] === e) { delete _deriveErr[k]; } }, 4000);
 }
 function cacheFailed(cache, k, v) { cache[k] = markRaw(v); setTimeout(() => { if (cache[k] === v) { delete cache[k]; } }, 4000); }   // a reply that did not arrive is said, and asked again after 4 s: the entry expires and whoever needs it asks
 const _basketRankCache = shallowReactive({});
@@ -1497,7 +1504,7 @@ function lineagesGet(set, b, win, res, cad) {
   task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`).promise
     .then(d => {
       if (d && d.aborted) { return; }
-      _lineCache[k] = d.error ? { err: d.error, lineages: [] } : d.computing ? { computing: true, done: d.done, total: d.total, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
+      _lineCache[k] = d.error ? { err: d.error, lineages: [], ...(d.transient ? { retryAt: performance.now() + 4000 } : {}) } : d.computing ? { computing: true, done: d.done, total: d.total, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
       lineagesDue(k);
       
     })
@@ -1518,7 +1525,7 @@ function superGet(set, i, win, res) {
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "superclusters: the sets never apart in any tree of the clustering window so far", k);
   task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job }).promise
-    .then(d => { jb.stop(); if (d && d.aborted) { return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_superCache, k, { err: d.error, sets: [] }); return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
     .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters did not arrive (" + String(e && e.message || e) + ")", sets: [] }); });
   return null;
 }
@@ -1531,7 +1538,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the ranking of " + measureWords(measure) + " \u00b7 " + uniLabel(set), k);
   task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise
-    .then(d => { jb.stop(); if (d && d.aborted) { return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
     .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
 }
@@ -1675,10 +1682,10 @@ function fmt(metricKey, v) {
   if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + fmtBig(Math.abs(v) * 1e6);
   if (metricKey === "cmf") return d3.format("+.2f")(v);
   if (metricKey === "pe") return v.toFixed(1) + "x";
-  if (metricKey === "rsdown") return (v * 100).toFixed(2) + "%/red day";   // unsigned positive — the legend adds its own +/- (same convention as return)
-  if (metricKey === "rsup") return (v * 100).toFixed(2) + "%/up day";
+  if (metricKey === "rsdown") return (v * 100).toFixed(2) + "%/red candle";   // unsigned positive — the legend adds its own +/- (same convention as return)
+  if (metricKey === "rsup") return (v * 100).toFixed(2) + "%/up candle";
   if (metricKey === "beta") return v.toFixed(2);
-  if (metricKey === "ownvol") return (v * 100).toFixed(2) + "%/day";
+  if (metricKey === "ownvol") return (v * 100).toFixed(2) + "%/candle";
   if (metricKey === "leadage") return v.toFixed(0) + "mo";
   if (metricKey === "composite") return d3.format("+.2f")(v);
   if (metricKey === "pocdist") return d3.format("+.1f")(v) + "σd";
@@ -2515,17 +2522,19 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
     if (r.chip === "breadth") { return r.period >= breadthLeast() ? "breadth:" + Math.round(r.period) + gT + tag : null; }
     const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
     const base = indSpecLine(x, 0, 10); if (!base) { return null; }
-    const on = r.on || x.on || "", res = r.res || x.sres || "", tag2 = on || res ? "~s" + on + (res ? "/" + res : "") : "";
-    return r.rank === "gamong" ? "grank" + gT + "(" + base + ")" + tag2 : base + "(group" + gT + ")" + tag2;
+    const own = indSizeOf(x), on = r.on || x.on || "", res = own ? (r.rank ? own : x.sres || "") : r.res || "", tag2 = on || res ? "~s" + on + (res ? "/" + res : "") : "";
+    if (r.rank === "gamong") { return "grank" + gT + "(" + base + ")" + tag2; }
+    const w = ruleGroupWord(base);                   // the group's own line under a machine, or its value of a line it takes from its members - by what the line measures: the server writes it
+    return !w || w.refused ? null : w.form.replace("{T}", gT) + tag2;
   }
   if (r.chip === "candle") { if (!r.part) { return null; } const tag = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : ""; return rankWrap(r, r.part, tag); }   // the candle's part, read as is or as its rank
   if (r.chip === "position") { return r.part ? "position:" + r.part + (r.part === "held" && r.res ? "~s/" + r.res : "") : null; }   // THE POSITION'S LINES (2026-10-17 / 18): the book's entry price, share sold, the candles held on its candles
   if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
   if (r.chip === "breadth") { return r.uni && r.period >= breadthLeast() ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }
   const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
-  if (!r.on && !r.res && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
+  if (!r.on && (!r.res || !rowHasOwnSize(r)) && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
   const base = indSpecLine(x, 0, 10); if (!base) { return null; }
-  const on = r.on || x.on || "", res = r.res || x.sres || "", tag = on || res ? "~s" + on + (res ? "/" + res : "") : "";   // the row's subject and candles over the chip's own
+  const own = indSizeOf(x), on = r.on || x.on || "", res = own ? (r.rank ? own : x.sres || "") : r.res || "", tag = on || res ? "~s" + on + (res ? "/" + res : "") : "";   // the row's subject and candles over the chip's own
   return rankWrap(r, base, tag);                     // READ AS its rank (2026-10-22 / 23): the metric's place among a universe's members, or inside the ticker's group
 }
 function spanWords(r) {                              // where a side reads its line, in words (2026-10-18): at entry; the highest / lowest of its last n or since entry, ending k back; k back
@@ -2544,10 +2553,14 @@ savedLoad();                                         // the saved strategies, in
 function indSizeOf(d) {
   if (!d) { return null; }
   if (d.sres) { return d.sres; }
-  if (d.key === "ratio") { const sz = v => v === "price" ? null : indSizeOf(lineById(v)); const a = sz(d.a), b = sz(d.b); return a && a === b ? a : null; }   // a price side carries the ratio's own size (its sres, read above)
+  if (d.key === "ratio") { const sz = v => v === "price" ? null : indSizeOf(lineById(v)); const a = sz(d.a), b = sz(d.b); return d.a === "price" ? b : d.b === "price" ? a : a && a === b ? a : null; }   // a price side carries the ratio's own size (its sres, read above)
   if (d.ofLine) { return indSizeOf(d.ofLine); }
   if (d.ofId != null) { return indSizeOf(lineById(d.ofId)); }
   return null;
+}
+function rowHasOwnSize(r) {
+  const x = r && typeof r.chip === "number" ? lineById(r.chip) : null;
+  return !(x && indSizeOf(x));
 }
 function ruleLabel(x) {
   if (!x) { return "(removed)"; }
@@ -2560,7 +2573,7 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
     const metric = r.chip === "gline" ? "line" : r.chip === "breadth" ? "breadth above own SMA " + (r.period || "?") : indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "");
     const g = GROUP_KINDS.find(k => k[0] === (r.grp || {}).g) || ["?", "group", "groups"];
     const head = r.rank === "gamong" ? metric + " \u00b7 " + grpWords(r.grp) + "'s rank among " + g[2] : grpWords(r.grp) + "'s " + metric;
-    return head + " \u00b7 " + ((r.res || indSizeOf(x)) ? sizeWords(r.res || indSizeOf(x)) : "as the chart") + spanWords(r);
+    return head + " \u00b7 " + ((indSizeOf(x) || r.res) ? sizeWords(indSizeOf(x) || r.res) : "as the chart") + spanWords(r);
   }
   const rankWords = r_ => r_.rank === "gin" ? " \u00b7 rank inside " + grpWords(r_.grp) : r_.rank ? " \u00b7 rank in " + uniName(r_.rank) : "";
   if (r.chip === "candle") { return (r.on ? tickerOf(r.on) + "'s " : "") + (r.part ? partWords(r.part) : "(a part)") + rankWords(r) + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }
@@ -2569,7 +2582,7 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
   if (r.chip === "breadth") { return (r.uni ? uniName(r.uni) + "'s " : "(a universe's) ") + "breadth above own SMA " + (r.period || "?") + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }   // a universe's metric (2026-10-22)
   const x = activeInds.find(y => y.id === r.chip);
   if (!r.on && !r.res && !r.rank) { return ruleLabel(x) + spanWords(r); }   // the chip as the chart names it
-  return (r.on ? tickerOf(r.on) + "'s " : "") + indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "") + rankWords(r) + " \u00b7 " + ((r.res || indSizeOf(x)) ? sizeWords(r.res || indSizeOf(x)) : "as the chart") + spanWords(r);   // under the row's subject, candles or read-as (2026-10-22)
+  return (r.on ? tickerOf(r.on) + "'s " : "") + indLabelOwn(x || { key: "?" }) + (x && indOfLabel(x) ? " of " + indOfLabel(x) : "") + rankWords(r) + " \u00b7 " + ((indSizeOf(x) || r.res) ? sizeWords(indSizeOf(x) || r.res) : "as the chart") + spanWords(r);   // under the row's subject, candles or read-as (2026-10-22)
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads
@@ -2603,7 +2616,7 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     if (isChip) { specOf(r.chip); }                  // the chip the row reads travels in the recipe's indicators
     const o = { src: refSpec(r) };
     if (isChip) { const x = byId(r.chip); o.chipSpec = x ? indSpec(x, 0, 10) : null; }
-    for (const k of ["on", "res", "uni", "period", "rank"]) { if (r[k] != null && r[k] !== "") { o[k] = r[k]; } }
+    for (const k of ["on", "res", "uni", "period", "rank"]) { if (r[k] != null && r[k] !== "" && (k !== "res" || rowHasOwnSize(r))) { o[k] = r[k]; } }
     if (r.grp) { o.grp = JSON.parse(JSON.stringify(r.grp)); } if (r.gsub) { o.gsub = true; } if (r.chip === "gline") { o.gline = true; }   // the ticker's group (2026-10-23): the grouping as the treemap's controls define it, whether it is the subject, and its line
     for (const k of ["at", "take", "n", "since"]) { if (r[k] != null) { o[k] = r[k]; } } if (r.offset) { o.offset = r.offset; } return o; };   // a line by what it computes, and where it is read
   const row = c => {
@@ -2621,6 +2634,9 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
 }
 function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
 function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null; return !!R && recipeKey(recipeOf(d)) !== recipeKey(R); }   // derived each time: the chip against its saved recipe
+function savedChip(name) {
+  return activeInds.find(x => x.key === "rule" && x.saved === name && !savedEdited(x)) || addSaved(name);
+}
 function addSaved(name) {                            // A SAVED STRATEGY ADDED (2026-10-15): each indicator its rows read - the one on the chart that computes the same line, else added from the recipe - then its lines on those
   const R = _savedStrats[name]; if (!R) { return null; }
   const idOf = spec => { const x = spec == null ? null : activeInds.find(y => y.key !== "rule" && indSpec(y, 0, 10) === spec); return x ? x.id : null; };
@@ -2687,6 +2703,15 @@ function ruleVocab(spec) {                           // asked with the chart's s
   }
   return _vocab[key];
 }
+const _groupWord = shallowReactive({});              // a line's spec -> how a group's row takes it: the server's word (rule_strategy.group_word)
+function ruleGroupWord(spec) {
+  if (!spec) { return { refused: "it has no line yet" }; }
+  if (!(spec in _groupWord)) {
+    _groupWord[spec] = undefined;
+    fetch("/vocab?group=1&s=" + encodeURIComponent(spec)).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _groupWord[spec] = j.group || { refused: j.error || "the server did not say" }; });
+  }
+  return _groupWord[spec];
+}
 function ruleOldWhy(d) {                             // A STRATEGY MADE IN AN EARLIER LANGUAGE is not converted (no scaffolding): what it was made before - remove it and add it again (a saved one comes back in today's words)
   if (!d.rule) { return null; }
   if ("exec" in d || ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln))) { return "made before each line stated its execution"; }
@@ -2733,6 +2758,7 @@ function ruleTradesHtml(d, esc) {
       + `<select data-p="rule" data-f="universeAvg" title="HOW EACH LIFELONG CLUSTER'S LINE HOLDS ITS MEMBERS - the price the strategy trades it at (the chart's dropdown's three)">` + AVG_WORDS().map(([v, t]) => `<option value="${v}"${u.avg === v ? " selected" : ""}>${esc(t)}</option>`).join("") + `</select>` : "")
     + (uk === "list" ? `<input data-p="rule" data-f="universeList" placeholder="tickers, comma-separated" style="width:260px" value="${esc([...(u.list || []).map(id => (tickerOf(id) === String(id) ? String(id).split("@")[0] : tickerOf(id))), ...(d.unknownTickers || [])].join(", "))}" title="the names, as tickers: each resolved to the security holding it now">`
       + ((d.unknownTickers || []).length ? `<span style="color:var(--short);font-size:11px"> no security holds ${esc(d.unknownTickers.join(", "))} now</span>` : "") : "")   // a typed name no security holds stays in the box and is said (chip state, so a redraw keeps it)
+    + (!uk && chartIsLifelong() ? `<span class="rword">it trades the chart it is on: choose the lifelong clusters here to test it over every one of them</span>` : "")   // a row reading each pane's own lifelong cluster: what testing it as itself means, said beside the one control that sets it
     + (uk ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">${d.slots === 1 ? "name at a time" : "names" + (d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : "")}</span>` : "")
     + `</div></div>`;
 }
@@ -2839,12 +2865,12 @@ function ruleEditorHtml() {
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
   const savedLines = () => { const o2 = Object.entries(_language).filter(([, t]) => !t.error).sort((p, q) => p[1].words.localeCompare(q[1].words)).map(([k, t]) => opt("savedline:" + k, t.words, null, false)).join(""); return o2 ? '<optgroup label="saved lines">' + o2 + "</optgroup>" : ""; };   // A SAVED LINE IS IN EVERY MENU THAT OFFERS A LINE: picked here, it comes onto the chart as a chip at its usual numbers
-  const chipOpts = (moment, id, sell) => opt("candle", "candle", id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
+  const chipOpts = (moment, id, sell, r) => opt("candle", candleWord(r), id, false) + (sell || id === "position" ? opt("position", "the position", id, false) : "") + opt("trade", "the last trade", id, false) + C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, ruleLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
     + (id != null && id !== "candle" && id !== "position" && id !== "trade" && id !== "breadth" && id !== "gline" && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "") + savedLines();
-  const oneSeries = x => { const m = _machines[x.key]; if (!m) { return "it is not in the registry"; } if (m.reads !== "c") { return "it reads whole candles"; } if (x.of || x.ofId != null || x.key === "ratio") { return "it reads its own source line"; } return null; };   // why a chip cannot run over a group's line (null: it can)
+  const groupWhy = x => { const w = ruleGroupWord(indSpecLine(x, 0, 10)); return w === undefined ? "asking the server ..." : w.refused || null; };   // why a group's row cannot read a line: the server's own words, nothing guessed here
   const groupChipOpts = c => {                       // THE METRICS OF THE TICKER'S GROUP (2026-10-23): its line, the chart's one-series indicators as machines over that line (one that reads whole candles or its own source line is greyed, saying why), its breadth
     return (c.chip == null ? opt("", "choose ...", "", false) : "") + opt("gline", "its line", c.chip, false)
-      + activeInds.filter(x => x.key !== "rule").map(x => { const why = oneSeries(x); return opt(x.id, indLabelOwn(x) + (why ? "  (" + why + ")" : ""), c.chip, !!why); }).join("")
+      + activeInds.filter(x => x.key !== "rule" && x.key !== "trades").map(x => { const why = groupWhy(x); return opt(x.id, indLabelOwn(x) + (why ? "  (" + why + ")" : ""), c.chip, !!why); }).join("")
       + opt("breadth", "breadth above own SMA n", c.chip, false) + savedLines();
   };
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
@@ -2940,7 +2966,10 @@ function ruleEditorHtml() {
     const same = r2 => !r2.why && r2.v && (r2.spec === own || (M != null && !!r2.v.measures && JSON.stringify(r2.v.measures) === M));   // comparable (rules.comparable): the row's own line, or another measuring the same thing
     const lines = C.filter(same), cur = "chip" in c.obj ? c.obj.chip : "num";
     if (c.gsub && c.chip !== "breadth" && c.rank !== "gamong") {   // A GROUP ROW'S OBJECT (2026-10-23): a line comparable with the group's line is the line itself or a one-series indicator over the SAME group's line (found live: the chart's SMA 50 measures the ticker's price, not the sector's line)
-      const gl = (c.chip === "gline" ? [] : [opt("gline", "its line", cur, false)]).concat(activeInds.filter(x => x.key !== "rule" && x.id !== c.chip && !oneSeries(x)).map(x => opt(x.id, indLabelOwn(x), cur, false)));
+      const onItsLine = x => { const w = ruleGroupWord(indSpecLine(x, 0, 10)); return !!w && w.take === "line"; };   // the server's word: a line read on the group's own line
+      const self = c.chip === "gline" ? null : activeInds.find(x => x.id === c.chip);
+      const sameAsRow = chip => { const v = rowVocab({ gsub: true, grp: c.grp, on: c.on, res: c.res, chip }); return M != null && !!v && !v.refused && !!v.measures && JSON.stringify(v.measures) === M; };   // the server's measures: what a row's line can stand against
+      const gl = self && !onItsLine(self) ? [] : (c.chip === "gline" || !sameAsRow("gline") ? [] : [opt("gline", "its line", cur, false)]).concat(activeInds.filter(x => x.key !== "rule" && x.key !== "trades" && x.id !== c.chip && onItsLine(x) && sameAsRow(x.id)).map(x => opt(x.id, indLabelOwn(x), cur, false)));   // a line it takes from its members has no line of the group to stand against: a number
       const pickG = sel(p, "obj", (kinds.includes("number") ? opt("num", "a number", cur, false) : cur == null ? opt("", "choose a line ...", "", false) : "") + gl.join(""));
       if (!("chip" in c.obj)) { return pickG + num; }
       return pickG + (c.obj.chip != null ? spanCtl(c.obj, p, "obj.", sell) : "");
@@ -2963,11 +2992,11 @@ function ruleEditorHtml() {
     if (!c.fact && c.gsub) { h += groupCtl(c, p); }   // THE TICKER'S GROUP (2026-10-23): the treemap's controls that define it, right after the subject
     if (c.gsub) { h += sel(p, "chip", groupChipOpts(c)); }   // a group's metrics: its line, a one-series indicator over it, its breadth
     else if (c.uni) { h += sel(p, "chip", opt("breadth", "breadth", c.chip, false)); }   // a universe's metrics (one for now); the select keeps the row's grammar in place
-    else { h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip, !buyRow)
+    else { h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip, !buyRow, c)
       + (moment ? "" : opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing))); }
     if (!c.fact && c.chip === "candle") { h += candleCtl(c, p, "", null); }
     if (!c.fact && c.chip === "breadth") { h += breadthCtl(c, p, ""); }   // A UNIVERSE'S OR A GROUP'S METRIC (2026-10-22 / 23)
-    if (!c.fact && !book && c.chip != null && c.chip !== "candle" && c.chip !== "breadth") { h += resCtl(c, p, ""); }   // an indicator, or a group's line, read at the row's candles (its own when none is chosen)
+    if (!c.fact && !book && c.chip != null && c.chip !== "candle" && c.chip !== "breadth" && rowHasOwnSize(c)) { h += resCtl(c, p, ""); }   // a line with no candles of its own, or a group's line, read at the row's candles; one that names them has no second place for them
     if (!c.fact && !book && (c.chip === "candle" || (c.chip != null && c.chip !== "breadth" && c.chip !== "gline"))) { h += readAsCtl(c, p, ""); }   // READ AS: as is, its rank in a universe or inside its group; a group's rank among groups
     if (!c.fact && !c.gsub && c.rank === "gin") { h += groupCtl(c, p); }   // the group it is ranked inside: the treemap's controls after the read-as
     if (!c.fact && c.chip === "position") { h += posCtl(c, p, "", false); }   // THE POSITION (2026-10-17 / 18): its entry price, its share sold or its candles held, read as they stand
@@ -3318,7 +3347,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else if (d.key === "rangepct" || d.key === "wiggle") {
       if (!rangePane) { rangePane = { d, opts: { lines: [] } }; panes.push(rangePane); }
-      rangePane.opts.lines.push({ name: name + (d.key === "wiggle" ? " \u00b7 the median day's range over the whole history, % of price" : " \u00b7 the mean day's range, % of price"), arr: C[r.spec] || [], color: d.color, w: 1.2 });
+      rangePane.opts.lines.push({ name: name + (d.key === "wiggle" ? " \u00b7 the median candle's range over the whole history, % of price" : " \u00b7 the mean candle's range, % of price"), arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "dvol") {
       if (!dvolPane) { dvolPane = { d, opts: { lines: [], yfmt: { vol: true } } }; panes.push(dvolPane); }   // every $ volume window shares one pane (one unit, $M: the comparison is the point)
@@ -4778,7 +4807,7 @@ function _normCmfColors() {
 }
 uiView("the chips row", () => activeInds.map((d, idx) => ({ idx, color: d.color, hide: !!d.hide, strat: STRATEGY_KEYS.includes(d.key), rule: d.key === "rule", label: d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d) })), chips => {
   { const b_ = $("indClear"); if (b_) { b_.style.display = chips.length ? "" : "none"; } }
-  $("indChips").innerHTML = chips.map(c => `<span class="chip${c.hide ? " off" : ""}${c.strat ? " strat" : ""}" data-idx="${c.idx}" title="${c.hide ? "hidden \u2014 click to show" : "click to hide (keeps the chip; \u2715 removes)"}" style="border-color:${c.color};color:${c.color}">${c.label}${c.rule ? `<span class="ce" data-idx="${c.idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${c.idx}"> \u2715</span></span>`).join("");
+  $("indChips").innerHTML = chips.map(c => `<span class="chip${c.hide ? " off" : ""}${c.strat ? " strat" : ""}" data-idx="${c.idx}" title="${c.hide ? "hidden \u2014 click to show" : "click to hide (keeps the chip; \u2715 removes)"}" style="border-color:${c.color};color:${c.color}"><span class="cw">${c.label}</span>${c.rule ? `<span class="ce" data-idx="${c.idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${c.idx}"> \u2715</span></span>`).join("");
 });
 function addType() { return $("indType").value; }
 const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as a strategy chip, added from the strategy dropdown
@@ -4849,7 +4878,7 @@ $("indClear").addEventListener("click", () => {
 });
 $("indAdd").addEventListener("click", async () => {
   if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
-  if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
+  if (addType().startsWith("saved:")) { const d = savedChip(addType().slice(6)); if (d.hide && !d.sigHid) { d.hide = false; } return; }   // A SAVED STRATEGY: the one on the chart, shown, else added with its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
   const unknownTk = id => { $("indDecides").style.display = ""; $("indDecides").textContent = "no security holds " + ($(id).value || "").trim().toUpperCase() + " now"; $("indDecides").style.color = tone("short"); };
@@ -4957,6 +4986,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
       }
       const nc = ruleNewClause(picked, part, !!(c && c.not));
       if (nc && c) { for (const k2 of ["on", "res", "uni", "grp", "gsub"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } if (nc.chip === "breadth" && !nc.uni && !nc.gsub) { nc.uni = "sp500"; } if (nc.gsub && nc.chip !== "breadth") { delete nc.period; } }   // the row keeps its subject (a universe, the ticker's group)
+      if (nc && !rowHasOwnSize(nc)) { delete nc.res; }
       if (nc && c && c.off) { nc.off = true; }
       if (nc && c && c.rank && !nc.fact && nc.chip !== "breadth" && nc.chip !== "gline") { nc.rank = c.rank; }
       if (nc && c && c.what) {                        // ... and its word and object where the new line's words hold them; while its words are being asked it stands, and a word they do not hold is 'choose', never sent
@@ -5134,6 +5164,7 @@ function indicatorMenu() {
 }
 indicatorMenu();
 function languageLanded() {
+  deriveRefusalsDrop();                              // a refusal read the table that just moved: asked again
   const grp = $("indType").querySelector('optgroup[label="indicators"]');
   let mine = $("indType").querySelector('optgroup[label="saved lines"]');
   if (mine) { mine.remove(); mine = null; }          // said afresh from the table: a line deleted leaves every menu
@@ -5233,7 +5264,7 @@ $("strategy").addEventListener("change", () => {
   _mixEd = null; _mixSay = "";
   const v = $("strategy").value;
   if (!v.startsWith("saved:")) { setStrategy(v); return; }
-  const nm = v.slice("saved:".length), d = activeInds.find(x => x.key === "rule" && x.saved === nm && !savedEdited(x)) || addSaved(nm);   // the saved strategy's own indicator, the one on the chart when it stands as saved
+  const nm = v.slice("saved:".length), d = savedChip(nm);
   setSignalInd(d.id);
   setStrategy("signal");
 });
@@ -5627,6 +5658,7 @@ $("tradesList").addEventListener("click", e => {
 });
 stateNames({ panelOpen: false });
 
+const NOT_ITSELF = "  (it trades the chart it is on: choose what it trades in its editor)";   // why a saved rule cannot run as itself
 function populateStrategySelect() {                // the strategy picker lists the SERVER's registry (labels from /strategies) — filled once the metadata lands at boot, before the saved view restores its pick
   const cur = $("strategy").value; $("strategy").innerHTML = "";
   for (const [k, s] of Object.entries(STRATEGIES)) {
@@ -5638,8 +5670,8 @@ function populateStrategySelect() {                // the strategy picker lists 
     const o = document.createElement("option"); o.value = k; o.textContent = s.label;
     $("strategy").appendChild(o);
   }
-  const own = Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe);
-  if (own.length) { const g = document.createElement("optgroup"); g.label = "saved strategies"; for (const n of own) { const o = document.createElement("option"); o.value = "saved:" + n; o.textContent = n; g.appendChild(o); } $("strategy").appendChild(g); }
+  const own = Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].rule);
+  if (own.length) { const g = document.createElement("optgroup"); g.label = "saved strategies"; for (const n of own) { const o = document.createElement("option"); o.value = "saved:" + n; const free = !!_savedStrats[n].universe; o.textContent = free ? n : n + NOT_ITSELF; o.disabled = !free; g.appendChild(o); } $("strategy").appendChild(g); }
   $("strategy").value = stratOf(cur) && [...$("strategy").options].some(o => o.value === cur) ? cur : "none";
 }
 populateStrategySelect();
@@ -5851,7 +5883,7 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
     if (srv.error) { return failed("whole-market rows", srv.error, ask); }
     const rows = (metric === "impact" || metric === "depth") ? srv.rows.filter(r => r.dvol >= MINDV) : srv.rows;
     const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + srv.b + ", not the latest session" : "";
-    return listShow(rows, metric, dir, srv.a + " → " + srv.b + " · " + (tier ? tier + " cap" : "whole US market") + " (" + srv.n + " names ≥$2, ≥$2M/day)" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M" : "") + warn, F, ask);
+    return listShow(rows, metric, dir, srv.a + " → " + srv.b + " · " + (tier ? tier + " cap" : "whole US market") + " (" + srv.n + " names ≥$2, ≥$2M in the last candle; its $ volume and volume are the last candle's)" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M" : "") + warn, F, ask);
   }
   if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
     if (univ === "market") { return { info: "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)", rows: [], metric, asof: at, ask: null }; }
@@ -5871,7 +5903,7 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
   if (srv === undefined) { return inFlight(whatL, ask); }
   if (srv.error) { return failed("leaderboard", srv.error, ask); }
   if (metric === "rsred" && srv.red < 3) {         // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly (the count is the server's, from the same SPY series the rows use).
-    return { info: (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i) || "?") + " · only " + srv.red + " SPY-down day" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red days needs ≥3", html: `<div style="padding:10px;color:var(--ink-5)">widen the treemap window (top bar) — 1M+ usually has enough red days; this window has ${srv.red}</div>`, rows: [], metric, asof: at, ask };   // a RESOLVED frame for this metric and date: it says why it has no rows
+    return { info: (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i) || "?") + " · only " + srv.red + " SPY-down candle" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red candles needs ≥3", html: `<div style="padding:10px;color:var(--ink-5)">widen the treemap window (top bar) — a longer window has more red candles; this window has ${srv.red}</div>`, rows: [], metric, asof: at, ask };   // a RESOLVED frame for this metric and date: it says why it has no rows
   }
   const cand = [];
   for (const tk in srv.values) {
@@ -5886,7 +5918,7 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
   }
   const rows = (metric === "impact" || metric === "depth") ? cand.filter(r => r.dvol >= MINDV) : cand;
   const warn = hist ? " · ⚠ HISTORICAL — the List's cursor is at " + paneLabel("rank", i) + ", not the newest candle" : "";
-  return listShow(rows, metric, dir, (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i)) + " · " + winWords(W) + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn, F, ask);
+  return listShow(rows, metric, dir, (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i)) + " · " + winWords(W) + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M a candle" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn, F, ask);
 }
 // THE LIST IS A VIEW (2026-11-01, the page's rebuild, its fourth step). Its FRAME is what its controls and its own cursor say; its MODEL
 // reads the landed reply into rows and a line - declaring the one query it reads; its NEED asks that query (and the size menu's fit);
@@ -5943,7 +5975,7 @@ function listGet(q) {                              // ASK AND READ a List query:
   _rankSrvBusy[q.key] = true;
   const jb = paneJob("rank", q.label, q.key);
   task("rank", q.key, q.url, { job: jb.job }).promise
-    .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
+    .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_rankSrv, q.key, { error: d.error }); return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
     .catch(e => { delete _rankSrvBusy[q.key]; jb.stop(); cacheFailed(_rankSrv, q.key, { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }); });   // said, and asked again after 4 s
   return null;
 }
@@ -6422,6 +6454,15 @@ function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is
 }
 function mapKind() { const v = $("mapGroup").value; return v === "life" ? "tree" : v; }   // THE GROUPING'S KIND (2026-10-30): lifelong clusters are the cluster tree over the lifelong window - every reader of the kind sees the tree
 function mapLife() { return $("mapGroup").value === "life"; }
+function candleWord(r) {
+  const whose = !r || r.on || r.uni ? "ticker" : subjectWord();
+  return whose === "ticker" ? "candle" : whose.replace(" (each pane's own)", "") + "'s candle (its prices)";
+}
+function chartIsLifelong() {                         // does the chart area show lifelong clusters: a stack of them, or one
+  if (stackMode === "clusters") { return mapLife(); }
+  const r = INSTR[selectedTicker];
+  return !!(r && r.synth && r.kind === "lineage");
+}
 function subjectWord() {
   if (stackMode === "clusters") { return mapLife() ? "this lifelong cluster (each pane's own)" : "this cluster (each pane's own)"; }
   if (stackMode === "sectors") { return "this sector (each pane's own)"; }
@@ -7700,7 +7741,7 @@ need("the treemap's control rules", () => {        // THE CONTROLS' RULES: what 
   });
 });
 need("the treemap's wait clock", () => {           // WHEN THE WAIT BEGAN: the first moment the frame waited, until it waits no more (the bar counts from it)
-  const M = treemapModel.value, w = !!(M && M.wait);
+  const M = treemapModel.value, w = mapWaiting(M);
   untracked(() => { if (w && !_mapWaitSince) { _mapWaitSince = performance.now(); } else if (!w && _mapWaitSince) { _mapWaitSince = 0; } });
 });
 function takeWords(t) { return !t || !t.how || t.how === "mean" ? " (the names' mean)" : t.how === "sum" ? " (the names' sum)" : " (the composite)"; }
@@ -7727,6 +7768,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   const sizeVals = F.egoSized ? null : F.rankMode ? (rankR && rankR.vals) : sizeKey == null ? {} : deriveAt(sizeKey, set, i, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes);
   const colorVals = F.since0 ? Object.fromEntries(uni.map(s2 => [s2.t, 0])) : colorKey == null ? {} : deriveAt(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes);
   const priceVals = F.showPrice ? deriveAt("price", set, i, F.sizeW, "", F.tileRes) : null;   // the tile's "$ price" line: blank until it lands, never a hold
+  const refusedOf = (key, ...at) => key != null && deriveKey(key, set, i, ...at) in _deriveRefused;
+  const sizeRefused = !F.egoSized && !F.rankMode && refusedOf(sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes), colorRefused = !F.since0 && refusedOf(colorKey, F.coW, F.colCw, F.colRes, F.colCwRes);
+  if (sizeRefused || colorRefused) { return { wait: { whys: [], err: false, refused: [...new Set([sizeRefused ? sizeM.label : null, colorRefused ? colorM.label : null].filter(Boolean))] } }; }   // answered: no frame to draw and nothing on its way - the last frame stands and the status line says what it shows
   if (!F.egoSized && !sizeVals) { whys.push("tiling " + sizeM.label + " @ " + at + (sizeM.winFree ? "" : " · " + winWords(F.sizeW) + " at " + sizeWords(F.tileRes))); }
   if (!colorVals) { whys.push("color " + colorM.label + " @ " + at + " · " + winWords(F.coW) + " at " + sizeWords(F.colRes)); }
   const kinds = mapScoreKinds(F), gsTile = {}, gsColor = {};
@@ -7759,7 +7803,10 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       egoLine = ft ? ("ego: not enough history before " + at + " to measure " + tickerOf(ft) + "'s crowd") : "ego: click a stock first — the crowd is measured around the CHARTED name";
     }
   }
-  if (whys.length) { return { wait: { whys, err: !!(_deriveErr["derive:size"] || _deriveErr["derive:color"]) } }; }   // a transport failure never wears the "computing" costume: the line says the server is not answering (asked again after the backoff)
+  if (whys.length) {
+    const fails = [!F.egoSized && !F.rankMode && sizeKey != null ? _deriveErr[deriveKey(sizeKey, set, i, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)] : null, !F.since0 && colorKey != null ? _deriveErr[deriveKey(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes)] : null].filter(Boolean);
+    return { wait: { whys, err: fails.some(e => e.down) ? "down" : fails.length ? "failed" : false } };   // a failure never wears the "computing" costume: the line says which (asked again after the backoff)
+  }
   const rows = [];
   for (const s of uni) {
     let sz = F.egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
@@ -7937,7 +7984,7 @@ const treemapModel = derive(treemapModelOf);
 function paneBusy(kind) {                           // a pane's pass still on its way: its asks in flight, its jobs, the treemap's frame still waiting for one of its replies
   const L = taskLayer();
   if (Object.values(L.tasks).some(t => t.pane === kind) || L.queued.some(t => t.pane === kind) || Object.values(_jobs).some(j => j.pane === kind)) { return true; }
-  if (kind === "map") { const M = treemapModel.value; return !!(M && M.wait); }
+  if (kind === "map") { return mapWaiting(treemapModel.value); }
   return false;
 }
 need("the live edge's passes", () => {             // each pane following the edge: its pass's moment, moved on when the pass has landed
@@ -7955,7 +8002,8 @@ derivedNames({                                     // THE SHOWN FRAME'S FACTS, d
   _mapRanked: () => { const M = treemapShown.value; return M ? M.ranked : null; },
   _mapSuper: () => { const M = treemapShown.value; return M ? M.super : null; },
 });
-function mapLanded() { return !untracked(() => { const M = treemapModel.value; return !!(M && M.wait); }) && !mapJobsN(); }   // the frame asked is drawn: no reply on its way (the play loop steps on from here)
+function mapWaiting(M) { return !!(M && M.wait && !M.wait.refused); }   // a frame with a reply still to come; a refused one has had its reply
+function mapLanded() { return !untracked(() => mapWaiting(treemapModel.value)) && !mapJobsN(); }   // the frame asked is drawn: no reply on its way (the play loop steps on from here)
 memory({ _mapPrevPos: new Map() });   // the picture's own memory: the previous frame's tile places by ticker ("t:AAPL") and header places by lineage ("c:chain") - the slide starts there
 uiView("the treemap", () => ({ M: treemapShown.value, box: { w: _mapBox.w, h: _mapBox.h }, theme: _themeVer, anim: !_scrubLive }), V => drawTreemap(V));
 function drawTreemap(V) {                          // THE PICTURE, from its view-model alone: the shown frame laid out in its box
@@ -8326,7 +8374,8 @@ uiView("the treemap's controls", () => {
 uiView("the status line", () => {                  // THE STATUS LINE: a server job the map waits on (its words and its progress), else the frame's wait, else the frame's line - and the last thing said, for its few seconds
   const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value, note = _note ? _note.text : "";
   if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label + (j.said ? " \u00b7 " + j.said : "")).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
-  if (M && M.wait) { return { bar: { label: M.wait.err ? "server not answering — retrying" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
+  if (M && M.wait && M.wait.refused) { const S3 = treemapShown.value; return { text: M.wait.refused.join(" + ") + " was refused, the reason is on the line above the map" + (S3 ? " · the tiles still show: size " + S3.F.sizeLabel + ", colour " + S3.F.colorLabel : ""), note }; }
+  if (M && M.wait) { return { bar: { label: M.wait.err === "down" ? "server not answering — retrying" : M.wait.err === "failed" ? "the server failed this ask — asking again" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
   const S2 = M ? treemapShown.value : null, bare = S2 && _mapBare ? " · " + _mapBare + " territor" + (_mapBare === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)" : "";
   return { text: (S2 ? S2.line + bare : ""), note };
 }, V => {
@@ -9106,13 +9155,14 @@ function ringFrame() {
   for (const el of document.querySelectorAll("input[id], select[id]")) { controls[el.id] = (el.type === "checkbox" || el.type === "radio") ? el.checked : el.value; }
   for (const id of _RING_TEXT) { const el = $(id); if (el) { text[id] = el.textContent; } }
   text.paneErr = [...document.querySelectorAll(".paneErr")].map(e => e.textContent).filter(Boolean);
+  text.chips = [...document.querySelectorAll("#indChips .chip")].map(e => (e.classList.contains("off") ? "(hidden) " : "") + e.textContent);
   let cursor = null; try { cursor = { map: paneT("map"), pane: paneT("pane") }; } catch (e) {}
   const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
   const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
   return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
     selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes, perf: { frames: PERF.frames.splice(0), long: PERF.long.splice(0), ring: PERF.ring.splice(0) } };   // what the page cost since the frame before (core.js PERF)
 }
-function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.selected, f.view, f.dock, f.cursor]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
+function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.text.chips, f.selected, f.view, f.dock, f.cursor]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
 const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ringPosted = 0;
 function ringPost() {                              // a frame now, posted unless it is the picture posted last -> the frame, or null
   const t0 = performance.now();

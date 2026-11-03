@@ -219,19 +219,31 @@ class Run:
         """The run as it stands, its own."""
         return Run.loads(self.dumps())
 
-    def go(self, source, end=None, keep_at=None, progress=None):
+    def go(self, source, end=None, keep_at=None, progress=None, stages=None):
         """Decide at every moment after the last decision, as far as the data reaches (at or before the moment `end` when given). `keep_at`: a
         moment - returns the run as it stood at its last decision at or before it, as bytes (Run.loads; None when the run stopped before
-        it). `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
+        it). `stages`: moments in order - returns [(its last decision's moment, the run as it stood there, as bytes)] instead, one for each decision that is the last at or
+        before one of them. What a stage read ends at that decision, whatever moment asked for it; a moment before the run's first decision has no stage and is passed. `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
         instants = [T for T in _moments(self.strategy, self.names, door, source, self.cal, end) if self.prev is None or T > self.prev]
         ends = {n: source.ended(n) for n in self.names}           # each name's life's end (Source.ended): None while it lives
         kept = None
+        due, staged = list(stages or ()), []
+
+        def stage_at(before):
+            """The moments before the next decision: this one state stands for those at or after the last decision, once."""
+            stands = False
+            while due and (before is None or due[0] < before):
+                stands = stands or (self.prev is not None and self.prev <= due[0])
+                due.pop(0)
+            if stands and (not staged or staged[-1][0] != self.prev):
+                staged.append((self.prev, self.dumps()))
         for k, T in enumerate(instants):
             if progress is not None:
                 progress(k, len(instants), T)
             if keep_at is not None and kept is None and T > keep_at:
                 kept = self.dumps()                                # as it stood at its last decision at or before keep_at
+            stage_at(T)
             if self.prev is not None:
                 for n in self.names:
                     if not self.books[n].orders:
@@ -269,9 +281,11 @@ class Run:
         self._door = None
         if keep_at is not None and kept is None and self.halted is None and self.prev is not None and self.prev <= keep_at:
             kept = self.dumps()
+        if self.halted is None:
+            stage_at(None)
         if self.halted is None and self.prev is not None:          # a life that ended after the last decision, inside what the data reaches
             self._lives(ends, source, self.prev, end if end is not None else source.latest(), carry=True)
-        return kept
+        return staged if stages is not None else kept
 
     def _lives(self, ends, source, t0, t1, carry=False):
         """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): each name whose life ended

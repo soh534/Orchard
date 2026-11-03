@@ -267,6 +267,13 @@ def take(vals, mask, how):
     raise ValueError("a group takes a line from its members as their sum or their mean: %r" % how)
 
 
+def read_id(recipe, parts=_c.SESSION):
+    """THE IDENTITY OF WHAT A GROUP'S LINE READS: its set's cells and who was in it (world.set_id) at the candle size its recipe names, as far as they stand laid (world.laid_through); never the world's version."""
+    r = sel.check(recipe)
+    ds = dq._load()
+    return _world.set_id(_world.matrix(ds, r["set"], dq.FLOOR, r["res"], int(ds["matrix"]["starts"][0]), _world.laid_through(ds, r["res"]), parts))
+
+
 def membership(recipe, parts=_c.SESSION):
     """THE GROUP'S MEMBERS OVER TIME (2026-11-02, a strategy that trades the group holds them as its line does): (periods, ended) - [(the
     moment they take effect, their names)] and the moment a lifelong cluster ended (None: it lives) - the path's own."""
@@ -310,7 +317,7 @@ def candles(recipe, avg, size, t0=None, t1=None, eth="0"):
     THE MEMBERS' LINES ARE A LAYER (2026-10-30): a candle reply is candles; the members' lines are served by member_lines on the same
     arguments (the single chart's context, asked by it alone - a stack of eighty circles asks for the lines alone)."""
     parts, _pool = _c.parts_of_eth(eth)
-    return _c.dicts(columns(recipe, avg, size, t0, t1, parts))
+    return _c.dicts(columns(recipe, avg, size, t0, t1, parts), parts)
 
 
 def member_lines(recipe, avg, size, t0=None, t1=None, eth="0"):

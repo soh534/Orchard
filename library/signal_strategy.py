@@ -113,6 +113,12 @@ class Hold(CS.CandleStrategy):
         return S.Decision(place=tuple(place), cancel=True, state=state)
 
 
+def hold_run(name, spec, col, side, cal=None, execution=None, res="1D", mode="auto"):
+    """The Signal test's run over one name, not yet run (simulate.Run)."""
+    stg = Hold(name, spec, col, side, execution, res)
+    return S.Run(stg, [name], cal, mode, stg.ex.matcher_unclear)
+
+
 def run_hold(name, spec, col, side, source, cal=None, execution=None, res="1D", end=None, mode="auto"):
     """The Signal test over one name: a simulate.Result."""
     stg = Hold(name, spec, col, side, execution, res)

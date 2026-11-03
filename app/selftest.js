@@ -1775,7 +1775,7 @@
     const errs2 = [];
     const onE = e => errs2.push(String(e.message || e.error).slice(0, 70));
     window.addEventListener("error", onE);
-    const viewL = { ...view }; setView({ res: "1D" }, true); paint();
+    const viewL = { ...view }; setView({ res: "1D", a: null, b: "live" }, true); paint();   // the series' whole history: a lens may end before a recent window (no co-mover since), and a window past its end rightly says so
     const bad = [], opts = [...$("ownMode").options].map(o => o.value).filter(v => v !== "raw"), tkL = selectedTicker, resL = $("stockInterval").value;
     let served = 0;
     for (const v of opts) {
@@ -5042,6 +5042,7 @@
       const kinds = [
         ["the sets", "super", n => superKey("sp500", n, "-5", "1D"), n => superGet("sp500", n, "-5", "1D"), (k) => { _superCache[k] = markRaw({ sets: [] }); }, (k) => { delete _superCache[k]; }],
         ["a measure", "derive:size", n => deriveKey("no such measure", "sp500", n, "-5", "", "1D", ""), n => deriveGet("no such measure", "sp500", n, "-5", "size", "", "1D", ""), (k) => { _deriveCache[k] = markRaw({}); }, (k) => { delete _deriveCache[k]; }],
+        ["a measure the server refused", "derive:size", n => deriveKey("no such measure", "sp500", n, "-5", "", "1D", ""), n => deriveGet("no such measure", "sp500", n, "-5", "size", "", "1D", ""), (k) => { _deriveRefused[k] = "refused"; }, (k) => { delete _deriveRefused[k]; delete _chanErr["derive:size"]; }],
         ["the ranking", "ranking", n => rankingKey("sp500", n, "beta", "-5", "", "1D", ""), n => rankingGet("sp500", n, "beta", "-5", "", "1D", ""), (k) => { _basketRankCache[k] = markRaw({ names: [], vals: {} }); }, (k) => { delete _basketRankCache[k]; }]];
       for (const [word, ch, key, get, keep, drop] of kinds) {
         const a = 111111, b = 222222, nC = cancels.length;
@@ -5062,6 +5063,212 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { window.fetch = f0; }
     log(ok, "an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", note);
+  });
+  await step("a saved rule opens whole: a row reading a saved line written out finds the chip that names it, never a hole, and the chip does not read as edited", async () => {
+    let ok = false, note = "";
+    const nm = "the suite's written-out rule", n0 = activeInds.length;
+    const post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
+    try {
+      const SPY = ID.SPY || "SPY@2018-01-02", written = "sum:63(flow)~s/1D", there = "sum:63(flow)~s" + SPY + "/1D";
+      const rows = what => [{ src: written, chipSpec: written, what, obj: { num: 0 } }, { src: there, chipSpec: written, on: SPY, what, obj: { num: 0 } }];
+      const rule = { buy: [{ when: null, while: rows("above"), exec: "next_open" }], sell: [{ when: null, while: rows("below"), exec: "next_open" }] };
+      const spec = "rule:" + b64url(JSON.stringify({ buy: [{ while: [{ src: written, what: "above", obj: { num: 0 } }], exec: "next_open" }], sell: [{ while: [{ src: written, what: "below", obj: { num: 0 } }], exec: "next_open" }] }));
+      const said = await post("/saved?do=save&name=" + encodeURIComponent(nm), { rule, spec, key: "rule", indicators: [{ spec: written, def: { key: "netflow", color: pickIndColor(), period: 63, sres: "1D" } }] });
+      await savedLoad();
+      const R = _savedStrats[nm], servedNamed = !said.error && !!R && R.indicators[0].spec === "$netflow:63~s/1D";
+      const d = addSaved(nm);
+      flush();
+      const rs = d.rule.buy[0].while, chipIs = rs.map(r2 => r2.chip != null && !!activeInds.find(x => x.id === r2.chip)), noHole = chipIs.every(Boolean) && !rs.map(r2 => ruleWords(r2, "while")).join().includes("(choose)");
+      const whereKept = rs[1].on === SPY;
+      await until(() => { paint(); return rs.every(r2 => rowVocab(r2) !== undefined); }, 15000);
+      const notEdited = !savedEdited(d);
+      ok = servedNamed && noHole && whereKept && notEdited;
+      note = "served in today's names " + servedNamed + " (" + (said.error || (R && R.indicators[0].spec)) + ") · every row has its chip, no hole " + noHole + " · a row read elsewhere keeps where " + whereKept + " · the chip is not 'edited' " + notEdited;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.length = n0; flush();
+      await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}).catch(() => {}); await savedLoad();
+    }
+    log(ok, "a saved rule opens whole: a row reading a saved line written out finds the chip that names it, never a hole, and the chip does not read as edited", note);
+  });
+  await step("a row offers no size its line names: a line at a set size has no size control, one with none has it, a pick carries no second size, and every saved rule opens so, unedited", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, edWas = _ruleEdId;
+    const sizeCtls = (d, part, line, row) => {         // the row's own size control in the editor as drawn
+      _ruleEdId = d.id; const box = document.createElement("div"); box.innerHTML = ruleEditorHtml();
+      return [...box.querySelectorAll('select[data-f="res"]')].filter(s => s.dataset.p.startsWith(part + "." + line + ".while." + row)).length;
+    };
+    const rowsOf = d => ["buy", "sell"].flatMap(pt => d.rule[pt].flatMap((ln, li) => (ln.while || []).map((c, ri) => ({ pt, li, ri, c }))));
+    try {
+      const sized = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" }), bare = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 });
+      activeInds.push(sized, bare);
+      const row = chip => ({ chip, what: "above", obj: { num: 0 }, not: false });
+      const d = chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [row(sized.id), row(bare.id)], exec: "next_open" }], sell: [{ when: null, while: [row(sized.id)], exec: "next_open" }] } });
+      activeInds.push(d); flush();
+      await until(() => { paint(); return rowVocab(d.rule.buy[0].while[0]) !== undefined && rowVocab(d.rule.buy[0].while[1]) !== undefined; }, 15000);
+      const onSized = sizeCtls(d, "buy", 0, 0), onBare = sizeCtls(d, "buy", 0, 1);
+      const withOne = { chip: sized.id, res: "1W" }, sameSpec = refSpec(withOne) === refSpec({ chip: sized.id }) && refSpec({ chip: sized.id }) === indSpec(sized, 0, 10);
+      const bareAt = refSpec({ chip: bare.id, res: "1W" }) === indSpecLine(bare, 0, 10) + "~s/1W";
+      const saysItsOwn = !ruleWords({ chip: sized.id, res: "1W" }, "while").includes("week");
+      const names = Object.keys(_savedStrats).filter(k => _savedStrats[k].rule);
+      const offered = [], edited = [];
+      for (const nm of names) {
+        const m0 = activeInds.length, sv = addSaved(nm); flush();
+        const rows = rowsOf(sv), lines = rows.filter(q => typeof q.c.chip === "number" && !rowHasOwnSize(q.c));
+        await until(() => { paint(); return !savedEdited(sv); }, 4000);
+        for (const q of lines) { if (sizeCtls(sv, q.pt, q.li, q.ri)) { offered.push(nm + " " + q.pt + q.ri); } }
+        if (savedEdited(sv)) {
+          const a = recipeKey(recipeOf(sv)), b = recipeKey(_savedStrats[nm]);
+          let at = 0; while (at < a.length && a[at] === b[at]) { at++; }
+          edited.push(nm + " opened " + a.slice(Math.max(0, at - 50), at + 60) + " saved " + b.slice(Math.max(0, at - 50), at + 60));
+        }
+        activeInds.length = m0; _ruleEdId = edWas; flush();
+      }
+      ok = onSized === 0 && onBare === 1 && sameSpec && bareAt && saysItsOwn && names.length > 0 && !offered.length && !edited.length;
+      note = "a sized line's row has " + onSized + " size control, a bare line's " + onBare + " · a stale row size moves no spec " + sameSpec + " · a bare line reads its row's " + bareAt + " · the words are the line's " + saysItsOwn + " · " + names.length + " saved rules opened: offering a second size " + JSON.stringify(offered.slice(0, 5)) + " · reading as edited " + edited.length + " " + JSON.stringify(edited.slice(0, 3));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; _ruleEdId = edWas; flush(); }
+    log(ok, "a row offers no size its line names: a line at a set size has no size control, one with none has it, a pick carries no second size, and every saved rule opens so, unedited", note);
+  });
+  await step("a saved strategy stands once on the chart, a chip is one box: adding it again shows the one there, the Strategy pane's pick reads the same one, an edited one is another; a long chip keeps one border and its cross; the page's frame carries the chips", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, nm = Object.keys(_savedStrats).find(k => _savedStrats[k].rule && !_savedStrats[k].universe) || Object.keys(_savedStrats).find(k => _savedStrats[k].rule), tkWas = selectedTicker, chartWas = _dockOpen.chart;
+    const copies = () => activeInds.filter(x => x.key === "rule" && x.saved === nm).length;
+    const add = () => { $("indType").value = "saved:" + nm; $("indAdd").click(); flush(); };
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      add();
+      const one = copies() === 1, d = activeInds.find(x => x.key === "rule" && x.saved === nm);
+      await until(() => { paint(); return !savedEdited(d); }, 4000);
+      d.hide = true; flush();
+      add();
+      const shown = copies() === 1 && !d.hide;
+      const again = savedChip(nm) === d;
+      flush();
+      const el = $("indChips").querySelector('.chip[data-idx="' + activeInds.indexOf(d) + '"]');
+      const longName = activeInds.map(x => indLabel(x)).join(" ");
+      const wasW = $("indChips").style.width; $("indChips").style.width = "240px";
+      const boxes = el ? el.getClientRects().length : 0, cx = el ? el.querySelector(".cx") : null, inside = !!cx && cx.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
+      $("indChips").style.width = wasW;
+      const frame = ringFrame(), inFrame = (frame.text.chips || []).some(t => t.includes(nm.slice(0, 20)));
+      ok = one && shown && again && boxes === 1 && inside && inFrame;
+      note = "'" + nm + "': added once " + one + " · added while hidden: the one there, shown " + shown + " · the pick reads the same chip " + again + " · a narrow row: " + boxes + " box, its cross inside " + inside + " (" + longName.length + " chars of chips) · in the frame " + inFrame;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; selectedTicker = tkWas; _dockOpen.chart = chartWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
+    log(ok, "a saved strategy stands once on the chart, a chip is one box: adding it again shows the one there, the Strategy pane's pick reads the same one, an edited one is another; a long chip keeps one border and its cross; the page's frame carries the chips", note);
+  });
+  await step("the Strategy pane lists every saved strategy: one over a universe is a pick, one with none is greyed with why, a save reaches the list at once; on a lifelong chart the editor says how to test it over every one", async () => {
+    let ok = false, note = "";
+    const nm = "the suite's rule with no universe", n0 = activeInds.length, edWas = _ruleEdId, lifeWas = window.chartIsLifelong;
+    const post = (u, b2) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b2) }).then(r2 => r2.json());
+    const optOf = n => [...$("strategy").options].find(o => o.value === "saved:" + n);
+    try {
+      const names = Object.keys(_savedStrats).filter(k => _savedStrats[k].rule);
+      const every = names.every(k => !!optOf(k)), rightGrey = names.every(k => optOf(k).disabled === !_savedStrats[k].universe);
+      const c0 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
+      activeInds.push(c0);
+      const rw = what => ({ chip: c0.id, what, obj: { num: 0 }, not: false });
+      const d = chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [rw("above")], exec: "next_open" }], sell: [{ when: null, while: [rw("below")], exec: "next_open" }] } });
+      activeInds.push(d); flush();
+      await until(() => { paint(); return !!refSpec(d.rule.buy[0].while[0]); }, 15000);
+      _saveName[d.id] = nm;
+      await savedDo(d, "save");
+      const o = optOf(nm), atOnce = !!o && o.disabled && o.textContent.includes("it trades the chart it is on");
+      _ruleEdId = d.id;
+      window.chartIsLifelong = () => true; const saysOnLife = ruleEditorHtml().includes("choose the lifelong clusters here");
+      window.chartIsLifelong = () => false; const silentElse = !ruleEditorHtml().includes("choose the lifelong clusters here");
+      window.chartIsLifelong = lifeWas;
+      const wordWas = window.subjectWord;
+      window.subjectWord = () => "this lifelong cluster (each pane's own)";
+      const whose = candleWord({}) === "this lifelong cluster's candle (its prices)" && candleWord({ on: "X" }) === "candle";
+      window.subjectWord = wordWas;
+      ok = names.length > 0 && every && rightGrey && atOnce && saysOnLife && silentElse && whose;
+      note = names.length + " saved rules: every one listed " + every + ", greyed exactly when it has no universe " + rightGrey + " · a save reaches the list at once, greyed with why " + atOnce + " · the editor says it on a lifelong chart " + saysOnLife + ", elsewhere nothing " + silentElse + " · the candle says whose it is " + whose;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      window.chartIsLifelong = lifeWas; activeInds.length = n0; _ruleEdId = edWas; flush();
+      await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}).catch(() => {}); await savedLoad();
+    }
+    log(ok, "the Strategy pane lists every saved strategy: one over a universe is a pick, one with none is greyed with why, a save reaches the list at once; on a lifelong chart the editor says how to test it over every one", note);
+  });
+  await step("a measure's word says what its number is at every size: no menu of the List or the map names a day", async () => {
+    const said = id => [...$(id).options].map(o => o.textContent);
+    const named = [...said("rankMetric"), ...said("sizeMetric"), ...said("colorMetric")].filter(w => /\bdays?\b|\bdaily\b/i.test(w));
+    const units = ["rsdown", "rsup", "ownvol"].map(k => fmt(k, 0.01)).filter(w => /\bday\b/.test(w));
+    log(named.length === 0 && units.length === 0, "a measure's word says what its number is at every size: no menu of the List or the map names a day", "named a day: " + JSON.stringify(named) + " · units: " + JSON.stringify(units));
+  });
+  await step("a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; no reply says the server is not answering, a server's failure says it failed, each asked again and holding no other ask back", async () => {
+    let ok = false, note = "";
+    const KEY = "no such measure", DOWN = "no reply to this", BROKE = "a failure at this", TILES = [KEY, DOWN, BROKE];
+    const was = { fetch: window.fetch, size: $("sizeMetric").value, group: $("mapGroup").value, dock: { ..._dockOpen } }, asked = [];
+    const pick = k => { $("sizeMetric").value = k; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint(); };
+    const countOf = k => asked.filter(x => x.u.startsWith("/derive?name=" + encodeURIComponent(k) + "&")).length;
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    const model = () => { paint(); return treemapModel.value; };
+    const keyOf = k => METRICS[k].spec ? METRICS[k].spec(-metricWin("sizeMetric")) : k;
+    const fresh = () => Object.keys(METRICS).filter(k => !TILES.includes(k) && k !== "cmw" && !FUND_METRICS.has(k) && !Object.keys(_deriveCache).some(a => a.startsWith(keyOf(k) + "|")));
+    const goesAtOnce = (k, t) => { const key = mapFrame.value.sizeKey, hit = asked.find(x => x.u.startsWith("/derive?name=" + encodeURIComponent(key) + "&")); return !!hit && hit.at - t < 500; };
+    try {
+      _dockOpen.map = true; paint();
+      TILES.forEach(k => { METRICS[k] = { label: "the rig's " + k, signed: false, winFree: true }; });
+      metricBoxes();
+      window.fetch = (u, o) => {
+        const su = String(u);
+        if (su.startsWith("/derive?name=")) { asked.push({ u: su, at: performance.now() }); }
+        if (su.startsWith("/derive?name=" + encodeURIComponent(DOWN) + "&")) { return Promise.reject(new TypeError("rigged: no reply")); }   // RIGGED: no reply cannot be had from a server that is up
+        if (su.startsWith("/derive?name=" + encodeURIComponent(BROKE) + "&")) { return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed" }), { status: 500 })); }
+        return was.fetch(u, o);
+      };
+      await until(() => { const M = model(); return !!M && !M.wait; }, 120000);
+      const tilesWere = treemapShown.value.F.sizeLabel;
+      pick(KEY);
+      const refused = await until(() => { const M = model(); return !!M && !!M.wait && !!M.wait.refused; }, 15000);
+      await pause(9000); paint();                                                // the old re-ask came every 4 s
+      const once = countOf(KEY) === 1, line = () => paneErrLine("map").textContent, status = $("status").textContent, saidThere = /unknown derivation/.test(line());
+      const statusOk = !/not answering/.test(status) && status.includes(METRICS[KEY].label) && status.includes(tilesWere), notBusy = !paneBusy("map") && mapLanded() && treemapShown.value.F.sizeLabel === tilesWere;
+      const [next, next2, next3] = fresh(), t0 = performance.now();
+      pick(next);
+      const nextAsked = goesAtOnce(next, t0), lineDown = !/unknown derivation/.test(line());
+      pick(KEY); await pause(300); paint();
+      const backQuiet = countOf(KEY) === 1 && /unknown derivation/.test(line());
+      languageLanded(); paint();
+      const askedAfterTable = await until(() => { paint(); return countOf(KEY) === 2; }, 5000);
+      pick(DOWN);
+      const downSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "down"; }, 5000) && /not answering/.test($("status").textContent);
+      const t1 = performance.now(); pick(next2);
+      const notHeld = goesAtOnce(next2, t1);
+      pick(BROKE);
+      const failedSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "failed"; }, 5000) && /failed/.test($("status").textContent) && /rigged: the server failed/.test(line());
+      const n1 = countOf(BROKE), againBroke = await until(() => { paint(); return countOf(BROKE) > n1; }, 6000), t2 = performance.now();
+      pick(next3);
+      const notHeld2 = goesAtOnce(next3, t2);
+      pick(DOWN); const n2 = countOf(DOWN), againDown = await until(() => { paint(); return countOf(DOWN) > n2; }, 6000);
+      // the other stores: a server's failure is asked again, a refusal stands
+      const rigStore = async (group, url) => {
+        const hits = [], f0 = window.fetch;
+        window.fetch = (u, o) => { if (String(u).startsWith(url)) { hits.push(1); return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed" }), { status: 500 })); } return f0(u, o); };
+        try {
+          pick(was.size); $("mapGroup").value = group; $("mapGroup").dispatchEvent(new Event("input")); paint();
+          const first = await until(() => { paint(); return hits.length >= 1; }, 15000);
+          const again = await until(() => { paint(); return hits.length >= 2; }, 7000);
+          return first && again;
+        } finally { window.fetch = f0; }
+      };
+      for (const k of Object.keys(_superCache)) { delete _superCache[k]; }
+      const superAgain = await rigStore("super", "/superclusters?");
+      ok = refused && once && saidThere && statusOk && notBusy && !!next && !!next3 && nextAsked && lineDown && backQuiet && askedAfterTable && downSaid && notHeld && failedSaid && againBroke && notHeld2 && againDown && superAgain;
+      note = "refused " + refused + " · asked once in 9 s " + once + " (" + countOf(KEY) + ") · its words at the pane " + saidThere + " · the status line (" + status + ") " + statusOk + " · nothing waits, the last frame stands " + notBusy + " · the next input's ask at once " + nextAsked + " · the line came down " + lineDown + " · back on it nothing asked, its words again " + backQuiet + " · the table moved, asked again " + askedAfterTable
+        + " · no reply: said " + downSaid + ", holds nothing back " + notHeld + ", asked again " + againDown + " · a server's failure: said " + failedSaid + ", asked again " + againBroke + ", holds nothing back " + notHeld2 + " · the sets' store asks a failure again " + superAgain;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      window.fetch = was.fetch;
+      TILES.forEach(k => { delete METRICS[k]; });
+      metricBoxes(); deriveRefusalsDrop();
+      for (const k of Object.keys(_superCache)) { delete _superCache[k]; }
+      $("mapGroup").value = was.group; $("mapGroup").dispatchEvent(new Event("input"));
+      pick(was.size); Object.assign(_dockOpen, was.dock); paint();
+    }
+    log(ok, "a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; no reply says the server is not answering, a server's failure says it failed, each asked again and holding no other ask back", note);
   });
   await step("a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", async () => {
     const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole on the pane that asked for them";
@@ -5089,6 +5296,61 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally { window.fetch = fetch0; }
     log(ok, "a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", note);
+  });
+
+  await step("a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true;
+      const nf = chipOf({ key: "netflow", id: _indSeq++, color: pickIndColor(), period: 21 }), ibs = chipOf({ key: "ibs", id: _indSeq++, color: pickIndColor() }), s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50 }), atr = chipOf({ key: "atr", id: _indSeq++, color: pickIndColor(), period: 14 });
+      activeInds.push(nf, ibs, s50, atr); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(x => x.dataset.act === act && x.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const P = "buy.0.while.0", S = "sell.0.while.0", row = () => d.rule.buy[0].while[0];
+      set(P, "sec", "grp:sector");
+      const answered = await until(() => { flush(); const os = el(P, "chip"); return !!os && ![...os.options].some(o => /asking the server/.test(o.textContent)); }, 20000);
+      const opts = [...el(P, "chip").options], of = x => opts.find(o => o.value === String(x.id));
+      const words = await Promise.all([nf, ibs, s50, atr].map(x => fetch("/vocab?group=1&s=" + encodeURIComponent(indSpecLine(x, 0, 10))).then(r => r.json()).then(j => j.group)));
+      const sameAsServer = [nf, ibs, s50, atr].every((x, i) => { const o = of(x); return !!o && o.disabled === !!words[i].refused && (!words[i].refused || o.textContent.includes(words[i].refused)); });
+      const offered = !of(nf).disabled && !of(ibs).disabled && !of(s50).disabled && of(atr).disabled && words[0].take === "sum" && words[1].take === "mean" && words[2].take === "line";
+      const everyKind = [];
+      for (const [gk] of GROUP_KINDS) {                                         // the same set for every subject kind: what a group takes is the line's, whichever group
+        set(P, "sec", "grp:" + gk); flush();
+        const os2 = [...el(P, "chip").options];
+        everyKind.push([nf, ibs, s50, atr].every((x, i) => { const o = os2.find(o2 => o2.value === String(x.id)); return !!o && o.disabled === !!words[i].refused; }));
+      }
+      set(P, "sec", "grp:sector"); flush();
+      const allKinds = everyKind.length === GROUP_KINDS.length && everyKind.every(Boolean);
+      set(P, "chip", String(nf.id));
+      await until(() => { flush(); return !!refSpec(row()) && rowVocab(row()) !== undefined; }, 20000);
+      const spec = refSpec(row()), wrote = /^gvalue~g.*\(\$netflow:21\)/.test(spec), v = rowVocab(row()), readable = !!v && !v.refused;
+      const sp2 = indSpecLine(s50, 0, 10), rowS = Object.assign({}, row(), { chip: s50.id }), specS = refSpec(rowS), overLine = specS === sp2 + "(group" + grpTag(row().grp) + ")";
+      set(P, "what", "above"); await until(() => { flush(); return !!el(P, "num"); }, 10000); set(P, "num", "0"); set("buy.0", "exec", "next_open");
+      set(S, "sec", "grp:sector"); await until(() => { flush(); const os = el(S, "chip"); return !!os; }, 10000); set(S, "chip", String(nf.id));
+      const sRow = () => d.rule.sell[0].while[0];
+      await until(() => { flush(); return rowVocab(sRow()) !== undefined; }, 20000);
+      set(S, "what", "below"); await until(() => { flush(); return !!el(S, "num"); }, 10000); set(S, "num", "0"); set("sell.0", "exec", "next_open");
+      const full = indSpec(d, 0, 10);
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(full)).then(x => x.json());
+      const said = r.error || ((r.meta || {})[full] || {}).error, trades = ((r.rects || {})[full] || []).length, runs = !said && trades > 0;
+      const sentence = ruleText(d), inWords = /net flow 21/.test(sentence);
+      const cj = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json()), j = cj.candles.findLastIndex(x => !x.forming) - 8, at = cj.candles[j].tEnd;   // a candle whose window holds no newest candle: that one's version is the store's and the cube's seam
+      const col = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const dv = await fetch("/derive?name=" + encodeURIComponent("$netflow:21") + "&set=" + row().grp.set + "&b=" + at + "&win=-21&res=1D").then(x => x.json());
+      const secOf = t => (INSTR[t] && INSTR[t].sector) || null, peers = Object.entries(dv.values || {}).filter(([t, x]) => typeof x === "number" && secOf(t) === secOf(ID.AAPL));
+      const handSum = peers.reduce((m, [, x]) => m + x, 0), servedV = ((col.cols || {})[spec] || [])[j], byHand = servedV != null && peers.length > 20 && Math.abs(servedV - handSum) <= 1e-6 * Math.max(1, Math.abs(handSum));
+      ok = answered && offered && allKinds && sameAsServer && wrote && readable && overLine && runs && inWords && byHand;
+      note = "the sector's net flow on AAPL's chart " + servedV + " vs its " + peers.length + " members' sum by hand " + handSum + " " + byHand + " · every subject kind the same set " + allKinds + " · the menu answered " + answered + " · offered net flow, IBS and SMA, ATR greyed " + offered + " · every option as the server says " + sameAsServer + " (" + (words[3].refused || "").slice(0, 50) + ") · the row writes " + String(spec).slice(0, 70) + " " + wrote + " · its words " + readable + " · an SMA over the group's line " + overLine + " · it runs on the engine: " + trades + " trades " + (said || "") + " · the sentence " + sentence.slice(0, 80);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
+    log(ok, "a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", note);
   });
 
   await step("picking a row's line keeps how it is read: its rank, its word and its number stay when the new line's words hold them, and a word they do not hold asks to be chosen and sends nothing", async () => {
@@ -5549,10 +5811,12 @@
       const rc = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], specC = refSpec(rc), wordsC = refWords(rc), recC = grpRecipe(rc.grp);
       const clusterOk = mountedC && specC === "group" + grpTag(rc.grp) && recC && recC.window === 63 && recC.res === $("cmWinRes").value && recC.set === $("mapUniverse").value && /^its cluster \(S&P 500 .* 63 .* 1 day\)'s line/.test(wordsC);
       // the object of a group row: a one-series indicator over the SAME cluster's line (the ATR, whole candles, and the candle's parts are not offered)
-      await settle(P); set(P, "what", "above");   // the line's words from the server first: the object list follows the word
-      const objO = [...el(P, "obj").options].map(o => o.value), objOffered = objO.includes(String(s50.id)) && !objO.includes(String(atr.id)) && !objO.includes("candle");
+      await settle(P); set(P, "what", "above"); await settle(P);   // the line's words from the server first: the object list follows the word
+      const objO = [...el(P, "obj").options].map(o => o.value), objOffered = objO.includes(String(s50.id)) && !objO.includes(String(atr.id)) && !objO.includes("candle") && !objO.includes("num");   // its bare line is its own base: no number against it
       set(P, "obj", String(s50.id));
       const rc2 = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], objOk = objOffered && !!rc2.obj && refSpec(rc2.obj) === "sma:50(group" + grpTag(rc2.grp) + ")" && /its cluster .*'s SMA 50/.test(refWords(rc2.obj)) && !!recipeOf(d).rule.buy[0].while[0].obj.grp;
+      set(P, "chip", String(s50.id)); await settle(P); set(P, "what", "above"); await settle(P);   // a machine over the line: a number and the line itself both say something against it
+      const objM = [...el(P, "obj").options].map(o => o.value), machineOk = objM.includes("num") && objM.includes("gline");
       // THE BASKET SUBJECT: the universe, the measure (the language's), its number, its size, the box count
       set(P, "sec", "grp:basket");
       const fB = fields(P), afterB = fB.slice(fB.indexOf("sec") + 1, fB.indexOf("chip")).join();
@@ -5582,8 +5846,8 @@
       const R = recipeOf(d); _savedStrats["_probe"] = R; const d2 = addSaved("_probe"); delete _savedStrats["_probe"];
       const back = d2.rule.buy[0].while[0], kept = refSpec(back) === rowSpec && back.rank === "gin" && !!back.grp && back.grp.g === "sector" && !!R.rule.buy[0].while[0].grp;
       activeInds.splice(activeInds.indexOf(d2), 1);
-      ok = subjOk && clusterOk && objOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
-      note = "the three group subjects offered after the universes " + subjOk + " · cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")" + " · its line above SMA 50 over the same cluster's line as the object " + objOk
+      ok = subjOk && clusterOk && objOk && machineOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
+      note = "the three group subjects offered after the universes " + subjOk + " · cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")" + " · its line above SMA 50 over the same cluster's line as the object, no number " + objOk + " · a machine over it takes a number and the line " + machineOk
         + " · basket: universe, measure, number, size, box count; ret:21 cut every 10 " + basketOk + " · read as its rank inside its sector: the group's controls after the read-as " + gAfter + " · as written " + !!srv + " · said " + said
         + " · AAPL's place among " + peers.length + " " + mySec + " names by SMA 50: served " + served + " by hand " + hand + " " + placeOk + " · trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " · the recipe keeps the grouping " + kept;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }

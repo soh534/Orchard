@@ -63,6 +63,8 @@ import env                                               # before any native lib
 import bisect
 import collections
 import copy as _copy
+import hashlib
+import json
 import sys
 
 import candle_strategy as CS
@@ -74,6 +76,7 @@ import simulate as S
 import stepwise as SW
 import swings as _sw
 import exchange_time as XT
+from memo import Memo
 
 UP = ("upturn", "breakup")                                    # the events on the way up: a buy rests as a stop, a sell as a limit
 
@@ -426,6 +429,17 @@ def _sources(rule):
     return swing, value
 
 
+def group_word(spec):
+    """HOW A GROUP'S ROW TAKES A LINE, the one word the menu reads (2026-11-04): {"take": 'line' | 'sum' | 'mean', "form": the row's spec} or {"refused": the words}. The line must be one a rule can
+    read at all. What a group takes is the line's, whichever group, so one answer serves every group: the form holds {T} where the group's tag goes, where it lives left to the row: a line of prices
+    over the group's own line, any other the group's value of it."""
+    try:
+        take = RL.group_take(spec)
+    except ValueError as e:
+        return {"refused": str(e)}
+    return {"take": take, "form": "%s(group{T})" % spec if take == "line" else "gvalue{T}(%s)" % spec}
+
+
 def vocabulary(spec, chart=None):
     """What a rule can say with an indicator, as the engine reads it (2026-10-05) - the one list the editor offers: its family's words
     (rules.vocabulary) and what it measures on the chart `chart` (rules.measures: the editor offers as a word's line the other indicators
@@ -547,6 +561,7 @@ def _stepped(c, j):
 
 class Rule(CS.CandleStrategy):
     """The strategy chip over one name (see the module head)."""
+    drawn = True                                                    # a chart reads its candles (cols); a book's piece does not
 
     def __init__(self, name, rule, chart_res="1D", member_lines=False):
         ex = lines_of(rule, chart_res, name)
@@ -606,7 +621,6 @@ class Rule(CS.CandleStrategy):
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
         self._ev = {}
         self._i = -1
-        self._bars = []
         self._pos = None                                            # the position the book holds at this decision (matcher.position) - read, never kept
         self._last = None                                           # the last position it closed (matcher.last_closed)
         self._held_q = 0.0                                          # what the fills drawn so far hold: the chart's position column
@@ -983,16 +997,17 @@ class Rule(CS.CandleStrategy):
         nx = self.ex.moment == "next_open"
         for c in self._new_candles(door):
             bar = self._step(c)
-            self._bars.append({"i": bar["i"], "date": bar["date"], "start": c.get("dateStart", c.get("date")), "t": c["t"], "t_end": c["t_end"]})
-            while k < len(fills) and self._in(fills[k], self._bars[-1]):
+            on_candle = {"t": c["t"], "t_end": c["t_end"]}
+            while k < len(fills) and self._in(fills[k], on_candle):
                 self._draw_fill(fills[k], bar["i"])
                 k += 1
             if nx:
                 self._decide_close(st, "next_open")
-            self.cols["date"].append(bar["date"])
-            self.cols["t"].append(bar["t"])
-            self.cols["t_end"].append(bar["t_end"])
-            self.cols["pos"].append(1 if self._held_q > 1e-12 else 0)
+            if self.drawn:                                          # what the chart draws of a candle: a book's piece holds its own facts, its fills and its state, nothing per candle
+                self.cols["date"].append(bar["date"])
+                self.cols["t"].append(bar["t"])
+                self.cols["t_end"].append(bar["t_end"])
+                self.cols["pos"].append(1 if self._held_q > 1e-12 else 0)
         for f in fills[k:]:
             self._draw_fill(f, self._i + 1)
         now = door.now()
@@ -1061,9 +1076,10 @@ class Rule(CS.CandleStrategy):
         return out
 
 
-def rule_runs(name, rule, res="1D", cal=None, mode="auto", member_lines=False):
-    """The strategy chip's run over one name on a chart of `res` candles - not yet run (simulate.Run)."""
+def rule_runs(name, rule, res="1D", cal=None, mode="auto", member_lines=False, drawn=True):
+    """The strategy chip's run over one name on a chart of `res` candles - not yet run (simulate.Run). `drawn` False: a book's piece, no chart reads its candles."""
     stg = Rule(name, rule, res, member_lines)
+    stg.drawn = drawn
     return [S.Run(stg, [name], cal, mode, stg.ex.matcher_unclear)]
 
 
@@ -1074,6 +1090,217 @@ def run_rule(name, rule, source, cal=None, res="1D", end=None, mode="auto"):
     for r in runs:
         r.go(source, end)
     return [CS.said(r) for r in runs]
+
+
+class Reads:
+    """WHAT A RUN OF A RULE OVER EACH OF ITS NAMES READ BEFORE A MOMENT (2026-11-04, A RUN IS MADE IN PIECES): a piece's identity, by the rule's rows, so it is kept by what it read and never
+    by the world's version: the name's own candles at each size the rule reads and those of every security a row names (world.cells_id's read); the name's place in the rule's universe at each
+    of those candles; and for a row over a set - a rank, a breadth, a group's fact, the lifelong clusters - that set's candles and who was in it (world.set_id). A new candle past the moment moves
+    none of it. A line this cannot say what it reads answers with the world's version: never held across a rebuild, never wrong."""
+
+    def __init__(self, rule, names, res):
+        self.rule, self.res = rule, res
+        self.sizes = read_sizes(rule, res)
+        lines = [s_ for c in _clauses(rule) for s_ in _reads(c)]
+        self.others = sorted({t for s_ in lines for t in I.securities(s_) if t is not None and not self._over_set(s_)})
+        self.sets, self.opaque = set(), False
+        for s_ in lines:
+            kind = self._set_of(s_)
+            if kind is not None:
+                self.sets.add((kind, word_res(s_, res)))
+        u = rule.get("universe") or {}
+        if "lineages" in u:
+            self.sets.add((u["lineages"]["set"], u["lineages"]["res"]))
+        self.kind = u.get("kind")
+        self.names = [t for t in names if not str(t).startswith(_sel().GROUP_SIGN)]
+        self._at = Memo(64)                                         # every stage of every piece reads at the same few moments
+
+    @staticmethod
+    def _over_set(s_):
+        return I.universe_line(s_) is not None
+
+    def _set_of(self, s_):
+        """The set a line reads, or None for a line of its own security's candles. A line over a set this cannot name: the world."""
+        if not self._over_set(s_):
+            return None
+        import breadth as _br
+        import group_facts as _gf
+        import rank as _rk
+        base = I.split_source(s_)[0]
+        got = _rk.split(base) if _rk.is_spec(base) else None
+        if got is not None:
+            return got[0]
+        if _br.is_spec(base):
+            return _br.split(base)[1]
+        g = _gf.split(base) if "~g" in base else None
+        if g is not None and isinstance(g[1], dict) and g[1].get("set"):
+            return g[1]["set"]
+        u = self.rule.get("universe") or {}
+        if I.LINEAGE_RANK in base and "lineages" in u:
+            return u["lineages"]["set"]
+        self.opaque = True
+        return None
+
+    def _column(self, at):
+        """Everything every piece's identity needs at the moment `at`, read once: {size: (its candles' rows by name, the matrix)}, and the sets' identities."""
+        hit = self._at.get(at)
+        if hit is not None:
+            return hit
+        import candles as _c
+        import dataset_query as dq
+        import numpy as np
+        import world as W
+        ds = dq._load()
+        first, ids = int(ds["matrix"]["starts"][0]), self.names + [t for t in self.others if t not in self.names]
+        cal = XT.Calendar.xnys()
+
+        def ended_by(size):                                         # the end of the candles ended by the moment: what a run decided on before it, never the candle it lies in
+            s_ = XT.slot_at(cal, at - 1, size, _c.SESSION)
+            return at if s_ is None or s_[1] <= at else int(s_[0])
+        rows = {}
+        for size in self.sizes:
+            M = W.matrix(ds, "full", dq.FLOOR, size, first, ended_by(size), _c.SESSION, ids=ids)
+            rows[size] = (M, W.read_ids(M, M.m), M.m)
+        sets = sorted((kind, size, W.set_id(W.matrix(ds, kind, dq.FLOOR, size, first, ended_by(size), _c.SESSION))) for kind, size in self.sets)
+        member = None
+        if self.kind:
+            m0 = rows[self.sizes[0]][0]
+            mem = W.members_of(ds, self.kind, dq.FLOOR)
+            by_t = {m_["t"]: i for i, m_ in enumerate(ds["recs"])}
+            k_d = int(np.searchsorted(ds["matrix"]["ends"], at, side="right"))
+            member = {t: (mem[by_t[t], :k_d].tobytes() if t in by_t else b"") for t in m0.ids}
+        return self._at.put(at, (rows, repr(sets).encode("utf-8"), member, ds["mtime"] if self.opaque else None))
+
+    def first(self):
+        """The world's first moment: where a piece's history begins."""
+        import dataset_query as dq
+        return int(dq._load()["matrix"]["starts"][0])
+
+    def reach(self):
+        """WHERE A PIECE IS KEPT: the laid cells' end (world.laid_through), the least over the sizes its rule reads - the same fact the whole run's identity reads; the tail past it is stepped each time."""
+        import dataset_query as dq
+        import world as W
+        ds = dq._load()
+        return min(W.laid_through(ds, size) for size in self.sizes)
+
+    def whole(self, cut):
+        """THE IDENTITY OF WHAT A WHOLE RUN READ, THROUGH THE MOMENT cut: every name's cells' digests as far as they stand laid (world.laid_through, never a flag saying what is final: a cell rewritten and laid again moves it), its sets, who was in the universe. The run's key, with cut: a rebuild of the world that moved no candle moves nothing, and a reply of the market moves nothing inside its slot (a run decides at closes)."""
+        import candles as _c
+        import dataset_query as dq
+        import numpy as np
+        import world as W
+        ds = dq._load()
+        first = int(ds["matrix"]["starts"][0])
+        ids = self.names + [t for t in self.others if t not in self.names]
+        h = hashlib.blake2b(digest_size=16)
+        through = lambda size: max(first, min(int(cut), W.laid_through(ds, size)))
+        if ids:
+            for size in self.sizes:
+                M = W.matrix(ds, "full", dq.FLOOR, size, first, through(size), _c.SESSION, ids=ids)
+                h.update(W.read_ids(M, M.m).tobytes())
+        for kind, size in sorted(self.sets):
+            h.update(W.set_id(W.matrix(ds, kind, dq.FLOOR, size, first, through(size), _c.SESSION)).encode("utf-8"))
+        if self.kind:
+            mem, by_t = W.members_of(ds, self.kind, dq.FLOOR), {m_["t"]: i for i, m_ in enumerate(ds["recs"])}
+            h.update(np.asarray(mem)[[by_t[t] for t in self.names if t in by_t]].tobytes())
+        h.update(repr(ds["mtime"] if self.opaque else None).encode("utf-8"))
+        return h.hexdigest()
+
+    def of(self, name, at):
+        """The identity of what `name`'s run read before the moment `at`."""
+        rows, sets, member, world = self._column(int(at))
+        h = hashlib.blake2b(sets, digest_size=16)
+        h.update(repr(world).encode("utf-8"))
+        for size in self.sizes:
+            M, ids, _k = rows[size]
+            for t in [name] + self.others:
+                i = M.row.get(t)
+                if i is not None:
+                    h.update(ids[i].tobytes())
+        if member is not None:
+            h.update(member.get(name, b""))
+        return h.hexdigest()
+
+
+def piece_key(rule, name, res):
+    """A PIECE'S KEY: the rule as it decides over `name` at `res`. Its slots are no part of it: how many a book holds is the book's accounting, never a decision of one name."""
+    return ("rule-piece", json.dumps({k: v for k, v in rule.items() if k != "slots"}, sort_keys=True, default=str), str(name), str(res))
+
+
+def kept_piece(key, make, name, reads, source, end):
+    """The run of one name make() builds, kept when made and continued by what it read (kept.piece; reads: Reads)."""
+    import kept as KP
+    return KP.piece(key, make, source, reads.first(), reads.reach(), lambda t: reads.of(name, t), end)
+
+
+def run_piece(name, rule, reads, source, cal, res, end):
+    """One name's run of a rule, kept -> rule_runs' run, as run_rule says it."""
+    member = getattr(source, "member_lines", False)
+    return [CS.said(kept_piece(piece_key(rule, name, res), lambda: rule_runs(name, rule, res, cal, "auto", member_lines=member, drawn=False)[0], name, reads, source, end))]
+
+
+def _rig_reads(chk):
+    """What a piece read, on a hand world of real slots: what moves its identity and what does not."""
+    import candles as _c
+    import dataset_query as dq
+    import numpy as np
+    import world as W
+    cal = XT.Calendar.xnys()
+    size = XT.size_named(1, "day")
+    sl = XT.slots(cal, 1704067200 * 10 ** 9, 1704067200 * 10 ** 9 + 40 * 86400 * 10 ** 9, size, _c.SESSION)[:12]
+    st, en = np.array([a_ for a_, _b in sl], dtype=np.int64), np.array([b_ for _a, b_ in sl], dtype=np.int64)
+    names = ["A", "B", "S"]
+    base = lambda: {f: 10.0 + np.arange(36, dtype=float).reshape(3, 12) for f in ("o", "h", "l", "c", "vw", "v")}
+    member0 = np.ones((3, 12), dtype=bool)
+    at = int(en[7])
+    plain = {"buy": [{"while": [{"src": "close~s/%s" % size, "what": "above", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}],
+             "sell": [{"while": [{"src": "close~s/%s" % size, "what": "below", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
+    ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(close))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
+              "sell": [{"while": [{"src": "rank~usp500(sma:3(close))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
+    saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through)
+
+    def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True):
+        M_ = member0 if member is None else member
+        mk = W.hand(names, st, en, cols or base(), M_, size)
+        W.matrix = lambda ds, kind, floor, size_, a, b, parts, ids=None, flow=False: mk(ds, kind, floor, size_, a, b, parts, ids if ids is not None else None)
+        W.members_of = lambda ds, kind, floor: M_
+        dq._load = lambda: {"matrix": {"starts": st, "ends": en}, "mtime": version, "recs": [{"t": t_} for t_ in names]}
+        _c.known_by = lambda t: (int(t), stamp)
+        W.laid_through = (lambda ds_, size_: int(en[10])) if held else saved[4]   # the cube's end, or the world's own answer where no cube holds the size
+        R = Reads(rule, ["A", "B"], size)
+        return {t_: R.of(t_, at) for t_ in ("A", "B")}, R.whole(int(en[-1]))
+    try:
+        p0, w0 = ids(plain)
+        p_slots, w_slots = ids(dict(plain, slots=5))
+        chk("WHAT A PIECE READ: its slots are nothing to it, and a rebuild of the world that moved no candle moves neither a piece nor the whole run",
+            p_slots == p0 and ids(plain, version="another version") == (p0, w0) and piece_key(plain, "A", size) == piece_key(dict(plain, slots=5), "A", size) and piece_key(plain, "A", size) != piece_key(plain, "B", size), (p0, p_slots))
+        moved = lambda i_, j_: (lambda b_: (b_["c"].__setitem__((i_, j_), 999.0), b_)[1])(base())
+        later, w_later = ids(plain, moved(0, 9))
+        chk("...a candle past the moment it is kept at moves no piece, and the whole run's identity moves", later == p0 and w_later != w0, (later, p0))
+        a_moved, _w = ids(plain, moved(0, 3))
+        chk("...its own candle before that moment moves its own piece alone", a_moved["A"] != p0["A"] and a_moved["B"] == p0["B"], a_moved)
+        s_moved, _w = ids(plain, moved(2, 3))
+        chk("...a candle of a security a row names moves every piece that reads it", s_moved["A"] != p0["A"] and s_moved["B"] != p0["B"], s_moved)
+        left = member0.copy()
+        left[0, 2] = False
+        m_moved, _w = ids(plain, member=left)
+        chk("...its own place in the universe before that moment moves its own piece alone", m_moved["A"] != p0["A"] and m_moved["B"] == p0["B"], m_moved)
+        r0, _w = ids(ranked)
+        r_moved, _w = ids(ranked, moved(1, 3))
+        r_later, _w = ids(ranked, moved(1, 9))
+        chk("...a row over a set reads the set: any member's candle before that moment moves every piece, one past it none", r_moved["A"] != r0["A"] and r_moved["B"] != r0["B"] and r_later == r0, (r_moved, r0))
+        _p, w_reply = ids(plain, stamp="a newer reply")
+        _p, w_under = ids(plain, moved(0, 11))
+        chk("...the whole run's identity reaches as far as the cells stand laid: a reply of the market, or a candle past them moving, moves nothing; a laid cell rewritten, however near the end, moves it", w_reply == w0 and w_under == w0 and ids(plain, moved(0, 9))[1] != w0, (w_reply, w_under, w0))
+        _p, w_none = ids(plain, held=False)
+        reach_none = Reads(plain, ["A", "B"], size).reach()
+        _p, w_rebuilt = ids(plain, version="another version", held=False)
+        _p, w_last = ids(plain, moved(0, 11), held=False)
+        _p, w_first = ids(plain, moved(1, 0), held=False)
+        chk("...AT A SIZE NO CUBE HOLDS, by the world's own answer (the end of its last candle): a piece is kept that far, a rebuild moves nothing, and any candle moving moves the whole run's identity, the newest too",
+            reach_none == int(en[-1]) and w_rebuilt == w_none and w_last != w_none and w_first != w_none, (reach_none, w_none, w_last))
+    finally:
+        W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through = saved
 
 
 def _rig_end(cal, d):
@@ -1089,6 +1316,7 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
+    _rig_reads(chk)
 
     def XR(rule, entry, exit, stop=None, unclear=None):
         """A rule whose buy lines act `entry` and sell lines `exit` - the rigs' rules are about their words (each line states its execution)."""

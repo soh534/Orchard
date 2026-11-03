@@ -90,6 +90,11 @@ def _client_gone(sock):
         return True
 
 
+def _lines_in_names(strategies):
+    import lines as _lines
+    return _lines.in_names(strategies)
+
+
 class _Drops:
     """A CANCEL REACHES THE WORK (2026-11-04, the task system's law in the server): while a child works on an ask the worker's thread is
     blocked on the child and nobody reads the page's connection, so a page that dropped its ask left the child working for nobody (a pane's
@@ -1232,7 +1237,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     got = _ss.delete(name)
                 else:
                     raise ValueError("/saved?do=save or do=delete, with a name")
-                self._reply(json.dumps({"strategies": got}).encode(), code=200)
+                self._reply(json.dumps({"strategies": _lines_in_names(got)}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
@@ -1954,7 +1959,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/saved"):                # the saved strategies, in name order (library/saved_strategies.py)
             import saved_strategies as _ss
             try:
-                self._reply(json.dumps({"strategies": _ss.every()}).encode(), code=200)
+                self._reply(json.dumps({"strategies": _ss.served()}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
@@ -1991,7 +1996,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rule_strategy as _rs
             q = parse_qs(urlparse(self.path).query)
             try:
-                self._reply(json.dumps({"words": _rs.vocabulary((q.get("s") or [""])[0], (q.get("chart") or [None])[0])}).encode(), code=200)   # chart = the chart's security: what a line measures there
+                self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])} if (q.get("group") or [""])[0] else {"words": _rs.vocabulary((q.get("s") or [""])[0], (q.get("chart") or [None])[0])}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return

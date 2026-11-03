@@ -72,7 +72,7 @@ library/ingest.py                        day-word          10
 library/kept.py                          day-api            1
 library/matcher.py                       day-api            3
 library/profiles.py                      day-word           3
-library/rule_strategy.py                 day-key            3
+library/rule_strategy.py                 day-key            2
 library/simulate.py                      day-word           1
 library/sp500_universe.py                day-api            1
 library/sp500_universe.py                day-key            5

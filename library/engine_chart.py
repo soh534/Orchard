@@ -355,12 +355,10 @@ _LINES = Memo(8)                                               # a cluster's lin
 def _line_source(group, source):
     """The members' data with the group's line beside them - the line the chart draws (group_line.records: the world matrix, one rule at
     every size), its closes alone."""
-    import dataset_query as dq
     import basket_strategy as BS
     import group_line as GL
     import selection as _sel
-    ds = dq._load()
-    key = (_sel.encode(group["recipe"]), group["avg"], group.get("born"), ds["mtime"], id(source) if source is not None else None)
+    key = (_sel.encode(group["recipe"]), group["avg"], group.get("born"), GL.read_id(group["recipe"]), id(source) if source is not None else None)
     ls = _LINES.get(key)
     if ls is None:
         ls = _LINES.put(key, BS.LineSource(source or TL.StoreSource(), BS.LINE, GL.records(group["recipe"], group["avg"]),

@@ -28,6 +28,7 @@ import pickle
 import sys
 import threading
 import time
+import zlib
 import types
 from memo import Memo
 from pathlib import Path
@@ -46,6 +47,8 @@ BACK = 8                                         # trading days before the data'
 _MEM = Memo(48)                                  # (folder, key) -> the entry, the newest last (memo.py: the request threads share it)
 _DISK_BYTES = 4 * 1024 ** 3                       # what the kept runs may take on disk: beyond it the least recently written go (a run of years at 15 minutes is ~9 MB)
 _LOCK = threading.Lock()
+_SWEPT = {}                                      # folder -> when it was last swept
+_SWEEP_EVERY = 60.0
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
 
 
@@ -241,8 +244,8 @@ def load(key, root=None):
         return hit
     p = _path(key, root)
     try:
-        entry = pickle.loads(fileio.read_bytes(p))
-    except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ImportError):
+        entry = pickle.loads(zlib.decompress(fileio.read_bytes(p)))
+    except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ImportError, zlib.error):
         return None
     if entry.get("code") != run_code() or entry.get("key") != key:
         return None
@@ -255,8 +258,11 @@ def put(key, entry, root=None):
     d.mkdir(parents=True, exist_ok=True)
     p = _path(key, root)
     tmp = p.with_name(p.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
-    tmp.write_bytes(pickle.dumps(entry, protocol=pickle.HIGHEST_PROTOCOL))
+    tmp.write_bytes(zlib.compress(pickle.dumps(entry, protocol=pickle.HIGHEST_PROTOCOL), 1))   # a piece's stages repeat its fills: 4 to 1, 3 ms
     fileio.replace(tmp, p)
+    if time.time() - _SWEPT.get(str(d), 0.0) < _SWEEP_EVERY:     # a run of pieces puts hundreds: the folder is read once a minute, never at each
+        return
+    _SWEPT[str(d)] = time.time()
     files = []
     with os.scandir(d) as it:                                  # the folder read once, each entry's stat once (a glob with two stats a file walked thousands of entries at every put)
         for e in it:
@@ -276,10 +282,9 @@ def put(key, entry, root=None):
 
 
 def holds(entry, cal, store=None):
-    """Does a kept entry still hold: no fix logged since it was made touched a file it read, at a session before the day it was kept at."""
-    kept_from = XT.parts_at(cal, entry["keep_at"])[0]                     # the trading day the run was kept at begins
+    """Does a kept entry still hold: no fix logged since it was made touched a file it read, at a session begun before the moment it stands at."""
     for f in cs.fixes_since(entry["seq"], store):
-        if (f["size"], f["scope"]) in entry["files"] and XT.stretch(cal, f["first"], None)[0] < kept_from:
+        if (f["size"], f["scope"]) in entry["files"] and XT.stretch(cal, f["first"], None)[0] < entry["keep_at"]:
             return False
     return True
 
@@ -288,6 +293,60 @@ def keep_moment(cal, latest):
     """The moment a run is kept at, for data reaching `latest`: the start of the trading day BACK days before the last one it reaches."""
     start = XT.parts_at(cal, XT.latest_traded(cal, latest) - 1)[0]       # the trading day the data reaches begins
     return XT.back(cal, start, BACK, _DAY)
+
+
+def stage_moments(first, reach):
+    """WHERE A PIECE IS KEPT, BETWEEN ITS FIRST CANDLE AND THE LAID CELLS' END: the end, and back from it at distances that halve toward it - so a cell moved near the end, which the newest candles do, re-steps a few candles, one long ago a share of the history, and no count of days stands anywhere. (Two moments in a nanosecond of each other are one.)"""
+    first, reach = int(first), int(reach)
+    out, gap = {reach}, reach - first
+    while gap > 1:
+        gap //= 2
+        out.add(reach - gap)
+    return sorted(out)
+
+
+def thinned(stages):
+    """The stages kept as a piece moves on: the newest, and going back only a stage at least twice as far from the newest as the one kept after it - the same halving, whatever the moves."""
+    if not stages:
+        return []
+    newest = stages[-1]["at"]
+    out, age = [stages[-1]], 0
+    for st in reversed(stages[:-1]):
+        a = newest - st["at"]
+        if a >= 2 * age:
+            out.append(st)
+            age = a
+    return out[::-1]
+
+
+def piece(key, make, source, first, reach, read_id, end=None, root=None, store=None):
+    """A PIECE OF A LARGER RUN (2026-11-04, A RUN IS MADE IN PIECES): the run make() builds, carried as far as `source`'s data reaches (to `end`), from the newest stage kept whose cells stand: each stage holds the run at a moment, what
+    it read before that moment (read_id(t)) and the files it read (the store's fix log, for what no digest covers). A moved cell leaves the stages before it standing, and it re-steps from the nearest; the tail past the laid cells' end (`reach`) is stepped each time, never kept. -> the run."""
+    import derivations as D
+    import simulate as S
+    cal = XT.Calendar.xnys()
+    seq = cs.fix_seq(store)
+    entry = load(key, root)
+    stages = (entry or {}).get("stages") or []
+    latest = source.latest()
+    held = []
+    run = None
+    for i in range(len(stages) - 1, -1, -1):
+        st = stages[i]
+        if st["at"] <= latest and st["read"] == read_id(st["at"]) and holds({"keep_at": st["at"], "seq": st["seq"], "files": st["files"]}, cal, store):
+            run, held = S.Run.loads(st["run"]), stages[:i + 1]
+            break
+    if run is None:
+        run = make()
+    want = [t for t in stage_moments(first, min(int(reach), latest)) if not held or t > held[-1]["at"]]
+    tick = lambda k, n, T: D.check()
+    got = run.go(source, end, progress=tick, stages=want)
+    if run.halted is None:
+        files = set(source.files())
+        fresh = [{"at": int(m_), "run": b_, "read": read_id(m_), "seq": seq, "files": files} for m_, b_ in got if not held or m_ > held[-1]["at"]]
+        if fresh:
+            put(key, {"key": key, "code": run_code(), "stages": thinned(held + fresh), "made": time.time()}, root)
+    return run
 
 
 def go(key, make, source, end=None, root=None, store=None):
@@ -475,6 +534,70 @@ def _selftest():
     chk("A RUN KEPT AND CONTINUED IS THE WHOLE RUN: kept at its last decision before day 200 of a run that reached day 250, continued over every candle after - every fill the whole run's (%d), in memory and through the disk" % len(full.books["T"].fills),
         key(kp) == key(full) and key(via_disk) == key(full) and kp.decisions == full.decisions and len(key(full)) > 10, (len(key(kp)), len(key(full))))
     chk("...the kept copy stood at its last decision at or before the moment asked", kp is not part and part.prev > at and S.Run.copy(part) is not None)
+    # A PIECE OF A LARGER RUN (2026-11-04): kept by what it read, whatever else moved
+    with tempfile.TemporaryDirectory() as td_p:
+        root_p, store_p = Path(td_p) / "runs", Path(td_p) / "store"
+
+        class LiveP(TL.Truncated):
+            def latest(self):
+                return self._cut
+
+            def files(self):
+                return set()
+        made_p, moved_at, steps_p = [], [None], []
+
+        def read_id_p(t):
+            return ("the cells before", int(t), moved_at[0] if moved_at[0] is not None and int(t) > moved_at[0] else None)
+
+        def make_p():
+            made_p.append(1)
+            return make()[0]
+        first_p = XT.stretch(cal, days[0]["date"], None)[0]
+        reach_of = lambda i_: XT.stretch(cal, days[i_]["date"], None)[0]
+        go_p = lambda i_, re_: piece(("piece", "T"), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), read_id_p, root=root_p, store=store_p)
+        whole_to = lambda i_: [x for x in key(full) if x[0] < end_of(days[i_]["date"])]
+        on = go_p(250, 240)
+        made_whole = len(made_p) == 1 and key(on) == whole_to(250)
+        ats = [st["at"] for st in load(("piece", "T"), root_p)["stages"]]
+        halving = len(ats) >= 6 and all((ats[-1] - ats[i_]) >= 1.9 * (ats[-1] - ats[i_ + 1]) for i_ in range(len(ats) - 2))
+        _MEM.clear()
+        on2 = go_p(290, 280)
+        continued = len(made_p) == 1 and key(on2) == whole_to(290)
+        _MEM.clear()
+        moved_at[0] = reach_of(279)                                  # a candle just before the newest stage moved: a stage before it stands
+        on3 = go_p(291, 281)
+        near = len(made_p) == 1 and key(on3) == whole_to(291)
+        moved_at[0] = int(first_p) - 1                               # one before every stage: it starts again, the same fills
+        _MEM.clear()
+        on4 = go_p(292, 282)
+        start_over = len(made_p) == 2 and key(on4) == whole_to(292)
+        made_p.clear()
+        moved_at[0] = None
+        before_all = int(first_p) - 20000 * 86400 * 10 ** 9                # every stage moment but the newest few lies before the run's first decision: its later ones are kept all the same
+        go_b = lambda: piece(("piece", "born late"), make_p, LiveP(src, cal, end_of(days[250]["date"])), before_all, reach_of(240), read_id_p, root=root_p, store=store_p)
+        late = go_b()
+        kept_late = load(("piece", "born late"), root_p)["stages"]
+        _MEM.clear()
+        late2 = go_b()
+        chk("A RUN BORN AFTER A STAGE'S MOMENT KEEPS THE STAGES AFTER ITS FIRST DECISION: a moment with no state is passed, it does not stop the rest; asked again it is read, not made",
+            len(kept_late) >= 3 and len(made_p) == 1 and key(late2) == key(late), (len(kept_late), made_p))
+
+        class StoppedP(LiveP):                                       # a run with nothing to decide past its candles, under data that reaches further: an instrument whose life ended
+            def latest(self):
+                return end_of(days[290]["date"])
+        made_p.clear()
+        go_s = lambda: piece(("piece", "stopped"), make_p, StoppedP(src, cal, end_of(days[250]["date"])), first_p, reach_of(280), read_id_p, root=root_p, store=store_p)
+        stopped = go_s()
+        last_at = load(("piece", "stopped"), root_p)["stages"][-1]["at"]
+        stands_at_decision = last_at == stopped.prev
+        moved_at[0] = reach_of(270)                                  # a cell past its last decision moved: nothing it read
+        _MEM.clear()
+        stopped2 = go_s()
+        chk("A STAGE STANDS AT ITS LAST DECISION: what it read ends there, so a cell moved past the run's last decision neither makes it nor writes it again",
+            stands_at_decision and len(made_p) == 1 and key(stopped2) == key(stopped) and load(("piece", "stopped"), root_p)["stages"][-1]["at"] == last_at, (stands_at_decision, made_p, XT.wall(last_at), XT.wall(stopped.prev)))
+        moved_at[0] = None
+        chk("A PIECE OF A LARGER RUN IS KEPT BY WHAT IT READ: made once, fill for fill the whole run; stages at distances that halve toward the laid cells' end; continued from the newest that stands; a cell moved near the end re-steps from the stage before it, no making; one before them all makes it again; every time the same fills",
+            made_whole and halving and continued and near and start_over, (made_p, made_whole, halving, continued, near, start_over, len(ats)))
     # through go(): a source with a latest moment is kept and continued; a fix before the kept day starts it again
     with tempfile.TemporaryDirectory() as td:
         root, store = Path(td) / "runs", Path(td) / "store"
@@ -497,6 +620,12 @@ def _selftest():
         _MEM.clear()
         r3 = go("rig", mk, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
         chk("...after a restart (memory cleared) it continues from the disk: still made once", len(made) == 1 and key(r3) == key(full), len(made))
+        seq0 = cs.fix_seq(store)
+        cs.log_fix(DAY, "T", days[295]["date"], store)
+        day_at = XT.stretch(cal, days[295]["date"], None)[0]
+        chk("A KEPT ENTRY HOLDS BY THE MOMENT IT STANDS AT: a fix of a session already read at its close does not hold, wherever that moment lies; one kept before the session began holds",
+            not holds({"keep_at": end_of(days[295]["date"]), "seq": seq0, "files": {(DAY, "T")}}, cal, store) and holds({"keep_at": day_at, "seq": seq0, "files": {(DAY, "T")}}, cal, store)
+            and not holds({"keep_at": end_of(days[295]["date"]) + 2 * 86400 * 10 ** 9, "seq": seq0, "files": {(DAY, "T")}}, cal, store))
         cs.log_fix(DAY, "T", days[296]["date"], store)              # a correction inside the newest days: after the kept moment (BACK days before the last)
         go("rig", mk, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)
         chk("a fix after the kept day: the kept run still holds", len(made) == 1, len(made))

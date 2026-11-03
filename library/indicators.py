@@ -2175,11 +2175,11 @@ def _same_words(head):
     """A term's head in words: a universe's or a group's fact by what it is; a machine by its name and its numbers; a candle's part by its word; a strategy by what it is."""
     if head.startswith("rule:"):
         return "this rule"
-    fact = re.match(r"^(rank|grank|breadth|group)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
+    fact = re.match(r"^(rank|grank|breadth|group|gvalue)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
     if fact:
         name, n, how, kind = fact.groups()
         among = {"u": dq.UNIVERSE_WORDS.get(kind, kind), "g": "its group", "l": "the lifelong clusters"}[how]
-        return {"rank": "rank in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among}[name]
+        return {"rank": "rank in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among}[name]
     leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
     if leaf:
         return leaf.group(1).upper() + " " + leaf.group(2).replace(",", ", ") + (" " + leaf.group(3) if leaf.group(3) else "")

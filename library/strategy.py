@@ -351,9 +351,10 @@ def _lineage_runs(rule, src, cal, res, end):
         raise ValueError("a lifelong cluster trades at its clustering's candles (%s): this rule decides at %s - write its rows at %s candles" % (XT.words(g["res"]), XT.words(res), XT.words(g["res"])))
     S_ = _ln.Instruments(src, g, avg, cal)
     books, halted = [], None
+    reads = RS.Reads(rule, S_.keys, res)
     for k, key in enumerate(S_.keys):
         derivations.count(k, len(S_.keys))
-        for r in RS.run_rule(key, rule, S_, cal, res=res, end=end):
+        for r in RS.run_piece(key, rule, reads, S_, cal, res, end):
             books.append((key, r["result"].fills))
             if r["result"].halted and halted is None:
                 halted = r["result"].halted
@@ -401,27 +402,35 @@ def _signal_runs(cfg, src, cal, end):
             if len(names) * n_c > RUN_BUDGET:
                 raise ValueError("this strategy over %d names at %s would decide %s times - more than this machine runs in a session; chart larger candles or a smaller universe" % (len(names), XT.words(res), "{:,}".format(len(names) * n_c)))
             books, halted = [], None
+            reads = RS.Reads(rule, names, res)
+            import timeline as TL
             for k, nm in enumerate(names):
                 derivations.count(k, len(names))
-                for r in RS.run_rule(nm, rule, src, cal, res=res, end=end):
+                for r in RS.run_piece(nm, rule, reads, TL.Truncated(TL.StoreSource(), cal, end), cal, res, end):   # each name its own source: what it read is its own
                     books.append((nm, r["result"].fills))
                     if r["result"].halted and halted is None:
                         halted = r["result"].halted
             return books, halted, own
-        runs = RS.run_rule(tk, rule, src, cal, res=res, end=end)
+        runs = RS.run_piece(tk, rule, _one_reads(cfg), src, cal, res, end)  # ONE CHART'S RUN IS A PIECE LIKE A UNIVERSE'S (2026-11-04): a new slot or a memory miss costs a read and what is new, never the whole run again
     elif _engine_strategy(spec):
+        import candle_strategy as CS
+        import rule_strategy as RS
         import swing_strategy as SS
-        base, _costs = I.split_costs(I.split_deriv(spec)[0])
-        base, ex = _ec.split_execution(base)
+        said, _costs = I.split_costs(I.split_deriv(spec)[0])
+        base, ex = _ec.split_execution(said)
         if ex is None:
             raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
         name, ps = I.parse_spec(base)
-        runs = SS.run_swing(tk, name, ps, src, cal, execution=ex, res=res, end=end)
+        sides = len(SS.swing_runs(tk, name, ps, ex, res, cal))
+        reads = _one_reads(cfg)
+        runs = [CS.said(RS.kept_piece(("swing-piece", said, str(tk), str(res), k), lambda k_=k: SS.swing_runs(tk, name, ps, ex, res, cal)[k_], tk, reads, src, end)) for k in range(sides)]
         own = res                                                       # a swing strategy decides at the chart's candles
     else:
         import execution as E
+        import rule_strategy as RS
         kind = "at_close" if cfg.get("signalExec") == "close" else "next_open"
-        r = SI.run_hold(tk, spec, col, cfg.get("side") or "long", src, cal, execution=E.Execution(kind, kind), res=res, end=end)
+        side = cfg.get("side") or "long"
+        r = RS.kept_piece(("hold-piece", spec, str(col), side, kind, str(tk), str(res)), lambda: SI.hold_run(tk, spec, col, side, cal, E.Execution(kind, kind), res), tk, _one_reads(cfg), src, end).result()
         return [(tk, r.fills)], r.halted, res                         # a signal hold decides at the chart's candles
     halted = next((r["result"].halted for r in runs if r["result"].halted), None)
     return [(tk, r["result"].fills) for r in runs], halted, own
@@ -444,7 +453,7 @@ def _netflow_runs(cfg, src, cal, end):
     return list(r.fills.items()), r.halted
 
 
-_RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and dataset version (memo.py: the request threads share it)
+_RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and what it read (memo.py: the request threads share it)
 _BOOKS = Memo(16)                                                # THE BOOK'S FILLS per strategy and data version (book_fills): read by every chart that draws the book's trades
 _FLIGHT = {}                                                     # the books being made now: key -> an Event the other asks of it wait on (book_fills)
 _FLIGHT_LOCK = threading.Lock()
@@ -548,9 +557,50 @@ def _shared_run(key, path, make):
     return m.out
 
 
-def _run_path(cfg):
+def _run_path(kept_as, reads):
     """One file per strategy: the newest run is all that is ever read (its key says what it was made from)."""
-    return paths.KEPT / "books" / ("run_" + hashlib.sha1((str(cfg["spec"]) + "|" + reads_key(cfg)).encode()).hexdigest()[:16] + ".json")
+    return paths.KEPT / "books" / ("run_" + hashlib.sha1((kept_as + "|" + reads).encode()).hexdigest()[:16] + ".json")
+
+
+def _rule_of(cfg):
+    """The rule a book over a universe runs."""
+    import engine_chart as _ec
+    return _ec.split_rule(cfg["spec"], cfg["res"])[0]
+
+
+RUN_READ = None                                                  # a rig's hand identity of what a run read
+
+
+def run_read_id(rule, res, cut):
+    """THE IDENTITY OF WHAT A RUN OVER A UNIVERSE READ THROUGH THE MOMENT cut (rule_strategy.Reads.whole): what its book is kept by, never the world's version."""
+    if RUN_READ is not None:
+        return RUN_READ(rule, res, cut)
+    import rule_strategy as RS
+    import selection as SEL
+    u = rule.get("universe") or {}
+    return RS.Reads(rule, [] if "lineages" in u else SEL.universe_names(u), res).whole(cut)
+
+
+def _one_reads(cfg):
+    """WHAT A RUN ON ONE CHART READS, as rule_strategy.Reads says it: a rule by its rows; a value held above zero, that line at the chart's candles; a swing strategy, its own name's candles at the chart's;
+    net-flow follow, every member's at the chart's, and who was in the set."""
+    import indicators as I
+    import rule_strategy as RS
+    spec, res = str(cfg.get("spec") or ""), cfg["res"]
+    if cfg["strategy"] == "netflow":
+        import netflow_strategy as NF
+        return RS.Reads({"buy": [], "sell": [], "universe": {"kind": "sp500"}}, NF.membership().names, res)
+    if spec.startswith("rule:"):
+        return RS.Reads(_rule_of(cfg), [cfg["ticker"]], res)
+    rows = [] if _engine_strategy(spec) else [{"while": [{"src": I.split_deriv(spec)[0]}]}]
+    return RS.Reads({"buy": rows, "sell": []}, [cfg["ticker"]], res)
+
+
+def one_read_id(cfg, cut):
+    """THE IDENTITY OF WHAT A RUN ON ONE CHART READ THROUGH THE MOMENT cut (Reads.whole): what its run is held by in memory, never the world's version: a rebuild that moved no cell it read keeps it."""
+    if RUN_READ is not None:
+        return RUN_READ(cfg, cfg["res"], cut)
+    return _one_reads(cfg).whole(cut)
 
 
 def _run_kept(path, key):
@@ -583,8 +633,13 @@ def _engine_run(cfg):
     uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
     if uni:
         cfg = _one_run(cfg)
-    cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way - THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
-    key = (dq._load()["mtime"], ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own") + (() if uni else ("ticker", "col", "signalExec", "side")))
+    cut = XT.reach(cal, XT.now_ns(), cfg["res"] if uni else _one_reads(cfg).sizes[0])                                           # the data as it stands: through the slot under way - THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
+    if uni:                                                                                # A RUN IS KEPT BY WHAT IT READ (2026-11-04): a rebuild of the world that moved no candle moves nothing; its slots are the book's accounting, no part of what each name did
+        rule_ = _rule_of(cfg)
+        kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
+        key = (run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), cut, kept_as, str(cfg.get("own")))
+    else:
+        key = (one_read_id(cfg, cut), ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
     hit = _RUNS.get(key)
     if hit is not None:
         return hit
@@ -597,7 +652,7 @@ def _engine_run(cfg):
             return _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)  # net-flow follow decides at the chart's candles
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
-        return _shared_run(key, _run_path(cfg), make)
+        return _shared_run(key, _run_path(kept_as, reads_key(cfg)), make)
     return _RUNS.put(key, make())
 
 
@@ -648,7 +703,7 @@ def book_fills(spec, chart_res):
     cfg = {"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
     ds = dq._load()
     cut = XT.reach(cal, XT.now_ns(), own)
-    key = (ds["mtime"], ("reads", reads_key(cfg)), cut, spec)
+    key = (run_read_id(rule, own, cut), ("reads", reads_key(cfg)), cut, spec)
     hit = _BOOKS.get(key)
     if hit is not None:
         return hit
@@ -1208,9 +1263,14 @@ def _selftest():
         other = _book_kept(pth, (["rig", 2.0], ("reads", "1D"), 1234567890, "rule:x"))
         chk("a book kept on disk is read back whole under its key - instruments, fills, the signals not taken, slots - and not under another key",
             back is not None and back["instruments"] == {"A", "B"} and back["fills"] == out_["fills"] and back["notTaken"] == {"B": 2} and back["slots"] == 2 and other is None, (back, other))
-        global BOOK_FROM
+        one_ = lambda spec_, res_=DAY_: _one_reads({"strategy": "signal", "spec": spec_, "col": spec_, "ticker": "A", "res": res_})
+        chk("WHAT A RUN ON ONE CHART READS: a value held reads its line at the chart's candles, its own name's and any a word names; a swing strategy its own at the chart's; a rule its rows' sizes",
+            one_("ret:21").sizes == [DAY_] and one_("ret:21").names == ["A"] and one_("ret:21").others == [] and one_("ret:21", MO_).sizes == [MO_] and one_("close~sB").others == ["B"]
+            and one_("ret:21~d").names == ["A"] and one_("swturn:10~xnext_open/next_open").sizes == [DAY_] and one_("swturn:10~xnext_open/next_open").others == [] and one_(spec_d).sizes == [DAY_] and one_(spec_d, MO_).sizes == [DAY_], (one_("ret:21").sizes, one_("close~sB").others))
+        global BOOK_FROM, RUN_READ
         asked = []
         real_load, real_from = dq._load, BOOK_FROM
+        RUN_READ = lambda rule_, res_, cut_: "a hand read"
         dq._load = lambda: {"mtime": ("rig", 3.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}}   # a hand world: the key needs its version alone
         BOOK_FROM = lambda spec, res: (asked.append((spec, res)), dict(out_, instruments=["A", "B"]))[1]
         try:
@@ -1287,6 +1347,7 @@ def _selftest():
         again = _shared_run(("k", 1), path_, make_)
         _RUNS.clear()
         fresh = _shared_run(("k", 1), path_, make_)
+        RUN_READ = None
         chk("a run asked again is not made again, and with the memory gone (another process) it is read from the disk, the same", again is got["b"] and len(made) == 1 and fresh[0][0][0] == "X" and fresh[0][0][1][0]["t_end"] == 1 and fresh[0][0][1][0]["price"] == 2.5 and len(fresh[0][0][1]) == 1, (made, fresh))
         was_left = globals()["RUN_LEFT_S"]
         globals()["RUN_LEFT_S"] = 0.05

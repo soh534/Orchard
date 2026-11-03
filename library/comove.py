@@ -759,7 +759,7 @@ def own_candles(tk, kind, res, t0=None, t1=None, progress=None):
     n = int(keep.sum())
     nan = np.full(n, np.nan)
     vol = np.asarray(r["vol"], dtype=np.float64)[keep] if r.get("vol") is not None else nan.copy()
-    return _c.dicts({"start": starts[keep], "end": ends[keep], "o": nan.copy(), "h": nan.copy(), "l": nan.copy(), "c": c[keep], "v": vol, "vw": nan.copy(), "n": np.zeros(n)})
+    return _c.dicts({"start": starts[keep], "end": ends[keep], "o": nan.copy(), "h": nan.copy(), "l": nan.copy(), "c": c[keep], "v": vol, "vw": nan.copy(), "n": np.zeros(n)}, _c.SESSION)
 
 
 def own_meta(tk, kind, res):

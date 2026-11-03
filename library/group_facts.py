@@ -1,14 +1,18 @@
 """GROUP FACTS - WHAT A NAME'S GROUP SAYS, AT EVERY CANDLE (2026-10-23: a condition reads a metric of a subject - the ticker, its
 basket or its cluster; a group's series is the group AS IT STANDS NOW, looked back). The grouping is groups.py's (the treemap's
 own: a cluster of a window, a ranked box by a line, a sector), tagged '~g<recipe>'; the group a name belongs to at each slot of the cut is
-groups.table. Four facts, each one number per name per candle, the one rule at every candle size:
+groups.table. Five facts, each one number per name per candle, the one rule at every candle size:
 
   group~g<T>              THE GROUP'S LINE as it stands at the candle: the rebalanced path of the group's members (group_line's one rule -
                           at each candle's end the level times the mean of the members' close / previous close over the members priced at
                           both; fewer than two: the level stands), scaled to 100 at the candle it is read at, so a machine OVER it reads
                           the group of this candle looked back - sma:50(group~g<T>) is the SMA 50 of today's cluster's own path, ret:21(..)
                           its return over 21 candles. The machines ride inside the fact (the path is this candle's, not a series over
-                          candles); the bare line is 100 wherever the group stepped at the candle, NaN where it did not
+                          candles); the bare line is 100 wherever the group stepped at the candle, NaN where it did not. A candle the group did
+                          not step is an EMPTY BAR to the machine, as the map feeds one for a name's untraded slot; the candles it does know are
+                          scaled to 100 at the last of them. A machine reads the candles it reaches (indicators.reach), a machine without a
+                          reach the path from the group's first candle
+  gvalue~g<T>(line)       ITS GROUP'S VALUE OF A LINE at the candle: its members' values, taken as the line says (rules.group_take: an amount's sum, a rate's mean); a line of prices is read on the group's own line instead
   rank~g<T>(line)         the name's place among ITS GROUP'S members by the line's value at the candle (1 = the largest; equals share the
                           better place; members without a value are not counted - the line as facts.table has it)
   grank~g<T>(line)        ITS GROUP'S place among the groups of the candle, by each group's members' values of the line taken as the line
@@ -36,9 +40,9 @@ import exchange_time as XT
 from memo import Memo
 import groups as _g
 
-NAMES = ("group", "rank", "grank", "breadth")
+NAMES = ("group", "gvalue", "rank", "grank", "breadth")
 _TAG = r"~g([A-Za-z0-9_\-]+)"
-_SPEC = re.compile(r"^(group|rank|grank|breadth)(?::([1-9][0-9]*))?" + _TAG + r"(?:\((.+)\))?$")
+_SPEC = re.compile(r"^(group|gvalue|rank|grank|breadth)(?::([1-9][0-9]*))?" + _TAG + r"(?:\((.+)\))?$")
 _TABLES = Memo(8)                                 # the group facts' tables kept in memory per process (the newest) (memo.py: the request threads share it)
 
 
@@ -65,9 +69,19 @@ def split(spec):
         if inner or not n or int(n) < 2:
             raise ValueError("a group's breadth names its SMA's period: breadth:n~g<grouping>")
         return name, g, int(n)
-    if inner or n:
+    if name == "group" and (n or inner):
         raise ValueError("a group's line is group~g<grouping>; a machine over it goes outside: sma:50(group~g<grouping>)")
-    return name, g, None
+    if name == "gvalue":                                                       # ITS GROUP'S VALUE OF A LINE (2026-11-04, one head with the language): gvalue~g<T>(sum:63(flow)), its members' values at the candle, taken by what the line measures
+        import rules as _rl
+        if not inner or n:
+            raise ValueError("a group's value names its line: gvalue~g<grouping>(line)")
+        if _rl.group_take(inner) == "line":
+            raise ValueError("%s is read on the group's own line: a machine over it goes outside, %s(group~g<grouping>)" % (I.spoken(inner), inner))
+        if I.split_source(inner)[1:] != (None, None) or "~u" in inner or "~g" in inner:
+            raise ValueError("the line a group takes reads each member's own candles: %s names a source" % I.spoken(inner))
+        if I.machine(inner)[2]:
+            raise ValueError("%s draws several lines: a group takes one" % I.spoken(inner))
+    return name, g, inner or None
 
 
 def is_spec(spec):
@@ -96,10 +110,29 @@ def line_of(spec):
         cur = i
 
 
-def _group_line(spec, g, size, parts):
-    """name x slot: the machine chain over each slot's group path (scaled to 100 at the slot), or 100 / NaN for the bare line."""
-    import facts as _f
+def _path_at(cur, prev, ok, rows, j, back):
+    """THE PATH OF THESE MEMBERS AS IT STANDS AT CANDLE j, over the candles a reader reaches back from j (None: from the first): group_line's one rule from the step
+    into the first candle read, scaled to 100 at the last candle known. NaN (an empty bar to a machine) where the group did not step, except the candle before its first step, where its level begins."""
     import group_line as _gl
+    a = 0 if back is None else max(0, j - back + 1)
+    first = max(a - 1, 0)
+    eq = np.full(j - first + 1, np.nan)
+    if j > first:
+        mean = _gl._mean_ratio(cur[rows, first:j], prev[rows, first:j], ok[rows, first:j])
+        valid = ~np.isnan(mean)
+        if valid.any():
+            eq[1:] = np.where(valid, 100.0 * np.cumprod(np.where(valid, np.nan_to_num(mean, nan=1.0), 1.0)), np.nan)
+            begins = int(np.argmax(valid))
+            if begins >= a - first and not (ok[rows, :first].sum(axis=0) >= 2).any():
+                eq[begins] = 100.0
+    eq = eq[a - first:]
+    known = eq[~np.isnan(eq)]
+    return eq / known[-1] * 100.0 if known.size else eq
+
+
+def _group_line(spec, g, size, parts):
+    """name x slot: the machine chain over each slot's group path, or 100 / NaN for the bare line."""
+    import facts as _f
     import indicators as I
     import world as W
     G = _g.table(g, size, parts)
@@ -111,6 +144,10 @@ def _group_line(spec, g, size, parts):
             raise ValueError("%s reads whole candles or draws several lines: it takes no group's line" % o)
         chain.append(o)
         base = i
+    over = "close"
+    for o in reversed(chain):
+        over = o + "(" + over + ")"
+    back = I.reach(over)
     ds = dq._load()
     mx = ds["matrix"]
     first = int(mx["starts"][0])
@@ -133,18 +170,9 @@ def _group_line(spec, g, size, parts):
             rows = np.nonzero(col == k)[0]
             if not len(rows):
                 continue
-            eq = np.full(j + 1, np.nan)
-            if j >= 1:
-                mean = _gl._mean_ratio(cur[rows, :j], prev[rows, :j], ok[rows, :j])       # the steps up to this candle, the one rule
-                valid = ~np.isnan(mean)
-                if valid.any():
-                    gcum = np.cumprod(np.where(valid, np.nan_to_num(mean, nan=1.0), 1.0))
-                    eq[1:] = np.where(valid, 100.0 * gcum, np.nan)
-                    eq[int(np.argmax(valid))] = 100.0
-            if eq[j] == eq[j] and eq[j] > 0:
-                eq = eq * (100.0 / eq[j])                                                # scaled to 100 at the candle read
+            eq = _path_at(cur, prev, ok, rows, j, back)
             if not chain:
-                out[rows, j] = eq[j]
+                out[rows, j] = eq[-1]
                 continue
             v = None
             ms = [I.machine(o)[0] for o in reversed(chain)]                               # innermost first: each feeds the next
@@ -172,6 +200,19 @@ def _within(vals, grp, count):
             vk = v[ok]
             neg_sorted = np.sort(-vk)
             out[ok, j] = np.searchsorted(neg_sorted, -vk, side="left") + 1
+    return out
+
+
+def _taken(vals, grp, count, how):
+    """name x slot -> its group's value at the slot, its members' values taken as the line says (rules.group_take: an amount's sum, a rate's mean); NaN for a name in no group or a group with no member valued."""
+    n, m = vals.shape
+    out = np.full((n, m), np.nan)
+    for j in range(m):
+        col, v = grp[:, j], vals[:, j]
+        for k in range(count[j]):
+            ok = (col == k) & ~np.isnan(v)
+            if ok.any():
+                out[col == k, j] = v[ok].sum() if how == "sum" else v[ok].mean()
     return out
 
 
@@ -233,7 +274,7 @@ def table(spec, size, parts=_c.SESSION):
     name, g, inner = split(core)
     G = _g.table(g, size, parts)
     read = [G["key"]]                                                          # KEPT BY WHAT IT READS (2026-11-04): the grouping's and the lines' own identities, composed
-    if name in ("rank", "grank"):
+    if name in ("rank", "grank", "gvalue"):
         T = _f.table(inner, g["set"], size, parts, _f.MATRIX)
         read.append(T["final"])
     elif name != "group":
@@ -243,7 +284,12 @@ def table(spec, size, parts=_c.SESSION):
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
-    if name == "group":
+    if name == "gvalue":
+        if T["ids"] != G["ids"]:
+            raise RuntimeError("the group table and the line's table disagree on names")
+        import rules as _rl
+        vals = _taken(np.where(T["member"], T["vals"], np.nan), G["group"], G["count"], _rl.group_take(inner))
+    elif name == "group":
         vals = _group_line(base, g, size, parts)
     elif name in ("rank", "grank"):
         if T["ids"] != G["ids"]:
@@ -281,7 +327,7 @@ def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION):
 
 def candles(spec, size, name, t0=None, t1=None, eth="0"):
     parts, _pool = _c.parts_of_eth(eth)
-    return _c.dicts(columns(spec, size, name, t0, t1, parts))
+    return _c.dicts(columns(spec, size, name, t0, t1, parts), parts)
 
 
 def records(spec, name):
@@ -297,11 +343,21 @@ def records(spec, name):
     return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(_rk.SIZES)]
 
 
+def _gf_refused(spec):
+    """A spec a group cannot take: refused in words, naming no spec."""
+    try:
+        split(spec)
+    except ValueError as e:
+        return "~g" not in str(e) or "group~g<grouping>" in str(e)
+    return False
+
+
 def _selftest():
     """Group facts by hand on a matrix built in memory and a hand tree: the group's line scaled to 100 at the candle read and SMA 2 of it
     by hand (the path of THIS candle's group); the rank inside the group and the group's rank among groups; the group's breadth; the
     engine's split (a machine over the group's line stays inside, over a rank it is the engine's); the refusals."""
     import facts as _f
+    from indicators import machine as I_m
     fails = []
 
     def chk(name, cond, note=""):
@@ -330,6 +386,10 @@ def _selftest():
             and split("breadth:2" + T) == ("breadth", g, 2) and line_of("sma:2(group" + T + ")~s/1D") == ([], "sma:2(group" + T + ")")
             and line_of("sma:2(rank" + T + "(close))~s/1D") == (["sma:2"], "rank" + T + "(close)") and line_of("sma:2") is None and split("sma:2") is None)
         L = table("group" + T, "1D")["vals"]
+        Ts = table("gvalue" + T + "(volume)", "1D")["vals"]
+        Tm = table("gvalue" + T + "(ibs)", "1D")["vals"]
+        chk("A LINE THE GROUP TAKES FROM ITS MEMBERS, by what it measures: an amount their sum at the candle (A's group at slot 0: A and B's volume; E in no group there, none), a rate their mean; a line of its own closes goes outside the group's line, refused in words",
+            np.isclose(Ts[0, 0], 4.0) and np.isclose(Ts[1, 0], 4.0) and np.isclose(Ts[2, 0], 4.0) and np.isnan(Ts[4, 0]) and np.isclose(Ts[0, 5], 6.0) and np.isnan(Ts[1, 5]) and _gf_refused("gvalue" + T + "(close)") and _gf_refused("gvalue" + T + "(atr:14)") and split("gvalue" + T + "(volume)") == ("gvalue", g, "volume"), (Ts[:, 0].tolist(), Ts[:, 5].tolist()))
         chk("THE GROUP'S LINE READ AT A CANDLE IS 100 WHERE THE GROUP STEPPED (two members priced at the candle and the one before), NaN where it did not - A and B at slot 2 (B untraded), the first candle (no step yet)",
             L[0, 1] == 100 and L[1, 1] == 100 and np.isnan(L[0, 2]) and np.isnan(L[1, 2]) and L[2, 2] == 100 and np.isnan(L[0, 0]) and np.isnan(L[4, 1]) and L[4, 4] == 100, L.tolist())
         S2 = table("sma:2(group" + T + ")", "1D")["vals"]
@@ -338,6 +398,38 @@ def _selftest():
         want = (100 / step5 + 100) / 2
         chk("SMA 2 OF THE GROUP'S LINE: the path of THIS candle's group (A, C, E at slot 5) scaled to 100 there, its average over the last two candles - by hand",
             abs(S2[0, 5] - want) < 1e-9 and abs(S2[2, 5] - want) < 1e-9 and abs(S2[4, 5] - want) < 1e-9 and np.isnan(S2[1, 5]) and np.isnan(S2[3, 5]), (S2[:, 5].tolist(), want))
+        S3 = table("sma:3(group" + T + ")", "1D")["vals"]
+        step1 = (12 / 10 + 28 / 30) / 2
+        chk("A CANDLE THE GROUP DID NOT STEP IS AN EMPTY BAR TO THE MACHINE: {A, B} at slot 2 (B untraded) has no line, and SMA 3 of it is the mean of the two candles it knows, slot 1's 100 and slot 0's before it - by hand, never the level carried over the empty one",
+            np.isnan(L[0, 2]) and abs(S3[0, 2] - (100 / step1 + 100) / 2) < 1e-9 and abs(S3[1, 2] - (100 / step1 + 100) / 2) < 1e-9 and abs(S3[0, 2] - (100 / step1 + 200) / 3) > 0.5 and S2[0, 2] == 100, S3[:, 2].tolist())
+        Cf = C
+        pv, cu = Cf[:, :-1], Cf[:, 1:]
+        okf = (pv > 0) & (cu > 0)
+        for line in ("sma:2", "sma:3", "ret:1", "sma:2(ret:1)", "ema:2"):
+            spec = line + "(group" + T + ")" if "(" not in line else "sma:2(ret:1(group" + T + "))"
+            read = table(spec, "1D")["vals"]
+            ms = line.replace(")", "").split("(")
+            G = _g.table(g, "1D", _c.SESSION)
+            want = np.full(Cf.shape, np.nan)
+            for j in range(6):
+                for k in range(G["count"][j]):
+                    rows = np.nonzero(G["group"][:, j] == k)[0]
+                    v = None
+                    chain = [I_m(o)[0] for o in reversed(ms)]
+                    for x in _path_at(cu, pv, okf, rows, j, None):
+                        v = None if x != x else float(x)
+                        for m_ in chain:
+                            v = m_.step(v)
+                    if v is not None:
+                        want[rows, j] = v
+            chk("A MACHINE OVER A GROUP'S LINE READS WHAT IT REACHES: " + line + " equal to the path from the group's first candle at every candle and member",
+                np.array_equal(np.isnan(read), np.isnan(want)) and np.allclose(np.nan_to_num(read), np.nan_to_num(want), atol=1e-9, rtol=0), (read.tolist(), want.tolist()))
+        rows_ = np.array([0, 2, 4])
+        chk("WHAT A READER REACHES IS ALL THAT IS MADE: a reach of 2 at slot 5 is two candles, the path from the first six, the same two scaled to 100 at the slot",
+            len(_path_at(cu, pv, okf, rows_, 5, 2)) == 2 and len(_path_at(cu, pv, okf, rows_, 5, None)) == 6 and np.allclose(_path_at(cu, pv, okf, rows_, 5, 2), _path_at(cu, pv, okf, rows_, 5, None)[-2:]))
+        short = table("sma:3(group" + T + ")", "1D")["vals"][0, 5]
+        too_short = [I_m("sma:3")[0].step(float(x)) for x in _path_at(cu, pv, okf, rows_, 5, 2)][-1]
+        chk("THE RIG CATCHES A FALSE REACH: SMA 3 read over two candles has no value where the true read has one", short == short and too_short is None, (short, too_short))
         R = table("rank" + T + "(close)", "1D")["vals"]
         chk("THE RANK INSIDE ITS GROUP by the close: slot 0 - B (30) 1st and A (10) 2nd in theirs, C (11) 1st and D (5) 2nd in theirs, E none; slot 5 - C 30 1st, A 20 2nd, E 6 3rd",
             R[1, 0] == 1 and R[0, 0] == 2 and R[2, 0] == 1 and R[3, 0] == 2 and np.isnan(R[4, 0]) and R[2, 5] == 1 and R[0, 5] == 2 and R[4, 5] == 3 and np.isnan(R[1, 5]), R.tolist())
