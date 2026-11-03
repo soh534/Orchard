@@ -270,6 +270,77 @@
     log(ok, "the pane's window is moments: with the Strategy pane open, a period that moves the chart to a coarser size draws, the window kept, no error", note);
   });
 
+  await step("a cancel reaches the work: an ask the page drops (its connection closed, no cancel sent) stops within a member's candles by the server's own stamp, its job given by the worker; a job already cancelled is never started", async () => {
+    let ok = false, note = "";
+    try {
+      const n = 100 + Math.floor(Math.random() * 800), name = "sum:" + n + "(dollars)", b = lifeEnd();
+      const q = "/derive?" + new URLSearchParams({ name, set: "sp500macro", b: String(b), win: "-21", res: "1D" }).toString();
+      const ctl = new AbortController();
+      fetch(q, { signal: ctl.signal }).catch(() => {});
+      await new Promise(r => setTimeout(r, 700));
+      ctl.abort();
+      const find = async () => { const d = await (await fetch("/asks")).json(); const C = d.clustering || {}; const key = "sum%3A" + n + "%28"; return { running: (C.asks || []).some(a => a.path.includes(key)), done: (C.done || []).filter(a => a.path.includes(key)).pop() }; };
+      let seen = null, s0 = Date.now();
+      while (Date.now() - s0 < 30000) { const f = await find(); if (!f.running && f.done) { seen = f.done; break; } await new Promise(r => setTimeout(r, 100)); }
+      const stopped = seen && seen.stopped_ms != null && seen.stopped_ms <= 1500, gaveJob = seen && /[?&]job=ask-/.test(seen.path);
+      const job = "rig-never-" + n;
+      await fetch("/cancel?job=" + job);
+      const t0 = performance.now();
+      const reply = await (await fetch(q + "&job=" + job)).json();
+      const never = reply.aborted === job, fast = performance.now() - t0 < 1500;
+      ok = stopped && gaveJob && never && fast;
+      note = "dropped: stopped " + (seen ? seen.stopped_ms : "?") + " ms after its cancel, after " + (seen ? seen.wall : "?") + " s, its job the worker's " + gaveJob + " · a job already cancelled: " + JSON.stringify(reply).slice(0, 60) + " in " + Math.round(performance.now() - t0) + " ms";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    log(ok, "a cancel reaches the work: an ask the page drops (its connection closed, no cancel sent) stops within a member's candles by the server's own stamp, its job given by the worker; a job already cancelled is never started", note);
+  });
+
+  await step("at the live edge a pass is superseded only by a landed newer pass or by a person's own move: a pass slower than the clock's step lands, its asks one in flight, the next pass asks where the data reaches then, a hand's move takes over at once", async () => {
+    let ok = false, note = "";
+    const was = { dock: _dockOpen.map, edge: _edge, fetch: window.fetch, cur: _cur.map };
+    const asked = [], gate = { hold: true };
+    try {
+      _dockOpen.map = true; paneSet("map", null); paint();
+      const settled = () => { paint(); const M = treemapModel.value; return !!M && !M.wait && !paneBusy("map"); };
+      await until(settled, 240000);
+      const real = paneRangeT, hi0 = real("map").hi - 300000;   // the frozen world's data never moves on: the rig's edge stands five minutes before its end and moves with the rig's own clock (the page's own tick sets _edge back to the frozen moment)
+      was.range = real;
+      let bump = 0;
+      paneRangeT = k => { const R = real(k); void _edge; return R && k === "map" ? { ...R, hi: hi0 + bump } : R; };
+      const clock = () => { bump += 60000; _edge = _edge + 1; paint(); };
+      _passAt.map = hi0; paint();
+      await until(settled, 240000);
+      const t0 = paneT("map"), size = () => asked.filter(u => u.startsWith("/derive?"));
+      window.fetch = (u, o) => {                                                // every /derive held until the step lets it go: a pass as slow as it needs
+        const s = String(u);
+        if (s.startsWith("/derive?")) { asked.push(s); return new Promise(res => { const go = () => { if (!gate.hold) { res(); } else { setTimeout(go, 50); } }; go(); }).then(() => was.fetch(u, o)); }
+        return was.fetch(u, o);
+      };
+      clock();                                                                  // the clock's step, nothing on its way: a new pass, at the new moment
+      const t1 = paneT("map"), moved = t1 > t0;
+      await until(() => { paint(); return size().length > 0; }, 10000);
+      const n1 = size().length;
+      clock(); const a = paneT("map"); clock(); const b = paneT("map");   // the clock twice more while it is on its way
+      const held = a === t1 && b === t1, noneNew = size().length === n1, oneMoment = size().every(u => u.includes("b=" + t1));
+      gate.hold = false;                                                        // the pass may land
+      const landed = await until(() => { paint(); return paneT("map") > t1; }, 60000);   // landed: the next pass asks where the data reaches now, the minutes between skipped
+      const why = () => { const L = taskLayer(), M = treemapModel.value; return JSON.stringify({ at: _passAt.map, hi: paneRangeT("map").hi, t: paneT("map"), busy: paneBusy("map"), wait: M && M.wait, tasks: Object.values(L.tasks).filter(t => t.pane === "map").map(t => t.key || t.label), queued: L.queued.filter(t => t.pane === "map").map(t => t.key || t.label), jobs: Object.values(_jobs).filter(j => j.pane === "map").map(j => j.label || j.what) }).slice(0, 400); };
+      const whyLanded = landed ? "" : " · why: " + why();
+      const t2 = paneT("map"), skipped = t2 === paneRangeT("map").hi || t2 >= b + 120000;
+      await until(settled, 240000);
+      gate.hold = true;
+      const t3 = paneT("map"), mine = t3 - 7 * 24 * 3600 * 1000;
+      paneSet("map", mine); paint();
+      const hand = paneT("map") === mine || Math.abs(paneT("map") - mine) < 1000;
+      gate.hold = false;
+      ok = moved && held && noneNew && oneMoment && landed && skipped && hand;
+      note = "the clock with nothing on its way moves the pass " + moved + " · with the pass on its way it holds " + held + ", no new asks " + noneNew + " (" + n1 + "), all at its one moment " + oneMoment + " · landed, the next asks where the data reaches " + landed + " " + skipped + whyLanded + " · a hand's move takes over " + hand;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      gate.hold = false; window.fetch = was.fetch; if (was.range) { paneRangeT = was.range; } _edge = was.edge; _cur.map = was.cur; _passAt.map = null; _dockOpen.map = was.dock; paint();
+    }
+    log(ok, "at the live edge a pass is superseded only by a landed newer pass or by a person's own move: a pass slower than the clock's step lands, its asks one in flight, the next pass asks where the data reaches then, a hand's move takes over at once", note);
+  });
+
   await step("6M period: dates + stock & SPY gains", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {

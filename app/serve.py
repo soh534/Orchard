@@ -9,11 +9,15 @@ This is what makes opening OR hitting F5 always show current data; a plain
 file:// page can't run Python.
 """
 
+import collections
 import http.server
+import itertools
 import json
 import os
+import select
 import socket
 import sys
+import threading
 import time
 import webbrowser
 from functools import partial
@@ -37,7 +41,6 @@ _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule, set here BEFORE paths is imported (it reads the environment once)
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
-refresh.PORT = PORT                                    # the data refresh asks this server for the saved strategies' books once the world stands (refresh._books)
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and
     the family that builds trees is the only one allowed to build them - measured with the browser's request timings, the
@@ -69,7 +72,73 @@ def _said_of(e):
     return str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
 
 
+ASK_STANDARD_S = 3.0
 SLOW_ASK_S = 2.0                               # an ask this long says its own time in the log (Handler.handle_one_request)
+_ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
+_ASKS_DONE = collections.deque(maxlen=64)      # the last asks ended in this process: their time, and how long a cancelled one took to stop
+_ASK_SEQ = itertools.count(1)
+
+
+def _client_gone(sock):
+    """Has the other end closed this connection? (Readable with nothing to read is its end; a next request on it is not.)"""
+    try:
+        ready, _w, _x = select.select([sock], [], [], 0)
+        return bool(ready) and sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):                  # ended here while being asked (a closed socket has no number)
+        return True
+
+
+class _Drops:
+    """A CANCEL REACHES THE WORK (2026-11-04, the task system's law in the server): while a child works on an ask the worker's thread is
+    blocked on the child and nobody reads the page's connection, so a page that dropped its ask left the child working for nobody (a pane's
+    moment moved: dozens of whole passes; the machine's map, an ask's 366 s wall for 39 s of work). One thread here watches the connections
+    of the asks being forwarded; one that closes cancels its job at the child, whose next checkpoint stops the work."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.socks = {}
+        self.thread = None
+
+    def watch(self, sock, port, job):
+        with self.lock:
+            self.socks[sock] = (port, job)
+            if self.thread is None:
+                self.thread = Thread(target=self._run, name="dropped-asks", daemon=True)
+                self.thread.start()
+
+    def forget(self, sock):
+        with self.lock:
+            self.socks.pop(sock, None)
+
+    def _run(self):
+        while True:
+            with self.lock:
+                socks = list(self.socks)
+            if not socks:
+                time.sleep(0.05)
+                continue
+            try:
+                ready, _w, bad = select.select(socks, [], socks, 0.05)
+            except (OSError, ValueError):                 # a connection ended since the list was read: its ask forgets it at once
+                time.sleep(0.01)
+                continue
+            for s in set(ready) | set(bad):
+                gone = _client_gone(s)
+                with self.lock:
+                    ent = self.socks.pop(s, None)         # a next request on the connection (not an end): nothing more to watch either
+                if gone and ent is not None:
+                    Thread(target=self._cancel, args=ent, daemon=True).start()
+
+    @staticmethod
+    def _cancel(port, job):
+        import urllib.request
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/cancel?job={job}", timeout=2).read()
+        except Exception as e:
+            sys.stderr.write("%s [ask] the cancel of %s did not reach the child at %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), job, port, e))
+
+
+_DROPS = _Drops()
 _BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _SETUPS = Memo(24)                            # /setups replies by (dataset mtime, size, window, names)
 _WALLCASES = Memo(512)                        # a name's wall cases over the kept history, by (dataset mtime, name)
@@ -842,6 +911,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def parse_request(self):
         ok = super().parse_request()
         self._ask0 = (time.perf_counter(), time.thread_time())        # the ask begins here: a kept connection's wait for its next request is no ask's
+        self._ask_waits = {}
+        self._ask_stopped = None
+        sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
+        self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
+        if ok:
+            _ASKS[threading.get_ident()] = {"path": self.path[:200], "at": time.time()}
         return ok
 
     def handle_one_request(self):
@@ -850,10 +925,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._one_request()
         finally:                                                      # THE ASK'S OWN TIME (2026-11-03, the machine's map): over SLOW_ASK_S it says, in the log of the process that served it, its wall time and its thread's CPU; the rest is waiting (a lock, the GIL, a disk, a child it asked). A proxy's line and its child's are two lines for one ask
             if self._ask0 is not None:
-                wall = time.perf_counter() - self._ask0[0]
-                if wall >= SLOW_ASK_S:
-                    sys.stderr.write("%s [ask] pid %d %s %s wall %.1f s cpu %.1f s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), self.command, self.path[:160], wall, time.thread_time() - self._ask0[1]))
-                    sys.stderr.flush()
+                self._ask_said()
+
+    def _ask_said(self):
+        """THE ASK'S TIME, SPLIT (2026-11-04; the standard, three seconds): wall = queued before this process's thread
+        began + blocked on named locks and on the child it was forwarded to + running (its thread's CPU) + the rest: the interpreter's lock
+        or the disk, with what else this process was serving at its end."""
+        wall = time.perf_counter() - self._ask0[0] + self._ask_queued
+        cpu = time.thread_time() - self._ask0[1]
+        _ASKS.pop(threading.get_ident(), None)
+        path = getattr(self, "path", "") or ""
+        _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
+        if wall < SLOW_ASK_S:
+            return
+        blocked = sum(self._ask_waits.values())
+        names = ", ".join("%s %.1f" % (k, v) for k, v in sorted(self._ask_waits.items(), key=lambda kv: -kv[1]))
+        rest = max(0.0, wall - self._ask_queued - blocked - cpu)
+        beside = [a["path"][:50] for a in list(_ASKS.values())][:4] if rest >= SLOW_ASK_S else []
+        sys.stderr.write("%s [ask] pid %d %s %s wall %.1f s cpu %.1f s queued %.1f s blocked %.1f s%s rest %.1f s%s%s%s\n" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), self.command, path[:160], wall, cpu, self._ask_queued, blocked, " (%s)" % names if names else "", rest,
+            " beside %s" % beside if beside else "", " stopped %s ms after its cancel" % self._ask_stopped if self._ask_stopped is not None else "", " OVER %.0f s" % ASK_STANDARD_S if wall > ASK_STANDARD_S else ""))
+        sys.stderr.flush()
 
     def _one_request(self):
         if not _VERIFY:
@@ -899,7 +991,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
         the page shows the status where the map would be and boots itself when the dataset lands; never a 500 traceback."""
         try:
-            st = refresh.status()
+            st = refresh.status() if _VERIFY else refresh.served()
         except Exception:
             st = {"state": "unknown"}
         self._reply(json.dumps({"error": f"no dataset yet: {e}", "status": st}).encode(), code=503)
@@ -926,7 +1018,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         binds within ~a second of the worker spawning it)."""
         import urllib.request
         import urllib.error
-        url = f"http://127.0.0.1:{port}{self.path}"
+        from urllib.parse import urlparse as _up, parse_qs as _pq
+        path = self.path
+        job = (_pq(_up(path).query).get("job") or [None])[0]
+        if not job:                                    # A CANCEL REACHES THE WORK: every forwarded ask has a job, the page's or one given here
+            job = "ask-%d-%d" % (os.getpid(), next(_ASK_SEQ))
+            path += ("&" if "?" in path else "?") + "job=" + job
+        if _client_gone(self.connection):              # an ask whose connection is gone is never started
+            raise _ClientGone("before it was forwarded")
+        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"X-Ask-Sent": repr(time.time())})
+        t0 = time.perf_counter()
+        _DROPS.watch(self.connection, port, job)
+        try:
+            self._forwarded(url, port)
+        finally:
+            _DROPS.forget(self.connection)
+            self._ask_waits["the child"] = time.perf_counter() - t0
+
+    def _forwarded(self, url, port):
+        """The ask's trip to the child and its reply's back (_proxy)."""
+        import urllib.request
+        import urllib.error
         last = None
         for _ in range(20):
             try:
@@ -1159,14 +1271,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         own _get binds it there."""
         import derivations as _dv
         from urllib.parse import urlparse as _up, parse_qs as _pq
-        job = (_pq(_up(self.path).query).get("job") or [None])[0]
+        job = None if _family(self.path, "/cancel", "/progress") else (_pq(_up(self.path).query).get("job") or [None])[0]   # those two NAME another ask's job: it is not theirs (an ask's end clears its job's cancel)
         _dv.bind(job)
+        _dv.waits_into(self._ask_waits)
         try:
+            _dv.check()                                # a job already cancelled is never started (a cancel that overtook its ask)
             self._get1()
         except _dv.JobCancelled as c:
+            self._ask_stopped = c.after_ms()
             if not self._replied:
                 self._reply(json.dumps({"aborted": job, "after_ms": c.after_ms()}).encode(), code=200)   # after_ms: the server's own stamp - from the cancel's arrival to this reply (the contract's number)
         finally:
+            _dv.waits_into(None)
+            _dv._progdone(job)                         # the ask's job ends with it (the worker gives every forwarded ask one)
             _dv.bind(None)
 
     def _get1(self):
@@ -1175,6 +1292,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
+        if _family(self.path, "/asks"):                  # WHAT EACH PROCESS IS SERVING NOW AND HOW ITS LAST ASKS ENDED (2026-11-04): this one's, and each child's
+            import urllib.request
+            now = time.time()
+            out = {os.environ.get("ORCHARD_FAMILY") or "worker": {"asks": [dict(a, age=round(now - a["at"], 3)) for a in list(_ASKS.values())], "done": list(_ASKS_DONE)}}
+            for _cn, _cp in _CHILD_PORTS.items():
+                try:
+                    out.update(json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/asks", timeout=5).read()))
+                except Exception as e:
+                    out[_cn] = {"error": _said_of(e)}
+            self._reply(json.dumps(out).encode(), code=200)
+            return
         for _name, _takes in CHILDREN:                   # THE COMPUTE CHILDREN (one table): the family's child answers it
             _cport = _CHILD_PORTS.get(_name)
             if _cport and _takes(self.path):
@@ -1395,7 +1523,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/datastatus"):
             try:
-                body = json.dumps(dict(refresh.status(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03)
+                body = json.dumps(dict(refresh.status() if _VERIFY else refresh.served(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03); the refresh's process derives and writes it (a verify instance has none: it derives it here)
             except Exception as e:
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": _said_of(e)}}).encode()
             self._reply(body, code=200)

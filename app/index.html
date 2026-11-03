@@ -2064,6 +2064,7 @@ function slotEndingFrom(res, ms) {                 // the first slot of a size e
 const _nyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short", hourCycle: "h23" });   // the platform's own 'YYYY-MM-DD, HH:MM' in New York time
 function nyLabel(ms) { return _nyFmt.format(new Date(ms)).replace(", ", " "); }   // a moment as the chart labels a candle: 'YYYY-MM-DD HH:MM' in New York time
 const PANES = { map: { slider: "slider", res: "mapCurRes" }, pane: { slider: "cmSlider", res: "cmCurRes" }, rank: { slider: "rankSlider", res: "rankCurRes" } };   // each pane's cursor: its slider and its "move by" menu
+stateNames({ _passAt: { map: null, pane: null, rank: null } });
 stateNames({ _cur: { map: null, pane: null, rank: null } });
 function paneKindOf(sliderId) { return sliderId === "cmSlider" ? "pane" : sliderId === "rankSlider" ? "rank" : "map"; }
 function paneRes(kind) { return $(PANES[kind].res).value || "1D"; }
@@ -2073,10 +2074,10 @@ function paneRangeT(kind) { if (!paneSlots(kind)) { return null; } const r = cur
 function paneT(kind) {                             // THE PANE'S MOMENT, inside its legal range (null = the live edge: the range's newest moment)
   const R = paneRangeT(kind);
   if (!R) { return _cur[kind] == null ? lifeEnd() : _cur[kind]; }
-  const t = _cur[kind] == null ? R.hi : _cur[kind];
+  const t = _cur[kind] == null ? (_passAt[kind] != null ? _passAt[kind] : R.hi) : _cur[kind];
   return Math.max(R.lo, Math.min(R.hi, t));
 }
-function paneSet(kind, t) { _cur[kind] = (t == null || t >= lifeEnd()) ? null : t; }
+function paneSet(kind, t) { _passAt[kind] = null; _cur[kind] = (t == null || t >= lifeEnd()) ? null : t; }
 function paneCur(kind) { return slotHolding(paneRes(kind), paneT(kind)); }   // the thumb: the slot of the unit the moment stands in - a display of the moment, never its holder
 function thumbSet(kind) { const S = paneSlots(kind); if (S) { paneSet(kind, Math.min(lifeEnd(), S.ends[Math.max(0, Math.min(S.n - 1, +$(PANES[kind].slider).value))])); } }   // the hand on the slider: the moment is the notch's slot end - the live edge inside the slot under way
 function paneStep(kind, dir) {                     // the moment to the end of the next (dir 1) / previous (dir -1) slot of the unit, inside the legal range
@@ -7833,6 +7834,19 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   return M;
 }
 const treemapModel = derive(treemapModelOf);
+function paneBusy(kind) {                           // a pane's pass still on its way: its asks in flight, its jobs, the treemap's frame still waiting for one of its replies
+  const L = taskLayer();
+  if (Object.values(L.tasks).some(t => t.pane === kind) || L.queued.some(t => t.pane === kind) || Object.values(_jobs).some(j => j.pane === kind)) { return true; }
+  if (kind === "map") { const M = treemapModel.value; return !!(M && M.wait); }
+  return false;
+}
+need("the live edge's passes", () => {             // each pane following the edge: its pass's moment, moved on when the pass has landed
+  for (const kind of Object.keys(_passAt)) {
+    const R = paneRangeT(kind), at = _passAt[kind];
+    if (_cur[kind] != null || !R) { continue; }
+    if (at == null || (at !== R.hi && !paneBusy(kind))) { _passAt[kind] = R.hi; }
+  }
+});
 const treemapShown = (() => { let kept = null; return derive(() => { const M = treemapModel.value; if (M && !M.wait) { kept = M; } return kept; }); })();   // the frame shown: the last model that waits for nothing (its memory its own)
 const _noNames = new Set();
 derivedNames({                                     // THE SHOWN FRAME'S FACTS, derived (were written by the draw): the names drawn, the unheld, the ranked baskets, the superclusters - the chart list, the search and the suite read them

@@ -88,6 +88,9 @@ def write_json(path, obj, **kw):
     write_text(path, json.dumps(obj, **kw))
 
 
+WAITED = None                                     # who hears a lock's wait: (name, seconds) (derivations.waited sets itself here: an ask's log line names what it waited for)
+
+
 class FileLock:
     """ONE WRITER ACROSS PROCESSES (2026-09-28 in the minute store; 2026-10-08 the one lock, the candle archive's too): a lock file beside
     what it guards, held for a block - the live server, a verify instance (the gate's suite) and a fill share the price data. Windows:
@@ -99,11 +102,14 @@ class FileLock:
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.fh = open(self.path, "a+b")
+        t0 = time.perf_counter()
         if os.name == "nt":
             import msvcrt
             for _ in range(600):
                 try:
                     msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    if WAITED is not None:
+                        WAITED("the file lock " + self.path.stem, time.perf_counter() - t0)
                     break
                 except OSError:
                     time.sleep(0.1)

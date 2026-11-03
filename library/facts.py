@@ -80,7 +80,8 @@ def _values(M, spec):
 def _stepped(M, spec, start=None):
     """name x slot: each member's spec as of each slot - its machine stepped over the member's own candles in order, from `start` (a
     machine per member of M, in M's order, as it stood after the candles before M - stepped on as copies, never touched; None: a fresh
-    one) or fresh. -> (the values, each member's machine after M's last slot)."""
+    one) or fresh. -> (the values, each member's machine after M's last slot). A cancelled ask stops at the next member."""
+    import derivations as _dv
     import indicators as I
     _m0, fed, fan = I.machine(spec)
     if fan:
@@ -94,6 +95,7 @@ def _stepped(M, spec, start=None):
     out = np.full((M.n, M.m), np.nan)
     after = []
     for i in range(M.n):
+        _dv.check()
         m_ = copy.deepcopy(start[i]) if (start is not None and start[i] is not None) else I.machine(spec)[0]
         row = c_[i]
         for j in range(M.m):

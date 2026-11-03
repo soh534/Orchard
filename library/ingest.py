@@ -594,7 +594,8 @@ def live_market(size, cal=None, fetch=None):
     label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
     asz = cs.archive_size(size)
     ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
-    with _LIVE_MARKET_LOCK:
+    import derivations as _dv
+    with _dv.named(_LIVE_MARKET_LOCK, "the market's reply"):
         hit = _LIVE_MARKET.get((asz, pa[0]))
         if hit is None or now - hit[0] > arc.FEED_LEN:
             rep = ask(asz, pf.MARKET)
