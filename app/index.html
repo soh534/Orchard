@@ -1676,7 +1676,6 @@ function fmt(metricKey, v) {
 // drawdowns) + the ledger reconstructed from the legs + the count; it computes nothing. The registry's labels / flags / warm-ups
 // arrive from /strategies at boot.
 const CASH = "$CASH";
-const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
 stateRaw({ STRATEGIES: { none: { label: "(none)" } } });   // the server's strategy registry (/strategies at boot): {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} - read by the panel's view-models
 function stratOf(sk) { return STRATEGIES[sk] || (typeof sk === "string" && sk.startsWith("mix:") ? STRATEGIES.mix : undefined); }   // the registry's entry for a pick: a saved mix's key is 'mix:<name>' (2026-10-24), its entry the registry's one 'mix'
 stateRaw({ _savedMixes: {} });
@@ -1730,11 +1729,12 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-candle` : ``;
+  const _open = (bt.legs || []).filter(L => L.why === "open").length;
   const _badge = (_c.has
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? tone("up") : tone("amber-2")}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket && !_sk.startsWith("mix:") ? "turnover days" + (V.st.cadence ? " · " + V.st.cadence : (V.st.reb ? " · rebalanced " + V.st.reb : "")) + (V.st.volTarget && V.momVol ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`);
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket && !_sk.startsWith("mix:") ? "turnover days" + (V.st.cadence ? " · " + V.st.cadence : (V.st.reb ? " · rebalanced " + V.st.reb : "")) + (V.st.volTarget && V.momVol ? ", vol-targeted 12%" : "") : "trades closed" + (_open ? " · " + _open + " open" : "") + _oneDay)}</div>`);
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:var(--amber-2)">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -1757,12 +1757,13 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   }
   $("sideHead").innerHTML = _line1 +
     `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
+    `<div id="sideGross" class="muted" style="font-size:11px">gross: before costs and slip</div>` +
     _badge + _notes;
   const _bench = bt.ddBench;
   const _hdr = $("ddHdr");
   if (_hdr) { _hdr.innerHTML = `Max drawdowns ${_bench ? `<span class="muted" style="font-weight:400;font-size:11px">strat · <span style="color:var(--ink-4)">${V.bench}</span></span>` : ""}`; }
   let rows = "";
-  for (const [lbl] of HORIZONS) {
+  for (const lbl of Object.keys(bt.dd)) {            // the horizons the run served, in its order, the whole run last
     const d = bt.dd[lbl], v = d.val[i];
     if (v == null) {
       rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v muted">—</span><div class="dd-dates">&nbsp;</div></div>`;
@@ -2299,7 +2300,7 @@ function lazyStore(urlOf, land, onLand, opts) {
       const tk = task(channel, key, url, { job: entry._job });   // the ask as a task on its channel: the fetch and the server's job
       entry._ctrl = tk.ctrl;
       return tk.promise
-        .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
+        .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error).slice(0, 80), transient: true, at: performance.now() } : { err: String(d.error).slice(0, 80) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
         .catch(e => { if (st.map[key] !== entry) { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure)
     };   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
     go(0);

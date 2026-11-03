@@ -5148,6 +5148,7 @@
         const renamedOk = saysRename && moved && !!_savedMixes[MIX] && !_savedMixes[MIX2];
         flush();
         panelOpen = true; _dockOpen.chart = true; flush();                                     // the strategy side panel open: it draws the pick's record
+        await until(() => !!bktSlots(), 20000); bktLay(); $("bktStart").value = 0; $("bktEnd").value = bktSlots().n - 1; $("bktStart").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the pane's window, the whole run: it starts as the chart's, whichever an earlier step left
         const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
         const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
         const bt = (sk, extra) => fetch("/backtest?strategy=" + sk + "&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D" + extra).then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j; });
@@ -5365,8 +5366,9 @@
       const head = $("side").textContent, subject = /Signal test/.test(head) && /a list:/.test(head) && !/no record/.test(head);
       const benchOk = $("benchPick").style.visibility !== "hidden" && $("chartLegend").textContent.includes($("benchPick").value);
       const noNotOffered = ready && M.E.bt.legs.length > 0;
-      ok = plainGone && said && words && noStock && ready && noNotOffered && subject && benchOk;
-      note = "on a group's chart the box offers the universe's strategy and not the chip " + plainGone + ", says why " + said + " · the server's words " + words + " (" + refused.error + ") · no stock named " + noStock + " · the run " + M.state + (M.err ? " " + M.err : "") + (ready ? " " + M.E.bt.legs.length + " trades" : "") + " · the pane names its universe " + subject + " · the chosen benchmark " + benchOk;
+      const whole = ready && "the whole run" in M.E.bt.dd && /the whole run maxDD/.test($("ddBody").textContent) && /gross/.test($("sideGross").textContent) && /trades closed/.test($("stratCheck").textContent);   // the deepest fall of the run, its figures said gross, its count said closed
+      ok = plainGone && said && words && noStock && ready && noNotOffered && subject && benchOk && whole;
+      note = "on a group's chart the box offers the universe's strategy and not the chip " + plainGone + ", says why " + said + " · the server's words " + words + " (" + refused.error + ") · no stock named " + noStock + " · the run " + M.state + (M.err ? " " + M.err : "") + (ready ? " " + M.E.bt.legs.length + " trades" : "") + " · the pane names its universe " + subject + " · the chosen benchmark " + benchOk + " · the whole run's fall in the table, gross said, closed said " + whole;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       setStrategy("none"); if (skWas !== "none") { setStrategy(skWas); }

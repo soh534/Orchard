@@ -908,7 +908,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         last = None
         for _ in range(20):
             try:
-                with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book") else 600) as r:
+                with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
                     body = r.read()
                     self.send_response(r.status)
                     self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
@@ -932,7 +932,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ConnectionError, TimeoutError) as e:
                 last = e
                 break
-        self._reply(json.dumps({"error": f"compute child unreachable: {last}"}).encode(), code=502)
+        self._reply(json.dumps({"error": f"compute child unreachable: {last}", "transient": True}).encode(), code=502)
 
     def do_GET(self):
         # Any request means the browser is alive: refresh the heartbeat, cancel a
@@ -2798,7 +2798,12 @@ def _book_from_worker(wport, spec, res):
         with urllib.request.urlopen(url, timeout=3600) as r:
             d = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise ValueError("the engine's child did not give this strategy's book: %s" % ((e.read().decode("utf-8", "replace") or str(e.code))[:200]))
+        body = e.read().decode("utf-8", "replace")
+        try:
+            why = json.loads(body).get("error") or body
+        except ValueError:
+            why = body or str(e.code)
+        raise ValueError(str(why)[:300])
     if d.get("error"):
         raise ValueError(d["error"])
     return d
