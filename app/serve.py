@@ -49,12 +49,14 @@ def _tree_scores(path):
     return (parse_qs(urlparse(path).query).get("kind") or ["sector"])[0] in ("tree", "own")
 
 
-def _family(path, *prefixes):
-    return any(path.startswith(p) for p in prefixes)
+def _family(path, *names):
+    """A ROUTE IS A NAME (2026-11-03): a path belongs to a family by its name - the path before the query - never by a prefix (the
+    engine's /book had taken the worker's /books, /books/new and /books/cmd with it: the Books pane got "not a rule spec: ''")."""
+    return path.split("?", 1)[0] in names
 
 
 CHILDREN = (   # THE COMPUTE CHILDREN, ONE TABLE (2026-10-31): each its own interpreter - its own lock - beside the serving worker, at the worker's port + its place here; a request goes to the child whose family takes it, the rest stay with the worker (the page, its ticks, the status)
-    ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (p.startswith("/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
+    ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (_family(p, "/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
     ("world", lambda p: _family(p, "/world", "/wderive", "/predict", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
     ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
@@ -1794,7 +1796,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
         # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
         # /backtest?strategy=netflow&W=21&t0=<ms>&t1=<ms>&res=1D | strategy=signal&...&ticker&spec&col&exec&own&side
-        if self.path.startswith("/book"):                  # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
+        if _family(self.path, "/book"):                    # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
             q = parse_qs(urlparse(self.path).query)
@@ -2656,8 +2658,10 @@ def _selftest():
            "/gderive?name=dollarvol&kind=sector": "clustering", "/gderive?name=dollarvol&kind=tree": "world", "/world?set=world": "world",
            "/wderive?x=1": "world", "/predict?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/book?x=1": "engine", "/candles?ticker=A": "candles",
            "/gains?series=a": "candles", "/indicators?ind=sma": "candles", "/profile?src=vol": "candles"}
-    took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus"]}
-    chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker",
+    took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus",
+                                                                     "/books", "/books/new?mix=x&capital=1&mode=sim", "/books/cmd?name=a&cmd=pause"]}   # A ROUTE IS A NAME (2026-11-03): the Books pane's asks are the worker's, not /book's
+    chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker; "
+        "A ROUTE IS A NAME: /books, /books/new and /books/cmd are the worker's, not the engine's /book",
         all(took[p] == [n] for p, n in fam.items()) and all(took[p] == [] for p in took if p not in fam), str(took))
     # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
     # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not

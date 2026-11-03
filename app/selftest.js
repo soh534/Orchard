@@ -4592,11 +4592,11 @@
     log(ok, NAME, note);
   });
 
-  // brings its six parts, its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
-  // floor in $M; a dollar-volume line's objects are a number, the candle (its dollar volume alone - the price parts greyed) and dollar-volume
+  // brings its seven parts (the money flow among them since 2026-11-02: a part measuring dollars), its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
+  // floor in $M; a dollar-volume line's objects are a number, the candle (its parts measuring dollars - dollar volume and money flow; the price parts greyed) and dollar-volume
   // lines, never an average of price; SPY's close says SPY by its ticker; the engine runs the rule
-  await step("the candle in every rule row: its six parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it", async () => {
-    const NAME = "the candle in every rule row: its six parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it";
+  await step("the candle in every rule row: its seven parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it", async () => {
+    const NAME = "the candle in every rule row: its seven parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
@@ -4618,7 +4618,7 @@
       const offered = subj.includes("candle") && subj.includes(String(sd.id)) && !["close", "volume", "dollars"].some(v => subj.includes(v));   // the candle once, beside the indicators: the chart's three lines are its parts now
       set("buy.0.while.0", "chip", "candle");
       const parts = [...el("buy.0.while.0", "part").options].filter(o => o.value).map(o => o.value).join(), secSel = el("buy.0.while.0", "sec"), resSel = el("buy.0.while.0", "res");
-      const firsts = parts === "open,high,low,close,volume,dollars" && secSel.value === "" && secSel.options[secSel.selectedIndex].textContent === "ticker" && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";
+      const firsts = parts === "open,high,low,close,volume,dollars,flow" && secSel.value === "" && secSel.options[secSel.selectedIndex].textContent === "ticker" && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";
       set("buy.0.while.0", "part", "dollars"); set("buy.0.while.0", "res", "1D"); flush();
       const grp = (p2, lbl) => [...el(p2, "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')].map(o => o.value);
       const oneList = grp("buy.0.while.0", "the moment it").join() === "cross_up,cross_down" && grp("buy.0.while.0", "while it").join() === "above,below";
@@ -4630,7 +4630,7 @@
       const objOk = objs.includes("num") && objs.includes("candle") && objs.includes(String(sd.id)) && !objs.includes(String(sp.id));   // a number, the candle, a dollar-volume line (its own, read at another offset) - never an average of price
       set("sell.0.while.0", "obj", "candle"); flush();
       const live = () => [...el("sell.0.while.0", "obj.part").options].filter(o => o.value && !o.disabled).map(o => o.value).join();
-      const greyOk = await until(() => { flush(); return live() === "dollars"; }, 15000), liveSaw = live();   // against an average of dollar volume, the candle's dollar volume alone
+      const greyOk = await until(() => { flush(); return live() === "dollars,flow"; }, 15000), liveSaw = live();   // against an average of dollar volume, the candle's parts measuring dollars: its dollar volume and its money flow (2026-11-02)
       set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "50"); set("sell.0.while.0", "per", "1D");
       click("addc", "buy.0");
       const rowP = [...ed.querySelectorAll('[data-f="chip"]')].map(x => x.dataset.p).filter(p2 => /^buy\.0\.while\.\d+$/.test(p2)).pop();
@@ -4645,7 +4645,7 @@
       const sr = JSON.stringify(ruleServer(d, 0, 10)), txt = ruleText(d);
       const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume · " + sizeWords("1D") + " is above 50 per " + sizeWords("1D") + " candle") && txt.includes(indLabel(sd) + " · as the chart");
       ok = offered && firsts && oneList && numUnit && objOk && greyOk && spyNamed && sizedOk && runs;
-      note = "the candle offered once, the three lines gone=" + offered + " | its six parts, ticker and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume alone=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
+      note = "the candle offered once, the three lines gone=" + offered + " | its seven parts, ticker and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume and money flow=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
