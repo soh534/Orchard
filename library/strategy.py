@@ -36,7 +36,7 @@ import paths
 import trades as T
 
 CASH = "$CASH"
-HORIZONS = [("1d", 1, "1D"), ("1mo", 1, "1M"), ("3mo", 3, "1M"), ("6mo", 6, "1M"), ("1y", 12, "1M"), ("2y", 24, "1M"), ("5y", 60, "1M")]   # the drawdown horizons: the calendar's units counted back from each candle
+HORIZONS = [("1d", 1, "1D"), ("1mo", 1, "1M"), ("3mo", 3, "1M"), ("6mo", 6, "1M"), ("1y", 12, "1M"), ("2y", 24, "1M"), ("5y", 60, "1M"), ("the whole run", None, None)]   # the drawdown horizons: the calendar's units counted back from each candle
 HERE = Path(__file__).resolve().parent
 
 
@@ -232,6 +232,18 @@ def drawdown_tracks(G, eq, a, b):
     for lbl, n, unit in HORIZONS:
         val = [None] * N; pk = [None] * N; tr = [None] * N
         run = 0.0; runPk = None; runTr = None
+        if n is None:
+            hi = -math.inf; hiIdx = a
+            for t in range(a, b + 1):
+                v = eq[t]
+                if v is not None and v > hi:
+                    hi = v; hiIdx = t
+                dd = (1 - v / hi) if (v is not None and hi > 0) else 0.0
+                if dd > run:
+                    run = dd; runPk = hiIdx; runTr = t
+                val[t] = run; pk[t] = None if runPk is None else int(starts[runPk]) // 1_000_000; tr[t] = None if runTr is None else int(starts[runTr]) // 1_000_000
+            out[lbl] = {"val": val, "pk": pk, "tr": tr}
+            continue
         for t in range(a, b + 1):
             back = XT.back(cal, int(starts[t]), n, unit)             # the horizon: n units before the candle begins, through the candle
             k0 = max(a, int(np.searchsorted(starts, back, side="left")))
@@ -1091,6 +1103,8 @@ def _selftest():
     _st = [XT.stretch(_cal, d_, d_) for d_ in [d0 for d0 in _cal.dates if d0 >= "2025-01-28"][:6]]
     _ddG = {"starts": np.array([x for x, _y in _st], dtype=np.int64), "ends": np.array([y for _x, y in _st], dtype=np.int64)}
     _ddT = drawdown_tracks(_ddG, [1.0, 1.0, 0.9, 1.0, 1.0, None], 0, 5)["1d"]["val"]
+    _ddW = drawdown_tracks(_ddG, [1.0, 2.0, 1.0, 1.5, 0.8, None], 0, 5)["the whole run"]
+    chk("THE WHOLE RUN: its deepest fall, from its running peak, however long ago: 60 %, its peak and trough named, the unknown last candle no fall", abs(_ddW["val"][5] - 0.6) < 1e-12 and _ddW["pk"][5] == int(_ddG["starts"][1]) // 1_000_000 and _ddW["tr"][5] == int(_ddG["starts"][4]) // 1_000_000, _ddW)
     chk("UNKNOWN IS NOT ZERO: a candle with no value yet is no fall - the worst stays what the known candles fell (10%), never a total loss", _ddT[-1] is not None and abs(_ddT[-1] - 0.1) < 1e-12, _ddT)
     # A RUN SHARED BY WHOEVER ASKS: two asks, one making; one ask cancelled, the making goes on and the other has it; asked again, no making; a new process reads it from disk; no ask left, it stops
     import derivations as D
