@@ -177,8 +177,10 @@ def _by_what_it_reads(fn):
 
 
 @_by_what_it_reads
-def table(spec, kind, size, parts=_c.SESSION, matrix=None):
-    """THE SPEC OVER THE SET AT THE SIZE, the whole history as far as the data reaches, in two pieces (2026-11-01, live tile numbers;
+def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None):
+    """A PAST MOMENT READS NOTHING LIVE (2026-11-04: a run standing in 2019 stood minutes on today's feed): `upto`, the moment
+    the reader reads up to - at or before the first candle the store can still write the final piece answers, no reply asked; the rest is read
+    only when a moment past them is. None: all of it. THE SPEC OVER THE SET AT THE SIZE, the whole history as far as the data reaches, in two pieces (2026-11-01, live tile numbers;
     the system's cost, piece C): the candles the store can no longer write, stepped once a final moment with each member's machine kept
     after them, and the candles after them, stepped on from copies of those machines for each reply of the market's data (world.matrix
     lays them as far as it reaches; the key names the reply, candles.known_by) - a reply's table costs its own candles, never the history
@@ -192,7 +194,7 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     end = XT.reach(cal, XT.now_ns(), size)                              # the end of the slot under way at the clock: the table reads to there, the world matrix as far as the data reaches
     cut = W.final_cut(first, size, parts, end)                          # the first candle the store can still write
     F = _final(spec, kind, size, parts, mk, mk(ds, kind, dq.FLOOR, size, first, cut, parts), cut)
-    if end <= cut:
+    if end <= cut or (upto is not None and int(upto) <= cut):
         return F
     tkey = F["key"] + (id(mk), end) + tuple(_c.known_by(end))
     hit = _TABLES.get(tkey)
@@ -259,11 +261,11 @@ def _table_at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
     """The column at the candle holding b, read from the whole table."""
     import rank as _rk
     if _rk.is_spec(spec):
-        R = _rk.table(spec, size, parts, matrix)
-        T = table(_rk.split(spec)[1], _rk.split(spec)[0], size, parts, matrix)
+        R = _rk.table(spec, size, parts, matrix, upto=b)
+        T = table(_rk.split(spec)[1], _rk.split(spec)[0], size, parts, matrix, upto=b)
         vals = R["rank"]
     else:
-        T = table(spec, kind, size, parts, matrix)
+        T = table(spec, kind, size, parts, matrix, upto=b)
         vals = T["vals"]
     j = slot_at(T, b)
     if j is None:
@@ -540,6 +542,30 @@ def _selftest():
         dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
         forget()
         shutil.rmtree(keep_td, ignore_errors=True)
+    known_calls = []
+    was_past = (dq._load, _c.settled_through, _c.known_by)
+    laid_past = []
+    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid_past.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": "past"}
+    _c.settled_through = lambda: int(st_[3]) // 1_000_000
+    _c.known_by = lambda t: (known_calls.append(int(t)), (int(t), "a reply"))[1]
+    now_was = XT.now_ns
+    XT.now_ns = lambda: int(en_[5])
+    try:
+        _TABLES.clear()
+        _FINAL.clear()
+        past = table("sma:2", "sp500", "1D", upto=int(en_[1]))
+        col_past = _table_at("sma:2", "sp500", "1D", int(en_[1]))
+        n_past = (len(known_calls), len(laid_past))
+        whole_now = table("sma:2", "sp500", "1D")
+    finally:
+        MATRIX = None
+        dq._load, _c.settled_through, _c.known_by = was_past
+        XT.now_ns = now_was
+        _TABLES.clear()
+        _FINAL.clear()
+    chk("A PAST MOMENT READS NOTHING LIVE: a table and a column read up to a moment before the first candle the store can still write ask no reply, with the same values there; asked whole it reads the reply and has the candles after them",
+        n_past[0] == 0 and len(past["starts"]) == 3 and col_past == {"A": 11.0, "B": 29.0, "C": 12.0} and len(known_calls) >= 1 and whole_now["vals"].shape[1] > past["vals"].shape[1], (n_past, known_calls, laid_past, col_past))
     refused = {}
     for bad in ("macd:12,26,9", "beta:63"):
         try:

@@ -88,6 +88,7 @@ def write_json(path, obj, **kw):
     write_text(path, json.dumps(obj, **kw))
 
 
+WIRE = None                                       # what wraps a wait on another machine: a context of (the wait's name, its words for a pane) (derivations.on_the_wire sets itself here)
 WAITED = None                                     # who hears a lock's wait: (name, seconds) (derivations.waited sets itself here: an ask's log line names what it waited for)
 
 

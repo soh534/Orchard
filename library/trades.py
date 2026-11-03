@@ -81,6 +81,19 @@ def of_fills(fills):
     return out
 
 
+def held_from(fills, t):
+    """WHETHER A BOOK'S FILLS HOLD ITS SECURITY AT OR AFTER THE MOMENT t (of_fills' own walk): a fill there, or a position still open when
+    they end. A security they do not has no price anyone reads past t: a trade reads its closes only while it stands."""
+    pos = 0.0
+    for f in fills:
+        if moment(f) >= t:
+            return True
+        pos += _signed(f)
+        if abs(pos) <= FLAT:
+            pos = 0.0
+    return abs(pos) > FLAT
+
+
 def open_trade(fills, pos):
     """The trade a book holding `pos` has open - from its fills back to the one that opened it - or None when flat."""
     if abs(pos) <= FLAT:
@@ -340,6 +353,15 @@ def _selftest():
     tr = of_fills(fs)
     chk("ONE TRADE: opened by the buy, two parts each half of what was taken, flat after; its gain each part's move for its share - 0.5 x 10% + 0.5 x -5% = +2.5%",
         len(tr) == 1 and tr[0]["side"] == 1 and tr[0]["entry"] == 100.0 and [p["share"] for p in tr[0]["parts"]] == [0.5, 0.5] and tr[0]["held"] == 0.0 and abs(gain(tr[0]) - 0.025) < 1e-12, tr)
+    auction = [F(1, "BUY", 1.0, 100.0), F(4, "SELL", 1.0, 101.0, res="close")]
+    chk("HELD FROM A MOMENT: a fill there or later, or a position still open at the end; a trade wholly before it is not; never traded is not; a short still open is; a closing-auction print lies just before the close it is stamped at",
+        held_from(fs, 5 * S) and held_from(fs, 4 * S) and not held_from(fs, 5 * S + 1) and held_from(fs[:2], 7 * S) and not held_from([], 0) and held_from([F(6, "SELL", 1.0, 90.0)], 7 * S)
+        and held_from(auction, 4 * S - 1) and not held_from(auction, 4 * S), [held_from(fs, k * S) for k in range(8)])
+    seam_h = []
+    for fills_h in (fs, fs[:2], [F(2, "BUY", 1.0, 100.0), F(3, "SELL", 1.0, 104.0), F(5, "BUY", 1.0, 95.0)]):
+        tr_h = on_candles([("X", fills_h)], st, en, {"X": cl})["trades"]
+        seam_h.extend(held_from(fills_h, st[k]) == any(t_["held"] > 0 or t_["end"] >= k for t_ in tr_h) for k in range(8))
+    chk("HELD FROM A MOMENT AGREES WITH THE TRADES: at each candle's start, held_from says so exactly when a trade on the grid is still held or ends at or after that candle", all(seam_h), seam_h)
     oc = on_candles([("X", fs)], st, en, {"X": cl})
     t0 = oc["trades"][0]
     chk("ON CANDLES: in on candle 1, parts on candles 3 and 5 in the trade's words (a trailing stop's sale says stop), ended there; held at the closes of candles 1-4",

@@ -104,8 +104,30 @@ def waited(name, seconds):
         d[name] = d.get(name, 0.0) + seconds
 
 
+class on_the_wire:
+    """A WAIT ON ANOTHER MACHINE, BY NAME (2026-11-04): in the ask's log line under `name`, and what its pane says meanwhile (`said`, beside its count: get_progress), never a frozen count alone."""
+
+    def __init__(self, name, said):
+        self.name, self.said = name, said
+
+    def __enter__(self):
+        self.job, self.t0 = current(), _time.perf_counter()
+        if self.job:
+            _SAID[self.job] = self.said
+        return self
+
+    def __exit__(self, *a):
+        if self.job:
+            _SAID.pop(self.job, None)
+        waited(self.name, _time.perf_counter() - self.t0)
+
+
+_SAID = {}                                         # job -> what it waits on, in a pane's words
+
+
 import fileio as _fileio
 _fileio.WAITED = waited
+_fileio.WIRE = on_the_wire
 
 
 class named:
@@ -201,7 +223,7 @@ def is_cancelled(job):
 
 def get_progress(job):
     p = _PROGRESS.get(job)
-    return {"done": p[0], "total": p[1], "at": None if p[2] is None else p[2] // 1_000_000} if p else None   # at: epoch ms, the browser's clock
+    return {"done": p[0], "total": p[1], "at": None if p[2] is None else p[2] // 1_000_000, "said": _SAID.get(job)} if p else None   # at: epoch ms, the browser's clock
 
 
 # ---------------------------------------------------------------- the stretch, the reach, the context -----------------------------
@@ -1265,6 +1287,18 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     finally:
         bind(None)
     chk(seen == 2 and still, "a cancel stands until its ask ends: every thread of the ask sees it, however many saw it first; the ask's end clears it, so the id may come again")
+    bind("rig-wire")
+    _PROGRESS["rig-wire"] = (5, 672, None)
+    waits_ = {}
+    waits_into(waits_)
+    with on_the_wire("the feed", "waiting for the market's reply"):
+        during = get_progress("rig-wire")
+    after = get_progress("rig-wire")
+    waits_into(None)
+    bind(None)
+    _PROGRESS.pop("rig-wire", None)
+    chk(during["said"] == "waiting for the market's reply" and during["done"] == 5 and after["said"] is None,
+        "a wait on another machine: the ask's count stands and says what it waits on, and says nothing once it ends")
     stopped, holding = [], _th2.Event()
 
     def builder():

@@ -288,6 +288,64 @@
     log(ok, "the pane's window is moments: with the Strategy pane open, a period that moves the chart to a coarser size draws, the window kept, no error", note);
   });
 
+  await step("a pane behind a tab asks nothing: the List behind another pane's tab asks no rows as the moment moves, its last rows stand, and its tab's click asks for the moment it shows", async () => {
+    let ok = false, note = "";
+    const was = { dock: { ..._dockOpen }, tree: _dockTree, cur: _cur.rank, fetch: window.fetch }, asked = [];
+    try {
+      _dockOpen.rank = true; _dockOpen.events = true; paint();
+      const f = () => dockFind(_dockTree, "rank");
+      await until(() => { paint(); return !!f(); }, 10000);
+      const placed = f(), together = placed && placed.stack.panels.includes("events");
+      if (!together) {
+        const e = dockFind(_dockTree, "events");
+        if (e) { e.stack.panels.splice(e.stack.panels.indexOf("events"), 1); }
+        f().stack.panels.push("events"); _dockTree = dockNorm(_dockTree); _dockVer++; paint();
+      }
+      const st = f().stack, show = id => { st.active = st.panels.indexOf(id); _dockVer++; paint(); };
+      show("rank");
+      await until(() => { paint(); const M = listModel.value; return !!M && !M.wait; }, 120000);
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/derive?name=rankrows")) { asked.push(su); } return was.fetch(u, o); };
+      show("events");
+      const hidden = !paneShows("rank");
+      const R = paneRangeT("rank");
+      paneSet("rank", R.hi - 7 * 86400e3); paint();
+      await new Promise(r => setTimeout(r, 1500)); paint();
+      const none = asked.length === 0, kept = !!listShown.value;
+      show("rank");
+      const back = await until(() => { paint(); return asked.length > 0; }, 15000);
+      ok = hidden && none && kept && back;
+      note = "behind the tab it does not show " + hidden + " · asked nothing as its moment moved " + none + " · its last rows stand " + kept + " · the tab's click asks " + back + " (" + asked.length + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = was.fetch; _cur.rank = was.cur; _dockTree = was.tree; Object.assign(_dockOpen, was.dock); _dockVer++; paint(); }
+    log(ok, "a pane behind a tab asks nothing: the List behind another pane's tab asks no rows as the moment moves, its last rows stand, and its tab's click asks for the moment it shows", note);
+  });
+
+  await step("a kept id the world no longer has is said in words where it is asked: the chart's pick, the Signal test's stock, a candle ask; the current id offered where the ledger joined it, charted only by a click", async () => {
+    let ok = false, note = "";
+    const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode, fetch: window.fetch }, GONE = "GONE@2020-01-01", JOINED = "OLD@2020-01-01", NOW = ID.AAPL;
+    const place = () => { const e = document.querySelector(".dplace"); return e ? e.textContent : ""; };
+    try {
+      const r0 = await (await fetch("/members?find=" + encodeURIComponent(GONE))).json();
+      const c0 = await (await fetch("/candles?ticker=" + encodeURIComponent(GONE) + "&res=1D&eth=0")).json();
+      const b0 = await (await fetch("/backtest?strategy=signal&W=21&t0=1514869200000&t1=" + _life[1] + "&res=1D&bench=SPY&spec=sma:50&ticker=" + encodeURIComponent(GONE))).json();
+      const words = GONE + " is not in the world", served = r0.said === words && r0.now == null && c0.error === words && b0.error === words;
+      stackMode = false; _dockOpen.chart = true; selectedTicker = GONE; paint();
+      const saidGone = await until(() => { paint(); return place().includes(words); }, 30000);
+      const noneOffered = !document.querySelector(".dplaceGo");
+      window.fetch = (u, o) => String(u).startsWith("/members?find=" + encodeURIComponent(JOINED)) ? Promise.resolve(new Response(JSON.stringify({ members: [], said: JOINED + " is now " + NOW, now: NOW }))) : was.fetch(u, o);   // the server's reply for an id the ledger joined (its own rig: dataset_query)
+      _fetchErr = null; selectedTicker = JOINED; paint();
+      const saidJoined = await until(() => { paint(); return place().includes(JOINED + " is now " + NOW); }, 30000);
+      const stood = selectedTicker === JOINED;                                   // offered, never swapped in unasked
+      const go = document.querySelector(".dplaceGo"), offered = !!go && go.textContent.includes(NOW);
+      if (go) { go.click(); paint(); }
+      const charted = await until(() => { paint(); return selectedTicker === NOW && chartable(NOW); }, 30000);
+      ok = served && saidGone && noneOffered && saidJoined && stood && offered && charted;
+      note = "the server's words the same at three asks " + served + " (" + JSON.stringify([r0.said, c0.error, b0.error]).slice(0, 120) + ") · gone: said at the pick " + saidGone + ", nothing offered " + noneOffered + " · joined: said " + saidJoined + ", the pick stood " + stood + ", offered " + offered + ", charted on the click " + charted + " · '" + place().slice(0, 80) + "'";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = was.fetch; _fetchErr = null; _fetchNow = null; _fetchWant = null; selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); paint(); }
+    log(ok, "a kept id the world no longer has is said in words where it is asked: the chart's pick, the Signal test's stock, a candle ask; the current id offered where the ledger joined it, charted only by a click", note);
+  });
+
   await step("a wait spends the server's own time: a wait with no ask in flight runs on the wall and ends; an ask in flight spends nothing until its reply says what it cost, and never faster than the wall; every reply, forwarded or not, says its work and its end", async () => {
     let ok = false, note = "";
     try {
@@ -1199,8 +1257,11 @@
       const mixR = await fetch("/backtest?strategy=mix&name=" + encodeURIComponent(sleeve) + "&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&bench=SPY").then(r2 => r2.json());
       await post("/mixes?do=delete&name=" + encodeURIComponent(sleeve), {}); await post("/saved?do=delete&name=" + encodeURIComponent(sleeve), {});
       const mixOk = !savedS.error && !savedM.error && !mixR.error && !!mixR.bt && mixR.bt.legs.length > 0 && !!mixR.names && mixR.bt.legs.every(x => !!mixR.names[x.ticker]);
-      ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk && testOk && onChart && mixOk;
-      note = "its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
+      const heldNames = R.instruments || [], someName = heldNames.find(r => String(r.t).startsWith("\u2300"));
+      let opensCluster = false;
+      if (someName) { const cq = await fetch("/candles?group=" + encodeURIComponent(someName.t) + "&recipe=" + b64url(JSON.stringify({ kind: "lineage", set: R.clustering.set, window: R.clustering.window, res: R.clustering.res, cadence: R.clustering.cadence, id: someName.t.slice(1), as_of: R.t1 })) + "&res=" + R.clustering.res + "&avg=rebal").then(x => x.json()); opensCluster = !cq.error && (cq.candles || []).length > 0; }
+      ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk && testOk && onChart && mixOk && opensCluster;
+      note = heldNames.length + " names held, one's recipe opens its candles " + opensCluster + " · its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
       note += "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
@@ -1273,7 +1334,9 @@
     try {
       _dockOpen.map = true; paint();
       for (const k of Object.keys(_superCache)) { delete _superCache[k]; }   // the sets asked afresh
-      window.fetch = (u, o) => String(u).startsWith("/superclusters?") ? held.then(() => fetch0(u, o)) : fetch0(u, o);   // RIGGED: the sets' reply is held while this stands - the waiting frame is the only frame (the wait exists by construction)
+      const countOf = () => Object.keys(_jobs).find(j => _jobs[j].pane === "map" && /^superclusters/.test(_jobs[j].label));
+      const rigged = (u, o) => String(u).startsWith("/progress?") ? fetch0(u, o).then(r => r.json()).then(d => { const j = countOf(); if (j) { d.jobs = d.jobs || {}; d.jobs[j] = { done: 520, total: 521, said: "the last tree" }; } return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json" } }); }) : fetch0(u, o);   // the server's count as /progress would bring it: read off the pane's own job
+      window.fetch = (u, o) => String(u).startsWith("/superclusters?") ? held.then(() => fetch0(u, o)) : rigged(u, o);   // RIGGED: the sets' reply is held while this stands - the waiting frame is the only frame (the wait exists by construction)
       $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await mapFrameIs(() => mapStamp("group") === "super" && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint();   // the grouping's own frame with tiles (the frame before it - the sector map - has tiles too)
       const top = topOf(), leaves = [...$("map").querySelectorAll("g.leaf")];
@@ -1281,12 +1344,13 @@
       const allUnder = leaves.length > 50 && leaves.every(g => { const d = d3.select(g).datum(); return d && d.parent === top[0]; });
       const dimmed = leaves.length > 0 && leaves.every(g => g.getAttribute("opacity") === tone("waiting-opacity"));
       const legendWaits = !!(_mapSuper && _mapSuper.landed === false) && /computing/.test($("legClu").textContent);   // the clustering statement in the legend row
+      const counted = await until(() => { paint(); return $("status").textContent.includes("520/521") && /the last tree/.test($("status").textContent); }, 8000);   // THE WAIT SAYS WHERE IT STANDS: the status line reads the server's count and its words
       window.fetch = fetch0; release();             // the held reply goes on its way: the sets land
       const landed = await until(() => { paint(); return !!(_mapSuper && _mapSuper.landed && _mapSuper.sets > 0); }, 180000); paint();
       const top2 = topOf(), leaves2 = [...$("map").querySelectorAll("g.leaf")];
       const boxesLanded = landed && top2.length === _mapSuper.sets + (($("mapAlone").checked && _mapSuper.alone) ? 1 : 0) && top2.every(d => !(d.data && d.data.waiting)) && leaves2.every(g => g.getAttribute("opacity") == null);
-      ok = oneWaiting && allUnder && dimmed && legendWaits && boxesLanded;
-      note = "first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the legend says computing=" + legendWaits
+      ok = oneWaiting && allUnder && dimmed && legendWaits && counted && boxesLanded && !countOf();
+      note = "the status line counted=" + counted + " · first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the legend says computing=" + legendWaits
         + " · landed=" + landed + ": " + (_mapSuper ? _mapSuper.sets : "?") + " sets as boxes, nothing waiting, tiles undimmed=" + boxesLanded;
     } catch (e) { note = "threw: " + (e && e.message); }
     finally { window.fetch = fetch0; release(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
@@ -1731,6 +1795,7 @@
       const badge = $("stockTk").textContent;
       if (!badge.includes("÷ " + ownLabel(v).split(" ")[0])) { bad.push(v + " badge missing (" + badge.slice(-40) + ")"); continue; }
       if (e.own && e.own.none) { if (!badge.includes("undefined")) { bad.push(v + " undefined but the badge does not say so"); } continue; }
+      await until(() => { paint(); return !!(_shownBv && _shownBv.src === e); }, 15000);   // the landed series is drawn at the frame after it lands
       if (!(e.candles && e.candles.length && _shownBv && _shownBv.src === e)) { bad.push(v + " served " + (e.candles || []).length + " bars but the pane draws another entry"); continue; }
       served++;
     }
@@ -3856,7 +3921,7 @@
       set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s20.id));
       execUI(set, d, "next_open", "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d);
-      const textOk = text === "buy: at the moment " + ruleLabel(mc) + " line crosses above the signal, if close · as the chart is above " + ruleLabel(s20) + "   ·   sell: at the moment " + ruleLabel(mc) + " line crosses below the signal";
+      const textOk = text === "buy: at the moment " + ruleLabel(mc) + " line crosses above the signal, if close · as the chart is above " + ruleLabel(s20) + " at the close before   ·   sell: at the moment " + ruleLabel(mc) + " line crosses below the signal";
       const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10);
       const [r, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -4811,6 +4876,204 @@
   // brings its seven parts (the money flow among them since 2026-11-02: a part measuring dollars), its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
   // floor in $M; a dollar-volume line's objects are a number, the candle (its parts measuring dollars - dollar volume and money flow; the price parts greyed) and dollar-volume
   // lines, never an average of price; SPY's close says SPY by its ticker; the engine runs the rule
+  await step("the years x months grid: the server's months compound to the run's gain, each by hand from the served values, the same numbers at another chart size; the pane draws them", async () => {
+    let ok = false, note = "";
+    try {
+      const sp = "rule:" + b64url(JSON.stringify({ buy: [{ while: [{ src: "close~s/1D", what: "above", obj: { src: "sma:50~s/1D" } }], exec: "next_open" }], sell: [{ while: [{ src: "close~s/1D", what: "below", obj: { src: "sma:50~s/1D" } }], exec: "next_open" }] }));
+      const ask = async res => (await fetch("/backtest?" + new URLSearchParams({ strategy: "signal", W: "21", t0: String(Date.UTC(2021, 0, 1)), t1: String(Date.UTC(2023, 0, 1)), res, bench: "SPY", ticker: ID.AAPL, spec: sp }).toString())).json();
+      const d = await ask("1D"), w = await ask("1W");
+      if (d.error) { throw new Error(d.error); }
+      const G = d.bt.months, eq = d.bt.eq.filter(v => v != null), whole = eq[eq.length - 1] / eq[0] - 1;
+      const prod = G.years.reduce((p, y) => p * (1 + y.total), 1) - 1, compounds = Math.abs(prod - whole) < 1e-9;
+      const months = new Map(); d.bt.ends.forEach((e, i) => { if (d.bt.eq[i] != null) { months.set(nyDate(e - 1).slice(0, 7), d.bt.eq[i]); } });
+      let prev = eq[0], byHand = true;
+      for (const [ym, v] of months) { const g = G.years.find(y => y.year === +ym.slice(0, 4)).months[+ym.slice(5, 7) - 1]; if (Math.abs(g - (v / prev - 1)) > 1e-9) { byHand = false; } prev = v; }
+      const sameAtSize = !w.error && JSON.stringify(w.bt.months.years) === JSON.stringify(G.years);
+      const html = monthGridHtml(G), box = document.createElement("div"); box.innerHTML = html;
+      const draws = box.querySelectorAll("tr").length === G.years.length + 1 && box.textContent.includes(G.trades + " trades") && box.textContent.includes((G.years[0].total >= 0 ? "+" : "") + (G.years[0].total * 100).toFixed(1) + "%");
+      ok = compounds && byHand && sameAtSize && draws && G.years.length >= 2;
+      note = G.years.length + " years · they compound to the run's gain " + compounds + " (" + prod.toFixed(4) + ", " + whole.toFixed(4) + ") · each month by hand from the served values " + byHand + " · the same at a weekly chart " + sameAtSize + " · drawn " + draws;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    log(ok, "the years x months grid: the server's months compound to the run's gain, each by hand from the served values, the same numbers at another chart size; the pane draws them", note);
+  });
+
+  await step("a legend shows what its pane holds: sixty lines, the nearest to the pointer as many as fit, the count of the rest in words, inside the pane's height; three lines, all of them and no count", async () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.style.cssText = "position:fixed;left:40px;top:120px;width:600px;height:200px";
+    document.body.appendChild(svg);
+    let ok = false, note = "";
+    try {
+      const T = $("tip"), N = 40, labels = Array.from({ length: N }, (_x, i) => "2026-01-" + String(i % 28 + 1).padStart(2, "0"));
+      const read = count => {
+        const lines = Array.from({ length: count }, (_x, k) => ({ name: "name " + k + " ", arr: Array(N).fill(100 + k), color: pickIndColor() }));
+        plotPane(svg, 0, N - 1, { lines, xlabels: labels });
+        const r = svg.getBoundingClientRect();
+        svg.dispatchEvent(new MouseEvent("mousemove", { clientX: r.left + 280, clientY: r.top + 100, bubbles: true }));
+        const rows = (T.innerHTML.match(/name \d+ :/g) || []).map(x => +x.match(/\d+/)[0]), more = /and (\d+) more/.exec(T.textContent);
+        return { rows, more: more ? +more[1] : 0, h: T.offsetHeight, H: r.height };
+      };
+      const many = read(60), few = read(3);
+      const middle = many.rows.reduce((m, k) => m + k, 0) / many.rows.length;
+      ok = many.rows.length > 1 && many.rows.length + many.more === 60 && many.h <= many.H + 40 && Math.abs(middle - 29.5) < 8 && many.rows.every((k, i) => i === 0 || k === many.rows[i - 1] + 1)
+        && few.rows.length === 3 && few.more === 0;
+      note = "sixty: " + many.rows.length + " rows (names " + many.rows[0] + " .. " + many.rows[many.rows.length - 1] + "), " + many.more + " more, tip " + many.h + " px in a pane of " + many.H + " · three: " + few.rows.length + " rows, " + few.more + " more";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { svg.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false })); svg.remove(); }
+    log(ok, "a legend shows what its pane holds: sixty lines, the nearest to the pointer as many as fit, the count of the rest in words, inside the pane's height; three lines, all of them and no count", note);
+  });
+
+  await step("a ratio row takes a ratio as its side: price over SPY's price, its SMA 50, and the row dividing the one by the other, the rule's words there and the line equal to the hand ratio of the two served closes", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true;
+      const SPY = ID.SPY || "SPY@2018-01-02";
+      const R = chipOf({ key: "ratio", id: _indSeq++, color: pickIndColor(), a: "price", b: "price", bOn: SPY, sres: "1D" }), M = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, ofId: R.id });
+      activeInds.push(R, M); flush();
+      $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change")); flush();
+      const offered = [...$("indRatA").options].some(o => +o.value === R.id) && [...$("indRatB").options].some(o => +o.value === M.id);
+      $("indRatA").value = String(R.id); $("indRatA").dispatchEvent(new Event("change"));
+      $("indRatB").value = String(M.id); $("indRatB").dispatchEvent(new Event("change"));
+      flush(); $("indAdd").click();
+      await until(() => { flush(); return activeInds.length === n0 + 3; }, 5000);
+      const D = activeInds[activeInds.length - 1], spec = indSpec(D, 0, 10);
+      const words = await fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(ID.AAPL)).then(x => x.json());
+      const got = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const [ca, cs] = await Promise.all([ID.AAPL, SPY].map(t => fetch("/candles?ticker=" + encodeURIComponent(t) + "&res=1D&eth=0").then(x => x.json())));
+      const spy = new Map(cs.candles.map(c => [c.tEnd, c.c])), r = ca.candles.map(c => spy.get(c.tEnd) != null && c.c != null ? c.c / spy.get(c.tEnd) : null), V = (got.cols || {})[spec] || [];
+      let same = 0, checked = 0;
+      for (let j = ca.candles.length - 1; j >= 49 && checked < 10; j--) {
+        const w = r.slice(j - 49, j + 1);
+        if (r[j] != null && w.every(x => x != null) && V[j] != null) { checked++; if (Math.abs(V[j] - r[j] / (w.reduce((m, x) => m + x, 0) / 50)) < 1e-9) { same++; } }
+      }
+      const wordsOk = !!(words.words && words.words.family && !words.words.refused);
+      ok = offered && /^\(/.test(spec) && spec.includes("~/~") && wordsOk && checked === 10 && same === 10;
+      note = "offered " + offered + " · " + spec.slice(0, 90) + " · words " + wordsOk + " · " + same + " of " + checked + " values equal the hand ratio" + (got.error ? " · " + got.error : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { activeInds.length = n0; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
+    log(ok, "a ratio row takes a ratio as its side: price over SPY's price, its SMA 50, and the row dividing the one by the other, the rule's words there and the line equal to the hand ratio of the two served closes", note);
+  });
+
+  await step("a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under saved lines, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, colorWas = $("colorMetric").value, KEY = "suite_volume_sum", edWas = _ruleEdId;
+    const reload = async () => { const m = await fetch("/machines").then(x => x.json()); _language = m._language || {}; languageLanded(); flush(); };
+    const menuHas = (id, group) => [...$(id).querySelectorAll(group ? 'optgroup[label="' + group + '"] option' : "option")].some(o => o.value === KEY);
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true;
+      await until(() => Object.keys(_language || {}).length > 0, 15000);
+      $("indType").value = "mom121"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const noNumber = $("indPeriod").style.display === "none";
+      $("indAdd").click(); await until(() => activeInds.length > n0, 5000); flush();
+      const fx = activeInds[activeInds.length - 1], fxSpec = indSpec(fx, 0, 10), fxWords = indLabel(fx), fxWant = _language.mom121.words;
+      const fr = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(fxSpec) + "," + encodeURIComponent("ret:231(lag:21)")).then(x => x.json());
+      const fA = (fr.cols || {})[fxSpec] || [], fB = (fr.cols || {})["ret:231(lag:21)"] || [], fxSame = fA.length > 300 && fA.every((v, i) => v === fB[i]) && fA.some(v => v != null);
+      const fixedOk = noNumber && fxSpec === "$mom121" && fxWords === fxWant && fxSame;
+      const saved = await fetch("/lines?do=save&key=" + KEY, { method: "POST", body: JSON.stringify({ spec: "sum:{n}(volume)", words: "suite volume sum", holes: [{ hole: "n", words: "candles", usual: 5 }] }) }).then(x => x.json());
+      if (saved.error) { throw new Error(saved.error); }
+      await reload();
+      const inMenus = menuHas("indType", "saved lines") && !menuHas("indType", "indicators") && menuHas("sizeMetric") && menuHas("colorMetric");
+      $("indType").value = KEY; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const n1 = activeInds.length, usual5 = $("indPeriod").value === "5"; $("indPeriod").value = "7"; $("indAdd").click(); await until(() => activeInds.length > n1, 5000); flush();
+      const mx = activeInds[activeInds.length - 1], mxSpec = indSpec(mx, 0, 10), mxWords = indLabel(mx);
+      const cj = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json()), j = cj.candles.findLastIndex(x => !x.forming) - 8, at = cj.candles[j].tEnd;   // a candle whose window holds no newest candle: that one's version is the store's and the cube's seam, not this step's
+      const cr = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(mxSpec)).then(x => x.json());
+      paneSet("map", at);
+      $("colorMetric").value = KEY; $("colorMetric").dispatchEvent(new Event("change")); flush();
+      const num = $("colorParamN"); num.value = "7"; num.dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith("$" + KEY + ":7|"));
+      await until(() => { paint(); return keyOf(); }, 60000);
+      const col = _deriveCache[keyOf()] || {}, chartV = (cr.cols[mxSpec] || [])[j], mapV = col[ID.AAPL], sameMap = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(x => x.dataset.act === act && x.dataset.p === p2).click(); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy");
+      const sel = ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]'), offered = [...sel.querySelectorAll('optgroup[label="saved lines"] option')].some(o => o.value === "savedline:" + KEY);
+      const n2 = activeInds.length; sel.value = "savedline:" + KEY; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const onChart = activeInds.length === n2 + 1 ? activeInds[activeInds.length - 1] : null, rowOk = offered && !!onChart && onChart.key === KEY && onChart.period === 5 && d.rule.buy[0].while[0].chip === onChart.id;
+      const gone = await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).then(x => x.json());
+      if (gone.error) { throw new Error(gone.error); }
+      $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); flush();
+      activeInds.length = n0; _ruleEdId = edWas; flush();
+      await reload();
+      const left = !menuHas("indType") && !menuHas("sizeMetric") && !menuHas("colorMetric");
+      ok = fixedOk && inMenus && usual5 && mxSpec === "$" + KEY + ":7" && mxWords === "suite volume sum 7" && sameMap && rowOk && left;
+      note = "a fixed line: no number " + noNumber + ", " + fxSpec + " '" + fxWords + "', the column its definition's " + fxSame + " · a person's own in the menus " + inMenus + ", usual 5 " + usual5 + " · " + mxSpec + " '" + mxWords + "' · AAPL on the map " + mapV + " vs its chart " + chartV + " same " + sameMap + " · the rule row " + rowOk + " · gone after the delete " + left;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally {
+      await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).catch(() => {});
+      $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); activeInds.length = n0; $("indType").value = typeWas; selectedTicker = tkWas; _ruleEdId = edWas; await reload();
+    }
+    log(ok, "a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under saved lines, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
+  });
+
+  await step("a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", async () => {
+    const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole on the pane that asked for them";
+    let ok = false, note = "", asks = { fail: 0, refuse: 0 };
+    try {
+      window.fetch = (u, o) => {
+        const su = String(u);
+        if (su.startsWith("/rig-failure")) { asks.fail++; return Promise.resolve(asks.fail === 1 ? new Response(JSON.stringify({ error: words }), { status: 500 }) : new Response(JSON.stringify({ made: true }), { status: 200 })); }
+        if (su.startsWith("/rig-refusal")) { asks.refuse++; return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 400 })); }
+        return fetch0(u, o);
+      };
+      const S = lazyStore((p) => "/rig-" + p, d => d, null);
+      S.ensure("failure");
+      await until(() => { const e = S.at("failure"); return !!e && !e.loading; }, 5000);
+      const said = S.at("failure"), failedWhole = !!said.err && said.err === words && said.transient === true;
+      await until(() => { const e = S.ensure("failure"); return !!e && !e.loading && !e.err; }, 15000);
+      const landed = S.at("failure").made === true && asks.fail === 2;
+      S.ensure("refusal");
+      await until(() => { const e = S.at("refusal"); return !!e && !e.loading; }, 5000);
+      await new Promise(r => setTimeout(r, 6000));
+      S.ensure("refusal");
+      const stood = S.at("refusal").err === words && !S.at("refusal").transient && asks.refuse === 1;
+      ok = failedWhole && landed && stood;
+      note = "the failure said whole " + failedWhole + ", asked again and landed " + landed + " (" + asks.fail + " asks) · the refusal stands " + stood + " (" + asks.refuse + " ask)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { window.fetch = fetch0; }
+    log(ok, "a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", note);
+  });
+
+  await step("picking a row's line keeps how it is read: its rank, its word and its number stay when the new line's words hold them, and a word they do not hold asks to be chosen and sends nothing", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true;
+      const a = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 }), b = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50 });
+      activeInds.push(a, b); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(x => x.dataset.act === act && x.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy");
+      const row = () => d.rule.buy[0].while[0], P = "buy.0.while.0";
+      set(P, "chip", String(a.id));
+      set(P, "rank", "sp500");
+      await until(() => { flush(); return rowVocab(row()) && !!el(P, "what"); }, 30000);
+      set(P, "what", "top");
+      await until(() => { flush(); return !!el(P, "num"); }, 15000);
+      set(P, "num", "3");
+      const before = JSON.stringify([row().rank, row().what, row().obj]);
+      set(P, "chip", String(b.id));
+      const kept = row().chip === b.id && row().rank === "sp500" && row().what === "top" && row().obj && row().obj.num === 3;
+      await until(() => { flush(); return rowVocab(row()) !== undefined; }, 30000);
+      flush();
+      const stands = row().rank === "sp500" && row().what === "top" && row().obj && row().obj.num === 3 && /top|3/.test(ruleWords(row(), "while"));
+      row().what = "not a word of this line"; flush();
+      const notSent = ruleServer(d, null, null, null) === null;                  // a word the line does not hold: unfinished, nothing asked of the server
+      ok = kept && stands && notSent;
+      note = "before " + before + " · right after the pick kept " + kept + " · once its words landed it stands " + stands + " ('" + ruleWords(row(), "while").slice(0, 70) + "') · a word it does not hold sends nothing " + notSent;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
+    log(ok, "picking a row's line keeps how it is read: its rank, its word and its number stay when the new line's words hold them, and a word they do not hold asks to be chosen and sends nothing", note);
+  });
+
   await step("the candle in every rule row: its seven parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it", async () => {
     const NAME = "the candle in every rule row: its seven parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
@@ -5115,7 +5378,7 @@
       const chartV = (r.cols["sum:21(flow)"] || [])[settled0], mapV = C[ID.AAPL];
       const same = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
       const signedOk = cv.some(v => v < 0) && cv.some(v => v > 0);
-      ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "sum:21(flow)" && words2 === "net flow 21" && own2 && mapWord === "net flow" && axisOk && cv.length > 400 && signedOk && same;
+      ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "$netflow:21" && words2 === "net flow 21" && own2 && mapWord === "net flow" && axisOk && cv.length > 400 && signedOk && same;
       note = "money flow offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the axis " + axisOk + " (" + axisTicks().slice(0, 2).join(", ") + ") · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
         + " · AAPL on the map " + (mapV == null ? null : mapV.toFixed(3)) + " $M vs its chart " + (chartV == null ? null : chartV.toFixed(3)) + " same " + same;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -5356,6 +5619,59 @@
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
+  await step("the strategy itself: a saved strategy over its universe picked in the Strategy box, on any chart - the pick and the head say the strategy, its run is the book's, and every name the trades held is listed, each by hand from the legs, opening its chart", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelWas = panelOpen, SAVED = "suite the strategy itself", savedWas = _savedStrats;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; panelOpen = true;
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
+      activeInds.push(s50); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/1D") !== undefined && ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000);
+      flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      set("rule", "universe", "list");
+      set("rule", "universeList", "AAPL, MSFT, NVDA");
+      await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000);
+      flush(); set("rule", "slots", "3");
+      _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(d) });
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      populateStrategySelect();
+      const opt = [...$("strategy").options].find(o => o.value === "saved:" + SAVED), offered = !!opt && opt.parentElement.label === "saved strategies";
+      selectedTicker = ID.NVDA; flush();
+      $("strategy").value = "saved:" + SAVED; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const landed = await until(() => { paint(); const K = btShown.value; return !!(K && K.E && K.E.instruments); }, 120000);
+      const E = btShown.value.E, legs = E.bt.legs, rows = E.instruments;
+      const picked = $("strategy").value === "signal" && $("strategy").selectedOptions[0].textContent === SAVED;
+      const head = $("side").textContent, headOk = head.includes(SAVED) && !head.includes("Signal test");
+      const byHand = rows.length === new Set(legs.map(L => L.ticker)).size && rows.reduce((m, r) => m + r.trades, 0) === legs.length && rows.every(r => {
+        const mine = legs.map((L, k) => [L, k]).filter(([L]) => L.ticker === r.t), gain = mine.reduce((m, [L]) => m * (L.pct == null ? 1 : 1 + L.pct / 100), 1), book = mine.reduce((m, [, k]) => m + 100 * E.ledger.pnl[k], 0);
+        return mine.length === r.trades && mine.filter(([L]) => L.why === "open").length === r.open && mine.filter(([L]) => L.why !== "open" && L.pct != null && L.pct > 0).length === r.wins && Math.abs(100 * (gain - 1) - r.gain) < 1e-6 && Math.abs(book - r.book) < 1e-6;
+      });
+      paint();
+      const namesBtn = $("tradesHdr").querySelector('button[data-by="names"]'); if (namesBtn) { namesBtn.click(); } flush(); paint();
+      const shown = [...$("tradesList").querySelectorAll(".trow")], listOk = !!namesBtn && shown.length === rows.length && $("tradesHdr").textContent.includes("Names (" + rows.length + ")");
+      const row = shown.find(x => x.dataset.tk === ID.MSFT); if (row) { row.click(); } flush();
+      const opens = !!row && selectedTicker === ID.MSFT;
+      const tradesBtn = $("tradesHdr").querySelector('button[data-by="trades"]'); if (tradesBtn) { tradesBtn.click(); } flush(); paint();
+      const back = _tradesByName === false && [...$("tradesList").querySelectorAll(".trow")].length === legs.length;
+      ok = offered && landed && picked && headOk && legs.length > 10 && rows.length === 3 && byHand && listOk && opens && back;
+      note = "offered " + offered + " · landed " + landed + " · the pick says it " + picked + " · the head says it, no Signal test " + headOk + " · " + legs.length + " trades over " + rows.length + " names, by hand " + byHand + " · the list " + listOk + " · a row opens its chart " + opens + " · back to the trades " + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { setStrategy("none"); _tradesByName = false; activeInds.splice(n0); _ruleEdId = edWas; _savedStrats = savedWas; populateStrategySelect(); panelOpen = panelWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush(); }
+    log(ok, "the strategy itself: a saved strategy over its universe picked in the Strategy box, on any chart - the pick and the head say the strategy, its run is the book's, and every name the trades held is listed, each by hand from the legs, opening its chart", note);
+  });
+
   await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said", async () => {
     const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
@@ -5966,14 +6282,14 @@
       _panelList = "trades"; _dockFocusPanel = "strategy"; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-t0]")], row = rows[rows.length - 1];
-      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = slots(), nav0 = _navBack.length, vBefore = JSON.stringify(view);
+      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = slots(), navTop0 = _navBack[_navBack.length - 1], vBefore = JSON.stringify(view);
       sc.scrollTop = 200; const sc0 = sc.scrollTop;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       await until(() => JSON.stringify(view) !== vBefore, 15000); await settled();
       const dm = (+row.dataset.t0 + +row.dataset.t1) / 2, span1 = slots(), M = drawnMidMs();   // the trade's middle moment (its legs' candles carry their moments)
       const centred = view.a <= dm && dm <= (view.b === "live" ? Date.now() : view.b) && Math.abs(M - dm) <= 4 * 86400e3;   // the trade's middle moment at the window's middle, within a few days
       const untouched = $("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0 && $("stockInterval").value === res0 && span1 === span0;
-      const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack.length === nav0 + 1;
+      const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack[_navBack.length - 1] !== navTop0;   // a new entry on top (the stack is bounded: its length stands once it is full)
       ok = centred && untouched && noBtn && scrollKept && navGrew && selectedTicker === row.dataset.tk;
       note = "trade " + row.dataset.tk + " " + nyLabel(+row.dataset.t0) + " -> " + nyLabel(+row.dataset.t1) + ": centred=" + centred + " · slots " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " · untouched=" + untouched + " · no zoom-back button=" + noBtn + " · list scroll kept=" + scrollKept + " · nav grew=" + navGrew;
       if (navGrew) { navBack(); }

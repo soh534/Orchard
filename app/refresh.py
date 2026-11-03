@@ -305,8 +305,11 @@ def _below_normal():
     """Neither a page nor a gate's suite waits for this process's CPU."""
     if _os.name == "nt":
         import ctypes
-        k32 = ctypes.windll.kernel32
-        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)   # BELOW_NORMAL_PRIORITY_CLASS
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = ctypes.c_void_p            # a handle is a pointer's width: passed as ctypes' default int the pseudo-handle is invalid (2026-11-04: error 6, and live's process stayed at normal)
+        k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        if not k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000):   # BELOW_NORMAL_PRIORITY_CLASS
+            raise OSError(ctypes.get_last_error(), "SetPriorityClass refused")
     else:
         _os.nice(5)
 
@@ -683,7 +686,7 @@ def _selftest():
         STATUS, ASKED = was_status, was_asked
     leash = ("import sys, time; import refresh, procs; refresh.RETRY_S = 10 ** 9; heads = iter(['a'] + ['a'] * %d + ['b'] * 1000); procs.head = lambda root: next(heads)\n"
              "n = [0]\n"
-             "def one():\n    import numpy, world, candle_store; n[0] += 1; print('pass', n[0], flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
+             "def one():\n    import numpy, world, candle_store, ctypes; k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; n[0] += 1; print('pass', n[0], hex(k.GetPriorityClass(k.GetCurrentProcess())), flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
              "refresh._worker = one\n"
              "real = refresh._leash\n"
              "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
@@ -704,8 +707,8 @@ def _selftest():
     except subprocess.TimeoutExpired:
         pr2.kill()
         code2 = None
-    ok = first == "pass 1" and gone == 0 and code2 == RELOAD_EXIT
-    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
+    ok = first == "pass 1 0x4000" and gone == 0 and code2 == RELOAD_EXIT
+    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass at below normal priority, read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))

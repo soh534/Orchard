@@ -261,10 +261,9 @@ class StoreRecord(Record):
         return None
 
     def _market_sessions(self, size):
-        """The calendar indexes of the sessions the whole market's pack of `size` holds (the store brought up to the archive first: what it
-        holds is what the archive holds; the state the same object while its file is unchanged)."""
+        """The calendar indexes of the sessions the store has taken in from the whole market's pack (the state the same object while its
+        file is unchanged; the refresh's process brings it up, a reader reads it: candle_store.refresh)."""
         import candle_store as cs
-        cs.refresh_market(size)
         held = cs.market_state(size)["held"]
         hit = _MARKET_DAYS.get(size)
         if hit is None or hit[0] is not held:
@@ -426,7 +425,7 @@ def store_records(sid, ds=None, cal=None, progress=None, size=None):
     cal = cal or _cal()
     ds = ds or dq._load()
     if _rec(ds, sid) is None:
-        raise LookupError("%s: no such security in the dataset" % sid)
+        raise dq.NoSuchSecurity(sid, ds)
     szs = set(cs.sizes()) | set(cs.kept_sizes())
     if size is not None and cs.keepable(size):
         szs.add(size)
@@ -752,9 +751,10 @@ def session_flow(ticker, start, end, rth=True, progress=None):
 def _split_marks(sid, ds=None):
     """The security's splits as [(the moment its first session's trading day begins - nanoseconds, factor)] - from its dataset record
     (build_dataset). An id the dataset lacks is refused (label_stretches)."""
-    m = (ds or dq._load())["by_t"].get(sid)
+    ds = ds or dq._load()
+    m = ds["by_t"].get(sid)
     if m is None:
-        raise LookupError("%s: no such security in the dataset" % sid)
+        raise dq.NoSuchSecurity(sid, ds)
     cal = _cal()
     return [(XT.stretch(cal, first, None)[0], float(f)) for first, f in (m.get("splits") or [])]
 
@@ -957,7 +957,7 @@ def label_stretches(sid, start, end, ds=None):
     ds = ds or dq._load()
     m = ds["by_t"].get(sid)
     if m is None:
-        raise LookupError("%s: no such security in the dataset" % sid)
+        raise dq.NoSuchSecurity(sid, ds)
     out = []
     labels = m["labels"]; holds = bool(m.get("holder"))
     for k, (lab, a, b) in enumerate(labels):
@@ -1204,6 +1204,7 @@ def _accessor_selftest(chk):
         arc.add(rep("1minute", "T", "2024-03-01", "2024-03-31", sorted(sum(days_t, []) + fri + early_late, key=lambda r: r["t"])))
         for i, d in enumerate(week[:4]):                       # the whole market's day records Monday to Thursday; Friday's not yet held
             arc.add(rep("1day", pf.MARKET, d, d, [official("T", d, i), official("CPN", d, 100 + i), official("CpN", d, 200 + i)]))
+        __import__("candle_store").refresh_market(XT.size_named(1, "day"))   # the refresh's process takes the market's sessions in: a reader never writes them
         rec = {"t": "T", "label": "T", "holder": False, "labels": [["T", week[0], week[4]]], "first": 0, "last": 3, "splits": []}
         recs = {"T": rec,
                 "CPN@x": {"t": "CPN@x", "label": "CPN", "holder": False, "labels": [["CPN", week[0], week[3]]], "first": 0, "last": 3, "splits": []},
@@ -1307,6 +1308,7 @@ def _accessor_selftest(chk):
         arc.add(rep("1minute", "F", "2024-03-01", week[3], sum([session(d, 20.0) for d in week[:4]], [])))
         for i, d in enumerate(week[:4]):
             arc.add(rep("1day", pf.MARKET, d, d, [official("T", d, i), official("CPN", d, 100 + i), official("CpN", d, 200 + i), official("F", d, 300 + i)]))
+        __import__("candle_store").refresh_market(XT.size_named(1, "day"))
         recs["F"] = {"t": "F", "label": "F", "holder": True, "labels": [["F", week[0], week[3]]], "first": 0, "last": 3, "splits": []}
         XT.today = lambda: week[4]
         XT.now = lambda: XT.moment(XT.et(week[4], "11:00"))

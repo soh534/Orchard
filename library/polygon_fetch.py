@@ -6,6 +6,7 @@ per-ticker aggs cache this module used to fill (`.local/cache/aggs`) is retired:
 the whole market per session, and every name's history is a column of it.
 """
 
+import fileio
 import gzip
 import json
 import time
@@ -49,6 +50,13 @@ def get_raw(url, key, timeout=60):
     came in 1.2 s instead of 3.2 s, a quarter of the bytes) and unpacked here - the bytes returned are the reply's own. A TRANSPORT
     failure (DNS lookup, connection reset, timeout — not an HTTP status) is retried once after a short pause: tens of thousands of fresh
     connections in a facts pass see the occasional resolver hiccup, and one blip must not abort a pass or strand a record."""
+    if fileio.WIRE is not None:                     # the wait is named in the asking ask's line, and its pane says so (derivations.on_the_wire)
+        with fileio.WIRE("the feed", "waiting for the market's reply"):
+            return _get_raw(url, key, timeout)
+    return _get_raw(url, key, timeout)
+
+
+def _get_raw(url, key, timeout):
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key, "Accept-Encoding": "gzip"})
     for attempt in (1, 2):
         try:

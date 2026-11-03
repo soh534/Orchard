@@ -661,13 +661,21 @@ def ticker_now(m):
     return m["label"] if m.get("holder") else None
 
 
+class NoSuchSecurity(LookupError):
+    """A SECURITY THE WORLD DOES NOT HAVE (2026-11-04: an id kept by a page, a chip or a pin can outlive it): refused in words, the one refusal, carrying the id it stands under now (moved_to) where there is one."""
+
+    def __init__(self, sid, ds=None):
+        self.sid, self.now = sid, moved_to(sid, ds)              # `ds`: the world the read had
+        super().__init__("%s is now %s" % (sid, self.now) if self.now else "%s is not in the world" % sid)
+
+
 def ticker_on(sid, date, ds=None):
     """The ticker security `sid` carried on `date` (its labels); after the dataset's last session, the one it holds now (ticker_now);
     None when it carried none then. An unknown id is refused."""
     ds = ds or _load()
     m = ds["by_t"].get(sid)
     if m is None:
-        raise LookupError("%s: no such security in the dataset" % sid)
+        raise NoSuchSecurity(sid, ds)
     for lab, a, b in m.get("labels") or []:
         if a <= date <= b:
             return lab
@@ -935,6 +943,9 @@ def _selftest():
         if (moved_to("BBBY@2018-01-02", tw), moved_to("OSTK@2018-01-02", tw), moved_to("BBBY@2025-12-01", tw), moved_to("BBBY@2024-01-02", tw), moved_to("ZZZ@2020-01-01", tw),
                 moved_to("NXH@2026-10-09", tw), moved_to("BBBY", tw)) != ("BBBY@2018-01-02", "OSTK@2018-01-02", "OSTK@2018-01-02", None, None, None, None):
             fails.append("moved_to: an id that stands is itself; an old id is whoever its ticker named on its day (a piece of Beyond's, by its own words); nobody that day, an unknown ticker, a day past the data, no day at all: none")
+        joined, gone = NoSuchSecurity("BBBY@2025-12-01"), NoSuchSecurity("ZZZ@2020-01-01")
+        if not (str(joined) == "BBBY@2025-12-01 is now OSTK@2018-01-02" and joined.now == "OSTK@2018-01-02" and str(gone) == "ZZZ@2020-01-01 is not in the world" and gone.now is None and isinstance(gone, LookupError)):
+            fails.append("a security the world does not have: said in words, the id it stands under now where its ticker named one on its day, none where nobody did: %s / %s" % (joined, gone))
         if (ticker_on("OSTK@2018-01-02", "2020-06-01", tw), ticker_on("OSTK@2018-01-02", "2026-01-05", tw), ticker_on("OSTK@2018-01-02", "2026-10-09", tw),
                 ticker_on("BBBY@2018-01-02", "2026-10-09", tw), ticker_on("FB@2018-01-02", "2021-01-04", tw)) != ("OSTK", "BBBY", "NXH", None, "FB"):
             fails.append("ticker_on: the ticker the security carried on the date; after the data, the one it holds (none once another took it)")
