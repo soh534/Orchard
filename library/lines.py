@@ -166,8 +166,9 @@ def least(spec, hole, t=None):
 
 def served(path=None):
     """{key: its record for the page}: `spec` with %d for a line with one open number (the page's fill), else as stored; `usual` and `least`
-    that number's; `line` the definition as stored; `holes` each with its least; `measures` what it measures, read by the rules. A line that
-    cannot be read says so on its own row: one bad line never takes the page's menus down."""
+    that number's; `line` the definition as stored; `holes` each with its least; `measures` what it measures, read by the rules; `signed` whether it sits on both sides of zero.
+    A line that cannot be read says so on its own row: one bad line never takes the page's menus down."""
+    import facts as F
     import indicators as I
     import rules as RL
     t = table(path)
@@ -176,9 +177,10 @@ def served(path=None):
         holes = [dict(h, least=least(r["spec"], h["hole"], t)) for h in r["holes"]]
         one = holes[0] if len(holes) == 1 else None
         row = {"spec": r["spec"].replace("{%s}" % one["hole"], "%d") if one else r["spec"], "words": r["words"], "usual": one["usual"] if one else None,
-               "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None}
+               "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None, "signed": None}
         try:
-            row["measures"] = (RL.measures(I.resolve(usual(k, t), t)) or [None])[0]
+            line = I.resolve(usual(k, t), t)
+            row["measures"], row["signed"] = (RL.measures(line) or [None])[0], F.signed(line)
         except ValueError as ex:
             row["error"] = str(ex)
         out[k] = row
@@ -423,11 +425,12 @@ def _selftest():
     old = {"return": ("ret:%d", "return", 21, 1), "dollarvol": ("sum:%d(dollars)", "dollar volume", 21, 1), "smadist": ("close~%~sma:%d", "distance to SMA", 50, 1),
            "netflow": ("sum:%d(flow)", "net flow", 21, 1)}
     S = _seed()
-    chk("THE SEED: the four the program ships, in the old table's order, each flagged shipped", list(S) == list(old) and all(S[k]["shipped"] is True for k in S), list(S))
+    chk("THE SEED: the four the program ships first, in the old table's order, then CMF over its machine (2026-11-04), each flagged shipped", list(S)[:4] == list(old) and S["cmf"]["spec"] == "cmf:{n}" and all(S[k]["shipped"] is True for k in S), list(S))
     p0 = home / "none" / "lines.json"
     srv = served(p0)
     chk("THE PAGE'S TABLE IS UNCHANGED: spec (%d the number), words, usual and least as the old table's, what it measures as /machines said; no store yet reads the seed",
-        all((srv[k]["spec"], srv[k]["words"], srv[k]["usual"], srv[k]["least"]) == old[k] for k in old) and list(srv) == list(old)
+        all((srv[k]["spec"], srv[k]["words"], srv[k]["usual"], srv[k]["least"]) == old[k] for k in old) and list(srv)[:4] == list(old) and (srv["cmf"]["spec"], srv["cmf"]["usual"], srv["cmf"]["least"], srv["cmf"]["signed"]) == ("cmf:%d", 20, 1, True)
+        and srv["netflow"]["signed"] is True and srv["smadist"]["signed"] is True and srv["return"]["signed"] is True and srv["dollarvol"]["signed"] is False
         and all(srv[k]["measures"] == (RL.measures(old[k][0].replace("%d", "2")) or [None])[0] for k in old) and not p0.exists(), srv)
     chk("the four expand to today's specs, through the one resolver",
         [I.resolve(usual(k, S)) for k in old] == ["ret:21", "sum:21(dollars)", "close~%~sma:50", "sum:21(flow)"] and I.resolve("$netflow:63") == "sum:63(flow)", [I.resolve(usual(k, S)) for k in old])

@@ -60,8 +60,13 @@ def signed(spec):
     base = I.split_source(spec)[0]
     if I.spec_name(base) == "ret" or I.ratio_sep(base) == I.DIST_SEP or I.split_deriv(base)[1]:
         return True
+    leaf, inner = base, I.split_of(base)[1]
+    while inner is not None:                                          # money coming in or going out sits on both sides of zero, under any machine over it
+        leaf, inner = inner, I.split_of(inner)[1]
+    if I.spec_name(leaf) == "flow":
+        return True
     m = RL.measures(base, None)
-    return bool(m and (m[0] in ("return", "distance") or str(m[0]).startswith("change of")))
+    return bool(m and (m[0] in ("return", "distance", "cmf") or str(m[0]).startswith("change of")))
 
 
 def _bars(fields, i, j, starts, ends):
@@ -171,12 +176,43 @@ def slot_at(T, b):
     return None if j < 0 else j
 
 
+def _reached(spec, n, kind, size, b, parts, matrix):
+    """THE COLUMN AT THE CANDLE HOLDING b, FROM THE n CANDLES THE LINE CAN REACH (2026-11-04, THREE SECONDS: one column of net flow walked every name over every candle of its history, 36 s
+    per window count; indicators.reach says what a value can depend on): that stretch laid by the one cut, its members' machines stepped over it, the last column read. The candles are the
+    whole table's, as far as the market's data reaches, so the numbers are its numbers - a rig holds them equal."""
+    ds = dq._load()
+    cal = XT.Calendar.xnys()
+    first = int(ds["matrix"]["starts"][0])
+    end = XT.reach(cal, XT.now_ns(), size)
+    b = min(int(b), end)
+    if b > _c.settled_through() * 1_000_000:
+        b = min(b, int(_c.known_by(b)[0]))                               # the candle the market's data reaches: the last one the whole table holds there
+    if b <= first:
+        return {}
+    last = XT.back(cal, b, 1, size, parts)
+    M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, max(first, XT.back(cal, b, n, size, parts)), min(XT.forward(cal, last, 1, size, parts), end), parts)
+    if not M.m:
+        return {}
+    v, m = _stepped(M, spec)[0][:, -1], np.asarray(M.member)[:, -1]
+    return {t: (None if (not m[i] or np.isnan(v[i])) else float(v[i])) for i, t in enumerate(M.ids)}
+
+
 def at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
-    """{id: the spec's value as of the candle holding b, or None} over the set's members on that candle's trading day. A rank in a
-    universe (rank.py) is the ordering of its line's table - read here as a value too."""
+    """{id: the spec's value as of the candle holding b, or None} over the set's members on that candle's trading day: from the candles a line can reach when it can say (_reached), else its
+    whole table. A rank in a universe (rank.py) is the ordering of its line's table - read here as a value too."""
     import indicators as I
     import rank as _rk
     spec = I.resolve(spec)
+    if not _rk.is_spec(spec):
+        n = I.reach(spec)
+        if n is not None:
+            return _reached(spec, n, kind, size, b, parts, matrix)
+    return _table_at(spec, kind, size, b, parts, matrix)
+
+
+def _table_at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
+    """The column at the candle holding b, read from the whole table."""
+    import rank as _rk
     if _rk.is_spec(spec):
         R = _rk.table(spec, size, parts, matrix)
         T = table(_rk.split(spec)[1], _rk.split(spec)[0], size, parts, matrix)
@@ -189,6 +225,11 @@ def at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
         return {}
     v, m = vals[:, j], T["member"][:, j]
     return {t: (None if (not m[i] or np.isnan(v[i])) else float(v[i])) for i, t in enumerate(T["ids"])}
+
+
+def I_mod():
+    import indicators as I
+    return I
 
 
 def _selftest():
@@ -234,10 +275,10 @@ def _selftest():
     try:
         _TABLES.clear()
         _FINAL.clear()
-        col4 = at("sma:2", "sp500", "1D", int(en_[4]))                       # the candle holding the moment en_[4] - 1 ns = slot 4
-        col0 = at("sma:2", "sp500", "1D", int(st_[0]) + 1)
+        col4 = _table_at("sma:2", "sp500", "1D", int(en_[4]))               # the candle holding the moment en_[4] - 1 ns = slot 4 (this hand world is off the calendar: the table's own reading; the reached one on the calendar's slots below)
+        col0 = _table_at("sma:2", "sp500", "1D", int(st_[0]) + 1)
         chk("AT THE CURSOR: the column at the candle holding the moment, members alone (B is out of the set on slot 4), None before a value",
-            col4 == {"A": 17.0, "B": None, "C": 23.0} and col0 == {"A": None, "B": None, "C": None} and at("sma:2", "sp500", "1D", int(st_[0])) == {}, (col4, col0))
+            col4 == {"A": 17.0, "B": None, "C": 23.0} and col0 == {"A": None, "B": None, "C": None} and _table_at("sma:2", "sp500", "1D", int(st_[0])) == {}, (col4, col0))
         # THE TABLE STEPPED ON FROM THE FINAL CANDLES (2026-11-01): from the fourth slot the store can still write
         reply = ["the first reply"]
         _c.settled_through = lambda: int(st_[3]) // 1_000_000
@@ -286,11 +327,11 @@ def _selftest():
         _TABLES.clear()
         _FINAL.clear()
         T_named, T_plain = table("$hand:2", "sp500", "1D"), table("sum:2(dollars)", "sp500", "1D")
-        col = at("$hand:2", "sp500", "1D", int(en_[4]))
+        col = _table_at("$hand:2", "sp500", "1D", int(en_[4]))
         hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(volume)")}, "removed": []}), encoding="utf-8")
         T_changed = table("$hand:2", "sp500", "1D")
         chk("A SAVED LINE IN THE TABLE'S KEY: named or written it is one table, kept by its expansion; its definition changed, the key changes and the values are the new definition's - never the old table",
-            T_named is T_plain and T_named["key"][0] == "sum:2(dollars)" and col == at("sum:2(dollars)", "sp500", "1D", int(en_[4]))
+            T_named is T_plain and T_named["key"][0] == "sum:2(dollars)" and bool(col) and col == _table_at("sum:2(dollars)", "sp500", "1D", int(en_[4]))
             and T_changed["key"][0] == "sum:2(volume)" and T_changed is not T_named and not np.array_equal(T_changed["vals"], T_named["vals"], equal_nan=True),
             (T_named["key"][0], T_changed["key"][0]))
     finally:
@@ -299,6 +340,66 @@ def _selftest():
         dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
         _TABLES.clear()
         _FINAL.clear()
+    # A LINE'S REACH AT THE CURSOR (2026-11-04): over a hand world on the calendar's own slots, every line at every candle, a moment inside the candle and the candle under way: the reached column is the whole table's
+    import random
+    cal_ = XT.Calendar.xnys()
+    a_, b_ = XT.stretch(cal_, "2023-01-03", "2023-05-31")
+    rng_ = random.Random(3)
+    size_ = XT.size_named(1, "day")
+    sl_ = XT.slots(cal_, a_, b_, size_, _c.SESSION)
+    st_r, en_r = np.array([s_ for s_, _e in sl_], dtype=np.int64), np.array([e_ for _s, e_ in sl_], dtype=np.int64)
+    ids_r = ["A", "B", "C", "D"]
+    Fr = {f: np.full((4, len(sl_)), np.nan) for f in ("o", "h", "l", "c", "v", "vw")}
+    px_r = [50.0, 20.0, 80.0, 10.0]
+    for i_ in range(4):
+        for j_ in range(len(sl_)):
+            px_r[i_] *= 1 + rng_.uniform(-0.03, 0.03)
+            if (i_ == 1 and rng_.random() < 0.2) or (i_ == 3 and j_ < 40):                  # B misses candles; D has no candles before the 41st
+                continue
+            hi_, lo_ = px_r[i_] * (1 + rng_.uniform(0, 0.02)), px_r[i_] * (1 - rng_.uniform(0, 0.02))
+            if rng_.random() < 0.05:
+                hi_ = lo_ = px_r[i_]
+            Fr["o"][i_, j_], Fr["h"][i_, j_], Fr["l"][i_, j_], Fr["c"][i_, j_], Fr["v"][i_, j_], Fr["vw"][i_, j_] = px_r[i_], hi_, lo_, px_r[i_], rng_.uniform(1e6, 9e6), px_r[i_]
+    mem_r = np.ones((4, len(sl_)), dtype=bool)
+    mem_r[2, :30] = False                                                                  # C joins the set at the 31st candle: a mid-window joiner reads its own candles
+    mem_r[0, 70:80] = False
+    mk_r = W.hand(ids_r, st_r, en_r, Fr, mem_r)
+    laid_r = []
+    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid_r.append((int(a), int(b))), mk_r(ds, kind, floor, size, a, b, parts))[1]
+    dq._load = lambda: {"matrix": {"starts": st_r[:1]}, "mtime": 1}
+    _c.settled_through = lambda: int(st_r[-5]) // 1_000_000
+    _c.known_by = lambda t: (min(int(t), int(en_r[-1])), "the reply")          # the market's data reaches the hand world's last candle, as it says of a day with nothing of it known
+    lines_r = ["close", "dollars", "flow", "ibs", "sma:5", "sum:21(flow)", "sum:21(dollars)", "ret:21", "cmf:20", "close~%~sma:10", "sum:9(flow)~/~sum:9(dollars)", "sma:3(ret:5)", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~d", "sma:4~d"]
+    moments_r = [int(e_) for e_ in en_r[::7]] + [int(en_r[-1]), int(st_r[20]) + 1, int(st_r[-1]) + 1, int(en_r[-1]) + 10 ** 12]
+    diffs_r = []
+    try:
+        for s_ in lines_r:
+            n_ = I_mod().reach(s_)
+            for mom_ in moments_r:
+                _TABLES.clear()
+                _FINAL.clear()
+                got_, T_ = _reached(s_, n_, "sp500", size_, mom_, _c.SESSION, None), table(s_, "sp500", size_)
+                j_ = slot_at(T_, mom_)
+                whole_ = {} if j_ is None else {t: (None if (not T_["member"][i, j_] or np.isnan(T_["vals"][i, j_])) else float(T_["vals"][i, j_])) for i, t in enumerate(T_["ids"])}
+                for t in ids_r:
+                    a0, b0 = got_.get(t), whole_.get(t)
+                    if not ((a0 is None and b0 is None) or (a0 is not None and b0 is not None and abs(a0 - b0) < 1e-9)):
+                        diffs_r.append((s_, mom_, t, a0, b0))
+        laid_r.clear()
+        at("sum:21(flow)", "sp500", size_, int(en_r[-1]))
+        narrow = len(laid_r) == 1 and XT.count(cal_, laid_r[0][0], laid_r[0][1], size_, _c.SESSION) == 21
+        laid_r.clear()
+        _TABLES.clear()
+        _FINAL.clear()
+        col_e = at("ema:5", "sp500", size_, int(en_r[-1]))
+        whole_e = len(laid_r) >= 1 and laid_r[0][0] == int(st_r[0])
+    finally:
+        MATRIX = None
+        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        _TABLES.clear()
+        _FINAL.clear()
+    chk("A LINE READ AT THE CURSOR FROM THE CANDLES IT CAN REACH IS THE WHOLE TABLE'S COLUMN: %d lines at %d moments - a candle's end, inside a candle, the candle under way, past the data - a name with gaps, a late listing, a mid-window joiner, one out of the set for a while" % (len(lines_r), len(moments_r)), not diffs_r, diffs_r[:4])
+    chk("... at reads exactly those candles (21 slots for net flow 21); a line with no reach reads its whole table", narrow and whole_e and col_e, (narrow, whole_e, laid_r[:2]))
     refused = {}
     for bad in ("macd:12,26,9", "beta:63"):
         try:

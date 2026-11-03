@@ -661,8 +661,8 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
         n_ = len(out["start"])
         at = np.searchsorted(out["start"], fs[fm])
         ok = (at < n_) & (out["start"][np.clip(at, 0, max(n_ - 1, 0))] == fs[fm]) if n_ else np.zeros(int(fm.sum()), dtype=bool)
-        mfm = ((c_[fm] - l_[fm]) - (h_[fm] - c_[fm])) / (h_[fm] - l_[fm]) * v_[fm]
-        mfv = np.bincount(at[ok], weights=mfm[ok], minlength=n_)
+        mfv_ = mfm(h_[fm], l_[fm], c_[fm]) * v_[fm]
+        mfv = np.bincount(at[ok], weights=mfv_[ok], minlength=n_)
         lit = np.bincount(at[ok], weights=v_[fm][ok], minlength=n_)
         has = np.bincount(at[ok], minlength=n_) > 0
         out["mfv"], out["lit"] = np.where(has, mfv, np.nan), np.where(has, lit, np.nan)
@@ -836,6 +836,12 @@ def known_index(src, dst):
             j += 1
         out.append(j if j >= 0 else None)
     return out
+
+
+def mfm(h, l, c):
+    """THE MONEY-FLOW MULTIPLIER (2026-11-04, one definition - the chart's CMF, the List's, the money flow of a candle, the minutes' sums): where the close sits in the candle's range, +1
+    at the high, -1 at the low. Of a candle with a range (h > l): what a candle without one means is each reader's to say. Numbers or arrays alike."""
+    return ((c - l) - (h - c)) / (h - l)
 
 
 def dollars_of(bar, where=""):

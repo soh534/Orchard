@@ -17,6 +17,7 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import indicators as _ind
 import lines as _sl
 import world as _world
 from memo import Memo
@@ -250,7 +251,7 @@ CROWD_WINDOW = 126
 
 REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
     "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
-    "pocdist": _reach_one, "pocpct": _reach_asof, "cmf": _reach_asof, "vwapdist": _reach_asof,
+    "pocdist": _reach_one, "pocpct": _reach_asof, "vwapdist": _reach_asof,
     "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
     "cluster": _reach_one,                                                 # the clustering's returns: each candle over the one before
     "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
@@ -335,24 +336,6 @@ def _m_marketcap(M, j0, j1, X):
                 continue
         out[i] = float(sh * px[i])
     return out
-
-
-def _mfm(h, l, c):
-    """Money-flow multiplier per candle: ((c-l)-(h-c))/(h-l), NaN where h<=l or any of h/l/c missing."""
-    ok = np.isfinite(h) & np.isfinite(l) & np.isfinite(c) & (h > l)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(ok, ((c - l) - (h - c)) / (h - l), np.nan)
-
-
-def _m_cmf(M, j0, j1, X):
-    """Chaikin money flow: sum(mfm x volume) / sum(volume) over the candles inside where both exist; unknown unless the volume is positive."""
-    mfm = _mfm(M.vals("h", j0, j1), M.vals("l", j0, j1), M.vals("c", j0, j1))
-    v = M.vals("v", j0, j1)
-    ok = np.isfinite(mfm) & np.isfinite(v)
-    mfv = np.where(ok, mfm * v, 0.0).sum(axis=1)
-    vv = np.where(ok, v, 0.0).sum(axis=1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(vv > 0, mfv / np.where(vv > 0, vv, 1.0), np.nan)
 
 
 def _m_rsrsp(M, j0, j1, X):
@@ -592,7 +575,6 @@ _METRICS = {                                                           # per-nam
     "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,
     "price": _m_price,
-    "cmf": _m_cmf,
     "rsdown": _m_rsdown,
     "rsup": _m_rsup,
     "beta": _m_beta,
@@ -1078,6 +1060,7 @@ def _rankrows(M, j0, j1, X, job=None):
     c = M.vals("c", 0, j1)
     o, h, l = M.vals("o", j0, j1), M.vals("h", j0, j1), M.vals("l", j0, j1)
     v, vw = M.vals("v", 0, j1), M.vals("vw", 0, j1)
+    own = {f: M.vals(f, j0, j1, masked=False) for f in ("h", "l", "c", "v")}   # a name's CMF is of its own candles, a mid-window joiner's too: the line it is on its chart and the map (indicators.cmf_of)
     spy = X.bench("SPY", j0 - 1, j1)
     cw_ = c[:, j0:j1]
     good = np.isfinite(v) & (v > 0) & np.isfinite(c)                 # a traded candle with a close, over the whole history
@@ -1105,10 +1088,7 @@ def _rankrows(M, j0, j1, X, job=None):
         if nv == 0:
             continue
         dvm, svm = float(dv_all[i, j0:j1][g].sum()), float(v_all[i, j0:j1][g].sum())
-        hh, ll, cc, vv, ww = h[i], l[i], cw_[i], v[i, j0:j1], vw[i, j0:j1]
-        mf = g & np.isfinite(hh) & np.isfinite(ll) & (hh > ll)
-        mfS = float(((((cc - ll) - (hh - cc)) / np.where(mf, hh - ll, 1.0)) * vv)[mf].sum()) if mf.any() else 0.0
-        mfV = float(vv[mf].sum()) if mf.any() else 0.0
+        cc, vv, ww = cw_[i], v[i, j0:j1], vw[i, j0:j1]
         oo = o[i]
         imp_ok = g & np.isfinite(oo) & (oo > 0) & (ww * vv > 0)
         imps = np.sort(np.abs(cc[imp_ok] / oo[imp_ok] - 1.0) / (ww[imp_ok] * vv[imp_ok] / 1e6)) if imp_ok.any() else np.zeros(0)
@@ -1128,7 +1108,7 @@ def _rankrows(M, j0, j1, X, job=None):
             "vol": svm / nv,
             "impact": impact,
             "depth": (1.0 / impact) if (impact is not None and impact > 0) else None,
-            "cmf": (mfS / mfV) if mfV > 0 else None,
+            "cmf": _ind.cmf_of(own["h"][i], own["l"][i], own["c"][i], own["v"][i]),
             "rsred": rsred,
             "rsup": rsup,
             "dshift": _shift_val(dsp), "dshR": (dsp["ratio"] if dsp else None),
@@ -1274,10 +1254,23 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
             fails.append(msg)
 
     j0, j1 = M.slots(110, 140)
-    px, cmf = _m_price(M, j0, j1, X), _m_cmf(M, j0, j1, X)
+    px = _m_price(M, j0, j1, X)
     chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 1 and M.before(120) == 1 and M.slots(110, 135) == (1, 4), "the slots of a stretch are those begun at or after its start and ended by its end, and the candle it ends in as it stands there (2026-10-14); the slot before a moment the last ended by it")
     chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")
-    chk(abs(cmf[0] - 1.0 / 3.0) < 1e-12, "money flow: ((c-l)-(h-c))/(h-l) per candle, volume-weighted over the window")
+    # THE LIST'S CMF IS THE LINE'S (2026-11-04, the seam): over a hand name, the machine stepped candle by candle and the array reading agree - a window, a candle with no range and one with no volume passed over, a too-short window unknown
+    H_, L_, C_, V_ = [np.array(x, dtype=float) for x in ([10.5, 11.5, 12.0, 13.5, 14.5, 15.5, 16.5], [9.0, 10.0, 12.0, 12.0, 13.0, 14.0, 15.0], [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0], [1e6, 1e6, 1e6, 0.0, 2e6, 3e6, 1e6])]
+
+    def stepped(h_, l_, c_, v_, n_):
+        m_ = _ind.machine("cmf:%d" % n_)[0]
+        out_ = None
+        for x_ in zip(h_, l_, c_, v_):
+            out_ = m_.step({"h": x_[0], "l": x_[1], "c": x_[2], "v": x_[3]})
+        return out_
+    seam = [(n_, stepped(H_[-n_:], L_[-n_:], C_[-n_:], V_[-n_:], n_), _ind.cmf_of(H_[-n_:], L_[-n_:], C_[-n_:], V_[-n_:])) for n_ in (1, 2, 3, 4, 5, 6, 7)]
+    none_ = stepped(H_[:1] * np.nan, L_[:1] * np.nan, C_[:1] * np.nan, V_[:1] * np.nan, 1), _ind.cmf_of(H_[:1] * np.nan, L_[:1] * np.nan, C_[:1] * np.nan, V_[:1] * np.nan)
+    chk(all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-12) for _n, a_, b_ in seam) and all(b_ is not None for _n, _a, b_ in seam) and none_ == (None, None), "the List's CMF and the line's agree over every window of a hand name; a window with no valid candle is unknown in both: %s" % (seam,))
+    a_cmf = _ind.cmf_of(M.vals("h", j0, j1, masked=False)[0], M.vals("l", j0, j1, masked=False)[0], M.vals("c", j0, j1, masked=False)[0], M.vals("v", j0, j1, masked=False)[0])
+    chk(abs(a_cmf - 1.0 / 3.0) < 1e-12, "money flow: ((c-l)-(h-c))/(h-l) per candle, volume-weighted over the window, a third by hand on A's candles: %s" % (a_cmf,))
     chk(abs(_endpoints(M.vals("c", j0 - 1, j1))[1] - 0.15) < 1e-12, "an endpoints-only return ignores the gap: B 23/20-1 = +15%")
     # ONE BUILD PER KEY (2026-10-31): eight askers of one missing key - one build; a waiter whose ask is cancelled stops waiting while the
     # build goes on; the key's entry gone once nobody holds or waits for it
