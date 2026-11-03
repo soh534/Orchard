@@ -176,7 +176,8 @@ def served(path=None):
     for k, r in t.items():
         holes = [dict(h, least=least(r["spec"], h["hole"], t)) for h in r["holes"]]
         one = holes[0] if len(holes) == 1 else None
-        row = {"spec": r["spec"].replace("{%s}" % one["hole"], "%d") if one else r["spec"], "words": r["words"], "usual": one["usual"] if one else None,
+        fill = None if not one else ("$" + k + ":%d" if r["spec"].count("{%s}" % one["hole"]) > 1 else r["spec"].replace("{%s}" % one["hole"], "%d"))   # one number in two places: the page fills it by name, the server keeps it one
+        row = {"spec": fill or r["spec"], "words": r["words"], "usual": one["usual"] if one else None,
                "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None, "signed": None}
         try:
             line = I.resolve(usual(k, t), t)
@@ -267,6 +268,11 @@ def unknown_names(x, path=None):
     return sorted(_spec_names(x) - set(table(path)))
 
 
+def language(path=None):
+    """THE PAGE'S TABLE UNTIL ITS MENUS READ THE LINES (the design's step 3): the lines with one open number, the only kind it can fill (a repeated hole by name, see served). GET /lines has every line."""
+    return {k: r for k, r in served(path).items() if len(r["holes"]) == 1}
+
+
 def _reads(k, key, t, seen=None):
     """Does the line k name `key`, itself or through a line it names?"""
     seen = set() if seen is None else seen
@@ -333,8 +339,8 @@ def _lock(p):
 
 
 def merge(path=None, seed=None):
-    """AT EVERY SERVER START: the store created from the seed when absent; else every seed key the store lacks added - unless it was deleted.
-    An edit of a shipped key stands: the store wins, the seed only seeds. Written only when something is added."""
+    """AT EVERY SERVER START: the store created from the seed when absent; else every seed key the store lacks added - unless it was deleted. A shipped line not edited follows the
+    program (2026-11-04: the call that dollar volume is the average per candle reaches every machine this way); an edit of a shipped key stands, and so does a person's own line. Written only when something changes."""
     p = _path(path)
     sd = _seed(seed)
     with _lock(p):
@@ -343,7 +349,10 @@ def merge(path=None, seed=None):
             _write(p, {"lines": sd, "removed": []})
             return
         store = _store(p)
-        lacks = {k: r for k, r in sd.items() if k not in store["lines"] and k not in store["removed"]}
+        def stale(k, r):
+            have_ = store["lines"].get(k)
+            return have_ is None or (have_.get("shipped") and not have_.get("edited") and have_ != r)
+        lacks = {k: r for k, r in sd.items() if k not in store["removed"] and stale(k, r)}
         if lacks:
             _write(p, {"lines": {**store["lines"], **lacks}, "removed": store["removed"]})
 
@@ -373,7 +382,7 @@ def save(key, record, path=None, seed=None):
         if twin is not None:
             raise ValueError("%r already names a line (%s): one word, one definition" % (rec["words"], twin))
         if key in sd:
-            rec["shipped"] = True                                     # derived: the program's own name, however it was asked
+            rec["shipped"] = rec["edited"] = True
         t = {**lines, key: rec}
         _value_line(key, t)
         for k in t:
@@ -422,10 +431,14 @@ def _selftest():
     seed_was, path_was = globals()["SEED"], globals()["PATH"]
 
     # ---- the seed: today's four, with the numbers the old table stated ----
-    old = {"return": ("ret:%d", "return", 21, 1), "dollarvol": ("sum:%d(dollars)", "dollar volume", 21, 1), "smadist": ("close~%~sma:%d", "distance to SMA", 50, 1),
+    old = {"return": ("ret:%d", "return", 21, 1), "dollarvol": ("dvol:%d", "average dollar volume", 21, 1), "smadist": ("close~%~sma:%d", "distance to SMA", 50, 1),
            "netflow": ("sum:%d(flow)", "net flow", 21, 1)}
     S = _seed()
-    chk("THE SEED: the four the program ships first, in the old table's order, then CMF over its machine (2026-11-04), each flagged shipped", list(S)[:4] == list(old) and S["cmf"]["spec"] == "cmf:{n}" and all(S[k]["shipped"] is True for k in S), list(S))
+    chk("THE SEED: the four the program ships first, in the old table's order, then CMF over its machine and the ledger's parts (2026-11-04), each flagged shipped", list(S)[:4] == list(old) and S["cmf"]["spec"] == "cmf:{n}" and {"vwapdist", "mom121", "volregime"} <= set(S) and all(S[k]["shipped"] is True for k in S), list(S))
+    lang_ = language(home / "none" / "lines.json")
+    chk("THE PAGE'S TABLE HOLDS WHAT IT CAN FILL: one open number, one repeated by name; a line with its numbers fixed is on /lines alone until the page's menus read it",
+        lang_["vwapdist"]["spec"] == "$vwapdist:%d" and I.resolve(lang_["vwapdist"]["spec"].replace("%d", "21")) == "close~%~(sum:21(dollars)~/~sum:21(volume))" and "mom121" not in lang_ and "volregime" not in lang_ and "mom121" in served(home / "none" / "lines.json")
+        and I.resolve("$mom121") == "ret:231(lag:21)" and I.resolve("$volregime") == "std:21(ret:1)~/~std:252(ret:1)" and I.reach("$mom121") == 253 and I.reach("$volregime") == 253 and I.reach("$vwapdist:21") == 21, lang_)
     p0 = home / "none" / "lines.json"
     srv = served(p0)
     chk("THE PAGE'S TABLE IS UNCHANGED: spec (%d the number), words, usual and least as the old table's, what it measures as /machines said; no store yet reads the seed",
@@ -433,7 +446,7 @@ def _selftest():
         and srv["netflow"]["signed"] is True and srv["smadist"]["signed"] is True and srv["return"]["signed"] is True and srv["dollarvol"]["signed"] is False
         and all(srv[k]["measures"] == (RL.measures(old[k][0].replace("%d", "2")) or [None])[0] for k in old) and not p0.exists(), srv)
     chk("the four expand to today's specs, through the one resolver",
-        [I.resolve(usual(k, S)) for k in old] == ["ret:21", "sum:21(dollars)", "close~%~sma:50", "sum:21(flow)"] and I.resolve("$netflow:63") == "sum:63(flow)", [I.resolve(usual(k, S)) for k in old])
+        [I.resolve(usual(k, S)) for k in old] == ["ret:21", "dvol:21", "close~%~sma:50", "sum:21(flow)"] and I.resolve("$netflow:63") == "sum:63(flow)", [I.resolve(usual(k, S)) for k in old])
 
     # ---- every primitive reads through the resolver: a name reads as what it expands to ----
     TAG = "~s/1D"
@@ -446,11 +459,11 @@ def _selftest():
             return refused(lambda: fn(a)) == str(ex)
         return fn(a) == want
     pairs = [("$netflow:21", "sum:21(flow)"), ("$smadist:50", "close~%~sma:50"), ("$return:5~d", "ret:5~d"), ("sma:20($netflow:5)", "sma:20(sum:5(flow))"),
-             ("rank~usp500($dollarvol:50)", "rank~usp500(sum:50(dollars))"), ("$smadist:50" + TAG, "close" + TAG + "~%~sma:50" + TAG), ("$netflow:21" + TAG, "sum:21(flow)" + TAG)]
+             ("rank~usp500($dollarvol:50)", "rank~usp500(dvol:50)"), ("$smadist:50" + TAG, "close" + TAG + "~%~sma:50" + TAG), ("$netflow:21" + TAG, "sum:21(flow)" + TAG), ("$dollarvol:21", "dvol:21")]
     chk("the name and what it expands to read alike through every primitive: its name, separator, ratio, source, change, source line, costs, machine, value line, signedness; the rules' words, what it measures and how a group takes it",
         all(I.resolve(a) == b and all(alike(fn, a, b) for fn in (I.spec_name, I.ratio_sep, I.split_ratio, I.split_source, I.split_deriv, I.split_of, I.split_costs, F.value_spec, F.signed, RL.family, RL.measures)) for a, b in pairs)
         and I.parse_spec("$netflow:21") == I.parse_spec("sum:21(flow)") and RL.group_take("$netflow:21") == "sum" and RL.group_take("$smadist:50") == "line"
-        and RK.split("rank~usp500($dollarvol:50)") == ("sp500", "sum:50(dollars)") and RK.is_spec("rank~usp500($dollarvol:50)"), [(a, I.resolve(a)) for a, _b in pairs])
+        and RK.split("rank~usp500($dollarvol:50)") == ("sp500", "dvol:50") and RK.is_spec("rank~usp500($dollarvol:50)"), [(a, I.resolve(a)) for a, _b in pairs])
     m_, kind_, fan_ = I.machine("$smadist:2")
     m2, kind2, _f2 = I.machine("close~%~sma:2")
     bars = [{"c": c_} for c_ in (10.0, 12.0, 14.0)]
@@ -461,7 +474,7 @@ def _selftest():
         and I.resolve("$smadist:50~d" + TAG) == "close" + TAG + "~%~sma:50" + TAG + "~d" and I.resolve("$smadist:50" + TAG + "~d") == "close" + TAG + "~%~sma:50" + TAG + "~d"
         and I.resolve("rank~l($smadist:50" + TAG + ")" + TAG) == "rank~l(close" + TAG + "~%~sma:50" + TAG + ")" + TAG, I.resolve("sma:20($smadist:50)" + TAG))
     chk("a side of a ratio named by each, each tagged; a tag inside a rank's parentheses stays there, the fact's own (never the ratio inside it)",
-        I.resolve("$netflow:5" + TAG + "~/~$dollarvol:5" + TAG) == "sum:5(flow)" + TAG + "~/~sum:5(dollars)" + TAG and I.resolve("rank~usp500($smadist:50)" + TAG) == "rank~usp500(close~%~sma:50)" + TAG)
+        I.resolve("$netflow:5" + TAG + "~/~$dollarvol:5" + TAG) == "sum:5(flow)" + TAG + "~/~dvol:5" + TAG and I.resolve("rank~usp500($smadist:50)" + TAG) == "rank~usp500(close~%~sma:50)" + TAG)
     chk("a spec with no name, and a malformed name: the first as it stands, the second refused by the words of the language",
         I.resolve("sum:21(flow)") == "sum:21(flow)" and I.resolve(None) is None and refused(lambda: I.resolve("$Bad")) is not None and refused(lambda: I.spec_name("$nosuch")) is not None)
 
@@ -515,12 +528,12 @@ def _selftest():
     # ---- a grouping's recipe, packed inside its tag ----
     import groups as GR
     bk = {"g": "basket", "set": "sp500", "line": "$dollarvol:50", "res": "1D", "per": 20}
-    plain_tag = GR.tag(dict(bk, line="sum:50(dollars)"))
+    plain_tag = GR.tag(dict(bk, line="dvol:50"))
     named_tag = "~g" + __import__("selection").packed(bk)
     other = GR.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
     top = lambda src: {"buy": [{"exec": "next_open", "while": [{"src": src, "what": "top", "obj": {"num": 5}}]}], "sell": [{"exec": "next_open", "while": [{"src": src, "what": "nottop", "obj": {"num": 5}}]}]}
     chk("A BASKET'S LINE NAMES A SAVED LINE: checked it reads the expansion, so one table for the name and the line written out; a spec carrying its tag resolves to the written tag, by the one resolver and in a rule's rows; another grouping's tag stands as it was",
-        GR.check(bk)["line"] == "sum:50(dollars)" and GR.tag(bk) == plain_tag and I.resolve("rank" + named_tag + "(close)") == "rank" + plain_tag + "(close)"
+        GR.check(bk)["line"] == "dvol:50" and GR.tag(bk) == plain_tag and I.resolve("rank" + named_tag + "(close)") == "rank" + plain_tag + "(close)"
         and I.resolve("rank" + other + "(close)") == "rank" + other + "(close)"
         and I.resolve(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.encode(top("rank" + plain_tag + "(close)" + TAG)) and RL.decode(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.decode(RL.encode(top("rank" + plain_tag + "(close)" + TAG)))
         and I.resolve(RL.encode(top("rank" + other + "(close)" + TAG))) == RL.encode(top("rank" + other + "(close)" + TAG)), (I.resolve("rank" + named_tag + "(close)"), plain_tag))
@@ -569,10 +582,16 @@ def _selftest():
     chk("THE MERGE: an absent store is created from the seed", every(p) == {"a": A} and removed(p) == [], every(p))
     edited = {"spec": "sum:{n}(dollars)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 3}]}
     save("a", edited, p, seedf)
-    chk("a save under a shipped key is an edit of that definition: still shipped, whatever the body said", every(p)["a"] == dict(edited, shipped=True), every(p))
+    chk("a save under a shipped key is an edit of that definition: still shipped and now the person's, whatever the body said", every(p)["a"] == dict(edited, shipped=True, edited=True), every(p))
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
     merge(p, seedf)
-    chk("the next start: a new seed key is added, an edit of a shipped key stands (the store wins, the seed only seeds)", every(p) == {"a": dict(edited, shipped=True), "b": B}, every(p))
+    chk("the next start: a new seed key is added, an edit of a shipped key stands", every(p) == {"a": dict(edited, shipped=True, edited=True), "b": B}, every(p))
+    B2 = dict(B, spec="ret:{n}~d")
+    seedf.write_text(json.dumps({"a": dict(A, spec="sum:{n}(volume)"), "b": B2}), encoding="utf-8")
+    merge(p, seedf)
+    chk("A SHIPPED LINE NOT EDITED FOLLOWS THE PROGRAM: its new definition reaches this store at the next start; an edited line passes it by", every(p) == {"a": dict(edited, shipped=True, edited=True), "b": B2}, every(p))
+    seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
+    merge(p, seedf)
     delete("b", p, seedf)
     merge(p, seedf)
     chk("a shipped key that was deleted is remembered and not added again", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))

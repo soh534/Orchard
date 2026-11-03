@@ -689,6 +689,14 @@ def named_on(ticker, date, ds=None):
     return None
 
 
+def moved_to(sid, ds=None):
+    """WHERE A KEPT ID STANDS NOW (2026-11-04): an id T@D says what it is, the security ticker T named on day D (identity.permanent_id), so the records answer it and no map is kept beside
+    them: the same id while it stands, the id the ledger joined it to, None when no security carried T that day (a day past the dataset's last session too: an id is born on a day it holds)."""
+    ds = ds or _load()
+    ticker, _at, date = sid.partition("@")
+    return next((t for a, b, t in _label_index(ds).get(ticker, ()) if a <= date <= b), None)
+
+
 def _label_index(ds):
     """{ticker: [(from, to, id)]} - every stretch a security carried each ticker."""
     idx = _cache(ds, "label_index")
@@ -923,6 +931,9 @@ def _selftest():
         if (named_on("BBBY", "2020-06-01", tw), named_on("BBBY", "2025-12-01", tw), named_on("BBBY", "2024-01-02", tw), named_on("FB", "2021-01-04", tw),
                 named_on("NXH", "2026-10-09", tw), named_on("FB", "2026-10-09", tw)) != ("BBBY@2018-01-02", "OSTK@2018-01-02", None, "FB@2018-01-02", "OSTK@2018-01-02", None):
             fails.append("named_on: the security whose history shows the ticker on the date (Bed Bath's BBBY in 2020, Beyond's in 2025, nobody's in 2024); after the data, the holder")
+        if (moved_to("BBBY@2018-01-02", tw), moved_to("OSTK@2018-01-02", tw), moved_to("BBBY@2025-12-01", tw), moved_to("BBBY@2024-01-02", tw), moved_to("ZZZ@2020-01-01", tw),
+                moved_to("NXH@2026-10-09", tw), moved_to("BBBY", tw)) != ("BBBY@2018-01-02", "OSTK@2018-01-02", "OSTK@2018-01-02", None, None, None, None):
+            fails.append("moved_to: an id that stands is itself; an old id is whoever its ticker named on its day (a piece of Beyond's, by its own words); nobody that day, an unknown ticker, a day past the data, no day at all: none")
         if (ticker_on("OSTK@2018-01-02", "2020-06-01", tw), ticker_on("OSTK@2018-01-02", "2026-01-05", tw), ticker_on("OSTK@2018-01-02", "2026-10-09", tw),
                 ticker_on("BBBY@2018-01-02", "2026-10-09", tw), ticker_on("FB@2018-01-02", "2021-01-04", tw)) != ("OSTK", "BBBY", "NXH", None, "FB"):
             fails.append("ticker_on: the ticker the security carried on the date; after the data, the one it holds (none once another took it)")

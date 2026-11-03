@@ -251,10 +251,10 @@ CROWD_WINDOW = 126
 
 REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
     "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
-    "pocdist": _reach_one, "pocpct": _reach_asof, "vwapdist": _reach_asof,
+    "pocdist": _reach_one, "pocpct": _reach_asof,
     "marketcap": _reach_asof, "price": _reach_asof, "pe": _reach_asof,
     "cluster": _reach_one,                                                 # the clustering's returns: each candle over the one before
-    "volregime": _reach_units(252), "mom121": _reach_units(252), "composite": _reach_units(252), "leadage": _reach_units(24 * 21),
+    "leadage": _reach_units(24 * 21),
     "rscrowd": _reach_crowd, "dvspike": None, "align": None, "alignvel": None, "alignacc": None,
     "rankrows": None, "marketrows": _reach_one, "offexrows": _reach_one,
 }
@@ -435,48 +435,6 @@ def _m_ownvol(M, j0, j1, X):
     return out
 
 
-def _m_volregime(M, j0, j1, X):
-    """PAT-2's trigger: the std of the candle returns over the last 21 trading days / over the last 252, both ending at b (fixed units -
-    the person's window plays no part); unknown unless 15 short and 126 long returns exist."""
-    js = M.slots(_units_back(X.cal, X.b, 21, "1D", X.parts), X.b)[0]
-    jl = M.slots(_units_back(X.cal, X.b, 252, "1D", X.parts), X.b)[0]
-    rs, _ = _rets(M, js, j1, X)
-    rl, _ = _rets(M, jl, j1, X)
-    out = np.full(M.n, np.nan)
-    for i in range(M.n):
-        s, l = rs[i][np.isfinite(rs[i])], rl[i][np.isfinite(rl[i])]
-        if len(s) < 15 or len(l) < 126:
-            continue
-        sd_l = float(np.std(l))
-        if sd_l <= 0:
-            continue
-        out[i] = float(np.std(s)) / sd_l
-    return out
-
-
-def _m_mom121(M, j0, j1, X):
-    """12-1 momentum: the close 21 trading days before b over the close 252 trading days before it, minus one (the year's move excluding
-    the last month); unknown when either close is missing."""
-    p1 = M.col("c", M.before(_units_back(X.cal, X.b, 21, "1D", X.parts)))
-    p0 = M.col("c", M.before(_units_back(X.cal, X.b, 252, "1D", X.parts)))
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(np.isfinite(p0) & np.isfinite(p1) & (p0 > 0), p1 / np.where(p0 > 0, p0, 1.0) - 1.0, np.nan)
-
-
-def _m_vwapdist(M, j0, j1, X):
-    """Price vs the window's VWAP: the last close / (sum vol x vwap / sum vol over the candles inside) - 1; unknown unless the window has
-    max(5, a quarter of its candles) volume-weighted candles."""
-    px = M.col("c", j1 - 1)
-    v, vw = M.vals("v", j0, j1), M.vals("vw", j0, j1)
-    ok = np.isfinite(v) & np.isfinite(vw) & (v > 0) & (vw > 0)
-    sv = np.where(ok, v * vw, 0.0).sum(axis=1)
-    sd = np.where(ok, v, 0.0).sum(axis=1)
-    n = ok.sum(axis=1)
-    need = max(5, (j1 - j0) // 4)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(np.isfinite(px) & (px > 0) & (sd > 0) & (n >= need), px / (sv / np.where(sd > 0, sd, 1.0)) - 1.0, np.nan)
-
-
 _POC_BIN = np.log(1.025)
 
 
@@ -579,9 +537,6 @@ _METRICS = {                                                           # per-nam
     "rsup": _m_rsup,
     "beta": _m_beta,
     "ownvol": _m_ownvol,
-    "volregime": _m_volregime,
-    "mom121": _m_mom121,
-    "vwapdist": _m_vwapdist,
     "pocdist": _m_pocdist,
     "pocpct": _m_pocpct,
     "rsrsp": _m_rsrsp,
@@ -836,16 +791,15 @@ def _leadage(M, j0, j1, X, job=None):
 
 
 def _composite(M, j0, j1, X, job=None):
-    """THE LEDGER COMPOSITE: z(12-1 momentum) - z(the last 5 trading days' return) - z(vol regime 21/252) - z(price vs the 126-trading-day
-    VWAP), cross-sectional z-scores clipped +-3; the two core terms required, the modifiers neutral (0) when unknown; empty under 25 names."""
-    mom = _m_mom121(M, j0, j1, X)
-    p5 = M.col("c", M.before(_units_back(X.cal, X.b, 5, "1D", X.parts)))
-    pb = M.col("c", M.before(X.b))
-    with np.errstate(invalid="ignore", divide="ignore"):
-        st = np.where(np.isfinite(pb) & np.isfinite(p5) & (p5 > 0), pb / np.where(p5 > 0, p5, 1.0) - 1.0, np.nan)
-    j126 = M.slots(_units_back(X.cal, X.b, 126, "1D", X.parts), X.b)[0]
-    vr = _m_volregime(M, j0, j1, X)
-    vx = _m_vwapdist(M, j126, j1, X)
+    """THE LEDGER COMPOSITE: z(12-1 momentum) - z(the last 5 candles' return) - z(vol regime) - z(price vs the VWAP of 126 candles), cross-sectional z-scores clipped +-3; the two core terms
+    required, the modifiers neutral (0) when unknown; empty under 25 names. ITS PARTS ARE THE LANGUAGE'S LINES (2026-11-04), one definition each, read at the cursor: a count of candles at the
+    pane's size, as every line."""
+    import facts as _f
+
+    def col(spec):
+        got = _f.at(spec, X.kind, X.res, X.b, X.parts)
+        return np.array([np.nan if got.get(t) is None else got[t] for t in M.ids], dtype=np.float64)
+    mom, st, vr, vx = col("$mom121"), col("ret:5"), col("$volregime"), col("$vwapdist:126")
     keep = np.isfinite(mom) & np.isfinite(st)
     if keep.sum() < 25:
         return {}

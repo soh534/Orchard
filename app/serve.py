@@ -1962,7 +1962,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import lines as _lines
             import dataset_query as _dqw
             out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
-            out["_language"] = _lines.served()   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
+            out["_language"] = _lines.language()   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
             self._reply(json.dumps(out).encode(), code=200)
             return
         if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy

@@ -1,7 +1,10 @@
 {
  "return": {"spec": "ret:{n}", "words": "return", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
- "dollarvol": {"spec": "sum:{n}(dollars)", "words": "dollar volume", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
+ "dollarvol": {"spec": "dvol:{n}", "words": "average dollar volume", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
  "smadist": {"spec": "close~%~sma:{n}", "words": "distance to SMA", "holes": [{"hole": "n", "words": "candles", "usual": 50}], "shipped": true},
  "netflow": {"spec": "sum:{n}(flow)", "words": "net flow", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
- "cmf": {"spec": "cmf:{n}", "words": "CMF", "holes": [{"hole": "n", "words": "candles", "usual": 20}], "shipped": true}
+ "cmf": {"spec": "cmf:{n}", "words": "CMF", "holes": [{"hole": "n", "words": "candles", "usual": 20}], "shipped": true},
+ "vwapdist": {"spec": "close~%~(sum:{n}(dollars)~/~sum:{n}(volume))", "words": "price vs VWAP", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
+ "mom121": {"spec": "ret:231(lag:21)", "words": "12-1 momentum (231 candles, ending 21 back)", "holes": [], "shipped": true},
+ "volregime": {"spec": "std:21(ret:1)~/~std:252(ret:1)", "words": "vol regime (the returns' spread over 21 candles / over 252)", "holes": [], "shipped": true}
 }
