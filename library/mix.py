@@ -299,7 +299,7 @@ def run(cfg):
         names = SEL.universe_names(rule["universe"])
         if not names:
             raise ValueError("the sleeve %r trades a universe holding no name the world knows" % sl["name"])
-        cfg_s = S.normalize({"strategy": "signal", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": names[0], "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
+        cfg_s = S.normalize({"strategy": "signal", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
         books, halted, own = S._engine_run(cfg_s)
         runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
@@ -308,7 +308,10 @@ def run(cfg):
     g0 = XT.back(cal, t0, 2, res)
     owns = [own for _sl, _c, _b, _h, own in runs]
     own_m, res_b = S.own_res(cal, owns), S.book_res(cal, res, owns)       # THE MIX'S OWN CANDLES (the finest of its sleeves') and its book's inside the span (the finer of those and the chart's) - 2026-10-24
-    G, Gb = S.grids(names, res, own_m, res_b, g0, int(ds["matrix"]["starts"][0]), t1)   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
+    lines = {}                                                               # a sleeve over the lifelong clusters: the lines its instruments are priced by, as a strategy's own run (strategy._lineage_lines)
+    for _sl, c_, _b, _h, _o in runs:
+        lines.update(S._lineage_lines(c_) or {})
+    G, Gb = S.grids(names, res, own_m, res_b, g0, int(ds["matrix"]["starts"][0]), t1, lines or None)   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(res))
@@ -353,8 +356,12 @@ def run(cfg):
     out["interest"] = bt["interest"]
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
+    words = {}                                                               # what the run calls an instrument that is not a security (a lifelong cluster by its cluster)
+    for _sl, c_, books, _h, _o in runs:
+        if S._lineage_lines(c_) is not None:
+            words.update(S.instrument_words(c_, books))
     return {"bt": out, "ledger": ledger, "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
-            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None,
+            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": words or None,
             "mix": {"name": name, "sleeves": M["sleeves"], "reset": M["reset"], "borrowing": M["borrowing"]}}
 
 

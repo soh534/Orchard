@@ -888,6 +888,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         Content-Length). One path now; body is the already-encoded json bytes."""
         if code >= 400:
             self._said = body[:240].decode("utf-8", "replace")
+        if code >= 500:
+            sys.stderr.write("%s %s %s ANSWERED %d %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, self.path[:200], code, body[:400].decode("utf-8", "replace")))
+            sys.stderr.flush()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -905,7 +908,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         last = None
         for _ in range(20):
             try:
-                with urllib.request.urlopen(url, timeout=600) as r:
+                with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book") else 600) as r:
                     body = r.read()
                     self.send_response(r.status)
                     self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
@@ -1759,7 +1762,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rank as _rk
             out["rank"] = {"reads": "c", "lines": None, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
             import derivations as _dv
-            out["_language"] = dict(_dv.LANGUAGE_TEMPLATES)   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
+            import rules as _RL
+            import dataset_query as _dqw
+            out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
+            out["_language"] = {k: dict(t, measures=(_RL.measures(t["spec"].replace("%d", "2")) or [None])[0]) for k, t in _dv.LANGUAGE_TEMPLATES.items()}   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
             self._reply(json.dumps(out).encode(), code=200)
             return
         if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy

@@ -293,12 +293,13 @@ def book_subject(ticker, group):
 
 def universe_words(u):
     """A strategy's universe in words (what its book runs on)."""
+    import dataset_query as dq
     if "lineages" in u:
         g = u["lineages"]
-        return "the lifelong clusters of %s (%s candles over %s, re-formed each %s)" % (g.get("set"), XT.words(g.get("res")), "all history" if g.get("window") == "all" else "%s candles" % g.get("window"), XT.words(g.get("cadence")))
+        return "the lifelong clusters of %s (%s candles over %s, re-formed each %s)" % (dq.UNIVERSE_WORDS.get(g.get("set"), g.get("set")), XT.words(g.get("res")), "all history" if g.get("window") == "all" else "%s candles" % g.get("window"), XT.words(g.get("cadence")))
     if "list" in u:
         return "a list of %d names" % len(u["list"])
-    return str(u.get("kind"))
+    return dq.UNIVERSE_WORDS.get(u.get("kind"), str(u.get("kind")))
 
 
 def _instrument(subject, B):

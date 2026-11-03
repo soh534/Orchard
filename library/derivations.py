@@ -129,10 +129,21 @@ class one_build:
 
 def bind(job):
     _TL.job = job
+    _TL.counted = False
+
+
+def count(done, total):
+    """THE LONG LOOP'S OWN COUNT (2026-11-03: 677/678 -> 646/818 -> 53/678: each instrument's nested pass wrote over the run's number): the outer loop owns the job's
+    number once it counts; a tick below it still stops on a cancel and leaves the number alone."""
+    _TL.counted = True
+    _prog(getattr(_TL, "job", None), done, total)
 
 
 def tick(done, total):
-    """A checkpoint inside any long loop: progress for the bar, and the raise when the bound job was cancelled. Nothing bound = nothing."""
+    """A checkpoint inside any long loop: progress for the bar, and the raise when the bound job was cancelled. Nothing bound = nothing. Under a loop that counts (count) the number stays that loop's."""
+    if getattr(_TL, "counted", False):
+        check()
+        return
     _prog(getattr(_TL, "job", None), done, total)
 
 

@@ -237,10 +237,10 @@ def drawdown_tracks(G, eq, a, b):
             k0 = max(a, int(np.searchsorted(starts, back, side="left")))
             hi = -math.inf; hiIdx = t
             for k in range(k0, t + 1):
-                v = 0.0 if eq[k] is None else eq[k]                # JS null coerces to 0 in `>` and `/` — mirrored (a null benchmark candle)
-                if v > hi:
+                v = eq[k]
+                if v is not None and v > hi:
                     hi = v; hiIdx = k
-            dd = (1 - (0.0 if eq[t] is None else eq[t]) / hi) if hi > 0 else 0.0
+            dd = (1 - eq[t] / hi) if (eq[t] is not None and hi > 0) else 0.0
             if back >= int(starts[a]):                            # the horizon lies whole inside the window
                 if dd > run:
                     run = dd; runPk = hiIdx; runTr = t
@@ -289,7 +289,7 @@ def _lineage_runs(rule, src, cal, res, end):
     S_ = _ln.Instruments(src, g, avg, cal)
     books, halted = [], None
     for k, key in enumerate(S_.keys):
-        derivations.tick(k, len(S_.keys))
+        derivations.count(k, len(S_.keys))
         for r in RS.run_rule(key, rule, S_, cal, res=res, end=end):
             books.append((key, r["result"].fills))
             if r["result"].halted and halted is None:
@@ -339,7 +339,7 @@ def _signal_runs(cfg, src, cal, end):
                 raise ValueError("this strategy over %d names at %s would decide %s times - more than this machine runs in a session; chart larger candles or a smaller universe" % (len(names), XT.words(res), "{:,}".format(len(names) * n_c)))
             books, halted = [], None
             for k, nm in enumerate(names):
-                derivations.tick(k, len(names))
+                derivations.count(k, len(names))
                 for r in RS.run_rule(nm, rule, src, cal, res=res, end=end):
                     books.append((nm, r["result"].fills))
                     if r["result"].halted and halted is None:
@@ -385,6 +385,8 @@ _RUNS = Memo(16)                                                 # one engine ru
 _BOOKS = Memo(16)                                                # THE BOOK'S FILLS per strategy and data version (book_fills): read by every chart that draws the book's trades
 _FLIGHT = {}                                                     # the books being made now: key -> an Event the other asks of it wait on (book_fills)
 _FLIGHT_LOCK = threading.Lock()
+_RUN_FLIGHT = {}                                                 # the runs over a universe being made now: key -> _Making (_shared_run)
+RUN_LEFT_S = 30.0                                                # how long a run no ask is waiting on goes on: a new window's ask, a pane opened again
 BOOK_FROM = None                                                 # THE BOOK IS THE ENGINE'S (2026-11-03): in a compute child of another family serve.py sets this to a callable (spec, chart_res) -> the book as the engine's child made it, so a chart's child never computes a book under its own lock
 
 
@@ -401,26 +403,133 @@ def reads_key(cfg):
     return str(cfg["res"])
 
 
+def _one_run(cfg):
+    """A BOOK OVER ITS UNIVERSE IS ONE RUN (2026-11-03: a mix's sleeve at 85 of 672 names, making again a book the server keeps): at its own candles (the
+    finest its rows read, the chart's when they name none) and through their reach, whatever chart, pane or mix asks: the chart's size, its name, its column and its
+    side are nothing to it."""
+    import engine_chart as _ec
+    import rule_strategy as RS
+    rule, _ex = _ec.split_rule(cfg["spec"], cfg["res"])
+    return dict(cfg, res=RS.decision_res(rule, cfg["res"]), W=21, ticker="", col=cfg["spec"], signalExec="open", side="")
+
+
+class _Making:
+    """A run being made: its own job (its count, and how it is stopped), who is waiting on it, and how it ended."""
+
+    def __init__(self, job):
+        self.job, self.askers, self.out, self.err = job, 0, None, None
+        self.done = threading.Event()
+
+
+def _make_run(key, m, path, make):
+    """The making's own thread, bound to the making's job: its ticks are its count, and only a cancel of that job stops it."""
+    import derivations as D
+    D.bind(m.job)
+    try:
+        kept = _run_kept(path, key)
+        m.out = kept if kept is not None else make()
+        if kept is None:
+            _run_keep(path, key, m.out)
+        _RUNS.put(key, m.out)
+    except BaseException as e:
+        m.err = e
+    finally:
+        D._progdone(m.job)
+        with _FLIGHT_LOCK:
+            _RUN_FLIGHT.pop(key, None)
+        m.done.set()
+
+
+def _run_left(m):
+    """No ask has wanted this making for RUN_LEFT_S: it stops at its next count."""
+    import derivations as D
+    with _FLIGHT_LOCK:
+        if m.askers == 0 and not m.done.is_set():
+            D.cancel_job(m.job)
+
+
+def _shared_run(key, path, make):
+    """A RUN SHARED BY WHOEVER ASKS (2026-11-03: a drag of the window's handle cancelled the run and began it again, though the new window needs the same run):
+    one thread per key makes it, under its own job; every ask waits on it and is told its count, and an ask's cancel stops that ask's wait alone - an input that moves on
+    makes the ASK pointless, never the run the next ask reads. When no ask has wanted it for RUN_LEFT_S the making stops. Kept in memory and on disk, read whole by every process."""
+    import derivations as D
+    job = D.current()
+    with _FLIGHT_LOCK:
+        hit = _RUNS.get(key)
+        if hit is not None:
+            return hit
+        m = _RUN_FLIGHT.get(key)
+        if m is None:
+            m = _RUN_FLIGHT[key] = _Making("run-" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12])
+            threading.Thread(target=_make_run, args=(key, m, path, make), daemon=True).start()
+        m.askers += 1
+    try:
+        while not m.done.wait(0.25):
+            p = D._PROGRESS.get(m.job)
+            D._prog(job, p[0] if p else 0, p[1] if p else 1)      # this ask's own job cancelled: it stops waiting, the making goes on
+    finally:
+        with _FLIGHT_LOCK:
+            m.askers -= 1
+            if m.askers == 0 and not m.done.is_set():
+                threading.Timer(RUN_LEFT_S, _run_left, args=(m,)).start()
+    if isinstance(m.err, D.JobCancelled):
+        return _shared_run(key, path, make)                       # the making stopped as this ask arrived: not this ask's cancel, so it is made again for it
+    if m.err is not None:
+        raise m.err
+    return m.out
+
+
+def _run_path(cfg):
+    """One file per strategy: the newest run is all that is ever read (its key says what it was made from)."""
+    return paths.KEPT / "books" / ("run_" + hashlib.sha1((str(cfg["spec"]) + "|" + reads_key(cfg)).encode()).hexdigest()[:16] + ".json")
+
+
+def _run_kept(path, key):
+    """The run kept on disk under `path`, made from exactly `key`; None when there is none or it was made from something else."""
+    try:
+        if not path.exists():
+            return None
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if d.get("key") != json.loads(json.dumps(key, default=str)):
+        return None
+    return [(tk, fills) for tk, fills in d["books"]], d["halted"], d["own"]
+
+
+def _run_keep(path, key, out):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    body = {"key": json.loads(json.dumps(key, default=str)), "books": [[tk, list(fills)] for tk, fills in out[0]], "halted": out[1], "own": out[2]}   # a book's fills are matcher.Fills, a sequence: as a list, and nothing stringified on its way (a wrong type stops here, never comes back as text)
+    tmp.write_text(json.dumps(body, default=lambda o: o.item()), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _engine_run(cfg):
     """The strategy run by the engine over all the data (the books, the halt and the candle size it decided at - the finest its rows read,
     the chart's when they name none; 2026-10-24), kept per config: the engine reads no candle before it closes, so the run through the
     data's end holds, up to any window end, exactly the fills of the run cut there."""
     import timeline as TL
     cal = XT.Calendar.xnys()
-    cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way - THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
     uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
+    if uni:
+        cfg = _one_run(cfg)
+    cut = XT.reach(cal, XT.now_ns(), cfg["res"])                                           # the data as it stands: through the slot under way - THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
     key = (dq._load()["mtime"], ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own") + (() if uni else ("ticker", "col", "signalExec", "side")))
     hit = _RUNS.get(key)
     if hit is not None:
         return hit
-    src = TL.Truncated(TL.StoreSource(), cal, cut)
-    if cfg["strategy"] == "signal":
-        out = _signal_runs(cfg, src, cal, cut)
-    elif cfg["strategy"] == "netflow":
-        out = _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)        # net-flow follow decides at the chart's candles
-    else:
+
+    def make():
+        src = TL.Truncated(TL.StoreSource(), cal, cut)
+        if cfg["strategy"] == "signal":
+            return _signal_runs(cfg, src, cal, cut)
+        if cfg["strategy"] == "netflow":
+            return _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)  # net-flow follow decides at the chart's candles
         raise ValueError("unknown strategy %r" % cfg["strategy"])
-    return _RUNS.put(key, out)
+    if uni:
+        return _shared_run(key, _run_path(cfg), make)
+    return _RUNS.put(key, make())
 
 
 def _book_path(key):
@@ -717,13 +826,17 @@ def run(cfg):
     cal = XT.Calendar.xnys()
     ds = dq._load()
     if cfg["strategy"] == "signal":
-        if not cfg.get("ticker") or not cfg.get("spec"):
-            raise ValueError("the Signal test names a stock and a chip")
-        if cfg["ticker"] not in ds["by_t"]:
-            raise ValueError("no record for %s" % cfg["ticker"])
+        if not cfg.get("spec"):
+            raise ValueError("the Signal test names a chip")
+        if _shares_of(cfg) != "one":
+            cfg["ticker"] = ""                                         # A BOOK OVER ITS OWN UNIVERSE IS TESTED AS ITSELF (2026-11-03): the chart's name is not its subject, its benchmark the chosen one
+        elif not cfg.get("ticker"):
+            raise ValueError("the Signal test of a chip trades one stock: pin one")
+        elif cfg["ticker"] not in ds["by_t"]:
+            raise ValueError("the Signal test of a chip trades one stock, and %s is a group's line" % cfg["ticker"].lstrip("\u2300"))
     books, halted, own = _engine_run(cfg)
     bench_id = dq.holder_of(cfg.get("bench") or "SPY", ds)                # THE BENCHMARK (2026-10-25): the security holding the chosen ticker today (SPY, QQQ), as SPY was resolved before
-    bench = cfg["ticker"] if cfg["strategy"] == "signal" else bench_id
+    bench = cfg["ticker"] if cfg["strategy"] == "signal" and cfg["ticker"] else bench_id
     names = [tk for tk, _f in books] + ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"])                     # the candle before the window's first: the position held there is priced from it
     res_b = book_res(cal, cfg["res"], [own])                        # THE BOOK'S CANDLES (2026-10-24): the finer of the strategy's own and the chart's
@@ -758,13 +871,18 @@ def run(cfg):
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
     reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "res": cfg["res"],
              "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
-    if _lineage_lines(cfg) is not None:                              # A LIFELONG CLUSTER'S TRADE IS NAMED BY ITS CLUSTER (2026-11-03): the words for every instrument the run traded, served with the run
-        import indicators as I
-        import lineage as _ln
-        import rules as RL
-        g, _avg = _lineage_universe(RL.decode(I.split_costs(cfg["spec"])[0]))
-        reply["names"] = {tk: _ln.label(g, tk[len(_ln.KEY):]) for tk, _f in books if tk.startswith(_ln.KEY)}
+    if _lineage_lines(cfg) is not None:
+        reply["names"] = instrument_words(cfg, books)
     return reply
+
+
+def instrument_words(cfg, books):
+    """A LIFELONG CLUSTER'S TRADE IS NAMED BY ITS CLUSTER (2026-11-03): the words for every instrument a run over the lifelong clusters traded, served with the run."""
+    import indicators as I
+    import lineage as _ln
+    import rules as RL
+    g, _avg = _lineage_universe(RL.decode(I.split_costs(cfg["spec"])[0]))
+    return {tk: _ln.label(g, tk[len(_ln.KEY):]) for tk, _f in books if tk.startswith(_ln.KEY)}
 
 
 # ---------------------------------------------------------------- selftest ------------------------------
@@ -969,6 +1087,70 @@ def _selftest():
     finally:
         import shutil as _sh
         _sh.rmtree(_td, ignore_errors=True)
+    _cal = XT.Calendar.xnys()
+    _st = [XT.stretch(_cal, d_, d_) for d_ in [d0 for d0 in _cal.dates if d0 >= "2025-01-28"][:6]]
+    _ddG = {"starts": np.array([x for x, _y in _st], dtype=np.int64), "ends": np.array([y for _x, y in _st], dtype=np.int64)}
+    _ddT = drawdown_tracks(_ddG, [1.0, 1.0, 0.9, 1.0, 1.0, None], 0, 5)["1d"]["val"]
+    chk("UNKNOWN IS NOT ZERO: a candle with no value yet is no fall - the worst stays what the known candles fell (10%), never a total loss", _ddT[-1] is not None and abs(_ddT[-1] - 0.1) < 1e-12, _ddT)
+    # A RUN SHARED BY WHOEVER ASKS: two asks, one making; one ask cancelled, the making goes on and the other has it; asked again, no making; a new process reads it from disk; no ask left, it stops
+    import derivations as D
+    import tempfile
+    import time as _t
+    with tempfile.TemporaryDirectory() as tmp_:
+        path_ = Path(tmp_) / "r.json"
+        made, gate, stop_seen = [], threading.Event(), []
+
+        def make_():
+            made.append(1)
+            for k in range(2000):
+                D.tick(k, 2000)
+                if gate.is_set():
+                    break
+                _t.sleep(0.005)
+            import matcher as _m
+            return ([("X", _m.Fills([{"t": 1, "t_end": 1, "side": "BUY", "qty": 1.0, "price": np.float64(2.5), "why": "w", "res": None}]))], None, "1D")   # the engine's own container, and a number as numpy leaves it
+        got = {}
+
+        def ask_(name, job):
+            D.bind(job)
+            try:
+                got[name] = _shared_run(("k", 1), path_, make_)
+            except D.JobCancelled:
+                got[name] = "cancelled"
+            finally:
+                D._progdone(job)
+        th = [threading.Thread(target=ask_, args=(nm, "job-" + nm)) for nm in ("a", "b")]
+        for t_ in th:
+            t_.start()
+        _t.sleep(0.4)
+        count_seen = D._PROGRESS.get("job-b")
+        D.cancel_job("job-a")
+        th[0].join(5)
+        cancelled_alone = got.get("a") == "cancelled" and "b" not in got and len(made) == 1
+        gate.set()
+        th[1].join(5)
+        chk("A RUN SHARED BY WHOEVER ASKS: two asks make it once, each told the making's count; one ask's cancel stops that ask alone and the other has the run",
+            cancelled_alone and got.get("b") is not None and got["b"][0][0][0] == "X" and len(made) == 1 and bool(count_seen and count_seen[1] == 2000), (got, made, count_seen))
+        again = _shared_run(("k", 1), path_, make_)
+        _RUNS.clear()
+        fresh = _shared_run(("k", 1), path_, make_)
+        chk("a run asked again is not made again, and with the memory gone (another process) it is read from the disk, the same", again is got["b"] and len(made) == 1 and fresh[0][0][0] == "X" and fresh[0][0][1][0]["t_end"] == 1 and fresh[0][0][1][0]["price"] == 2.5 and len(fresh[0][0][1]) == 1, (made, fresh))
+        was_left = globals()["RUN_LEFT_S"]
+        globals()["RUN_LEFT_S"] = 0.05
+        gate.clear()
+        made.clear()
+        path_.unlink()
+        _RUNS.clear()
+        th2 = threading.Thread(target=ask_, args=("c", "job-c"))
+        th2.start()
+        _t.sleep(0.3)
+        D.cancel_job("job-c")
+        th2.join(5)
+        t0_ = _t.time()
+        while _RUN_FLIGHT and _t.time() - t0_ < 5:
+            _t.sleep(0.02)
+        globals()["RUN_LEFT_S"] = was_left
+        chk("no ask left: the making stops, nothing kept", not _RUN_FLIGHT and not path_.exists() and _RUNS.get(("k", 1)) is None, (_RUN_FLIGHT, path_.exists()))
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
     print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 14)

@@ -182,11 +182,14 @@ def member_at(kind, name, t):
 
 
 def universe_names(u):
-    """The names a universe holds over the run: a list's (those the world knows), or every name in the universe on any kept trading day."""
+    """The names a universe holds over the run: a list's (those the world knows), the lifelong clusters' instruments, or every name in the universe on any kept trading day."""
     import world as _world
     ds = dq._load()
     if "list" in u:
         return [t for t in dict.fromkeys(u["list"]) if t in ds["by_t"]]
+    if "lineages" in u:                                               # the lifelong clusters: every lineage that ever lived, each an instrument (lineage.Instruments)
+        import lineage as _ln
+        return [_ln.KEY + lid for lid in _ln.table(_ln.check(u["lineages"]))["born"]]
     member = _world.members_of(ds, u["kind"], dq.FLOOR)
     return [m["t"] for i, m in enumerate(ds["recs"]) if member[i].any()]
 
