@@ -31,6 +31,7 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import lines as _sl
 import readers as _rd
 import selection as _sel
 import swings as _sw
@@ -1240,9 +1241,70 @@ _NAME = re.compile(r"[a-z][a-z0-9]*")                  # an indicator's name: a 
 _SPEC = re.compile(r"^(%s)(?::([0-9.,]+))?$" % _NAME.pattern)   # name or name:params - params decimal or not (swingsatr:2.5); none at all (rvwap, wiggle)
 
 
+_NAMED = re.compile(r"\$([a-z][a-z0-9_]*)(?::([0-9.]+(?:,[0-9.]+)*))?((?:~d)*)(~s(?:[A-Z][A-Za-z0-9.@\-]*|" + re.escape(_sel.GROUP_SIGN) + r"[^~/)]+)?(?:/[1-9][0-9]*[A-Za-z])?(?=~|\)|$))?")   # a saved line's name: $key:numbers, a change of it (~d) and the source tag that follows it - inside parentheses too
+
+
+def resolve(spec, t=None, _through=()):
+    """THE ONE RESOLVER (2026-11-04, ONE LANGUAGE): a saved line named inside a spec - $key:<numbers>, one number per open hole
+    (library/lines.py) - expanded to its spec before anything parses it, recursively: a saved line may name another, the store keeps the name,
+    so a changed definition changes everything built on it; a cycle is refused by name. A source tag after a name goes where the expansion
+    can read it: after it, or on each side of a ratio or a distance. What is kept is kept by this expansion - the facts', the ranks' and the
+    group tables' keys, a rule's runs: a changed definition can never serve a stale value. A rule's spec comes back with every line its rows
+    name expanded (rules.resolved). `t`: a store's table in place of the store's (a save validating what it would write). Every string
+    primitive below reads through it first."""
+    if not isinstance(spec, str):
+        return spec
+    if spec.startswith("rule:"):
+        import rules as RL
+        return RL.resolved(spec)
+    if "~g" in spec:                                             # a grouping's recipe is packed inside its tag, where no search of this string sees a name
+        import groups as _g
+        spec = _g.tags_resolved(spec)
+    if "$" not in spec:
+        return spec
+    t = _sl.table() if t is None else t
+
+    def one(m):
+        key, nums, ds, tag = m.groups()
+        if key in _through:
+            raise ValueError("the saved line %s names itself: %s" % (key, " -> ".join(_through + (key,))))
+        out = resolve(_sl.filled(key, nums.split(",") if nums else [], t), t, _through + (key,))
+        return (_tagged(out, tag) if tag else out) + ds
+    out = _NAMED.sub(one, spec)
+    if "$" in out:
+        raise ValueError("a saved line is named $name:numbers: %r" % spec)
+    i = out.rfind(")~s")
+    if i >= 0 and _closing(out, out.find("(")) == i and _SOURCE.fullmatch(out[i + 1:]) and ratio_sep(out[:i + 1]):      # a machine over a line that expanded to a ratio, with its tag after it: on the ratio's sides, where the grammar reads it
+        return _tagged(out[:i + 1], out[i + 1:])
+    return out
+
+
+def _named(spec):
+    """A primitive's first read: a spec that names a saved line, expanded (resolve); any other as it stands."""
+    return resolve(spec) if isinstance(spec, str) and "$" in spec else spec
+
+
+def _tagged(spec, tag):
+    """THE LINE WHERE IT LIVES: `tag` after an expanded line, or on each side of a ratio or a distance - under any machines over it - both read
+    there (close~%~sma:50 + ~s/1D is close~s/1D~%~sma:50~s/1D); its change per candle stays the whole line's. A line that reads its own source
+    takes no other: refused by name."""
+    core, nd = split_deriv(spec)
+    rt = split_ratio(core)
+
+    def on(line, col=None):
+        if split_source(line)[1:] != (None, None):
+            raise ValueError("%s reads its own source or candles: it takes no other (%s)" % (spec, tag))
+        return line + tag + ((":" + col) if col else "")
+    if rt is None:
+        return on(core) + "~d" * nd
+    sides = [on(*_OPERAND.match(part).groups()) for part in rt[1:]]
+    return join_ratio(rt[0], sides[0], sides[1], ratio_sep(core)) + "~d" * nd
+
+
 def spec_name(spec):
     """THE NAME OF A SPEC - what it begins with, before its parameters (:), its source (~s), its differences (~d) and its costs (~c):
     'sma:200~sSPY@2018-01-02/1W' -> 'sma', 'wiggle' -> 'wiggle', 'swingsclwig20:4' -> 'swingsclwig20'; None when it begins with no name."""
+    spec = _named(spec)
     m = _NAME.match(spec) if isinstance(spec, str) else None
     return m.group(0) if m else None
 
@@ -1279,6 +1341,7 @@ def ratio_sep(spec):
     fact's parentheses is the fact's inner line, not this spec's (2026-10-30)."""
     if not isinstance(spec, str):
         return None
+    spec = _named(spec)
     for sep in RATIO_SEPS:
         if sep in spec and not _fact_wrapped(spec, sep):
             return sep
@@ -1302,6 +1365,7 @@ def split_ratio(spec):
     """A RATIO, EACH SIDE ITS OWN LINE (2026-10-20): 'A~/~B' -> ([], A, B); an indicator of a ratio - 'sma:50(A~/~B)', or one of that
     ('ema:9(sma:50(A~/~B))') -> (the outer specs, outside in, A, B); a spec with no ratio -> None. Each side is an operand (a spec, with its
     own source and a column after it: _OPERAND); a side may itself be an indicator of a line (sma:20(volume)~/~sma:50(volume))."""
+    spec = _named(spec)
     sep = ratio_sep(spec)
     if sep is None:
         return None
@@ -1358,6 +1422,7 @@ def _ratio_cols(a, b, dist=False):
 
 def split_costs(spec):
     """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); no suffix -> (spec, None)."""
+    spec = _named(spec)
     if "~c" not in spec:
         return spec, None
     base, _, tail = spec.rpartition("~c")
@@ -1368,7 +1433,7 @@ def split_costs(spec):
 def split_deriv(spec):
     """'ema:20~d~d' -> ('ema:20', 2): a spec may carry a chain of `~d` suffixes = repeated first differences
     (change per bar) of the base spec's column — the browser's derivative chip, composable server-side."""
-    base, k = spec.strip(), 0
+    base, k = _named(spec).strip(), 0
     while base.endswith("~d"):
         base = base[:-2]; k += 1
     return base, k
@@ -1456,6 +1521,7 @@ def split_of(spec):
     """AN INDICATOR OF ANOTHER LINE: 'sma:20(atr:14)' -> ('sma:20', 'atr:14'); 'sma:9(macd:12,26,9:hist)' -> ('sma:9', 'macd:12,26,9:hist');
     a spec with no source line -> (spec, None). The source line is everything between the first '(' and the last ')' - a spec itself, which
     may have its own (ema:9(sma:20(volume))), and a column after it when its indicator draws several lines (the ratio's notation)."""
+    spec = _named(spec)
     i = spec.find("(")
     if i < 0:
         return spec, None
@@ -1469,6 +1535,7 @@ def machine(spec):
     fed - 'c' the candle's close or 'bar' the candle, its columns or None). An indicator of another line is the line's machine feeding the
     indicator's (OF_LINE): only an indicator that reads one series takes a source line, and the line must have its own candle-by-candle
     machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise."""
+    spec = _named(spec)
     core, nd = split_deriv(spec)
     if nd:                                                       # a change per candle: the line's machine, differenced as it steps
         m_, kind_, fan_ = machine(core)
@@ -1524,7 +1591,7 @@ def parse_spec(spec):
     period is a count of candles of the size the indicator is computed on - the chart's, or its source's (~s); there is no unit (the
     'days' unit and its partial-session landing are gone: a day is one candle size among the others). Loud on anything else - a
     silently-ignored spec is a lie."""
-    spec, _k = split_deriv(spec)
+    spec, _k = split_deriv(_named(spec))
     spec = split_of(spec)[0]
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS):
@@ -1816,6 +1883,7 @@ def line_values(spec, closes):
     """A LINE OVER A SERIES OF CLOSES ALONE (a lifelong cluster's line, 2026-11-02): `spec` - a machine that reads closes, a ratio or a
     distance of two such, the machines over it - stepped over `closes`; a value per close, None where none. Refused by name for a line that
     reads whole candles (a high, a low, a volume)."""
+    spec = _named(spec)
     bars = [{"c": None if (x is None or x != x) else float(x)} for x in closes]
 
     def side(p):
@@ -1892,6 +1960,7 @@ def split_source(spec):
     sizes). No source -> (spec, None, None). A RATIO (2026-10-20): each side its own source - the base is the ratio of the bare sides under
     its outer chain; the security is the sides' when they read one, None when they differ (the engine reads each side where it lives);
     both sides read one candle size, or the ratio is refused."""
+    spec = _named(spec)
     r = split_ratio(spec)
     if r is not None:
         outers, a, b = r
@@ -2120,7 +2189,42 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
     inputs -> aligned by construction; `own` = the series' own-moves lens, forwarded to candles.candles so
     an indicator over an own chart is computed over the own closes). Returns {"n", "cols": {spec[:fan]:
-    [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs."""
+    [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs. THE CHART'S DOOR (2026-11-04): each spec is computed as what it
+    resolves to, and answered under the words it was asked by: a saved line's name is read here once, a changed definition another line."""
+    read, refused = {}, {}
+    for s_ in specs:
+        try:
+            read[s_] = resolve(s_)
+        except ValueError as ex_:
+            refused[s_] = str(ex_)
+    out = _lines_at(list(dict.fromkeys(read.values())), ticker, group, res, t0, t1, eth, i0, i1, progress, own)
+    return _as_asked(out, read, refused)
+
+
+_ANSWERS = ("cols", "marks", "vlines", "rects", "ghosts", "meta", "shades", "rays", "ribbon", "events")
+
+
+def _as_asked(out, read, refused):
+    """The reply under the specs as asked: each spec's columns ('spec' or 'spec:column') and its marks, boxes and words under the name that asked
+    for them - two names of one line each answered; a spec that could not be resolved says so on its own chip."""
+    for asked, spec in read.items():
+        if asked != spec:
+            for kind in _ANSWERS:
+                d = out[kind]
+                for k in [k_ for k_ in d if k_ == spec or k_.startswith(spec + ":")]:
+                    d[asked + k[len(spec):]] = d[k]
+    for spec in set(read.values()) - set(read):
+        for kind in _ANSWERS:
+            d = out[kind]
+            for k in [k_ for k_ in d if k_ == spec or k_.startswith(spec + ":")]:
+                del d[k]
+    for asked, said in refused.items():
+        out["meta"][asked], out["marks"][asked], out["vlines"][asked], out["rects"][asked] = {"error": said}, [], [], []
+    return out
+
+
+def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
+    """indicators' work: every spec here has been resolved."""
     ds = dq._load()
     cands = series_candles(ticker, group, res, t0, t1, eth, own)
     hist = []                                                    # (full, off) once an indicator asks for it: the series from its first candle

@@ -588,6 +588,8 @@ def book_fills(spec, chart_res):
     import engine_chart as _ec
     import rule_strategy as RS
     cal = XT.Calendar.xnys()
+    import indicators as I
+    spec = I.resolve(spec)                                           # kept by what it reads: a rule naming a changed saved line is another book
     rule, _ex = _ec.split_rule(spec, chart_res)
     if not rule.get("universe"):
         raise ValueError("a book is a strategy over a universe: this strategy trades the chart alone")
@@ -817,7 +819,9 @@ def normalize(cfg):
     t1 = int(cfg["t1"]) if cfg.get("t1") is not None else XT.reach(cal, XT.now_ns(), cfg["res"])
     if t0 > t1:
         t0, t1 = t1, t0
-    return dict(cfg, t0=t0, t1=t1, warmup=wu)
+    import indicators as I
+    named = {k: f(cfg[k]) for k, f in (("spec", I.resolve), ("col", I._named)) if k in cfg}   # A RUN IS KEPT BY WHAT IT READS (2026-11-04): a saved line's name expanded here, where every key of a run is made from (a column is a line's or a rule's: the rule's own is the spec's)
+    return dict(cfg, t0=t0, t1=t1, warmup=wu, **named)
 
 
 def _slice(bt, a, b):

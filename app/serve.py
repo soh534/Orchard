@@ -1087,6 +1087,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
+        if self.path.split("?", 1)[0] == "/lines":
+            from urllib.parse import urlparse, parse_qs
+            import lines as _lines
+            q = parse_qs(urlparse(self.path).query)
+            do, key = (q.get("do") or [""])[0], (q.get("key") or [""])[0]
+            try:
+                if do == "save":
+                    _lines.save(key, json.loads(self._body.decode("utf-8") or "null"))
+                elif do == "delete":
+                    _lines.delete(key)
+                else:
+                    raise ValueError("/lines?do=save or do=delete, with a key")
+                self._reply(json.dumps({"lines": _lines.served(), "removed": _lines.removed()}).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         if self.path.startswith("/mixes"):
             from urllib.parse import urlparse, parse_qs
             import mix as _mix
@@ -1565,7 +1581,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import re as _re
             import derivations
             q = parse_qs(urlparse(self.path).query)
-            specs = [s for s in _re.split(r",(?=[a-z])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
+            specs = [s for s in _re.split(r",(?=[a-z$])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
             t0, t1 = _window(q)
@@ -1765,6 +1781,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
+        if self.path.split("?", 1)[0] == "/lines":        # the saved lines, as /machines serves them, and the shipped ones removed (library/lines.py, 2026-11-04)
+            import lines as _lines
+            self._reply(json.dumps({"lines": _lines.served(), "removed": _lines.removed()}).encode(), code=200)
+            return
         if self.path.startswith("/mixes"):                # the saved mixes, in name order (library/mix.py, 2026-10-24)
             import mix as _mix
             try:
@@ -1783,11 +1803,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             out[_br.NAME] = {"reads": "c", "lines": None, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
             import rank as _rk
             out["rank"] = {"reads": "c", "lines": None, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
-            import derivations as _dv
-            import rules as _RL
+            import lines as _lines
             import dataset_query as _dqw
             out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
-            out["_language"] = {k: dict(t, measures=(_RL.measures(t["spec"].replace("%d", "2")) or [None])[0]) for k, t in _dv.LANGUAGE_TEMPLATES.items()}   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
+            out["_language"] = _lines.served()   # THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
             self._reply(json.dumps(out).encode(), code=200)
             return
         if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy
@@ -1866,7 +1885,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 mixv = ""
                 if cfg["strategy"] == "mix":                                                   # a replaced mix is a new run (2026-10-24): its content keys the cache
                     import mix as _mix
-                    mixv = json.dumps(_mix.every().get(cfg.get("name") or ""), sort_keys=True)
+                    mixv = _mix.reads(cfg.get("name") or "")
                 key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv, XT.reach(XT.Calendar.xnys(), XT.now_ns(), cfg["res"]))   # A REPLY IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): the run reads through that moment
                 out = _BACKTESTS.get(key)
                 if out is None:
@@ -2019,7 +2038,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres, ds=_dq._load())
                 extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth, ds=_dq._load())} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
-                if name not in derivations.LANGUAGE and name not in derivations._METRICS and name not in derivations._WHOLE:
+                import lines as _lines
+                if not _lines.holds(name) and name not in derivations._METRICS and name not in derivations._WHOLE:
                     import facts as _facts
                     extra["signed"] = _facts.signed(name)             # a custom measure (a spec of the language): whether its colour centres on zero
             except ValueError as e:
@@ -2868,6 +2888,8 @@ def _warm_world():
 def _serve():
     """The serving process itself — a worker under a supervisor, or a lone --no-reload process."""
     _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
+    import lines as _lines
+    _lines.merge()          # THE SAVED LINES' STORE AT EVERY SERVER START (2026-11-04): created from the seed when absent, else what the seed adds; before any child reads it
     Thread(target=_warm_world, daemon=True).start()   # the worker warms itself too (its /members and /slots read the same world)
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("", PORT), handler)
