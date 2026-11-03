@@ -2,5 +2,6 @@
  "return": {"spec": "ret:{n}", "words": "return", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
  "dollarvol": {"spec": "sum:{n}(dollars)", "words": "dollar volume", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
  "smadist": {"spec": "close~%~sma:{n}", "words": "distance to SMA", "holes": [{"hole": "n", "words": "candles", "usual": 50}], "shipped": true},
- "netflow": {"spec": "sum:{n}(flow)", "words": "net flow", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true}
+ "netflow": {"spec": "sum:{n}(flow)", "words": "net flow", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
+ "cmf": {"spec": "cmf:{n}", "words": "CMF", "holes": [{"hole": "n", "words": "candles", "usual": 20}], "shipped": true}
 }

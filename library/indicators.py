@@ -286,7 +286,7 @@ class FMACD:
         h, l, c, v = bar.get("h"), bar.get("l"), bar.get("c"), bar.get("v")
         flow = 0.0
         if h is not None and l is not None and c is not None and v is not None and h > l:
-            flow = (((c - l) - (h - c)) / (h - l)) * v * c
+            flow = _c.mfm(h, l, c) * v * c
         if self.cum:
             self.acc += flow
             return self.m.step(self.acc)
@@ -525,44 +525,56 @@ class ADX:
 
 
 class CMF:
-    """Chaikin Money Flow over N candles: Σ(mfm·v)/Σv, mfm = ((c−l)−(h−c))/(h−l) from the candle's own
+    """Chaikin Money Flow over N candles: Σ(mfm·v)/Σv, mfm = candles.mfm from the candle's own
     h/l/c/v (the browser's cmfSeries): only VALID bars (h>l, v>0) enter the window; the window drops
-    entries older than N bars by INDEX; defined once ≥ min(N,5) valid bars are in and Σv > 0."""
+    entries older than N bars by INDEX; defined once N candles have passed, as a sum's or an average's, and Σv > 0: no count of its own beside the window's (2026-11-04; it had a 5). THE ONE
+    DEFINITION: the map's CMF is this line (the saved line cmf), the List's over its window cmf_of."""
     def __init__(self, n):
-        self.n, self.i, self.q, self.sm, self.sv = n, -1, [], 0.0, 0.0
+        self.n, self.i, self.q = n, -1, []
 
     def copy(self):
-        o = CMF(self.n); o.i, o.q, o.sm, o.sv = self.i, list(self.q), self.sm, self.sv; return o
+        o = CMF(self.n); o.i, o.q = self.i, list(self.q); return o
 
     def step(self, bar):
         self.i += 1
         h, l, c, v = bar.get("h"), bar.get("l"), bar.get("c"), bar.get("v")
         if h is not None and l is not None and c is not None and v is not None and v > 0 and h > l:
-            m = ((c - l) - (h - c)) / (h - l) * v
-            self.q.append((self.i, m, v)); self.sm += m; self.sv += v
+            self.q.append((self.i, _c.mfm(h, l, c) * v, v))
         while self.q and self.q[0][0] <= self.i - self.n:
-            _, m, v = self.q.pop(0); self.sm -= m; self.sv -= v
-        return (self.sm / self.sv) if (self.sv > 0 and len(self.q) >= min(self.n, 5)) else None
+            self.q.pop(0)
+        if not self.q or self.i + 1 < self.n:
+            return None
+        return sum(x[1] for x in self.q) / sum(x[2] for x in self.q)   # the window summed afresh: running totals leave a residue that reads as a value when the window empties, and drift from the same sum made anew
+
+
+def cmf_of(h, l, c, v):
+    """CMF OVER THESE CANDLES AT ONCE, as arrays of one name (the List's rows over its window, 2026-11-04): the CMF machine's value after stepping over them - a rig at the seam holds them
+    equal. None where it would have none."""
+    ok = np.isfinite(h) & np.isfinite(l) & np.isfinite(c) & np.isfinite(v) & (v > 0) & (h > l)
+    if not ok.any():
+        return None
+    return float((_c.mfm(h[ok], l[ok], c[ok]) * v[ok]).sum() / v[ok].sum())
 
 
 class CMFFINE:
     """CMF over N candles with the money flow attributed at 1-MINUTE resolution: each candle brings its
     (mfv, lit) minute sums (candles.py attaches them: intraday from the bucket's minutes, daily family
     from session_flow); the window rolls over the last N CANDLES (a candle without minutes counts as
-    0 flow, like the browser's cmfFineSeries/cmfFineFromFlow); defined once ≥ min(N,5) candles are in
+    0 flow, like the browser's cmfFineSeries/cmfFineFromFlow); defined once N candles are in, CMF's rule,
     and Σ lit > 0."""
     def __init__(self, n):
-        self.n, self.q, self.sm, self.sv = n, [], 0.0, 0.0
+        self.n, self.q = n, []
 
     def copy(self):
-        o = CMFFINE(self.n); o.q, o.sm, o.sv = list(self.q), self.sm, self.sv; return o
+        o = CMFFINE(self.n); o.q = list(self.q); return o
 
     def step(self, bar):
         m, v = bar.get("mfv") or 0.0, bar.get("lit") or 0.0
-        self.q.append((m, v)); self.sm += m; self.sv += v
+        self.q.append((m, v))
         while len(self.q) > self.n:
-            m0, v0 = self.q.pop(0); self.sm -= m0; self.sv -= v0
-        return (self.sm / self.sv) if (self.sv > 0 and len(self.q) >= min(self.n, 5)) else None
+            self.q.pop(0)
+        sv = sum(x[1] for x in self.q)
+        return (sum(x[0] for x in self.q) / sv) if (sv > 0 and len(self.q) >= self.n) else None
 
 
 class EFFORT:
@@ -1128,7 +1140,7 @@ def flow_of(bar):
         return None
     if h <= l:
         return 0.0
-    return ((c - l) - (h - c)) / (h - l) * d
+    return _c.mfm(h, l, c) * d
 
 
 class FLOW:
@@ -2084,6 +2096,39 @@ def reads_bars(spec):
     return machine(split_deriv(n.rest)[0])[1] == "bar"
 
 
+LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many slots of the cut, the last its own, the value at a candle can depend on, from its numbers. A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
+    "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
+    "sma": lambda ps: int(ps[0]), "sum": lambda ps: int(ps[0]), "cmf": lambda ps: int(ps[0]), "ret": lambda ps: int(ps[0]) + 1,
+}
+
+
+def reach(spec):
+    """THE SLOTS A LINE CAN REACH, by its structure, or None when its value is its whole history's: its machine's (LINE_REACH); a machine over a line the two together less the candle they share
+    (SMA 5 of a return over 21: 26 slots - each of its five values reaches 22); a ratio or a distance the larger side; a change one more, each. A line that reads another source, a universe's or a
+    group's fact, a column of several: its own reader's, None here. What every reader of a line at one candle asks instead of walking the whole history: facts.at, and a kept table continued past its reach."""
+    if not isinstance(spec, str):
+        return None
+    n = _parse(_named(spec))
+    if n.tk or n.size:
+        return None
+    if n.sep is not None:
+        sides = [_OPERAND.match(x) for x in (n.a, n.b)]
+        got = [None if m_.group(2) else reach(m_.group(1)) for m_ in sides]
+        return None if None in got else max(got) + n.nd
+    m_ = _SPEC.match(n.head or "")
+    own = LINE_REACH.get(m_.group(1)) if m_ else None
+    if own is None:
+        return None
+    r = own([(float(x) if "." in x else int(x)) for x in (m_.group(2) or "").split(",") if x])
+    if n.inner is not None:
+        inner = _OPERAND.match(n.inner)
+        below = None if inner.group(2) else reach(inner.group(1))
+        if below is None:
+            return None
+        r += below - 1
+    return r + n.nd
+
+
 def _same_words(head):
     """A term's head in words: a universe's or a group's fact by what it is; a machine by its name and its numbers; a candle's part by its word; a strategy by what it is."""
     if head.startswith("rule:"):
@@ -2817,7 +2862,7 @@ def _selftest():
     w_ = ATR(3)
     chk("the ATR on Wilder's shared average: None until three true ranges are in, then their mean 2, then (2 x 2 + 2.5) / 3", [w_.step(b) for b in ({"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 13, "l": 11, "c": 12.5}, {"h": 13, "l": 10.5, "c": 11})][1:] == [None, None, 2.0, (4.0 + 2.5) / 3])
     v = _run("cmf:2", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
-    chk("CMF: valid bars only, index-aged window, min(N,5) valid needed", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] is None, str(v))
+    chk("CMF: valid bars only, index-aged window, defined once N candles have passed - no count of its own beside the window's: one valid candle in the window is a value, none is unknown", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] == -0.5 and v[8] is None, str(v))
     v = _run("cmffine:2", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
     chk("CMF fine: rolls over ALL candles (a minute-less candle = 0 flow), Σmfv/Σlit", v == [None, 0.5, -0.5], str(v))
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]   # the 10 % swing tape: the 121 high confirmed on bar 3, the 107 low on bar 5
@@ -3059,6 +3104,50 @@ def _selftest():
     chk2("THE CHART'S NESTED RATIO: each source read where it lives at every depth (X and Y each asked of their own series), the inner ratio at the ends both have, each machine stepped once per ratio, the outer ratio of those: the same numbers by hand",
          ends_got == want_ends and all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-12) for a_, b_ in zip(col_got, want_col))
          and {c_[1] for c_ in calls_} == {"X", "Y"} and len(calls_) == 4 and {c_[2] for c_ in calls_} == {split_source(seam)[2]}, (ends_got, col_got, want_col, calls_))
+    # A LINE'S REACH (2026-11-04): stepped over only the slots it says it can reach, a line's value at a candle is the whole history's - on series with gaps, a candle with no range, a candle with no volume
+    import random as _rnd
+    rnd_ = _rnd.Random(7)
+
+    def series_(n_, gaps_):
+        out_, px_ = [], 50.0
+        for k_ in range(n_):
+            px_ = max(1.0, px_ * (1 + rnd_.uniform(-0.04, 0.04)))
+            if rnd_.random() < gaps_:
+                out_.append({"o": None, "h": None, "l": None, "c": None, "v": None, "vw": None})
+                continue
+            hi_, lo_ = px_ * (1 + rnd_.uniform(0, 0.02)), px_ * (1 - rnd_.uniform(0, 0.02))
+            if rnd_.random() < 0.05:
+                hi_ = lo_ = px_
+            vol_ = 0.0 if rnd_.random() < 0.05 else rnd_.uniform(1, 9)
+            out_.append({"o": px_, "h": hi_, "l": lo_, "c": px_, "v": vol_ if vol_ else None, "vw": px_ if vol_ else None})
+        return out_
+
+    def wrong_(spec_, series_list, r_):
+        """Where stepping `spec_` over only its last r_ slots differs from its whole history, on these series: [(where, whole, reached)]."""
+        bad_ = []
+        for bars_ in series_list:
+            mw_, kw_, _f = machine(spec_)
+            whole_ = [_feed(mw_, kw_, b_) for b_ in bars_]
+            for j_ in range(0, len(bars_), 3):
+                mr_, kr_, _f2 = machine(spec_)
+                last_ = None
+                for b_ in bars_[max(0, j_ - r_ + 1):j_ + 1]:
+                    last_ = _feed(mr_, kr_, b_)
+                if not ((last_ is None and whole_[j_] is None) or (last_ is not None and whole_[j_] is not None and abs(last_ - whole_[j_]) < 1e-9)):
+                    bad_.append((j_, whole_[j_], last_))
+        return bad_
+    runs_ = [series_(150, 0.0), series_(150, 0.15), series_(150, 0.4)]
+    lines_ = ["close", "open", "high", "low", "volume", "dollars", "flow", "ibs", "sma:1", "sma:7", "sum:1(flow)", "sum:9(dollars)", "ret:1", "ret:8", "cmf:1", "cmf:4", "cmf:12", "close~d", "sma:3~d~d", "sma:5(ret:8)", "sma:3(sum:4(flow))", "ret:3(sma:4)",
+              "close~%~sma:6", "sum:5(flow)~/~sum:5(dollars)", "sma:2(close~/~sma:3)", "(close~/~sma:2)~/~sma:5", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~/~sma:4~d", "sma:3(close~%~ret:2)"]
+    fails_r = {s_: wrong_(s_, runs_, reach(s_))[:2] for s_ in lines_ if reach(s_) is None or wrong_(s_, runs_, reach(s_))}
+    chk2("A LINE'S REACH: every machine that states one, alone, under another, in a ratio, with a change: stepped over only that many slots it is its whole history's, on series with gaps, a candle with no range and one with no volume", not fails_r, fails_r)
+    chk2("reach by its structure: a machine over a line, the two together less the candle they share (SMA 5 of a return over 21: 26, not 22); a ratio the larger side; a change one more; the number is the line's",
+         reach("sma:5(ret:21)") == 26 and reach("sum:21(flow)") == 21 and reach("close~%~sma:50") == 50 and reach("sma:50~d") == 51 and reach("ret:21") == 22 and reach("sum:5(flow)~/~sum:9(dollars)") == 9 and reach("close") == 1 and reach("$netflow:21") == 21 and reach("$smadist:50") == 50 and reach("$return:21") == 22,
+         [reach(x) for x in ("sma:5(ret:21)", "sum:21(flow)", "close~%~sma:50", "sma:50~d")])
+    chk2("A LINE WITH NO REACH SAYS SO: what keeps its past, carries across a gap or counts only the candles it saw; a source, a universe's or a group's fact, a column, a strategy; under a machine or on a side too",
+         all(reach(x) is None for x in ("ema:5", "rsi:14", "atr:14", "adx:14", "kama:10", "wma:5", "hull:9", "rangepct:21", "dvol:21", "chop:14", "wiggle", "streak:2", "beta:63", "macd:12,26,9", "sma:5(ema:3)", "close~/~ema:5", "sma:5~s/1D", "close~s/1D~/~sma:5~s/1D", "rank~usp500(sma:5)", "sma:3(macd:12,26,9:hist)", "rule:x", "nosuch:3")))
+    teeth = {"$ volume counts the candles it saw": wrong_("dvol:5", runs_[1:], 5), "range % too": wrong_("rangepct:5", runs_[1:], 5), "an EMA keeps its past": wrong_("ema:5", runs_[:1], 5), "a WMA carries across a gap": wrong_("wma:5", runs_[1:], 5), "too short a reach": wrong_("sma:5(ret:8)", runs_[:1], 9)}
+    chk2("THE RIG CATCHES A FALSE REACH: each of these, given one, differs from its whole history - so a wrong statement in the table fails here", all(teeth.values()), {k_: len(v_) for k_, v_ in teeth.items()})
     chk2("A LINE IN WORDS: a machine, a source, a ratio at any depth, a rank, a change; nothing the language writes left in them",
          spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by SMA 50 of dollars"
          and "~" not in spoken(R) and "SPY" in spoken(R) and spoken("((") == "this line", spoken(R))
