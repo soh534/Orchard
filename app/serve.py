@@ -1294,10 +1294,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     live = b_out > (nw[0] if nw else now - 1)              # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag to the newest candle makes it): its end lies in that slot or after it - through the newest candle, refreshed as it forms; judged on the window, never on how it was asked
                     if live and nw and not (g1("end") == "live" and not sh):   # A LIVE WINDOW IS n SLOTS THROUGH THE NEWEST SLOT (its end the newest slot's own end, so a stride back and forward lands on the same n)
                         a, b = _XT.back(cal, nw[1], n, res, parts, pool), nw[1]
+                if live and b > now:                                        # A LIVE WINDOW HOLDS THE SLOTS THAT EXIST (2026-11-03): a period's unit under way reaches past now (6M in November = through Dec 1), so the pick and the count ran over
+                    b = now                                                 # the calendar's future (293 slots at 4h, 256 of them real) and a jump keeping the count grew the window; the stretch ends at now - the slots begun by now
                 counts = None
                 szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
                 if szs:
                     res, counts = _XT.pick(cal, a, b, szs, int(g1("max", "300")), parts, pool)
+                if live:                                                    # the end served is the newest slot's end at the size laid (the slot under way, drawn with what is known so far)
+                    nw2 = _XT.slot_at(cal, now - 1, res, parts, pool)
+                    if nw2 and nw2[1] > b:
+                        b = nw2[1]
                 least = int(g1("min", "0"))
                 if least and _XT.count(cal, a, b, res, parts, pool) < least:
                     a = _XT.back(cal, b, least, res, parts, pool)
