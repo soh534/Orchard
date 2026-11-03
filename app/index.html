@@ -4205,9 +4205,9 @@ function seriesNeed(t, res, lens) {                // THE CANDLES A SERIES NEEDS
   const eth = ethSrv(), sk = [t, res, eth, lens || ""].join("|"), [t0, t1] = _stretchMs(sk);
   const st = ensureCandles(t, res, t0, t1, eth, lens || undefined);
   if (!st.loading && !st.err && st.candles && st.candles.length) {          // THE STRETCH HOLDS CANDLES ON BOTH SIDES OF THE WINDOW: a side that landed bare is asked wider (the drag's clamp sits at the stretch's first and last candle)
-    const [a, bMs] = winMs(), c = st.candles, floor = chartFloor(t), pd = _pad[sk] || (_pad[sk] = { l: 0, r: 0 }), L = Math.max(1, bMs - a);
-    if (view.a != null && c[0].t >= a && (floor == null || t0 > floor)) { pd.l = (pd.l || L) * 2; }
-    else if (t1 != null && view.b !== "live" && c[c.length - 1].tEnd <= bMs) { pd.r = (pd.r || L) * 2; }
+    const [a, bMs] = winMs(), c = st.candles, first = st.first != null ? st.first : null, pd = _pad[sk] || (_pad[sk] = { l: 0, r: 0 }), L = Math.max(1, bMs - a);
+    if (view.a != null && c[0].t >= a && first != null && t0 > first) { pd.l = (pd.l || L) * 2; }   // more candles may lie before the stretch only while it begins after the series' first moment
+    else if (t1 != null && view.b !== "live" && c[c.length - 1].tEnd <= bMs && !st.newest) { pd.r = (pd.r || L) * 2; }   // and after it only while its last candle is not the newest
     if (_pad[sk].l !== pd.l || _pad[sk].r !== pd.r) { _pad[sk] = pd; }
     if ((pd.l || pd.r) && (_stretchMs(sk)[0] !== t0 || _stretchMs(sk)[1] !== t1)) { ensureCandles(t, res, ..._stretchMs(sk), eth, lens || undefined); }   // the wider stretch on its way; this one holds until it lands
   }
