@@ -92,7 +92,7 @@
     }
     for (const p2 of o.panels || []) { if (p2 === "strategy") { panelOpen = true; } else { _dockOpen[p2] = true; } }
     paint();
-    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; selectedTicker = was.tk; view = was.view; _applyView(); paint(); };
+    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; selectedTicker = was.tk; setView(was.view, true); paint(); };   /* the one write path: a window restored by hand kept the slot count of the window before it */
   };
   const liveEdgeDate = () => (_shownBv && _shownBv.n && _shownBv.t === _shownStock) ? _shownBv.candles[_shownBv.n - 1].date : dates[dates.length - 1];   // the newest candle's trading day, as the header prints it
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); flush(); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
@@ -684,6 +684,35 @@
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
   // rules operate on them, and we are able to see the green and red boxes and any indicators. I believe that shouldn't change whether we are showing
   // single charts or multiple charts"): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
+  await step("a frame writes, reads once, then paints: a change of a stack's look draws each chart once, no second pass for its size; a frame on the clock stops at its budget and the next goes on; the page records what it cost", async () => {
+    const NAME = "a frame writes, reads once, then paints: a change of a stack's look draws each chart once, no second pass for its size; a frame on the clock stops at its budget and the next goes on; the page records what it cost";
+    let ok = false, note = "";
+    const modeWas = $("viewMode").value, stackWas = stackMode, keep = activeInds.slice();
+    try {
+      activeInds = []; _dockOpen.chart = true; paint();
+      if (stackMode !== "sectors") { click($("sectorsBtn")); paint(); }
+      const landed = await until(() => { paint(); const B = [...$("stockBody").querySelectorAll(".cpane")]; return B.length >= 12 && B.every(b => b.querySelector("svg.cprice path")); }, 150000);
+      await new Promise(r => setTimeout(r, 400)); paint();                     // the boxes settled
+      const views = [..._charts.values()].filter(c => c.box.isConnected), before = views.map(c => c.view.draws), sizes0 = _sizeRedraws;
+      PERF.frames.length = 0; PERF.long.length = 0;
+      $("viewMode").value = modeWas === "hollow" ? "candles" : "hollow"; $("viewMode").dispatchEvent(new Event("change", { bubbles: true }));
+      flush(0);                                                                // a frame on the clock with no budget left: the structure written and measured, the paints wait
+      const waiting = _paints.size, measured = views.every(c => !!c.price._box && [c.price, c.vol, ...c.subs].map(p => p._box.w + "x" + p._box.h).join(",") === c._boxSig);
+      flush();                                                                 // by hand: all of it
+      const none = _paints.size === 0;
+      await new Promise(r => setTimeout(r, 400)); paint();                     // a second pass for its size would come here
+      const deltas = views.map((c, k) => c.view.draws - before[k]), onceEach = deltas.every(d => d === 1), noSecond = _sizeRedraws === sizes0;
+      const recorded = "frames" in PERF && "long" in PERF && "ring" in PERF && typeof ringFrame().perf === "object";
+      ok = landed && waiting >= views.length && measured && none && onceEach && noSecond && recorded;
+      note = "landed " + landed + " · " + views.length + " charts: waiting after a frame with no budget " + waiting + ", measured before painted " + measured + " · all painted by hand " + none + " · each drawn once " + onceEach + " (" + deltas.join(",") + ") · no second pass for its size " + noSecond + " · the recorder in the frame " + recorded;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds = keep.slice(); $("viewMode").value = modeWas; $("viewMode").dispatchEvent(new Event("change", { bubbles: true }));
+      if (stackMode !== stackWas) { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } if (stackWas) { click($(stackWas === "clusters" ? "clustersBtn" : "sectorsBtn")); } }
+      paint();
+    }
+    log(ok, NAME, note);
+  });
   await step("every chart of a stack is the whole chart: an SMA chip, the macro lines, a swing turn's trade boxes and the volume pane draw on every block of the sectors stack, as on the single chart", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, macWas = $("showMacro").checked, stackWas = stackMode;
     let ok = false, note = "";
@@ -2442,7 +2471,7 @@
       const t1 = Date.now(); let rings = [], dots = 0, filled = 0, valueless = 0;
       while (Date.now() - t1 < 120000) { flush(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; const cc = paneVis.value ? _cmwColor(paneVis.value.ids) : { loading: true }; valueless = cc.loading || !cc.vals ? 0 : rings.filter(r => { const d = r.__data__ || {}, vid = d.vid || d.id; return (r.getAttribute("fill") || "") === "#3a3f47" && (vid in cc.vals) && cc.vals[vid] == null; }).length; if (rings.length > 3 && filled + valueless === rings.length && paneVis.value && paneVis.value.mode === "solid" && !cc.loading) { break; } /* a real return colour on every circle, or the channel's own null for it (a composite needs >= 2 priced contributors every day of the window: a member under the liquidity floor on one day is a gap - HP and RIG in {HAL, HP, RIG} at 2020-08-03) - never the #3a3f47 placeholder of a colour still loading */ await new Promise(r => setTimeout(r, 400)); }
       const hdr = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;
-      ok = rings.length > 3 && filled + valueless === rings.length && dots === 0 && /filled by their return, no atom dots/.test(hdr);
+      ok = rings.length > 3 && filled + valueless === rings.length && dots === 0 && /circles filled by their return, holding \d+ names/.test(hdr);
       note = rings.length + " circles, " + filled + " filled, " + valueless + " valueless (the channel served null), " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
       $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint(); flush();
       const back = await until(() => $("comovemap").querySelectorAll("circle.wnode").length > 10, 120000);   // the frame lands when its atoms' colours do (the frame law): waited for, as the solid frame was
