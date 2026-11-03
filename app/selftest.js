@@ -4903,7 +4903,7 @@
       const spec = "close~%~sma:50", keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
       await until(() => keyOf(), 120000); paint();
       const C = _deriveCache[keyOf()], cv = Object.values(C).filter(v => typeof v === "number");
-      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0), signedOk = METRICS.smadist.signed && !$("colorZero").disabled && fmt("smadist", -0.4) === "-40.0%" && measureWords(METRICS.smadist.spec(50)) === "distance to SMA 50";   // in percent as on a pane, and its words where a line would show its spec
+      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0), signedOk = METRICS.smadist.signed && !$("colorZero").disabled && fmt(spec, -0.4) === "-40.0%" && measureWords(spec) === "distance to SMA 50" && /%$/.test($("legLo").textContent.trim()) && /%$/.test($("legHi").textContent.trim());   // in percent as on a pane - the legend the map really draws, asked as the map asks, by the spec - and its words where a line would show its spec
       const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const r = await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const chartV = (r.cols[spec] || [])[settled0], same = chartV != null && C[ID.AAPL] != null && Math.abs(chartV - C[ID.AAPL]) < 1e-9;
@@ -5372,6 +5372,42 @@
       setStrategy("none"); if (skWas !== "none") { setStrategy(skWas); }
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; panelOpen = panelWas;
       $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, NAME, note);
+  });
+  await step("a rule with costs draws: its boxes the same trades as without, each net of the costs, the rule read past its suffix", async () => {
+    const NAME = "a rule with costs draws: its boxes the same trades as without, each net of the costs, the rule read past its suffix";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true;
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
+      activeInds.push(s50); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/1D") !== undefined && ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000); flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b2 => b2.dataset.act === act && b2.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      _ruleEdId = null; flush();
+      const plain = indSpec(d, 0, 10), netted = plain + "~c0.005/1/100/0", addr = seriesQuery(ID.AAPL, "1D");
+      const R = await fetch("/indicators?" + addr + "&ind=" + [plain, netted].map(encodeURIComponent).join(",")).then(x => x.json());
+      if (R.error) { throw new Error(R.error); }
+      const A = (R.rects || {})[plain] || [], B = (R.rects || {})[netted] || [], err = ((R.meta || {})[netted] || {}).error;
+      const same = A.length >= 5 && A.length === B.length && A.every((x, k) => x.a === B[k].a && x.b === B[k].b);
+      const closed = A.map((x, k) => [x, B[k]]).filter(([x]) => x.why !== "open"), lower = closed.length >= 3 && closed.every(([x, y]) => y.pct < x.pct);
+      ok = !err && same && lower;
+      note = (err ? "refused: " + err + " · " : "") + A.length + " trades without costs, " + B.length + " with: the same trades " + same + ", every closed one net of its costs " + lower;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
   });

@@ -490,11 +490,12 @@ def split_rule(spec, chart_res):
     """'rule:<base64>' -> (the rule, its execution - each line's own (2026-10-17), checked against the rule's facts on a chart of `chart_res`
     candles: rule_strategy.lines_of). A chip made before its lines stated their execution (a ~x suffix beside the rule) is not converted -
     it says to add it again."""
+    import indicators as I
     import rules as RL
     import rule_strategy as RS
     if SUFFIX in spec:
         raise ValueError("this strategy chip was made before each of its lines stated its execution (2026-10-17) - remove it and add it again")
-    rule = RL.decode(spec)
+    rule = RL.decode(I.split_costs(spec)[0])
     return rule, RS.lines_of(rule, chart_res)
 
 

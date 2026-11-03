@@ -2262,6 +2262,10 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
                 continue
             for k, v in r["cols"].items():
                 cols[spec_in + ":" + k] = v
+            cost_ = split_costs(spec_in)[1]
+            if cost_ is not None:                              # the boxes net of the chip's costs, as every other strategy's
+                import costs as _costs
+                r = dict(r, rects=_costs.net_rects(r["rects"], cost_))
             marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
             continue
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
