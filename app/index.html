@@ -1644,10 +1644,12 @@ function placeTip(e) {                        // show #tip near the cursor, flip
   tip.style.left = Math.max(0, x) + "px"; tip.style.top = Math.max(0, y) + "px";
 }
 
+function languageOf(key) { return _language[key] || Object.values(_language).find(t => t.re && t.re.test(key)) || null; }   // the language's measure a metric is, by its key or by its spec with its number (the map asks by the spec: a preset with a number)
 function fmt(metricKey, v) {
   if (v == null) return "—";
   if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
-  if (_language[metricKey] && (_language[metricKey].measures === "distance" || _language[metricKey].measures === "return")) return (v * 100).toFixed(1) + "%";
+  const lang = languageOf(metricKey);
+  if (lang && (lang.measures === "distance" || lang.measures === "return")) return (v * 100).toFixed(1) + "%";
   if (metricKey === "marketcap") return "$" + fmtBig(v);
   if (metricKey === "dollarvol") return "$" + fmtBig(v * 1e6);
   if (metricKey === "dvspike") return v.toFixed(1) + "×";
