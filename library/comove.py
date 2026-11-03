@@ -1272,8 +1272,8 @@ def group_scores(S, kind, metric, am, bm, res=None):
     how = "composite" if metric in ("return", "rsrsp") else "sum" if metric == "marketcap" else _take_of(metric)
     if how not in ("composite", "sum", "mean"):                         # no territory meaning -> undef BEFORE the partition: a Price score must never cost a world tree (2026-09-06)
         return _GS.put(key, {"_undef": True})
+    out = {"_how": how}
     terr = _territories(S, kind)
-    out = {}
     if metric in ("return", "rsrsp"):
         rb = None
         if metric == "rsrsp":
