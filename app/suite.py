@@ -21,7 +21,11 @@ checkout's code on the frozen world) - its throwaway state written afresh, and o
 moment as it is now - so a step alone takes its own seconds, not a server's start and warm-up.
   options: --port N (default 8795; the server's compute children take the ports after it, one each)  --keep (leave the server up afterwards)  --standing
            --only "<a>||<b>" (the steps whose name holds any of the parts)
-           --timeout S (the suite's budget, default 2400 - the one long step, every gesture at every size, is ~630 s of its own client waits; the gate's colder server took the whole run past the old 1500 on 2026-10-13)
+           --timeout S (the suite's budget, default its cap: suite_cap)
+THE SUITE'S CAP IS ITS MEASURED LENGTH AND AS LONG AGAIN (2026-11-04, the gate judged by its own clock): the budget was a number typed by hand, 2400 s
+against a whole suite measured at 1253 s on a quiet night and 2076 s on a busy one, and the gate's own limit sat above it where it could never fire. A
+cap only says a run has hung: it is what the last whole suite this machine finished took (the supervisor's nightly run keeps that length) and as long
+again, so a machine busy with other work never reddens a run that is still landing its steps.
 
 KNOWN FAILURES: app/suite_known.txt lists steps that fail today (a line = a step's name or its beginning). They are printed as KNOWN and
 do not fail the run; a step outside the list that fails does. The list shrinks as they are fixed and must never grow silently: a new
@@ -40,6 +44,23 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library (the key step and the warm-up both import from it)
 KNOWN = HERE / "suite_known.txt"
+SUITE_UNMEASURED = 3600                                  # seconds: the budget of a machine whose nightly has not finished a whole suite yet
+
+
+def measured(path=None):
+    """THE SUITE'S MEASURED LENGTH (seconds): what the last whole suite this machine finished took (nightly.json's suite_secs, kept by the
+    supervisor's nightly run), None before one has."""
+    import fileio
+    import paths
+    try:
+        return fileio.read_json(Path(path) if path else paths.LOCAL / "supervisor" / "nightly.json").get("suite_secs")
+    except (OSError, ValueError):
+        return None
+
+
+def suite_cap(length):
+    """The suite's budget in seconds from its measured length: that length and as long again; SUITE_UNMEASURED before one is measured."""
+    return 2 * int(length) if length else SUITE_UNMEASURED
 
 
 def known_prefixes():
@@ -104,9 +125,11 @@ def standing_ready(port, log=print, secs=300):
     return None
 
 
-def run(port=8795, keep=False, timeout=2400, log=print, only=None, standing=False):
+def run(port=8795, keep=False, timeout=None, log=print, only=None, standing=False):
     import proving
     import paths
+    if timeout is None:
+        timeout = suite_cap(measured())
     if standing:                                                 # THE STANDING PROVING SERVER: its state written afresh, then the steps on it once it runs this code at this moment
         port = proving.PORT
         proving.prepare(proving.STANDING, ROOT)
@@ -127,6 +150,7 @@ def run(port=8795, keep=False, timeout=2400, log=print, only=None, standing=Fals
         slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
         srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
                                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    log("the suite's cap: %d s" % timeout)
     log("the frozen world: the machine's data as of %s (the end of the world's last candle)%s" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)), " - the standing server" if standing else ""))
     fails = []
     known = known_prefixes()
@@ -207,7 +231,19 @@ def _selftest():
     free = not port_taken(p)
     ok = refused and taken and free
     print(("PASS " if ok else "FAIL ") + "a port another listener holds: the suite refuses before starting anything, naming the port; once released it is free", lines)
-    print("RESULT:", "ALL PASS" if ok else "1 FAIL")
+    with tempfile.TemporaryDirectory() as td:
+        kept = Path(td) / "nightly.json"
+        none_yet = measured(kept)
+        kept.write_text('{"ok": false, "secs": 2076.2}', encoding="utf-8")
+        no_length = measured(kept)
+        kept.write_text('{"ok": true, "secs": 2080.0, "suite_secs": 2076.2}', encoding="utf-8")
+        length = measured(kept)
+        kept.write_text("{not json", encoding="utf-8")
+        torn = measured(kept)
+    capped = none_yet is None and no_length is None and torn is None and length == 2076.2 and suite_cap(length) == 4152 and suite_cap(None) == SUITE_UNMEASURED
+    print(("PASS " if capped else "FAIL ") + "the suite's cap: its measured length and as long again; a machine that measured none, a nightly that kept no length and a torn file: the unmeasured budget", (none_yet, no_length, torn, length, suite_cap(length)))
+    ok = ok and capped
+    print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 
 
@@ -216,6 +252,6 @@ if __name__ == "__main__":
     if "--selftest" in a:
         sys.exit(0 if _selftest() else 1)
     port = int(a[a.index("--port") + 1]) if "--port" in a else 8795
-    tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 2400
+    tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else None
     only = a[a.index("--only") + 1] if "--only" in a else None
     sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only, standing="--standing" in a) else 1)
