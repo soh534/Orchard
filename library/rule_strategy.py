@@ -279,7 +279,7 @@ class Sourced:
     chart shows there. A source is read from its first trading day (an indicator reads as much as it needs). advance() gives the
     values of the candles it fed, one per candle with its end: the line's own candles (Rule keeps them)."""
 
-    def __init__(self, spec, col=None, rule_res=None, own=None):
+    def __init__(self, spec, col=None, rule_res=None, own=None, members=False):
         base, tk, sres = I.split_source(spec)
         self.tk, self.sres = tk, sres or rule_res
         self.swing = RL.family(base) == "swings"
@@ -296,6 +296,11 @@ class Sourced:
                     raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % o)
                 self.outers.append(om)
             self.outers.reverse()
+            self.m, self.feed, self.side, self.ev = None, None, None, {}
+            return
+        if members and col is None and not self.swing and RL._reads_candles(base):   # A LINE OF WHOLE CANDLES ON A GROUP'S INSTRUMENT (2026-11-03, R6): its members', served by the source tagged with the instrument, its values fed as closes
+            RL.group_take(base)                                           # one a group cannot take: refused by name
+            self.line = base + "~s" + (tk or own)
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
         rt = I.split_ratio(spec)
@@ -542,10 +547,11 @@ def _stepped(c, j):
 class Rule(CS.CandleStrategy):
     """The strategy chip over one name (see the module head)."""
 
-    def __init__(self, name, rule, chart_res="1D"):
+    def __init__(self, name, rule, chart_res="1D", member_lines=False):
         ex = lines_of(rule, chart_res, name)
         CS.CandleStrategy.__init__(self, name, decision_res(rule, chart_res), ex)
         self.rule, self.cres = rule, chart_res
+        self._members = member_lines                                # the source serves a line of whole candles from the instrument's members (lineage.Instruments)
         self._read = read_sizes(rule, chart_res)
         self.swing_src, self.value_src = _sources(rule)
         self._at_keys = {k for c in _clauses(rule) for k in _whole_keys(c)}   # the lines read at entry or since entry: kept whole, with each candle's end
@@ -563,7 +569,11 @@ class Rule(CS.CandleStrategy):
         self._name, self._universe = name, rule.get("universe")   # THE UNIVERSE (2026-10-20): a buy only while the name is in it at the decision; a list is static. Plain state, never a closure: the chart's machine cache pickles the machine
 
     def _ext(self, src):
-        return _external(src, self.size, self.cres)
+        return _external(src, self.size, self.cres) or self._of_members(src)
+
+    def _of_members(self, src):
+        """A word this rule reads from its instrument's members: a value line of whole candles."""
+        return self._members and RL.family(src) == "line" and RL._reads_candles(src)
 
     def decision_sizes(self):
         """It decides at the ends of every size its words read (each line is read at its own: _due)."""
@@ -574,7 +584,7 @@ class Rule(CS.CandleStrategy):
         self._sw = {s: SwingWords(s) for s in self.swing_src if not self._ext(s)}
         self._val = {k: ValueWords(*k) for k in self.value_src if not self._ext(k[0])}
         self._xw = {(s, None): Sourced(s, None, self.cres, own=self._name) for s in self.swing_src if self._ext(s)}   # a word without a source reads the chart's size
-        self._xw.update({k: Sourced(k[0], k[1], self.cres, own=self._name) for k in self.value_src if self._ext(k[0])})
+        self._xw.update({k: Sourced(k[0], k[1], self.cres, own=self._name, members=self._of_members(k[0])) for k in self.value_src if self._ext(k[0])})
         self._t_step = None                                         # the moment of the step just taken: which lines are read at it (_due)
         self._partial_step = False                                  # the step is a decision before a close, on the candle so far
         self._t_last = None                                         # the moment of the last step: a source's events after it are this step's
@@ -1050,16 +1060,16 @@ class Rule(CS.CandleStrategy):
         return out
 
 
-def rule_runs(name, rule, res="1D", cal=None, mode="auto"):
+def rule_runs(name, rule, res="1D", cal=None, mode="auto", member_lines=False):
     """The strategy chip's run over one name on a chart of `res` candles - not yet run (simulate.Run)."""
-    stg = Rule(name, rule, res)
+    stg = Rule(name, rule, res, member_lines)
     return [S.Run(stg, [name], cal, mode, stg.ex.matcher_unclear)]
 
 
 def run_rule(name, rule, source, cal=None, res="1D", end=None, mode="auto"):
     """The strategy chip over one name on a chart of `res` candles (it steps at decision_res). Returns [{"side": 1, "result", "fills",
     "cols", "strategy"}] - one run, the swing runs' shape."""
-    runs = rule_runs(name, rule, res, cal, mode)
+    runs = rule_runs(name, rule, res, cal, mode, member_lines=getattr(source, "member_lines", False))
     for r in runs:
         r.go(source, end)
     return [CS.said(r) for r in runs]

@@ -1175,12 +1175,12 @@ class OF_LINE:
 
 
 PARAMS = {
-    "ema": [("period", 20, 1)], "sma": [("period", 20, 1)], "wma": [("period", 20, 1)], "kama": [("period", 10, 1)], "vwema": [("period", 20, 1)],   # one definition); /machines serves it to the page
-    "boll": [("window", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
-    "rsi": [("period", 14, 1)], "atr": [("period", 14, 1)], "adx": [("period", 14, 1)], "chop": [("window", 14, 2)], "rangepct": [("window", 21, 1)], "dvol": [("window", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
-    "beta": [("window", 252, 2)], "cmf": [("period", 20, 1)], "cmffine": [("period", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)],
+    "ema": [("candles", 20, 1)], "sma": [("candles", 20, 1)], "wma": [("candles", 20, 1)], "kama": [("candles", 10, 1)], "vwema": [("candles", 20, 1)],   # one definition); /machines serves it to the page
+    "boll": [("candles", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
+    "rsi": [("candles", 14, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)], "dvol": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
+    "beta": [("candles", 252, 2)], "cmf": [("candles", 20, 1)], "cmffine": [("candles", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)],
     "macd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "fmacd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "frate": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)],
-    "kalman": [("gain", 0.1, 0)], "poly": [("window", 20, 5)], "effort": [("window", 20, 1)], "effpct": [("window", 20, 1)], "offex": [("window", 20, 1)],
+    "kalman": [("gain", 0.1, 0)], "poly": [("candles", 20, 5)], "effort": [("candles", 20, 1)], "effpct": [("candles", 20, 1)], "offex": [("candles", 20, 1)],
     "rspy": [("roll bars", 21, 0)], "rbeta": [("roll bars", 21, 0)], "rsec": [("roll bars", 21, 0)], "rsub": [("roll bars", 21, 0)],   # 0 = the ratio (rspy:0), chosen by the page's mode box: its box asks at least 1
 }
 REGISTRY = {

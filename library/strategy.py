@@ -168,6 +168,12 @@ def concat_grids(A, B):
     return out
 
 
+def chart_candles(res, a, b):
+    """The chart's candles over [a, b) as a grid with no name's prices: the calendar's slots."""
+    s = XT.slots(XT.Calendar.xnys(), int(a), int(b), res, _c.SESSION)
+    return {"starts": np.asarray([x for x, _y in s], dtype=np.int64), "ends": np.asarray([y for _x, y in s], dtype=np.int64), "px": {}, "o": {}}
+
+
 def grids(names, chart_res, own, res_b, g0, first, t1, lines=None):
     """The chart's candles over the pane's span (g0, the candle before the window's first, through t1) and THE BOOK'S CANDLES, one
     sequence: its own size over the whole history before the span (from the data's first moment - the book's state at the span's start
@@ -175,8 +181,8 @@ def grids(names, chart_res, own, res_b, g0, first, t1, lines=None):
     and the chart's inside the span (the valuation the pane can see: the chart's own grid itself when the sizes are the same, built
     once - at a 4-hour chart the 4-hour matrix over the history was fifteen minutes of minute data, twice). g0 is a chart candle's start,
     so a start at both sizes."""
-    G = grid(names, chart_res, g0, t1, lines)
-    span = G if res_b == chart_res else grid(names, res_b, g0, t1, lines)
+    span = grid(names, res_b, g0, t1, lines)
+    G = span if res_b == chart_res else chart_candles(chart_res, g0, t1)
     return G, concat_grids(grid(names, own, first, g0, lines), span)
 
 
@@ -771,12 +777,14 @@ def ledger(G, bt, acct):
             "nOpen": sum(1 for x in win if x["open"] is not None)}
 
 
-def count(bt):
-    """The panel's count: the trades closed inside the window, and the ones that lasted a candle or less from the window's view (their
-    entry, or the window's start for one carried in, to their end)."""
-    a = bt["a"]
+def count(bt, Gb, own):
+    """The panel's count: the trades closed inside the window, and the ones that lasted a candle or less of the run's OWN candles from the window's view (their entry, or the
+    window's start for one carried in, to their end): a trade's own fact, by its moments, never the chart's size (2026-11-04: 1304 at 1D, 13 at 4h, for the same trades)."""
     shut = [L for L in bt["legs"] if L["why"] != "open"]
-    return {"has": False, "trades": len(shut), "oneDay": sum(1 for L in shut if L["outIdx"] - max(L["inIdx"], a) <= 1)}
+    st = np.asarray([x for x, _y in XT.slots(XT.Calendar.xnys(), int(Gb["starts"][0]), int(Gb["ends"][-1]), own, _c.SESSION)], dtype=np.int64)
+    at = lambda ms: int(np.searchsorted(st, int(ms) * 1_000_000, side="right")) - 1
+    w0 = int(np.searchsorted(st, int(Gb["starts"][bt["a"]]), side="right")) - 1
+    return {"has": False, "trades": len(shut), "oneDay": sum(1 for L in shut if at(L["outT"]) - max(at(L["inT"]), w0) <= 1)}
 
 
 def warmup_of(strat, W):
@@ -876,7 +884,7 @@ def run(cfg):
     bt["prices"] = {tk: (Gb["px"].get(tk) or [None] * len(Gb["starts"]))[bb] for tk in names_b}
     bt["bookRes"] = res_b
     led = ledger(Gb, bt, acct)
-    chk = count(bt)
+    chk = count(bt, Gb, own)
     bt, led = view(bt, Gb, G, led)                               # the record read at the chart's candles
     out = _slice(bt, a, b)
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()

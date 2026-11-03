@@ -349,7 +349,7 @@ def run(cfg):
     names_b = list(hb.keys()) if isinstance(hb, dict) else []
     bt["prices"] = {tk: (Gb["px"].get(tk) or [None] * Nb)[bb] for tk in names_b}
     bt["bookRes"] = res_b
-    chk = S.count(bt)
+    chk = S.count(bt, Gb, own_m)
     bt, ledger = S.view(bt, Gb, G, ledger)                                   # the record read at the chart's candles
     out = S._slice(bt, a, b)
     out["sleeves"] = [{"name": p["name"], "allocation": p["allocation"], "eq": p["eq"][a:b + 1], "money": p["money"][a:b + 1]} for p in bt["sleeves"]]
