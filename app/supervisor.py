@@ -56,6 +56,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 import fileio
 import paths
+import suite as _suite
 
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 PORT = 8700                                           # the status page (8771-8774 are the app server's compute children - never those)
@@ -68,7 +69,7 @@ FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/size_rig.py", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
-             "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
+             "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
              "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
@@ -79,9 +80,9 @@ PROVES_LINE = re.compile(r"^Proves:[ \t]*(.*?)[ \t]*$", re.M)
 
 def proves(bodies):
     """THE STEPS A CHANGE PROVES (2026-10-31, the proving rule: a push proves the steps its change touches): each commit's message names the
-    suite steps it touches in a line `Proves: <a part of a step's name> || <another>`, or `Proves: all` (the whole suite), or `Proves: none`
-    (rigs only). Over the commits' messages: None when no commit says (the gate refuses to guess), "all" when any says all, else the parts
-    joined by || (each once, in order) - "" when every line says none."""
+    suite steps it touches in a line `Proves: <a part of a step's name> || <another>`, or `Proves: none` (rigs only); `Proves: all` goes to
+    the nightly (gate_suite refuses it). Over the commits' messages: None when no commit says (the gate refuses to guess), "all" when any
+    says all, else the parts joined by || (each once, in order) - "" when every line says none."""
     parts, said = [], False
     for body in bodies:
         for m in PROVES_LINE.finditer(body or ""):
@@ -93,6 +94,30 @@ def proves(bodies):
                 if x and x.lower() != "none" and x not in parts:
                     parts.append(x)
     return " || ".join(parts) if said else None
+
+
+PROVES_ALL_REFUSED = "'Proves: all' goes to the nightly: a push names the steps it touches in a line 'Proves: <a part of a step's name> || ...', or 'Proves: none' (rigs only)"
+SUITE_GRACE = 120                                     # seconds past the suite's own cap before its process tree is ended: the suite says it ran out itself, with the steps it logged
+
+
+def gate_suite(said, length):
+    """THE SUITE A PUSH ASKS OF THE GATE (2026-11-04, the gate judged by its own clock): from its commits' lines (proves) and the suite's measured
+    length, the arguments after the commit's suite command and its cap in seconds; None for rigs only. The whole suite runs once per frozen
+    moment on the nightly, so a line naming all is refused here, and a push naming no steps at all is refused as it always was."""
+    if said is None:
+        raise RuntimeError("the commits name no suite steps they prove: a line 'Proves: <a part of a step's name> || ...' or 'Proves: none' in a commit's message")
+    if said == "all":
+        raise RuntimeError(PROVES_ALL_REFUSED)
+    if not said:
+        return None
+    cap = _suite.suite_cap(length)
+    return ["--only", said, "--timeout", str(cap)], cap
+
+
+def suite_length(text, secs, kept):
+    """The suite's measured length after a nightly run: its seconds when it finished (it said its RESULT), else the length kept before - a run
+    ended at its cap measured a limit, never the suite."""
+    return round(secs, 1) if any(ln.startswith("RESULT") for ln in text.splitlines()) else kept
 
 
 def sup_dir():
@@ -412,9 +437,9 @@ def trader_loops():
         return []
 
 
-def foreign_trader(live):
+def foreign_trader(live, loops=trader_loops):
     """A trader loop the supervisor did not start, still alive: ours waits (two loops would trade the same books twice)."""
-    pids = trader_loops()
+    pids = loops()
     if pids:
         return "a trader loop the supervisor did not start is running (pid %s) - close it" % ", ".join(str(p) for p in pids)
     return None
@@ -639,12 +664,12 @@ class Code:
                 if self.gate_cmds is None:                 # the real gate ends with the UI suite: the steps the commits declare, on the frozen world, the worktree's own state
                     _c, bodies, _e = self.git("log", "--format=%B%x00", *(["%s..%s" % (base, sha)] if base else ["-1", sha]), timeout=60)
                     said = proves(bodies.split("\x00"))
-                    if said is None:
-                        raise RuntimeError("the commits name no suite steps they prove: a line 'Proves: <a part of a step's name> || ...', 'Proves: all' or 'Proves: none' in a commit's message")
+                    asked = gate_suite(said, self.nightly.get("suite_secs"))
                     glog.write("the steps it proves: %s" % (said or "none (rigs only)"))
                     senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the worktree's own state
-                    if said:
-                        cmds = cmds + [("suite", [PY, *declared["suite"].split()] + ([] if said == "all" else ["--only", said]), senv, 3600)]
+                    if asked:
+                        glog.write("the suite's cap: %d s (its measured length: %s)" % (asked[1], self.nightly.get("suite_secs") or "none yet"))
+                        cmds = cmds + [("suite", [PY, *declared["suite"].split()] + asked[0], senv, asked[1] + SUITE_GRACE)]
                 for k_, cmd in enumerate(cmds):
                     glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):
@@ -756,7 +781,8 @@ class Code:
         t0 = time.time()
         nlog = Log("gate")
         nlog.write("nightly suite for %s at the moment %s" % (sha[:7], time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(mo / 1000))))
-        res = {"ok": False, "tail": [], "moment": mo, "sha": sha}
+        length = self.nightly.get("suite_secs")
+        res = {"ok": False, "tail": [], "moment": mo, "sha": sha, "suite_secs": length}
         try:
             if wt.exists():
                 self.git("worktree", "remove", "--force", str(wt))
@@ -769,8 +795,12 @@ class Code:
                 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
                 gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
                 suite = json.loads(gl.stdout)["suite"]
-                r = run_rig([PY, *suite.split()], str(wt), env, 3600)
+                cap = _suite.suite_cap(length)
+                nlog.write("the suite's cap: %d s (its measured length: %s)" % (cap, length or "none yet"))
+                t1 = time.time()
+                r = run_rig([PY, *suite.split(), "--timeout", str(cap)], str(wt), env, cap + SUITE_GRACE)
                 text = (r.stdout or "") + (r.stderr or "")
+                res["suite_secs"] = suite_length(text, time.time() - t1, length)
                 res["ok"] = r.returncode == 0
                 res["tail"] = [ln for ln in text.splitlines() if ln.startswith(("FAIL", "RESULT"))][-25:]
                 for ln in res["tail"]:
@@ -1361,6 +1391,23 @@ def _selftest():
         proves(["a message without one"]) is None and proves(["x\nProves: sector rotation || kept connections\n", "Proves: kept connections||events: an S&P\n"])
         == "sector rotation || kept connections || events: an S&P" and proves(["Proves: a", "Proves: all"]) == "all" and proves(["Proves: none"]) == ""
         and proves(["Proves: none", "Proves: a"]) == "a" and proves(["it Proves: a"]) is None)
+
+    def refusal(said):
+        try:
+            gate_suite(said, 2076.2)
+        except RuntimeError as ex:
+            return str(ex)
+        return None
+    chk("'PROVES: ALL' GOES TO THE NIGHTLY (2026-11-04): a push naming it is refused in those words, before a rig runs; a push naming no steps is refused as before; 'none' asks rigs only; "
+        "named steps run alone",
+        refusal("all") == PROVES_ALL_REFUSED and refusal("all").startswith("'Proves: all' goes to the nightly") and "name no suite steps" in refusal(None)
+        and "Proves: all" not in refusal(None) and gate_suite("", 2076.2) is None and gate_suite("a || b", 2076.2)[0][:2] == ["--only", "a || b"])
+    chk("THE GATE'S CAP IS THE SUITE'S MEASURED LENGTH AND AS LONG AGAIN (2026-11-04): the suite is told the cap and its process tree outlives it by the grace, so the suite says it ran out itself; "
+        "nothing measured yet: the unmeasured budget",
+        gate_suite("a", 2076.2)[0][2:] == ["--timeout", "4152"] and gate_suite("a", 2076.2)[1] == 4152 and gate_suite("a", None)[1] == _suite.SUITE_UNMEASURED and SUITE_GRACE > 0)
+    chk("THE MEASURE IS A SUITE THAT FINISHED: a run that said its RESULT measures its own seconds; a run ended at its cap keeps the length measured before, so a hung night never raises the next cap",
+        suite_length("PASS a\nRESULT: 1/1 passed", 2076.24, 1253.2) == 2076.2 and suite_length("PASS a\nFAIL the suite did not finish within 4152 s (84 steps logged)", 4152.0, 1253.2) == 1253.2
+        and suite_length("", 4272.0, None) is None)
     nc = Code(ROOT, Log("rig"), gate_cmds=None, provision=False)
     ran_ = []
     nc.moment = lambda: 5
@@ -1571,13 +1618,13 @@ def _selftest():
     rj.unlink()
     check("the gateway child is the session owner, probed by its fact; without a paper config there is none", gateway_child(A) is None)
     if os.name == "nt":
-        check("no trader loop running: nothing blocks ours", foreign_trader(A) is None, foreign_trader(A))
+        check("no trader loop running: nothing blocks ours", foreign_trader(A, lambda: []) is None)   # the list handed in: this rig runs in the gate, beside the machine's real trader
         fake = subprocess.Popen([py, "-c", "import time; time.sleep(20)", "trader.py", "--loop"])       # a process whose command line says trader.py --loop
         time.sleep(0.5)
         why = foreign_trader(A)
         check("a trader loop the supervisor did not start (found in the process list) blocks ours", why is not None and str(fake.pid) in (why or ""), why)
         fake.kill(); fake.wait()
-        check("and once it is gone the block clears", foreign_trader(A) is None)
+        check("and once it is gone it no longer blocks", str(fake.pid) not in (foreign_trader(A) or ""), foreign_trader(A))
 
     # (c) notify: once per event while it lasts
     sent = []
@@ -1643,6 +1690,47 @@ def _selftest():
     declared = json.loads(gl.stdout) if gl.returncode == 0 else {}
     check("the commit declares its gate: --gate-list says this file's rigs and suite, which the gate runs in the commit's worktree",
           declared.get("rigs") == list(GATE_RIGS) and declared.get("suite") == GATE_SUITE and all((ROOT / r.split()[0]).exists() for r in GATE_RIGS), (gl.returncode, gl.stderr[-200:]))
+    # (h) the gate itself, through run_gate and run_nightly: a constructed commit's own gate list and suite, nothing of git's
+    gw = Code(ROOT, Log("rig"), gate_cmds=None, provision=False)
+    told = {"body": "", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")'}
+
+    def fake_git(*args, timeout=60):
+        if args[:2] == ("worktree", "add"):
+            wt_ = Path(args[3]) / "app"
+            wt_.mkdir(parents=True, exist_ok=True)
+            (wt_ / "supervisor.py").write_text("""print('{"rigs": ["app/rig.py"], "suite": "app/suite.py --port 1"}')""", encoding="utf-8")
+            (wt_ / "rig.py").write_text("print('PASS the rig')", encoding="utf-8")
+            (wt_ / "suite.py").write_text(told["suite"], encoding="utf-8")
+        return 0, (told["body"] + "\x00" if args[0] == "log" else ""), ""
+    gw.git = fake_git
+    gw.nightly = {"suite_secs": 2076.2}
+    sha_c = "c" * 40
+
+    def gated(body):
+        told["body"] = body
+        asked_ = sup_dir() / "gate" / "asked.txt"
+        res_ = gw.run_gate(sha_c, "b" * 40)
+        return res_, (asked_.read_text(encoding="utf-8") if asked_.exists() else None)
+    r_all, a_all = gated("a change\n\nProves: all\n")
+    r_none, a_none = gated("a change\n\nProves: none\n")
+    r_steps, a_steps = gated("a change\n\nProves: a step || another\n")
+    r_mute, a_mute = gated("a change without the line\n")
+    check("THE GATE REFUSES 'Proves: all' IN ITS OWN WORDS, BEFORE A RIG RUNS: red, nothing run, the suite not asked", not r_all["ok"] and r_all["rigs"] == 0 and a_all is None
+          and "'Proves: all' goes to the nightly" in r_all["tail"][0], r_all)
+    check("...'Proves: none' runs the commit's rigs alone; named steps run the commit's own suite on them and tell it the cap, the measured length and as long again",
+          r_none["ok"] and r_none["rigs"] == 1 and a_none is None and r_steps["ok"] and r_steps["rigs"] == 2 and a_steps == "--port 1 --only a step || another --timeout 4152", (r_none, r_steps, a_steps))
+    check("...a push naming nothing is refused as before, with no word of the whole suite", not r_mute["ok"] and r_mute["rigs"] == 0 and a_mute is None
+          and "name no suite steps" in r_mute["tail"][0] and "Proves: all" not in r_mute["tail"][0], r_mute)
+    told["suite"] = 'import pathlib, sys, time; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); time.sleep(0.2); print("RESULT: 1/1 passed")'
+    n_done = gw.run_nightly(sha_c, 7)
+    a_night = (sup_dir() / "nightly" / "asked.txt").read_text(encoding="utf-8")
+    check("THE NIGHTLY RUNS THE WHOLE SUITE AT THE CAP AND KEEPS WHAT IT MEASURED: no steps named, the cap told; a finished run's own seconds are the next length, kept on disk",
+          n_done["ok"] and a_night == "--port 1 --timeout 4152" and 0.1 < n_done["suite_secs"] < 60 and gw.nightly["suite_secs"] == n_done["suite_secs"]
+          and fileio.read_json(gw.nightly_kept)["suite_secs"] == n_done["suite_secs"], (a_night, n_done))
+    told["suite"] = 'import sys; print("FAIL the suite did not finish within 1 s (0 steps logged)"); sys.exit(1)'
+    gw.nightly = {"suite_secs": 2076.2}
+    n_hung = gw.run_nightly(sha_c, 8)
+    check("...a run that said no RESULT is red and measured nothing: the length before it stands, so the next cap is no higher", not n_hung["ok"] and n_hung["suite_secs"] == 2076.2 and gw.nightly["suite_secs"] == 2076.2, n_hung)
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
     return not fails
 
