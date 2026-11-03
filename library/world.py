@@ -928,8 +928,10 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     if hit is not None:
         return hit
     cal = XT.Calendar.xnys()
-    k0 = min(int(np.searchsorted(mx["ends"], a, side="right")), len(mx["starts"]) - 1)   # the kept trading days the stretch touches: the first ending after a .. (a stretch past them all: the last kept day stands for the days the facts do not hold yet)
-    k1 = max(k0 + 1, int(np.searchsorted(mx["starts"], b, side="left")))                # .. up to the first starting at or after b
+    v0 = int(np.searchsorted(mx["ends"], a, side="right"))                        # the kept trading days the stretch holds: the first ending after a ..
+    v1 = int(np.searchsorted(mx["starts"], b, side="left"))                       # .. up to the first starting at or after b - none when the stretch begins no slot (AN EMPTY STRETCH IS AN EMPTY MATRIX, 2026-11-03: [t, t) at a day's end, a stretch inside a gap)
+    k0 = min(v0, len(mx["starts"]) - 1)                                           # the days whose membership stands for the stretch: at least one (a stretch past them all: the last kept day stands for the days the facts do not hold yet)
+    k1 = max(k0 + 1, v1)
     if ids is None:                                                             # the set: the records in it on any trading day the stretch touches, their membership per day sliced from the one fact
         MB = members_of(ds, kind, floor)[:, k0:k1]
         keep = np.nonzero(MB.any(axis=1))[0]
@@ -944,7 +946,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow))
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
-        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][k0:k1], mx["ends"][k0:k1], FIELDS, mx["cube"], rows, k0, member1, np.arange(k0, k1), True)
+        w1 = max(v0, v1)                                                        # the view's days: the kept days the stretch holds - none for an empty stretch (the slice had been forced to a day: the facts table stepped the final candle twice at the first instant after it, 2026-11-03)
+        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][v0:w1], mx["ends"][v0:w1], FIELDS, mx["cube"], rows, v0, member1[:, v0 - k0:w1 - k0], np.arange(v0, w1), True)
     else:
         sl = XT.slots(cal, a, b, size, parts)                         # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
@@ -1465,6 +1468,11 @@ def _rig_selftest():
         chk("A WANT IS A READER'S, FOR A SETTLED STRETCH WITH SLOTS: a proving server (the frozen world) marks nothing, the candles under way built for an ask mark nothing, "
             "and a stretch no slot begins in marks nothing",
             not W3.view and not W4.view and W5.m == 0 and not cube_json(three).with_suffix(".wanted").exists(), sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
+        W6 = matrix(ds_c, "full", 0.0, "1D", int(se4[1]), int(se4[1]), EVERY_PART, ids=["A"])       # [t, t) at a kept day's end: the kept size, the end a boundary - the view branch
+        W7 = matrix(ds_c, "full", 0.0, "1D", int(se4[1]), int(ss4[2]), EVERY_PART, ids=["A"])       # from one kept day's end to the next's start: no slot begins in it
+        chk("AN EMPTY STRETCH IS AN EMPTY MATRIX (2026-11-03): a stretch [t, t) at a kept day's end, and one from that end to the next day's start, are views of no slot "
+            "(the view's slice had been forced to a day: at the first instant after the final candle the facts table held that candle twice)",
+            W6.view and W6.m == 0 and W6.member.shape == (1, 0) and W7.view and W7.m == 0 and W7.member.shape == (1, 0), (W6.m, W6.view, W6.member.shape, W7.m, W7.view))
     finally:
         _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
         _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
