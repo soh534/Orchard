@@ -750,7 +750,7 @@
   </div>
   <div class="grp sep">
     <label>measure</label>
-    <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select><span id="sizeParam" style="display:none"><span class="glbl" id="sizeParamLbl">period</span><input id="sizeParamN" type="number" min="2" step="1" value="50" style="width:52px" title="the measure's own number (the SMA's period), as the chart's add row asks it"></span>
+    <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select><span id="sizeParam" style="display:none"><span class="glbl" id="sizeParamLbl">period</span><input id="sizeParamN" type="number" min="1" step="1" value="50" style="width:52px" title="the measure's own number (the SMA's period), as the chart's add row asks it"></span>
     <span id="tileWinGrp">
     <label id="tileWinLbl">tiling window</label>
     <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed)."></select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
@@ -813,7 +813,7 @@
   </div>
   <div class="grp">
     <label>color</label>
-    <select id="colorMetric"></select><span id="colorParam" style="display:none"><span class="glbl" id="colorParamLbl">period</span><input id="colorParamN" type="number" min="2" step="1" value="50" style="width:52px" title="the measure's own number (the SMA's period), as the chart's add row asks it"></span>
+    <select id="colorMetric"></select><span id="colorParam" style="display:none"><span class="glbl" id="colorParamLbl">period</span><input id="colorParamN" type="number" min="1" step="1" value="50" style="width:52px" title="the measure's own number (the SMA's period), as the chart's add row asks it"></span>
     <label id="colWinLbl">color window</label>
     <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."></select><select id="colRes" title="the candles the colour measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="colCrowdLbl" style="display:none">crowd window</label>
@@ -1320,10 +1320,16 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
                    cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
                    vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 
-METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["period", 50], spec: n => _language.smadist ? _language.smadist.spec.replace("%d", String(n)) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
+METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param: ["period", 50, 1], spec: n => _language.smadist ? _language.smadist.spec.replace("%d", String(n)) : null };   // its spec, its words and its usual period are the language's table's (derivations.LANGUAGE_TEMPLATES, served by /machines): one definition, one word; the label and the period here stand only until the table lands (languageLanded)
 function metricWin(sel) {                          // A MEASURE WITH A NUMBER OWNS ITS WINDOW (2026-10-22): its count is the typed period, its size the standard dropdown beside it - the window sent, the legend's words and the cursor's legal range read this one; null for a measure without a number
   const m = METRICS[document.getElementById(sel).value]; if (!m || !m.param) { return null; }
-  const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= 2 ? n : m.param[1]);
+  const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= m.param[2] ? n : m.param[1]);
+}
+for (const id of ["sizeParamN", "colorParamN"]) {   // A BOX THE MAP READS SHOWS THE NUMBER THE MAP DRAWS (2026-11-03): one it does not take (blank, below its least) puts the box back to the usual the map then reads, in plain sight
+  document.getElementById(id).addEventListener("change", e => {
+    const el = e.target, m = METRICS[document.getElementById(id === "sizeParamN" ? "sizeMetric" : "colorMetric").value];
+    if (m && m.param && (el.value === "" || !el.checkValidity())) { el.value = m.param[1]; el.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
 }
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
 function metricBoxes() {
@@ -2457,7 +2463,7 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
     const gT = grpTag(r.grp); if (!gT) { return null; }
     const tag = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "";
     if (r.chip === "gline") { return "group" + gT + tag; }
-    if (r.chip === "breadth") { return r.period >= 2 ? "breadth:" + Math.round(r.period) + gT + tag : null; }
+    if (r.chip === "breadth") { return r.period >= breadthLeast() ? "breadth:" + Math.round(r.period) + gT + tag : null; }
     const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
     const base = indSpecLine(x, 0, 10); if (!base) { return null; }
     const on = r.on || x.on || "", res = r.res || x.sres || "", tag2 = on || res ? "~s" + on + (res ? "/" + res : "") : "";
@@ -2466,7 +2472,7 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
   if (r.chip === "candle") { if (!r.part) { return null; } const tag = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : ""; return rankWrap(r, r.part, tag); }   // the candle's part, read as is or as its rank
   if (r.chip === "position") { return r.part ? "position:" + r.part + (r.part === "held" && r.res ? "~s/" + r.res : "") : null; }   // THE POSITION'S LINES (2026-10-17 / 18): the book's entry price, share sold, the candles held on its candles
   if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
-  if (r.chip === "breadth") { return r.uni && r.period >= 2 ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }
+  if (r.chip === "breadth") { return r.uni && r.period >= breadthLeast() ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }
   const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
   if (!r.on && !r.res && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
   const base = indSpecLine(x, 0, 10); if (!base) { return null; }
@@ -2481,6 +2487,7 @@ function spanWords(r) {                              // where a side reads its l
 const POS_PARTS = [["entry", "entry price"], ["sold", "share sold"], ["held", "candles held"]];   // THE POSITION'S PARTS (2026-10-17 / 18): what it was bought at, how much of it is sold, how many candles it has been held
 const TRADE_PARTS = [["gain", "gain %"]];            // THE LAST TRADE'S PART (2026-10-18): its gain in percent
 const EXEC_LINE = { resting: "rests at its level", next_open: "at the next open", at_close: "at the close" };   // a line's execution, as its header says it   // where a line is read: n of its candles, from k of them back
+const breadthLeast = () => (_machines.breadth ? _machines.breadth.params[0][2] : Infinity);   // breadth's least is its machine's (library/breadth.PARAMS via /machines); until the registry lands a row is unfinished
 stateRaw({ _machines: {} });                                                        // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
 fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; languageLanded(); srcCtl();
 }).catch(() => {});
@@ -2833,7 +2840,7 @@ function ruleEditorHtml() {
     return sel(p, pre + "rank", opt("", "as is", cur, false) + UNIVERSES().map(([u, t]) => opt(u, "its rank in " + t, cur, false)).join("") + GROUP_KINDS.map(([g, w]) => opt("gin:" + g, "its rank inside its " + w, cur, false)).join("")
       + opt("life", "its rank among the lifelong clusters", cur, false));   // a lifelong cluster's place among its clustering's (rank~l, 2026-11-02): the strategy read on each lifelong cluster's chart
   };
-  const breadthCtl = (r, p, pre) => `<span class="rword">breadth above own SMA</span><input type="number" step="1" min="2" data-p="${p}" data-f="${pre}period" value="${r.period == null ? 50 : esc(r.period)}" style="width:52px">` + resCtl(r, p, pre);   // a universe's one metric for now
+  const breadthCtl = (r, p, pre) => `<span class="rword">breadth above own SMA</span><input type="number" step="1" min="${breadthLeast()}" data-p="${p}" data-f="${pre}period" value="${r.period == null ? 50 : esc(r.period)}" style="width:52px">` + resCtl(r, p, pre);   // a universe's one metric for now
   const candleCtl = (r, p, pre, want) => {           // THE CANDLE'S PART, ITS SECURITY AND ITS CANDLES (2026-10-16): the part first, "this chart" and "as the chart" first - an object's part that measures something else than the row's line greyed
     const sfx = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "", M = want ? JSON.stringify(want) : null;
     const partOk = q => { if (!M) { return true; } const v = ruleVocab(q + sfx); return !(v && v.measures !== undefined && JSON.stringify(v.measures) !== M); };   // greyed once the server says it measures something else
@@ -3246,7 +3253,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       rangePane.opts.lines.push({ name: name + (d.key === "wiggle" ? " \u00b7 the median day's range over the whole history, % of price" : " \u00b7 the mean day's range, % of price"), arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "dvol") {
-      if (!dvolPane) { dvolPane = { d, opts: { lines: [] } }; panes.push(dvolPane); }   // every $ volume window shares one pane (one unit, $M: the comparison is the point)
+      if (!dvolPane) { dvolPane = { d, opts: { lines: [], yfmt: { vol: true } } }; panes.push(dvolPane); }   // every $ volume window shares one pane (one unit, $M: the comparison is the point)
       dvolPane.opts.lines.push({ name: name + " \u00b7 the mean day's dollar volume, $M", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "beta") {
@@ -3296,7 +3303,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       if (_impactInv && _impactLog && invBase != null) { opts.yfmt = { pow10: invBase }; }   // its format named: depth in log heights, read back as dollars
       panes.push({ d, opts });
     }
-    else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
+    else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], yfmt: paneFmt(r.spec) } }); }
   }
   for (const t of toPane) { const P = panes.find(p2 => p2.d && p2.d.id === t.id); if (P && P.opts && P.opts.lines) { P.opts.lines.push(t.ln); } }   // onto the pane of the indicator it is of
   return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, volLines, bands, landed };
@@ -3983,7 +3990,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }).on("mouseleave", () => { tip.style.opacity = 0; tags.attr("opacity", 0); });
   return x;
 }
-function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
+function residRollN(d) { return +d.period; }
 function swUnitTxt(u) { return u === "atr" ? "\u00d7ATR" : u === "wig" ? "\u00d7wiggle" : "%"; }
 function swStopLbl(d) {
   const st = d.stop; if (!st) { return ""; }
@@ -4107,9 +4114,11 @@ function _paneList(ch) {                          // a chart's panes top-to-bott
   for (const el of ch.subs) { list.push({ el, key: el.dataset.wkey }); }
   return list;
 }
+const STACK_VOL = 56;
 function layoutChartPanes(ch, weights) {          // apply stored heights + a drag handle between each pair of panes, inside the chart's own block; weights: the picture's (the page's pane weights it was drawn with)
   ch.box.querySelectorAll(".hsplit").forEach(el => el.remove());
   const panes = _paneList(ch);
+  ch.vol.style.minHeight = ch.shared ? "" : STACK_VOL + "px";
   panes.forEach(p => { const w = weights[p.key], fl = +(p.el.dataset.wfloor || 0); p.el.style.flexGrow = (w != null && w >= fl && !(p.key === "price" && ch.shared && !ch.lead) ? w : (p.el.dataset.wdef ? +p.el.dataset.wdef : _paneDef(p.key, ch))); });
   ch.box.style.flexGrow = ch.shared ? String(panes.reduce((s, p) => s + (+p.el.style.flexGrow || 0), 0)) : "";   // THE SINGLE CHART'S LIST SHARES THE AREA (2026-10-31): a shared block's share of the chart area is the sum of its panes' weights
   for (let i = 0; i < panes.length - 1; i++) {
@@ -4312,10 +4321,16 @@ function chartAct(act) {                           // A LEGEND SWITCH'S INTENT, 
   const [k, id] = String(act).split(":");
   if (k === "abs") { const d = activeInds.find(x => x.id === +id); if (d) { d.abs = !d.abs; } }   // the swing efficiency's absolute value
 }
-function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, named in its picture: a price (the default), volume in shares or dollars, an exponent's base
+function paneFmt(spec) {
+  const v = ruleVocab(spec), m = v && v.measures ? v.measures[0] : null;
+  return m === "dollars" ? { vol: true } : m === "volume" ? { vol: false } : m === "return" || m === "distance" ? { pct: true } : null;
+}
+function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, named in its picture: a price (the default), volume in shares or dollars, a share in percent, an exponent's base
   if (!f) { return fmtNum; }
   if (f.pow10 != null) { return v => fmtNum(Math.pow(10, v) * f.pow10); }
-  if (f.vol != null) { return f.vol ? ((v, dec) => "$" + fmtNum(v, dec) + "M") : ((v, dec) => fmtNum(v, dec) + "M"); }
+  const q = (v, dec) => (dec != null ? d3.format(",." + dec + "f")(v) : fmtNum(v));   // an axis's tick carries the digits its step needs and no more; a hover's number the usual ones
+  if (f.vol != null) { return f.vol ? ((v, dec) => (v < 0 ? "-$" : "$") + q(Math.abs(v), dec) + "M") : ((v, dec) => q(v, dec) + "M"); }
+  if (f.pct) { return (v, dec) => d3.format(",." + (dec != null ? Math.max(0, dec - 2) : 1) + "f")(v * 100) + "%"; }   // a share (a return, a distance) in percent
   return fmtNum;
 }
 function stripGroups(trades, rowsIn, a, b) {
@@ -4388,7 +4403,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   const legs = (_btLegsBy && _btLegsBy.get(t)) || [], adds = (_btAddsBy && _btAddsBy.get(t)) || [];
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
     r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds), bx));
-  P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? 38 : 0) + 60 * P.subs.length)) + "px");   // a stacked block's height: its own (the grip), else room for its panes
+  P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? STACK_VOL : 0) + 60 * P.subs.length)) + "px");   // a stacked block's height: its own (the grip), else room for its panes
   return P;
 }
 function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {   // WHAT A CHART'S PANES PLOT (pure data, plotPane's options): the price pane's lines, candles, marks, trades, strip and profile; the volume pane's bars; each subpane's
@@ -4535,7 +4550,7 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
   const seenNm = new Set();
   for (const L of linRows) {                         // a lineage's pane is its RECIPE: the clustering (set, window, size, cadence), its id and the birth in force - its line through every re-forming
     let nm = tickerOf(L.name || L.id) || L.id; if (seenNm.has(nm)) { nm = nm + "·" + L.node; } seenNm.add(nm);   // two lineages with one bearer (a circle and the circle inside it): the inner one named by its place too
-    tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, { kind: "lineage", set: mT.set, window: mT.win, res: mT.res, cadence: mT.cad, id: L.id, as_of: mT.b }, "lineage " + (mT.wlbl || ""))]);
+    tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, lineageRecipe(mT, L), "lineage " + (mT.wlbl || ""))]);
   }
   for (const nd of circles) {                        // a circle's pane is its RECIPE - the record the treemap's header click registers, through the one construction (groupInstr): the tree's node, as of the tree's moment, over the tree's window
     const nm = tickerOf(cluName(nd, mT.tree, "own"));
@@ -4739,6 +4754,7 @@ $("indClear").addEventListener("click", () => {
   activeInds.splice(0, activeInds.length); _ruleEdId = null; 
 });
 $("indAdd").addEventListener("click", async () => {
+  if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
   if (addType().startsWith("saved:")) { addSaved(addType().slice(6)); return; }   // A SAVED STRATEGY: its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
@@ -4760,8 +4776,8 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "wiggle" || key === "crsi" || key === "ibs") { /* the lifetime median and Connors RSI (3, 2, 100) take no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else if (key === "swings" || key === "swbreak" || key === "swturn") { d.input = $("indInput").value; const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
-  else { d.period = Math.max(2, +$("indPeriod").value || 20); }   // the period-based indicators degenerate below 2
-  if (key === "boll") { const sg = +$("indSigma").value; d.sigma = sg > 0 ? Math.round(sg * 100) / 100 : 2; }   // Bollinger's width in sigmas
+  else { const P = addNumber(key); if (P) { const n = boxNumber("indPeriod", P[0]); if (n == null) { return; } d.period = n; } }
+  if (key === "boll") { const sg = boxNumber("indSigma", "sigmas"); if (sg == null) { return; } d.sigma = sg; }
   if ((key === "swings" || key === "swbreak" || key === "swturn") && (swUnitSel().unit === "atr" || swUnitSel().unit === "wig")) { d.unit = swUnitSel().unit; }
   if ((key === "swings" || key === "swbreak" || key === "swturn") && d.unit === "wig" && !swUnitSel().auto && $("indWinOn").checked) { d.win = Math.max(2, Math.round(+$("indWin").value || 63)); }
   if (key === "streak") { d.tol = +$("indTol").value; }
@@ -4878,9 +4894,9 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     }
     else if (f.startsWith("grp.")) {                 // THE GROUPING'S CONTROLS (2026-10-23): the treemap's own, kept in the row's grouping
       const g = c.grp || (c.grp = grpDefault("cluster")), k2 = f.slice(4);
-      if (k2 === "set" || k2 === "res" || k2 === "measure") { g[k2] = v; } else { g[k2] = Math.max(1, Math.round(+v) || 1); }
+      if (k2 === "set" || k2 === "res" || k2 === "measure") { g[k2] = v; } else { g[k2] = v === "all" ? "all" : +v; }
     }
-    else if (f === "period") { c.period = Math.max(2, Math.round(+v) || 50); }
+    else if (f === "period") { c.period = +v; }
     else if (/^(obj\.add\.|obj\.)?(part|sec|res|offset|read|over|n)$/.test(f)) {   // a line's part, security, candles - and where it is read: a moment (an offset, at entry) or the highest / lowest of its last n or since entry, ending at an offset
       const t = f.startsWith("obj.add.") ? c.obj.add : f.startsWith("obj.") ? c.obj : c, g = f.replace(/^obj\.(add\.)?/, "");
       if (g === "read") {
@@ -5002,7 +5018,7 @@ const READER_PARAM = { swings: ["thr %", 2], swbreak: ["thr %", 2], swturn: ["th
 function machineParams(v) {                          // THE NUMBERS A TYPE TAKES - [[what it means, its usual value] ...] - from the registry (indicators.PARAMS via /machines, the one place, 2026-10-21), the language's table (a measure's count of candles and its usual) or the readers' own table
   const m = _machines[v];
   if (m && m.params && m.params.length) { return m.params; }
-  if (_language[v]) { return [["candles", _language[v].usual]]; }
+  if (_language[v]) { return [["candles", _language[v].usual, _language[v].least]]; }
   return READER_PARAM[v] ? [READER_PARAM[v]] : [];
 }
 function indicatorMenu() {
@@ -5015,7 +5031,7 @@ function languageLanded() {
   const grp = $("indType").querySelector('optgroup[label="indicators"]');
   for (const [k, t] of Object.entries(_language)) {
     t.re = new RegExp("^" + t.spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("%d", "(\\d+)") + "$");   // the measure's spec with any number: a chip whose line matches it wears the measure's words (languageWords)
-    if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param) { METRICS[k].param = [METRICS[k].param[0], t.usual]; } }
+    if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param) { METRICS[k].param = [METRICS[k].param[0], t.usual, t.least]; } }
     const machine = (t.spec.match(/^([a-z][a-z0-9]*):%d$/) || [])[1], v = machine || k;
     if (!machine) { IND_SERVER[k] = "pane"; }
     let o = [...grp.children].find(x => x.value === v);
@@ -5030,20 +5046,30 @@ function languageWords(d) {                          // the words of the measure
   for (const t of Object.values(_language)) { const m = t.re ? s.match(t.re) : null; if (m) { return t.words + " " + m[1]; } }
   return null;
 }
+function addNumber(v) {                             // THE NUMBER THIS TYPE ASKS OF THE ADD ROW: [what it means, its usual value, its least], or null - the vs family's ratio mode is PARAMETER-FREE (a dead "roll bars" box would advertise a knob that does nothing)
+  const mp = machineParams(v);
+  return ["rspy", "rbeta", "rsec", "rsub"].includes(v) && $("indMode").value !== "roll" ? null : (mp[0] || null);
+}
+function boxNumber(id, words) {
+  const el = $(id);
+  if (el.value !== "" && el.checkValidity()) { return +el.value; }
+  $("indDecides").style.display = ""; $("indDecides").textContent = words + ": at least " + el.min + (Number.isInteger(+el.step) ? ", a whole number" : ""); $("indDecides").style.color = tone("short");
+  return null;
+}
 function syncAddRow() {
   const v = addType(), macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
-  const vsK = ["rspy", "rbeta", "rsec", "rsub"].includes(v), mp = machineParams(v);
-  const p = vsK && $("indMode").value !== "roll" ? null : (mp[0] ? mp[0][0] : null);   // ratio mode is PARAMETER-FREE — showing a dead "roll bars" box would advertise a knob that does nothing
+  const vsK = ["rspy", "rbeta", "rsec", "rsub"].includes(v), mp = machineParams(v), P = addNumber(v);
+  const p = P ? P[0] : null;
   $("indPeriod").style.display = p ? "" : "none";
   $("indPeriodLbl").style.display = p ? "" : "none";
   $("indPeriodLbl").textContent = p || "";
   const swType = v === "swings" || v === "swbreak" || v === "swturn";
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="wig">\u00d7wiggle</option><option value="pct">%</option><option value="autoatr">auto \u00d7ATR</option><option value="autowig">auto \u00d7wiggle</option>'; }
-  $("indPeriod").min = swType ? "0.1" : "1"; $("indPeriod").step = swType ? "0.1" : "1";   // a threshold takes decimals and goes below 1; a period is whole bars
+  $("indPeriod").min = swType ? "0.1" : String(Math.max(1, P ? P[2] : 1)); $("indPeriod").step = swType ? "0.1" : "1";   // a threshold takes decimals and goes below 1; a count is whole candles, at least the machine's least (the registry's 0 for the vs family is its ratio, which the mode box chooses)
   if (swType) { swingParamLbl(); }
   $("indSigmaLbl").style.display = $("indSigma").style.display = v === "boll" ? "" : "none";
   if (mp[0] && !swType) { $("indPeriod").value = mp[0][1]; }
-  if (mp[1] && v === "boll") { $("indSigma").value = mp[1][1]; }
+  if (mp[1] && v === "boll") { $("indSigma").value = mp[1][1]; $("indSigma").min = mp[1][2]; }
   $("indUnit").style.display = swType ? "" : "none";
   swingStopCtl(); costsCtl(); execCtl(); winCtl();
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
@@ -7377,7 +7403,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     const q = _cmvHit[hov], v = (c.vals || {})[q.vid];
     const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
     const g2 = hg.append("g");
-    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree, "all", q.L || null, q.gone || 0) : "");
+    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree, "all") : "");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", tone("ground")).attr("stroke", tone("line-3")).attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", tone("ink")).attr("font-size", 11)
       .text(htxt);
@@ -7521,6 +7547,7 @@ need("the treemap's wait clock", () => {           // WHEN THE WAIT BEGAN: the f
   untracked(() => { if (w && !_mapWaitSince) { _mapWaitSince = performance.now(); } else if (!w && _mapWaitSince) { _mapWaitSince = 0; } });
 });
 function takeWords(t) { return !t || !t.how || t.how === "mean" ? " (the names' mean)" : t.how === "sum" ? " (the names' sum)" : " (the composite)"; }
+function lineageRecipe(mT, L) { return { kind: "lineage", set: mT.set, window: mT.win, res: mT.res, cadence: mT.cad, id: L.id, as_of: mT.b }; }
 function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE SHOWN, BY NODE (2026-11-03): under lifelong clusters with a cadence, the table's record of each circle in force at the tree's birth - the same reply the stack reads (lineagesGet); {} otherwise, or while it is on its way
   if (!mT || !F.life || !mT.cad) { return {}; }
   const lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad), out = {};
@@ -7657,7 +7684,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
     const L = LN[nd.id] || null, gone = L ? Math.max(0, _cmwCnt(nd) - L.n) : 0;   // THE CIRCLE IS ITS LINEAGE (2026-11-03): its count the names in the set now; the clustered names that left the set, counted apart
     return groupOf({ name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children },
-                   { cnt: L ? L.n : _cmwCnt(nd), gone, L, ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "all", L, gone) : "", recipe: treeRecipe(nd, false), avgLabel: "clusters " + (mT.wlbl || "") });
+                   { cnt: L ? L.n : _cmwCnt(nd), gone, L, ownN: (nd.atoms || []).length, hover: (L || (nd.atoms || []).length) ? cluHover(nd, mT.tree, "all", L, gone) : "", recipe: L ? lineageRecipe(mT, L) : treeRecipe(nd, false), avgLabel: (L ? "lineage " : "clusters ") + (mT.wlbl || "") });
   };
   const withContainers = kids => {                 // the two CONTAINERS after the groups: "other" (the root's own atoms) and "not in the tree" (the day's names the window never held) - never scored, never charted
     const loose = (mT.tree.root.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
@@ -7716,9 +7743,8 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       for (const nd of ownCircles(mT.tree)) {      // the circles, one definition (the clusters stack reads the same list)
         const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree, "own");
         for (const a2 of atoms) { circOf.set(a2.row.s.t, nm2); }
-        const L2 = LN[nd.id] || null, gone2 = L2 ? Math.max(0, _cmwCnt(nd) - L2.n) : 0;   // THE CIRCLE IS ITS LINEAGE (2026-11-03)
         if (atoms.length) { out.push(groupOf({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children: atoms },
-                                             { cnt: L2 ? L2.n : _cmwCnt(nd), gone: gone2, L: L2, ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "own", L2, gone2) : "", recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
+                                             { cnt: _cmwCnt(nd), ownN: (nd.atoms || []).length, hover: (nd.atoms || []).length ? cluHover(nd, mT.tree, "own") : "", recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
       }
       top = withContainers(out);
     } else { top = waitingTop(waitNote("all clusters: the tree", _mapTree.lastErr)); }
