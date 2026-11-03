@@ -850,8 +850,8 @@
     <label>universe</label>
     <select id="cmUniverse" title="WHICH UNIVERSE THIS PANE CLUSTERS (one method, one dropdown). The method never changes: raw correlations at the root - nothing above the universe - and every node re-clustered on residuals vs its own composite; the camera is the level of detail. S&amp;P 500 = the index's members at the cursor, survivorship-masked (measured 2026-09-03: in one-mass regimes this reproduces the old S&amp;P residual clusters at 95% overlap; in low-correlation regimes the root splits the index first - twelve masses today - which the old mode erased by subtracting the index mean). World = every liquid US name + ADRs + the single-asset commodity/currency wrappers + the rates ladder.">
       <option value="sp500" selected>S&amp;P 500</option>
-      <option value="sp500macro">S&amp;P 500 + macro (the index members + the 24 macro instruments)</option>
-      <option value="world">world (all liquid names + macro)</option>
+      <option value="sp500macro">S&amp;P 500 + macro</option>
+      <option value="world">World (liquid names + macro)</option>
     </select>
     <label id="cmNodeLbl">cluster node</label>
     <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view. ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY, SOLID RETURN: circle only with every circle filled solid by its composite return over the colour window and no dots for the names. CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible names; the mass itself paints nothing, no glue lines. NONE: names only, no cluster ink. Positions are the same in all three - only the ink changes.">
@@ -1011,7 +1011,7 @@
       <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option><option value="tk:">another ticker ...</option></select><input id="indOnTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="ANY TICKER (2026-10-20): the indicator lives on the security holding this ticker now - typed, nothing fixed"><span id="indSresLbl" class="glbl" style="display:none">candle size</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - a weekly value shows from its week's last close and holds through the next week, never a week not over; an intraday size (2026-10-07) reads the regular session, each hour or minute from its end"><option value="">as the chart</option><option value="1D">1 day</option><option value="1W">1 week</option><option value="1M">1 month</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
       <button id="indAdd">+ add</button>
     </span>
-    <label class="sigsel" style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: the chosen indicator against zero - which way it trades is the side box beside it (a swing reader brings its own side) — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
+    <label class="sigsel" style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: the chosen indicator against zero - which way it trades is the side box beside it (a swing reader brings its own side) — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel. A strategy with its own universe is tested as itself, whatever the chart shows, against the chosen benchmark; on a group's chart it is the only choice, a group's line being no stock">signal <select id="sigPick"><option value="">off</option></select></label>
     <select id="sigSide" style="display:none;font-size:11px" title="THE SIDE of the Signal test (the same three as a swing reader's): long = long while the signal is above zero, flat below; bidirectional = long above zero, short below; short = short while it is below zero, flat above. Not shown for a swing reader: its side is chosen on its own chip."><option value="long">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
     <div id="ruleEd" style="display:none"></div>
@@ -1307,7 +1307,7 @@ const METRICS = {
   volregime: { label: "Vol regime (21d ÷ 252d vol)", signed: false, winFree: true },   // PAT-2's trigger verbatim (fixed periods, the mine's definition): ≥ 2× = the confirmed break zone — −19..−33 bp/day for weeks, then the hangover, then nothing
   mom121:    { label: "12-1 momentum (year, skip last month)", signed: true, winFree: true },   // the classic: the year's move excluding the last month, separating momentum from short-term reversal (which the plain window return mixes in)
   vwapdist:  { label: "Price vs window VWAP", signed: true },        // how far the name trades from where the window's volume actually changed hands — extension into thin volume FADES (PAT-L1)
-  pocdist:   { label: "Dist from point of control (÷ daily vol)", signed: true },
+  pocdist:   { label: "Dist from point of control (÷ its volatility)", signed: true },
   pocpct:    { label: "Dist from point of control (%)", signed: true },
   leadage:   { label: "Leader age (months in top return ⅕)", signed: false, winFree: true, zeroOk: true },   // consecutive 21-session blocks ranked in the universe's top return quintile: 0 = not a leader now (a REAL value — zeroOk draws it), 7 = has led seven straight months. The visual-mining v2 instrument: leadership AGE, not heat, looked like the flip-risk carrier
   composite: { label: "Ledger composite (mom − stretch − volbreak − ext)", signed: true, winFree: true },
@@ -1445,17 +1445,18 @@ function paneErrLine(pane) {                       // the pane's one error line,
 const _deriveCache = shallowReactive({}), _deriveBusy = {}, _deriveSpy = shallowReactive({}), _deriveLaid = shallowReactive({});   // reactive: a landing notifies the readers of that address alone (the treemap's model)   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = shallowReactive({});
 // (the derive channels' flight tracking and settle hold are gone
-function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S&P 500" : set === "sp500macro" ? "S&P 500 + macro" : String(set || "?"); }   // the universe's short name for every wait label
+function uniLabel(set) { return _universeWords[set] || ""; }   // the universe's short name for every wait label
 function curKey(i) { return String(i); }   // a cursor as a store's key: its moment
 function deriveKey(name, set, i, w, cw, res, cwres) { return name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : ""); }   // a served measure's address: of what, as of when, over which window
 function deriveAt(name, set, i, w, cw, res, cwres) { const v = _deriveCache[deriveKey(name, set, i, w, cw, res, cwres)]; return v === undefined ? null : v; }   // the landed values, or null - a read, never an ask (the view-models read through it)
+function measureWords(name) { return (METRICS[name] || {}).label || specWords(name) || name; }
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -> {ticker: value|{v,c}} once landed, else null with the ask made (a need's, the suite's). chan = the consumer it serves (size | color | price ...): the task layer holds one ask on it and cancels the one in flight the instant a new key comes. cw = a crowd measure's own window
   const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set);
   if (k in _deriveCache) { taskTouch(ch, true); return _deriveCache[k]; }
   taskTouch(ch);
   if (_deriveBusy[k] || _deriveErr[ch]) { return null; }   // in flight; or a failure standing - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
-  const jb = paneJob("map", (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""), k);
+  const jb = paneJob("map", (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + measureWords(name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""), k);
   task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
@@ -1609,6 +1610,7 @@ function setBar(host, o) {
     const tail = o.total != null ? " · " + (o.done || 0) + "/" + o.total
                : pct != null ? " · " + Math.round(pct * 100) + "%"
                : elapsed != null ? " · " + elapsed + "s" : "";
+    host.title = (o.label || "") + tail;             // its hover says what it says now (a line's title taken once kept '· 0s' beside the counting '· 19s')
     host.innerHTML = `<div class="pbar"><div class="pbar-fill${pct == null ? " indet" : ""}"${pct != null ? ` style="width:${(pct * 100).toFixed(1)}%"` : ""}></div>`
                    + `<span class="pbar-label">${(o.label || "")}${tail}</span></div>`;   // one line: the fill runs behind the text, so the bar never changes its host's height
   };
@@ -1645,6 +1647,7 @@ function placeTip(e) {                        // show #tip near the cursor, flip
 function fmt(metricKey, v) {
   if (v == null) return "—";
   if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
+  if (_language[metricKey] && (_language[metricKey].measures === "distance" || _language[metricKey].measures === "return")) return (v * 100).toFixed(1) + "%";
   if (metricKey === "marketcap") return "$" + fmtBig(v);
   if (metricKey === "dollarvol") return "$" + fmtBig(v * 1e6);
   if (metricKey === "dvspike") return v.toFixed(1) + "×";
@@ -1680,7 +1683,7 @@ function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if
 function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; } let h = 0; for (const ch of canon(M)) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; } return h.toString(36); }   // the saved mix's content in the request: a replaced mix is a new run
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
   (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + "&bench=" + encodeURIComponent(bench || "SPY")
-    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
+    + (spec ? (tk ? "&ticker=" + encodeURIComponent(tk) : "") + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
   { progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
@@ -1691,10 +1694,14 @@ function signalCol(d, spec) {                       // the served column the Sig
   const suf = (bk === "swings") ? ":zig" : (bk === "swbreak" || bk === "swturn") ? ":sig" : (bk === "macd" || bk === "fmacd" || bk === "frate") ? ":hist" : bk === "impact" ? ":impact" : "";
   return base + "~d".repeat(nd) + suf;
 }
+function sigOverUniverse(d) { return !!d && d.key === "rule" && !!d.universe; }
+function sigSubject(d) { return sigOverUniverse(d) ? universeWords(d) : _sigStock ? tickerOf(_sigStock) : null; }   // the test's subject in words
+function sigHoldsStock(sk, id) { return sk === "signal" && !sigOverUniverse(activeInds.find(x => x.id === id)); }   // a test of one stock measures against that stock held; any other run against the chosen benchmark
 function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn" || d.key === "rule"); }   // a strategy (a swing strategy, the buy / sell rules) states its own entry and exits   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
 function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the chart's candle size
-  const d = activeInds.find(x => x.id === signalIndId), tk = _sigStock;   // the test's own stock (setSigStock), never the chart's pin
-  if (!tk || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
+  const d = activeInds.find(x => x.id === signalIndId), uni = sigOverUniverse(d), tk = uni ? "" : _sigStock;   // the test's own stock (setSigStock), never the chart's pin; a book over its universe names none
+  if (!d || (!uni && !tk) || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
+  if (!uni && INSTR[tk] && INSTR[tk].synth) { return null; }   // A GROUP'S LINE IS NOT A STOCK: a chip is tested on one stock, so this ask is never made (the pane says what to do)
   const a = _drawnWin ? Math.max(0, _drawnWin.a) : 0, b = _drawnWin ? _drawnWin.b : 0, spec = indSpec(d, a, b), res = $("stockInterval").value;
   if (spec == null) { return null; }               // a strategy whose entry and exits are not chosen yet has nothing to run (its label says what to choose)
   return { tk, spec, col: signalCol(d, spec), side: sigIsReader(d) ? "" : signalSide, ex: sigIsReader(d) ? "close" : signalExec, res,   // every run starts at the series' first candle (2026-10-11, one rule)   // THE CHART'S CANDLES (2026-10-03): the engine runs the test at the chart's candle size; the run is cut at the test's own window end   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make,
@@ -2433,7 +2440,7 @@ const CANDLE_PARTS = [["open", "open", "price"], ["high", "high", "price"], ["lo
 const partWords = q => (CANDLE_PARTS.find(x => x[0] === q) || [q, q])[1];
 const PART_RE = new RegExp("^(" + CANDLE_PARTS.map(x => x[0]).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 const GROUP_KINDS = [["cluster", "cluster", "clusters"], ["basket", "basket", "baskets"], ["sector", "sector", "sectors"], ["super", "supercluster", "superclusters"]];
-stateRaw({ _language: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE_TEMPLATES, served by /machines): {measure: {spec (%d the number), words, usual}} - read by the treemap's presets, the chart's menu, a chip's words and a basket's measure alike (ONE WORD FOR ONE FACT, 2026-11-03)
+stateRaw({ _language: {}, _universeWords: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE_TEMPLATES, served by /machines): {measure: {spec (%d the number), words, usual}} - read by the treemap's presets, the chart's menu, a chip's words and a basket's measure alike (ONE WORD FOR ONE FACT, 2026-11-03)
 function grpDefault(g) {
   const set = $("mapUniverse").value || "sp500";
   if (g === "cluster" || g === "super") { return { g, set, window: mapLife() ? "all" : (Math.abs(+$("cmWindow").value) || 126), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCadOn").checked ? { cadence: $("cmCad").value || "1W" } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
@@ -2495,7 +2502,7 @@ const TRADE_PARTS = [["gain", "gain %"]];            // THE LAST TRADE'S PART (2
 const EXEC_LINE = { resting: "rests at its level", next_open: "at the next open", at_close: "at the close" };   // a line's execution, as its header says it   // where a line is read: n of its candles, from k of them back
 const breadthLeast = () => (_machines.breadth ? _machines.breadth.params[0][2] : Infinity);   // breadth's least is its machine's (library/breadth.PARAMS via /machines); until the registry lands a row is unfinished
 stateRaw({ _machines: {} });                                                        // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
-fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _machines = m; languageLanded(); srcCtl();
+fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _universeWords = m._universes || {}; delete m._universes; _machines = m; languageLanded(); srcCtl();
 }).catch(() => {});
 savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
 function indSizeOf(d) {
@@ -4084,9 +4091,9 @@ function indUsesW(d) {                            // does this indicator's timin
   if (d.key === "deriv") { return indUsesW(activeInds.find(x => x.id === d.src)); }
   return false;
 }
-uiView("the signal test's controls", () => ({ cands: activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key) && !(d.on || d.sres)).map(d => [d.id, indLabel(d)]),
+uiView("the signal test's controls", () => ({ group: !!(_shownStock && INSTR[_shownStock] && INSTR[_shownStock].synth), cands: activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key) && !(d.on || d.sres) && (sigOverUniverse(d) || !(_shownStock && INSTR[_shownStock] && INSTR[_shownStock].synth))).map(d => [d.id, indLabel(d)]),
                                          sig: signalIndId, exec: signalExec, side: signalSide, own: signalIndId == null || sigIsReader(activeInds.find(x => x.id === signalIndId)) }), V => {   // the side and the fill are the TEST's choices: conjured only for a chip that brings neither (a swing reader brings both)
-  $("sigPick").innerHTML = '<option value="">off</option>' + V.cands.map(([id, lbl]) => `<option value="${id}">${lbl}</option>`).join("");
+  $("sigPick").innerHTML = '<option value="">off</option>' + (V.group ? '<option value="" disabled>a group\'s line: only a strategy with its own universe</option>' : "") + V.cands.map(([id, lbl]) => `<option value="${id}">${lbl}</option>`).join("");
   $("sigPick").value = V.sig == null ? "" : String(V.sig);
   $("sigExec").style.display = V.own ? "none" : ""; $("sigSide").style.display = V.own ? "none" : "";
   $("sigExec").value = V.exec; $("sigSide").value = V.side;
@@ -4411,7 +4418,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
     P.ended = lead && before ? { tk: t, t: endMs } : null;
     return P;
   }
-  const legs = (_btLegsBy && _btLegsBy.get(t)) || [], adds = (_btAddsBy && _btAddsBy.get(t)) || [];
+  const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [];
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
     r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds), bx));
   P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? STACK_VOL : 0) + 60 * P.subs.length)) + "px");   // a stacked block's height: its own (the grip), else room for its panes
@@ -5065,11 +5072,13 @@ function languageLanded() {
   }
   metricBoxes(); indicatorMenu(); syncAddRow();
 }
-function languageWords(d) {                          // the words of the measure whose line this chip is - the table's, with the chip's number (a sum of money flow IS net flow, 2026-11-03) - or null for a line no measure names
-  const s = indSpecLine(d, 0, 10);
-  if (!s) { return null; }
+function specWords(s) {                              // the words of the measure a spec is - the table's, with its number - or null for a line no measure names
   for (const t of Object.values(_language)) { const m = t.re ? s.match(t.re) : null; if (m) { return t.words + " " + m[1]; } }
   return null;
+}
+function languageWords(d) {                          // the words of the measure whose line this chip is - the table's, with the chip's number (a sum of money flow IS net flow, 2026-11-03) - or null for a line no measure names
+  const s = indSpecLine(d, 0, 10);
+  return s ? specWords(s) : null;
 }
 function addNumber(v) {                             // THE NUMBER THIS TYPE ASKS OF THE ADD ROW: [what it means, its usual value, its least], or null - the vs family's ratio mode is PARAMETER-FREE (a dead "roll bars" box would advertise a knob that does nothing)
   const mp = machineParams(v);
@@ -8235,7 +8244,7 @@ function btModelOf() {                             // THE RUN: as landed, or wha
   if (!F.BS) { return { state: "loading", sk: F.sk, sig: F.sig, la: "?", lb: "?" }; }
   if (F.empty) { return { state: "nothing", sk: F.sk }; }
   const e = _btS.at(...F.args);
-  if (!e || e.loading) { return { state: "loading", sk: F.sk, sig: F.sig, la: F.la, lb: F.lb }; }
+  if (!e || e.loading) { return { state: "loading", sk: F.sk, sig: F.sig, la: F.la, lb: F.lb, prog: (e && e.prog) || null }; }
   if (e.err) { return { state: "failed", sk: F.sk, err: e.err }; }
   return { state: "ready", sk: F.sk, sig: F.sig, E: e };
 }
@@ -8263,20 +8272,21 @@ derivedNames({                                     // THE RUN'S FACTS OTHERS REA
     return (typeof h === "string" && h !== CASH) ? h : null;   // baskets hold many names: no auto-pin
   },
   _benchPick: () => $("benchPick").value || "SPY",  // THE BENCHMARK CHOSEN (2026-10-25): the select's own field
-  _benchLabel: () => $("strategy").value === "signal" ? "buy & hold" : _benchPick,   // the benchmark line's name: the chosen security, or the test's own stock held
+  _benchLabel: () => sigHoldsStock($("strategy").value, signalIndId) ? "buy & hold" : _benchPick,   // the benchmark line's name: the chosen security, or the test's own stock held
 });
+function btCount(M) { return M.prog && M.prog.total > 1 ? " · " + M.prog.done + " of " + M.prog.total + " names" : ""; }
 const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead - and what is on its way
   if (!panelOpen) { return null; }
   const M = btModel.value, K = btShown.value, sk = $("strategy").value, st = stratOf(sk);
   if (M.state === "ready" || (M.state === "loading" && K)) {
-    const busy = M.state === "ready" ? "" : K.sk === M.sk ? `recomputing ${M.la} → ${M.lb} — the numbers below are still the previous window`
-      : `computing ${st ? st.label : sk} on the server — the numbers below are still ${stratOf(K.sk) ? stratOf(K.sk).label : K.sk}'s`;
-    return { R: K, busy, runBench: K.sk === "signal" ? "buy & hold" : _benchPick };   // the legend and the title name the SHOWN run's benchmark until the next run lands
+    const busy = M.state === "ready" ? "" : K.sk === M.sk ? `recomputing ${M.la} → ${M.lb}${btCount(M)} — the numbers below are still the previous window`
+      : `computing ${st ? st.label : sk} on the server${btCount(M)} — the numbers below are still ${stratOf(K.sk) ? stratOf(K.sk).label : K.sk}'s`;
+    return { R: K, busy, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : _benchPick };   // the legend and the title name the SHOWN run's benchmark until the next run lands
   }
   const blank = M.state === "failed" ? `<span style="color:var(--down)">backtest failed: ${M.err}</span>`
-    : M.state === "nothing" ? '<span class="muted">Signal test — pin a stock and pick a signal chip</span>'
+    : M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — a chip trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
     : M.state === "empty" ? '<span class="muted">no strategy — pick one above to backtest it</span>'
-    : `<b style="color:var(--amber)">backtesting ${st ? st.label : sk}${sk === "signal" ? " on " + (_sigStock ? tickerOf(_sigStock) : "") : ""} · ${M.la} → ${M.lb}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`;   // the Signal test names its subject while it computes: the test IS "this rule on this stock"
+    : `<b style="color:var(--amber)">backtesting ${st ? st.label : sk}${sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : ""} · ${M.la} → ${M.lb}${btCount(M)}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`;   // the Signal test names its subject while it computes: the test IS "this rule on this stock"
   return { blank, empty: M.state === "empty" };
 });
 function stratLabels(tks, names) { const o = {}; for (const t of tks) { if (t != null && !(t in o)) { o[t] = (names && names[t]) || tickerOf(t); } } return o; }   // the tickers a run's names carry (a security is its id; the page shows its ticker; a lifelong cluster the words the run served for it, 2026-11-03)
@@ -8286,7 +8296,7 @@ uiView("the strategy panel's head", () => {        // THE HEAD: the run's self-l
   if (P.blank) { return { blank: P.blank }; }
   const E = P.R.E, bt = E.bt, i = bt.b, h = bt.held[i], sk = P.R.sk, sd = sk === "signal" ? activeInds.find(d => d.id === signalIndId) : null;
   return { E, i, sk, st: stratOf(sk), momVol: !!($("momVol") && $("momVol").checked), sigLabel: sd ? indLabel(sd) : null, sigReader: sigIsReader(sd), exec: signalExec, side: signalSide,
-           sigStock: _sigStock ? tickerOf(_sigStock) : null, held: (typeof h === "string" && h !== CASH) ? tickerOf(h) : null, bench: _benchLabel, theme: _themeVer };
+           sigStock: sigSubject(sd), held: (typeof h === "string" && h !== CASH) ? tickerOf(h) : null, bench: _benchLabel, theme: _themeVer };
 }, V => {
   if (!V) { return; }
   if (V.blank) { $("sideHead").innerHTML = `<div style="font-size:12px;padding:2px 0">${V.blank}</div>`; $("ddHdr").textContent = ""; $("ddBody").innerHTML = ""; return; }
@@ -8319,7 +8329,7 @@ uiView("the equity chart", () => {                 // THE EQUITY CHART: the stra
 uiView("the strategy panel's line", () => {        // THE LINE: what is on its way, the legend and the benchmark's place
   const P = stratPanel.value, sk = $("strategy").value;
   if (!P) { return null; }
-  return { busy: P.busy || "", recomputing: !!P.busy, blank: !!P.blank, empty: !!P.empty, signal: P.R ? P.R.sk === "signal" : sk === "signal", pickSignal: sk === "signal", bench: P.R ? P.runBench : _benchLabel };
+  return { busy: P.busy || "", recomputing: !!P.busy, blank: !!P.blank, empty: !!P.empty, signal: P.R ? P.R.sk === "signal" : sk === "signal", pickSignal: sigHoldsStock(sk, signalIndId), bench: P.R ? P.runBench : _benchLabel };
 }, V => {
   if (!V) { return; }
   $("side").classList.toggle("recomputing", V.recomputing); $("sideBusy").textContent = V.busy;
@@ -8699,6 +8709,12 @@ function memberColors(n) {
   for (let j = 0; j < n; j++) { out.push("oklch(" + l + " " + c + " " + Math.round(j * 360 / n) + ")"); }
   return out;
 }
+function runKeyOf(t) {                             // WHAT A RUN CALLS A CHART'S SUBJECT (2026-11-03): a security by its id; a lifelong circle by its lineage's instrument when the test's book trades that clustering (the same id in another clustering is another cluster: engine_chart.subject_of says so for a chip)
+  const s = INSTR[t];
+  if (!s || !s.synth) { return t; }
+  const d = activeInds.find(x => x.id === signalIndId), g = d && d.universe && d.universe.lineages, r = s.kind === "lineage" ? JSON.parse(decodeURIComponent(escape(atob(s.recipe.replace(/-/g, "+").replace(/_/g, "/"))))) : null;
+  return g && r && g.set === r.set && g.window === r.window && g.res === r.res && g.cadence === r.cadence ? "\u2300" + r.id : null;
+}
 function groupInstr(name, recipe, srcLbl) {
   const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
   if (!INSTR[key] || INSTR[key].recipe !== rec) {
@@ -8744,7 +8760,7 @@ function pickName(tk, where) {                     // ONE pick for the search an
   if (chartMayOpen()) {
     exitStack();
     if (selectedTicker !== tk) { selectedTicker = tk; }   // a pick opens the Chart dock (its rule) or re-points the open chart; a pick keeps the current window
-    if (where) { say(tk + " pinned" + where); }
+    if (where) { say(tickerOf(tk) + " pinned" + where); }
     pointAt(tk);
     return true;
   }

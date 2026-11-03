@@ -644,7 +644,7 @@ class Code:
                     glog.write("the steps it proves: %s" % (said or "none (rigs only)"))
                     senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the worktree's own state
                     if said:
-                        cmds = cmds + [("suite", [PY, *declared["suite"].split()] + ([] if said == "all" else ["--only", said]), senv, 1800)]
+                        cmds = cmds + [("suite", [PY, *declared["suite"].split()] + ([] if said == "all" else ["--only", said]), senv, 3600)]
                 for k_, cmd in enumerate(cmds):
                     glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):

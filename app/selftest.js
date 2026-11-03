@@ -1044,8 +1044,22 @@
       const es = entryOf(fragOf(spyTk)), spyOk = !!es && (es.rects[spec] || []).length === 0 && /is not one the strategy trades/.test(((es.meta[spec] || {}).notes || [""])[0] || "");
       if (!spyOk) { diffs.push("SPY's pane: " + (es ? JSON.stringify({ meta: es.meta[spec] || null, rects: (es.rects[spec] || []).length }).slice(0, 300) : "no reply with the chip among " + Object.keys(_indS.map).filter(k => k.includes(fragOf(spyTk))).map(k => k.slice(0, 120)).join(" | "))); }
       const traded = Object.keys(byTk), namesOk = traded.length > 0 && traded.every(k => /^\S+ cluster \u00b7 \d+ names \u00b7 since \d{4}-\d\d-\d\d$/.test(names[k] || ""));
-      ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk;
-      note = "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
+      const panelOn = panelOpen; panelOpen = true; flush();
+      $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const noStock = !!signalCfg() && signalCfg().tk === "";
+      const ranS = await until(() => { paint(); const M2 = btModel.value; return M2.state === "ready" || M2.state === "failed"; }, 900000), M2 = btModel.value, testOk = ranS && M2.state === "ready" && noStock;
+      const legsT = testOk ? M2.E.bt.legs : [], tradedT = lins.find(tk => { const r2 = unpack(INSTR[tk].recipe); return legsT.some(x => x.ticker === "\u2300" + r2.id); });
+      const onChart = !!tradedT && runKeyOf(tradedT) === "\u2300" + unpack(INSTR[tradedT].recipe).id && (_btLegsBy.get(runKeyOf(tradedT)) || []).length === legsT.filter(x => x.ticker === runKeyOf(tradedT)).length;
+      setStrategy("none"); panelOpen = panelOn; flush();
+      const sleeve = "the suite's leader sleeve", post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
+      const savedS = await post("/saved?do=save&name=" + encodeURIComponent(sleeve), { rule: rs, spec, key: "rule" });
+      const savedM = await post("/mixes?do=save&name=" + encodeURIComponent(sleeve), { sleeves: [{ name: sleeve, allocation: 1 }], reset: "never", borrowing: 0 });
+      const mixR = await fetch("/backtest?strategy=mix&name=" + encodeURIComponent(sleeve) + "&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&bench=SPY").then(r2 => r2.json());
+      await post("/mixes?do=delete&name=" + encodeURIComponent(sleeve), {}); await post("/saved?do=delete&name=" + encodeURIComponent(sleeve), {});
+      const mixOk = !savedS.error && !savedM.error && !mixR.error && !!mixR.bt && mixR.bt.legs.length > 0 && !!mixR.names && mixR.bt.legs.every(x => !!mixR.names[x.ticker]);
+      ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk && testOk && onChart && mixOk;
+      note = "its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
+      note += "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
@@ -3187,7 +3201,8 @@
       const last = dates.length - 1;
       const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&at=" + _calT.post[last]).then(x => x.json())));
       const S = new Set(sp.names), M = new Set(mx.names), W = new Set(wd.names), extra = [...M].filter(t => !S.has(t));
-      ok = optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
+      const wordsSeam = ["mapUniverse", "cmUniverse"].every(id => [...$(id).options].every(o => !!_universeWords[o.value] && o.textContent.startsWith(_universeWords[o.value])));   // A RIG AT THE SEAM: the server's words for a universe (its lines' dataset_query.UNIVERSE_WORDS) are what the dropdowns say
+      ok = wordsSeam && optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
       note = "map options " + optsOf("mapUniverse") + " · pane options " + optsOf("cmUniverse") + " · last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) · label '" + uniLabel("sp500macro") + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", note);
@@ -4886,7 +4901,7 @@
       const spec = "close~%~sma:50", keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
       await until(() => keyOf(), 120000); paint();
       const C = _deriveCache[keyOf()], cv = Object.values(C).filter(v => typeof v === "number");
-      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0), signedOk = METRICS.smadist.signed && !$("colorZero").disabled;
+      const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0), signedOk = METRICS.smadist.signed && !$("colorZero").disabled && fmt("smadist", -0.4) === "-40.0%" && measureWords(METRICS.smadist.spec(50)) === "distance to SMA 50";   // in percent as on a pane, and its words where a line would show its spec
       const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const r = await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const chartV = (r.cols[spec] || [])[settled0], same = chartV != null && C[ID.AAPL] != null && Math.abs(chartV - C[ID.AAPL]) < 1e-9;
@@ -5300,6 +5315,61 @@
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas;
       $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, NAME, note);
+  });
+  await step("a signal test on a group's chart: a plain chip is not offered and the box says why, the server refuses it in words; a strategy with its own universe runs as itself with no stock named, against the chosen benchmark", async () => {
+    const NAME = "a signal test on a group's chart: a plain chip is not offered and the box says why, the server refuses it in words; a strategy with its own universe runs as itself with no stock named, against the chosen benchmark";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelWas = panelOpen, skWas = $("strategy").value, grpWas = $("mapGroup").value, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockOpen.map = true; panelOpen = true;
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" }), cmf = chipOf({ key: "cmf", id: _indSeq++, color: pickIndColor(), period: 20 });
+      activeInds.push(s50, cmf); flush();
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      await until(() => { paint(); const m = mapTree(); return !!(m && m.tree); }, 180000);
+      const mT = mapTree();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/1D") !== undefined && ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000); flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b2 => b2.dataset.act === act && b2.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      set("rule", "universe", "list"); set("rule", "universeList", "AAPL, MSFT, NVDA");
+      await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000); flush();
+      set("rule", "slots", "3");
+      _ruleEdId = null; flush();
+      const nd = ownCircles(mT.tree)[0], tk = groupInstr(tickerOf(cluName(nd, mT.tree)), { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key }, "clusters");
+      selectedTicker = tk; paint();
+      const opts = () => [...$("sigPick").options];
+      await until(() => { paint(); return opts().some(o => o.disabled); }, 10000);
+      const offers = opts().filter(o => o.value).map(o => +o.value), said = opts().some(o => o.disabled && /only a strategy with its own universe/.test(o.textContent));
+      const plainGone = !offers.includes(cmf.id) && offers.includes(d.id);
+      const cmfSpec = indSpec(cmf, 0, 10), BS = bktSlots();
+      const refused = await fetch("/backtest?strategy=signal&W=21&t0=" + BS.starts[0] + "&t1=" + BS.ends[BS.n - 1] + "&res=" + bktRes() + "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(cmfSpec) + "&col=" + encodeURIComponent(cmfSpec) + "&exec=open").then(r => r.json());
+      const words = /trades one stock/.test(refused.error || "") && !/no record/.test(refused.error || "");
+      $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const noStock = !!signalCfg() && signalCfg().tk === "";
+      const ran = await until(() => { paint(); const M = btModel.value; return M.state === "ready" || M.state === "failed"; }, 300000);
+      const M = btModel.value, ready = ran && M.state === "ready";
+      paint();
+      const head = $("side").textContent, subject = /Signal test/.test(head) && /a list:/.test(head) && !/no record/.test(head);
+      const benchOk = $("benchPick").style.visibility !== "hidden" && $("chartLegend").textContent.includes($("benchPick").value);
+      const noNotOffered = ready && M.E.bt.legs.length > 0;
+      ok = plainGone && said && words && noStock && ready && noNotOffered && subject && benchOk;
+      note = "on a group's chart the box offers the universe's strategy and not the chip " + plainGone + ", says why " + said + " · the server's words " + words + " (" + refused.error + ") · no stock named " + noStock + " · the run " + M.state + (M.err ? " " + M.err : "") + (ready ? " " + M.E.bt.legs.length + " trades" : "") + " · the pane names its universe " + subject + " · the chosen benchmark " + benchOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      setStrategy("none"); if (skWas !== "none") { setStrategy(skWas); }
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; panelOpen = panelWas;
+      $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
   });
