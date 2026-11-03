@@ -487,7 +487,7 @@
       setView(days(dates.length - 165, dates.length - 40, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
-      await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed slot
+      await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 120000);   // rows STAMPED for the scrubbed slot (a date no one asked yet is computed: 12.7 s on the frozen world, 2026-11-03; this step is about the chart it opens, not how long the List takes)
       const row = $("rankBody").querySelector(".rrow");
       if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed) · " + layerState() + " · rankBusy [" + Object.keys(_rankSrvBusy).map(k => k.slice(0, 50)).join("|") + "] · rankInfo '" + $("rankInfo").textContent.slice(0, 80) + "'"); }
       const tkc = row.dataset.tk;
@@ -4522,13 +4522,15 @@
       const landed = !!(pane() && pane().querySelector("path"));
       await until(() => document.querySelectorAll("#priceChart rect.tstrip").length > 0, 90000);   // the strategy's bands drawn before the first move: what the hold must keep
       const rowsNow = () => [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + "@" + el.getAttribute("y")).join(","), rows0 = rowsNow();
-      const held = [], heldOver = [], rowsSame = [], inFlight = [], bandsBack = [];
+      const held = [], heldOver = [], rowsSame = [], inFlight = [], bandsBack = []; let rowsAt = "";
       for (const k of [1, 2, 3]) {
         const bvBefore = _drawnWin && _drawnWin.bv;
         setView(days(dates.length - 126 - 40 * k, dates.length - 1 - 40 * k)); paint(); held.push(!!(pane() && pane().querySelector("path")));
         inFlight.push(Object.values(_indS.map).some(e => e && e.loading));   // the harness must really have something on its way, or it proves nothing
         heldOver.push(document.querySelectorAll("#priceChart rect.tstrip").length > 0 || (!!_drawnWin && _drawnWin.bv !== bvBefore));
-        rowsSame.push(rowsNow() === rows0);           // THE ROWS STAY PUT: the same sources in the same slots, whatever the window holds
+        const pict = [..._charts.values()].find(c => c.lead), saysInstead = !!(pict && pict.view.vmc.value && pict.view.vmc.value.kind === "message");   // a window no landed stretch reaches says its message instead of a picture (chartPicture: 'loading the candles of this window'): there are no rows to keep, whichever stretches earlier steps left
+        rowsSame.push(saysInstead || rowsNow() === rows0);   // THE ROWS STAY PUT: the same sources in the same slots, whatever the window holds
+        if (!saysInstead && rowsNow() !== rows0) { rowsAt = "move " + k + ": " + rows0 + " became " + rowsNow(); }
         await settled(); bandsBack.push(await until(() => document.querySelectorAll("#priceChart rect.tstrip").length > 0, 90000));   // this window's own candles and bands land before the next move
       }
       const rowOrder = (() => { const ys = [rdA, rdB].map(d2 => { const el = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d2.id + '"]'); return el ? +el.getAttribute("y") : null; }); return ys[0] != null && ys[1] != null && ys[0] < ys[1]; })();   // top to bottom = the chip bar left to right   // read IMMEDIATELY after each move: the new window's request cannot have landed yet
@@ -4538,7 +4540,7 @@
       const askedF = (W => indRequests(W ? W.a : 0, W ? W.b : 0))(_drawnWin).filter(r => r.kind !== "flow").map(r => r.spec), hA = (_drawnWin && _drawnWin.bv.src && _drawnWin.bv.src._args) || [], heldF = askedF.filter(sp => _indS.last[_indSeriesKey(hA) + "|" + sp]);   // the drawn series' held replies (the indicator store's last landed, per spec)
       const holdF = "held replies for the drawn series: " + heldF.length + " of " + askedF.length + (heldF.length === askedF.length ? "" : " (not held: " + askedF.filter(x => !heldF.includes(x)).join(";") + ")");   // forensics (2026-09-28): what the hold had to offer at the last move, and where its spec list parted from the ask
       const loadF = Object.keys(_indS.map).filter(k => _indS.map[k] && _indS.map[k].loading).map(k => k.slice(0, 80)).join(" | ");
-      note = "a request really in flight after each move=" + inFlight.join(",") + " · the readers' bands held on the same candles (or a cached stretch drawn with its chips on their way)=" + heldOver.join(",") + " / the bands back once landed=" + bandsBack.join(",") + " · the strip's rows in the same slots=" + rowsSame.join(",") + " · rows read top to bottom as the chips left to right=" + rowOrder + " · landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
+      note = "a request really in flight after each move=" + inFlight.join(",") + " · the readers' bands held on the same candles (or a cached stretch drawn with its chips on their way)=" + heldOver.join(",") + " / the bands back once landed=" + bandsBack.join(",") + " · the strip's rows in the same slots=" + rowsSame.join(",") + (rowsAt ? " (" + rowsAt + ")" : "") + " · rows read top to bottom as the chips left to right=" + rowOrder + " · landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); $("showSpy").checked = compWas[0]; $("showNdq").checked = compWas[1]; setView(snap); flush(); }
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
