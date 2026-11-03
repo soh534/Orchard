@@ -1479,7 +1479,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     import group_line as _gl
                     g = _group_of(q)
                     rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"]}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")

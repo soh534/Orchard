@@ -746,7 +746,7 @@
   </div>
   <div class="grp">
     <label>universe</label>
-    <select id="mapUniverse" title="which set of names the treemap draws. S&P 500 = the index members. S&P 500 + macro = the index members plus the 24 macro instruments (rates, credit, currencies, bitcoin, metals, energy, agriculture), each in its own macro block. World = every US common stock / ADR whose trailing-63-day median dollar volume clears $50M (point-in-time), the curated commodity funds, and the macro atoms (rates, credit, currencies, spot bitcoin) — the same world the clustering pane measures, per day. One company is a single entry either way — the set is a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="sp500macro">S&amp;P 500 + macro</option><option value="world">World (liquid names + macro atoms)</option></select>
+    <select id="mapUniverse" title="which set of names the treemap draws. S&P 500 = the index members. S&P 500 + macro = the index members plus the 24 macro instruments (rates, credit, currencies, bitcoin, metals, energy, agriculture), each in its own macro block. World = every US common stock / ADR whose trailing-63-day median dollar volume clears $50M (point-in-time), the curated commodity funds, and the macro instruments (rates, credit, currencies, spot bitcoin) — the same world the clustering pane measures, per day. One company is a single entry either way — the set is a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="sp500macro">S&amp;P 500 + macro</option><option value="world">World (liquid names + macro)</option></select>
   </div>
   <div class="grp sep">
     <label>measure</label>
@@ -789,7 +789,7 @@
   
   <div class="grp" id="orderGrp" style="display:none">
     <label>cluster order</label>
-    <select id="cluOrder" title="WHERE CLUSTERS SIT: a property of the clustering, never of the measure. CLUSTERING ORDER = the tree's own order the first time a cluster is seen, and the cluster keeps that place from frame to frame (its identity across frames); newborns take the places after the last; GICS order for sectors. ALPHABETICAL = by name (a renamed or newborn cluster moves to its letter). MEASURE = by the mean of the atoms' measure values, largest first (in the cluster tree a cluster is compared with its siblings, in all clusters every circle with every other). Runs at the grouping's scope: among the siblings inside each box in the cluster tree, across every cluster in all clusters.">
+    <select id="cluOrder" title="WHERE CLUSTERS SIT: a property of the clustering, never of the measure. CLUSTERING ORDER = the tree's own order the first time a cluster is seen, and the cluster keeps that place from frame to frame (its identity across frames); newborns take the places after the last; GICS order for sectors. ALPHABETICAL = by name (a renamed or newborn cluster moves to its letter). MEASURE = by each box's measure - an amount the names' sum, a rate their mean - largest first (in the cluster tree a cluster is compared with its siblings, in all clusters every circle with every other). Runs at the grouping's scope: among the siblings inside each box in the cluster tree, across every cluster in all clusters.">
       <option value="tree" selected>clustering order</option>
       <option value="alpha">alphabetical</option>
       <option value="measure">measure</option>
@@ -803,7 +803,7 @@
   </div>
   <div class="grp" id="clusterTileGrp" style="display:none">
     <span>cluster tile</span>
-    <select id="clusterTile" title="THE CLUSTER TILE (the pane's 'cluster node' for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: the mean of its atoms' values); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
+    <select id="clusterTile" title="THE CLUSTER TILE (the pane's 'cluster node' for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: an amount its names' sum, a rate their mean); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
     <span id="mapPredictLbl" style="display:none">prediction</span>
     <select id="mapPredict" style="display:none" title="THE NET'S ANSWERS on the treemap (the plan's bridge): each cluster box wears the net's answer for its forward return path at the colour offset (+N), or the surprise (realised − answered), or split: the same frame twice. Needs a clustering grouping on the world universe, a + colour offset and a ledger on this machine."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
@@ -850,17 +850,17 @@
     <select id="cmUniverse" title="WHICH UNIVERSE THIS PANE CLUSTERS (one method, one dropdown). The method never changes: raw correlations at the root - nothing above the universe - and every node re-clustered on residuals vs its own composite; the camera is the level of detail. S&amp;P 500 = the index's members at the cursor, survivorship-masked (measured 2026-09-03: in one-mass regimes this reproduces the old S&amp;P residual clusters at 95% overlap; in low-correlation regimes the root splits the index first - twelve masses today - which the old mode erased by subtracting the index mean). World = every liquid US name + ADRs + the single-asset commodity/currency wrappers + the rates ladder.">
       <option value="sp500" selected>S&amp;P 500</option>
       <option value="sp500macro">S&amp;P 500 + macro (the index members + the 24 macro instruments)</option>
-      <option value="world">world (all liquid names + macro atoms)</option>
+      <option value="world">world (all liquid names + macro)</option>
     </select>
     <label id="cmNodeLbl">cluster node</label>
-    <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view. ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY, SOLID RETURN: circle only with every circle filled solid by its composite return over the colour window and no atom dots. CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible atoms; the mass itself paints nothing, no glue lines. NONE: atoms only, no cluster ink. Positions are the same in all three - only the ink changes.">
+    <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view. ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY, SOLID RETURN: circle only with every circle filled solid by its composite return over the colour window and no dots for the names. CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible names; the mass itself paints nothing, no glue lines. NONE: names only, no cluster ink. Positions are the same in all three - only the ink changes.">
       <option value="zoom" selected>one node until zoomed</option>
       <option value="ring">circle only (the S&amp;P look)</option>
       <option value="solid">circle only, solid return</option>
-      <option value="none">none (atoms only)</option>
+      <option value="none">none (names only)</option>
     </select>
     <label id="cmLayoutLbl">layout</label>
-    <select id="cmLayout" title="WHERE THINGS SIT. NESTED: children inside their parent's disc - containment by enclosure. TREE: a radial tree - the root at the centre, each node's children on the next ring OUTWARD inside the parent's angular wedge (wedges proportional to the atoms they hold, a guaranteed gap between siblings, order by the smooth membership angle), branches drawn from parent to child. The three cluster-node modes keep their meaning on both layouts - a mass's own ink (composite dot / hollow circle / nothing) and whether its subtree is revealed (by the camera / always / always); ink is orthogonal to position. In the tree the signed glue chords give way to the branches, which ARE the structure.">
+    <select id="cmLayout" title="WHERE THINGS SIT. NESTED: children inside their parent's disc - containment by enclosure. TREE: a radial tree - the root at the centre, each node's children on the next ring OUTWARD inside the parent's angular wedge (wedges proportional to the names they hold, a guaranteed gap between siblings, order by the smooth membership angle), branches drawn from parent to child. The three cluster-node modes keep their meaning on both layouts - a mass's own ink (composite dot / hollow circle / nothing) and whether its subtree is revealed (by the camera / always / always); ink is orthogonal to position. In the tree the signed glue chords give way to the branches, which ARE the structure.">
       <option value="nested" selected>nested (inside)</option>
       <option value="tree">tree (radial, branches)</option>
       <option value="ltr">tree (left &rarr; right)</option>
@@ -933,7 +933,7 @@
     <button id="yLockBtn" title="freeze the vertical price range — scrub / pan / step left-right without the y-axis rescaling. Click again to release; auto-clears when you switch stocks. Price outside the frozen range clips at the pane edge.">y-lock</button>
     <button id="barLockBtn" title="freeze the candle SIZE (bar duration) — zooming in/out only changes the visible span; the auto-granularity ladder (1m↔4h↔1D↔1W↔1M) stays put. The period buttons then change only the span; the bar-size dropdown is the one way to change the bar. In intraday, zooming out past the loaded bars fetches older history. Click again to release.">bar-lock</button>
     <select id="ethMode" style="font-size:11px" title="extended hours on intraday charts — off: regular session only · bars: pre-market (04:00–09:30 ET) and after-hours (16:00–20:00 ET) candles at the chart's bar size, lightly shaded · 1-candle: each pre-market / after-hours session COLLAPSED into a single candle (its full OHLCV), so the off-session reads as one bar of structure instead of dozens of thin noisy ones. Live mode follows either."><option value="off">ext off</option><option value="bars">ext bars</option><option value="collapse">ext 1-candle</option></select>
-    <span id="stockRange" style="font-size:11px;color:var(--ink-5)" title="the visible window: dates · span · bars"></span>
+    <span id="stockRange" style="font-size:11px;color:var(--ink-5)" title="the visible window: dates · span · candles · gains · what the chart shows"></span>
     <span id="stockClose" class="x" title="close">✕</span>
    </div>
    <div class="hrow">
@@ -1007,7 +1007,7 @@
       <span id="indSwSrcLbl" style="font-size:11px;color:var(--ink-5);display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings chip it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indSwGndLbl" style="font-size:11px;color:var(--ink-5);display:none">ground from</span><select id="indSwGnd" style="font-size:11px;display:none" title="THE GROUND FROM A FINER ZIGZAG (2026-09-20): the span still starts at the chosen chip's pivot N back, but the ground covered is walked along THIS swings chip's zigzag across that span. A range at the big scale reads near 0 and stays there, because the small swings cover ground while the price goes nowhere. 'the same chip' = the plain measure."></select><span id="indEffBackLbl" style="font-size:11px;color:var(--ink-5);display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <select id="indRatA" style="font-size:11px;display:none" title="THE RATIO OF TWO CHIPS: the chip on top. Any single-valued chip already on the chart, or the price. Add the two chips first, then divide them here; hiding them afterwards does not hide the ratio."></select><input id="indRatATk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="whose price (2026-10-20): blank = this chart, or any ticker"><span id="indRatLbl" style="font-size:12px;color:var(--ink-3);display:none">&divide;</span><select id="indRatB" style="font-size:11px;display:none" title="the chip underneath"></select><input id="indRatBTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="whose price (2026-10-20): blank = this chart, or any ticker">
       </span>
-      <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option><option value="tk:">another ticker ...</option></select><input id="indOnTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="ANY TICKER (2026-10-20): the indicator lives on the security holding this ticker now - typed, nothing fixed"><span id="indSresLbl" class="glbl" style="display:none">candles</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - a weekly value shows from its week's last close and holds through the next week, never a week not over; an intraday size (2026-10-07) reads the regular session, each hour or minute from its end"><option value="">as the chart</option><option value="1D">1 day</option><option value="1W">1 week</option><option value="1M">1 month</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
+      <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option><option value="tk:">another ticker ...</option></select><input id="indOnTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="ANY TICKER (2026-10-20): the indicator lives on the security holding this ticker now - typed, nothing fixed"><span id="indSresLbl" class="glbl" style="display:none">candle size</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - a weekly value shows from its week's last close and holds through the next week, never a week not over; an intraday size (2026-10-07) reads the regular session, each hour or minute from its end"><option value="">as the chart</option><option value="1D">1 day</option><option value="1W">1 week</option><option value="1M">1 month</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
       <button id="indAdd">+ add</button>
     </span>
     <label class="sigsel" style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: the chosen indicator against zero - which way it trades is the side box beside it (a swing reader brings its own side) — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
@@ -2336,7 +2336,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res[,,,,own]) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
     lastKey: (tk, res, a, b, eth, own) => [tk, res, eth, own || ""].join("|"),   // THE SERIES HOLDS ITS LAST LANDED STRETCH (the store's fact): drawn while the next stretch is on its way
@@ -4580,31 +4580,35 @@ const chartListModel = derive(() => {              // THE LIST'S MODEL: each sub
   const byTk = Object.fromEntries(tailRows.map(r => [r.tk, r]));
   const ordered = rows.slice(0, nH).concat(order.map(k => byTk[k]).filter(Boolean), tailRows.filter(r => !order.includes(r.tk)));   // a tail row the kept order does not name yet takes its place at the end until the ranking lands
   const R0 = ordered.find(r => r.tk === L.lead) || ordered[0];
-  return { L, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head: chartHeadModel(L, R0), range: chartRangeHtml(L, R0, ordered, G) };
+  const head = chartHeadModel(L, R0);
+  return { L, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head, range: chartRangeHtml(L, R0, ordered, G, head.sub) };
 });
 function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the single chart's name, badges and watchlist button; a stack's title
   if (L.stack) {
-    const html = L.stack === "sectors" ? `SECTOR ROTATION <span style="color:var(--ink-5)">· 11 SPDR ETFs · ranked by the gap vs SPY · best → worst</span>`
-      : L.linOn ? `LIFELONG CLUSTERS <span style="color:var(--ink-5)">· ${L.nLin} lineages alive at ${nyLabel(L.mT.b)} · re-formed every ${sizeWords(L.mT.cad)} · ranked by the gap vs SPY · best → worst${L.linNote}</span>`
-      : `CLUSTERS <span style="color:var(--ink-5)">· ${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst${L.linNote}</span>`;
-    return { html, title: "", watch: null };
+    const html = L.stack === "sectors" ? "SECTOR ROTATION" : L.linOn ? "LIFELONG CLUSTERS" : "CLUSTERS";
+    const sub = L.stack === "sectors" ? "11 SPDR ETFs · ranked by the gap vs SPY · best → worst"
+      : L.linOn ? `${L.nLin} lineages alive at ${nyLabel(L.mT.b)} · re-formed every ${sizeWords(L.mT.cad)} · ranked by the gap vs SPY · best → worst`
+      : `${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst`;
+    return { html, sub, title: html + " · " + sub, watch: null };
   }
   const t = L.t, inst = INSTR[t], own = R0.own, ownE = own ? (R0.st || null) : null, masked = !!(_quiz && !_quiz.revealed);
   const sg = inst.synth ? ((R0.st && R0.st.members) ? R0.st : servedGroup(t)) : null;   // a ⌀ group's served facts: the drawn entry's, else any landed entry of its recipe (THE SERVED FACTS ARE THE REPLY'S, 2026-10-27)
   const html = masked ? `<span style="color:var(--yellow)" title="quiz — name hidden until you answer">???</span>`
-    : tickerOf(t) + (inst.synth && sg ? "  " + groupTitle({ members: sg.members, src: inst.src }, true) : inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced at each candle of the size it was chosen from, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+    : tickerOf(t) + (!inst.synth && inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="a group's line — base 100 at its first candle; its members held as the averaging beside the name says (${AVG_WORDS().map(x => x[1]).join(" / ")}). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Its names are on the line under the title.">group line</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, src: inst.src }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " members chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, src: inst.src, avg: sg.avg }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const canWatch = !masked && !inst.synth, persisted = _permWatch.has(t);   // the button TOGGLES: ☆ add when off the list, ★ remove when on it. Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
-  return { html, title, watch: canWatch ? { tk: t, persisted } : null };
+  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, src: inst.src, avg: sg.avg }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
+  return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
 }
-function chartRangeHtml(L, R0, ordered, G) {       // THE RANGE LINE: the lead's window and gain; what is still on its way
+function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's window and gain; the words of the chart's subject (sub: what the name's slot cannot hold); what is still on its way
   const stillN = ordered.filter(r => !r.bv || r.pending).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading
   const lin = L.linNote ? ` <span style="color:var(--yellow)">${L.linNote}</span>` : "";
-  if (!(R0 && R0.bv && R0.bv.n && R0.b >= R0.a)) { return ((R0 && (R0.wait || R0.pending)) ? "loading…" : "") + lin; }
+  if (!(R0 && R0.bv && R0.bv.n && R0.b >= R0.a)) { return (sub ? sub + " · " : "") + ((R0 && (R0.wait || R0.pending)) ? "loading…" : "") + lin; }
   const bv = R0.bv, fig = R0.fig, lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && R0.b === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
   return bv.labelAt(Math.max(0, R0.a)) + " → " + bv.labelAt(R0.b) + " · " + (R0.b - Math.max(0, R0.a) + 1) + " candles" + (L.stack ? " · " + L.interval : "")
     + _gainHtml(tickerOf(L.lead), fig && fig.gain) + (L.lead === held("SPY") ? "" : _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex))   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29)
+    + (sub ? " · " + sub : "")
     + (liveTail ? ' <span style="color:var(--amber)">· last candle under way (the feed runs 15 minutes behind)</span>' : "")
     + (stillN && L.stack ? ` <span style="color:var(--yellow)">· ${stillN} of ${ordered.length} lines still loading over this window… (each series fetched once)</span>` : "")
     + (!G && L.stack ? ' <span style="color:var(--yellow)">· ranking…</span>' : "") + lin;
@@ -7381,7 +7385,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   hdrG.selectAll("*").remove();
   hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", marks ? 50 : 40).attr("fill", tone("ground")).attr("opacity", 0.88);
   hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", tone("ink-3")).attr("font-size", 11)
-     .text(V.uniLabel + " · " + V.structLabel + " · " + (vis.mode === "none" ? vis.dots.length + " atoms, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " atoms in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, no atom dots, holding " + vis.accounted + " atoms" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(V.tree.root) + " measured atoms" + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
+     .text(V.uniLabel + " · " + V.structLabel + " · " + (vis.mode === "none" ? vis.dots.length + " names, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " names in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, holding " + vis.accounted + " names" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(V.tree.root) + " measured names" + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? tone("amber") : tone("ink-3")).text("colour: " + (c.label || ""));
   if (!c.loading) { _cmvHoldEnd(); }
   if (!_tw) { _cmvMirror(); }                      // the split's second half rides every complete paint - at once when nothing moves, at the tween's end when it does (above)
@@ -7516,7 +7520,7 @@ need("the treemap's wait clock", () => {           // WHEN THE WAIT BEGAN: the f
   const M = treemapModel.value, w = !!(M && M.wait);
   untracked(() => { if (w && !_mapWaitSince) { _mapWaitSince = performance.now(); } else if (!w && _mapWaitSince) { _mapWaitSince = 0; } });
 });
-function takeWords(t) { return !t || !t.how ? "" : t.how === "sum" ? " (the atoms' sum)" : t.how === "mean" ? " (mean of the atoms)" : " (the composite)"; }
+function takeWords(t) { return !t || !t.how || t.how === "mean" ? " (the names' mean)" : t.how === "sum" ? " (the names' sum)" : " (the composite)"; }
 function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE SHOWN, BY NODE (2026-11-03): under lifelong clusters with a cadence, the table's record of each circle in force at the tree's birth - the same reply the stack reads (lineagesGet); {} otherwise, or while it is on its way
   if (!mT || !F.life || !mT.cad) { return {}; }
   const lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad), out = {};
@@ -7900,7 +7904,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
        .attr("x", d => solidInner(d).x).attr("y", d => solidInner(d).y).attr("width", d => solidInner(d).w).attr("height", d => solidInner(d).h)
        .attr("fill", d => fillOf(d))
        .attr("stroke", tone("ground")).attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { const v2 = valueOf(d); tip.innerHTML = `<b>${lab(d)}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + d.data.ownN + " atoms of its own" : "a mass of the tree, " + (d.data.cnt != null ? d.data.cnt : "?") + " atoms"}<br><span class="muted">${labelOf}: ${(v2 == null || !isFinite(v2)) ? "no value" : (predOn || labelOf === (P && P.label) ? _pct(v2) : fmt(colorKey, v2))}</span>`; placeTip(e); })
+       .on("mousemove", (e, d) => { const v2 = valueOf(d); tip.innerHTML = `<b>${lab(d)}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + d.data.ownN + " names of its own" : "a mass of the tree, " + (d.data.cnt != null ? d.data.cnt : "?") + " names"}<br><span class="muted">${labelOf}: ${(v2 == null || !isFinite(v2)) ? "no value" : (predOn || labelOf === (P && P.label) ? _pct(v2) : fmt(colorKey, v2))}</span>`; placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", onBox);
     solidG.filter(d => (allNames || collapsed.has(d) || single1(d)) && solidInner(d).w > 26 && solidInner(d).h > 11).append("text")   // a box with no header of its own wears its name inside
@@ -7926,7 +7930,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
      .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
      .style("cursor", d => d.data.container ? null : "pointer")
      .on("click", onBox);
-  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " atoms (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " atoms)" : "") + (d.data.hover || "") + " — click: chart the group's equal-weight average (⌀)");
+  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " names (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " names)" : "") + (d.data.hover || "") + " — click: chart the group's line");
   let bareHdrs = 0;                                // headers the fit had to empty ENTIRELY - the naming law's yield, said on the status line
   const clipLabels = sel => {
     const first = sel.nodes()[0]; if (!first) { return; }
@@ -7985,7 +7989,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : (predOn ? _pct(boxValue(d)) : fmt(colorKey, solidTiles ? boxValue(d) : gsAgg(d))));
     clipLabels(subG);
-    subG.append("title").text(d => lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · click: chart its equal-weight average (⌀)");   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
+    subG.append("title").text(d => lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · click: chart its line");   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
   }
   _mapBare = bareHdrs;                             // MEASURED: the territories too narrow to name at this size - the status line says it (widen the pane and every name returns)
   { const el = $("legClu"), C = M.clu;             // THE CLUSTERING STATEMENT, in the legend row: the drawn picture's caption (how many masses this size left closed is the picture's own fact)
@@ -7994,7 +7998,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     else if (C.text != null) { el.style.display = ""; el.style.color = C.warn ? tone("amber-2") : ""; el.textContent = C.text; }
     else {
       el.style.display = ""; el.style.color = "";
-      el.textContent = (C.flat ? "all clusters · " + C.wlbl + " · " + (root.children || []).filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : (C.life ? "lifelong clusters · " : "clusters · ") + C.wlbl + " · " + C.roots + " masses at the root · raw at the root, residual within") + C.order
+      el.textContent = (C.flat ? "all clusters · " + C.wlbl + " · " + (root.children || []).filter(c2 => c2.data.own).length + " circles with names of their own, every name once" : (C.life ? "lifelong clusters · " : "clusters · ") + C.wlbl + " · " + C.roots + " masses at the root · raw at the root, residual within") + C.order
         + " · names: by continuity (a lineage keeps its name while the bearer stays; a newborn takes its largest market cap)" + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "")
         + (C.unheld ? " · " + C.unheld + " name" + (C.unheld === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + (C.unheldHidden ? " · hidden by the checkbox" : "") : "");
     } }
@@ -8020,7 +8024,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
        .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
        .attr("fill", d => { const v2 = gsAgg(d); return v2 == null ? tone("empty-fill") : color(v2); })
        .attr("stroke", tone("ground")).attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { tip.innerHTML = `<b>${lab(d)}</b> &middot; a mass of the tree, ${d.data.cnt != null ? d.data.cnt : "?"} atoms<br><span class="muted">too small to open at this pane size (${Math.round(d.x1 - d.x0)}×${Math.round(d.y1 - d.y0)}px) — widen the pane or use EVEN to see inside</span><br>${colorLabel}: ${(v2 => v2 == null ? "—" : fmt(colorKey, v2))(gsAgg(d))}`; placeTip(e); })
+       .on("mousemove", (e, d) => { tip.innerHTML = `<b>${lab(d)}</b> &middot; a mass of the tree, ${d.data.cnt != null ? d.data.cnt : "?"} names<br><span class="muted">too small to open at this pane size (${Math.round(d.x1 - d.x0)}×${Math.round(d.y1 - d.y0)}px) — widen the pane or use EVEN to see inside</span><br>${colorLabel}: ${(v2 => v2 == null ? "—" : fmt(colorKey, v2))(gsAgg(d))}`; placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", onBox);
     nodeG.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")
@@ -8636,7 +8640,8 @@ function servedGroup(t) {                          // THE SERVED FACTS ARE THE R
 function groupTitle(g, colored) {
   const ids = g.members || [], cols = colored ? memberColors(ids.length) : null;
   const nm = (id, j) => colored ? `<span data-mem="${j}" style="color:${cols[j]}">${tickerOf(id)}</span>` : tickerOf(id);
-  return "equal-weight avg of " + ids.length + " served: " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + (g.src || "");
+  const how = (AVG_WORDS().find(([v]) => v === g.avg) || [])[1];
+  return ids.length + " names" + (how ? ", " + how : "") + ": " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + (g.src || "");
 }
 function memberColors(n) {
   const [l, c] = tone("member-wheel").split(/\s+/), out = [];
@@ -8646,7 +8651,7 @@ function memberColors(n) {
 function groupInstr(name, recipe, srcLbl) {
   const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
   if (!INSTR[key] || INSTR[key].recipe !== rec) {
-    INSTR[key] = Object.freeze({ t: key, name: "equal-weight avg · " + srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, kind: recipe.kind, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
+    INSTR[key] = Object.freeze({ t: key, name: srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, kind: recipe.kind, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
   }
   return key;
 }
