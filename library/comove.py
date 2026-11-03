@@ -933,23 +933,38 @@ def _selftest():
     chk("the tree partitions its measured atoms: the root's members = every node's atoms exactly once",
         sorted(mem[root["id"]]) == sorted(sum((nd.get("atoms", []) for nd in allnd), [])) and len(set(mem[root["id"]])) == len(mem[root["id"]]))
     # cap (rig shares equal -> the highest price at the cursor). Continuity: the same circle at [3..N-1], matched mutually to the
-    # first, KEEPS that name and its chain; asked again with no prev, the registry answers the same; every own name is one of the
-    # node's own atoms and every all name one of its members; the root is never named.
+    # first, KEEPS that name and its chain; asked again with no prev, the registry answers the same; every name is one of the
     n1 = cluster_names(S(0, N - 4))
     own_a = _wt_own(world_tree(S(0, N - 4))["root"]); mem_a = _wt_members(world_tree(S(0, N - 4))["root"])
     abc1 = next(nid for nid, at in own_a.items() if {"A", "B", "C"} <= set(at))
     cap1 = max(("A", "B", "C"), key=lambda t: U["INSTR"][t]["px"][N - 4])
-    chk("names: a newborn circle is named by its largest market cap (rig: the highest price at the window's end) in both scopes, the root unnamed, its chain born at that moment",
-        n1[abc1]["own"] == cap1 and n1[abc1]["all"] == cap1 and root["id"] not in n1 and n1[abc1]["chain"] == f"{b_at(N - 4) // 1_000_000}:{abc1}")
-    chk("names: every own name is one of the node's own atoms, every all name one of its members",
-        all((r["own"] is None or r["own"] in own_a[nid]) and r["all"] in mem_a[nid] for nid, r in n1.items()))
+    chk("names: a newborn circle is named by its largest market cap (rig: the highest price at the window's end), the root unnamed, its chain born at that moment",
+        n1[abc1]["name"] == cap1 and root["id"] not in n1 and n1[abc1]["chain"] == f"{b_at(N - 4) // 1_000_000}:{abc1}")
+    chk("names: every circle's name is one of its members, and no two circles share one",
+        all(r["name"] in mem_a[nid] for nid, r in n1.items()) and len({r["name"] for r in n1.values()}) == len(n1))
     n2 = cluster_names(S(3, N - 1), prev_b=b_at(N - 4))
     own_b = _wt_own(world_tree(S(3, N - 1))["root"])
     abc2 = next(nid for nid, at in own_b.items() if {"A", "B", "C"} <= set(at))
     chk("names: the continued circle keeps its name and its chain across the step (matched mutually to its predecessor)",
-        n2[abc2]["own"] == n1[abc1]["own"] and n2[abc2]["chain"] == n1[abc1]["chain"] and world_lineage(S(3, N - 1), b_at(N - 4)).get(abc2) == abc1)
+        n2[abc2]["name"] == n1[abc1]["name"] and n2[abc2]["chain"] == n1[abc1]["chain"] and world_lineage(S(3, N - 1), b_at(N - 4)).get(abc2) == abc1)
     chk("names: the registry is fixed at the first arrival - asked again without a prev, the same names come back",
         cluster_names(S(3, N - 1)) is n2)
+    # circle inside it whose largest member is the same name, by hand - the elder keeps it whichever is outer, the younger takes its next member; across a
+    # re-forming each keeps its own while it lives; a bearer that left gives way to the next free name, never to the other circle's; three nested circles
+    # whose inner two hold the same two names all get one.
+    outer, inner = ["NVDA", "AVGO", "AMD", "X"], ["NVDA", "AVGO"]
+    d1 = distinct_names({"o": ((2018, -4), None, outer), "i": ((2026, -2), None, inner)})
+    chk("one name: the outer circle older - it keeps the bearer, the inner takes its next member", d1 == {"o": "NVDA", "i": "AVGO"}, str(d1))
+    d2 = distinct_names({"o": ((2026, -4), None, outer), "i": ((2018, -2), None, inner)})
+    chk("one name: the inner circle older - it keeps the bearer, the outer takes its next free member", d2 == {"i": "NVDA", "o": "AVGO"}, str(d2))
+    d3 = distinct_names({"o": ((2018, -4), None, outer), "i": ((2018, -2), None, inner)})
+    chk("one name: born together - the larger circle first", d3 == {"o": "NVDA", "i": "AVGO"}, str(d3))
+    d4 = distinct_names({"o": ((2018, -4), "NVDA", ["AVGO", "NVDA", "AMD", "X"]), "i": ((2026, -2), "AVGO", ["AVGO", "NVDA"])})
+    chk("one name, across a re-forming: AVGO grew past NVDA - each keeps its own while both live", d4 == {"o": "NVDA", "i": "AVGO"}, str(d4))
+    d5 = distinct_names({"o": ((2018, -3), "NVDA", ["AVGO", "AMD", "X"]), "i": ((2026, -2), "AVGO", ["AVGO", "AMD"])})
+    chk("one name, the outer's bearer left: it takes its next member, never the name the inner bears", d5 == {"o": "AMD", "i": "AVGO"}, str(d5))
+    d6 = distinct_names({"a": ((1, -4), None, ["A", "B", "C", "D"]), "b": ((2, -3), None, ["A", "B", "C"]), "c": ((3, -2), None, ["A", "B"])})
+    chk("one name: three nested, the eldest two wanting the youngest's two names - every circle has one, no two the same", set(d6) == {"a", "b", "c"} and len(set(d6.values())) == 3 and d6["a"] == "A" and d6["c"] == "B" and d6["b"] == "C", str(d6))
     ev = world_events(S(3, N - 1), b_at(N - 4))
     chk("events: the continued circle says continues (its predecessor, the shared count), not born",
         ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"] and ev[abc2]["absorbed"] == [])
@@ -964,7 +979,7 @@ def _selftest():
     r1 = cluster_names_resolved(S(6, N - 1), prev_b=b_at(N - 7))
     r0 = cluster_names_resolved(S(0, N - 7), prev_b=b_at(N - 1))
     chk("seam: served against each other, both resolve the circle to ONE chain, the older lineage's (born at the earlier window); the names are untouched",
-        r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["own"] == s1[abcS]["own"] and r0[abc0]["own"] == s0[abc0]["own"])
+        r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["name"] == s1[abcS]["name"] and r0[abc0]["name"] == s0[abc0]["name"])
     # parent's - (1+r)/(1+ref)-1, the chart's ÷ form; the root stays raw in every lens (its reference is the numeraire); an atom's
     # parent is the node that owns it; a mass under the parent lens whose parent is the root reads the same as under the world lens
     SL = S(3, N - 1); tL = world_tree(SL); rootId = tL["root"]["id"]; parL = _wt_parents(tL["root"]); tks = {s["t"] for s in U["stocks"]}
@@ -1824,7 +1839,7 @@ def _names_resolved(S, prev_b, raw):
     alias = _chain_aliases(S)
     changed = False
     if prev_b is not None and int(prev_b) != S.b:
-        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE + "|" + WTREE
+        pkey = _names_key(S.prev(prev_b))
         prev_names = _NAMES.get(pkey)
         if prev_names:
             for cid, pid in world_lineage(S, prev_b).items():
@@ -1859,11 +1874,55 @@ def _nodes_of(root):
     return out
 
 
+def _names_key(S):
+    return S.key + "|names2|" + LEADER_RULE + "|" + WTREE     # the names are a tree's: they live and die with its version (names2, 2026-11-03: one name a circle, no name on two)
+
+
+def in_the_set(S):
+    """The names in the set at the structure's last candle (its membership there): what a clustering in force at its moment is made of, what a circle's name and a lineage's members are read from."""
+    member = np.asarray(S.M.member, dtype=bool)
+    j = min(max(int(S.j1) - 1, 0), member.shape[1] - 1)
+    return {t for t, ok in zip(list(S.M.ids), member[:, j]) if ok}
+
+
+def distinct_names(circles):
+    """A CIRCLE HAS ONE NAME, A NAME ONE CIRCLE (2026-11-03: a circle and the circle inside it both read NVDA). circles = {node id: (age,
+    the name it kept or None, its members, best first)}, the smallest age the eldest. A circle is named by its largest member not already bearing another
+    circle's name, the eldest first: where two could claim one bearer the older lineage keeps it and the younger takes its next member. A name is taken only
+    while every younger circle inside that holds it can still be named (three circles nested whose inner two hold the same two names: the middle one passes
+    over the name the innermost needs), and k circles nested in a tree hold at least k + 1 names, so every circle gets one - a circle with none is not a case
+    this can express. -> {node id: name}."""
+    members = {c: set(r[2]) for c, r in circles.items()}
+    free = {c: set(m) for c, m in members.items()}
+    inside = {c: [d for d in members if d != c and members[d] <= members[c]] for c in members}
+    waiting, out = set(members), {}
+
+    def spare(d, t):
+        return t not in free[d] or len(free[d]) - 1 >= 1 + sum(1 for e in inside[d] if e in waiting)
+
+    def take(c, t):
+        if t not in free[c] or not all(spare(d, t) for d in inside[c] if d in waiting):
+            return False
+        out[c] = t
+        waiting.discard(c)
+        for f in free.values():
+            f.discard(t)
+        return True
+    eldest = sorted(circles, key=lambda c: (circles[c][0], c))
+    for c in eldest:                                           # a name kept first: a bearer that left never takes the name another circle bears
+        if circles[c][1] is not None:
+            take(c, circles[c][1])
+    for c in eldest:
+        if c not in out:
+            next(t for t in circles[c][2] if take(c, t))
+    return out
+
+
 def cluster_names(S, prev_b=None):
-    """THE NAME REGISTRY for the structure's tree: {nodeId: {"own": t|None, "all": t, "chain": str}} for every non-root node - fixed
-    at the first arrival (memory + disk), computed then by continuity from the registered names at the previously shown window when
-    there are any (the matched node keeps its name while the bearer is still inside; the chain is inherited), else by the leaders."""
-    key = S.key + "|names1|" + LEADER_RULE + "|" + WTREE   # the names are a tree's: they live and die with its version
+    """THE NAME REGISTRY for the structure's tree: {nodeId: {"name": t, "chain": str}} for every non-root node - fixed at the first arrival (memory + disk),
+    computed then by continuity from the registered names at the previously shown window when there are any (the matched node keeps its name while the bearer
+    is still inside and no older circle bears it; the chain is inherited), else by the largest market cap - distinct_names: one name a circle, none on two."""
+    key = _names_key(S)
     hit = _NAMES.get(key)
     if hit is not None:
         return hit
@@ -1876,25 +1935,20 @@ def cluster_names(S, prev_b=None):
         except Exception:
             pass
     tree = world_tree(S)
-    own, mem = _wt_own(tree["root"]), _wt_members(tree["root"])
+    mem = _wt_members(tree["root"])
     by_t = {t: i for i, t in enumerate(S.ids)}
-    names = sorted({t for atoms in mem.values() for t in atoms if t in by_t})
-    score = _LEADER_RULES[LEADER_RULE](S, names)
+    known = sorted({t for atoms in mem.values() for t in atoms if t in by_t})
+    score = _LEADER_RULES[LEADER_RULE](S, known)
     last = S.closes[:, -1]
-    alive = {t for t in names if np.isfinite(last[by_t[t]])}
+    in_set = in_the_set(S)
+    alive = {t for t in known if np.isfinite(last[by_t[t]]) and t in in_set}
 
-    def leader(nd, atoms):
-        live = [t for t in atoms if t in alive] or [t for t in atoms if t in by_t]
-        if not live:
-            return None
-        with_cap = [t for t in live if score.get(t)]
-        if with_cap:
-            return min(with_cap, key=lambda t: (-score[t], t))
+    def ranked(nd, atoms):                                     # a circle's members, the one its name should be first: the names trading in the set before the rest, then the largest market cap, then its medoid
         md = nd.get("medoid")
-        return md if md in live else min(live)
+        return sorted(atoms, key=lambda t: (t not in alive, -(score.get(t) or 0), t != md, t))
     prev_names, match = {}, {}
     if prev_b is not None and int(prev_b) != S.b:
-        pkey = S.prev(prev_b).key + "|names1|" + LEADER_RULE + "|" + WTREE
+        pkey = _names_key(S.prev(prev_b))
         prev_names = _NAMES.get(pkey) or {}
         if not prev_names and DISK_CACHE:
             pf = CACHE_DIR / ("names_" + hashlib.sha1(pkey.encode()).hexdigest()[:16] + ".json")
@@ -1905,17 +1959,17 @@ def cluster_names(S, prev_b=None):
                     prev_names = {}
         if prev_names:
             match = world_lineage(S, prev_b)
-    out = {}
+    chains, circles = {}, {}
     for nd, depth in _nodes_of(tree["root"]):
         if depth == 0:
             continue
         nid = nd["id"]
-        inherited = prev_names.get(match.get(nid)) if match.get(nid) else None
-        own_atoms, all_atoms = own.get(nid) or [], mem.get(nid) or []
-        rec = {"own": None, "all": None, "chain": (inherited or {}).get("chain") or f"{S.b // 1_000_000}:{nid}"}   # a chain born here: the moment (epoch ms) and the node
-        rec["all"] = inherited["all"] if inherited and inherited.get("all") in all_atoms else leader(nd, all_atoms)
-        rec["own"] = (inherited["own"] if inherited and inherited.get("own") in own_atoms else leader(nd, own_atoms)) if own_atoms else None
-        out[nid] = rec
+        inherited = (prev_names.get(match.get(nid)) if match.get(nid) else None) or {}
+        chains[nid] = inherited.get("chain") or f"{S.b // 1_000_000}:{nid}"   # a chain born here: the moment (epoch ms) and the node
+        atoms = mem.get(nid) or []
+        circles[nid] = ((_chain_birth(chains[nid]), -len(atoms)), inherited.get("name"), ranked(nd, atoms))   # the older lineage first; born together, the larger circle
+    names = distinct_names(circles)
+    out = {nid: {"name": names[nid], "chain": chains[nid]} for nid in circles}
     if DISK_CACHE:
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)

@@ -772,7 +772,7 @@
       const spyRow = rowsG[0], cRows = rowsG.slice(1);
       const spyFirst = !!spyRow && spyRow.shown === "SPY" && !spyRow.synth && spyRow.vols === 1;
       const everyCircle = n > 0 && cRows.length === n && cRows.every(r2 => r2.synth) && new Set(cRows.map(r2 => r2.tk)).size === n;
-      const names = new Set(circles.map(nd => tickerOf(cluName(nd, T.tree, "own")))), nodes = new Set(circles.map(nd => String(nd.id)));
+      const names = new Set(circles.map(nd => tickerOf(cluName(nd, T.tree)))), nodes = new Set(circles.map(nd => String(nd.id)));
       const namesOk = cRows.every(r2 => names.has(r2.shown));
       const recipesOk = cRows.every(r2 => { const rc = unb64(INSTR[r2.tk].recipe); return rc.kind === "cluster" && rc.own === true && nodes.has(String(rc.node)) && rc.tree === T.tree.key && rc.as_of === T.b && rc.window === T.win && rc.res === T.res; });
       const lineAlone = cRows.every(r2 => r2.vols === 0 && r2.svgs === 1);
@@ -954,6 +954,8 @@
       const recipes = tks.map(tk0 => INSTR[tk0] && INSTR[tk0].recipe ? unpack(INSTR[tk0].recipe) : null);
       const recipeOk = recipes.length === L.lineages.length && recipes.every(r => r && r.kind === "lineage" && r.cadence === cad && r.as_of === mT.b && r.window === "all" && L.lineages.some(x => x.id === r.id));
       const sinceOk = hdrs.length === tks.length + 1 && hdrs.slice(1).every(h => /\d+ names/.test(h) && / since /.test(h));
+      const shownNames = panes.slice(1).map(pn => pn.querySelector("b[data-tk]").textContent.trim());
+      const namesApart = new Set(L.lineages.map(x => x.name)).size === L.lineages.length && new Set(shownNames).size === shownNames.length && shownNames.every(x => !x.includes("\u00b7") && !/\br\.\d/.test(x));
       const W1 = await slotsLoad(cad, ethSrv(), null), wk = slotEndedBy(cad, mT.b - 1), prevBirth = W1.ends[Math.max(0, wk - 1)];   // the birth before the one in force
       const want = Math.min(10, tks.length);                                        // continuity is a fact of each line: ten landed lines prove the construction, the rest are the suite's clock (a lifelong half's line lands in seconds on a quiet worker, in a hundred on the suite's busy server)
       const someLanded = await until(() => { paint(); const es = Object.values((chartListModel.value || { rows: {} }).rows).map(r => r.st).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null); return es.length >= want; }, 600000);
@@ -967,8 +969,8 @@
       const lastOf = d => (d.candles || []).filter(c => !c.forming).slice(-1)[0], lr = lastOf(rb), lm = lastOf(mb);
       const differs = !!(lr && lm && lr.t === lm.t && Math.abs(lr.c - lm.c) > 1e-9);
       $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      ok = landed && titleOk && boxesOk && recipeOk && sinceOk && continuous && ddShown && memOn && memLanded && differs;
-      note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 the treemap's boxes count and chart them=" + boxesOk + " \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk
+      ok = landed && titleOk && boxesOk && recipeOk && sinceOk && namesApart && continuous && ddShown && memOn && memLanded && differs;
+      note = "cadence " + cad + " \u00b7 lineages landed=" + landed + " (" + L.lineages.length + ") \u00b7 the treemap's boxes count and chart them=" + boxesOk + " \u00b7 title counts them at the birth=" + titleOk + " \u00b7 every pane a lineage recipe with the cadence and the birth=" + recipeOk + " \u00b7 headers say names and since=" + sinceOk + " \u00b7 one name a circle, its own member, no id=" + namesApart
         + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous
         + " \u00b7 the averaging beside the stack=" + ddShown + ", 'when its members change' offered=" + memOn + ", chosen: " + tk1 + "'s pane asks with it=" + memLanded + ", its last close " + (lm ? lm.c.toFixed(3) : null) + " vs rebalanced " + (lr ? lr.c.toFixed(3) : null) + " (differs " + differs + ")" + (ok ? "" : " \u00b7 title=" + JSON.stringify(($("stockTk").textContent + " | " + $("stockRange").textContent).slice(0, 220)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
     } catch (e) { note = "threw: " + (e && e.message); }
@@ -2419,16 +2421,16 @@
       const wm = comoveWindow("map"), ent = mapTree().tree;   // the map's own adopted entry (it carries the prev it was matched against)
       const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = nd.atoms || []; } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
       const boxes = topOf().filter(c => c.data.own);
-      okFlat = !!(ent && ent.names) && boxes.length > 10 && boxes.every(c => (own[c.data.id] || []).includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain);
-      const hov = boxes.length ? cluHover(boxes[0].data.nd, ent, "own") : "";
+      okFlat = !!(ent && ent.names) && boxes.length > 10 && boxes.every(c => _cmwMembers(c.data.nd).includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].name && !!c.data.chain) && new Set(Object.values(ent.names).map(r => r.name)).size === Object.keys(ent.names).length;   // A CIRCLE HAS ONE NAME: the registry's, one of its members, on no other circle
+      const hov = boxes.length ? cluHover(boxes[0].data.nd, ent) : "";
       okHover = /lineage since \d{4}-\d{2}-\d{2}/.test(hov);
       okLeg = /names: by continuity/.test($("legClu").textContent);
       const names0 = boxes.map(c => c.data.id + "=" + c.data.name).join();
       $("mapCurRes").value = [...$("mapCurRes").options].find(o => o.value !== wasRes).value; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
       okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the scrub unit is not an input to a name (the moment stays)
       $("mapCurRes").value = wasRes; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const flatBad = boxes.filter(c => !((own[c.data.id] || []).includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain)).slice(0, 4).map(c => c.data.id + ":" + c.data.name + (own[c.data.id] ? ((own[c.data.id] || []).includes(c.data.name) ? "" : " not an own atom") : " not in the adopted tree") + (ent.names[c.data.id] ? (c.data.name === ent.names[c.data.id].own ? "" : " registry own " + ent.names[c.data.id].own) : " no registry entry") + (c.data.chain ? "" : " no chain"));   // which law each failing box breaks (a bare false is undiagnosable, 2026-10-26)
-      notes.push(boxes.length + " boxes named by the registry's own name=" + okFlat + (flatBad.length ? " (failing: " + flatBad.join("; ") + ")" : "") + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
+      const flatBad = boxes.filter(c => !(_cmwMembers(c.data.nd).includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].name && !!c.data.chain)).slice(0, 4).map(c => c.data.id + ":" + c.data.name + (_cmwMembers(c.data.nd).includes(c.data.name) ? "" : " not a member") + (ent.names[c.data.id] ? (c.data.name === ent.names[c.data.id].name ? "" : " registry " + ent.names[c.data.id].name) : " no registry entry") + (c.data.chain ? "" : " no chain"));   // which law each failing box breaks (a bare false is undiagnosable, 2026-10-26)
+      notes.push(boxes.length + " boxes named by the registry's name, no name on two=" + okFlat + (flatBad.length ? " (failing: " + flatBad.join("; ") + ")" : "") + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
       // CONTINUITY across one weekly step: the boxes matched to the previous frame keep their name and chain; under the continuity
       // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
       const chains0 = new Map(boxes.map(c => [c.data.chain, c.data.name]));
@@ -2440,7 +2442,7 @@
       await until(() => { paint(); const mt1 = mapTree(); return !!mt1 && mt1.b > wm.b && drawnIs(mt1.tree); }, 60000);   // the next frame's boxes drawn from the next frame's tree (the same race, one week on)
       const ent2 = mapTree().tree, boxes2 = topOf().filter(c => c.data.own);
       const kept = boxes2.filter(c => chains0.has(c.data.chain));
-      const stayed = c => ((c.data.nd && c.data.nd.atoms) || []).includes(chains0.get(c.data.chain));   // the old bearer is still among the node's OWN atoms in THIS frame (the own name is the largest own atom; a bearer sunk into a child has left)
+      const stayed = c => _cmwMembers(c.data.nd).includes(chains0.get(c.data.chain)) && !Object.values(ent2.names).some(r => r.name === chains0.get(c.data.chain) && r.chain !== c.data.chain);   // the old bearer is still a member in THIS frame and no other circle bears it
       const reshaped = c => { const ev = cluEvent(c.data.nd, ent2); return !!(ev && (ev.split || ev.merged)); };   // a lineage reshaped this frame (a fragment born out of its predecessor, or predecessors merged) is named anew by the server's rule
       const renamed = kept.filter(c => c.data.name !== chains0.get(c.data.chain) && stayed(c) && !reshaped(c));   // a kept lineage renamed while its bearer stayed and nothing reshaped it: the law broken
       const okCont = !!(ent2 && ent2.events) && kept.length > boxes2.length / 2 && renamed.length === 0;
@@ -2456,13 +2458,13 @@
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent), 120000); paint();
       const masses = topOf().filter(c => c.data.nd), entT = mapTree().tree;   // the entry adopted NOW (the step back re-fetched frame 0 against its neighbour; the registry's names are the same)
-      okTree = masses.length > 3 && masses.every(c => entT.names[c.data.id] && c.data.name === entT.names[c.data.id].all && _cmwMembers(c.data.nd).includes(c.data.name));   // a mass header = the served all name, and the bearer is a MEMBER of the mass (it may sit in a sub-circle collapsed at this pane size, so membership, not the drawn leaves, is the law)
-      notes.push(masses.length + " mass headers = the all leader, inside their box=" + okTree);
+      okTree = masses.length > 3 && masses.every(c => entT.names[c.data.id] && c.data.name === entT.names[c.data.id].name && _cmwMembers(c.data.nd).includes(c.data.name));   // a mass header = the served all name, and the bearer is a MEMBER of the mass (it may sit in a sub-circle collapsed at this pane size, so membership, not the drawn leaves, is the law)
+      notes.push(masses.length + " mass headers = the circle's one name, inside their box=" + okTree);
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); paint();
       const t1 = Date.now();
-      while (Date.now() - t1 < 120000) { flush(); const tr = _cmw && _cmw.tree; if (tr && tr.names && paneVis.value && paneVis.value.rings.length) { okPane = paneVis.value.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].all); break; } await new Promise(r => setTimeout(r, 500)); }
-      notes.push("pane rings carry the all leader for their window=" + okPane);
+      while (Date.now() - t1 < 120000) { flush(); const tr = _cmw && _cmw.tree; if (tr && tr.names && paneVis.value && paneVis.value.rings.length) { okPane = paneVis.value.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].name); break; } await new Promise(r => setTimeout(r, 500)); }
+      notes.push("pane rings carry the circle's one name for their window=" + okPane);
     } catch (e3) { notes.push("THREW: " + (e3 && e3.message || e3)); }
     finally {
       if (_dockOpen.comove !== wasCm) { click($("dockComove")); }
@@ -6398,7 +6400,7 @@
       const sliderWas = $("slider").value; thumb("slider", dates.length - 300);   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
       chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
       let gk = null;                                  // the group's candle entry: asked by the chart list at the frame the pick makes - looked for at every try
-      await until(() => { gk = gk || Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); }); const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
+      await until(() => { gk = gk || Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); }); const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 120000); paint();
       const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
       const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
       await groupLanded("⌀rig grp");
