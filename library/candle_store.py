@@ -71,6 +71,14 @@ NULL = -9223372036854775808
 LIMIT = 9.2e18
 _ROW = 8 * len(FIELDS)
 _LOCAL = threading.RLock()
+
+
+def _writes():
+    """This process's one writer of the store, its wait named in the asking ask's line (derivations.named)."""
+    import derivations as _dv
+    return _dv.named(_LOCAL, "the store's writes")
+
+
 _MS = 1_000_000                                   # nanoseconds in a millisecond: Polygon stamps in milliseconds
 
 
@@ -97,14 +105,23 @@ def archive_size(size):
     return hit
 
 
+_SIZES = {}                                       # str(root) -> (when it was read, the sizes): the folders of the archive, asked of the disk at most a minute apart (2026-11-04: a pass over 521 names asked it 15,000 times, 47,000 file checks, half a clock's step at the live edge)
+
+
 def sizes(arch=None):
     """The size values the archive holds packs of (Polygon's records, named as sizes)."""
     root = Path(arch) if arch is not None else paths.ARCHIVE
+    hit = _SIZES.get(str(root))
+    now = time.monotonic()
+    if hit is not None and now - hit[0] < 60.0:
+        return hit[1]
     out = []
     for k, v in pf.SIZES.items():
         if (root / k).exists():
             out.append(XT.size_named(*v))
-    return sorted(out)
+    out = sorted(out)
+    _SIZES[str(root)] = (now, out)
+    return out
 
 
 def published(size, arch=None):
@@ -255,7 +272,7 @@ def refresh(size, scope, arch=None, root=None):
     h = _head(path) if path.exists() else None
     if h is not None and h["pack_bytes"] == pb:
         return h
-    with _LOCAL, fileio.FileLock(path.with_suffix(".lock")):
+    with _writes(), fileio.FileLock(path.with_suffix(".lock")):
         h = _head(path) if path.exists() else None
         frames = arc.frames(asz, scope, arch)
         if h is not None and h["pack_bytes"] == pb:
@@ -350,7 +367,7 @@ def _refresh_kept(size, scope, arch, root):
     h = _head(path) if path.exists() else None
     if current(h):
         return h
-    with _LOCAL, fileio.FileLock(path.with_suffix(".lock")):
+    with _writes(), fileio.FileLock(path.with_suffix(".lock")):
         h = _head(path) if path.exists() else None
         if current(h):
             return h
@@ -527,7 +544,7 @@ def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=Non
     refresh(size, scope, arch, root)                                   # the file brought up to its pack first (a name read for the first time has no file yet)
     path = path_of(size, scope, root)
     since = int(since)
-    with _LOCAL, fileio.FileLock(path.with_suffix(".lock")):
+    with _writes(), fileio.FileLock(path.with_suffix(".lock")):
         h = _head(path) if path.exists() else None
         if h is None:
             hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": 0, "frames": 0,
@@ -626,7 +643,7 @@ def refresh_market(size, arch=None, root=None, progress=None):
     if st["pack_bytes"] == pb:
         return st
     cal = XT.Calendar.xnys()
-    with _LOCAL, fileio.FileLock(sp.with_suffix(".lock")):
+    with _writes(), fileio.FileLock(sp.with_suffix(".lock")):
         st = _read_state(sp)
         if st["pack_bytes"] == pb:
             return st
@@ -679,7 +696,7 @@ def refresh_market(size, arch=None, root=None, progress=None):
 def _rebuild_one(size, scope, arch=None, root=None):
     """One security's file of a whole-market size written again from every session the pack holds (a file of another format)."""
     mk, asz = pf.MARKET, archive_size(size)
-    with _LOCAL, fileio.FileLock(_mstate_path(size, root).with_suffix(".lock")):
+    with _writes(), fileio.FileLock(_mstate_path(size, root).with_suffix(".lock")):
         held = arc.held(asz, mk, arch)
         fr = arc.frames(asz, mk, arch)
         cands = []

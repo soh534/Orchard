@@ -80,7 +80,8 @@ def universe(kind="sp500", floor=dq.FLOOR):
     u = _UNI.get(key)
     if u is not None:
         return u
-    with _UNI_LOCK:                                  # a concurrent asker waits for the build in progress, then reads it
+    import derivations as _dv
+    with _dv.named(_UNI_LOCK, "the universe's build"):   # a concurrent asker waits for the build in progress, then reads it
         u = _UNI.get(key)
         if u is not None:
             return u

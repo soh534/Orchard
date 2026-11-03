@@ -4,9 +4,9 @@ The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
   world.build()  the securities' facts and the world matrix (.local/derived/world) from the store, when the store or a fact cache moved past them
   audit_data.run()       the data audit's verdict (viz/.data_audit.json)
-serve.py calls main() on every page load and every 5 minutes. main() never blocks: it starts ONE
-background worker (sync -> build -> audit) if none is running, then writes the status. A cold machine
-and a machine one session behind take the same path — the worker just has more to do, and the status
+serve.py calls main() on every page load and every 5 minutes. main() never blocks: it starts the
+refresh's own process if none runs and asks it for a pass (sync -> build -> audit). A cold machine
+and a machine one session behind take the same path — the pass just has more to do, and the status
 shows real counts while it does.
 
 STATUS IS DERIVED, NEVER ASSERTED (viz/.data_status.json, served by /datastatus): every write reads
@@ -20,6 +20,7 @@ Nothing here raises to the caller: an exception is a status, not a crash.
 import datetime as _dt
 import json as _json
 import os as _os
+import subprocess
 import sys
 import threading
 
@@ -42,9 +43,8 @@ import paths  # noqa: E402
 import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
-PORT = None                                     # the serving worker's port (serve.py sets it): where the saved strategies' books are asked
 
-_w = {"lock": threading.Lock(), "thread": None, "phase": None, "prog": None, "started": None,
+_w = {"lock": threading.Lock(), "process": None, "phase": None, "prog": None, "started": None,
       "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
 
 
@@ -188,16 +188,13 @@ def _worker():
 def _books(log):
     """THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD (2026-11-03: a universe strategy's book took minutes at its first ask
     after every world rebuild - the first chart opened waited for it). Every saved strategy over a universe whose words name their own
-    candles (rule_strategy.own_res) is asked of this server's /book once the world stands: the engine's child makes the book and keeps it,
-    and the first chart finds it. A strategy whose words read the chart's candles has a book per chart: the chart's to ask. A failure is
-    logged, never fatal."""
-    import urllib.parse
-    import urllib.request
+    candles (rule_strategy.own_res) is made here once the world stands, in the refresh's own process (this pass stood at 150
+    of 672 in the engine's child, beside the pane's runs and through a gate): kept on disk, the first chart finds it. A strategy whose words
+    read the chart's candles has a book per chart: the chart's to ask. A failure is logged, never fatal."""
     import rule_strategy as RS
     import rules as RL
     import saved_strategies as _ss
-    if PORT is None:
-        return
+    import strategy as _eng
     for name, recipe in _ss.every().items():
         u, spec = recipe.get("universe"), recipe.get("spec")
         if not isinstance(u, dict) or "list" in u or not spec:
@@ -209,11 +206,7 @@ def _books(log):
             if own is None:
                 log("the book of %r: its words read the chart's candles - the chart's to ask" % name)
                 continue
-            url = "http://127.0.0.1:%d/book?%s" % (PORT, urllib.parse.urlencode({"spec": spec, "res": own, "job": "world-books"}))
-            with urllib.request.urlopen(url, timeout=3600) as r:
-                d = _json.loads(r.read().decode("utf-8"))
-            if d.get("error"):
-                raise ValueError(d["error"])
+            d = _eng.book_fills(spec, own)
             log("the book of %r stands: %d instruments, %d trades, %.0f s" % (name, len(d.get("instruments") or []), sum(len(v) for v in (d.get("fills") or {}).values()), _time.time() - t0))
         except Exception as ex:
             log("the book of %r: %s: %s" % (name, type(ex).__name__, str(ex)[:160]))
@@ -235,21 +228,55 @@ def _cubes():
 
 
 def main():
-    """Start the worker if none runs; write the status. Never blocks, never raises. THE ONE PLACE A PASS STARTS (a page load, the
-    server's 5-minute cadence, the server's start). A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing
-    the data work writes while it runs."""
-    try:
-        import ingest
-        ingest.ensure_members_mirror()             # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: edgar_status -> fact_universe reads a mirror the sync's own step 0 had not written yet)
-    except Exception as e:
-        note_error("members mirror", e)
+    """THE REFRESH IS ITS OWN PROCESS (2026-11-04, the machine's map: Python held the serving worker's interpreter lock at 764 of 1500 sampled
+    instants, nearly all of them this pass's loops, 18 of them serving asks; every ask the worker relays waited beside it): start it if none
+    runs and ask it for a pass. Never blocks, never raises. THE ONE PLACE A PASS IS ASKED FOR (a page load, the server's 5-minute cadence, the
+    server's start). A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing the data work writes while it
+    runs; below normal priority neither the gate nor a page waits for its CPU. Its pipe is its leash: the worker gone, it ends."""
     with _w["lock"]:
-        t = _w["thread"]
-        if t is None or not t.is_alive():
-            t = threading.Thread(target=_worker, name="data-refresh", daemon=True)
-            _w["thread"] = t
-            t.start()
-    write_status()
+        if not STATUS.exists():
+            write_status()                             # /datastatus reads the file (served): it exists before the first page asks
+        p = _w["process"]
+        if p is not None and p.poll() is not None:
+            note_error("the refresh's process", RuntimeError("it ended with code %s, started again" % p.returncode))   # a process that keeps ending is said in the status, never only in a log
+        if p is None or p.poll() is not None:
+            p = _w["process"] = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--process"], stdin=subprocess.PIPE, cwd=str(HERE),
+                                                 creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if _os.name == "nt" else 0)
+        try:
+            p.stdin.write(b"pass\n")
+            p.stdin.flush()
+        except OSError as e:                           # it ended between the two lines: the next ask starts it again
+            note_error("the refresh's process", e)
+
+
+def served():
+    """What /datastatus answers where the refresh runs: the status its process last derived and wrote."""
+    return fileio.read_json(STATUS)
+
+
+def _passes(asked):
+    """One pass at a time, each when asked; an ask while a pass runs is that pass."""
+    while True:
+        asked.wait()
+        try:
+            import ingest
+            ingest.ensure_members_mirror()             # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: edgar_status -> fact_universe reads a mirror the sync's own step 0 had not written yet)
+        except Exception as e:
+            note_error("members mirror", e)
+        _worker()
+        asked.clear()
+
+
+def _process():
+    """The refresh's own process (main): each line on its pipe an ask for a pass, the pipe's end the worker's end."""
+    asked = threading.Event()
+
+    def pipe():
+        for _line in sys.stdin.buffer:
+            asked.set()
+        _os._exit(0)
+    threading.Thread(target=pipe, name="the worker's pipe", daemon=True).start()
+    _passes(asked)
 
 
 def note_error(where, e):
@@ -502,48 +529,96 @@ def _selftest():
             pass
         STATUS = real_status
     # THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: every saved strategy over a universe whose words name their own candles is asked of
-    # this server's /book with that size; a list is no book, a strategy reading the chart's candles is the chart's to ask; an error is a line
-    import urllib.parse as _up
-    import urllib.request as _ur
+    # the engine with that size, in this process; a list is no book, a strategy reading the chart's candles is the chart's to ask; an error is a line
     import rules as RL
     import rule_strategy as RS
     import saved_strategies as _ss
-    global PORT
+    import strategy as _eng
     asks, lines = [], []
 
-    class _R:
-        def __init__(self, body):
-            self.body = body
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def read(self):
-            return self.body
-    was = (_ss.every, RL.decode, RS.own_res, _ur.urlopen, PORT)
+    def made(spec, res):
+        asks.append((spec, res))
+        if spec == "rule:e":
+            raise ValueError("no such universe")
+        return {"instruments": ["A", "B"], "fills": {"A": [1, 2]}}
+    was = (_ss.every, RL.decode, RS.own_res, _eng.book_fills)
     try:
         _ss.every = lambda path=None: {"u": {"universe": {"kind": "sp500"}, "spec": "rule:u"}, "l": {"universe": {"list": ["QQQ"]}, "spec": "rule:l"},
                                        "c": {"universe": {"kind": "world"}, "spec": "rule:c"}, "g": {"universe": {"lineages": {}, "avg": "rebal"}, "spec": "rule:g"},
                                        "e": {"universe": {"kind": "sp500"}, "spec": "rule:e"}}
         RL.decode = lambda spec: {"own": {"rule:u": "1D", "rule:c": None, "rule:g": "4h", "rule:e": "1D"}[spec]}
         RS.own_res = lambda rule: rule["own"]
-        _ur.urlopen = lambda url, timeout=None: asks.append(url) or _R(b'{"error": "no such universe"}' if "rule%3Ae" in url else b'{"instruments": ["A", "B"], "fills": {"A": [1, 2]}}')
-        PORT = 8999
+        _eng.book_fills = made
         _books(lines.append)
     finally:
-        _ss.every, RL.decode, RS.own_res, _ur.urlopen, PORT = was
-    qs = sorted(((dict((k, v[0]) for k, v in _up.parse_qs(_up.urlparse(u).query).items()), _up.urlparse(u).netloc) for u in asks), key=lambda x: x[0]["spec"])
-    ok = qs == [({"spec": "rule:e", "res": "1D", "job": "world-books"}, "127.0.0.1:8999"), ({"spec": "rule:g", "res": "4h", "job": "world-books"}, "127.0.0.1:8999"),
-                ({"spec": "rule:u", "res": "1D", "job": "world-books"}, "127.0.0.1:8999")] \
+        _ss.every, RL.decode, RS.own_res, _eng.book_fills = was
+    ok = sorted(asks) == [("rule:e", "1D"), ("rule:g", "4h"), ("rule:u", "1D")] \
         and sum("stands: 2 instruments, 2 trades" in ln for ln in lines) == 2 and any("'c'" in ln and "the chart's to ask" in ln for ln in lines) \
         and any("'e'" in ln and "no such universe" in ln for ln in lines) and not any("'l'" in ln for ln in lines)
-    print(("PASS  " if ok else "FAIL  ") + "THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: the universe strategies asked of this server's /book at their own size (u at 1D, g the lifelong clusters at 4h), "
-          "a list never, a strategy reading the chart's candles said to be the chart's to ask, a refused book a line", (qs, lines) if not ok else "")
+    print(("PASS  " if ok else "FAIL  ") + "THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: the universe strategies made by the engine in this process at their own size (u at 1D, g the lifelong clusters at 4h), "
+          "a list never, a strategy reading the chart's candles said to be the chart's to ask, a refused book a line", (asks, lines) if not ok else "")
     if not ok:
         fails.append("books")
+    code = ("import sys; sys.argv = ['refresh.py']; import refresh, ingest; ingest.ensure_members_mirror = lambda: None; n = [0]\n"
+            "def one():\n    n[0] += 1; print('pass', n[0], flush=True)\n"
+            "refresh._worker = one; refresh._process()\n")
+    pr = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=str(HERE), text=True,
+                          creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if _os.name == "nt" else 0)
+    pr.stdin.write("pass\n")
+    pr.stdin.flush()
+    first = pr.stdout.readline().strip()
+    pr.stdin.write("pass\n")
+    pr.stdin.flush()
+    second = pr.stdout.readline().strip()
+    pr.stdin.close()
+    try:
+        ended = pr.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        pr.kill()
+        ended = None
+    ok = first == "pass 1" and second == "pass 2" and ended == 0
+    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process over its real pipe: each ask a pass, and the worker's end (the pipe's end) ends it", (first, second, ended) if not ok else "")
+    if not ok:
+        fails.append("the process")
+    spawned, wrote = [], []
+
+    class _Child:
+        code = None
+
+        def __init__(self, cmd, **kw):
+            spawned.append(cmd)
+            self.stdin = self
+
+        def poll(self):
+            return self.code
+
+        def write(self, b):
+            wrote.append(b)
+
+        def flush(self):
+            pass
+    was_pop, was_status, was_p = subprocess.Popen, STATUS, _w["process"]
+    try:
+        import tempfile
+        STATUS = Path(tempfile.mkdtemp(prefix="orchard-refresh-")) / "status.json"
+        subprocess.Popen = _Child
+        _w["process"] = None
+        main()
+        main()
+        one_child = len(spawned) == 1 and len(wrote) == 2 and "--process" in spawned[0]
+        had_file = served().get("state") is not None
+        _w["process"].code = 1
+        _w["process"].returncode = 1
+        main()
+        again = len(spawned) == 2 and len(wrote) == 3 and "ended with code 1" in str(_w["error"])
+        _w["error"] = None
+    finally:
+        subprocess.Popen, _w["process"] = was_pop, was_p
+        STATUS = was_status
+    ok = one_child and had_file and again
+    print(("PASS  " if ok else "FAIL  ") + "main(): one process however often it is asked, each ask a line on its pipe, a process that ended started again; the status file stands before any page asks, and served() reads it", (spawned, wrote) if not ok else "")
+    if not ok:
+        fails.append("main")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 
@@ -554,9 +629,7 @@ if __name__ == "__main__":
     if "--status" in sys.argv:
         print(_json.dumps(status(), indent=1))
         sys.exit(0)
-    main()
-    t = _w["thread"]
-    if t is not None:
-        while t.is_alive():                                     # the CLI waits for the pass so its output is complete
-            _time.sleep(0.5)
+    if "--process" in sys.argv:
+        _process()
+    _worker()                                                   # the CLI: one pass here, its output complete when it ends
     print(_json.dumps(status(), indent=1))

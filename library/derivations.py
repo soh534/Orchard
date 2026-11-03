@@ -62,7 +62,7 @@ import time as _time
 def _prog(job, done, total):
     if job:
         if job in _CANCELLED:
-            raise JobCancelled(job, _CANCELLED.pop(job, None))   # one-shot: the raise consumes the cancellation, and carries its moment
+            raise JobCancelled(job, _CANCELLED.get(job))   # carries its moment; a cancel stands until its ask ends (_progdone): a pool's thread that sees it first does not take it from the ask (2026-11-04: a cancel seen first by a helper left the ask working 290 s)
         _PROGRESS[job] = (int(done), int(total), None)
 
 
@@ -91,6 +91,40 @@ _TL = _threading.local()                           # THE ROUTE'S JOB, BOUND TO I
                                                    # an indicator walk, a stop walk, the backtest's day loop - reports and is cancellable with no plumbing through the calls
 
 
+def waits_into(d):
+    """THE ASK'S WAITS, BY NAME (2026-11-04, the machine's map): what this thread's ask waited for from here on, added into `d`; None: nothing kept."""
+    _TL.waits = d
+
+
+def waited(name, seconds):
+    d = getattr(_TL, "waits", None)
+    if d is not None and seconds >= 0.001:
+        d[name] = d.get(name, 0.0) + seconds
+
+
+import fileio as _fileio
+_fileio.WAITED = waited
+
+
+class named:
+    """A lock an ask may wait long for, its wait under a name in the ask's log line and cancellable (a cancelled ask stops waiting at once)."""
+
+    def __init__(self, lock, name):
+        self.lock, self.name = lock, name
+
+    def __enter__(self):
+        t0 = _time.perf_counter()
+        try:
+            while not self.lock.acquire(timeout=0.2):
+                check()
+        finally:
+            waited(self.name, _time.perf_counter() - t0)
+        return self
+
+    def __exit__(self, *a):
+        self.lock.release()
+
+
 class one_build:
     """ONE BUILD PER KEY PER PROCESS, its wait cancellable (2026-09-06 in the co-move module; one definition since 2026-10-31 for the measures,
     the trees, the chain aliases and the groupings' tables): the key's lock, taken with the asking job's cancel checked while it waits (a
@@ -108,12 +142,15 @@ class one_build:
             ent = one_build._locks.setdefault(self.key, [_threading.Lock(), 0])
             ent[1] += 1
         self.ent = ent
+        t0 = _time.perf_counter()
         try:
             while not ent[0].acquire(timeout=0.2):
                 check()
         except BaseException:
             self._leave()
             raise
+        finally:
+            waited(self.key[0] if isinstance(self.key, tuple) else self.key, _time.perf_counter() - t0)
         return self
 
     def __exit__(self, *a):
@@ -152,7 +189,7 @@ def check():
     """A checkpoint that reports no progress (a loop whose count means nothing to a bar): the raise alone when the bound job was cancelled."""
     job = getattr(_TL, "job", None)
     if job and job in _CANCELLED:
-        raise JobCancelled(job, _CANCELLED.pop(job, None))
+        raise JobCancelled(job, _CANCELLED.get(job))
 
 
 def is_cancelled(job):
@@ -507,15 +544,18 @@ def _m_pocpct(M, j0, j1, X):
         return np.where(ok, np.log(np.where(ok, px / np.where(ok, node, 1.0), 1.0)), np.nan)
 
 
-def _effort_rows(arr):
-    """Each candle's value / the median of the prior <= 20 existing candles (needs 8 prior) - the chart's effort tint, name x candle; NaN
-    where unknown. The median is the upper middle of the sorted prior values (the browser's a[len>>1])."""
+def _effort_rows(arr, j0=0):
+    """Each candle from the slot j0 on: its value / the median of the prior <= 20 existing candles (needs 8 prior) - the chart's effort
+    tint, name x candle; NaN where unknown and before j0 (2026-11-04: a window's surge counted every candle of the name's whole history, 6
+    of the List's 8 seconds at each moment, and read 21 of them). The median is the upper middle of the sorted prior values (the browser's
+    a[len>>1])."""
     n, L = arr.shape
     out = np.full((n, L), np.nan)
     for i in range(n):
+        check()
         idx = np.flatnonzero(np.isfinite(arr[i]))
         x = arr[i, idx]
-        for p in range(8, len(x)):
+        for p in range(max(8, int(np.searchsorted(idx, j0))), len(x)):
             buf = x[max(0, p - 20):p]
             med = float(np.sort(buf)[len(buf) // 2])
             if med > 0:
@@ -544,7 +584,7 @@ def _peaks(eff, j0, j1):
 
 def _m_dvspike(M, j0, j1, X):
     """The window's loudest single candle's DOLLAR volume vs the name's own prior-20-candle median (the List's surge, one definition)."""
-    pk, _at = _peaks(_effort_rows(_dollar_series(M, 0, j1)), j0, j1)
+    pk, _at = _peaks(_effort_rows(_dollar_series(M, 0, j1), j0), j0, j1)
     return pk
 
 
@@ -1051,8 +1091,8 @@ def _rankrows(M, j0, j1, X, job=None):
     P = (j0 - 1) - M.slots(_units_back(X.cal, int(M.starts[j0 - 1]), 250, "1D", X.parts), X.b)[0] if j0 >= 1 else 0   # the candles of the 250 trading days before the base candle
     w = j1 - j0
     dser = _dollar_series(M, 0, j1)
-    pk_d, at_d = _peaks(_effort_rows(dser), j0, j1)
-    pk_v, at_v = _peaks(_effort_rows(v_all), j0, j1)
+    pk_d, at_d = _peaks(_effort_rows(dser, j0), j0, j1)
+    pk_v, at_v = _peaks(_effort_rows(v_all, j0), j0, j1)
     out = {}
     base = c[:, j0 - 1] if j0 >= 1 else np.full(M.n, np.nan)
     for i, t in enumerate(M.ids):
@@ -1257,6 +1297,26 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     [t.join() for t in ts]
     chk(len(built) == 1 and len(got) == 8 and all(g is got[0] for g in got) and ("rig", 1) not in one_build._locks,
         "one build per key: eight askers at once, one build, every asker the same value; the key's entry gone after")
+    arr_ = np.array([[1.0, 2, 3, 4, 5, 6, np.nan, 8, 9, 10, 11, 12, 13, 14], [2.0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, np.nan, 4, 8]])
+    chk(np.array_equal(_effort_rows(arr_, 10)[:, 10:], _effort_rows(arr_)[:, 10:], equal_nan=True) and np.isnan(_effort_rows(arr_, 10)[:, :10]).all() and np.isfinite(_effort_rows(arr_)[:, :10]).any(),
+        "a window's surge: the candles from the window's first slot read the prior candles of the whole history, the same values as counting every candle, nothing before them counted")
+    bind("rig-standing")
+    cancel_job("rig-standing")
+    seen = 0
+    for _ in range(2):
+        try:
+            check()
+        except JobCancelled:
+            seen += 1
+    _progdone("rig-standing")
+    still = False
+    try:
+        bind("rig-standing")
+        check()
+        still = True
+    finally:
+        bind(None)
+    chk(seen == 2 and still, "a cancel stands until its ask ends: every thread of the ask sees it, however many saw it first; the ask's end clears it, so the id may come again")
     stopped, holding = [], _th2.Event()
 
     def builder():

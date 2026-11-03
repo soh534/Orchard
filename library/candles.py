@@ -1019,7 +1019,7 @@ def _held(size, scope, a, b, progress=None):
     import ingest
     with _ASKING_GUARD:
         lk = _ASKING.setdefault((size, scope), threading.Lock())
-    with lk:
+    with __import__('derivations').named(lk, "a cold name's ask"):
         if ingest.candle_work(size, [(scope, a, b)], kinds=("missing",)):
             import derivations as _dv
             prog = (lambda k, n, ph: progress(k, n)) if progress is not None else (lambda k, n, ph: _dv.tick(k, n))   # a cold ask reports to the asking job and stops with it
@@ -1041,7 +1041,7 @@ def _live(size, scope):
         return ny
     with _ASKING_GUARD:
         lk = _ASKING.setdefault(("live", size, scope), threading.Lock())
-    with lk:
+    with __import__('derivations').named(lk, "a name's live tail"):
         if not fresh():
             try:
                 ingest.live_tail(size, scope, _cal())
@@ -1108,7 +1108,7 @@ def live_ahead(sids, size, workers=16):
     500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies share the market's one reply."""
     if XT.frozen():
         return                                              # THE FROZEN WORLD: nothing is asked of the feed
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
     import candle_store as cs
     ds = dq._load()
     cal = _cal()
@@ -1123,8 +1123,29 @@ def live_ahead(sids, size, workers=16):
             if XT.nests(cal, r_size, size):
                 jobs.append((r_size, lab.replace("-", ".")))
                 break
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        list(ex.map(lambda j: _live(*j), jobs))
+    import derivations as _dv
+    job = _dv.current()
+
+    def one(j):                                             # the asking job on this thread too: a cancelled ask takes no more names
+        _dv.bind(job)
+        try:
+            _dv.check()
+            _live(*j)
+        finally:
+            _dv.bind(None)
+    ex = ThreadPoolExecutor(max_workers=workers)
+    t0 = time.perf_counter()
+    try:
+        for f in [ex.submit(one, j) for j in jobs]:
+            while True:
+                try:
+                    f.result(timeout=0.2)
+                    break
+                except FutureTimeout:
+                    _dv.check()
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)        # a cancelled ask waits for no name: one under way ends by itself
+        _dv.waited("the names' live tails", time.perf_counter() - t0)
 
 
 def _accessor_selftest(chk):
