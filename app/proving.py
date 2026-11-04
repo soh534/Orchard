@@ -28,7 +28,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env as _env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 
-import lines
 import paths
 
 KEPT = paths.PROVING / "kept"
@@ -60,12 +59,11 @@ def prepare(state, root):
     strat, mixes, bdefs = state / "strategies.json", state / "mixes.json", state / "books_defs"
     strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
     mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
-    lns = state / "lines.json"                                     # the saved lines as the machine has them, then what this code ships beside them (lines.merge, as a server's start does: a standing server has started already)
+    lns = state / "lines.json"
     if paths.LINES.exists():
         lns.write_text(paths.LINES.read_text(encoding="utf-8"), encoding="utf-8")
     elif lns.exists():
         lns.unlink()
-    lines.merge(lns)
     bdefs.mkdir(parents=True, exist_ok=True)
     for f in bdefs.glob("*.json"):
         f.unlink()

@@ -3045,8 +3045,6 @@ def _warm_world():
 def _serve():
     """The serving process itself — a worker under a supervisor, or a lone --no-reload process."""
     _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
-    import lines as _lines
-    _lines.merge()          # THE SAVED LINES' STORE AT EVERY SERVER START (2026-11-04): created from the seed when absent, else what the seed adds; before any child reads it
     Thread(target=_warm_world, daemon=True).start()   # the worker warms itself too (its /members and /slots read the same world)
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("", PORT), handler)
