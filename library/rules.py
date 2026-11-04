@@ -188,8 +188,9 @@ def _measures_of(core, sec):
     if name in ("group", "gvalue"):                             # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
         import group_facts as _gf
         sp = _gf.split(core)
-        if sp and sp[0] == "gvalue":                            # a line it takes from its members measures what that line measures
-            return measures(sp[2], sec)
+        if sp and sp[0] == "gvalue":                            # a line it takes from its members measures what that line measures; a price is its own line's, comparable with its own averages alone
+            m_ = measures(sp[2], sec)
+            return ("group", _gf._g.tag(sp[1])) if (m_ and m_[0] == "price") else m_
         return ("group", _gf._g.tag(sp[1])) if sp else None
     if name in AVERAGES_OF_DOLLARS:
         return ("dollars",)
@@ -198,8 +199,6 @@ def _measures_of(core, sec):
     if name in CANDLE_PARTS and inner is None:
         what, own = CANDLE_PARTS[name]
         return (what, sec) if own else (what,)
-    if name == "open" and inner is not None:                    # a group's own open (open(group~g<T>), 2026-11-04): it measures what its line does
-        return measures(inner, sec)
     if name in PRICE_LINES:                                     # an average measures what its source measures (2026-10-15): the price, or the line it is of
         if inner is None:
             return ("price", sec)
@@ -954,7 +953,7 @@ def _selftest():
     import groups as _grp
     GT_ = _grp.tag({"g": "sector", "set": "sp500"})
     bare_ = "group" + GT_ + "~s/1D"
-    over_ = "sma:50(group" + GT_ + ")~s/1D"
+    over_ = "gvalue" + GT_ + "(sma:50)~s/1D"
 
     def row_(src, obj):
         try:

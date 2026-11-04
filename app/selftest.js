@@ -5342,7 +5342,7 @@
       const asked = indRequests(0, 10, selectedTicker).some(q => q.d === added[0] && q.spec === spec && q.kind === "pane") && homeOf(added[0]) === added[0].id, drawnIsRead = ownLine && asked;
       set(S, "sec", "grp:sector"); await until(() => { flush(); const os = el(S, "chip"); return !!os; }, 10000); set(S, "chip", "machine:sma");
       await until(() => { flush(); return !!refSpec(d.rule.sell[0].while[0]); }, 20000);
-      const overLine = refSpec(d.rule.sell[0].while[0]) === "sma:" + lineById(d.rule.sell[0].while[0].chip).period + "(group" + grpTag(row().grp) + ")";
+      const overLine = refSpec(d.rule.sell[0].while[0]) === "gvalue" + grpTag(row().grp) + "(sma:" + lineById(d.rule.sell[0].while[0].chip).period + ")";
       set(P, "what", "above"); await until(() => { flush(); return !!el(P, "num"); }, 10000); set(P, "num", "0"); set("buy.0", "exec", "next_open");
       set(S, "chip", "savedline:netflow");
       const sRow = () => d.rule.sell[0].while[0];
@@ -6043,7 +6043,7 @@
       await until(() => { flush(); return [...el(P, "obj").options].some(o => o.value === String(g50.id)); }, 20000);
       const objO = [...el(P, "obj").options].map(o => o.value), objOffered = objO.includes(String(g50.id)) && !objO.includes(String(r21.id)) && !objO.includes("candle") && !objO.includes("num");   // its bare line is its own base: no number against it
       set(P, "obj", String(g50.id));
-      const rc2 = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], objOk = objOffered && !!rc2.obj && refSpec(rc2.obj) === "sma:" + g50.period + "(group" + grpTag(rc2.grp) + ")" && new RegExp("its cluster .*'s SMA " + g50.period).test(refWords(rc2.obj)) && !!recipeOf(d).rule.buy[0].while[0].obj.grp;
+      const rc2 = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], objOk = objOffered && !!rc2.obj && refSpec(rc2.obj) === "gvalue" + grpTag(rc2.grp) + "(sma:" + g50.period + ")" && new RegExp("its cluster .*'s SMA " + g50.period).test(refWords(rc2.obj)) && !!recipeOf(d).rule.buy[0].while[0].obj.grp;
       set(P, "chip", String(g50.id)); await settle(P); set(P, "what", "above"); await settle(P);   // a machine over the line: a number and the line itself both say something against it
       await until(() => { flush(); return [...el(P, "obj").options].some(o => o.value === "gline"); }, 20000);
       const objM = [...el(P, "obj").options].map(o => o.value), machineOk = objM.includes("num") && objM.includes("gline");

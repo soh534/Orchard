@@ -11,7 +11,7 @@ would refuse. Everything the registry and the saved lines hold is here by constr
 
   subjects() -> {"stamp": moves when a saved line changes, "kinds": {kind: {"words", "subjects", "parts", "lines", "machines", "swings", "read_as", "book", "comparisons"}}, "grammar": the rule row's own words, "universes", "groupings"}; the tile's kind holds "measures" and "lines"
   of_name(t) -> which universes hold a name: {"sets": {universe: {"taken", "why" when not}}, "groups": {grouping: {"taken", "why" when not}}}: the membership a run reads
-  an item: {"key", "words", "taken": bool, "why" when it is not, "how": 'own' | 'line' | 'sum' | 'mean', "reads": 'c' | 'bar' | 'composite' (a machine), "rule": whether a rule can say it, "why_rule" when not, "family", "params", "rank": whether its place among its peers means anything, "why_rank" when not}
+  an item: {"key", "words", "taken": bool, "why" when it is not, "how": 'own' | 'line' | 'sum' | 'mean', "reads": 'c' | 'bar' | 'composite' (a machine), "rule": whether a rule can say it, "why_rule" when not, "row": whether a row reading the ticker's group can (a group's own chart draws what its value at a candle cannot yet), "not_yet" and "why_row" when not: the line is defined, the row does not read it so far, "family", "params", "rank": whether its place among its peers means anything, "why_rank" when not}
 
 Run: python subjects.py --selftest"""
 import hashlib
@@ -107,6 +107,12 @@ def _taken(kind, spec):
     return True, "line", None
 
 
+def _row_tag():
+    """A grouping, to ask the reader what a group's row reads: what a group takes is the line's, whichever group (rule_strategy.group_word)."""
+    import groups as GP
+    return GP.tag({"g": "sector", "set": "sp500"})
+
+
 def _item(kind, key, words, spec, params=None):
     """One thing a menu can offer, as this subject takes it."""
     ok, how, why = _taken(kind, spec)
@@ -123,6 +129,12 @@ def _item(kind, key, words, spec, params=None):
         out["family"] = RL.family(spec)
     else:
         out["why_rule"] = why_rule
+    if said and kind in ("group", "sector"):                 # a row reading the ticker's group, not the group's own chart: its value at the candle, one number
+        v = RS.vocabulary(RS.group_word(spec)["form"].replace("{T}", _row_tag()) + "~s/1D", "T")
+        out["row"] = v is not None and "refused" not in v
+        if not out["row"]:                                   # a line the group takes and a rule can say is defined: a row that cannot read it is a gap, not a meaning
+            out["not_yet"] = True
+            out["why_row"] = "not yet: " + (NO_WORDS if v is None else v["refused"])
     if said or how in ("sum", "mean", "line"):
         no = RL.rank_refusal(spec)
         out["rank"] = no is None
@@ -378,6 +390,20 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
                     ok = False
                     bad.append((kind, x["key"]))
     chk("THE SET SAYS WHAT THE READER DOES: each taken in the language's own word, each not taken refused in the same words", ok, bad)
+    T0 = _row_tag()
+    unread = []
+    for kind in ("group", "sector"):
+        for sect, spec_of in (("parts", lambda k: k), ("lines", LN.usual), ("machines", _usual)):
+            for x in S[kind][sect]:
+                if x["taken"] and x.get("rule") and x.get("reads") != "composite":
+                    form = RS.group_word(spec_of(x["key"]))["form"].replace("{T}", T0)
+                    v = RS.vocabulary(form + "~s/1D", "T")
+                    reads = v is not None and "refused" not in v
+                    if reads != x["row"] or (not reads and (x.get("why_row") != "not yet: " + v["refused"] or not x.get("not_yet"))):
+                        unread.append((kind, x["key"], form.replace(T0, "~gT"), x["row"], v))
+    chk("WHAT A GROUP'S ROW IS SAID TO READ, THE READER READS, each in the one spelling the row writes (a ratio, a saved line, a nested machine among them)", not unread, unread[:4])
+    chk("...A GROUP'S OWN CHART DRAWS WHAT ITS VALUE AT A CANDLE CANNOT YET: MACD is defined, so a row of the ticker's group says not yet, never that it means nothing; net flow and a distance read on a row", by("group", "machines")["macd"]["taken"] and by("group", "machines")["macd"]["row"] is False and by("group", "machines")["macd"]["not_yet"] is True and by("group", "machines")["macd"]["why_row"].startswith("not yet: ") and by("group", "lines")["netflow"]["row"] and by("group", "lines")["smadist"]["row"], by("group", "machines")["macd"])
+    chk("...ONE SPELLING: a group's close is its line, every other line its value; a machine written over its line is refused", RS.group_word("close")["form"] == "group{T}" and RS.group_word("sma:50")["form"] == "gvalue{T}(sma:50)" and RS.group_word("close~/~sma:50")["form"] == "gvalue{T}(close~/~sma:50)" and RS.group_word("$smadist:50")["form"] == "gvalue{T}($smadist:50)" and "refused" in RS.vocabulary("sma:50(group" + T0 + ")~s/1D", "T"), RS.group_word("close~/~sma:50"))
     said_ok = [x for x in S["name"]["machines"] if x.get("rule")]
     chk("...what a rule is said to speak, it speaks", all(_rule(_usual(x["key"]))[0] and RL.family(_usual(x["key"])) == x["family"] for x in said_ok) and by("name", "machines")["boll"]["rule"] is False and by("name", "machines")["boll"]["why_rule"] == NO_WORDS, len(said_ok))
     print("RESULT:", "ALL PASS" if not fails else "FAIL")

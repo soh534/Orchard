@@ -435,13 +435,13 @@ def _sources(rule):
 
 def group_word(spec):
     """HOW A GROUP'S ROW TAKES A LINE, the one word the menu reads (2026-11-04): {"take": 'line' | 'sum' | 'mean', "form": the row's spec} or {"refused": the words}. The line must be one a rule can
-    read at all. What a group takes is the line's, whichever group, so one answer serves every group: the form holds {T} where the group's tag goes, where it lives left to the row: a line of prices
-    over the group's own line, any other the group's value of it."""
+    read at all. What a group takes is the line's, whichever group, so one answer serves every group: the form holds {T} where the group's tag goes, the one spelling of every line a group takes: its value of
+    that line, its close being its line itself."""
     try:
         take = RL.group_take(spec)
     except ValueError as e:
         return {"refused": str(e)}
-    return {"take": take, "form": "%s(group{T})" % spec if take == "line" else "gvalue{T}(%s)" % spec}
+    return {"take": take, "form": "group{T}" if spec == "close" else "gvalue{T}(%s)" % spec}
 
 
 def vocabulary(spec, chart=None):
@@ -1678,7 +1678,7 @@ def _selftest():
         got_gi = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
         got_ga = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
-        vg = vocabulary("sma:2(group" + GT + ")~s/1D", "T")
+        vg = vocabulary("gvalue" + GT + "(sma:2)~s/1D", "T")
         vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2(dollars))~s/1D", "T")["family"] == "rank"
     finally:
         _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = None; _grp.TREE = None
