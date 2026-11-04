@@ -968,9 +968,9 @@ def run(cfg):
         if _shares_of(cfg) != "one":
             cfg["ticker"] = ""                                         # A BOOK OVER ITS OWN UNIVERSE IS TESTED AS ITSELF (2026-11-03): the chart's name is not its subject, its benchmark the chosen one
         elif not cfg.get("ticker"):
-            raise ValueError("the Signal test of a chip trades one stock: pin one")
+            raise ValueError("the Signal test of an indicator trades one stock: pin one")
         elif cfg["ticker"].startswith("\u2300"):
-            raise ValueError("the Signal test of a chip trades one stock, and %s is a group's line" % cfg["ticker"].lstrip("\u2300"))
+            raise ValueError("the Signal test of an indicator trades one stock, and %s is a group's line" % cfg["ticker"].lstrip("\u2300"))
         elif cfg["ticker"] not in ds["by_t"]:
             raise dq.NoSuchSecurity(cfg["ticker"])
     books, halted, own = _engine_run(cfg)
@@ -1013,8 +1013,9 @@ def run(cfg):
     reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "res": cfg["res"],
              "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
     reply["instruments"] = by_instrument(out["legs"], led["pnl"])
-    if _lineage_lines(cfg) is not None:
-        reply["names"] = instrument_words(cfg, books)
+    lifelong = _lineage_lines(cfg) is not None
+    reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None)
+    if lifelong:
         reply["clustering"] = _lineage_clustering(cfg)
     return reply
 
@@ -1049,6 +1050,12 @@ def _lineage_clustering(cfg):
     return {k: g[k] for k in ("set", "window", "res", "cadence")}
 
 
+def run_names(legs, words=None):
+    """WHAT A RUN'S NAMES ARE SHOWN BY, served with the run (2026-11-05: a mix's holdings read 'XLP@2018-01-02'; the page holds records only of the names it charted): the ticker of every security its trades hold; an instrument that is no security by the words the run has for it."""
+    shown = dq.tickers_of({L["ticker"] for L in legs})
+    return {**{t: w for t, w in shown.items() if w}, **(words or {})}
+
+
 def instrument_words(cfg, books):
     """A LIFELONG CLUSTER'S TRADE IS NAMED BY ITS CLUSTER (2026-11-03): the words for every instrument a run over the lifelong clusters traded, served with the run."""
     import indicators as I
@@ -1059,6 +1066,17 @@ def instrument_words(cfg, books):
 
 
 # ---------------------------------------------------------------- selftest ------------------------------
+def _rig_run_names(chk):
+    """A run's names by hand: a security by its record's label, an instrument that is none by its words, a name twice once."""
+    was = dq.tickers_of
+    dq.tickers_of = lambda ids, ds=None: {t: {"A@1": "B"}.get(t) for t in ids}
+    try:
+        got = run_names([{"ticker": "A@1"}, {"ticker": "A@1"}, {"ticker": "~7"}], {"~7": "its cluster"})
+    finally:
+        dq.tickers_of = was
+    chk("A RUN'S NAMES ARE SERVED WITH IT: a security by its record's label, which need not be the ticker in its id; an instrument that is none by its words", got == {"A@1": "B", "~7": "its cluster"}, got)
+
+
 def _rig_by_instrument(chk):
     """Every name the trades held, by hand: X two trades, one open; Y one, a loss; Z one with no known gain."""
     L = lambda t, pct, why: {"ticker": t, "pct": pct, "why": why}
@@ -1104,6 +1122,7 @@ def _selftest():
             fails.append(name + (": " + str(detail) if detail else ""))
     _rig_year_months(chk)
     _rig_by_instrument(chk)
+    _rig_run_names(chk)
     px = [100, 100, 100, 110, 120, 100, 104, 108, 100, 100, 100, 100]
     N = len(px)
     G = _rig_grid(px)

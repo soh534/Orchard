@@ -333,6 +333,17 @@ def pair_rules(a, b, n, size, form):
     return holds(a, above, below), holds(b, below, above)
 
 
+def pairs_said(universe):
+    """WHAT EVERY PAIR OF A SET COSTS, in the words a menu states it (2026-11-05: S&P 500 offered with no words): its names and its pairs, each pair an account of its own - no number decides what may be picked."""
+    import selection as SEL
+    kept = dq._cache(dq._load(), "pairs_said")                              # a fact of a world, read once in it: the menu states every set's at each ask, and a universe's names walk the world's records
+    key = json.dumps(universe, sort_keys=True)
+    if key not in kept:
+        n = len(SEL.universe_names(universe))
+        kept[key] = "{:,} names, {:,} pairs".format(n, n * (n - 1) // 2)
+    return kept[key]
+
+
 def sleeves_of(M):
     """WHAT A MIX RUNS: each sleeve its name, its allocation, the rules it is made of and how its books share the money (None: as its rule says): a saved strategy's own, or a pair's two with one account."""
     import indicators as I
@@ -344,7 +355,7 @@ def sleeves_of(M):
         if len(names) < 2:
             raise ValueError("every pair of a set needs two names the world knows: %r" % (p["universe"],))
         ds = dq._load()
-        said = lambda t: dq.ticker_now(ds["by_t"][t])
+        said = lambda t: dq.tickers_of([t], ds)[t]
         pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
         return [{"name": "%s / %s" % (said(a), said(b)), "allocation": 1.0 / len(pairs), "specs": list(pair_rules(a, b, p["n"], p["size"], p["form"])), "shares": "one"} for a, b in pairs]
     saved = _ss.every()
@@ -446,7 +457,7 @@ def run(cfg):
         if S._lineage_lines(c_) is not None:
             words.update(S.instrument_words(c_, books))
     return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
-            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": words or None,
+            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words),
             "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"]} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"]}}
 
 
@@ -533,13 +544,12 @@ def _selftest():
     was_names = SEL_.universe_names
     try:
         SEL_.universe_names = lambda u: ["A@1", "B@1", "C@1", "D@1"]
-        dq._load = lambda: {"by_t": {t: {"t": t, "holder": True, "label": t[0]} for t in ("A@1", "B@1", "C@1", "D@1")}}
-        was_now = dq.ticker_now
-        dq.ticker_now = lambda m: m["label"]
-        try:
-            SL = sleeves_of({"pairs": {"universe": {"kind": "sectorfunds"}, "n": 50, "size": "1D", "form": "log"}, "reset": "1M", "borrowing": 0})
-        finally:
-            dq.ticker_now = was_now
+        hand = {"by_t": {t: {"t": t, "holder": True, "label": t[0]} for t in ("A@1", "B@1", "C@1", "D@1")}}
+        dq._load = lambda: hand
+        SL = sleeves_of({"pairs": {"universe": {"kind": "sectorfunds"}, "n": 50, "size": "1D", "form": "log"}, "reset": "1M", "borrowing": 0})
+        chk("EVERY PAIR OF A SET STATES ITS COST: a set of 4 says its names and its 6 pairs, the count the mix then runs", pairs_said({"kind": "sectorfunds"}) == "4 names, 6 pairs" and len(SL) == 6, pairs_said({"kind": "sectorfunds"}))
+        SEL_.universe_names = lambda u: ["n%d" % k for k in range(524)]
+        chk("the cost's words at a set a person cannot afford by accident: 524 names are 137,026 pairs; a set asked again is the world's answer, not walked twice", pairs_said({"kind": "sp500"}) == "524 names, 137,026 pairs" and pairs_said({"kind": "sectorfunds"}) == "4 names, 6 pairs", pairs_said({"kind": "sp500"}))
         chk("A SET OF 4 IS 6 PAIRS, EACH A SLEEVE: named by its two tickers, an equal part, two rules, one account", [s["name"] for s in SL] == ["A / B", "A / C", "A / D", "B / C", "B / D", "C / D"] and all(abs(s["allocation"] - 1 / 6) < 1e-12 and len(s["specs"]) == 2 and s["shares"] == "one" for s in SL), SL[:1])
     finally:
         SEL_.universe_names, dq._load = was_names, was_load

@@ -657,6 +657,12 @@ def holder_of(ticker, ds=None):
     return held.get(ticker)
 
 
+def tickers_of(ids, ds=None):
+    """THE TICKER EACH OF THESE SECURITIES IS SHOWN BY (2026-11-05, a saved list read back 'XLB@2018-01-02'): {id: its record's label}, None for an id the world does not hold. The edge from the ids a saved thing keeps to the words a person reads."""
+    by_t = (ds or _load())["by_t"]
+    return {t: by_t[t]["label"] if t in by_t else None for t in ids}
+
+
 def ticker_now(m):
     """The ticker a security carries today - its label while it HOLDS it (identity: the record that carried it last); None once another
     security took it. THE EDGE FROM AN ID TO THE WORLD'S NAMES: what the facts keyed by ticker are read by - Polygon's live rows and the
@@ -954,6 +960,9 @@ def _selftest():
             fails.append("ticker_on: the ticker the security carried on the date; after the data, the one it holds (none once another took it)")
     finally:
         globals()["_load"] = real_load
+    _shown = tickers_of(["A@1", "gone@1"], {"by_t": {"A@1": {"label": "B"}}})
+    if _shown != {"A@1": "B", "gone@1": None}:
+        fails.append("tickers_of: a security is shown by its record's label, which need not be the ticker in its id; an id the world does not hold is None: %r" % (_shown,))
     print("dataset_query selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 

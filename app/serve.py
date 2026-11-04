@@ -1621,8 +1621,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()]
             find = (q.get("find") or [""])[0]
             held = [t for t in (q.get("held") or [""])[0].split(",") if t]
+            shown = [t for t in (q.get("tickers") or [""])[0].split(",") if t]
             try:
-                if held:                                            # ?held=SPY,QQQ,XLK -> the permanent ids of the securities holding the tickers the PAGE names (its benchmarks, its sector panes): an edge, asked once at boot
+                if shown:                                           # ?tickers=<ids> -> the ticker each is shown by (dataset_query.tickers_of): a saved list keeps ids, a person reads tickers
+                    body = json.dumps({"tickers": dataset_query.tickers_of(shown)}).encode("utf-8")
+                elif held:                                            # ?held=SPY,QQQ,XLK -> the permanent ids of the securities holding the tickers the PAGE names (its benchmarks, its sector panes): an edge, asked once at boot
                     body = json.dumps({"held": {t: dataset_query.holder_of(t) for t in held}}).encode("utf-8")
                 elif find:
                     tk = dataset_query.resolve(find)

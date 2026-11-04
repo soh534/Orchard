@@ -96,7 +96,16 @@ def strip(bands, merge=True):
     """THE TRADE STRIP'S NUMBERS (2026-10-03, served - the page compounded them): `bands` = one source's trades on screen as
     (a, b, pct) - the visible part of each trade and its whole gain in percent. merge: consecutive bands of one sign become one
     streak spanning the run, its percentage the run's compounded result. -> {"streaks": [[a, b, pct, n]] in order of start,
-    "total": every band's percentage compounded (the same merged or not), None with no bands}."""
+    "total": every band's percentage compounded (the same merged or not), None with no bands, "atOnce": the most positions held at once}.
+    A ROW WHOSE TRADES OVERLAP HAS NO SUM (2026-11-04, a name held by several pairs of a mix read 'Σ +730.8%' against a whole of x2.15): compounding is one position after
+    another; several at once multiply into a number that means nothing, so such a row gives no streaks and no total, only how many it holds. One that ends at the open another begins at is no overlap."""
+    open_ends, at_once = [], 0
+    for a, b, _p in sorted(bands, key=lambda x: x[0]):
+        open_ends = [e for e in open_ends if e > a]
+        open_ends.append(b)
+        at_once = max(at_once, len(open_ends))
+    if at_once > 1:
+        return {"streaks": [], "total": None, "atOnce": at_once}
     out = []
     for a, b, p in sorted(bands, key=lambda x: x[0]):
         last = out[-1] if out else None
@@ -112,7 +121,7 @@ def strip(bands, merge=True):
         for _a, _b, p in bands:
             m *= 1 + p / 100
         total = (m - 1) * 100
-    return {"streaks": out, "total": total}
+    return {"streaks": out, "total": total, "atOnce": at_once}
 
 
 def _selftest():
@@ -125,6 +134,8 @@ def _selftest():
     in_family = lambda n: _sw.is_name(n) or is_name(n)        # a name the chart accepts: the structure's grammar or the strategies'
     base = {"entry": "swturn", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "",
             "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None}
+    ov = strip([(0, 5, 10.0), (3, 8, 20.0), (4, 9, 5.0)])
+    chk("A ROW WHOSE TRADES OVERLAP HAS NO SUM: three at once, no streaks, no total, how many said; one that ends where the next begins is one position after another, compounded", ov == {"streaks": [], "total": None, "atOnce": 3} and strip([(0, 5, 10.0), (5, 8, 10.0)])["atOnce"] == 1 and abs(strip([(0, 5, 10.0), (5, 8, 10.0)])["total"] - 21.0) < 1e-9, ov)
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
         parse("swturnwig63trailwig20re")["swin"] == 63 and parse("swturnwig63trailwig20re")["stwin"] == 20 and parse("swturnwig63trailwig20re")["re"] is True
         and parse("swturnwigtrailwig")["swin"] is None and parse("swturnwigtrailwig")["stwin"] is None
@@ -145,7 +156,7 @@ def _selftest():
         [[a, b, round(p, 6), n] for a, b, p, n in s1["streaks"]] == [[0, 4, 21.0, 2], [5, 9, -6.9, 2], [10, 12, 4.0, 1]] and abs(s1["total"] - (1.1 * 1.1 * 0.98 * 0.95 * 1.04 - 1) * 100) < 1e-9, str(s1))
     s2 = strip([(5, 7, -2.0), (0, 2, 10.0), (3, 4, 10.0)], merge=False)
     chk("the strip unmerged: every trade its own band, the same total; no bands = no total",
-        [[a, b, p, n] for a, b, p, n in s2["streaks"]] == [[0, 2, 10.0, 1], [3, 4, 10.0, 1], [5, 7, -2.0, 1]] and abs(s2["total"] - (1.1 * 1.1 * 0.98 - 1) * 100) < 1e-9 and strip([]) == {"streaks": [], "total": None}, str(s2))
+        [[a, b, p, n] for a, b, p, n in s2["streaks"]] == [[0, 2, 10.0, 1], [3, 4, 10.0, 1], [5, 7, -2.0, 1]] and abs(s2["total"] - (1.1 * 1.1 * 0.98 - 1) * 100) < 1e-9 and strip([]) == {"streaks": [], "total": None, "atOnce": 0}, str(s2))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
