@@ -360,17 +360,20 @@ def refresh(size, scope, arch=None, root=None):
         settling = tl["session"] if tl is not None and tl["session"] in held else None   # the session under way, in the pack now: a cube may have laid the feed's numbers, and only the log says they moved (world._rewritten)
         if h is not None:
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
-            fixed = [d for d in changed if h["last"] is not None and d <= h["last"]]
-            if settling is not None and settling in changed and settling not in fixed:
-                fixed = sorted(fixed + [settling])
-            if fixed:                                        # a session the file held, or one before its last, put again: logged before it is written
-                log_fix(size, scope, fixed[0], root)
-            if changed:                                      # new sessions or corrected ones: their rows put in place (_put)
+            if changed:                                      # new sessions or corrected ones
                 got = arc.read(asz, scope, changed[0], changed[-1], arch)
                 cset = set(changed)
                 rows = encode([c for c in got if _polygon_session(c) in cset], size, "%s %s" % (size, scope))
-                _put(size, scope, changed, rows, root)
-                h = _head(path)
+                moved = _moved_sessions(path, changed, rows)
+                fixed = [d for d in moved if h["last"] is not None and d <= h["last"]]
+                if settling is not None and settling in changed and settling not in fixed:
+                    fixed = sorted(fixed + [settling])
+                if fixed:                                    # A FIX NAMES WHAT MOVED (2026-11-04): a session the file held, or one before its last, whose numbers are not what the file holds: logged before it is written
+                    log_fix(size, scope, fixed[0], root)
+                if moved:                                    # their rows put in place (_put), from the first that moved through the last
+                    span = _session_stretches([moved[0], moved[-1]])
+                    _put(size, scope, changed[changed.index(moved[0]):changed.index(moved[-1]) + 1], rows[(rows[:, 0] >= span[0, 0]) & (rows[:, 0] < span[1, 1])], root)
+                    h = _head(path)
             h = dict(h, pack_bytes=pb, frames=len(frames))
             with _in_place(path) as fh:
                 _write_head(fh, h)
@@ -530,8 +533,13 @@ def _refresh_kept(size, scope, arch, root):
                     lo = mid + 1
                 else:
                     hi = mid
-            if lo < n:                                       # kept rows replaced: the kept file's own fix, logged in the kept files' own log before it is written (a run that read it names the source too: candles.StoreRecord.files)
-                log_fix(size, scope, _sessions_of([_start_at(fh, lo)])[0], root)
+            fh.seek(HEADER + lo * _ROW)
+            cur_ = np.frombuffer(fh.read((n - lo) * _ROW), dtype=np.int64).reshape(n - lo, len(FIELDS))
+            common = min(len(cur_), len(rows))
+            differ = np.flatnonzero((cur_[:common] != rows[:common]).any(axis=1))
+            first_diff = int(differ[0]) if len(differ) else (common if len(cur_) != len(rows) else None)
+            if first_diff is not None and first_diff < n - lo:   # A FIX NAMES WHAT MOVED: kept rows that differ, the kept file's own fix from the first of them, logged before it is written; none when the source's re-put moved none of its rows (a run that read it names the source too: candles.StoreRecord.files)
+                log_fix(size, scope, _sessions_of([_start_at(fh, lo + first_diff)])[0], root)
             fh.seek(HEADER + lo * _ROW)
             fh.write(rows.tobytes())
             fh.truncate()
@@ -561,6 +569,20 @@ class _Unreadable(Exception):
 def _market_head(size, scope, rows):
     return {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "source": pf.MARKET,
             "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None}
+
+
+def _moved_sessions(path, changed, rows):
+    """A FRAME IS NOT A FACT THAT MOVED (2026-11-04: a frame holding seven sessions put again logged the first of them and rewrote all seven, where on 150 sampled files 611 sessions were put again and 86 moved, 19 fixes moved nothing and 7 of 97 named the session that did): of the sessions `changed` (sorted), those whose rows `rows` are not what the file holds."""
+    spans = _session_stretches(changed)
+    _h, cur = read_rows(path, int(spans[0, 0]), int(spans[-1, 1]))
+    empty = np.empty((0, len(FIELDS)), dtype=np.int64)
+    out = []
+    for d, (a, b) in zip(changed, spans):
+        now = rows[(rows[:, 0] >= a) & (rows[:, 0] < b)]
+        was = empty if cur is None else cur[(cur[:, 0] >= a) & (cur[:, 0] < b)]
+        if not np.array_equal(now, was):
+            out.append(d)
+    return out
 
 
 def _put(size, scope, days, rows, root):
@@ -1413,6 +1435,23 @@ def _selftest():
     chk("A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE is another format: no error at the pane, its numbers from the source in memory, the file not touched", seen_o == [3.0, 4.0] and head(KO, "OLD", S) is None and os.path.getmtime(p_o) == mt_o and p_o.read_bytes() == raw_o, seen_o)
     bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...the refresh writes it again, naming it, and it reads as any other", (head(KO, "OLD", S) or {}).get("src_pack") is not None and list(read_plain(KO, "OLD", 0, END, A, S)["c"]) == [3.0, 4.0], head(KO, "OLD", S))
+    # A FIX NAMES WHAT MOVED (2026-11-04): one frame putting three sessions again, one of them with another number
+    arc.add(rep("FX", d[0], d[3], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0), bar(d[2], 0, 3.0), bar(d[3], 0, 4.0)]), A)
+    refresh("1m", "FX", A, S)
+    KF = XT.size_named(4, "minute")
+    refresh(KF, "FX", A, S)
+    seq_f = fix_seq(S)
+    arc.add(rep("FX", d[1], d[3], [bar(d[1], 0, 2.0), bar(d[2], 0, 3.5), bar(d[3], 0, 4.0)]), A)
+    refresh("1m", "FX", A, S)
+    refresh(KF, "FX", A, S)
+    logged = [(f["size"], f["first"]) for f in fixes_since(seq_f, S) if f["scope"] == "FX"]
+    chk("A FIX NAMES WHAT MOVED: a frame putting three sessions again where one moved logs that one, not the frame's first; the kept file's own the same", logged == [("1m", d[2]), (KF, d[2])] and list(read_plain("1m", "FX", 0, END, A, S)["c"]) == [1.0, 2.0, 3.5, 4.0] and list(read_plain(KF, "FX", 0, END, A, S)["c"]) == [1.0, 2.0, 3.5, 4.0], logged)
+    seq_n = fix_seq(S)
+    arc.add(rep("FX", d[0], d[1], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0)]), A)
+    refresh("1m", "FX", A, S)
+    refresh(KF, "FX", A, S)
+    none_moved = [(f["size"], f["first"]) for f in fixes_since(seq_n, S) if f["scope"] == "FX"]
+    chk("...A FRAME THAT MOVED NOTHING LOGS NOTHING: the same numbers put again in another frame, no fix at either size, the numbers as they were", none_moved == [] and list(read_plain("1m", "FX", 0, END, A, S)["c"]) == [1.0, 2.0, 3.5, 4.0], none_moved)
     # A FILE WRITTEN WHERE IT STANDS IS READ AS ONE GENERATION (2026-11-04): a write stopped half way by hand
     arc.add(rep("GEN", d[0], d[1], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0)]), A)
     refresh("1m", "GEN", A, S)
