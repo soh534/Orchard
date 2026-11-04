@@ -1996,6 +1996,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rule_strategy as _rs
             q = parse_qs(urlparse(self.path).query)
             try:
+                if (q.get("subjects") or [""])[0]:
+                    import subjects as _subj
+                    self._reply(json.dumps(_subj.subjects()).encode(), code=200)
+                    return
                 self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])} if (q.get("group") or [""])[0] else {"words": _rs.vocabulary((q.get("s") or [""])[0], (q.get("chart") or [None])[0])}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)

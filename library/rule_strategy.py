@@ -302,8 +302,7 @@ class Sourced:
             self.outers.reverse()
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
-        if members and col is None and not self.swing and RL._reads_candles(base):   # A LINE OF WHOLE CANDLES ON A GROUP'S INSTRUMENT (2026-11-03, R6): its members', served by the source tagged with the instrument, its values fed as closes
-            RL.group_take(base)                                           # one a group cannot take: refused by name
+        if members and col is None and not self.swing and RL._reads_candles(base) and RL.group_take(base) != "line":   # A LINE OF WHOLE CANDLES ON A GROUP'S INSTRUMENT (2026-11-03, R6): its members', served by the source tagged with the instrument, its values fed as closes (one a group cannot take refused by name; its open is its own)
             self.line = base + "~s" + (tk or own)
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
@@ -1255,8 +1254,8 @@ def _rig_reads(chk):
     at = int(en[7])
     plain = {"buy": [{"while": [{"src": "close~s/%s" % size, "what": "above", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}],
              "sell": [{"while": [{"src": "close~s/%s" % size, "what": "below", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
-    ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(close))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
-              "sell": [{"while": [{"src": "rank~usp500(sma:3(close))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
+    ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
+              "sell": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
     saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through)
 
     def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True):
@@ -1624,7 +1623,7 @@ def _selftest():
         pk_err = e_pk
     chk("A RULE WITH A UNIVERSE PICKLES (the chart's machine cache does it to every machine): by kind and by list", pk_ok, None if pk_ok else pk_err)
     # A RANK READ BY A RULE (2026-10-21): three members' closes in a matrix built in memory, T among them; the rule on T buys while T is
-    # within the top 1 by SMA 2 of the close (the largest average), sells when outside - decided at each close from the ranks as they stood
+    # within the top 1 by SMA 2 of the dollars (one volume, so the largest average close), sells when outside - decided at each close from the ranks as they stood
     import rank as _rk
     import facts as _facts
     import dataset_query as _dq2
@@ -1648,9 +1647,9 @@ def _selftest():
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     try:
         tape_r = {"T": [{"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(rd, r_cl["T"])]}
-        rule_r = {"buy": [{"while": [W("rank~usp500(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2)", "nottop", {"num": 1})]}]}
+        rule_r = {"buy": [{"while": [W("rank~usp500(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2(dollars))", "nottop", {"num": 1})]}]}
         got_r = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
-        rule_e = {"buy": [{"when": W("rank~usp500(sma:2)", "enter", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2)", "leave", {"num": 1})}]}
+        rule_e = {"buy": [{"when": W("rank~usp500(sma:2(dollars))", "enter", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2(dollars))", "leave", {"num": 1})}]}
         got_e = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_e, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
     finally:
         _rk.MATRIX = None
@@ -1660,8 +1659,8 @@ def _selftest():
     chk("A RANK READ BY A RULE: T within the top 1 by SMA 2 at slots 3-5 - bought at slot 4's open, sold at slot 7's open (a tie at slot 6 shares 2nd place); 'enters the top' / 'leaves the top' fire the same trade as moments",
         got_r == [(4, "BUY"), (7, "SELL")] and got_e == [(4, "BUY"), (7, "SELL")], (got_r, got_e))
     # A GROUP'S FACTS READ BY A RULE (2026-10-23): the same three closes, a hand tree - {A, T} one cluster, {B} another; the rule on T buys
-    # while T is within the top 1 INSIDE ITS CLUSTER by SMA 2 (T above A's 10 from slot 2; a tie at slot 6 shares 1st; below at slot 7 -
-    # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by the mean SMA 2 ({A, T} 12.25 above B's 12 at slot 4 alone)
+    # while T is within the top 1 INSIDE ITS CLUSTER by SMA 2 of the dollars (T above A's 10 from slot 2; a tie at slot 6 shares 1st; below at slot 7 -
+    # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by its dollars, added up ({A, T} above B's alone from slot 1)
     import groups as _grp
     import group_facts as _gf
     _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = mk_r
@@ -1670,19 +1669,19 @@ def _selftest():
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0, "by_t": {}}
     GT = _grp.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
     try:
-        rule_gi = {"buy": [{"while": [W("rank" + GT + "(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(sma:2)", "nottop", {"num": 1})]}]}
+        rule_gi = {"buy": [{"while": [W("rank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
         got_gi = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
-        rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2)", "nottop", {"num": 1})]}]}
+        rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
         got_ga = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         vg = vocabulary("sma:2(group" + GT + ")~s/1D", "T")
-        vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2)~s/1D", "T")["family"] == "rank"
+        vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2(dollars))~s/1D", "T")["family"] == "rank"
     finally:
         _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = None; _grp.TREE = None
         _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
         _dq2._load = load_was2
     chk("A GROUP'S FACTS READ BY A RULE: T within the top 1 inside its cluster from slot 2's close - bought at slot 3's open, never sold (a tie shares 1st, the fall at slot 7 is the last close); "
-        "its cluster the top 1 among clusters at slot 4 alone - bought at 5's open, sold at 6's; the words: a machine over the cluster's line is a line measuring its own grouping, a rank inside it speaks the rank's words",
-        got_gi == [(3, "BUY")] and got_ga == [(5, "BUY"), (6, "SELL")] and vocab_ok, (got_gi, got_ga, vg))
+        "its cluster the top 1 among clusters by its dollars from slot 1's close - bought at 2's open, never sold; the words: a machine over the cluster's line is a line measuring its own grouping, a rank inside it speaks the rank's words",
+        got_gi == [(3, "BUY")] and got_ga == [(2, "BUY")] and vocab_ok, (got_gi, got_ga, vg))
     # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
     # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
     import breadth as _br

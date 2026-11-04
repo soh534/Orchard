@@ -166,6 +166,9 @@ def measures(spec, chart=None):
     rt = _ind.split_ratio(spec)
     if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures; an average of it measures the same;
         outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too
+        own = [_ind.spec_name(o) for o in outers if _ind.spec_name(o) in OWN_KIND]
+        if own:                                                 # a return of a ratio is a return (2026-11-04): its own kind, whatever it is of
+            return ("change of " * outers.count("~d") + OWN_KIND[own[0]],)
         if any(_ind.spec_name(o) not in PRICE_LINES for o in outers if o != "~d"):
             return None
         ma, mb = (measures(_ind._OPERAND.match(p).group(1), chart) for p in (a, b))
@@ -195,6 +198,8 @@ def _measures_of(core, sec):
     if name in CANDLE_PARTS and inner is None:
         what, own = CANDLE_PARTS[name]
         return (what, sec) if own else (what,)
+    if name == "open" and inner is not None:                    # a group's own open (open(group~g<T>), 2026-11-04): it measures what its line does
+        return measures(inner, sec)
     if name in PRICE_LINES:                                     # an average measures what its source measures (2026-10-15): the price, or the line it is of
         if inner is None:
             return ("price", sec)
@@ -212,27 +217,64 @@ def _reads_candles(spec):
     return _ind.reads_bars(spec)
 
 
-def group_take(spec):
-    """HOW A GROUP TAKES A LINE (2026-11-02: amounts add up, rates average). 'line': a line read from prices alone is the group's
-    own line's - its value on the group's path, where the chart draws it (an average, a return, a distance of prices). A line that reads
-    whole candles is its MEMBERS': 'sum' for an amount (dollars, volume - what the candles' trading adds up - and their changes), 'mean'
-    for a rate (a level of its own kind - IBS, the money flow ratio, beta - a ratio or a distance of two lines). Refused by name: a level
-    measured in its security's price (the ATR: a group has no price but its line, and its line has no highs and lows) and a line that says
-    nothing of what it measures."""
-    import indicators as _ind
-    if not _reads_candles(spec):
-        return "line"
+NO_HIGH_LOW = "a group's line has no highs and lows"
+
+
+def _measured(spec):
+    """What a line measures, its changes aside; None when it says nothing."""
     m = measures(spec)
     if m is None:
-        raise ValueError("%s says nothing of what it measures: a group can neither add it up nor average it" % _ind.spoken(spec))
+        return None
     what = m[0]
     while what.startswith("change of "):
         what = what[len("change of "):]
+    return what
+
+
+def group_take(spec):
+    """HOW A GROUP TAKES A LINE (2026-11-02: amounts add up, rates average; 2026-11-04: nothing a person can select may be meaningless for its subject). 'line': a line read from
+    prices alone is the group's own line's - its value on the group's path, where the chart draws it (an average, a return, a distance of prices), and so is its OPEN: its close and its open are its
+    line's own. A line that reads whole candles is otherwise its MEMBERS': 'sum' for an amount (dollars, volume - what the candles' trading adds up - and their changes), 'mean' for a rate (a level of its
+    own kind - IBS, the money flow ratio - a ratio or a distance of two lines). Refused by name: its high and low (its line has none); a price read from each member's own candles (an average of different
+    prices is no price: a group has no price but its line); a level measured in its security's price (the ATR); a line that says nothing of what it measures."""
+    import indicators as _ind
+    read = _ind.bars_read(spec)
+    if not read:
+        return "line"
+    what = _measured(spec)
+    if what is None:
+        raise ValueError("%s says nothing of what it measures: a group can neither add it up nor average it" % _ind.spoken(spec))
     if what in ("dollars", "volume"):
         return "sum"
     if what in PRICED_LEVELS:
         raise ValueError("%s is measured in its security's price: a group has no price but its line, and its line has no highs and lows" % _ind.spoken(spec))
+    if what == "price":
+        if read == {"open"}:
+            return "line"
+        if read & {"high", "low"}:
+            raise ValueError(NO_HIGH_LOW)
+        raise ValueError("%s is measured in each member's own price: a group has no price but its line" % _ind.spoken(spec))
     return "mean"
+
+
+CIRCLE_NO_MEMBER = "a lifelong circle is no member of a universe: read its place among the lifelong clusters"
+CIRCLE_NOT_IN_GROUP = "a lifelong circle is a group, not a member of one: read its place among the lifelong clusters"
+PRICE_SHAPED = ("kalman", "poly", "lag", "boll", "spectrum", "macd")   # machines that say nothing of what they measure, but draw in their line's price
+
+
+def rank_refusal(spec):
+    """A RANK READS WHAT HAS NO SCALE (2026-11-04, decided under the law - nothing a person can select may be meaningless): why a place among peers by this line means nothing,
+    in words, or None when it means something. A price level, or a machine over one that is itself a level (SMA 50, the ATR), ranks a name by dollars a share, and a group's line is 100 at its own start.
+    A return, a distance to an average, a ratio, net flow, volume and breadth have no such scale."""
+    import indicators as _ind
+    what = _measured(spec)
+    level = what == "price" or what in PRICED_LEVELS
+    if not level and what is None and _ind.split_ratio(spec) is None and _ind.spec_name(_ind.split_source(spec)[0]) in PRICE_SHAPED:
+        inner = _ind.split_of(_ind.split_source(spec)[0])[1]
+        level = inner is None or rank_refusal(inner) is not None
+    if not level:
+        return None
+    return "%s is a price level: a name's ranks by dollars a share and a group's line is 100 at its own start, so a place among its peers says nothing. A rank reads what has no scale: a return, a distance to an average, a ratio, net flow, volume, breadth" % _ind.spoken(spec)
 
 
 def units(spec, chart=None):

@@ -136,9 +136,13 @@ def _group_line(spec, g, size, parts):
     import indicators as I
     import world as W
     G = _g.table(g, size, parts)
-    base, chain = spec, []
+    base, chain, read_open = spec, [], False
     while not is_spec(base):                                                   # the machines outside the group's line, outside in
         o, i = I.split_of(base)
+        if o == "open" and is_spec(i):
+            read_open = True
+            base = i
+            continue
         om, okind, ofan = I.machine(o)
         if okind != "c" or ofan:
             raise ValueError("%s reads whole candles or draws several lines: it takes no group's line" % o)
@@ -160,6 +164,8 @@ def _group_line(spec, g, size, parts):
     C = np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64)
     prev, cur = C[:, :-1], C[:, 1:]
     ok = (prev > 0) & (cur > 0)
+    import group_line as _gl
+    O1 = np.asarray(M.vals("o", 0, M.m, masked=False), dtype=np.float64)[:, 1:] if read_open else None
     grp = G["group"]
     out = np.full(C.shape, np.nan)
     import derivations as _dv
@@ -170,7 +176,13 @@ def _group_line(spec, g, size, parts):
             rows = np.nonzero(col == k)[0]
             if not len(rows):
                 continue
-            eq = _path_at(cur, prev, ok, rows, j, back)
+            eq = _path_at(cur, prev, ok, rows, j, back + 1 if (read_open and back is not None) else back)
+            if read_open:                                                              # each candle's open on that path: the level before x the mean of its members' open / close before, the close's own step
+                first_ = j - len(eq) + 1
+                if len(eq) < 2:
+                    continue
+                line = eq[:-1] * _gl._mean_ratio(O1[rows, first_:j], prev[rows, first_:j], (prev[rows, first_:j] > 0) & (O1[rows, first_:j] > 0))
+                eq = line if back is not None else np.concatenate([[np.nan], line])
             if not chain:
                 out[rows, j] = eq[-1]
                 continue
@@ -334,8 +346,12 @@ def records(spec, name):
     """THE ENGINE'S RECORDS OF THE NAME'S GROUP FACT: one per candle size the app has (candles.LineRecord), each exact to its size - the
     door reads the record of the size a rule names and no other."""
     import rank as _rk
+    import rules as _rl
+    import selection as _sel
     if line_of(spec) is None or line_of(spec)[0]:
         raise ValueError("the engine's records are of a group fact's base: %r" % (spec,))
+    if isinstance(name, str) and name.startswith(_sel.GROUP_SIGN):
+        raise ValueError(_rl.CIRCLE_NOT_IN_GROUP)
     cal = XT.Calendar.xnys()
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
@@ -369,7 +385,7 @@ def _selftest():
     S = 86_400 * 10 ** 9
     st_, en_ = np.arange(6, dtype=np.int64) * S, np.arange(6, dtype=np.int64) * S + S
     ids = ["A", "B", "C", "D", "E"]
-    F = {"c": C, "v": np.full((5, 6), 2e6), "vw": C.copy()}
+    F = {"o": C * 1.01, "c": C, "v": np.where(np.isnan(C), np.nan, 2e6), "vw": C.copy()}
 
     import world as _W
     load_was = dq._load
@@ -382,9 +398,9 @@ def _selftest():
     try:
         _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
         chk("THE SPEC: the four facts parsed, a machine over the group's line stays inside the base, a machine over a rank is the engine's",
-            split("group" + T) == ("group", g, None) and split("rank" + T + "(sma:2)") == ("rank", g, "sma:2") and split("grank" + T + "(close)") == ("grank", g, "close")
+            split("group" + T) == ("group", g, None) and split("rank" + T + "(ret:2)") == ("rank", g, "ret:2") and split("grank" + T + "(ret:1)") == ("grank", g, "ret:1")
             and split("breadth:2" + T) == ("breadth", g, 2) and line_of("sma:2(group" + T + ")~s/1D") == ([], "sma:2(group" + T + ")")
-            and line_of("sma:2(rank" + T + "(close))~s/1D") == (["sma:2"], "rank" + T + "(close)") and line_of("sma:2") is None and split("sma:2") is None)
+            and line_of("sma:2(rank" + T + "(ret:1))~s/1D") == (["sma:2"], "rank" + T + "(ret:1)") and line_of("sma:2") is None and split("sma:2") is None)
         L = table("group" + T, "1D")["vals"]
         Ts = table("gvalue" + T + "(volume)", "1D")["vals"]
         Tm = table("gvalue" + T + "(ibs)", "1D")["vals"]
@@ -398,6 +414,9 @@ def _selftest():
         want = (100 / step5 + 100) / 2
         chk("SMA 2 OF THE GROUP'S LINE: the path of THIS candle's group (A, C, E at slot 5) scaled to 100 there, its average over the last two candles - by hand",
             abs(S2[0, 5] - want) < 1e-9 and abs(S2[2, 5] - want) < 1e-9 and abs(S2[4, 5] - want) < 1e-9 and np.isnan(S2[1, 5]) and np.isnan(S2[3, 5]), (S2[:, 5].tolist(), want))
+        OP = table("open(group" + T + ")", "1D")["vals"]
+        o5 = sum(C[r_, 5] * 1.01 / C[r_, 4] for r_ in (0, 2, 4)) / 3
+        chk("A GROUP'S OWN OPEN: on the path of THIS candle's group, scaled to 100 at its close: the level before x the mean of its members' open / close before - by hand", abs(OP[0, 5] - (100 / step5) * o5) < 1e-9 and abs(OP[4, 5] - OP[0, 5]) < 1e-12 and np.isnan(OP[1, 5]), (OP[:, 5].tolist(), (100 / step5) * o5))
         S3 = table("sma:3(group" + T + ")", "1D")["vals"]
         step1 = (12 / 10 + 28 / 30) / 2
         chk("A CANDLE THE GROUP DID NOT STEP IS AN EMPTY BAR TO THE MACHINE: {A, B} at slot 2 (B untraded) has no line, and SMA 3 of it is the mean of the two candles it knows, slot 1's 100 and slot 0's before it - by hand, never the level carried over the empty one",
@@ -430,11 +449,13 @@ def _selftest():
         short = table("sma:3(group" + T + ")", "1D")["vals"][0, 5]
         too_short = [I_m("sma:3")[0].step(float(x)) for x in _path_at(cu, pv, okf, rows_, 5, 2)][-1]
         chk("THE RIG CATCHES A FALSE REACH: SMA 3 read over two candles has no value where the true read has one", short == short and too_short is None, (short, too_short))
-        R = table("rank" + T + "(close)", "1D")["vals"]
-        chk("THE RANK INSIDE ITS GROUP by the close: slot 0 - B (30) 1st and A (10) 2nd in theirs, C (11) 1st and D (5) 2nd in theirs, E none; slot 5 - C 30 1st, A 20 2nd, E 6 3rd",
+        R = table("rank" + T + "(dollars)", "1D")["vals"]
+        chk("THE RANK INSIDE ITS GROUP by the dollars (the close at one volume): slot 0 - B (30) 1st and A (10) 2nd in theirs, C (11) 1st and D (5) 2nd in theirs, E none; slot 5 - C 30 1st, A 20 2nd, E 6 3rd",
             R[1, 0] == 1 and R[0, 0] == 2 and R[2, 0] == 1 and R[3, 0] == 2 and np.isnan(R[4, 0]) and R[2, 5] == 1 and R[0, 5] == 2 and R[4, 5] == 3 and np.isnan(R[1, 5]), R.tolist())
-        GR = table("grank" + T + "(close)", "1D")["vals"]
-        chk("THE GROUP'S RANK AMONG GROUPS by the mean close: slot 0 - {A, B} mean 20 is 1st, {C, D} mean 8 is 2nd; slot 5 one group, 1st",
+        GM = table("grank" + T + "(ret:1)", "1D")["vals"]
+        chk("THE GROUP'S RANK AMONG GROUPS BY A RATE IS THEIR MEAN: slot 1 - {A, B} mean(12/10, 28/30) - 1 = 6.7 % is 2nd, {C, D} mean(13/11, 5/5) - 1 = 9.1 % is 1st", GM[0, 1] == 2 and GM[1, 1] == 2 and GM[2, 1] == 1 and GM[3, 1] == 1, GM[:, 1].tolist())
+        GR = table("grank" + T + "(dollars)", "1D")["vals"]
+        chk("THE GROUP'S RANK AMONG GROUPS by the dollars, added up (the close at one volume): slot 0 - {A, B} mean 20 is 1st, {C, D} mean 8 is 2nd; slot 5 one group, 1st",
             GR[0, 0] == 1 and GR[1, 0] == 1 and GR[2, 0] == 2 and GR[3, 0] == 2 and np.isnan(GR[4, 0]) and GR[0, 5] == 1 and GR[4, 5] == 1, GR.tolist())
         B2 = table("breadth:2" + T, "1D")["vals"]
         # slot 1: SMA 2 - A 11 (close 12 above), B 29 (28 below) -> {A, B} 0.5; C 12 (13 above), D 5 (5 not above) -> 0.5

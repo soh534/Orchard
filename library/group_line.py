@@ -211,7 +211,7 @@ def columns(recipe, avg, size, t0=None, t1=None, parts=_c.SESSION):
     s0 = XT.span(cal, lo, size)
     if s0 is not None:
         a = min(a, int(s0[0]))                                        # and from the start of the candle of `size` holding lo (a coarser one may begin before it)
-    starts, ends, _O, C, names = _cells(dq._load(), P.ids, size, a, b, parts)
+    starts, ends, O, C, names = _cells(dq._load(), P.ids, size, a, b, parts)
     if not len(starts):
         return _closes_only(none, none, np.zeros(0))
     show = starts < (b if t1 is None else int(t1))                      # the candles begun in the window asked - the one rule (2026-10-14): the candle holding its end as it stands there (an open start: every candle from the line's first)
@@ -238,18 +238,43 @@ def columns(recipe, avg, size, t0=None, t1=None, parts=_c.SESSION):
             else:
                 inside[sel_] = P.inside(int(qq), px[:, sel_], traded[:, sel_])
         vals = np.where(under, inside, vals)
+    opens = _line_opens(P, starts, ends, O, C)
     keep = show & ~np.isnan(vals)
     lev = np.zeros((0, len(starts)))
     if C.shape[0] == len(P.mbase):
         with np.errstate(invalid="ignore", divide="ignore"):
             lev = np.where(C > 0, P.mref[:, None] * C / P.mbase[:, None], np.nan)   # each member's own line in the line's units (Path.mbase / mref) at this size's closes: a point where it has a candle
-    return _closes_only(starts[keep], ends[keep], vals[keep], lev[:, keep], names if lev.shape[0] == len(names) else [])
+    return _closes_only(starts[keep], ends[keep], vals[keep], lev[:, keep], names if lev.shape[0] == len(names) else [], opens[keep])
 
 
-def _closes_only(starts, ends, c, m=None, ids=()):
+def _line_opens(P, starts, ends, O, C):
+    """A GROUP'S OPEN IS ITS OWN LINE'S (2026-11-04: a group has its close and its open, no high or low), AT EVERY CANDLE: the rule its close follows, over each member's open at that candle, or its last
+    close before it when it has no candle there. Rebalanced: the level before times the mean of open / close before, over the members priced at both, two or no value, as the close's step; held past the birth: 100
+    times the mean over the bought members of that price / its birth close."""
+    starts_r = P.starts
+    m_r = len(starts_r)
+    q = np.searchsorted(P.ends, starts, side="right")                 # the candle of the recipe's size under way as each begins
+    out = np.full(len(starts), np.nan)
+    idx = _ffill_index(C)
+    before = np.concatenate([np.full((C.shape[0], 1), -1), idx[:, :-1]], axis=1)
+    last = np.where(before >= 0, np.take_along_axis(C, np.maximum(before, 0), axis=1), np.nan)
+    px = np.where(O > 0, O, last)
+    traded = (O > 0) | ((before >= 0) & (ends[np.maximum(before, 0)] > starts_r[np.minimum(q, m_r - 1)][None, :]))
+    for qq in np.unique(q[q < m_r]):
+        sel_ = q == qq
+        if P.held(int(qq)):
+            held_at = P.last[:, qq - 1][:, None] if qq >= 1 else np.full((C.shape[0], 1), np.nan)
+            held = np.where(np.isnan(px), held_at, px)
+            out[sel_] = P.inside(int(qq), held[:, sel_], ~np.isnan(held[:, sel_]))
+        else:
+            out[sel_] = P.inside(int(qq), px[:, sel_], traded[:, sel_])
+    return out
+
+
+def _closes_only(starts, ends, c, m=None, ids=(), o=None):
     n = len(starts)
     nan = np.full(n, np.nan)
-    return {"start": np.asarray(starts, dtype=np.int64), "end": np.asarray(ends, dtype=np.int64), "o": nan.copy(), "h": nan.copy(), "l": nan.copy(),
+    return {"start": np.asarray(starts, dtype=np.int64), "end": np.asarray(ends, dtype=np.int64), "o": nan.copy() if o is None else np.asarray(o, dtype=np.float64), "h": nan.copy(), "l": nan.copy(),
             "c": np.asarray(c, dtype=np.float64), "v": nan.copy(), "vw": nan.copy(), "n": np.zeros(n),
             "m": np.zeros((0, n)) if m is None else np.asarray(m, dtype=np.float64), "ids": list(ids)}   # m: the members' own lines (members x candles) in the ids' order, NaN where a member has no candle
 
@@ -458,7 +483,10 @@ def _selftest():
         got = cols["c"].tolist()
         chk("the rebalanced line at its recipe's size: compounded candle by candle over the members priced at both ends, 100 at the birth candle's end (01-03)",
             [round(v, 9) for v in got] == [round(v, 9) for v in want] and cols["start"].tolist() == S, (got, want))
-        chk("closes alone", np.isnan(cols["o"]).all() and np.isnan(cols["v"]).all())
+        chk("its close and its open alone: no high, low or volume of its own", np.isnan(cols["h"]).all() and np.isnan(cols["l"]).all() and np.isnan(cols["v"]).all())
+        by_o = dict(zip(cols["start"].tolist(), cols["o"].tolist()))
+        # the level at 01-03's end is 100 (the birth), so 01-06's open is 100 x mean(25/20, 50/50, 5/5)
+        chk("A GROUP'S OPEN IS ITS OWN LINE'S: the level before x the mean of each member's open / its close before, by hand (01-06: A gaps from 20 to 25)", abs(by_o[S[2]] - 100 * (25 / 20 + 50 / 50 + 5 / 5) / 3) < 1e-9, by_o)
         hc = columns(R, "hold", day, None, b_end, _c.SESSION)["c"].tolist()
         # held: one unit of each at the birth closes A 20, B 50, C 5 - 100 at 01-03; 01-06: (10/20 + 50/50 + 6/5) / 3 x 100 = 90 (A's open of 25 plays no part); 01-07: C keeps 6 -> (12/20 + 55/50 + 6/5)/3 = 96.67; 01-08: the same; 01-10: (15/20 + 44/50 + 3/5)/3 = 74.33
         held = [100.0, 90.0, 100 * (0.6 + 1.1 + 1.2) / 3, 100 * (0.6 + 1.1 + 1.2) / 3, 100 * (0.75 + 0.88 + 0.6) / 3]

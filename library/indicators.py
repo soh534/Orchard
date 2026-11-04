@@ -1239,7 +1239,7 @@ class OF_LINE:
 
 
 PARAMS = {
-    "ema": [("candles", 20, 1)], "sma": [("candles", 20, 1)], "wma": [("candles", 20, 1)], "kama": [("candles", 10, 1)], "vwema": [("candles", 20, 1)],   # one definition); /machines serves it to the page
+    "ema": [("candles", 20, 1)], "sma": [("candles", 20, 1)], "wma": [("candles", 20, 1)], "hull": [("candles", 20, 2)], "kama": [("candles", 10, 1)], "vwema": [("candles", 20, 1)],   # one definition); /machines serves it to the page
     "boll": [("candles", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
     "rsi": [("candles", 14, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)], "dvol": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
     "beta": [("candles", 252, 2)], "cmf": [("candles", 20, 1)], "cmffine": [("candles", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)], "lag": [("candles", 21, 1)], "std": [("candles", 21, 2)],
@@ -2070,6 +2070,10 @@ def universe_line(spec):
                 return None
             outers.append(o)
             base = i
+        import rules as _rl
+        no = _rl.rank_refusal(base[len(LINEAGE_RANK):-1])
+        if no:
+            raise ValueError(no)
         return outers, base
     if base is None or "~u" not in base:
         return None
@@ -2127,15 +2131,23 @@ def securities(spec):
     return {n.tk}
 
 
-def reads_bars(spec):
-    """Does the line read whole candles (a high, a low, a volume) anywhere in it - a side of a ratio, the line under a machine, the line itself - or its closes alone? By its structure:
-    what the line under a machine reads is what the machine reads. Its source aside."""
+def bars_read(spec):
+    """THE MACHINES IN A LINE THAT READ WHOLE CANDLES (a high, a low, a volume), anywhere in it - a side of a ratio, the line under a machine, the line itself; empty when it reads closes alone. By its
+    structure: what the line under a machine reads is what the machine reads. Its source aside. A universe's or a group's fact is a line of its own: it reads no candle of the series it is read on."""
+    if universe_line(spec) is not None:
+        return set()
     n = _parse(_named(spec))
     if n.sep is not None:
-        return reads_bars(_OPERAND.match(n.a).group(1)) or reads_bars(_OPERAND.match(n.b).group(1))
+        return bars_read(_OPERAND.match(n.a).group(1)) | bars_read(_OPERAND.match(n.b).group(1))
     if _over(n):
-        return reads_bars(_OPERAND.match(n.inner).group(1))
-    return machine(split_deriv(n.rest)[0])[1] == "bar"
+        return bars_read(_OPERAND.match(n.inner).group(1))
+    core = split_deriv(n.rest)[0]
+    return {spec_name(core)} if machine(core)[1] == "bar" else set()
+
+
+def reads_bars(spec):
+    """Does the line read whole candles anywhere in it (bars_read), or its closes alone?"""
+    return bool(bars_read(spec))
 
 
 LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many slots of the cut, the last its own, the value at a candle can depend on, from its numbers. A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
