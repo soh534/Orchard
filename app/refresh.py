@@ -305,7 +305,11 @@ def _cubes():
         def run():
             f.join()                                       # the files first, the cubes laid from them, the books reading those
             world.bring_up_cubes(dict(asked), log=log)
-            _books(log)
+            books = _w.get("books")
+            if books is None or not books.is_alive():     # A BOOK NEVER HOLDS A CUBE (2026-11-05: from 03:01 to 03:33 no cube moved, the books running on new facts in this thread): reading what was just kept, beside the next pass
+                books = threading.Thread(target=lambda: _books(log), name="world-books", daemon=True)
+                _w["books"] = books
+                books.start()
         t = threading.Thread(target=run, name="world-cubes", daemon=True)
         _w["cubes"] = t
         t.start()
@@ -601,11 +605,19 @@ def _selftest():
         world_rig.bring_up_cubes = lambda asked, log=None: order_c.append("cubes")
         asked_files_c = []
         cs_rig.bring_up = lambda log=None, asked=(): (order_c.append("files"), asked_files_c.append(list(asked)), {"failed": 0})[2]
-        globals()["_books"] = lambda log: (order_c.append("books"), books_ran.set())
+        book_stands = threading.Event()
+        globals()["_books"] = lambda log: (order_c.append("books"), books_ran.set(), book_stands.wait(10.0))
         _w["cubes"], _w["lays"] = None, None
         _cubes()
         _w["cubes"].join(10)
         _w["lays"].join()
+        cube_free = not _w["cubes"].is_alive() and _w["books"].is_alive()   # a book still running holds no cube thread
+        _cubes()
+        _w["cubes"].join(10)
+        _w["lays"].join()
+        one_book = order_c.count("cubes") == 2 and order_c.count("books") == 1    # the next pass's cubes beside the book that stands, and no second book
+        book_stands.set()
+        _w["books"].join(10)
         world_rig.bring_up_cubes, _w["cubes"], cs_rig.bring_up, world_rig.lay_cubes, _w["lays"] = bring_was, cubes_was, up_was, lay_was, lays_was
         globals()["_fetch_wants"] = fetch_was
         _w["wants"], _w["file_wants"] = wants_was, files_was
@@ -640,11 +652,13 @@ def _selftest():
         _w.update(was_o[11])
         if built_o != ["build", "memberships", "cubes", "audit", "archive"] or current_o != ["memberships", "cubes", "archive"] or missing_o != ["memberships", "cubes"]:
             fails.append(f"a world that stands gets its derivations first: {built_o} {current_o} {missing_o}")
-        if order_c != ["files", "cubes", "books"]:
+        if order_c[:3] != ["files", "cubes", "books"]:
             fails.append(f"the cubes before the books: {order_c}")
-        if stood_c != [(True, {"a size": {"pid": 7, "job": "j", "at": "then"}})]:
+        if not (cube_free and one_book):
+            fails.append(f"a book held the next cube pass, or two books ran: {cube_free} {one_book} {order_c}")
+        if stood_c[:1] != [(True, {"a size": {"pid": 7, "job": "j", "at": "then"}})]:
             fails.append(f"a lay held the cubes and the books, or the queue did not reach it: {stood_c}")
-        if asked_files_c != [[("a size", "a name")]] or said_f != {("a size", "a name")}:
+        if asked_files_c[:1] != [[("a size", "a name")]] or said_f != {("a size", "a name")}:
             fails.append(f"the files asked for did not reach the bring-up: {asked_files_c} {said_f}")
         if "a size" not in said_q or said_q2 is not said_q or sum("asked for, " in x for x in said_c) != 1 or not any("did not answer" in x for x in said_c):
             fails.append(f"the queue of cubes asked for: {said_q} {said_c}")
