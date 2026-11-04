@@ -136,7 +136,7 @@ def build_world(cal, seq):
     dates = [d for d in cal.dates if min(v[2] for v in made.values()) <= d <= max(v[3] for v in made.values())]   # a candle holding START may begin before it (its week)
     recs = []
     for sid, ticker, d0, d1 in made.values():
-        recs.append({"t": sid, "label": ticker, "holder": False, "labels": [[ticker, d0, d1]], "first": dates.index(d0), "last": dates.index(d1),
+        recs.append({"t": sid, "label": ticker, "holder": False, "labels": [[ticker, d0, d1]], "stretches": [[ticker, *XT.stretch(cal, d0, d1)]], "split_moments": [], "first": dates.index(d0), "last": dates.index(d1),
                      "splits": [], "sector": None, "kind": "stock", "type": "CS", "off": {}, "life": [0, None]})   # alive (world.facts life: open to the right)
     full = {"mtime": 1.0, "dates": dates, "buf": b"", "cell": np.dtype("<i8"), "scales": {}, "null": -2 ** 63, "fields": [], "recs": recs,
             "by_t": {m["t"]: m for m in recs}, "coverage": {}}
