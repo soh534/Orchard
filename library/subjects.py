@@ -33,7 +33,7 @@ MACHINES = {"dvol": "$ volume", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY
             "secspy": "sector vs SPY", "sma": "SMA", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
             "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}   # the add row's words
 NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
-               "hull", "wma", "kalman", "lag", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
+               "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
 COMPOSITES = {"deriv": "derivative", "ratio": "ratio of two chips", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
@@ -63,7 +63,7 @@ NO_CUBE = "no cube yet: read name by name, and the world lays one"
 NOT_YET_UNIVERSE = "a row cannot yet read a machine over a universe's breadth"
 NO_POSITION_YET = "a buy line holds no position yet: this is a sell line's"
 NO_MOMENTS = "it has no moments"
-GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "added": "a line, added to the chart"},   # what a row reads besides a line: each its words
+GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "added": "a line, added to the chart", "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
            "reads": [{"key": "at", "words": "offset", "taken": True}, {"key": "entry", "words": "at entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}, {"key": "highest", "words": "highest of", "taken": True}, {"key": "lowest", "words": "lowest of", "taken": True}],   # where a side reads its line
            "over": [{"key": "last", "words": "the last", "taken": True}, {"key": "since", "words": "since entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}],   # the stretch a highest or a lowest is of
            "delay": [{"key": "<=", "words": "at most", "taken": True}, {"key": ">=", "words": "at least", "taken": True}],   # the moment's delay
@@ -240,9 +240,12 @@ def subjects():
     words = _comparisons()
     import dataset_query as dq
     import execution as EX
+    import mix as MX
     kinds = {k: {"words": w, "subjects": _subject_menu(k), "sizes": _sizes(k), "parts": _parts(k), "lines": _lines(k), "machines": _machines(k), "swings": _swings(k), "read_as": _read_as(k), "book": _book() if k != "universe" else [], "comparisons": words} for k, w in KINDS.items()}
     kinds[TILE] = _tile()
     grammar = dict(GRAMMAR, execs=[dict({"key": k, "words": EX.LINE_WORDS[k], "taken": True}, **({"needs_level": EX.NO_LEVEL} if k == "resting" else {})) for k in EX.ENTRIES],
+                   mix_kinds=[{"key": "sleeves", "words": "saved strategies, each with its own money", "taken": True}, {"key": "pairs", "words": "every pair of a set, each pair one account", "taken": True}],
+                   pair_forms=[{"key": k, "words": w, "taken": True} for k, w in MX.PAIR_FORMS.items()], pair_sets=[{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "list", "words": "a list ...", "taken": True}],
                    trades=[{"key": "", "words": "this chart", "taken": True}] + [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "lineages", "words": "the lifelong clusters", "taken": True}, {"key": "list", "words": "a list ...", "taken": True}])
     return {"stamp": hashlib.blake2b(json.dumps(LN.table(), sort_keys=True).encode(), digest_size=8).hexdigest(), "kinds": kinds, "grammar": grammar,
             "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()}}

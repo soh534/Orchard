@@ -26,7 +26,7 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 
-KINDS = ("sp500", "sp500macro", "expanded", "world")
+KINDS = ("sp500", "sp500macro", "expanded", "world", "sectorfunds")
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^breadth:([1-9][0-9]*)~u([a-z0-9]+)$")
 NAME = "breadth"

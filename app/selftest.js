@@ -5417,12 +5417,13 @@
       const noneOk = Object.values(facts.groups).every(x => !x.taken && /has no/.test(x.why));
       selectedTicker = ID.AAPL; flush(); await answered();
       // THE TICKER'S GROUP AND SECTOR
+      const factsA = await fetch("/vocab?of_name=" + encodeURIComponent(ID.AAPL)).then(r => r.json());
       for (const [g, kind] of [["cluster", "group"], ["basket", "group"], ["super", "group"], ["sector", "sector"]]) {
         const K = S.kinds[kind];
         set(P, "sec", "grp:" + g); await answered();
         same(g + ": its lines", added(P), lineSet(K));
         same(g + ": a part", { options: [...el(P, "chip").options].filter(o => o.value.startsWith("part:")) }, K.parts.filter(q => q.key !== "close").map(q => ({ ...q, key: "part:" + q.key })));
-        same(g + ": the sets", el(P, "grp.set"), S.universes);
+        same(g + ": the sets", el(P, "grp.set"), S.universes.map(it => ({ ...it, ...factsA.sets[it.key] })));
         set(P, "chip", "gline"); same(g + ": its candles", el(P, "res"), K.sizes);
         set(P, "chip", "machine:ret"); await answered(); same(g + ": read as", el(P, "rank"), K.read_as);
         set(P, "sec", ""); await answered();
@@ -6001,6 +6002,128 @@
   // monthly, no borrowing - saved, run through the Strategy pane; the mix's equity by hand from the two sleeves' own paths (the research's rule:
   // each sleeve handed its allocation x the base at the first candle of each month, the equity = base + sum of (money - allocation x base));
   // every trade and event names its sleeve; the ledger reconciles; a line per sleeve served; the mix deleted at the end
+  await step("every line on the chart carries its own word at its right end: n lines, n words and the price's, each its indicator's word in its colour, at the line's last value unless it would touch another, then stacked in the order of their ends, none hiding another; a pane's line too; a chart with no line says nothing", async () => {
+    const NAME = "every line on the chart carries its own word at its right end: n lines, n words and the price's, each its indicator's word in its colour, at the line's last value unless it would touch another, then stacked in the order of their ends, none hiding another; a pane's line too; a chart with no line says nothing";
+    const back = await stage({ chart: ID.AAPL });
+    const wasChips = activeInds.splice(0, activeInds.length);
+    let ok = false, note = "";
+    try {
+      flush(); await until(() => { paint(); return !!document.querySelector("#priceChart"); }, 15000);
+      const none = document.querySelectorAll("#priceChart text.lineEnd").length === 0;
+      const chips = [];
+      for (const [key, period] of [["sma", 20], ["sma", 21], ["ema", 20], ["sma", 200]]) { const c = chipOf({ key, period, id: _indSeq++, color: pickIndColor() }); activeInds.push(c); chips.push(c); }   // pushed one by one: a colour is picked from what the chart holds
+      const rsi = chipOf({ key: "rsi", period: 14, id: _indSeq++, color: pickIndColor() });
+      activeInds.push(rsi); flush();
+      const words = () => [...document.querySelectorAll("#priceChart text.lineEnd")];
+      const landed = await until(() => { paint(); return words().length === chips.length + 1; }, 30000);
+      const T = words(), wantWords = chips.map(indLabel).concat([tickerOf(ID.AAPL)]).sort(), said = T.map(e => e.textContent).sort();
+      const sameWords = JSON.stringify(said) === JSON.stringify(wantWords);
+      const paths = [...document.querySelectorAll("#priceChart path")].map(e => ({ color: e.getAttribute("stroke"), d: e.getAttribute("d") || "" }));
+      const lastY = c => { const hit = paths.filter(q => q.color === c.color && q.d.length > 10).pop(); if (!hit) { return null; } const m = hit.d.match(/[ML]([\d.]+),([\d.]+)$/); return m ? +m[2] : null; };
+      const colours = chips.every(c => { const e = T.find(x => x.textContent === indLabel(c)); return !!e && e.getAttribute("fill") === c.color; });
+      const atEnds = chips.every(c => { const e = T.find(x => x.textContent === indLabel(c)), y0 = lastY(c); return !!e && y0 != null && Math.abs(+e.getAttribute("data-y0") - y0) < 0.2; });
+      const ys = T.map(e => ({ y: +e.getAttribute("y"), y0: +e.getAttribute("data-y0") })).sort((p, q) => p.y0 - q.y0);
+      const apart = ys.every((e, i) => i === 0 || e.y - ys[i - 1].y >= LINE_END_GAP - 1e-6), inOrder = ys.every((e, i) => i === 0 || e.y >= ys[i - 1].y);
+      const lonely = ys.filter((e, i) => (i === 0 || e.y0 - ys[i - 1].y0 >= 3 * LINE_END_GAP * ys.length) && (i === ys.length - 1 || ys[i + 1].y0 - e.y0 >= 3 * LINE_END_GAP * ys.length)).every(e => Math.abs(e.y - e.y0) < 1e-6);
+      const paneWord = await until(() => { paint(); return [...document.querySelectorAll("svg text.lineEnd")].some(e => e.textContent === indLabel(rsi)); }, 30000);
+      // ONE RULE AT ANY COUNT, on the plot itself with lines of known ends: nine lines crowded together, every word drawn and none touching; more lines than room, those that fit drawn and the cursor naming any of them
+      const host = document.createElementNS("http://www.w3.org/2000/svg", "svg"); host.style.width = "600px"; host.style.height = "200px"; document.body.appendChild(host); host._box = { w: 600, h: 200 };
+      const lineSet = (n, spread) => Array.from({ length: n }, (_, i) => ({ name: "line " + i, color: tone("ink-2"), w: 1, arr: Array.from({ length: 20 }, (_2, k) => 100 + (i - n / 2) * spread + k * 0.01) }));
+      const nine = lineSet(9, 0.02); plotPane(host, 0, 19, { lines: nine });
+      const nineT = [...host.querySelectorAll("text.lineEnd")], nineY = nineT.map(e => +e.getAttribute("y")).sort((p, q) => p - q);
+      const nineOk = nineT.length === 9 && nineY.every((v, i) => i === 0 || v - nineY[i - 1] >= LINE_END_GAP - 1e-6) && new Set(nineT.map(e => e.textContent)).size === 9;
+      const many = lineSet(300, 1); plotPane(host, 0, 19, { lines: many });
+      const manyT = [...host.querySelectorAll("text.lineEnd")], manyY = manyT.map(e => +e.getAttribute("y")).sort((p, q) => p - q), room = Math.floor((200 - 28) / LINE_END_GAP) + 1;
+      const manyOk = manyT.length === room && manyY.every((v, i) => i === 0 || v - manyY[i - 1] >= LINE_END_GAP - 1e-6) && manyY[0] >= 14 - 1e-6 && manyY[manyY.length - 1] <= 186 + 1e-6;
+      const yOf = v => 186 - (v - many[0].arr[0]) / (many[299].arr[19] - many[0].arr[0]) * 172;
+      const undrawn = many.find(L => !manyT.some(e => e.textContent === L.name));
+      const rect = host.getBoundingClientRect();
+      host.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: rect.left + 300, clientY: rect.top + yOf(undrawn.arr[10]) }));
+      const hoverWord = (host.querySelector("text.lineNear") || {}).textContent, hoverOk = !!hoverWord && many.some(L => L.name === hoverWord) && Math.abs(+hoverWord.split(" ")[1] - +undrawn.name.split(" ")[1]) <= 1;
+      host.remove();
+      ok = none && landed && sameWords && colours && atEnds && apart && inOrder && lonely && paneWord && nineOk && manyOk && hoverOk;
+      note = "nine crowded lines, nine words apart " + nineOk + " · 300 lines, the " + room + " that fit drawn, inside the pane " + manyOk + " (" + manyT.length + ") · the cursor names a line whose word is not drawn " + hoverOk + " (" + hoverWord + " for " + undrawn.name + ") · no line, no word " + none + " · " + T.length + " words for " + chips.length + " lines and the price " + landed + ", each its indicator's " + sameWords + " (" + said.join(" | ") + ") · in its colour " + colours + " · each from its line's last point " + atEnds + (atEnds ? "" : " " + JSON.stringify(chips.map(c => { const e = T.find(x => x.textContent === indLabel(c)); return [indLabel(c), e && +e.getAttribute("data-y0"), lastY(c), (paths.filter(q => q.color === c.color && q.d.length > 10).pop() || { d: "" }).d.slice(-30)]; }))) + " · none touching " + apart + ", in the order of their ends " + inOrder + " · a word with room stands at its end " + lonely + " · a pane's line says its word " + paneWord;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(0, activeInds.length, ...wasChips); flush(); back(); }
+    log(ok, NAME, note);
+  });
+
+  await step("every pair of a set: chosen in the mix's editor, its defaults stated and changeable; each pair one account, its money moving between its two names at the next open by the line against its SMA; the whole by hand from the names' own candles; each trade names its pair; the years x months read; the charted name draws its trades; the add row loads it", async () => {
+    const NAME = "every pair of a set: chosen in the mix's editor, its defaults stated and changeable; each pair one account, its money moving between its two names at the next open by the line against its SMA; the whole by hand from the names' own candles; each trade names its pair; the years x months read; the charted name draws its trades; the add row loads it";
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
+    try {
+      _dockFocusPanel = "strategy"; setView(days(0, dates.length - 1, "1D"), true); paint();
+      const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · every pair", tkWas = selectedTicker;
+      let ok = false, note = "";
+      try {
+        const h = await holders(["XLE", "QQQ", "XLK"]), ids = ["XLE", "QQQ", "XLK"].map(t => h[t]);
+        await until(() => !!_subjects, 10000);
+        $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 5000);
+        const ed = $("mixEd");
+        const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+        const val = sel => (ed.querySelector(sel) || {}).value;
+        set('[data-mf="name"]', MIX); set('[data-mf="kind"]', "pairs");
+        const said = sel => { const e = ed.querySelector(sel); return e && e.selectedOptions[0] ? e.selectedOptions[0].textContent : ""; };   // as the person reads it
+        const defaults = val('[data-mf="pairSet"]') === "sectorfunds" && val('[data-mf="pairForm"]') === "log" && val('[data-mf="pairN"]') === "50" && said('[data-mf="pairSize"]') === "1 day" && /each 1 month candle/.test(said('[data-mf="reset"]')) && +val('[data-mf="borrowing"]') === 0;
+        const noSleeve = !ed.querySelector('[data-mf="sleeve"]'), noPaper = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "trade").disabled;
+        set('[data-mf="pairSet"]', "list");
+        set('[data-mf="pairList"]', "XLE, QQQ, XLK");
+        await until(() => { const m = _mixEd; return !!m && !!m.pairs && (m.pairs.universe.list || []).length === 3; }, 5000); flush();
+        set('[data-mf="reset"]', "never");
+        const save = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "save"); save.click(); flush();
+        await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
+        const saved = _savedMixes[MIX], savedOk = !!saved && !saved.sleeves && saved.pairs.n === 50 && saved.pairs.form === "log" && saved.pairs.universe.list.join() === ids.join();
+        const inAddRow = [...$("indType").options].some(o => o.value === "mix:" + MIX);
+        const cand = {}; for (const id of ids) { cand[id] = (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=1D&eth=0").then(x => x.json())).candles.filter(c => !c.forming); }
+        const cs = cand[ids[0]], t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
+        const J = await fetch("/backtest?strategy=mix&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&name=" + encodeURIComponent(MIX)).then(x => x.json());
+        if (J.error) { throw new Error(J.error); }
+        const M = J.bt, n = M.eq.length;
+        // BY HAND: each pair's account from its names' own opens and closes: at a candle's end the log of the ratio against its SMA 50 says who holds it from the next open; 1 when the window opens; the whole their mean
+        const N = 50, pairs = [[0, 1], [0, 2], [1, 2]];
+        const byT = id => new Map(cand[id].map(c => [c.t, c]));
+        const paths = pairs.map(([i, j]) => {
+          const A = byT(ids[i]), B = byT(ids[j]), ts = cs.map(c => c.t).filter(x => A.has(x) && B.has(x)), line = ts.map(x => Math.log(A.get(x).c / B.get(x).c));
+          let V = 1, hold = null, last = null; const out = new Map();
+          ts.forEach((x, k) => {
+            const o = { a: A.get(x).o, b: B.get(x).o }, c = { a: A.get(x).c, b: B.get(x).c };
+            let want = hold;
+            if (k >= N) { let s = 0; for (let q = k - N; q < k; q++) { s += line[q]; } s /= N; const v = line[k - 1]; want = v > s ? "a" : v < s ? "b" : hold; }
+            if (hold && want !== hold) { V *= o[hold] / last[hold]; hold = want; V *= c[hold] / o[hold]; }
+            else if (!hold && want) { hold = want; V *= c[hold] / o[hold]; }
+            else if (hold) { V *= c[hold] / last[hold]; }
+            last = c; out.set(x, V);
+          });
+          return out;
+        });
+        let maxDiff = 0, compared = 0;
+        M.starts.forEach((st, k) => { const vs = paths.map(p => p.get(st)); if (vs.every(v => v != null) && M.eq[k] != null) { const hand = vs.reduce((a, v) => a + v, 0) / vs.length; maxDiff = Math.max(maxDiff, Math.abs(M.eq[k] / hand - 1)); compared++; } });
+        const three = M.sleeves.length === 3 && M.sleeves.map(s => s.name).join("|") === "XLE / QQQ|XLE / XLK|QQQ / XLK";
+        const named = M.legs.length > 100 && M.legs.every(L => M.sleeves.some(s => s.name === L.sleeve));
+        const pairFlat = M.sleeves.every(s => Math.abs(s.allocation - 1 / 3) < 1e-9);
+        const months = Object.keys(M.months || {}).length > 3;
+        // THE PANE AND THE CHART: loaded from the add row; the charted name draws its trades as the strategy's row of the strip
+        panelOpen = false; flush();
+        $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        selectedTicker = ids[0]; _dockOpen.chart = true; setView(days(0, dates.length - 1, "1D"), true); flush();
+        $("indType").value = "mix:" + MIX; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+        const loaded = $("strategy").value === "mix:" + MIX && panelOpen;
+        await until(() => { flush(); const hd = ($("sideHead") || {}).textContent || ""; return hd.includes(MIX) && !/backtesting|computing/.test(hd); }, 120000);
+        const head = ($("sideHead") || {}).textContent.replace(/\s+/g, " "), headOk = /mix/.test(head) && head.includes(MIX);
+        await until(() => { paint(); return document.querySelectorAll('#priceChart rect.tstrip[data-src="strategy"]').length > 0; }, 30000);
+        const drawn = document.querySelectorAll('#priceChart rect.tstrip[data-src="strategy"]').length;
+        ok = defaults && noSleeve && noPaper && savedOk && inAddRow && three && pairFlat && named && months && compared > 1500 && maxDiff < 1e-9 && loaded && headOk && drawn > 0;
+        note = "defaults stated " + defaults + ", no sleeve row " + noSleeve + ", no paper book yet " + noPaper + " · saved as a recipe with no sleeves " + savedOk + " · in the add row " + inAddRow + " · three pairs, equal parts " + three + " " + pairFlat + " · the whole by hand at " + compared + " candles, worst " + maxDiff.toExponential(1) + " · " + M.legs.length + " trades, each naming its pair " + named + " · years x months " + months + " · loaded from the add row " + loaded + " · the pane says it " + headOk + " (" + head.slice(0, 70) + ") · the charted name's strip draws " + drawn;
+      } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+      finally {
+        try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); await mixesLoad(); } } catch (e2) { }
+        $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; panelOpen = panelWas; selectedTicker = tkWas; flush();
+      }
+      log(ok, NAME, note);
+    } finally { await back(); }
+  });
+
   await step("the mix: two saved sleeves with allocations 1 and 1 through the editor, reset at every candle of the pane's size, no borrowing - saved, run in the pane; the equity equals the rule by hand from the sleeves' own paths; trades and events name their sleeve; the ledger reconciles; deleted", async () => {
     const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });   // the step's own stage (self-contained)
     try {
@@ -6022,7 +6145,7 @@
         const resetPick = "1D";                                                                   // the reset at the pane's own candle size (the size every request of this step runs at): a reset at every candle, so the rule by hand needs no grouping (the month boundary is mix.py's own rig)
         if (![...ed.querySelectorAll('[data-mf="reset"] option')].some(o => o.value === resetPick)) { throw new Error("the reset select does not offer the pane's size"); }
         set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
-        const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
+        const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,kind,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
         const rowsOne = () => [...ed.querySelectorAll('[data-mf="sleeve"]')].every(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(); return Math.abs(r.top - al.top) < 4; });
         const widthWas = ed.style.width; ed.style.width = "220px"; const oneRowNarrow = rowsOne(); ed.style.width = widthWas;   // a narrow pane too (the whole suite's stage has one): a row may wrap around the pair, never between them
         const oneRow = rowsOne() && oneRowNarrow;

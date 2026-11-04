@@ -7,6 +7,10 @@ sleeve, the ledger reconciled to the curve less the interest) and each sleeve's 
 
   A SAVED MIX (library/data/saved_mixes.json beside the saved strategies - paths.MIXES; one reader, one writer, written whole):
   {name: {"sleeves": [{"name": a saved strategy's name, "allocation": 1.0}, ...], "reset": a candle size (1M: each month) | "never", "borrowing": 0.06}}
+  EVERY PAIR OF A SET (2026-11-04): {"pairs": {"universe": a set ({"kind": a universe} or {"list": [ids]}), "n": 50, "size": "1D", "form": "log"}, "reset": ..., "borrowing": ...} in place of
+  "sleeves": each pair of the set is a sleeve, allocation 1 / the pairs, one account always in one of its two names by the pair's rule: the first name while the line is above its SMA n, the other while below, at the next open (pair_rules: two plain rules
+  in the language, built from the recipe and never stored; strategy.account's one book: a rotation among names, so the money moves inside the pair). Before the line can be read the account stands in cash. The line ("form"): the log of the ratio, so a pair
+  has no top ('A/B above its average' and 'B/A below its average' are one condition), or the ratio itself, the earlier name of the set on top.
   (borrowing: a rate a year). A sleeve is a saved strategy that trades a universe, run as the chart would run it from the spec the page
   built when it was saved (recipe["spec"] - the page is the one builder of a rule's spec); its book is the slot book (strategy.account),
   every sleeve on ONE grid of candles of the pane's size over the window.
@@ -37,12 +41,16 @@ import exchange_time as XT
 import fileio
 import lines
 import paths
+import rules as RL
 import trades as T
 
 NEVER = "never"                                    # the reset's other choice: a candle size (1M: the first candle of each month - the research's), or never
 
 
 # ---------------------------------------------------------------- the store
+PAIR_FORMS = {"log": "the log of the ratio against its own SMA: a pair has no top", "ratio": "the ratio against its own SMA, the earlier name of the set on top"}
+
+
 def _path(path):
     return paths.MIXES if path is None else path
 
@@ -54,10 +62,26 @@ def _name(name):
     return n
 
 
+def _check_pairs(p):
+    """Every pair of a set: its set, the SMA's count of candles, their size, and the line it reads."""
+    if not isinstance(p, dict) or set(p) != {"universe", "n", "size", "form"}:
+        raise ValueError("every pair of a set is its universe, its n, its size and its form: %r" % (p,))
+    u = p["universe"]
+    if not isinstance(u, dict) or not ((set(u) == {"kind"} and u["kind"] in dq.UNIVERSES) or (set(u) == {"list"} and isinstance(u["list"], list) and len(set(u["list"])) >= 2)):
+        raise ValueError("every pair of a set reads a universe, or a list of at least two names: %r" % (u,))
+    if not isinstance(p["n"], int) or isinstance(p["n"], bool) or p["n"] < 2:
+        raise ValueError("a pair's SMA counts at least 2 candles: %r" % (p["n"],))
+    XT.size_of(p["size"])
+    if p["form"] not in PAIR_FORMS:
+        raise ValueError("a pair reads the log of its ratio or the ratio: %r" % (p["form"],))
+
+
 def check(m):
-    if not isinstance(m, dict) or set(m) - {"sleeves", "reset", "borrowing"}:
-        raise ValueError("a mix is its sleeves, its reset and its borrowing: %r" % (sorted(m) if isinstance(m, dict) else m))
-    sl = m.get("sleeves")
+    if not isinstance(m, dict) or set(m) - {"sleeves", "pairs", "reset", "borrowing"} or ("sleeves" in m) == ("pairs" in m):
+        raise ValueError("a mix is its sleeves or every pair of a set, its reset and its borrowing: %r" % (sorted(m) if isinstance(m, dict) else m))
+    if "pairs" in m:
+        _check_pairs(m["pairs"])
+    sl = m.get("sleeves", [{"name": "every pair", "allocation": 1}])
     if not isinstance(sl, list) or not sl:
         raise ValueError("a mix holds at least one sleeve")
     for s in sl:
@@ -87,7 +111,7 @@ def _sleeves_saved(m):
     """A mix names saved strategies: the construction holds no name that resolves to nothing."""
     import saved_strategies
     saved = saved_strategies.every()
-    gone = [sl["name"] for sl in m["sleeves"] if sl["name"] not in saved]
+    gone = [sl["name"] for sl in m.get("sleeves", ()) if sl["name"] not in saved]
     if gone:
         raise ValueError("the mix's sleeve %s is not among the saved strategies" % ", ".join(repr(x) for x in gone))
 
@@ -297,22 +321,34 @@ def combine(G, sleeves, a, b, reset, borrowing):
 # ---------------------------------------------------------------- the run
 
 
-def run(cfg):
-    """One request: the saved mix's sleeves run by the engine through the data's end, accounted together over the window's candles."""
+def pair_rules(a, b, n, size, form):
+    """THE PAIR'S TWO RULES, plain rules of the language, built from the recipe: `a` held while the line is above its SMA n, `b` while it is below; each decides at a candle's end and fills at the next open."""
+    ratio = "close~s%s/%s~/~close~s%s/%s" % (a, size, b, size)
+    line = "ln(%s)" % ratio if form == "log" else ratio
+    above = {"src": line, "what": "above", "obj": {"src": "sma:%d(%s)" % (n, line)}}
+    below = {"src": line, "what": "below", "obj": {"src": "sma:%d(%s)" % (n, line)}}
+
+    def holds(name, buy, sell):
+        return RL.encode({"buy": [{"exec": "next_open", "while": [buy]}], "sell": [{"exec": "next_open", "while": [sell]}], "universe": {"list": [name]}, "slots": 1})
+    return holds(a, above, below), holds(b, below, above)
+
+
+def sleeves_of(M):
+    """WHAT A MIX RUNS: each sleeve its name, its allocation, the rules it is made of and how its books share the money (None: as its rule says): a saved strategy's own, or a pair's two with one account."""
     import indicators as I
-    import rules as RL
     import saved_strategies as _ss
     import selection as SEL
-    import strategy as S
-    name = cfg.get("name") or ""
-    M = every().get(name)
-    if M is None:
-        raise ValueError("no saved mix named %r" % name)
-    check(M)
-    res, t0, t1 = cfg["res"], int(cfg["t0"]), int(cfg["t1"])
-    cal = XT.Calendar.xnys()
+    if "pairs" in M:
+        p = M["pairs"]
+        names = SEL.universe_names(p["universe"])
+        if len(names) < 2:
+            raise ValueError("every pair of a set needs two names the world knows: %r" % (p["universe"],))
+        ds = dq._load()
+        said = lambda t: dq.ticker_now(ds["by_t"][t])
+        pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
+        return [{"name": "%s / %s" % (said(a), said(b)), "allocation": 1.0 / len(pairs), "specs": list(pair_rules(a, b, p["n"], p["size"], p["form"])), "shares": "one"} for a, b in pairs]
     saved = _ss.every()
-    runs = []
+    out = []
     for sl in M["sleeves"]:
         R = saved.get(sl["name"])
         if R is None:
@@ -323,12 +359,31 @@ def run(cfg):
         rule = RL.decode(I.split_costs(spec)[0])
         if not rule.get("universe"):
             raise ValueError("the sleeve %r trades this chart's security alone: a sleeve of a mix names what it trades (a universe or a list)" % sl["name"])
-        names = SEL.universe_names(rule["universe"])
-        if not names:
+        if not SEL.universe_names(rule["universe"]):
             raise ValueError("the sleeve %r trades a universe holding no name the world knows" % sl["name"])
-        cfg_s = S.normalize({"strategy": "signal", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
-        books, halted, own = S._engine_run(cfg_s)
-        runs.append((sl, cfg_s, books, halted, own))
+        out.append({"name": sl["name"], "allocation": float(sl["allocation"]), "specs": [spec], "shares": None})
+    return out
+
+
+def run(cfg):
+    """One request: the saved mix's sleeves run by the engine through the data's end, accounted together over the window's candles."""
+    import derivations as D
+    import strategy as S
+    name = cfg.get("name") or ""
+    M = every().get(name)
+    if M is None:
+        raise ValueError("no saved mix named %r" % name)
+    check(M)
+    res, t0, t1 = cfg["res"], int(cfg["t0"]), int(cfg["t1"])
+    cal = XT.Calendar.xnys()
+    of_mix = sleeves_of(M)
+    runs = []
+    for i_sl, sl in enumerate(of_mix):
+        D.count(i_sl, len(of_mix))                                            # a first read of every pair counts its sleeves, and stops on a cancel between them
+        for spec in sl["specs"]:
+            cfg_s = S.normalize({"strategy": "signal", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
+            books, halted, own = S._engine_run(cfg_s)
+            runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
     spy = dq.holder_of(cfg.get("bench") or "SPY", ds)                       # THE BENCHMARK (2026-10-25): the security holding the chosen ticker (SPY, QQQ)
     g0 = XT.back(cal, t0, 2, res)
@@ -350,12 +405,14 @@ def run(cfg):
     cut = t1
     notes = []
     sleeves = []
-    for sl, cfg_s, books, halted, _own in runs:
-        books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
-        acct = S.account(Gb, books, bb, S._shares_of(cfg_s))
+    for sl in of_mix:
+        mine = [r for r in runs if r[0] is sl]
+        books = [(tk, [f for f in fills if f["t_end"] <= cut]) for _s, _c, bks, _h, _o in mine for tk, fills in bks]
+        acct = S.account(Gb, books, bb, sl["shares"] or S._shares_of(mine[0][1]))
         sleeves.append({"name": sl["name"], "allocation": float(sl["allocation"]), "acct": acct})
-        if halted and halted["at"] <= cut:
-            notes.append("%s: the engine stopped at %s: %s" % (sl["name"], XT.wall(halted["at"]), halted["why"]))
+        for _s, _c, _b, halted, _o in mine:
+            if halted and halted["at"] <= cut:
+                notes.append("%s: the engine stopped at %s: %s" % (sl["name"], XT.wall(halted["at"]), halted["why"]))
         if acct.get("skipped"):
             notes.append("%s: %d signals not taken: no free slot (up to %d names, 1/%d each)" % (sl["name"], acct["skipped"], acct["slots"], acct["slots"]))
     bt, ledger, extra = combine(Gb, sleeves, ab, bb, M["reset"], float(M["borrowing"]))
@@ -390,7 +447,7 @@ def run(cfg):
             words.update(S.instrument_words(c_, books))
     return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
             "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": words or None,
-            "mix": {"name": name, "sleeves": M["sleeves"], "reset": M["reset"], "borrowing": M["borrowing"]}}
+            "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"]} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"]}}
 
 
 # ---------------------------------------------------------------- rigs
@@ -445,12 +502,57 @@ def _selftest():
     chk("EACH SLEEVE'S OWN PATH beside the mix: A = its book alone (1.2 at the end), B = Y / 50; and its money in the mix at each close",
         abs(bt0["sleeves"][0]["eq"][6] - 1.2) < 1e-12 and abs(bt0["sleeves"][1]["eq"][6] - 56 / 50) < 1e-12 and abs(bt0["sleeves"][0]["money"][6] - 1.2 / want0[6]) < 1e-12, bt0["sleeves"])
 
+    # EVERY PAIR OF A SET
+    r1, r2 = pair_rules("A@1", "B@1", 50, "1D", "log")
+    d1, d2 = RL.decode(r1), RL.decode(r2)
+    ln_line = "ln(close~sA@1/1D~/~close~sB@1/1D)"
+    chk("A PAIR'S TWO RULES ARE PLAIN RULES: each on its own name, one slot, the next open; one reads the line above its SMA where the other reads it below, the same line and the same average",
+        d1["universe"] == {"list": ["A@1"]} and d2["universe"] == {"list": ["B@1"]} and d1["slots"] == d2["slots"] == 1 and d1["buy"][0]["while"][0] == {"src": ln_line, "what": "above", "obj": {"src": "sma:50(%s)" % ln_line}}
+        and d2["buy"][0]["while"][0] == d1["sell"][0]["while"][0] and d2["sell"][0]["while"][0] == d1["buy"][0]["while"][0] and d1["buy"][0]["exec"] == d1["sell"][0]["exec"] == "next_open", (d1, d2))
+    rr = RL.decode(pair_rules("A@1", "B@1", 50, "1D", "ratio")[0])
+    chk("...the other form reads the ratio itself, the first name on top", rr["buy"][0]["while"][0]["src"] == "close~sA@1/1D~/~close~sB@1/1D", rr)
+    import indicators as I_
+    rng = np.random.default_rng(3)
+    pa, pb = np.exp(np.cumsum(rng.normal(0, 0.02, 400))), np.exp(np.cumsum(rng.normal(0, 0.02, 400)))
+    sma = lambda v: np.convolve(v, np.ones(50) / 50, "valid")
+    lnm = I_.machine("ln")[0]
+    ln_ab = np.array([lnm.step(float(x)) for x in pa / pb])
+    ln_ba = np.array([lnm.step(float(x)) for x in pb / pa])
+    up_ab, up_ba = ln_ab[49:] > sma(ln_ab), ln_ba[49:] > sma(ln_ba)
+    ar_ab, ar_ba = (pa / pb)[49:] > sma(pa / pb), (pb / pa)[49:] > sma(pb / pa)
+    chk("ON THE LOG A PAIR HAS NO TOP: 'A/B above its average' is exactly 'B/A below its average' at every candle of a random pair; on the ratio itself they part (why the log is the default), and the log of what is not above 0 is nothing",
+        bool((up_ab == ~up_ba).all()) and bool((ar_ab != ~ar_ba).any()) and lnm.step(None) is None and lnm.step(0.0) is None, (int((up_ab != ~up_ba).sum()), int((ar_ab != ~ar_ba).sum())))
+    G2 = {"starts": starts, "ends": ends, "px": {"X": pxX, "Y": pxY}, "o": {"X": pxX, "Y": pxY}}
+    one = S.account(G2, [("X", [F(1, "BUY", 100, "turn"), F(4, "SELL", 120, "turn-exit")]), ("Y", [F(4, "BUY", 54, "turn")])], 6, "one")
+    chk("ONE ACCOUNT, THE MONEY MOVING INSIDE THE PAIR: what X made is what Y is bought with: 1.2 at the switch, then 1.2 x Y / 54",
+        abs(one["value"][4] - 1.2) < 1e-12 and abs(one["value"][6] - 1.2 * 56 / 54) < 1e-12, one["value"])
+    bp, _lp, _xp = combine(G2, [{"name": "X / Y", "allocation": 0.5, "acct": one}, {"name": "X / Z", "allocation": 0.5, "acct": S.account(G2, [("X", [F(1, "BUY", 100, "turn")])], 6, "one")}], 0, 6, NEVER, 0.0)
+    chk("...each pair an equal part of the equity: the whole is the two accounts' mean, with no reset", abs(bp["eq"][6] - (0.5 * 1.2 * 56 / 54 + 0.5 * 1.2)) < 1e-12, bp["eq"])
+    was_names, was_load = None, dq._load
+    import selection as SEL_
+    was_names = SEL_.universe_names
+    try:
+        SEL_.universe_names = lambda u: ["A@1", "B@1", "C@1", "D@1"]
+        dq._load = lambda: {"by_t": {t: {"t": t, "holder": True, "label": t[0]} for t in ("A@1", "B@1", "C@1", "D@1")}}
+        was_now = dq.ticker_now
+        dq.ticker_now = lambda m: m["label"]
+        try:
+            SL = sleeves_of({"pairs": {"universe": {"kind": "sectorfunds"}, "n": 50, "size": "1D", "form": "log"}, "reset": "1M", "borrowing": 0})
+        finally:
+            dq.ticker_now = was_now
+        chk("A SET OF 4 IS 6 PAIRS, EACH A SLEEVE: named by its two tickers, an equal part, two rules, one account", [s["name"] for s in SL] == ["A / B", "A / C", "A / D", "B / C", "B / D", "C / D"] and all(abs(s["allocation"] - 1 / 6) < 1e-12 and len(s["specs"]) == 2 and s["shares"] == "one" for s in SL), SL[:1])
+    finally:
+        SEL_.universe_names, dq._load = was_names, was_load
+
     def refused(fn):
         try:
             fn()
             return False
         except ValueError:
             return True
+    good_p = {"pairs": {"universe": {"kind": "sectorfunds"}, "n": 50, "size": "1D", "form": "log"}, "reset": "1M", "borrowing": 0}
+    chk("EVERY PAIR'S RECIPE: a universe or at least two names, an SMA of at least 2 candles, a size, a form; sleeves and pairs never both", check(good_p) == good_p and all(refused(lambda p_=p_: check(dict(good_p, pairs=dict(good_p["pairs"], **p_)))) for p_ in ({"universe": {"kind": "nope"}}, {"universe": {"list": ["A"]}}, {"n": 1}, {"form": "nope"}, {"size": "nope"}))
+        and refused(lambda: check(dict(good_p, sleeves=[{"name": "a", "allocation": 1}]))), good_p)
     chk("A MIX IS CHECKED: no sleeves, a sleeve without its allocation, an allocation of 0, a reset that is no size, a negative borrowing - refused by name; the whole accepted (a size, or never)",
         refused(lambda: check({"sleeves": [], "reset": "1M", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a"}], "reset": "1M", "borrowing": 0.06}))
         and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 0}], "reset": "1M", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "month", "borrowing": 0.06}))
@@ -477,7 +579,6 @@ def _selftest():
             or refused(lambda: save("x", dict(m, sleeves=[{"name": "nobody", "allocation": 1.0}]), p)) and "x" not in every(p))
         SS_store.PATH = strat_was
         import lines as LN
-        import rules as RL
         import saved_strategies as SS
         pl, ps, pm = Path(td) / "lines.json", Path(td) / "strategies.json", Path(td) / "mix.json"
         rec = lambda spec: {"lines": {"hand": {"spec": spec, "words": "hand", "holes": [{"hole": "n", "words": "candles", "usual": 2}]}}, "removed": []}

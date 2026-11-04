@@ -769,6 +769,15 @@ class RET:
         return None if (base is None or base <= 0) else v / base - 1.0
 
 
+class LN:
+    """THE LOG OF A LINE (2026-11-04, every pair of a set): log(B/A) is minus log(A/B) and its average is minus the other's, so 'A/B above its average' and 'B/A below its average' are one condition, which on the ratio itself they are not. None where the line is not above 0."""
+    def copy(self):
+        return self
+
+    def step(self, v):
+        return math.log(v) if v is not None and v > 0 else None
+
+
 class LAG:
     """A LINE n CANDLES AGO (2026-11-04, the language's own way to say 'the move excluding the last n candles': ret:231(lag:21)): this value's position n candles before; defined once n + 1
     candles have passed, None where that candle had none."""
@@ -1278,6 +1287,7 @@ REGISTRY = {
     "ret":   (lambda ps: RET(int(ps[0])), "c", None),         # the return over the last n candles (2026-10-21)
     "sum":   (lambda ps: SUM(int(ps[0])), "c", None),         # the sum over the last n candles of a line (2026-10-21): sum:21(dollars)
     "lag":   (lambda ps: LAG(int(ps[0])), "c", None),         # a line n candles ago (2026-11-04)
+    "ln":    (lambda ps: LN(), "c", None),                    # the log of a line (2026-11-04)
     "std":   (lambda ps: STD(int(ps[0])), "c", None),         # the spread of a line over its last n candles (2026-11-04)
     "open": (lambda ps: PART("o"), "bar", None),            # the candle's own open, high and low as lines (2026-10-16)
     "high": (lambda ps: PART("h"), "bar", None),
@@ -2153,7 +2163,7 @@ def reads_bars(spec):
 
 
 LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many slots of the cut, the last its own, the value at a candle can depend on, from its numbers. A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
-    "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
+    "ln": lambda ps: 1, "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
     "sma": lambda ps: int(ps[0]), "sum": lambda ps: int(ps[0]), "cmf": lambda ps: int(ps[0]), "ret": lambda ps: int(ps[0]) + 1, "lag": lambda ps: int(ps[0]) + 1, "std": lambda ps: int(ps[0]), "dvol": lambda ps: int(ps[0]),
 }
 

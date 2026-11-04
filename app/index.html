@@ -756,7 +756,7 @@
   </div>
   <div class="grp">
     <label>universe</label>
-    <select id="mapUniverse" title="which set of names the treemap draws. S&P 500 = the index members. S&P 500 + macro = the index members plus the 24 macro instruments (rates, credit, currencies, bitcoin, metals, energy, agriculture), each in its own macro block. World = every US common stock / ADR whose trailing-63-day median dollar volume clears $50M (point-in-time), the curated commodity funds, and the macro instruments (rates, credit, currencies, spot bitcoin) — the same world the clustering pane measures, per day. One company is a single entry either way — the set is a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="sp500macro">S&amp;P 500 + macro</option><option value="world">World (liquid names + macro)</option></select>
+    <select id="mapUniverse" title="which set of names the treemap draws. S&P 500 = the index members. S&P 500 + macro = the index members plus the 24 macro instruments (rates, credit, currencies, bitcoin, metals, energy, agriculture), each in its own macro block. World = every US common stock / ADR whose trailing-63-day median dollar volume clears $50M (point-in-time), the curated commodity funds, and the macro instruments (rates, credit, currencies, spot bitcoin) — the same world the clustering pane measures, per day. One company is a single entry either way — the set is a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="sp500macro">S&amp;P 500 + macro</option><option value="sectorfunds">the sector funds</option><option value="world">World (liquid names + macro)</option></select>
   </div>
   <div class="grp sep">
     <label>measure</label>
@@ -859,7 +859,7 @@
     <label>universe</label>
     <select id="cmUniverse" title="WHICH UNIVERSE THIS PANE CLUSTERS (one method, one dropdown). The method never changes: raw correlations at the root - nothing above the universe - and every node re-clustered on residuals vs its own composite; the camera is the level of detail. S&amp;P 500 = the index's members at the cursor, survivorship-masked (measured 2026-09-03: in one-mass regimes this reproduces the old S&amp;P residual clusters at 95% overlap; in low-correlation regimes the root splits the index first - twelve masses today - which the old mode erased by subtracting the index mean). World = every liquid US name + ADRs + the single-asset commodity/currency wrappers + the rates ladder.">
       <option value="sp500" selected>S&amp;P 500</option>
-      <option value="sp500macro">S&amp;P 500 + macro</option>
+      <option value="sp500macro">S&amp;P 500 + macro</option><option value="sectorfunds">the sector funds</option>
       <option value="world">World (liquid names + macro)</option>
     </select>
     <label id="cmNodeLbl">cluster node</label>
@@ -1704,7 +1704,7 @@ stateRaw({ STRATEGIES: { none: { label: "(none)" } } });   // the server's strat
 function stratOf(sk) { return STRATEGIES[sk] || (typeof sk === "string" && sk.startsWith("mix:") ? STRATEGIES.mix : undefined); }   // the registry's entry for a pick: a saved mix's key is 'mix:<name>' (2026-10-24), its entry the registry's one 'mix'
 stateRaw({ _savedMixes: {} });
 stateNames({ _mixEd: null, _mixSay: "" });      // the mix editor's draft (for the pick it was opened on) and what its last save or delete said
-function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); } }).catch(() => {}); }
+function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); fillSaved(); } }).catch(() => {}); }
 function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; } let h = 0; for (const ch of canon(M)) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; } return h.toString(36); }   // the saved mix's content in the request: a replaced mix is a new run
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
   (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + "&bench=" + encodeURIComponent(bench || "SPY")
@@ -2501,7 +2501,10 @@ const _nameFacts = shallowReactive({});              // a name -> which sets hol
 function nameFacts(id) {
   if (!(id in _nameFacts)) {
     _nameFacts[id] = undefined;
-    fetch("/vocab?of_name=" + encodeURIComponent(id)).then(r => r.json()).then(j => { _nameFacts[id] = j; });
+    fetch("/vocab?of_name=" + encodeURIComponent(id)).then(r => r.json()).then(j => {
+      _nameFacts[id] = j;
+      if (j.error) { setTimeout(() => { delete _nameFacts[id]; }, 5000); }   // said where it was asked, and asked again: a server's failure is not remembered like an answer
+    });
   }
   return _nameFacts[id];
 }
@@ -2614,7 +2617,9 @@ const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hol
 function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); } }).catch(() => {}); }
 function fillSaved() {                               // THE DROPDOWN'S "saved" GROUP: the saved strategies in name order
   populateStrategySelect();                          // a saved strategy over its universe is a pick in the Strategy box too
-  const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats); let g = sel.querySelector('optgroup[label="saved"]');
+  const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats), mixes = Object.keys(_savedMixes); let g = sel.querySelector('optgroup[label="saved"]'), gm = sel.querySelector('optgroup[label="saved mixes"]');
+  if (mixes.length && !gm) { gm = document.createElement("optgroup"); gm.label = "saved mixes"; sel.appendChild(gm); }
+  if (gm) { if (mixes.length) { gm.innerHTML = menu(mixes.map(n => ({ key: "mix:" + n, words: n, taken: true }))); } else { gm.remove(); } }
   if (!names.length) { if (g) { g.remove(); } return; }   // there only when something is saved
   if (!g) { g = document.createElement("optgroup"); g.label = "saved"; sel.appendChild(g); }
   g.innerHTML = "";
@@ -2896,7 +2901,7 @@ function ruleEditorHtml() {
     return C.filter(r => mine(r.x)).map(r => { const why = r.why || (moment && !r.v.when.length ? W.no_moments : null) || (kind !== "name" && !r.x.on && !r.x.grp ? groupWhy(r.x) : null); return { key: r.x.id, words: ruleLabel(r.x), taken: !why, why }; });
   };
   const addable = c => {                             // THE SET'S MACHINES AND SAVED LINES, ONE ALPHABETICAL LIST: a saved line that is a machine's own line is that machine's entry wearing its words; picked, the line comes onto the chart as this row's subject's own
-    const S = setOf(c), out = new Map(), item = (x, key) => { const why = !x.taken ? x.why : x.not_yet || (x.rule === false ? x.why_rule : null); return { key, words: x.words, taken: !why, why }; };
+    const S = setOf(c), out = new Map(), item = (x, key) => { const why = !x.taken ? x.why : x.not_yet || (x.rule === false ? x.why_rule : null); return { key, words: x.words, taken: !why, why, says: W.how[x.how] }; };
     for (const x of S.machines) { if (x.reads !== "composite") { out.set(x.key, item(x, "machine:" + x.key)); } }
     for (const x of S.lines) { const m = (_language[x.key] || {}).machine, own = m && out.has(m); out.set(own ? m : x.key, item(x, own ? "machine:" + m : "savedline:" + x.key)); }
     return [...out.values()].sort((p, q) => p.words.localeCompare(q.words));
@@ -2906,7 +2911,7 @@ function ruleEditorHtml() {
     if (c.uni) { own.push({ key: "breadth", words: W.breadth, taken: true }); }
     else if (c.gsub) {
       own.push({ key: "gline", words: W.gline, taken: true }, { key: "breadth", words: W.breadth, taken: true });
-      for (const x of S.parts) { if (x.key !== "close") { own.push({ key: "part:" + x.key, words: "its " + x.words, taken: x.taken, why: x.why }); } }
+      for (const x of S.parts) { if (x.key !== "close") { own.push({ key: "part:" + x.key, words: "its " + x.words, taken: x.taken, why: x.why, says: W.how[x.how] }); } }
     }
     else {
       own.push({ key: "candle", words: candleWord(c), taken: true });
@@ -2939,7 +2944,7 @@ function ruleEditorHtml() {
     const items = [];
     for (const it of _subjects.kinds[kind].subjects) {
       if (it.key === "") { items.push({ ...it, words: subjectWord() }, ...secs.map(sv => ({ key: sv, words: tickerOf(sv), taken: true }))); }
-      else if (it.key.startsWith("grp:") && it.taken) { items.push(heldBy(it, facts === undefined ? undefined : facts.groups[it.key.slice(4)])); }
+      else if (it.key.startsWith("grp:") && it.taken) { items.push(heldBy(it, facts === undefined ? undefined : facts.error ? { taken: false, why: facts.error } : facts.groups[it.key.slice(4)])); }
       else { items.push(it); }
     }
     return sel(p, pre + "sec", menu(items, r.gsub ? "grp:" + (r.grp || {}).g : r.uni ? "uni:" + r.uni : (r.on || "")));
@@ -2947,7 +2952,7 @@ function ruleEditorHtml() {
   const groupSizeCtl = (r, p) => sel(p, "grp.res", menu(_subjects.kinds[(r.grp || {}).g === "sector" ? "sector" : "group"].sizes.filter(x => x.key), (r.grp || {}).res || "", "a candle size ..."));   // a group's own size: part of its recipe, so 'as the chart' means nothing here
   const groupCtl = (r, p) => {
     const g = r.grp || {}, pre = "grp.", facts = chartKind() === "name" ? nameFacts(selectedTicker) : null;
-    let h = sel(p, pre + "set", menu(_subjects.universes.map(it => facts === null ? it : heldBy(it, facts === undefined ? undefined : facts.sets[it.key])), g.set || ""));
+    let h = sel(p, pre + "set", menu(_subjects.universes.map(it => facts === null ? it : heldBy(it, facts === undefined ? undefined : facts.error ? { taken: false, why: facts.error } : facts.sets[it.key])), g.set || ""));
     if (g.g === "cluster" || g.g === "super") {
       h += `<span class="rword">clustered over</span>` + sel(p, pre + "window", menu(WINDOWS.map(w => ({ key: w, words: w + " candles", taken: true })).concat([{ key: "all", words: "all history", taken: true }]), g.window == null ? "" : String(g.window))) + groupSizeCtl(r, p);
     } else if (g.g === "basket") {
@@ -3170,6 +3175,12 @@ function onSource(s, tag) {
   }
   return s + tag;
 }
+function chartHasGroup(t, grp) {                     // does this chart's name have a group of this kind, by the membership a run reads: a chart of no ticker has none; false while asked
+  const inst = INSTR[t];
+  if (!t || (inst && inst.synth)) { return false; }
+  const facts = nameFacts(t);
+  return !!facts && !facts.error && !!facts.groups[grp.g] && facts.groups[grp.g].taken;
+}
 function subjectSpec(d, s) {
   const size = d.sres ? "~s/" + d.sres : "";
   const gT = grpTag(d.grp); if (!gT) { return null; }
@@ -3242,6 +3253,7 @@ function indRequests(a, b, forT) {                          // the visible chips
   const out = [];
   for (const d of activeInds) {
     if (d.hide || !(IND_SERVER[d.key] || d.grp)) { continue; }
+    if (d.grp && !chartHasGroup(forT, d.grp)) { continue; }
     if (d.on && d.on !== forT) { continue; }       // A CHIP ON A TICKER DRAWS ON THAT TICKER'S CHART (THE CHART IS AN OBJECT, 2026-10-31): asked by that chart alone, on its own series
     if (d.key === "rspec") {                          // the SPECTRUM = the rolling residual at every horizon at once: seven specs from one chip, one heat pane
       if (daysMade(d)) { continue; }
@@ -3334,8 +3346,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     const d = r.d, name = indLabel(d), C = col(r);
     if (waiting(r)) {                                 // ITS REPLY IS ON ITS WAY (2026-10-11): said where it will draw - a strategy's run how far it has decided, a pane its frame - while the others draw
       const pg = ent.get(ekey(r)).prog;
-      if (r.kind === "pane") { panes.push({ d, opts: { lines: [{ name: name + " …", arr: [], color: d.color, w: 1 }] } }); }
-      else { lines.push({ name: name + " · " + (pg && pg.at ? "running… up to " + new Date(pg.at).toISOString().slice(0, 7) : "working…"), arr: [], color: d.color, quiet: false }); }
+      if (r.kind === "pane") { panes.push({ d, opts: { lines: [{ word: name, name: name + " …", arr: [], color: d.color, w: 1 }] } }); }
+      else { lines.push({ word: name, name: name + " · " + (pg && pg.at ? "running… up to " + new Date(pg.at).toISOString().slice(0, 7) : "working…"), arr: [], color: d.color, quiet: false }); }
       continue;
     }
     if (r.kind === "heat") {                          // rspec: rows = horizons (server rolling residuals), x = time, color = value — green = leading
@@ -3399,14 +3411,14 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     if (d.key === "rvwap") { const arr = C[r.spec] || [], rv = arr[b] != null ? arr[b] : null; if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr, color: d.color, w: 1.3, dash: "6,3" }); } continue; }
     if (d.key === "spectrum") {                     // the EMA spectrum: the server's ladder of periods, hue mapped to period — ordered colors = trend; the rainbow TWISTING = the whole family crossing at once. quiet: ~19 lines share ONE legend entry (per-line entries would flood the legend strip and the cursor box)
       const pre = r.spec + ":", ks = Object.keys(C).filter(k => k.startsWith(pre)).map(k => +k.slice(pre.length)).sort((x, y) => x - y);
-      ks.forEach((p, i) => lines.push({ name: "EMA " + p, arr: C[pre + p] || [], color: "hsl(" + Math.round(ks.length > 1 ? 270 * i / (ks.length - 1) : 0) + ",85%,60%)", w: 1, quiet: true }));
+      ks.forEach((p, i) => lines.push({ ...(i === ks.length - 1 ? { word: indLabel(d) } : {}), name: "EMA " + p, arr: C[pre + p] || [], color: "hsl(" + Math.round(ks.length > 1 ? 270 * i / (ks.length - 1) : 0) + ",85%,60%)", w: 1, quiet: true }));
       lines.push({ name: indLabel(d) + " \u00b7 red\u2192violet", arr: [], color: d.color, tip: "EMAs at every period of a geometric ladder up to the max (" + ks.join(", ") + "). Red = shortest, violet = longest. In a trend the colors stack in period order; the rainbow twisting is every crossover at once." });
       continue;
     }
     if (d.key === "boll") {
       const up = C[r.spec + ":up"] || [], lo = C[r.spec + ":lo"] || [];
       lines.push({ name, arr: C[r.spec + ":mid"] || [], color: d.color, w: 1.2 });
-      lines.push({ name: name + " upper", arr: up, color: d.color, w: 0.8, quiet: true }); lines.push({ name: name + " lower", arr: lo, color: d.color, w: 0.8, quiet: true });
+      lines.push({ word: name, name: name + " upper", arr: up, color: d.color, w: 0.8, quiet: true }); lines.push({ word: name, name: name + " lower", arr: lo, color: d.color, w: 0.8, quiet: true });
       bands.push({ up, lo, color: d.color, src: "chip" + d.id });
       continue;
     }
@@ -3422,35 +3434,35 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       const raw = C[r.spec + ":eff"] || [], last0 = ((src(r).meta || {})[r.spec] || {}).effLast, abs = !!d.abs;
       const arr = abs ? raw.map(v => v == null ? null : Math.abs(v)) : raw, last = (abs && last0 != null) ? Math.abs(last0) : last0;
       const tog = { name: "absolute", arr: [], color: d.color, toggle: { on: abs, tip: "absolute value: how clean the move is whichever way it runs (0 = a range, 1 = a straight line). Off: signed, up positive and down negative.", act: "abs:" + d.id } };
-      panes.push({ d, opts: { lines: [tog, { name: name + (last != null ? " \u2192 " + ((!abs && last >= 0) ? "+" : "") + last.toFixed(2) : ""), arr, color: d.color, w: 1.3 }], refs: abs ? [0, 0.3] : [0, 0.3, -0.3] } });
+      panes.push({ d, opts: { lines: [tog, { word: name, name: name + (last != null ? " \u2192 " + ((!abs && last >= 0) ? "+" : "") + last.toFixed(2) : ""), arr, color: d.color, w: 1.3 }], refs: abs ? [0, 0.3] : [0, 0.3, -0.3] } });
     }
     else if (d.key === "align") {                     // 0..1 pane: green while the MAJORITY of the ladder's pairs say up, red otherwise; dashed 0.5 = the majority line
       panes.push({ d, opts: { lines: [
-        { name: name + " \u00b7 >0.5 = stacked majority", arr: C[r.spec + ":hi"] || [], color: tone("up"), w: 1.4 },
+        { word: name, name: name + " \u00b7 >0.5 = stacked majority", arr: C[r.spec + ":hi"] || [], color: tone("up"), w: 1.4 },
         { name: "", arr: C[r.spec + ":lo"] || [], color: tone("down"), w: 1.4, quiet: true }
       ], refs: [0.5] } });
     }
     else if (d.key === "rangepct" || d.key === "wiggle") {
       if (!rangePane) { rangePane = { d, opts: { lines: [] } }; panes.push(rangePane); }
-      rangePane.opts.lines.push({ name: name + (d.key === "wiggle" ? " \u00b7 the median candle's range over the whole history, % of price" : " \u00b7 the mean candle's range, % of price"), arr: C[r.spec] || [], color: d.color, w: 1.2 });
+      rangePane.opts.lines.push({ word: name, name: name + (d.key === "wiggle" ? " \u00b7 the median candle's range over the whole history, % of price" : " \u00b7 the mean candle's range, % of price"), arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "dvol") {
       if (!dvolPane) { dvolPane = { d, opts: { lines: [], yfmt: { vol: true } } }; panes.push(dvolPane); }   // every $ volume window shares one pane (one unit, $M: the comparison is the point)
-      dvolPane.opts.lines.push({ name: name + " \u00b7 $M", arr: C[r.spec] || [], color: d.color, w: 1.2 });
+      dvolPane.opts.lines.push({ word: name, name: name + " \u00b7 $M", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "beta") {
       if (!betaPane) { betaPane = { d, opts: { lines: [], refs: [1] } }; panes.push(betaPane); }   // every beta window shares one pane, with 1 (the market's own beta) as the reference line
-      betaPane.opts.lines.push({ name: name + " \u00b7 cov(r, m) / var(m) of the window's daily returns vs SPY", arr: C[r.spec] || [], color: d.color, w: 1.2 });
+      betaPane.opts.lines.push({ word: name, name: name + " \u00b7 cov(r, m) / var(m) of the window's daily returns vs SPY", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "ratio") {
       if (!ratioPane) { ratioPane = { d, opts: { lines: [], refs: [1] } }; panes.push(ratioPane); }
       ratioPane.opts.lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
-    else if (d.key === "chop") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 above 61.8 = a range, below 38.2 = a trend", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [38.2, 61.8] } }); }
+    else if (d.key === "chop") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 above 61.8 = a range, below 38.2 = a trend", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [38.2, 61.8] } }); }
     else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
-    else if (d.key === "ibs") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 0 = closed at its low, 1 = at its high", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0.2, 0.8] } }); }
-    else if (d.key === "crsi") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 Connors reads below 10 as oversold, above 90 as overbought", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [10, 90] } }); }
-    else if (d.key === "adx") { panes.push({ d, opts: { lines: [{ name: name + " \u00b7 above 25 = a trend, below 20 = none", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [20, 25] } }); }
+    else if (d.key === "ibs") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 0 = closed at its low, 1 = at its high", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0.2, 0.8] } }); }
+    else if (d.key === "crsi") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 Connors reads below 10 as oversold, above 90 as overbought", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [10, 90] } }); }
+    else if (d.key === "adx") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 above 25 = a trend, below 20 = none", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [20, 25] } }); }
     else if (d.key === "cmf" || d.key === "cmffine") {
       if (!cmfPane) { cmfPane = { d, opts: { lines: [], refs: [0] } }; panes.push(cmfPane); }
       cmfPane.opts.lines.push({ name: (d.key === "cmf" ? "CMF" : "CMF fine ") + d.period, arr: C[r.spec] || [], color: d.color, w: 1.2 });
@@ -3612,6 +3624,37 @@ function legendRows(lines, t, near, height) {      // the lines with a value at 
   if (on.length <= fit) { return { rows: on, more: 0 }; }
   const kept = new Set([...on].sort((p, q) => Math.abs(p.arr[t] - near) - Math.abs(q.arr[t] - near)).slice(0, fit));
   return { rows: on.filter(L => kept.has(L)), more: on.length - fit };
+}
+const LINE_END_GAP = 11;                             // the height of a line's word: closer than this two words would touch
+function lineEnds(svg, lines, a, b, y, right, top, bottom, opts) {
+  const ends = [];
+  for (const L of lines) {
+    if ((L.quiet && !L.word) || !L.arr || !L.arr.length) { continue; }
+    let k = b; while (k >= a && L.arr[k] == null) { k--; }
+    if (k >= a) { ends.push({ y0: y(L.arr[k]), word: L.word || L.name, color: L.color }); }
+  }
+  if (!ends.length) { return; }
+  if (opts.last && opts.word) { ends.push({ y0: y(opts.last.v), word: opts.word, color: tone("ink-2") }); }
+  ends.sort((p, q) => p.y0 - q.y0);
+  ends.forEach((e, i) => { e.y = Math.max(e.y0, i ? ends[i - 1].y + LINE_END_GAP : top); });
+  for (let i = ends.length - 1; i >= 0; i--) { ends[i].y = Math.min(ends[i].y, i === ends.length - 1 ? bottom : ends[i + 1].y - LINE_END_GAP); }
+  for (const e of ends) {
+    if (e.y < top) { continue; }
+    svg.append("text").attr("class", "lineEnd").attr("data-y0", e.y0).attr("x", right - 3).attr("y", e.y).attr("dy", "0.32em").attr("text-anchor", "end").attr("fill", e.color).attr("font-size", 10)
+      .attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 2.5).text(e.word);
+  }
+}
+function lineNearest(lines, t, py, y, opts) {         // the line nearest the cursor at this candle, whether its word is drawn or not: its word and colour
+  let best = null, dist = Infinity;
+  for (const L of lines) {
+    const v = L.arr ? L.arr[t] : null;
+    if (v == null) { continue; }
+    const d = Math.abs(y(v) - py);
+    if (d < dist) { dist = d; best = { word: L.word || L.name, color: L.color }; }
+  }
+  const px = opts.candles || opts.curves;
+  if (best && px && opts.word && px.c[t] != null && Math.abs(y(px.c[t]) - py) < dist) { return { word: opts.word, color: tone("ink-2") }; }
+  return best;
 }
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = fmtOf(opts.yfmt);   // the pane's number format, named in its plot
@@ -3852,6 +3895,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     }
   }
   for (const L of lines.filter(l => l.under).concat(lines.filter(l => !l.under))) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += pen ? (L.step ? "H" + x(t).toFixed(1) + "V" + y(vv).toFixed(1) : "L" + x(t).toFixed(1) + "," + y(vv).toFixed(1)) : "M" + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", L.dash || null); }   // L.under: drawn before the rest, beneath them (a group's members); L.op: its opacity   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
+  lineEnds(svg, lines, a, b, y, xr, pt, H0 - pb, opts);
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
     const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
     if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
@@ -4098,6 +4142,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const tags = svg.append("g").attr("class", "axtags").attr("opacity", 0);   // THE CROSSHAIR AS TAGS (2026-10-29): the price under the pointer on the right axis, the bar's moment at the bottom
   const tyr = tags.append("rect").attr("x", W0 - pr + 1).attr("width", pr - 2).attr("height", 14).attr("rx", 2).attr("fill", tone("ink-2"));
   const tyt = tags.append("text").attr("class", "ytag").attr("x", W0 - pr + 4).attr("fill", tone("bar")).attr("font-size", 9);
+  const nearT = tags.append("text").attr("class", "lineNear").attr("font-size", 10).attr("font-weight", 600).attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 2.5);   // the nearest line's word, at the cursor
   const txr = tags.append("rect").attr("y", H0 - 13).attr("height", 13).attr("rx", 2).attr("fill", tone("ink-2"));
   const txt = tags.append("text").attr("class", "xtag").attr("y", H0 - 3).attr("text-anchor", "middle").attr("fill", tone("bar")).attr("font-size", 9);
   svg.append("line").attr("class", "scursor").attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("ink")).attr("stroke-width", 1).attr("opacity", .5);
@@ -4107,6 +4152,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const tb = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0])))), xl = String(lblAt(tb) || ""), xw = xl.length * 5.4 + 8, xc = Math.min(Math.max(x(tb), pl + xw / 2), xr - xw / 2);
       tyr.attr("y", ptr[1] - 7); tyt.attr("y", ptr[1] + 3).text(yfmt(y.invert(ptr[1]), yDec(2)));
       txr.attr("x", xc - xw / 2).attr("width", xw); txt.attr("x", xc).text(xl);
+      const near = lineNearest(lines, tb, ptr[1], y, opts), leftOf = ptr[0] > (pl + xr) / 2;
+      nearT.attr("x", leftOf ? ptr[0] - 8 : ptr[0] + 8).attr("y", ptr[1] - 6).attr("text-anchor", leftOf ? "end" : "start").attr("fill", near ? near.color : null).text(near ? near.word : "");
       tags.attr("opacity", 1);
     } else { tags.attr("opacity", 0); }
     if (isPrice && !_panS && !_gutDrag) {          // cursor semantics: crosshair while shift is held (area-select zoom), col-resize on the divider, normal in the profile column, grab in the price area
@@ -4619,6 +4666,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   }
   const price = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" } : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   price.log = !!inst.synth;                        // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
+  price.word = tickerOf(t);                        // the price's own word at its right end, when other lines are drawn beside it
   { let lk = b; while (lk >= a && px[lk] == null) { lk--; } if (lk >= a) { price.last = { v: px[lk], up: candleColUp(px, inst.o, lk) }; } }   // THE LAST CLOSE ON THE AXIS (2026-10-29): the window's last close, its colour the candle's own rule
   Object.assign(price, { xlabels: labelArr, yLock: yl, pinSpan, page });
   const mk = ((ind && ind.markers) || []).concat((tr && tr.markers) || []), vl = ((ind && ind.vlines) || []).concat((tr && tr.vlines) || []), trs = ((ind && ind.trades) || []).concat((tr && tr.trades) || []);
@@ -4971,6 +5019,7 @@ $("indClear").addEventListener("click", () => {
 });
 $("indAdd").addEventListener("click", async () => {
   if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
+  if (addType().startsWith("mix:")) { if (!panelOpen) { $("dockStrat").click(); } $("strategy").value = addType(); setStrategy(addType()); return; }   // a saved mix: the Strategy pane runs it, and the chart draws its trades on the charted name
   if (addType().startsWith("saved:")) { const d = savedChip(addType().slice(6)); if (d.hide && !d.sigHid) { d.hide = false; } return; }   // A SAVED STRATEGY: the one on the chart, shown, else added with its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
@@ -5369,10 +5418,18 @@ uiView("the strategy pick's words", () => { const d = activeInds.find(x => x.id 
 // equity). Typed, never assumed: a mix is unfinished until each is set; it runs through the pane once saved (the server reads the saved mix).
 function mixEdFor(sk) {
   const name = sk.slice(4), M = _savedMixes[name];
-  if (!_mixEd || _mixEd.for !== sk) { _mixEd = M ? { for: sk, name, sleeves: M.sleeves.map(x => ({ name: x.name, allocation: x.allocation })), reset: M.reset, borrowing: M.borrowing } : { for: sk, name: "", sleeves: [], reset: "", borrowing: null }; }
+  if (!_mixEd || _mixEd.for !== sk) { _mixEd = M ? { for: sk, name, sleeves: (M.sleeves || []).map(x => ({ name: x.name, allocation: x.allocation })), ...(M.pairs ? { pairs: JSON.parse(JSON.stringify(M.pairs)) } : {}), reset: M.reset, borrowing: M.borrowing } : { for: sk, name: "", sleeves: [], reset: "", borrowing: null }; }
   return _mixEd;
 }
+function mixBody(m) { return m.pairs ? { pairs: m.pairs, reset: m.reset, borrowing: +m.borrowing } : { sleeves: m.sleeves.map(x => ({ name: x.name, allocation: +x.allocation })), reset: m.reset, borrowing: +m.borrowing }; }   // what the server keeps of the draft
 function mixWhy(m, strats = _savedStrats) {                                 // why the mix cannot be saved yet (null: it can)
+  if (m.pairs) {
+    if ("list" in m.pairs.universe && m.pairs.universe.list.length < 2) { return "type at least two names"; }
+    if (!(m.pairs.n >= 2)) { return "a pair's SMA counts at least 2 candles"; }
+    if (!m.reset) { return "choose the reset"; }
+    if (!m.name.trim()) { return "name it"; }
+    return null;
+  }
   if (!m.sleeves.length) { return "add a sleeve"; }
   for (const x of m.sleeves) { if (!x.name || !strats[x.name]) { return "a sleeve names a saved strategy"; } if (!(x.allocation > 0)) { return "a sleeve's allocation is above 0"; } }
   if (!m.reset) { return "choose the reset"; }
@@ -5387,15 +5444,24 @@ function mixEdDraw(V) {                            // THE MIX EDITOR, from its v
   const opt = (v, t, cur) => `<option value="${esc(v)}"${String(v) === String(cur == null ? "" : cur) ? " selected" : ""}>${esc(t)}</option>`;
   const names = V.names;
   let h = `<div class="bktrow"><span class="bklbl">mix</span><input data-mf="name" value="${esc(m.name)}" placeholder="its name" style="flex:1 1 auto"></div>`;
-  m.sleeves.forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><span class="mixpair"><select class="grow" data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"></span><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
-  h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="add">+ sleeve</button></div>`;
+  const G_ = _subjects ? _subjects.grammar : null;
+  if (G_) { h += `<div class="bktrow"><span class="bklbl">of</span><select class="grow" data-mf="kind">${menu(G_.mix_kinds, m.pairs ? "pairs" : "sleeves")}</select></div>`; }
+  if (G_ && m.pairs) {
+    const u = m.pairs.universe, sizes = _subjects.kinds.name.sizes.filter(z => z.key);
+    h += `<div class="bktrow"><span class="bklbl">set</span><select class="grow" data-mf="pairSet">${menu(G_.pair_sets, "list" in u ? "list" : u.kind)}</select></div>`;
+    if ("list" in u) { h += `<div class="bktrow"><span class="bklbl">names</span><input data-mf="pairList" placeholder="tickers, comma-separated" value="${esc(m.pairsTyped != null ? m.pairsTyped : u.list.map(id => tickerOf(id)).join(", "))}" style="flex:1 1 auto"></div>`; }
+    h += `<div class="bktrow"><span class="bklbl">reads</span><select class="grow" data-mf="pairForm">${menu(G_.pair_forms, m.pairs.form)}</select></div>`;
+    h += `<div class="bktrow"><span class="bklbl">SMA</span><input type="number" step="1" min="2" data-mf="pairN" value="${m.pairs.n == null ? "" : esc(m.pairs.n)}" style="width:52px;flex:none"><span class="mixnote">candles of</span><select data-mf="pairSize" style="flex:none">${menu(sizes, m.pairs.size)}</select></div>`;
+  }
+  (m.pairs ? [] : m.sleeves).forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><span class="mixpair"><select class="grow" data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"></span><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
+  if (!m.pairs) { h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="add">+ sleeve</button></div>`; }
   h += `<div class="bktrow"><span class="bklbl">reset</span><select class="grow" data-mf="reset">${opt("", "choose ...", m.reset) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, "to the allocations at the first candle of each " + o.textContent + " candle", m.reset)).join("") + opt("never", "never", m.reset)}</select></div>`;
   h += `<div class="bktrow"><span class="bklbl">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:52px;flex:none"><span class="mixnote">% a year, on the positions beyond the equity \u00b7 idle cash earns nothing</span></div>`;
   const sum = m.sleeves.reduce((a, x) => a + (+x.allocation || 0), 0), why = mixWhy(m, V.savedStrats);
-  h += `<div class="bktrow"><span class="bklbl"></span><span class="mixnote">the allocations sum to ${sum.toFixed(2)}${sum > 1 ? " \u00b7 the excess is borrowed" : ""}${why ? " \u00b7 unfinished: " + esc(why) : V.saved[m.name] && canon(V.saved[m.name]) !== canon({ sleeves: m.sleeves, reset: m.reset, borrowing: m.borrowing }) ? " \u00b7 edited: replace it to run the edit" : ""}</span></div>`;
+  h += `<div class="bktrow"><span class="bklbl"></span><span class="mixnote">${m.pairs ? "each pair one account, an equal part of the equity" : "the allocations sum to " + sum.toFixed(2) + (sum > 1 ? " \u00b7 the excess is borrowed" : "")}${why ? " \u00b7 unfinished: " + esc(why) : V.saved[m.name] && canon(V.saved[m.name]) !== canon(mixBody(m)) ? " \u00b7 edited: replace it to run the edit" : ""}</span></div>`;
   const opened = m.for.slice(4), renaming = !!(opened && V.saved[opened] && m.name.trim() !== opened);   // the saved mix the editor was opened on; its name changed = a rename (2026-10-25)
   h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="${renaming ? "rename" : "save"}"${why ? " disabled" : ""}>${renaming ? "rename" : V.saved[m.name.trim()] ? "replace" : "save"}</button>${opened && V.saved[opened] ? ` <button data-mact="delete">delete</button>` : ""}<span class="mixnote"> ${esc(V.say)}</span></div>`;
-  const whole = !why && !!V.saved[m.name.trim()] && canon(V.saved[m.name.trim()]) === canon({ sleeves: m.sleeves, reset: m.reset, borrowing: m.borrowing });   // saved as it stands: what a paper book would trade (2026-10-25)
+  const whole = !why && !m.pairs && !!V.saved[m.name.trim()] && canon(V.saved[m.name.trim()]) === canon(mixBody(m));   // saved as it stands: what a paper book would trade (2026-10-25); every pair of a set has no paper book yet
   h += `<div class="bktrow"><span class="bklbl">paper</span><select data-mf="bookMode" style="flex:none">${opt("ibkr-paper", "IBKR paper, a sim mirror beside it", m.bookMode || "ibkr-paper") + opt("sim", "sim only", m.bookMode || "ibkr-paper")}</select><span class="mixnote">capital</span><input type="number" min="1" step="1000" data-mf="bookCapital" value="${esc(m.bookCapital == null ? 100000 : m.bookCapital)}" style="width:72px;flex:none"><button data-mact="trade"${whole ? "" : " disabled"} title="A PAPER BOOK FROM THIS MIX (2026-10-25): books/<name>.json is written for the saved mix as it stands - the trader reads the books every round and trades it from its next round; the Books pane shows it">paper trade</button>${whole ? "" : `<span class="mixnote">save the mix as it stands first</span>`}</div>`;
   box.innerHTML = h; box.style.display = "";
 }
@@ -5403,6 +5469,16 @@ $("mixEd").addEventListener("change", e => {
   const f = e.target.dataset.mf; if (!f) { return; }
   const m = mixEdFor($("strategy").value), v = e.target.value, i = +e.target.dataset.i;
   if (f === "name") { m.name = v; }
+  else if (f === "kind") { if (v === "pairs") { m.pairs = { universe: { kind: "sectorfunds" }, n: 50, size: "1D", form: "log" }; m.reset = m.reset || "1M"; m.borrowing = m.borrowing == null ? 0 : m.borrowing; } else { delete m.pairs; delete m.pairsTyped; } }   // the defaults stated, each changeable below
+  else if (f === "pairSet") { m.pairs.universe = v === "list" ? { list: [] } : { kind: v }; delete m.pairsTyped; }
+  else if (f === "pairList") {                       // the names typed -> the securities holding them today
+    const typed = String(v).split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
+    m.pairsTyped = v;
+    holders(typed).then(h => { if (_mixEd === m && m.pairs && "list" in m.pairs.universe) { m.pairs.universe = { list: [...new Set(typed.filter(t => h[t]).map(t => h[t]))] }; } });
+  }
+  else if (f === "pairForm") { m.pairs.form = v; }
+  else if (f === "pairN") { m.pairs.n = v === "" ? null : Math.round(+v); }
+  else if (f === "pairSize") { m.pairs.size = v; }
   else if (f === "sleeve") { m.sleeves[i].name = v; }
   else if (f === "allocation") { m.sleeves[i].allocation = v === "" ? null : +v; }
   else if (f === "reset") { m.reset = v; }
@@ -5426,13 +5502,13 @@ $("mixEd").addEventListener("click", async e => {
     return;
   }
   if (act === "save" || act === "rename" || act === "delete") {
-    const name = m.name.trim(), opened = m.for.slice(4), body = { sleeves: m.sleeves.map(x => ({ name: x.name, allocation: +x.allocation })), reset: m.reset, borrowing: +m.borrowing };
+    const name = m.name.trim(), opened = m.for.slice(4), body = mixBody(m);
     const target = act === "delete" ? opened : name;                                           // delete removes the mix the editor was opened on, whatever the name box says now
     try {
       const j = await fetch("/mixes?do=" + act + "&name=" + encodeURIComponent(target) + (act === "rename" ? "&from=" + encodeURIComponent(opened) : ""), { method: "POST", body: act === "delete" ? "" : JSON.stringify(body) }).then(r => r.json());
       if (j.error) { _mixSay = j.error; return; }
       _savedMixes = j.mixes || {}; _mixSay = act === "save" ? "saved" : act === "rename" ? "renamed" : "deleted"; _mixEd = null;
-      populateStrategySelect(); $("strategy").value = act === "delete" ? "none" : "mix:" + name; setStrategy($("strategy").value);
+      fillSaved(); $("strategy").value = act === "delete" ? "none" : "mix:" + name; setStrategy($("strategy").value);
     } catch (ex) { _mixSay = String(ex); }
   }
 });

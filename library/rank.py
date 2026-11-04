@@ -28,7 +28,7 @@ import dataset_query as dq
 import exchange_time as XT
 from memo import Memo
 
-KINDS = ("sp500", "sp500macro", "expanded", "world")
+KINDS = ("sp500", "sp500macro", "expanded", "world", "sectorfunds")
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^rank~u([a-z0-9]+)\((.+)\)$")
 _TABLES = Memo(8)                                 # (spec, size, parts, the world's mtime) -> the table: the whole history, once per process (memo.py: the request threads share it)

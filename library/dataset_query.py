@@ -68,6 +68,7 @@ def _cache(ds, name):
 
 WORLD_WRAPPERS = {"BIL", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "FXY", "FXE", "FXB", "IBIT"}   # rates ladder + credit + currencies + spot BTC: atoms by necessity (world_hierarchy.md)
 WORLD_EXCLUDE = {"DBA", "DBB", "DBC", "PDBC", "IAU"}   # multi-asset baskets + the duplicate gold trust: the aggregate must FORM, never be imported
+SECTOR_FUNDS = ("XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY")   # the eleven Select Sector funds, each one sector of the S&P 500: a name match would also catch their leveraged and income cousins
 MACRO_FAMILY = {
     "BIL": "rates", "SHY": "rates", "IEF": "rates", "TLT": "rates", "TIP": "rates",
     "LQD": "credit", "HYG": "credit",
@@ -395,8 +396,8 @@ def _load_full():
     return _ds
 
 
-UNIVERSE_WORDS = {"sp500": "S&P 500", "sp500macro": "S&P 500 + macro", "world": "World"}
-UNIVERSES = ("sp500", "sp500macro", "world")        # THE TREEMAP'S UNIVERSES (2026-10-20 in rules; here since 2026-11-03, the one owner): the sets umask decides membership in - what a strategy trades, and the names the universes' cube holds at every size (world.universe_names)
+UNIVERSE_WORDS = {"sp500": "S&P 500", "sp500macro": "S&P 500 + macro", "world": "World", "sectorfunds": "the sector funds"}
+UNIVERSES = ("sp500", "sp500macro", "world", "sectorfunds")        # THE TREEMAP'S UNIVERSES (2026-10-20 in rules; here since 2026-11-03, the one owner): the sets umask decides membership in - what a strategy trades, and the names the universes' cube holds at every size (world.universe_names)
 FLOOR = 50e6                                       # THE UNIVERSE'S DOLLAR-VOLUME FLOOR (one constant, 2026-10-03): a name is a member on a day its trailing dollar volume clears it
 
 
@@ -479,6 +480,8 @@ def umask(ds, m, kind, floor):
         return np.ones(w, dtype=bool)
     if kind == "sp500":
         return _sp_mask(ds, m)
+    if kind == "sectorfunds":
+        return np.full(w, listed(m, SECTOR_FUNDS), dtype=bool)
     if kind == "sp500macro":
         return np.ones(w, dtype=bool) if listed(m, MACRO_FAMILY) else _sp_mask(ds, m)
     # expanded = the "what's growing" cross-asset detector universe:

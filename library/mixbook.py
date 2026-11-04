@@ -29,6 +29,8 @@ def definition(book, mixes=None, saved=None, names_of=None):
     if M is None:
         raise ValueError("book %s: no saved mix named %r" % (book.name, book.mix))
     _mix.check(M)
+    if "pairs" in M:
+        raise ValueError("book %s: the mix %r is every pair of a set, which has no paper book yet" % (book.name, book.mix))
     saved = _ss.every() if saved is None else saved
     out = {"name": book.mix, "reset": M["reset"], "borrowing": float(M["borrowing"]), "sleeves": []}
     for sl in M["sleeves"]:
