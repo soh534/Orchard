@@ -244,15 +244,15 @@ def _books(log):
 
 def _cubes():
     """THE UNIVERSES' CUBES KEPT CURRENT (2026-11-03): world.bring_up_cubes once the world stands - in its own thread, so a long first lay
-    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). The saved strategies' books FIRST
-    (_books: minutes, and what the first chart asks), the cubes after - a lay that fetches what the archive lacks can take hours."""
+    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). THE CUBES FIRST, THE BOOKS AFTER (2026-11-04: the books had grown to hours beside a landing an hour, and restarted with
+    it, so the cubes they ran ahead of were never reached and every chart read a cube hours old; a book reads faster off a current cube, and a lay continues after a restart)."""
     with _w["lock"]:
         t = _w.get("cubes")
         if t is not None and t.is_alive():
             return
         import world
         log = lambda line: print(line, flush=True)
-        t = threading.Thread(target=lambda: (_books(log), world.bring_up_cubes(log=log)), name="world-cubes", daemon=True)
+        t = threading.Thread(target=lambda: (world.bring_up_cubes(log=log), _books(log)), name="world-cubes", daemon=True)
         _w["cubes"] = t
         t.start()
 
@@ -531,6 +531,18 @@ def _selftest():
             fails.append(f"the feed: {len(steps)} steps, said {said_f}")
         ingest.live_feed = real_lf
         globals().update(note_error=real_ne, FEED_LOOK=real_look)
+        # THE CUBES BEFORE THE BOOKS: a book reads the cubes
+        import world as world_rig
+        order_c, bring_was, books_was, cubes_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes")
+        world_rig.bring_up_cubes = lambda log=None: order_c.append("cubes")
+        globals()["_books"] = lambda log: order_c.append("books")
+        _w["cubes"] = None
+        _cubes()
+        _w["cubes"].join(10)
+        world_rig.bring_up_cubes, _w["cubes"] = bring_was, cubes_was
+        globals()["_books"] = books_was
+        if order_c != ["cubes", "books"]:
+            fails.append(f"the cubes before the books: {order_c}")
         # a raised failure inside the worker lands as failed with the message
         real_sync = ingest.sync
         ingest.sync = lambda progress=None: (_ for _ in ()).throw(RuntimeError("Polygon 503 (rigged)"))
