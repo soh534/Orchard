@@ -57,6 +57,10 @@ def _split(spec):
     _m, kind_fed, fan = I.machine(line)
     if fan:
         raise ValueError("%s draws several lines: a rank orders by one" % line)
+    import rules as _rl
+    no = _rl.rank_refusal(line)
+    if no:
+        raise ValueError(no)
     return kind, line
 
 
@@ -126,6 +130,10 @@ def records(spec, name):
     """THE ENGINE'S RECORDS OF THE NAME'S RANK: one per candle size the app has (candles.LineRecord), each exact to its size (the rank at
     a size is not made of the rank at another) - the door reads the record of the size a rule names and no other."""
     split(spec)
+    import rules as _rl
+    import selection as _sel
+    if isinstance(name, str) and name.startswith(_sel.GROUP_SIGN):
+        raise ValueError(_rl.CIRCLE_NO_MEMBER)
     cal = XT.Calendar.xnys()
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
@@ -144,7 +152,7 @@ def _selftest():
         if not cond:
             fails.append(name)
     chk("the grammar: rank~usp500(sma:50(dollars)) -> (sp500, sma:50(dollars)); an average alone; not a rank spec -> None",
-        split("rank~usp500(sma:50(dollars))") == ("sp500", "sma:50(dollars)") and split("rank~uworld(sma:2)") == ("world", "sma:2") and split("sma:50") is None and split("breadth:50~usp500") is None)
+        split("rank~usp500(sma:50(dollars))") == ("sp500", "sma:50(dollars)") and split("rank~uworld(ret:2)") == ("world", "ret:2") and split("sma:50") is None and split("breadth:50~usp500") is None)
     refused = {}
     for bad in ("rank~uabc(sma:2)", "rank~usp500(sma:2~sQQQ@2018-01-02/1D)", "rank~usp500(macd:12,26,9)"):
         try:

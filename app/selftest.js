@@ -5790,8 +5790,8 @@
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; 
       await until(() => Object.keys(_language || {}).length > 0, 15000);                                                      // the language's templates (served by /machines)
-      const s50 = chipOf({ key: "sma", id: _indSeq++, color: "#4cc9f0", period: 50 }), atr = chipOf({ key: "atr", id: _indSeq++, color: "#ffd166", period: 14 });
-      activeInds.push(s50, atr); flush();
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: "#4cc9f0", period: 50 }), atr = chipOf({ key: "atr", id: _indSeq++, color: "#ffd166", period: 14 }), r21 = chipOf({ key: "ret", id: _indSeq++, color: s50.color, period: 21 });
+      activeInds.push(s50, atr, r21); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
@@ -5823,20 +5823,20 @@
       set(P, "grp.measure", "return"); set(P, "grp.n", "21"); set(P, "grp.per", "10"); set(P, "chip", "breadth");
       const rb = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], recB = grpRecipe(rb.grp);
       const basketOk = afterB === "grp.set,grp.measure,grp.n,grp.res,grp.per" && recB && recB.line === "ret:21" && recB.per === 10 && refSpec(rb) === "breadth:50" + grpTag(rb.grp) && /^its basket \(S&P 500 .* return 21 .* 10 a box\)'s breadth above own SMA 50/.test(refWords(rb));
-      // THE TICKER READ AS ITS RANK INSIDE ITS SECTOR by SMA 50: the group's controls after the read-as; the served place by hand
-      set(P, "sec", ""); set(P, "chip", String(s50.id)); set(P, "res", "1D"); set(P, "rank", "gin:sector"); await settle(P);
+      // THE TICKER READ AS ITS RANK INSIDE ITS SECTOR by a return (a rank reads what has no scale, 2026-11-04): the group's controls after the read-as; the served place by hand
+      set(P, "sec", ""); set(P, "chip", String(r21.id)); set(P, "res", "1D"); set(P, "rank", "gin:sector"); await settle(P);
       const fG = fields(P), gAfter = fG.indexOf("grp.set") === fG.indexOf("rank") + 1;
       set(P, "what", "top"); set(P, "num", "30");
-      set("sell.0.while.0", "chip", String(s50.id)); set("sell.0.while.0", "res", "1D"); set("sell.0.while.0", "rank", "gin:sector"); await settle("sell.0.while.0");
+      set("sell.0.while.0", "chip", String(r21.id)); set("sell.0.while.0", "res", "1D"); set("sell.0.while.0", "rank", "gin:sector"); await settle("sell.0.while.0");
       set("sell.0.while.0", "what", "nottop"); set("sell.0.while.0", "num", "30");
       execUI(set, d, "next_open", "next_open");
       const row = d.rule.buy[0].while[0], rowSpec = refSpec(row), spec = indSpec(d, 0, 10), srv = ruleServer(d, 0, 10);
-      const said = ruleText(d).includes("SMA 50 · rank inside its sector (S&P 500) · 1 day is within the top 30") && ruleText(d).includes("is outside the top 30");
+      const said = /return 21 · rank inside its sector \(S&P 500\) · 1 day is within the top 30/.test(ruleText(d)) && ruleText(d).includes("is outside the top 30");
       const q = "ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0";
       const [r, cj] = await Promise.all([fetch("/indicators?" + q + "&ind=" + [spec, rowSpec].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
       const settled = cj.candles.findLastIndex(x => !x.forming), bEnd = cj.candles[settled].tEnd, col = r.cols[rowSpec] || [], served = col[settled];
-      const dv = await fetch("/derive?name=" + encodeURIComponent("sma:50") + "&set=sp500&b=" + bEnd + "&win=-50&res=1D").then(x => x.json());
+      const dv = await fetch("/derive?name=" + encodeURIComponent("ret:21") + "&set=sp500&b=" + bEnd + "&win=-21&res=1D").then(x => x.json());
       const vals = dv.values || {}, secOf = t => (INSTR[t] && INSTR[t].sector) || null, mySec = secOf(ID.AAPL);
       const peers = Object.entries(vals).filter(([t, v]) => typeof v === "number" && secOf(t) === mySec), hand = peers.length ? 1 + peers.filter(([t, v]) => v > vals[ID.AAPL]).length : null;
       const placeOk = served != null && hand != null && served === hand && peers.length > 20;
@@ -5849,7 +5849,7 @@
       ok = subjOk && clusterOk && objOk && machineOk && basketOk && gAfter && !!srv && said && placeOk && tradesOk && kept;
       note = "the three group subjects offered after the universes " + subjOk + " · cluster: universe, window count, size after the subject; its line / SMA over it / breadth offered, ATR greyed " + mountedC + ", spec + words " + clusterOk + " (" + wordsC + ")" + " · its line above SMA 50 over the same cluster's line as the object, no number " + objOk + " · a machine over it takes a number and the line " + machineOk
         + " · basket: universe, measure, number, size, box count; ret:21 cut every 10 " + basketOk + " · read as its rank inside its sector: the group's controls after the read-as " + gAfter + " · as written " + !!srv + " · said " + said
-        + " · AAPL's place among " + peers.length + " " + mySec + " names by SMA 50: served " + served + " by hand " + hand + " " + placeOk + " · trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " · the recipe keeps the grouping " + kept;
+        + " · AAPL's place among " + peers.length + " " + mySec + " names by a return of 21: served " + served + " by hand " + hand + " " + placeOk + " · trades " + JSON.stringify(got.slice(0, 3)) + " by hand " + JSON.stringify(want.slice(0, 3)) + " (" + got.length + ") same " + tradesOk + " · the recipe keeps the grouping " + kept;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0, activeInds.length - n0); _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
@@ -6982,7 +6982,7 @@
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
   });
 
-  await step("basket line at intraday sizes: a group average charted at 15 minutes draws closes only; bought and held, every 15-minute close is 100 x the mean of each member's own 15-minute close by then / its close on the group's first day (by hand); each session's last 15-minute close is that day's daily point", async () => {
+  await step("basket line at intraday sizes: a group average charted at 15 minutes has its close and open alone; bought and held, every 15-minute close is 100 x the mean of each member's own 15-minute close by then / its close on the group's first day (by hand); each session's last 15-minute close is that day's daily point", async () => {
     const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, avgWas = $("groupAvg").value;
     let ok = false, note = "";
     try {
@@ -6999,12 +6999,16 @@
       if (g.error) { throw new Error(g.error); }
       const G = g.candles, today = G[G.length - 1].date, M15 = ms.slice(0, mem.length).map(x => x.candles), MD = ms.slice(mem.length).map(x => x.candles);
       const bp = MD.map(D => (D.find(c => c.tEnd === born) || {}).c);   // A CIRCLE IS BORN AT ITS CLOSE (2026-10-28): each member's 1-day close at the moment the group was chosen - one unit of each, worth 100 there
-      const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null && c.m === undefined);   // a candle reply is candles: the members' lines are a layer of their own (2026-10-30)
+      const closesOnly = G.length > 20 && G.every(c => c.h == null && c.l == null && c.c != null && c.m === undefined) && G.some(c => c.o != null);   // a candle reply is candles: the members' lines are a layer of their own (2026-10-30)
       const ML = await fetch("/indicators?" + addr + "&ind=members").then(x => x.json());   // THE MEMBERS' LINES ARE A LAYER: on the same address as the candles, aligned by construction
       const mcol = mem.map(t2 => (ML.cols || {})["members:" + t2] || null), layerOk = !ML.error && Array.isArray(ML.members) && ML.members.length === mem.length && mem.every(t2 => ML.members.includes(t2)) && mcol.every(a2 => Array.isArray(a2) && a2.length === G.length);
-      let n = 0, bad = 0, badM = 0, mSeen = 0;
+      let n = 0, bad = 0, badM = 0, mSeen = 0, nO = 0, badO = 0;
       const sessions = new Set();
       for (const [kc, c] of G.entries()) {
+        if (c.t >= bought && c.date < today) {
+          const po = M15.map(C => { const own = C.find(x => x.t === c.t); if (own && own.o != null) { return own.o; } let v = null; for (const x of C) { if (x.t < c.t) { v = x.c; } } return v; });
+          if (!po.some(v => v == null) && !bp.some(v => v == null)) { const wantO = 100 * po.reduce((acc, v, i) => acc + v / bp[i], 0) / mem.length; nO++; if (c.o == null || Math.abs(c.o - wantO) > 1e-6 * wantO) { badO++; } }
+        }
         if (c.date >= today || c.t < bought) { continue; }   // every candle since the purchase, the session's last one too (2026-10-13, one rule at every size: the line's 15-minute candles say what the members' 15-minute candles say; the 1-day candle, ending at midnight, is its own record and the two are never forced equal)
         const px = M15.map(C => { let v = null; for (const x of C) { if (x.t <= c.t) { v = x.c; } } return v; });   // each member's last 15-minute close by this candle (its own close when it traded in it)
         if (px.some(v => v == null) || bp.some(v => v == null)) { continue; }
@@ -7016,12 +7020,12 @@
       }
       const dayLine = gd.candles.filter(c => c.t >= bought).length >= 3;   // the 1-day line stands over the same stretch (its own candles, by the members' 1-day closes)
       const memberLines = (() => { paint(); return $("priceChart").dataset.ylog === "1" && $("stockRange").querySelectorAll("span[data-mem]").length === mem.length; })();   // drawn: the title's coloured names, the logarithmic axis
-      ok = drawnOk && closesOnly && n > 50 && bad === 0 && sessions.size >= 3 && dayLine && badM === 0 && mSeen > 50 && memberLines;
-      note = "drawn at 15 minutes=" + drawnOk + " | closes only=" + closesOnly + " | " + n + " 15-minute closes over " + sessions.size + " sessions by hand from the members' own 15-minute closes, mismatches " + bad + " | the 1-day line over the stretch=" + dayLine;
+      ok = drawnOk && closesOnly && n > 50 && bad === 0 && nO > 50 && badO === 0 && sessions.size >= 3 && dayLine && badM === 0 && mSeen > 50 && memberLines;
+      note = "drawn at 15 minutes=" + drawnOk + " | its close and open alone, no high or low=" + closesOnly + " | " + n + " 15-minute closes over " + sessions.size + " sessions by hand from the members' own 15-minute closes, mismatches " + bad + " | " + nO + " 15-minute opens by hand from the members' own, mismatches " + badO + " | the 1-day line over the stretch=" + dayLine;
       note += " | each member's own line (the members layer on the same address, " + (layerOk ? "aligned" : "NOT aligned") + "): 100 x its 15-minute close / its birth close at " + mSeen + " points, none where it has no candle, by hand: " + (badM === 0) + " | drawn: coloured names in the title and a logarithmic axis=" + memberLines;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
-    log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own", note);
+    log(ok, "basket line at intraday sizes: its close and open alone, every 15-minute close by hand from the members' own", note);
   });
 
   // new record, the reply already held - THE SERVED FACTS ARE THE REPLY'S, so nothing has to land again for the title and the lines.
@@ -7263,7 +7267,8 @@
       for (const t of rmem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); rown[t] = new Map(d.candles.map(c => [c.date, c])); }
       const prevD = dates[dates.length - 300], mean = f => rmem.reduce((m, t) => m + f(rown[t].get(fromD), rown[t].get(prevD)), 0) / rmem.length;
       const want1 = rmem.length >= 2 ? 100 * mean((b, p) => b.c / p.c) : null;   // REBALANCED, 100 AT ITS BIRTH (A CIRCLE IS BORN AT ITS CLOSE, 2026-10-28): the close it was chosen at is 100, so its first close after reads 100 x the mean of close / birth close
-      const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && sgm("⌀rig grp").bought === _calT.pre[dates.length - 300 + 1]
+      const wantO = rmem.length >= 2 ? 100 * mean((b, p) => b.o / p.c) : null;   // ITS OPEN IS ITS OWN LINE'S (2026-11-04): the level before x the mean of each member's open / its close before
+      const rigOk = gc.length > 2 && g0 > 0 && want1 != null && Math.abs(gc[g0].c - want1) < 1e-9 * want1 && wantO != null && Math.abs(gc[g0].o - wantO) < 1e-9 * wantO && gc[g0].h == null && gc[g0].v == null && noSeries && gc[0].date < fromD && sgm("⌀rig grp").bought === _calT.pre[dates.length - 300 + 1]
         && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
       thumb("slider", sliderWas);
       const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group line");

@@ -72,6 +72,11 @@ def check(g):
     if g["g"] == "basket" and "$" in g["line"]:                               # A BASKET'S LINE NAMING A SAVED LINE (2026-11-04): the grouping is what it reads now, its tables kept by that (indicators.resolve)
         import indicators as I
         g = dict(g, line=I.resolve(g["line"]))
+    if g["g"] == "basket":                                                    # A RANKED BOX IS A RANK (2026-11-04): it reads what has no scale
+        import rules as _rl
+        no = _rl.rank_refusal(g["line"])
+        if no:
+            raise ValueError(no)
     if g["g"] == "cluster" and g.get("cadence") not in (None, ""):
         XT.size_of(g["cadence"])                                              # THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): a cadence, a size of its own - the tree re-formed at the close of each of its slots
     return g
@@ -489,7 +494,7 @@ def _selftest():
     S = 86_400 * 10 ** 9
     st_, en_ = np.arange(6, dtype=np.int64) * S, np.arange(6, dtype=np.int64) * S + S
     ids = ["A", "B", "C", "D", "E"]
-    F = {"c": C, "v": np.full((5, 6), 2e6), "vw": C.copy()}
+    F = {"c": C, "v": np.where(np.isnan(C), np.nan, 2e6), "vw": C.copy()}
 
     import world as _W
     load_was = dq._load
@@ -507,8 +512,8 @@ def _selftest():
             grp[0, 0] == grp[1, 0] and grp[2, 0] == grp[3, 0] and grp[0, 0] != grp[2, 0] and grp[4, 0] == -1 and grp[0, 3] == grp[2, 3] == grp[4, 3] and grp[1, 3] == -1 and grp[3, 3] == -1
             and G["count"][0] == 2 and G["count"][3] == 1 and members_at(G, "A", 0) == ["A", "B"] and members_at(G, "E", 0) == [] and members_at(G, "A", 5) == ["A", "C", "E"], grp.tolist())
         chk("THE TAG ROUND TRIP: ~g<recipe> back to the grouping; a bad tag refused", of_tag(tag(g)) == g and tag(g).startswith("~g") and _refused(lambda: of_tag("~uxx")), tag(g))
-        # the basket grouping: by the close itself at the slot, cut every 2 - slot 0: B 30, C 11, A 10, D 5, E 1 -> boxes {B, C}, {A, D}, {E}; B out of the set at slot 4
-        gb = {"g": "basket", "set": "sp500", "line": "close", "res": "1D", "per": 2}
+        # the basket grouping: by the dollars at the slot (one volume, so the close's order), cut every 2 - slot 0: B 30, C 11, A 10, D 5, E 1 -> boxes {B, C}, {A, D}, {E}; B out of the set at slot 4
+        gb = {"g": "basket", "set": "sp500", "line": "dollars", "res": "1D", "per": 2}
         Gb = table(gb, "1D")
         b_ = Gb["group"]
         chk("A BASKET GROUPING: the members ordered by the line's value at the slot, highest first, cut every 2 - slot 0 boxes {B, C} {A, D} {E}; at slot 4 B is out of the set and has no box, the boxes shift up (C 30, A 18, D 5, E 5)",

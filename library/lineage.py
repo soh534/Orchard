@@ -717,6 +717,9 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
     n, m = X["L"].shape
     V = np.full((n, m), np.nan)
     import rules as RL
+    no = RL.rank_refusal(spec)
+    if no:
+        raise ValueError(no)
     own_line = RL.group_take(spec) == "line"                            # A GROUP TAKES A LINE BY WHAT IT MEASURES, IN THE ENGINE TOO (2026-11-03, R6: a rank by net flow was refused while the cluster's chart drew it): a line of prices its own line's, a line of whole candles its members'; one it cannot take refused by name
     for i in range(n):
         col = _ind.line_values(spec, X["L"][i].tolist()) if own_line else member_line(g, X["ids"][i], spec, X, parts)
@@ -870,12 +873,12 @@ def _selftest():
         _RANKS.clear()
         XL = lines(g, "rebal", _c.SESSION)
         same_lines = all(np.array_equal(XL["L"][XL["row"][lid_]], LineagePath(dict(rX, id=lid_), "rebal", int(en[7]), _c.SESSION).L, equal_nan=True) for lid_ in XL["ids"])
-        XR = rank_table(g, "rebal", "close", _c.SESSION)
-        XRs = rank_table(g, "rebal", "close~s/%s" % g["res"], _c.SESSION)   # THE LINE AS THE EDITOR WRITES IT (2026-11-03): its rows name their candles - at the clustering's own size it reads the same table
+        XR = rank_table(g, "rebal", "ret:1", _c.SESSION)
+        XRs = rank_table(g, "rebal", "ret:1~s/%s" % g["res"], _c.SESSION)   # THE LINE AS THE EDITOR WRITES IT (2026-11-03): its rows name their candles - at the clustering's own size it reads the same table
         sized_bad = []
         import candle_strategy as _cs
         other_ = [s_ for s_ in _cs.finer_first(XT.Calendar.xnys(), {g["res"], XT.size_named(1, "week"), XT.size_named(1, "day")}) if s_ != g["res"]][0]   # a size that is not the clustering's, whichever the clustering's is
-        for bad_ in ("close~s/%s" % other_, "close~sSPY@2018-01-02", "close~s/%s~/~sma:3~sSPY@2018-01-02" % g["res"]):
+        for bad_ in ("close", "ret:1~s/%s" % other_, "ret:1~sSPY@2018-01-02", "close~s/%s~/~sma:3~sSPY@2018-01-02" % g["res"]):
             try:
                 rank_table(g, "rebal", bad_, _c.SESSION)
                 sized_bad.append(False)
@@ -916,7 +919,7 @@ def _selftest():
             al = []
             for lid_ in XL["ids"]:
                 i_ = XL["row"][lid_]
-                v_ = XL["L"][i_, j_]
+                v_ = XL["L"][i_, j_] / XL["L"][i_, j_ - 1] - 1
                 if XL["born"][i_] <= st[j_] and (XL["ended"][i_] is None or en[j_] <= XL["ended"][i_]) and v_ == v_:
                     al.append((lid_, v_))
             return {lid_: 1 + sum(1 for _o, w_ in al if w_ > v_) for lid_, v_ in al}
@@ -933,7 +936,7 @@ def _selftest():
         rows_ok = all(INS.rows(KEY + lid_) == [{"t": int(st[j_]), "o": (None if XL["Lo"][XL["row"][lid_], j_] != XL["Lo"][XL["row"][lid_], j_] else float(XL["Lo"][XL["row"][lid_], j_])), "h": None, "l": None,
                                                 "c": float(XL["L"][XL["row"][lid_], j_]), "v": None, "vw": None, "n": None} for j_ in range(len(st)) if XL["L"][XL["row"][lid_], j_] == XL["L"][XL["row"][lid_], j_]]
                       for lid_ in XL["ids"])
-        rk_ok = all([r_["c"] for r_ in INS.rows("rank~l(close)~s" + KEY + lid_)] == [None if v_ != v_ else float(v_) for v_ in XR["rank"][XR["row"][lid_]].tolist()] for lid_ in XL["ids"])
+        rk_ok = all([r_["c"] for r_ in INS.rows("rank~l(ret:1)~s" + KEY + lid_)] == [None if v_ != v_ else float(v_) for v_ in XR["rank"][XR["row"][lid_]].tolist()] for lid_ in XL["ids"])
         lid0 = XL["ids"][0]
         life_ok = all(INS.born(KEY + lid_) == int(XL["born"][XL["row"][lid_]]) and INS.ended(KEY + lid_) == XL["ended"][XL["row"][lid_]] for lid_ in XL["ids"]) and INS.ended("rank~l(close)~s" + KEY + lid0) is None and INS.ended("A") is None and INS.rows("A") is None
         tag_ok = _ind.split_source("rank~l(close~%~sma:50)~s" + KEY + lid0) == ("rank~l(close~%~sma:50)", KEY + lid0, None) and _ind.split_source("sma:5~s" + KEY + lid0 + "/1W") == ("sma:5", KEY + lid0, "1W")
