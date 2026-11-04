@@ -42,7 +42,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
   read_ints(size, scope)          the whole file's int64 rows (the dataset build copies cells)
   sessions(size, scope)           (first, last) session the file holds, or None
   head(size, scope)               a file's header as the last bring-up left it (what a reader asks; it writes nothing)
-  bring_up(log)                   the refresh's: each file there brought up to its pack or source, each file a reader asked for made (want_file)
+  bring_up(log, asked=...)        the refresh's: each file there brought up to its pack or source, each file the serving program's reads asked for made (want_file)
   read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
@@ -1106,23 +1106,16 @@ def head(size, scope, root=None):
         return None
 
 
-_WANTED = set()                                   # (str(root), size, scope) this process has asked for
-
-
-def _wanted_path(root):
-    return _root(root) / "@wanted.txt"
+WANTED_FILES = {}                                 # (size, scope) -> True: the files of this process's reads that found none
 
 
 def want_file(size, scope, root=None):
-    """A name's file of a size it has none of, asked for by a reader: it reads through _behind meanwhile, the refresh makes the file (bring_up). Once a process. A frozen instance asks nothing."""
-    if XT.frozen() or (str(root), size, scope) in _WANTED:
-        return
-    _WANTED.add((str(root), size, scope))
-    fileio.append_line(_wanted_path(root), json.dumps([size, scope]))
+    """A name's file of a size it has none of, asked for by a read here: a note in this process's memory, as a cube's want is (world.want). The serving program answers /wants from it and the refresh makes the file (bring_up), so a suite, a dev server or a script makes no file of the machine's, whatever it reads: no mark exists to write. It reads through _behind meanwhile."""
+    WANTED_FILES[(size, scope)] = True
 
 
-def bring_up(log=print, arch=None, root=None):
-    """THE REFRESH PROCESS BRINGS THE FILES UP, AFTER TAKING REPLIES IN (2026-11-04): each file that exists of a size asked per name to its pack, each kept file to its source, each file a reader asked for. A pack nobody read gets no file. One name's failure is said and the rest go on. A frozen instance has nothing to do here. -> {what it did}."""
+def bring_up(log=print, arch=None, root=None, asked=()):
+    """THE REFRESH PROCESS BRINGS THE FILES UP, AFTER TAKING REPLIES IN (2026-11-04): each file that exists of a size asked per name to its pack, each kept file to its source, each file the serving program's reads asked for (`asked`, the refresh's queue). A pack nobody read gets no file. One name's failure is said and the rest go on. A frozen instance has nothing to do here. -> {what it did}."""
     done = {"files": 0, "kept": 0, "wanted": 0, "failed": 0}
     if XT.frozen():
         return done
@@ -1131,8 +1124,7 @@ def bring_up(log=print, arch=None, root=None):
     def up(size, scope, kind):
         nonlocal t_said
         try:
-            refresh(size, scope, arch, root)
-            done[kind] += 1
+            done[kind] += refresh(size, scope, arch, root) is not None
         except Exception as ex:
             done["failed"] += 1
             log("the store: %s %s: %s: %s" % (size, scope, type(ex).__name__, str(ex)[:200]))
@@ -1151,16 +1143,9 @@ def bring_up(log=print, arch=None, root=None):
             h = head(size, scope, root)
             if h is None or h.get("src") != src or h.get("src_pack") != _src_pack(src, scope, arch, root):
                 up(size, scope, "kept")
-    wp = _wanted_path(root)
-    taking = wp.with_name(wp.name + ".taking")
-    if wp.exists() and not taking.exists():
-        fileio.replace(wp, taking)
-    if taking.exists():
-        for ln in sorted(set(fileio.read_text(taking).splitlines())):
-            size, scope = json.loads(ln)
-            if head(size, scope, root) is None:
-                up(size, scope, "wanted")
-        taking.unlink()
+    for size, scope in asked:
+        if head(size, scope, root) is None:
+            up(size, scope, "wanted")
     log("the store brought up: %s in %.0f s" % (done, time.time() - t0))
     return done
 
@@ -1353,12 +1338,12 @@ def _selftest():
     seen_nw = list(read_plain("1m", "NW", 0, END, A, S)["c"])
     chk("A READER NEVER WRITES A NAME'S FILE: the pack moved, the file not touched and no fix logged; the new session read from the pack, the revised one as the last bring-up left it",
         seen_nw == [4.0, 5.0, 6.0] and os.path.getmtime(p_nw) == mt_nw and _head(p_nw) == hd_nw and fix_seq(S) == seq_nw, (seen_nw, _head(p_nw) == hd_nw))
-    done_nw = bring_up(lambda *_: None, A, S)
+    done_nw = bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...THE REFRESH BRINGS IT UP (bring_up): the revision in the file, logged, the reader's next read the new numbers", done_nw["failed"] == 0 and done_nw["files"] >= 1 and list(read_plain("1m", "NW", 0, END, A, S)["c"]) == [4.0, 5.5, 6.0] and fix_seq(S) == seq_nw + 1, done_nw)
     arc.add(rep("NEVER", d[0], d[0], [bar(d[0], 0, 7.0)]), A)
     arc.add(rep("UNREAD", d[0], d[0], [bar(d[0], 0, 7.0)]), A)
     chk("...a name with no file at all reads its pack, and gets no file", list(read_plain("1m", "NEVER", 0, END, A, S)["c"]) == [7.0] and not path_of("1m", "NEVER", S).exists())
-    bring_up(lambda *_: None, A, S)
+    bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...the refresh makes the file a reader asked for, and none for a pack nobody read", path_of("1m", "NEVER", S).exists() and list(read_plain("1m", "NEVER", 0, END, A, S)["c"]) == [7.0] and not path_of("1m", "UNREAD", S).exists())
     tail("1m", "NW", d[3], ns(d[3], 0), np.empty((0, len(FIELDS)), dtype=np.int64), ns(d[3], 0), ns(d[3], 0), S, A)
     chk("...a session under way with nothing traded yet: its moment said, no row", tail_of("1m", "NW", S, A) == (d[3], ns(d[3], 0), ns(d[3], 0)) and list(read_plain("1m", "NW", 0, END, A, S)["c"]) == [4.0, 5.5, 6.0], (tail_of("1m", "NW", S, A), list(read_plain("1m", "NW", 0, END, A, S)["c"])))
@@ -1375,7 +1360,7 @@ def _selftest():
     KN = XT.size_named(2, "minute")
     mem_k = read_plain(KN, "NW", 0, END, A, S)
     chk("...A KEPT SIZE WITH NO FILE is read from its source, reduced in memory; no file is written", len(mem_k["start"]) == 4 and head(KN, "NW", S) is None and {str(p_): os.path.getmtime(p_) for p_ in S.rglob("s~*.bin")} == wrote_was, list(mem_k["c"]))
-    bring_up(lambda *_: None, A, S)
+    bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     file_k = read_plain(KN, "NW", 0, END, A, S)
     chk("...the refresh makes the file it was asked for, and THE FILE AND THE MEMORY SAY THE SAME TO THE BIT (one path, _reduced)", head(KN, "NW", S) is not None and all(np.array_equal(mem_k[k], file_k[k], equal_nan=True) for k in mem_k), (head(KN, "NW", S), list(file_k["c"])))
     said_w = None
@@ -1403,10 +1388,9 @@ def _selftest():
     try:
         XT._PINNED = str((ns(d[1], 1)) // _MS)
         frozen_k = list(read_plain(KN, "WIDE", 0, END, A, S)["c"])
-        wanted_k = _wanted_path(S).exists() and json.dumps([KN, "WIDE2"]) in fileio.read_text(_wanted_path(S))
         arc.add(rep("WIDE2", d[0], d[0], [bar(d[0], 0, 1.5)]), A)
         frozen_n = list(read_plain(KN, "WIDE2", 0, END, A, S)["c"])
-        chk("...A FROZEN INSTANCE reads a kept size the same way, as of its moment, and asks nothing of the refresh: it has no file made for it", frozen_k == [1.0, 2.0] and frozen_n == [1.5] and not wanted_k and not (_wanted_path(S).exists() and json.dumps([KN, "WIDE2"]) in fileio.read_text(_wanted_path(S))), (frozen_k, frozen_n))
+        chk("...A FROZEN INSTANCE reads a kept size the same way, as of its moment, and has no file made for it", frozen_k == [1.0, 2.0] and frozen_n == [1.5] and not path_of(KN, "WIDE2", S).exists(), (frozen_k, frozen_n))
     finally:
         XT._PINNED = was_pin
     mt_k, hd_k = os.path.getmtime(path_of(KN, "NW", S)), head(KN, "NW", S)
@@ -1414,7 +1398,7 @@ def _selftest():
     arc.add(rep("NW", d[0], d[0], [bar(d[0], 0, 4.5)]), A)                      # a revision of one the kept file holds
     seen_k = list(read_plain(KN, "NW", 0, END, A, S)["c"])
     chk("...A KEPT FILE BEHIND ITS SOURCE: the new session from the source, the revised one as the last bring-up left it, the file not touched", seen_k == [4.0, 5.5, 6.0, 8.5, 9.0] and os.path.getmtime(path_of(KN, "NW", S)) == mt_k and head(KN, "NW", S) == hd_k, seen_k)
-    bring_up(lambda *_: None, A, S)
+    bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...and the bring-up takes both", list(read_plain(KN, "NW", 0, END, A, S)["c"]) == [4.5, 5.5, 6.0, 8.5, 9.0], list(read_plain(KN, "NW", 0, END, A, S)["c"]))
     # A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE (2026-11-04: a read of one raised KeyError at the pane): another format, read through the source, written again by the refresh
     KO = XT.size_named(3, "minute")
@@ -1427,7 +1411,7 @@ def _selftest():
     mt_o, raw_o = os.path.getmtime(p_o), p_o.read_bytes()
     seen_o = list(read_plain(KO, "OLD", 0, END, A, S)["c"])
     chk("A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE is another format: no error at the pane, its numbers from the source in memory, the file not touched", seen_o == [3.0, 4.0] and head(KO, "OLD", S) is None and os.path.getmtime(p_o) == mt_o and p_o.read_bytes() == raw_o, seen_o)
-    bring_up(lambda *_: None, A, S)
+    bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...the refresh writes it again, naming it, and it reads as any other", (head(KO, "OLD", S) or {}).get("src_pack") is not None and list(read_plain(KO, "OLD", 0, END, A, S)["c"]) == [3.0, 4.0], head(KO, "OLD", S))
     # A FILE WRITTEN WHERE IT STANDS IS READ AS ONE GENERATION (2026-11-04): a write stopped half way by hand
     arc.add(rep("GEN", d[0], d[1], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0)]), A)
@@ -1474,8 +1458,8 @@ def _selftest():
         pass
     t_g = time.time()
     left_g = list(read_plain("1m", "GEN", 0, END, A, S)["c"])
-    chk("A WRITE THAT FAILED says so: the reader does not wait, reads through the pack, never the rows left half way, and asks the refresh", time.time() - t_g < 1.0 and left_g == [1.0, 2.0] and head("1m", "GEN", S) is None and json.dumps(["1m", "GEN"]) in fileio.read_text(_wanted_path(S)), left_g)
-    bring_up(lambda *_: None, A, S)
+    chk("A WRITE THAT FAILED says so: the reader does not wait, reads through the pack, never the rows left half way, and asks the refresh", time.time() - t_g < 1.0 and left_g == [1.0, 2.0] and head("1m", "GEN", S) is None and ("1m", "GEN") in WANTED_FILES, left_g)
+    bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...which writes it again whole", head("1m", "GEN", S) is not None and list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [1.0, 2.0], head("1m", "GEN", S))
     raw_g = p_g.read_bytes()
     g_g = _GENERATION.unpack(raw_g[_GEN_AT:HEADER])[0]
@@ -1591,8 +1575,8 @@ def _selftest():
         read_plain("1D", "A", 0, END, M, MS)
     except ValueError as ex:
         said_f = str(ex)
-    chk("A MARKET FILE OF ANOTHER FORMAT is said at the pane, never read as no candles, and asked of the refresh", said_f is not None and "another format" in said_f and json.dumps(["1D", "A"]) in fileio.read_text(_wanted_path(MS)), said_f)
-    done_f = bring_up(lambda *_: None, M, MS)
+    chk("A MARKET FILE OF ANOTHER FORMAT is said at the pane, never read as no candles, and asked of the refresh", said_f is not None and "another format" in said_f and ("1D", "A") in WANTED_FILES, said_f)
+    done_f = bring_up(lambda *_: None, M, MS, asked=list(WANTED_FILES))
     chk("...which writes it again", done_f["wanted"] == 1 and len(read_plain("1D", "A", 0, END, M, MS)["start"]) > 0, done_f)
     # THE FROZEN WORLD (2026-10-31): a proving instance (exchange_time pinned) reads the machine's files as they are - never brought up to
     # the archive, never written - and every read, every session's asked moment, is cut at its moment; no tail is its

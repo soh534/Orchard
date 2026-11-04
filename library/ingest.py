@@ -884,7 +884,7 @@ def _selftest():
             days_of("BBB", root)
         except ValueError as ex:
             said_h = str(ex)
-        cstore.bring_up(lambda *_: None, *places(root)[:2])
+        cstore.bring_up(lambda *_: None, *places(root)[:2], asked=list(cstore.WANTED_FILES))
         if said_h is None or days_of("BBB", root) != [fk.bar("BBB", d)["c"] for d in S] or [c for c in fk.calls if c[0] == "grouped" and c[1] not in S[-RESETTLE_WINDOW:]]:
             fails.append(f"a store file of another format was not said at the reader and written again by the refresh: {said_h} {days_of('BBB', root)}")
         # (j) a busy lock is reported, not queued
