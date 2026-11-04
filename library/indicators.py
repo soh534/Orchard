@@ -1969,6 +1969,7 @@ def _kept_values(spec, ticker, res, eth, cands):
     import pickle
     import candle_store as cs
     import kept as KP
+    import timeline as TL
     m0, kind, _fan = machine(spec)                                # the one builder: an indicator of another line comes with its source
     cal = _c._cal()
     latest = XT.inst(XT.now())
@@ -1976,7 +1977,8 @@ def _kept_values(spec, ticker, res, eth, cands):
     seq = cs.fix_seq()                                           # noted before anything is read
     at = KP.keep_moment(cal, latest)
     entry = KP.load(key)
-    if entry is not None and entry["keep_at"] <= latest and KP.holds(entry, cal):
+    read = {(ticker, res)}
+    if entry is not None and entry["keep_at"] <= latest and KP.holds(entry, cal) and KP.reads_of(read, TL.StoreSource(), entry["keep_at"], cal) == entry["reads"]:
         m, ts, vals = pickle.loads(entry["machine"]), list(entry["ts"]), list(entry["vals"])
         pre = XT.day_parts(cal)[0]
         since = int(pre[int(np.searchsorted(pre, entry["keep_at"], side="right")) - 1])   # the start of the trading day it was kept in
@@ -1997,7 +1999,7 @@ def _kept_values(spec, ticker, res, eth, cands):
         files = set()
         for r in _c.store_records(ticker):
             files |= r.files()
-        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "reads": KP.reads_of(read, TL.StoreSource(), at, cal), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
     return [by.get(c["t"]) for c in cands]
 

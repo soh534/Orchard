@@ -5,8 +5,9 @@ ahead, so the run to a later moment begins with the run to an earlier one, decis
 Where it is kept: at its last decision before the start of the trading day BACK days before the last one its data reaches - the newest
 seven are asked of Polygon again every hour (ingest RECENT), so their candles still change; older ones change only when the store logs
 a fix (candle_store.fix_seq / fixes_since: a session it held, or one before its newest, put again). A kept run is continued only while
-no fix touched a file it read (Source.files) before the moment it was kept at; otherwise it starts again. A run that stopped is never
-kept. Kept in memory and on disk (paths.DERIVED / "runs"), each under the fingerprint of the engine's code: a change of code never
+no fix touched a file it read (Source.files) before the moment it was kept at, and while every series it read is, through that moment, what the
+world holds now (reads_of: who a security is, what a set's line holds; 2026-11-04); otherwise it starts again. A run that stopped is never
+kept. Kept in memory and on disk (paths.KEPT / "runs"), each under the fingerprint of the engine's code: a change of code never
 continues a run the old code made.
 
   go(key, make, source, end=None)   the runs make() builds (simulate.Run each), carried as far as `source`'s data reaches - continued
@@ -249,6 +250,8 @@ def load(key, root=None):
         return None
     if entry.get("code") != run_code() or entry.get("key") != key:
         return None
+    if "stages" not in entry and "reads" not in entry:         # kept before an entry said what it read (2026-11-04): nothing to hold it by, so no entry
+        return None
     return _MEM.put(mk, entry)
 
 
@@ -287,6 +290,25 @@ def holds(entry, cal, store=None):
         if (f["size"], f["scope"]) in entry["files"] and XT.stretch(cal, f["first"], None)[0] < entry["keep_at"]:
             return False
     return True
+
+
+def reads_of(read, source, upto, cal):
+    """WHAT A RUN READ, AS THE WORLD HOLDS IT THROUGH THE MOMENT upto (2026-11-04, the rehearsal of the identity fix: a saved rule over the S&P kept its trades on the old set, its own column beside them on
+    the new): {(name, size): the ids of the records its candles of that size are built from}, derived on each ask and never stamped. `read`: the series it read through the door (simulate.Run.reading). A
+    fact it read moved before upto, the ids differ and the run starts again; moved after, it reads the new fact from there as any run does."""
+    import candles as C
+    import timeline as TL
+    lines = TL.WithLines(source)                                          # as its door read them: a universe's line is the world's
+    of = lambda r: of(r.r) if isinstance(r, TL._Cut) else r             # a source's cut of a record reads as the record: what it holds through upto is the same
+    return {(n, z): sorted({str(of(r).reads(upto)) for r in lines.records(n) if C.serves(r, z, cal)}) for n, z in read}
+
+
+def _facts_mark():
+    """The world's facts as they stand, as a mark: a run that saw them move is not kept (what it read and what reads_of would say are two worlds)."""
+    try:
+        return os.stat(paths.WORLD / "facts.json").st_mtime_ns
+    except OSError:
+        return None
 
 
 def keep_moment(cal, latest):
@@ -392,32 +414,45 @@ def go(key, make, source, end=None, root=None, store=None):
 def _go(key, make, source, end, root, store, cal, latest, fl, job):
     import derivations as D
 
+    doors = []                                                 # the door each run goes with: what it read through it stays there after the run has let it go
+
     def told(k, n, T):
         fl["at"] = T
+        for r_ in runs:
+            if r_._door is not None and not any(d_ is r_._door for d_ in doors):
+                doors.append(r_._door)
         with _LOCK:
             waiting = set(fl["jobs"])
         if waiting and all(D.is_cancelled(j) for j in waiting):
             raise D.JobCancelled(job, D._CANCELLED.get(job))
         D.note(job, k, n, T)
     seq = cs.fix_seq(store)                                    # noted before anything is read: a fix logged while it runs is after it
+    mark = _facts_mark()
     at = keep_moment(cal, latest)
     entry = load(key, root)
     runs = None
-    if entry is not None and entry["keep_at"] <= latest and holds(entry, cal, store):
+    if entry is not None and entry["keep_at"] <= latest and holds(entry, cal, store) and reads_of(entry["read"], source, entry["keep_at"], cal) == entry["reads"]:
         import simulate as S
         runs = [S.Run.loads(b) for b in entry["runs"]]
+    read_before = set(entry["read"]) if runs is not None else set()
     if runs is None:
         runs = make()
+
+    def reading():
+        """THE SERIES THE RUNS READ THROUGH THEIR DOORS, {(name, size)}, the kept run's own before them among them: what it is kept by, beside the code (reads_of). Read off the doors, so nothing in the engine's code moves for it."""
+        return read_before | {(n_, z_) for d_ in doors for n_, z_, _s in d_._series}
     try:
         kept = [r.go(source, end, keep_at=at, progress=told) for r in runs]
     except D.JobCancelled:
         stood = [r.dumps() for r in runs if r.prev is not None and r.halted is None]   # STOPPED BY ITS ASKS: kept as it stands at its last decision, so the same ask later continues from there
-        if stood and len(stood) == len(runs):
-            put(key, {"key": key, "code": run_code(), "seq": seq, "keep_at": max(r.prev for r in runs) - 1, "files": set(source.files()), "runs": stood, "made": time.time()}, root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
+        if stood and len(stood) == len(runs) and _facts_mark() == mark:
+            read, stood_at = reading(), max(r.prev for r in runs) - 1
+            put(key, {"key": key, "code": run_code(), "seq": seq, "keep_at": stood_at, "files": set(source.files()), "read": read, "reads": reads_of(read, source, stood_at, cal), "runs": stood, "made": time.time()}, root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
         raise
-    if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs):
+    if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs) and _facts_mark() == mark:
         files = set(source.files()) | (set(entry["files"]) if entry is not None and runs is not None else set())
-        put(key, {"key": key, "code": run_code(), "seq": seq, "keep_at": at, "files": files, "runs": kept, "made": time.time()}, root)
+        read = reading()
+        put(key, {"key": key, "code": run_code(), "seq": seq, "keep_at": at, "files": files, "read": read, "reads": reads_of(read, source, at, cal), "runs": kept, "made": time.time()}, root)
     return runs
 
 
@@ -506,6 +541,31 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
+    import candles as C
+    # WHAT A KEPT RUN READ (2026-11-04, kept.reads_of): a record states what it is through a moment; what lies after it, or only runs on, moves nothing
+    m_ = {"holder": True, "stretches": [["A", 100, 300], ["B", 600, 900]], "split_moments": [[700, 0.5]]}
+    rd = lambda upto=550, **k: C._security_read(dict(m_, **k), upto)
+    chk("WHO A SECURITY IS THROUGH A MOMENT: a stretch that runs on past the moment, or begins after it, moves nothing",
+        rd() == rd(stretches=[["A", 100, 300], ["B", 600, 950]]) and rd() == rd(stretches=[["A", 100, 300]]) and rd() == rd(stretches=[["A", 100, 300], ["C", 560, 950]])
+        and C._security_read({"holder": True, "stretches": [["A", 100, 700]], "split_moments": []}, 550) == C._security_read({"holder": True, "stretches": [["A", 100, 800]], "split_moments": []}, 550))
+    chk("...a ticker's stretch moved before it (a hole filled, a stretch cut), a split at any moment, or the ticker lost: it reads otherwise",
+        rd() != rd(stretches=[["A", 100, 200], ["B", 600, 900]]) and rd() != rd(stretches=[["A", 100, 300], ["X", 400, 500], ["B", 600, 900]])
+        and rd() != rd(split_moments=[]) and rd() != rd(split_moments=[[700, 0.5], [900, 0.25]]) and rd() != rd(holder=False))
+    st_, en_ = [1, 2, 3], [10, 20, 30]
+    lr = lambda c, upto=20: C._line_read(st_, en_, [c], upto)
+    chk("WHAT A LINE HOLDS THROUGH A MOMENT: a candle after it moves nothing; one by it, or a candle's moment, does; an empty stays an empty",
+        lr([1.0, 2.0, 3.0]) == lr([1.0, 2.0, 9.0]) and lr([1.0, 2.0, 3.0]) != lr([1.0, 2.5, 3.0]) and lr([1.0, float("nan"), 3.0]) == lr([1.0, float("nan"), 4.0])
+        and lr([1.0, 2.0, 3.0]) != C._line_read([1, 5, 3], en_, [[1.0, 2.0, 3.0]], 20))
+    cal_ = XT.Calendar.xnys()
+    vals_ = {"c": [1.0, 2.0, 3.0]}
+    made_ = lambda t0, t1: {"start": np.array(st_), "end": np.array(en_), "c": np.array(vals_["c"])}
+    line_ = C.LineRecord("1D", made_, cal_, 1, lambda: set())
+    was_ = line_.reads(20)
+    vals_["c"] = [1.0, 2.0, 7.0]
+    same_ = line_.reads(20) == was_
+    vals_["c"] = [1.5, 2.0, 7.0]
+    chk("...a line's record reads its own columns; a maker that says what it read is asked instead; a line with no first candle holds nothing",
+        same_ and line_.reads(20) != was_ and C.LineRecord("1D", made_, cal_, 1, lambda: set(), reads=lambda upto: "said %d" % upto).reads(20) == "said 20" and C.LineRecord("1D", made_, cal_, None, lambda: set()).reads(20) == "")
     _code_selftest(chk)
     cal = XT.Calendar.xnys()
     rng = random.Random(7)
@@ -635,6 +695,39 @@ def _selftest():
         cs.log_fix(DAY, "T", days[10]["date"], store)               # Polygon corrects an old session it read
         r4 = go("rig", mk, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
         chk("a fix of a file it read, before the kept day: it starts again from the first candle", len(made) == 2 and key(r4) == key(full), len(made))
+        # A KEPT RUN HOLDS WHILE WHAT IT READ IS WHAT THE WORLD HOLDS (2026-11-04): a series states what it is through a moment, the run compares; the store logged nothing here
+
+        class Says:                                               # the record as the world states it now
+            def __init__(self, r):
+                self.r = r
+
+            def __getattr__(self, name):
+                return getattr(self.r, name)
+
+            def reads(self, upto):
+                return said["id"]
+
+        class Stated(Live):
+            def records(self, name):
+                return [Says(r) for r in Live.records(self, name)]
+        said = {"id": "the world as it was"}
+        made.clear()
+        stated = lambda: go("stated", mk, Stated(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
+        stated()
+        made_first = len(made)
+        r5 = stated()
+        chk("...a series that reads as it did: the kept run continues", made_first == 1 and len(made) == 1 and key(r5) == key(full), len(made))
+        chk("...and it knows what it read: the series through its door, at its size", load("stated", root)["read"] == {("T", DAY)} and load("stated", root)["reads"] == {("T", DAY): ["the world as it was"]}, load("stated", root)["read"])
+        was_entry = load("stated", root)
+        put("stated", {k_: v_ for k_, v_ in was_entry.items() if k_ not in ("read", "reads")}, root)
+        _MEM.clear()
+        chk("AN ENTRY THAT DOES NOT SAY WHAT IT READ is no entry: refused at load, so nothing past it can meet one without it", load("stated", root) is None)
+        put("stated", was_entry, root)
+        said["id"] = "the world moved"
+        r6 = stated()
+        chk("A SERIES THAT READS OTHERWISE NOW (a set's members, a security's tickers, moved under a kept run, no fix logged): it starts again from the first candle, and is kept by what it read now", len(made) == 2 and key(r6) == key(full) and load("stated", root)["reads"] == {("T", DAY): ["the world moved"]}, len(made))
+        stated()
+        chk("...and from there it continues", len(made) == 2, len(made))
         # ONE RUN PER KEY AT A TIME: two asks at once make it once; a cancelled ask stops its own waiting, never the run
         import derivations as D
         made.clear()
