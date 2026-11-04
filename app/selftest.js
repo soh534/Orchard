@@ -5805,6 +5805,7 @@
       const subj = [...el(P, "sec").options].map(o => o.value), subjOk = ["grp:cluster", "grp:basket", "grp:sector"].every(v => subj.includes(v)) && subj.indexOf("grp:cluster") > subj.indexOf("uni:sp500");
       // THE CLUSTER SUBJECT: the universe box, then the clustering window as a count and a size, then the metric list
       set(P, "sec", "grp:cluster");
+      await until(() => ![...el(P, "chip").options].some(o => /asking the server/.test(o.textContent)), 20000);   // a row is greyed while the server's word for it is on its way: the menu is read once it has said, whatever an earlier step already asked
       const fC = fields(P), afterC = fC.slice(fC.indexOf("sec") + 1, fC.indexOf("chip")).join(), chipOpts = [...el(P, "chip").options].map(o => o.value + (o.disabled ? "!" : ""));
       const mountedC = afterC === "grp.set,grp.window,grp.res" && chipOpts.includes("gline") && chipOpts.includes("breadth") && chipOpts.includes(String(s50.id)) && chipOpts.includes(String(atr.id) + "!");   // an SMA may run over the cluster's line; the ATR (whole candles) is greyed
       set(P, "grp.window", "63"); set(P, "chip", "gline");
