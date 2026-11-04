@@ -15,16 +15,17 @@ A statement is kept only when it says something the statement before it did not 
 check is noted, beside the facts - factstore's bookkeeping - and the file does not move, so the world is rebuilt only for what changed).
 THE RECORD (record) is derived on every read, never stored: each fact is the newest statement that states it - A REPLY THAT STATES NOTHING
 ABOUT A FACT SAYS NOTHING NEW ABOUT IT, so the last count stands with the moment it was stated - and `active` is the newest statement's
-`detail`. A name Polygon knows nothing about is one statement saying nothing, not live: present, never asked again.
+`detail`. A STATEMENT IS A FACT OF A SECURITY, NOT OF A TICKER (2026-11-04: AT carried Atlantic Power's name and share count on a new ETF): a statement from before the security held the ticker is not read for it (`since`), nor,
+for a live listing, a reply that was not live (the list view answers for whoever held the ticker before). The statements stay as said; the read skips them. A name Polygon knows nothing about is one statement saying nothing, not live, and is asked again at every pass: an empty answer says what the source knew when it was asked (ingest._sync_facts).
 """
 
 import exchange_time as XT
 import factstore as fs
 from paths import REF
 
-FACTS = ("name", "type", "weighted_shares", "class_shares", "cik", "sic")
+FACTS = ("name", "type", "weighted_shares", "class_shares", "cik", "sic", "exchange")
 POLYGON = {"name": "name", "type": "type", "weighted_shares": "weighted_shares_outstanding", "class_shares": "share_class_shares_outstanding",
-           "cik": "cik", "sic": "sic_code"}                 # each fact's key in Polygon's ticker reply
+           "cik": "cik", "sic": "sic_code", "exchange": "primary_exchange"}   # each fact's key in Polygon's ticker reply
 
 
 def moment_of(now):
@@ -57,20 +58,30 @@ def keep(folder, ticker, st, now=None):
 
 def derive(said):
     """The record of a name's statements: each fact the newest statement stating it (None when none has), `active` the newest statement's
-    `detail`."""
+    `detail`; a live listing reads its live statements alone."""
     rec = {f: None for f in FACTS}
+    live = said[-1]["detail"]
     for st in said:
+        if live and not st["detail"]:
+            continue
         for f in FACTS:
-            if st["facts"][f] is not None:
+            if st["facts"].get(f) is not None:
                 rec[f] = st["facts"][f]
     rec["active"] = said[-1]["detail"]
     return rec
 
 
-def record(ticker, folder=REF):
-    """A name's reference record (derive), or None when the store has no statement for it yet."""
+def listed(rec):
+    """THE LIFE IS OPEN WHILE THE REFERENCE LISTS THE SECURITY ON AN EXCHANGE (2026-11-04): a live reply saying OTC is a move off the exchanges, the end of the life, cash at the last exchange close (the
+    whole-market feed this store reads holds no OTC trade, so its last candle is that close). 325 of the 825 lives open with no candle at the end were this: SBNY active on OTC Link since 2023. An exchange not stated says nothing."""
+    return rec.get("active") is not False and "OTC" not in str(rec.get("exchange") or "").upper()
+
+
+def record(ticker, folder=REF, since=None):
+    """A name's reference record (derive), or None when the store has no statement for it yet. `since`: the moment the security that holds the ticker now began to: what was said before is about another."""
     cur = fs.read(folder, ticker)
-    return derive(cur["said"]) if cur else None
+    said = [st for st in cur["said"] if since is None or st["at"] >= since] if cur else []
+    return derive(said) if said else None
 
 
 def _selftest():
@@ -116,6 +127,26 @@ def _selftest():
             fails.append("a name with no statement reads as a record")
     finally:
         shutil.rmtree(d, ignore_errors=True)
+    def chk(name, cond, got=""):
+        if not cond:
+            fails.append(name + ": " + str(got))
+    def rec(active, exchange):
+        return {"active": active, "exchange": exchange}
+    chk("LISTED: on an exchange, yes; a live reply on OTC Link, no; a reply not live, no; an exchange not stated says nothing", listed(rec(True, "XNAS")) and listed(rec(True, "ARCX")) and not listed(rec(True, "OTC Link")) and not listed(rec(False, "XNYS")) and listed(rec(True, None)))
+    with tempfile.TemporaryDirectory() as td_:
+        f_ = Path(td_)
+        strange = statement({"name": "Atlantic Power", "cik": "1", "weighted_shares_outstanding": 70}, False, 100)
+        own = statement({"name": "A New ETF", "share_class_shares_outstanding": 5}, True, 200)
+        keep(f_, "AT", strange)
+        keep(f_, "AT", own)
+        r_ = record("AT", f_)
+        chk("A STATEMENT IS A FACT OF A SECURITY: a live listing reads its live statements alone, the list view's reply about whoever held the ticker before is not its name, number or share count", r_["name"] == "A New ETF" and r_["cik"] is None and r_["weighted_shares"] is None and r_["active"] is True, r_)
+        keep(f_, "OLD", statement({"name": "Mine", "cik": "2"}, True, 100))
+        keep(f_, "OLD", statement({"name": "Theirs", "weighted_shares_outstanding": 9}, True, 300))
+        chk("...what was said before the security held the ticker is not read for it, and the statements stay as said", record("OLD", f_, since=200)["name"] == "Theirs" and record("OLD", f_, since=200)["cik"] is None and record("OLD", f_)["cik"] == "2" and record("OLD", f_, since=400) is None, record("OLD", f_, since=200))
+        keep(f_, "GONE", statement({"name": "Mine", "cik": "3"}, True, 100))
+        keep(f_, "GONE", statement({"name": "Mine"}, False, 200))
+        chk("...a delisted name keeps what it stated while it was live: the newest statement is not live, so all are read", record("GONE", f_)["cik"] == "3" and record("GONE", f_)["active"] is False, record("GONE", f_))
     print("reference selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 

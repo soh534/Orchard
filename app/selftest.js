@@ -2407,7 +2407,6 @@
     const inside = new Set(); for (const d of nodeTiles) { for (const L of d.leaves()) { if (L.data.row && sec.has(L.data.row.s.t)) { inside.add(L.data.row.s.t); } } }
     const twice = [...shown].filter(t => inside.has(t)).length;   // a name is drawn ONCE: as a tile or inside one collapsed mass
     const all = new Set([...shown, ...inside]);
-    const conserved = sec.size > 50 && all.size === sec.size && [...sec].every(t => all.has(t)) && twice === 0;
     const eps = 0.51;
     const inBox = (d, a2) => d.x0 >= a2.x0 - eps && d.x1 <= a2.x1 + eps && d.y0 >= a2.y0 - eps && d.y1 <= a2.y1 + eps;
     let nested = true; for (const d of leaves) { for (let a2 = d.parent; a2 && a2.depth >= 1; a2 = a2.parent) { if (!inBox(d, a2)) { nested = false; } } }
@@ -2425,7 +2424,9 @@
     const contLeaves = c2 => c2.leaves().filter(L => L.data.row && sec.has(L.data.row.s.t)).length;
     const other = top.find(c2 => c2.data.name === "other"), cont = top.find(c2 => c2.data.name === "not in the tree");
     const otherOk = rootAtoms.length ? (!!other && other.data.scoreV == null && contLeaves(other) === rootAtoms.length) : !other;
-    const contOk = notHeld.length ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
+    const boxOn = $("mapUnheld").checked, hiddenNow = boxOn ? [] : notHeld;   // the names the tree does not hold (a member on too few of the window's sessions) draw only with their box on; the legend counts them either way
+    const conserved = sec.size > 50 && all.size === sec.size - hiddenNow.length && [...sec].every(t => all.has(t) || hiddenNow.includes(t)) && twice === 0;
+    const contOk = notHeld.length && boxOn ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
     const agree = !!ent && !ent.loading && !!ent.root && _mapTree.key === wm.key + "|" + uSet2;
     const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
     const fW = winFit($("cmWindow").value || "-126", $("cmWinRes").value || "1D"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
@@ -2589,7 +2590,9 @@
       let boxOk = 0; for (const c of boxes) { const tiles = c.leaves().filter(L => L.data.row).map(L => L.data.row.s.t).sort().join(); if (tiles === (own[c.data.id] || []).slice().sort().join()) { boxOk += 1; } }
       okFlat = boxes.length === nodesWithOwn && deepest === 2 && top.slice(-1)[0].data.container;   // every circle with atoms of its own is a box, nothing nests, the containers sit last
       okOwn = boxOk === boxes.length;                                              // each box holds exactly its circle's own atoms
-      okOnce = drawn.size === sec.size && dup === 0 && [...sec].every(t2 => drawn.has(t2));   // every name once, the universe conserved
+      const treeHolds = new Set(); const holds = nd => { for (const t2 of (nd.atoms || [])) { treeHolds.add(t2); } for (const c2 of (nd.children || [])) { holds(c2); } }; if (ent && ent.root) { holds(ent.root); }
+      const hiddenNow = $("mapUnheld").checked ? [] : [...sec].filter(t2 => !treeHolds.has(t2));   // the names the tree does not hold draw only with their box on
+      okOnce = drawn.size === sec.size - hiddenNow.length && dup === 0 && [...sec].every(t2 => drawn.has(t2) || hiddenNow.includes(t2));   // every name once, the universe conserved
       okTreeOrder = boxes.map(c => c.data.id).join() === walkOrder.join();         // CLUSTERING ORDER: the boxes are the tree read depth-first (at first sight; a lineage then keeps its slot)
       if (!okTreeOrder) { const bo = boxes.map(c => c.data.id); let k = 0; while (k < bo.length && bo[k] === walkOrder[k]) { k += 1; } notes.push("order diverges at " + k + ": boxes " + bo.slice(Math.max(0, k - 1), k + 3).join(",") + " (slots " + boxes.slice(Math.max(0, k - 1), k + 3).map(c => _chainSlot.get(c.data.chain)).join(",") + ") vs walk " + walkOrder.slice(Math.max(0, k - 1), k + 3).join(",")); }
       const bo1 = boxes.map(c => c.data.id).join(); paint(); const bo2 = topOf().filter(c => c.data.own).map(c => c.data.id).join(); if (bo1 !== bo2) { notes.push("a repaint moved the boxes"); }
@@ -3435,7 +3438,8 @@
       const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&at=" + _calT.post[last]).then(x => x.json())));
       const S = new Set(sp.names), M = new Set(mx.names), W = new Set(wd.names), extra = [...M].filter(t => !S.has(t));
       const wordsSeam = ["mapUniverse", "cmUniverse"].every(id => [...$(id).options].every(o => !!_universeWords[o.value] && o.textContent.startsWith(_universeWords[o.value])));   // A RIG AT THE SEAM: the server's words for a universe (its lines' dataset_query.UNIVERSE_WORDS) are what the dropdowns say
-      ok = wordsSeam && optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
+      const between = id => { const o = optsOf(id).split(","), i = o.indexOf("sp500macro"); return o.indexOf("sp500") >= 0 && o.indexOf("sp500") < i && i < o.indexOf("world"); };   // its place, whatever other universes the server offers
+      ok = wordsSeam && between("mapUniverse") && between("cmUniverse") && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
       note = "map options " + optsOf("mapUniverse") + " · pane options " + optsOf("cmUniverse") + " · last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) · label '" + uniLabel("sp500macro") + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", note);

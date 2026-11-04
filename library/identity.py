@@ -21,16 +21,22 @@ SAME OR NOT (the id Polygon reports; where it has none, the company number, then
   else both carry a name            -> the names decide (case, punctuation and the share-class boilerplate set aside)
   one side unknown to the source    -> UNDECIDED: recorded, reported, never cut - a guess is not a fact
   both sides unknown                -> one stretch of not-knowing (no cut can be placed inside it).
+AN EMPTY ANSWER IS NOT A FACT (2026-11-04, found on SATS: the ledger kept "unknown" for the first day of Strive's preferred, before Polygon had listed it, and one record ran across EchoStar and Strive):
+it says what the source knew when it was asked, never who the ticker was. It is not kept; the next walk asks again.
+A GAP ENDS A STRETCH WHERE THE REFERENCE STOPS LISTING THE TICKER (2026-11-04): the company number sticks to the ticker (Polygon answers Defiance's ETF on CAPA with the old SPAC's number), so it is
+evidence only inside an unbroken stretch. Across a gap in the candles where the source does not list the ticker, only two matching ids prove one security (SMCI, off the exchange for 349 sessions); else
+it is a new record. A split is visible and joined by hand in corrections.json; a stranger glued on is not visible. A gap the ticker stayed listed through (a halt, a thin name) ends nothing.
 
 A CHANGE OF ID INSIDE ONE COMPANY with no absence is its own class (`same_company`): a reverse split Polygon's split feed lacks
 (TRXC 1-for-13: a holder's wealth did not change - a note on splits) or a bankruptcy exchange (WLL, WOLF: old shares swapped for new at a ratio). The id cannot tell them apart and
 the ratio is not in our data: cut by default, to be JOINED WITH AN ADJUSTMENT once the ratio is a confirmed fact.
 
-THIS MODULE CHANGES NO PRICE DATA. It owns the ledger (.local/cache/ident, the fact-store contract) and the report of every
+THIS MODULE CHANGES NO PRICE DATA. It owns the ledger (.local/cache/ident2, the fact-store contract) and the report of every
 cut it would make. Cutting the dataset's records by it is the next increment, after the list has been looked at.
 Run the rigs: python library/identity.py --selftest      The report: python library/identity.py --report [world|full]
 """
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+import bisect
 import json
 import math
 import re
@@ -41,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import factstore as fs
 from paths import CACHE_ROOT
 
-IDENT = CACHE_ROOT / "ident"                       # who each ticker was, per asked date, and the segments that follow - one fact file per ticker
+IDENT = CACHE_ROOT / "ident2"                      # who each ticker was, per asked date, and the segments that follow - one fact file per ticker
 FIELDS = ("figi", "cik", "name", "type")
 PARALLEL = 24                                      # identity calls in flight (small detail records; the paid plan has no cap)
 _BOILER = re.compile(r"\b(common stock|common shares|ordinary shares|class [a-z]|american depositary shares?|inc|corp|corporation|company|co|ltd|limited|plc|holdings?|the)\b")
@@ -82,10 +88,33 @@ def same(a, b):
     return None
 
 
-def segments(days, ask):
+def unlisted_gaps(priced, known, ask, calendar):
+    """THE GAP RULE over a ticker's priced sessions: [{"last", "first", "kind": "unlisted", "before", "after"}], one for each gap in the candles that ends a stretch. `known` is what the ledger holds; two
+    answers on either side carrying one id prove the span and ask nothing. Else (another id too: the company number that sticks to a ticker would call it one company, BCOR's ETF on Blucora's) the gap's first and last missing sessions are asked: listed at both, it ended nothing. Not listed, the ends are asked: two
+    matching ids are one security, both ends unknown to the source are one stretch of not-knowing, anything else is a new record."""
+    ci = {d: i for i, d in enumerate(calendar)}
+    answered = sorted(d for d, x in known.items() if x)
+    out = []
+    for a, b in zip(priced, priced[1:]):
+        if ci[b] - ci[a] <= 1:
+            continue
+        i, j = bisect.bisect_right(answered, a) - 1, bisect.bisect_left(answered, b)
+        x, y = known[answered[i]] if i >= 0 else {}, known[answered[j]] if j < len(answered) else {}
+        if x.get("figi") and x.get("figi") == y.get("figi"):
+            continue                                              # one id on either side proves the span, and asks nothing
+        if ask(calendar[ci[a] + 1]) and ask(calendar[ci[b] - 1]):
+            continue
+        before, after = ask(a), ask(b)
+        if (not before and not after) or (before.get("figi") and before.get("figi") == after.get("figi")):
+            continue
+        out.append({"last": a, "first": b, "kind": "unlisted", "before": before, "after": after})
+    return out
+
+
+def segments(days, ask, gaps_of=None):
     """The ticker's priced sessions (ascending dates) -> (segments, boundaries). ask(date) -> an answer (memoized by the caller).
     segments = [{"from", "to", "id": the answer at its first asked day}]; boundaries = [{"last", "first", "kind"}] between two
-    adjacent priced sessions, kind = "different" | "same_company" (another id, one company number) | "undecided" (never a cut)."""
+    adjacent priced sessions, kind = "different" | "same_company" (another id, one company number) | "unlisted" (gaps_of over the sessions, the gap rule on what the walk has asked) | "undecided" (never a cut)."""
     if not days:
         return [], []
     bounds = []
@@ -105,6 +134,10 @@ def segments(days, ask):
         walk(lo, mid); walk(mid, hi)
 
     walk(0, len(days) - 1)
+    gaps = {(g["last"], g["first"]): g for g in (gaps_of(days) if gaps_of else ())}
+    bounds = [x for x in bounds if x["kind"] not in ("undecided", "same_company") or (x["last"], x["first"]) not in gaps]
+    walked = {(x["last"], x["first"]) for x in bounds}
+    bounds += [g for k, g in gaps.items() if k not in walked]
     bounds.sort(key=lambda x: x["last"])
     cuts = [x for x in bounds if x["kind"] != "undecided"]
     segs = []; start = days[0]
@@ -114,24 +147,32 @@ def segments(days, ask):
     return segs, bounds
 
 
-def resolve(ticker, days, fetch, root=None, now=None):
-    """One ticker through the ledger: the stored answers are reused, the new ones fetched, the record written only if it moved."""
+def resolve(ticker, days, fetch, calendar, root=None, now=None):
+    """One ticker through the ledger: the stored answers are reused, the new ones fetched, the record written only if it moved. An empty answer is this walk's alone: it is not kept."""
     folder = root or IDENT
     rec = fs.read(folder, ticker) or {}
     asked = dict(rec.get("asked") or {})
+    unknown = {}
 
     def ask(d):
-        if d not in asked:
-            asked[d] = answer(fetch.identity(ticker, d))
-        return asked[d]
+        if d in asked:
+            return asked[d]
+        if d not in unknown:
+            got = answer(fetch.identity(ticker, d))
+            if got:
+                asked[d] = got
+                return got
+            unknown[d] = {}
+        return unknown[d]
 
+    gaps_of = lambda priced: unlisted_gaps(priced, asked, ask, calendar)
     prev = rec.get("last")
     if rec.get("segments") and rec.get("first") == days[0] and prev and prev < days[-1] and prev in days:
-        tsegs, tb = segments(days[days.index(prev):], ask)       # THE RECORD GREW: only the new stretch is searched, from the last session already answered - the settled past is not bisected again at other midpoints
+        tsegs, tb = segments(days[days.index(prev):], ask, gaps_of)       # THE RECORD GREW: only the new stretch is searched, from the last session already answered - the settled past is not bisected again at other midpoints
         segs = [dict(x) for x in rec["segments"]]; segs[-1]["to"] = tsegs[0]["to"]; segs += tsegs[1:]
         bounds = list(rec.get("boundaries") or []) + tb
     else:
-        segs, bounds = segments(days, ask)
+        segs, bounds = segments(days, ask, gaps_of)
     fs.write(folder, ticker, {"asked": asked, "segments": segs, "boundaries": bounds, "first": days[0] if days else None, "last": days[-1] if days else None}, now)
     return segs, bounds
 
@@ -166,7 +207,9 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
         rec = fs.read(folder, t)
         if rec and rec.get("first") == days[0] and rec.get("segments"):
             stale = fs.checked_older_than(folder, t, SWEEP_DAYS * 86400, now)
-            if rec.get("last") == days[-1] and (not stale or days[-1] in (rec.get("asked") or {})):
+            newest = days[-1]
+            still_unknown = newest == calendar[-1] and not rec["segments"][-1].get("id")   # a ticker trading now whose newest stretch the source has not named yet is asked at every pass
+            if rec.get("last") == newest and not still_unknown and (not stale or newest in (rec.get("asked") or {})):
                 out[t] = (days, rec["segments"], rec["boundaries"]); continue
             if not stale and rec.get("last") in days and rec["last"] < days[-1] and _quiet(days, closes, days.index(rec["last"]), ci):
                 segs = [dict(x) for x in rec["segments"]]; segs[-1]["to"] = days[-1]
@@ -175,7 +218,7 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
         todo.append(t)
     done = 0; errors = []; lock = threading.Lock()
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-        futs = {ex.submit(resolve, t, tickers[t][0], fetch, folder, now): t for t in todo}
+        futs = {ex.submit(resolve, t, tickers[t][0], fetch, calendar, folder, now): t for t in todo}
         for f in as_completed(futs):
             t = futs[f]
             try:
@@ -234,8 +277,8 @@ CONTINUOUS = 1.5
 
 def corrections(path=None):
     """THE CONFIRMED FACTS that override what the source says or lacks (library/data/corrections.json, in git): per boundary
-    {"ticker", "first": the first session AFTER it, "action": "join" | "cut", "factor": the number every price BEFORE the boundary
-    is multiplied by (a 1-for-13 reverse split = 13; volumes are divided by it), "source": where the fact was confirmed}.
+    {"ticker", "first": the first session AFTER it, "action": "join" | "cut" | "continues", "factor": the number every price BEFORE the boundary
+    is multiplied by (a 1-for-13 reverse split = 13; volumes are divided by it), "of": for "continues", the ticker whose record this piece carries on where no id joins them, "source": where the fact was confirmed}.
     Nothing is ever inferred into this file (never apply a guessed split)."""
     from pathlib import Path
     import paths
@@ -243,7 +286,7 @@ def corrections(path=None):
     rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
     out = {}
     for r in rows:
-        if r.get("action") not in ("join", "cut") or not r.get("ticker") or not r.get("first") or not r.get("source") or (r["action"] == "join" and not (r.get("factor") and r["factor"] > 0)):
+        if r.get("action") not in ("join", "cut", "continues") or not r.get("ticker") or not r.get("first") or not r.get("source") or (r["action"] == "join" and not (r.get("factor") and r["factor"] > 0)) or (r["action"] == "continues" and not r.get("of")):
             raise ValueError(f"bad correction {r!r}")
         out[(r["ticker"], r["first"])] = r
     return out
@@ -260,8 +303,8 @@ def pieces(ticker, days, bounds, ratio_of, fixes):
             continue
         fx = fixes.get((ticker, d))
         if fx is not None:                                        # a confirmed fact outranks the source; a join's factor is applied by assign_splits with the feed's
-            cut = fx["action"] == "cut"
-        elif b["kind"] == "different":
+            cut = fx["action"] != "join"
+        elif b["kind"] in ("different", "unlisted"):
             cut = True
         elif b["kind"] == "same_company":
             x = ratio_of(ticker, b["last"], d)
@@ -271,6 +314,34 @@ def pieces(ticker, days, bounds, ratio_of, fixes):
         if cut:
             out.append({"ticker": ticker, "from": start, "to": days[i - 1]}); start = d
     out.append({"ticker": ticker, "from": start, "to": days[-1]})
+    return out
+
+
+def _around_renames(allp, tickers):
+    """A RENAME AND BACK (2026-11-04, FISV -> FI -> FISV): a piece holds a gap in which its own id priced under another ticker, wholly inside the gap, so the ticker was not this security's then: the piece
+    is two, and the join by id makes one record of FISV, FI, FISV. Listings of one id that priced at the same time stay apart, and a when-issued line, its own security under another's id (GSKw inside GSK's gap at its
+    consolidation), neither cuts a piece nor is cut."""
+    holding = {}
+    for pc in allp:
+        if not when_issued(pc["ticker"], pc["facts"]):
+            for f in pc["figis"]:
+                holding.setdefault(f, []).append(pc)
+    out = []
+    for pc in allp:
+        priced = tickers[pc["ticker"]][0]
+        cuts = set()
+        for f in (pc["figis"] if not when_issued(pc["ticker"], pc["facts"]) else ()):
+            for other in holding[f]:
+                if other["ticker"] == pc["ticker"]:
+                    continue
+                i = bisect.bisect_left(priced, other["from"])
+                if 0 < i < len(priced) and priced[i - 1] >= pc["from"] and priced[i] <= pc["to"] and priced[i] > other["to"]:
+                    cuts.add(i)
+        start = pc["from"]
+        for i in sorted(cuts):
+            out.append(dict(pc, **{"from": start, "to": priced[i - 1]}))
+            start = priced[i]
+        out.append(dict(pc, **{"from": start}))
     return out
 
 
@@ -296,12 +367,19 @@ def records(tickers, ratio_of=None, fixes=None):
             pc["figis"] = [x["figi"] for x in ids if x.get("figi")]
             pc["facts"] = ids[-1] if ids else {}
         allp += ps
+    allp = _around_renames(allp, tickers)
     allp.sort(key=lambda pc: (pc["from"], pc["ticker"]))
     recs = []; open_by_figi = {}
     for pc in allp:
         wi = when_issued(pc["ticker"], pc["facts"])
         host = None
-        if not wi:
+        said = fixes.get((pc["ticker"], pc["from"]))
+        if said is not None and said["action"] == "continues":
+            carriers = [r for r in recs if r["pieces"][-1]["ticker"] == said["of"] and r["pieces"][-1]["to"] < pc["from"]]
+            if len(carriers) != 1:
+                raise ValueError("%s %s continues %s: %d records carry it" % (pc["ticker"], pc["from"], said["of"], len(carriers)))
+            host = carriers[0]
+        elif not wi:
             ended = {id(r): r for f in pc["figis"] for r in open_by_figi.get(f, []) if r["pieces"][-1]["to"] < pc["from"] and r["pieces"][-1]["ticker"] != pc["ticker"]}
             ends = sorted(ended.values(), key=lambda r: r["pieces"][-1]["to"])
             if ends and (len(ends) == 1 or ends[-1]["pieces"][-1]["to"] != ends[-2]["pieces"][-1]["to"]):
@@ -660,6 +738,55 @@ def _selftest():
             except ValueError:
                 bad += 1
     chk("the corrections file is loud: a join without a factor, an unknown action, a fact without its source - each refused", bad == 3, bad)
+    # THE IDENTITY FIX (2026-11-04), each case from a real one: SATS, FISV, SMCI, II-VI, CAPA, BIIB
+    def resolved(hist, priced, cal=days):
+        with tempfile.TemporaryDirectory() as td_:
+            f_ = _FakeIdentity(hist)
+            got = {t: resolve(t, dd, f_, cal, Path(td_)) for t, dd in priced.items()}
+            return {t: (priced[t], sg, bd) for t, (sg, bd) in got.items()}, f_.calls, {t: fs.read(Path(td_), t) for t in priced}
+    EC = {"figi": "F-EC", "cik": "1415404", "name": "EchoStar"}; ST = {"figi": None, "cik": "1920406", "name": "Strive Preferred"}
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        f = _FakeIdentity({"SATS": [(days[0], EC), (days[100], {})]})
+        gapped = days[:100] + days[182:220]
+        r1, e1 = sync({"SATS": (gapped, [10.0] * len(gapped))}, f, days[:220], root=root)
+        chk("AN EMPTY ANSWER IS NOT A FACT: the ledger keeps none", not e1 and all(v for v in fs.read(root, "SATS")["asked"].values()) and fs.read(root, "SATS")["asked"], fs.read(root, "SATS")["asked"])
+        chk("...and the stretch the source cannot name, after a gap where it lists nothing, is not glued on: its own segment", [(x["from"], x["to"]) for x in r1["SATS"][1]] == [(days[0], days[99]), (days[182], days[219])] and not r1["SATS"][1][1]["id"], r1["SATS"][1])
+        f.hist["SATS"] = [(days[0], EC), (days[100], {}), (days[182], ST)]
+        c0 = f.calls
+        r2, e2 = sync({"SATS": (gapped, [10.0] * len(gapped))}, f, days[:220], root=root)
+        chk("...and a ticker trading now whose newest stretch the source could not name is asked again at the next pass, the new answer standing, with no other question repeated that had an answer", not e2 and r2["SATS"][1][1]["id"].get("cik") == "1920406" and f.calls - c0 <= 4 and [b["kind"] for b in r2["SATS"][2]] == ["different"], (f.calls - c0, r2["SATS"]))
+    FR = {"figi": "F-SM", "cik": "1375365", "name": "Super Micro"}
+    led_, calls_, _ = resolved({"SMCI": [(days[0], FR), (days[50], {}), (days[150], FR)]}, {"SMCI": days[:50] + days[150:200]})
+    chk("A GAP THE REFERENCE DOES NOT LIST, THE SAME ID ON BOTH SIDES: one security, off the exchange and back (SMCI), and it asks nothing beyond the walk's two", len(led_["SMCI"][1]) == 1 and led_["SMCI"][2] == [] and calls_ == 2, (led_["SMCI"][1], calls_))
+    IV = {"figi": "F-II", "cik": "820318", "name": "II-VI Inc"}; PF = {"figi": None, "cik": "820318", "name": "Coherent 6% Preferred"}
+    SB = {"figi": "F-NEW", "cik": "820318", "name": "An ETF on the old ticker"}
+    led_, _c, _r = resolved({"BCOR": [(days[0], IV), (days[50], {}), (days[150], SB)]}, {"BCOR": days[:50] + days[150:200]})
+    chk("ANOTHER ID ACROSS A GAP THE REFERENCE DOES NOT LIST, THE SAME STICKY NUMBER: a new record, never one company's new shares (BCOR's ETF on Blucora's, the price within x1.5 by chance)", [b["kind"] for b in led_["BCOR"][2]] == ["unlisted"], led_["BCOR"][2])
+    led_, _c, _r = resolved({"IIVI": [(days[0], IV), (days[50], {}), (days[150], PF)]}, {"IIVI": days[:50] + days[150:200]})
+    chk("A GAP THE REFERENCE DOES NOT LIST, NO ID TO PROVE IT, THE SAME COMPANY NUMBER: a new record (II-VI's common and its preferred; the number names a company, and sticks to a ticker: CAPA's ETF answers with its SPAC's)", [b["kind"] for b in led_["IIVI"][2]] == ["unlisted"] and [x["from"] for x in led_["IIVI"][1]] == [days[0], days[150]], led_["IIVI"])
+    TH = {"figi": None, "cik": "77", "name": "Thin Warrant"}
+    led_, calls_, _r = resolved({"THIN": [(days[0], TH)]}, {"THIN": days[:50] + days[53:90] + days[91:100]})
+    chk("A GAP THE TICKER STAYED LISTED THROUGH ends nothing, with or without an id (a halt, a thin name): one segment; one question at each end of a gap, one for a gap of one", len(led_["THIN"][1]) == 1 and led_["THIN"][2] == [] and calls_ == 2 + 2 + 1, (led_["THIN"], calls_))
+    led_, calls_, _r = resolved({"BIIB": [(days[0], A)]}, {"BIIB": days[:50] + days[51:100]})
+    chk("...and two ids that agree around a gap ask nothing more (BIIB's halt)", len(led_["BIIB"][1]) == 1 and calls_ == 2, (led_["BIIB"], calls_))
+    led_, calls_, _r = resolved({"ATEST": [(days[0], {})]}, {"ATEST": days[:50] + days[60:90]})
+    chk("both ends unknown to the source, a vendor's test ticker, is one stretch of not-knowing: no cut is placed in it", len(led_["ATEST"][1]) == 1 and led_["ATEST"][2] == [], led_["ATEST"])
+    FV = {"figi": "F-FV", "cik": "798354", "name": "Fiserv"}
+    hist_ = {"FISV": [(days[0], FV), (days[100], {}), (days[300], FV)], "FI": [(days[100], FV), (days[300], {})]}
+    led_, _c, _r = resolved(hist_, {"FISV": days[:100] + days[300:400], "FI": days[100:300]})
+    rs_ = records(led_)
+    chk("A RENAME AND BACK: FISV, FI, FISV with one id is one record under its first id, its labels in order; FI's own id is gone", [r["id"] for r in rs_] == ["FISV@" + max(days[0], ID_EPOCH)] and [pc["ticker"] for pc in rs_[0]["pieces"]] == ["FISV", "FI", "FISV"] and rs_[0]["holder"], [(r["id"], r["pieces"]) for r in rs_])
+    hist_ = {"GSK": [(days[0], A), (days[50], {}), (days[53], A)], "GSKw": [(days[50], A), (days[53], {})]}
+    led_, _c, _r = resolved(hist_, {"GSK": days[:50] + days[53:100], "GSKw": days[50:53]})
+    chk("a when-issued line inside a gap, under the same id, cuts nothing: the shares stay one record and the line its own", sorted([pc["ticker"] for pc in r["pieces"]] for r in records(led_)) == [["GSK"], ["GSKw"]], [(r["id"], r["pieces"]) for r in records(led_)])
+    hist_ = {"PAR": [(days[0], A)], "SIDE": [(days[0], A)]}
+    led_, _c, _r = resolved(hist_, {"PAR": days[:50] + days[60:100], "SIDE": days[:100]})
+    chk("two listings of one id that priced at the same time stay apart, a gap in one of them changing nothing", len(records(led_)) == 2 and all(len(r["pieces"]) == 1 for r in records(led_)), [(r["id"], r["pieces"]) for r in records(led_)])
+    hist_ = {"IIVI": [(days[0], IV), (days[50], {}), (days[150], PF)], "IIVIP": [(days[20], PF), (days[150], {})], "COHR": [(days[51], IV)]}
+    led_, _c, _r = resolved(hist_, {"IIVI": days[:50] + days[150:200], "IIVIP": days[20:150], "COHR": days[51:300]})
+    rs_ = records(led_, fixes={("IIVI", days[150]): {"ticker": "IIVI", "first": days[150], "action": "continues", "of": "IIVIP", "source": "the rig"}})
+    chk("II-VI WHOLE: the common runs on as COHR by its id; the preferred is its own record, IIVIP then IIVI, joined by hand since no id can", sorted([pc["ticker"] for pc in r["pieces"]] for r in rs_) == [["IIVI", "COHR"], ["IIVIP", "IIVI"]], [(r["id"], [pc["ticker"] for pc in r["pieces"]]) for r in rs_])
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
