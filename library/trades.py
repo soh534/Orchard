@@ -17,6 +17,7 @@ trades and its ledger, the engine's own reading of the position it holds and the
   What it holds at a close: the stock's share of that value. Two positions held at once are refused by name.
 
 Pure: no I/O, no clock. Run: python trades.py"""
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import bisect
 import sys
 

@@ -26,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
+import env as _env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 
 import lines
 import paths

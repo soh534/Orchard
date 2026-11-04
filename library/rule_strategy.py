@@ -59,6 +59,7 @@ them. Nothing here prices a fill.
   Rule(name, rule, chart_res)                        the strategy; run_rule(...) one run
 
 Run: python rule_strategy.py"""
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import bisect
 import collections
 import copy as _copy

@@ -36,6 +36,7 @@ Run: python group_line.py (rigs on matrices built in memory)."""
 import sys
 from memo import Memo
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c

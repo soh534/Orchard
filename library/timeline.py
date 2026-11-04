@@ -20,6 +20,7 @@ import functools
 import bisect
 import sys
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import exchange_time as XT

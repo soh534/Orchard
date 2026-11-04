@@ -53,6 +53,7 @@ import threading
 import zlib
 from pathlib import Path
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 from memo import Memo

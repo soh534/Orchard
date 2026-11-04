@@ -28,6 +28,7 @@ import pickle
 import sys
 from dataclasses import dataclass, field
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import matcher as M

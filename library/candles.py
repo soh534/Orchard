@@ -23,6 +23,7 @@ import time
 from memo import Memo
 from pathlib import Path
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import dataset_query as dq
