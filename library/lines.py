@@ -8,10 +8,10 @@ another follows it.
                spec: the line's spec, a fixed number in place, an open one a named hole (one of a machine's numbers, or of a saved line's it
                names); holes: the open numbers, in the order `$key:<numbers>` gives them; a hole's LEAST is the machine's fact, asked of
                indicators.PARAMS and never stored; shipped: the program's own definition (in the seed), derived, never handed in.
-  THE STORE    paths.LINES, per machine and untracked like the saved strategies: {"lines": {key: record}, "removed": [a deleted shipped key]}.
-  THE SEED     paths.LINES_SEED, tracked: the definitions the program ships. It only seeds: merge() at every server start creates the store
-               from it when absent, else adds every seed key the store lacks; an edit of a shipped key stands, a deleted shipped key stays
-               deleted. No store yet (a rig, a process before the machine's first start): the store it will be, the seed.
+  THE SEED     paths.LINES_SEED, tracked: the definitions the program ships. A shipped line IS THE RUNNING PROGRAM'S: read from the code's own checkout, so its definition reaches a machine with the code that
+               ships it, a landing, and no other way. Nothing is copied and nothing is written at a start (2026-11-04: a store holding copies let a dev restart rewrite live's dollar volume).
+  THE STORE    paths.LINES, per machine and untracked like the saved strategies, holds WHAT IS THE PERSON'S: {"lines": {key: record}, "removed": [a deleted shipped key]}, the person's own lines and edits of shipped ones. No store: nothing is the person's yet.
+               The lines are the seed, less what was removed, with what is the person's over it; an edit of a shipped key stands, a deleted shipped key stays deleted.
   SAVING       a save under a shipped key is an edit of that definition; a new line may not take a shipped key's name, nor a measure with
                code of its own, nor the words of another line; what is saved, filled with its usual numbers, is a value line
                (facts.value_spec) with no cycle - and so is every line that names it.
@@ -24,7 +24,7 @@ another follows it.
   stamp(name)                what a measure's name reads now, for a key a kept value is found by: a changed definition is another value
   least(spec, hole, t)       the least a hole may hold: the machine's (indicators.PARAMS)
   served(path)               what /machines and /lines serve: the page's {key: {spec (%d the number), words, usual, least}} and more
-  merge(path), save(key, record, path), delete(key, path)
+  save(key, record, path), delete(key, path)
 
 Run: python lines.py"""
 import copy
@@ -69,20 +69,22 @@ def _seed(seed=None):
 
 
 def _store(path=None, seed=None):
+    """{"lines": the lines as they stand, "own": what the file holds, "removed"}: the running program's, less what was removed, with what is the person's over them."""
     got = _parsed(_path(path))
     if got is None:
-        return {"lines": _seed(seed), "removed": []}
+        got = {"lines": {}, "removed": []}
     if not isinstance(got, dict) or not isinstance(got.get("lines"), dict) or not isinstance(got.get("removed"), list):
         raise ValueError("%s is not a store of saved lines: {lines, removed}" % _path(path))
-    return got
+    shipped = {k: r for k, r in _seed(seed).items() if k not in got["removed"]}
+    return {"lines": {**shipped, **got["lines"]}, "own": got["lines"], "removed": got["removed"]}
 
 
-def table(path=None):
-    return _store(path)["lines"]
+def table(path=None, seed=None):
+    return _store(path, seed)["lines"]
 
 
-def every(path=None):
-    return copy.deepcopy(table(path))
+def every(path=None, seed=None):
+    return copy.deepcopy(table(path, seed))
 
 
 def removed(path=None):
@@ -333,25 +335,6 @@ def _lock(p):
     return fileio.FileLock(p.with_name(p.name + ".lock"))
 
 
-def merge(path=None, seed=None):
-    """AT EVERY SERVER START: the store created from the seed when absent; else every seed key the store lacks added - unless it was deleted. A shipped line not edited follows the
-    program (2026-11-04: the call that dollar volume is the average per candle reaches every machine this way); an edit of a shipped key stands, and so does a person's own line. Written only when something changes."""
-    p = _path(path)
-    sd = _seed(seed)
-    with _lock(p):
-        have = _parsed(p)
-        if have is None:
-            _write(p, {"lines": sd, "removed": []})
-            return
-        store = _store(p)
-        def stale(k, r):
-            have_ = store["lines"].get(k)
-            return have_ is None or (have_.get("shipped") and not have_.get("edited") and have_ != r)
-        lacks = {k: r for k, r in sd.items() if k not in store["removed"] and stale(k, r)}
-        if lacks:
-            _write(p, {"lines": {**store["lines"], **lacks}, "removed": store["removed"]})
-
-
 def _measure_with_code(key):
     import derivations as D
     return key in D._METRICS or key in D._WHOLE
@@ -383,13 +366,13 @@ def save(key, record, path=None, seed=None):
         for k in t:
             if k != key and _reads(k, key, t):
                 _value_line(k, t)
-        _write(p, {"lines": t, "removed": store["removed"]})
+        _write(p, {"lines": {**store["own"], key: rec}, "removed": store["removed"]})
     return every(path)
 
 
 def delete(key, path=None, seed=None):
     """A line anything kept names is refused, each holder by its own name (kept_names: the construction holds no name that resolves to nothing); a shipped one is remembered as removed,
-    so the next start's merge leaves it out. -> every()."""
+    so it stays out. -> every()."""
     p = _path(path)
     sd = _seed(seed)
     with _lock(p):
@@ -398,7 +381,7 @@ def delete(key, path=None, seed=None):
         if key not in lines:
             raise ValueError("no saved line named %r" % (key,))
         refuse_if_named("line", key, lines[key]["words"], p)
-        _write(p, {"lines": {k: r for k, r in lines.items() if k != key}, "removed": store["removed"] + ([key] if key in sd else [])})
+        _write(p, {"lines": {k: r for k, r in store["own"].items() if k != key}, "removed": store["removed"] + ([key] if key in sd else [])})
     return every(path)
 
 
@@ -568,34 +551,34 @@ def _selftest():
     finally:
         globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = keep
 
-    # ---- the merge ----
     seedf, p = home / "seed.json", home / "store" / "lines.json"
     A = {"spec": "sum:{n}(flow)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": True}
     B = {"spec": "ret:{n}", "words": "b", "holes": [{"hole": "n", "words": "candles", "usual": 5}], "shipped": True}
     seedf.write_text(json.dumps({"a": A}), encoding="utf-8")
-    merge(p, seedf)
-    chk("THE MERGE: an absent store is created from the seed", every(p) == {"a": A} and removed(p) == [], every(p))
+    globals()["SEED"] = seedf
+    chk("NO STORE: the lines are what the running program ships, and nothing is written", every(p) == {"a": A} and removed(p) == [] and not p.exists(), every(p))
     edited = {"spec": "sum:{n}(dollars)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 3}]}
-    save("a", edited, p, seedf)
-    chk("a save under a shipped key is an edit of that definition: still shipped and now the person's, whatever the body said", every(p)["a"] == dict(edited, shipped=True, edited=True), every(p))
+    save("a", edited, p)
+    own = dict(edited, shipped=True, edited=True)
+    chk("a save under a shipped key is an edit of that definition: still shipped and now the person's, whatever the body said; the store holds the person's alone", every(p)["a"] == own and json.loads(p.read_text(encoding="utf-8")) == {"lines": {"a": own}, "removed": []}, p.read_text(encoding="utf-8"))
+    written = p.stat().st_mtime_ns
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
-    merge(p, seedf)
-    chk("the next start: a new seed key is added, an edit of a shipped key stands", every(p) == {"a": dict(edited, shipped=True, edited=True), "b": B}, every(p))
+    chk("the program's next line is there at once, with no write; an edit stands", every(p) == {"a": own, "b": B} and p.stat().st_mtime_ns == written, every(p))
     B2 = dict(B, spec="ret:{n}~d")
     seedf.write_text(json.dumps({"a": dict(A, spec="sum:{n}(volume)"), "b": B2}), encoding="utf-8")
-    merge(p, seedf)
-    chk("A SHIPPED LINE NOT EDITED FOLLOWS THE PROGRAM: its new definition reaches this store at the next start; an edited line passes it by", every(p) == {"a": dict(edited, shipped=True, edited=True), "b": B2}, every(p))
+    chk("A SHIPPED LINE NOT EDITED IS THE RUNNING PROGRAM'S: its new definition is there with the code that ships it, with no write; an edited line passes it by", every(p) == {"a": own, "b": B2} and p.stat().st_mtime_ns == written, every(p))
+    other = home / "seed_other_checkout.json"
+    other.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
+    chk("TWO CHECKOUTS ON ONE STORE: each reads its own program's lines over the person's, so neither can move what the other's lines mean (a dev restart once rewrote live's dollar volume)", every(p, other)["b"] == B and every(p)["b"] == B2 and every(p, other)["a"] == own == every(p)["a"], (every(p, other), every(p)))
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
-    merge(p, seedf)
-    delete("b", p, seedf)
-    merge(p, seedf)
-    chk("a shipped key that was deleted is remembered and not added again", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))
+    delete("b", p)
+    chk("a shipped key that was deleted is remembered and stays out, whatever the program ships", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))
     NEW = {"spec": "ret:{n}", "words": "my return", "holes": [{"hole": "n", "words": "candles", "usual": 9}]}
-    said = refused(lambda: save("b", NEW, p, seedf))
+    said = refused(lambda: save("b", NEW, p))
     chk("a new line may not take a shipped key's name, deleted or not", said is not None and "ships" in said, said)
-    before = (home / "store" / "lines.json").stat().st_mtime_ns
-    merge(p, seedf)
-    chk("a start with nothing to add writes nothing", (home / "store" / "lines.json").stat().st_mtime_ns == before)
+    save("mine", NEW, p)
+    delete("mine", p)
+    chk("a line of the person's own goes when it is deleted, and is not remembered", "mine" not in every(p) and removed(p) == ["b"], removed(p))
 
     # ---- the store's rules, through the resolver on a hand store ----
     globals()["PATH"], globals()["SEED"] = home / "hand.json", seedf
