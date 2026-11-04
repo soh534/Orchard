@@ -272,13 +272,11 @@ class StoreRecord(Record):
 
     def _days(self, scope):
         """The calendar indexes of the sessions the store holds for `scope` - a size kept as whole-market replies: the market's; a kept
-        size: its file brought up to its source first (made at the first read), then every session the source holds settled - as first
+        size: every session its source holds settled, read through the file or reduced in memory where the file lacks it (candle_store.read: A READER NEVER WRITES A NAME'S FILE, 2026-11-04) - as first
         read in this record's life (a record is one run's view of the data)."""
         import candle_store as cs
         got = self._dcache.get(scope)
         if got is None:
-            if self.kept:
-                cs.refresh(self.size, scope)                               # A KEPT SIZE: its file brought up to its source first (made at the first read)
             got = self._market_sessions(self.src) if cs.market(self.src) else _scope_days(cs.archive_size(self.src), scope, self.cal)   # the sessions the source holds settled (a published size is its own source)
             if self.kept:
                 fk = self._tail_k(scope, cs.tail_of(self.src, scope))      # the source's tail, the session under way: not kept, the source's own
@@ -337,7 +335,6 @@ class StoreRecord(Record):
         pre, _op, _cl, post = XT.day_parts(self.cal)
         parts = []
         for lab, scope, lo, hi in self._labels(k0, k1):
-            cs.refresh(self.size, scope)
             parts.append(cs.read(self.size, scope, int(pre[lo]), int(post[hi])))   # the file's rows, its tail (the session under way) among them
         parts = [p for p in parts if len(p["start"])]
         if not parts:
