@@ -27,7 +27,6 @@ import dataset_query as dq
 import exchange_time as XT
 
 KINDS = ("sp500", "sp500macro", "expanded", "world")
-SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle sizes the chart offers: a record of the line for each (the door reads the one a rule names)
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^breadth:([1-9][0-9]*)~u([a-z0-9]+)$")
 NAME = "breadth"
@@ -105,7 +104,8 @@ def records(spec):
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
     make = lambda size: (lambda t0, t1: columns(spec, size, t0, t1, _c.SESSION))
-    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(SIZES)]   # each exact to its size, the largest first
+    import world as _W
+    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(_W.sizes_held()["name"])]   # a record for each size the world holds, each exact to its size, the largest first (the door reads the one a rule names)
 
 
 def _selftest():

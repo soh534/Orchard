@@ -1,4 +1,4 @@
-"""YOUR SAVED STRATEGIES (2026-10-15) - library/data/saved_strategies_4.json (paths.STRATEGIES) beside the watchlist; one reader and one writer. A
+"""YOUR SAVED STRATEGIES (2026-10-15) - library/data/saved_strategies_5.json (paths.STRATEGIES) beside the watchlist; one reader and one writer. A
 saved strategy is a recipe that rebuilds itself on any chart: its buy and sell lines, each row naming its line by what it computes (a spec:
 an indicator's, or the candle's part on its security and candles - close~s/1D - and where it is read: at one moment - its offset or at entry - or the highest / lowest of its last n or since entry), each line's execution and a sell line's share, the unclear minute, costs, where it lives (on), and the indicators its
 rows read as the page defines them (each beside its spec - the one identity: adding the recipe reuses a chip on the chart that computes the

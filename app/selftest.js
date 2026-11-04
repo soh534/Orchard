@@ -3975,7 +3975,7 @@
         activeInds.push(e50, s200, e20w, r14, spyE); flush();
         $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
         const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
-        const words = await until(() => [e50, s200, e20w, r14, spyE].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined) && CANDLE_PARTS.every(([q]) => ruleVocab(q) !== undefined), 15000);   // every word the menus read: the lines' and the candle's parts' (the candle is offered where a part measures what the line does)
+        const words = await until(() => [e50, s200, e20w, r14, spyE].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined) && _subjects.kinds.name.parts.every(q => ruleVocab(q.key) !== undefined), 15000);   // every word the menus read: the lines' and the candle's parts' (the candle is offered where a part measures what the line does)
         _ruleEdId = d.id; flush();
         const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
         const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };   // the editor is drawn at the frame: let it happen
@@ -5013,7 +5013,8 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy");
-      const sel = ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]'), offered = [...sel.querySelectorAll('optgroup[label="saved lines"] option')].some(o => o.value === "savedline:" + KEY);
+      const offered = await until(() => { flush(); return !!ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"] option[value="savedline:' + KEY + '"]'); }, 10000);   // every menu's set: asked again when the language landed
+      const sel = ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]');
       const n2 = activeInds.length; sel.value = "savedline:" + KEY; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
       const onChart = activeInds.length === n2 + 1 ? activeInds[activeInds.length - 1] : null, rowOk = offered && !!onChart && onChart.key === KEY && onChart.period === 5 && d.rule.buy[0].while[0].chip === onChart.id;
       const gone = await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).then(x => x.json());
@@ -5303,8 +5304,7 @@
     let ok = false, note = "";
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true;
-      const nf = chipOf({ key: "netflow", id: _indSeq++, color: pickIndColor(), period: 21 }), ibs = chipOf({ key: "ibs", id: _indSeq++, color: pickIndColor() }), s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50 }), atr = chipOf({ key: "atr", id: _indSeq++, color: pickIndColor(), period: 14 });
-      activeInds.push(nf, ibs, s50, atr); flush();
+      const lines = [["savedline:netflow", "$netflow:21"], ["machine:ibs", "ibs"], ["machine:sma", "sma:50"], ["machine:atr", "atr:14"]];
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
@@ -5316,25 +5316,32 @@
       const P = "buy.0.while.0", S = "sell.0.while.0", row = () => d.rule.buy[0].while[0];
       set(P, "sec", "grp:sector");
       const answered = await until(() => { flush(); const os = el(P, "chip"); return !!os && ![...os.options].some(o => /asking the server/.test(o.textContent)); }, 20000);
-      const opts = [...el(P, "chip").options], of = x => opts.find(o => o.value === String(x.id));
-      const words = await Promise.all([nf, ibs, s50, atr].map(x => fetch("/vocab?group=1&s=" + encodeURIComponent(indSpecLine(x, 0, 10))).then(r => r.json()).then(j => j.group)));
-      const sameAsServer = [nf, ibs, s50, atr].every((x, i) => { const o = of(x); return !!o && o.disabled === !!words[i].refused && (!words[i].refused || o.textContent.includes(words[i].refused)); });
-      const offered = !of(nf).disabled && !of(ibs).disabled && !of(s50).disabled && of(atr).disabled && words[0].take === "sum" && words[1].take === "mean" && words[2].take === "line";
-      const everyKind = [];
-      for (const [gk] of GROUP_KINDS) {                                         // the same set for every subject kind: what a group takes is the line's, whichever group
+      const opts = [...el(P, "chip").options], of = key => opts.find(o => o.value === key);
+      const words = await Promise.all(lines.map(([, sp]) => fetch("/vocab?group=1&s=" + encodeURIComponent(sp)).then(r => r.json()).then(j => j.group)));
+      const sameAsServer = lines.every(([key], i) => { const o = of(key); return !!o && o.disabled === !!words[i].refused && (!words[i].refused || o.textContent.includes(words[i].refused)); });
+      const offered = !of("savedline:netflow").disabled && !of("machine:ibs").disabled && !of("machine:sma").disabled && of("machine:atr").disabled && words[0].take === "sum" && words[1].take === "mean" && words[2].take === "line";
+      const everyKind = [], kindsAll = Object.keys(_subjects.groupings);
+      for (const gk of kindsAll) {                                              // the same set for every subject kind: what a group takes is the line's, whichever group
         set(P, "sec", "grp:" + gk); flush();
         const os2 = [...el(P, "chip").options];
-        everyKind.push([nf, ibs, s50, atr].every((x, i) => { const o = os2.find(o2 => o2.value === String(x.id)); return !!o && o.disabled === !!words[i].refused; }));
+        everyKind.push(lines.every(([key], i) => { const o = os2.find(o2 => o2.value === key); return !!o && o.disabled === !!words[i].refused; }));
       }
       set(P, "sec", "grp:sector"); flush();
-      const allKinds = everyKind.length === GROUP_KINDS.length && everyKind.every(Boolean);
-      set(P, "chip", String(nf.id));
+      const allKinds = everyKind.length === kindsAll.length && everyKind.every(Boolean);
+      const chipsBefore = activeInds.length;
+      set(P, "chip", "savedline:netflow");
       await until(() => { flush(); return !!refSpec(row()) && rowVocab(row()) !== undefined; }, 20000);
       const spec = refSpec(row()), wrote = /^gvalue~g.*\(\$netflow:21\)/.test(spec), v = rowVocab(row()), readable = !!v && !v.refused;
-      const sp2 = indSpecLine(s50, 0, 10), rowS = Object.assign({}, row(), { chip: s50.id }), specS = refSpec(rowS), overLine = specS === sp2 + "(group" + grpTag(row().grp) + ")";
+      // WHAT IS DRAWN IS WHAT IS READ: the row adds one line to the chart, the sector's own: its spec the row's spec, asked by the chart in a pane of its own; no line of the charted name came with it
+      const added = activeInds.slice(chipsBefore), ownLine = added.length === 1 && added[0].id === row().chip && !!added[0].grp && indSpec(added[0], 0, 10) === spec && !activeInds.some(x => x.key === "netflow" && !x.grp);
+      const asked = indRequests(0, 10, selectedTicker).some(q => q.d === added[0] && q.spec === spec && q.kind === "pane") && homeOf(added[0]) === added[0].id, drawnIsRead = ownLine && asked;
+      set(S, "sec", "grp:sector"); await until(() => { flush(); const os = el(S, "chip"); return !!os; }, 10000); set(S, "chip", "machine:sma");
+      await until(() => { flush(); return !!refSpec(d.rule.sell[0].while[0]); }, 20000);
+      const overLine = refSpec(d.rule.sell[0].while[0]) === "sma:" + lineById(d.rule.sell[0].while[0].chip).period + "(group" + grpTag(row().grp) + ")";
       set(P, "what", "above"); await until(() => { flush(); return !!el(P, "num"); }, 10000); set(P, "num", "0"); set("buy.0", "exec", "next_open");
-      set(S, "sec", "grp:sector"); await until(() => { flush(); const os = el(S, "chip"); return !!os; }, 10000); set(S, "chip", String(nf.id));
+      set(S, "chip", "savedline:netflow");
       const sRow = () => d.rule.sell[0].while[0];
+      const oneChip = sRow().chip === row().chip;   // the same line of the same group: the one chip both rows read
       await until(() => { flush(); return rowVocab(sRow()) !== undefined; }, 20000);
       set(S, "what", "below"); await until(() => { flush(); return !!el(S, "num"); }, 10000); set(S, "num", "0"); set("sell.0", "exec", "next_open");
       const full = indSpec(d, 0, 10);
@@ -5346,11 +5353,145 @@
       const dv = await fetch("/derive?name=" + encodeURIComponent("$netflow:21") + "&set=" + row().grp.set + "&b=" + at + "&win=-21&res=1D").then(x => x.json());
       const secOf = t => (INSTR[t] && INSTR[t].sector) || null, peers = Object.entries(dv.values || {}).filter(([t, x]) => typeof x === "number" && secOf(t) === secOf(ID.AAPL));
       const handSum = peers.reduce((m, [, x]) => m + x, 0), servedV = ((col.cols || {})[spec] || [])[j], byHand = servedV != null && peers.length > 20 && Math.abs(servedV - handSum) <= 1e-6 * Math.max(1, Math.abs(handSum));
-      ok = answered && offered && allKinds && sameAsServer && wrote && readable && overLine && runs && inWords && byHand;
-      note = "the sector's net flow on AAPL's chart " + servedV + " vs its " + peers.length + " members' sum by hand " + handSum + " " + byHand + " · every subject kind the same set " + allKinds + " · the menu answered " + answered + " · offered net flow, IBS and SMA, ATR greyed " + offered + " · every option as the server says " + sameAsServer + " (" + (words[3].refused || "").slice(0, 50) + ") · the row writes " + String(spec).slice(0, 70) + " " + wrote + " · its words " + readable + " · an SMA over the group's line " + overLine + " · it runs on the engine: " + trades + " trades " + (said || "") + " · the sentence " + sentence.slice(0, 80);
+      ok = answered && offered && allKinds && sameAsServer && wrote && readable && overLine && runs && inWords && byHand && drawnIsRead && oneChip;
+      note = "what is drawn is what is read: the row added its sector's line alone, spec the row's, asked in a pane of its own " + drawnIsRead + " · both rows read the one chip " + oneChip + " · the sector's net flow on AAPL's chart " + servedV + " vs its " + peers.length + " members' sum by hand " + handSum + " " + byHand + " · every subject kind the same set " + allKinds + " · the menu answered " + answered + " · offered net flow, IBS and SMA, ATR greyed " + offered + " · every option as the server says " + sameAsServer + " (" + (words[3].refused || "").slice(0, 50) + ") · the row writes " + String(spec).slice(0, 70) + " " + wrote + " · its words " + readable + " · an SMA over the group's line " + overLine + " · it runs on the engine: " + trades + " trades " + (said || "") + " · the sentence " + sentence.slice(0, 80);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally { activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
     log(ok, "a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", note);
+  });
+
+  await step("every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own", async () => {
+    const NAME = "every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own";
+    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, stackWas = stackMode, grpWas = $("mapGroup").value, setWas = _subjects;
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const S = await fetch("/vocab?subjects=1").then(r => r.json());
+      await until(() => !!_subjects && _subjects.stamp === S.stamp, 15000);
+      const atr = chipOf({ key: "atr", id: _indSeq++, color: pickIndColor(), period: 14 });
+      activeInds.push(atr); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(x => x.dataset.act === act && x.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const P = "buy.0.while.0", bad = [];
+      const same = (where, sel, items, others) => {     // the select offers exactly these: each there, greyed exactly when not taken, its reason in its words, what a pick costs said; nothing but them and `others` (the empty choice, what a chart holds)
+        if (!sel) { bad.push(where + ": no select"); return; }
+        const os = [...sel.options], keys = new Set(items.map(it => String(it.key)));
+        for (const it of items) {
+          const o = os.find(o2 => o2.value === String(it.key));
+          if (!o) { bad.push(where + ": " + it.key + " missing"); continue; }
+          if (o.disabled !== !it.taken) { bad.push(where + ": " + it.key + " greyed " + o.disabled + " against the server's " + !it.taken); }
+          if (!it.taken && !o.textContent.includes(it.why)) { bad.push(where + ": " + it.key + " without its reason"); }
+          if (it.says && !o.textContent.includes(it.says)) { bad.push(where + ": " + it.key + " without what it costs"); }
+        }
+        for (const o of os) { if (!keys.has(o.value) && !(others || []).some(f => f(o))) { bad.push(where + ": " + o.value + " is the page's own"); } }
+      };
+      const line = (x, key) => ({ key, taken: x.taken && !x.not_yet && x.rule !== false, why: !x.taken ? x.why : x.not_yet || x.why_rule });
+      const lineSet = K => {                            // the set's lines and machines as a row offers them: a saved line that is a machine's own line is that machine's entry
+        const out = new Map();
+        for (const x of K.machines) { if (x.reads !== "composite") { out.set(x.key, line(x, "machine:" + x.key)); } }
+        for (const x of K.lines) { const m = (_language[x.key] || {}).machine; if (m && out.has(m)) { out.set(m, line(x, "machine:" + m)); } else { out.set(x.key, line(x, "savedline:" + x.key)); } }
+        return [...out.values()];
+      };
+      const added = p2 => { const g = el(p2, "chip").querySelector('optgroup[label="' + S.grammar.row.added + '"]'); return { options: g ? [...g.children] : [] }; };
+      const empty = o => o.value === "", isSec = o => !o.value.startsWith("uni:") && !o.value.startsWith("grp:"), held = o => /^\d+$/.test(o.value);
+      const answered = async () => { await until(() => { flush(); const s2 = el(P, "chip"); return !!s2 && ![...s2.options].some(o => /asking the server/.test(o.textContent)) && ![...el(P, "sec").options].some(o => /asking the server/.test(o.textContent)); }, 20000); };
+      // A NAME
+      const nm = S.kinds.name; await answered();
+      same("name: subject", el(P, "sec"), nm.subjects.map(it => ({ ...it, words: "" })), [isSec]);
+      same("name: its lines", added(P), lineSet(nm));
+      set(P, "chip", "candle");
+      same("name: a part", el(P, "part"), nm.parts, [empty]); same("name: its candles", el(P, "res"), nm.sizes);
+      set(P, "part", "close"); same("name: read as", el(P, "rank"), nm.read_as.map(it => it.key && it.taken ? { ...it, taken: false, why: nm.parts.find(q => q.key === "close").why_rank } : it));
+      same("name: the book's position", { options: [...el(P, "chip").options].filter(o => o.value === "position") }, [{ key: "position", taken: false, why: S.grammar.reads.find(x => x.key === "entry").why_buy }]);
+      same("a sell row's position", { options: [...el("sell.0.while.0", "chip").options].filter(o => o.value === "position") }, [{ key: "position", taken: true }]);
+      // A NAME NO SET HOLDS: the membership a run reads, said in the menu
+      selectedTicker = ID.SPY; flush();
+      const facts = await fetch("/vocab?of_name=" + encodeURIComponent(ID.SPY)).then(r => r.json()); await answered();
+      same("a name no set holds: subject", { options: [...el(P, "sec").options].filter(o => o.value.startsWith("grp:")) }, Object.keys(S.groupings).map(g => ({ key: "grp:" + g, ...facts.groups[g] })));
+      const noneOk = Object.values(facts.groups).every(x => !x.taken && /has no/.test(x.why));
+      selectedTicker = ID.AAPL; flush(); await answered();
+      // THE TICKER'S GROUP AND SECTOR
+      for (const [g, kind] of [["cluster", "group"], ["basket", "group"], ["super", "group"], ["sector", "sector"]]) {
+        const K = S.kinds[kind];
+        set(P, "sec", "grp:" + g); await answered();
+        same(g + ": its lines", added(P), lineSet(K));
+        same(g + ": a part", { options: [...el(P, "chip").options].filter(o => o.value.startsWith("part:")) }, K.parts.filter(q => q.key !== "close").map(q => ({ ...q, key: "part:" + q.key })));
+        same(g + ": the sets", el(P, "grp.set"), S.universes);
+        set(P, "chip", "gline"); same(g + ": its candles", el(P, "res"), K.sizes);
+        set(P, "chip", "machine:ret"); await answered(); same(g + ": read as", el(P, "rank"), K.read_as);
+        set(P, "sec", ""); await answered();
+      }
+      const chipsU = activeInds.length;
+      set(P, "sec", "uni:sp500"); await answered();
+      same("a universe: its lines", added(P), lineSet(S.kinds.universe));
+      same("a universe: its own", { options: [...el(P, "chip").options].filter(o => !o.parentElement.label) }, [{ key: "breadth", taken: true }], [held]);
+      same("a universe: its candles", el(P, "res"), S.kinds.universe.sizes);
+      const noUniChip = activeInds.length === chipsU;
+      set(P, "sec", ""); await answered();
+      // A CHART OF A GROUP, OF A SECTOR, OF A LIFELONG CIRCLE: no ticker, each line by the server's word; a part or an ATR it does not take greyed
+      const atrWhy = (await fetch("/vocab?group=1&s=" + encodeURIComponent("atr:14")).then(r => r.json())).group.refused;
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      for (const [stack, kind] of [["sectors", "sector"], ["clusters", "lifelong"]]) {
+        stackMode = stack; flush();
+        const K = S.kinds[kind];
+        if (chartKind() !== kind) { bad.push(stack + ": the chart reads as " + chartKind()); continue; }
+        await answered();
+        same(kind + " chart: subject", el(P, "sec"), K.subjects.map(it => ({ ...it, words: "" })), [isSec]);
+        same(kind + " chart: its lines", added(P), lineSet(K));
+        same(kind + " chart: an ATR on the chart", { options: [...el(P, "chip").options].filter(o => o.value === String(atr.id)) }, [{ key: atr.id, taken: false, why: atrWhy }]);
+        set(P, "chip", "candle"); same(kind + " chart: a part", el(P, "part"), K.parts, [empty]);
+        set(P, "part", "volume"); same(kind + " chart: read as", el(P, "rank"), K.read_as);
+        set(P, "chip", ""); flush();
+      }
+      stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      await answered();
+      // THE EXECUTION: what a line cannot take says why; until the server has said, resting needs a level
+      const execOpt = v => [...el("buy.0", "exec").options].find(o => o.value === v), restWhy = S.grammar.execs.find(x => x.key === "resting").needs_level;
+      const execOk = execOpt("resting").disabled && execOpt("resting").textContent.includes(restWhy) && !execOpt("next_open").disabled;
+      // THE ATTACK: a rigged set moves the menu at once, so no list stands behind it
+      const rig = JSON.parse(JSON.stringify(S));
+      rig.kinds.name.parts = rig.kinds.name.parts.filter(q => q.key !== "dollars").map(q => q.key === "volume" ? { ...q, taken: false, why: "a rigged reason" } : q);
+      rig.kinds.name.sizes = rig.kinds.name.sizes.filter(z => z.key !== "1W");
+      rig.kinds.name.machines = rig.kinds.name.machines.filter(x => x.key !== "rsi");
+      rig.kinds.name.subjects = rig.kinds.name.subjects.filter(x => x.key !== "grp:basket");
+      _subjects = rig; flush();
+      set(P, "chip", "candle");
+      const pOpt = v => [...el(P, "part").options].find(o => o.value === v);
+      const rigged = !pOpt("dollars") && pOpt("volume").disabled && pOpt("volume").textContent.includes("a rigged reason") && ![...el(P, "res").options].some(o => o.value === "1W") && ![...el(P, "chip").options].some(o => o.value === "machine:rsi") && ![...el(P, "sec").options].some(o => o.value === "grp:basket");
+      _subjects = S; flush();
+      ok = bad.length === 0 && noneOk && noUniChip && execOk && rigged;
+      note = (bad.length ? "NOT THE SET: " + bad.slice(0, 8).join(" | ") + " (" + bad.length + ")" : "every select of every kind is the set") + " · a name no set holds says so " + noneOk + " (" + facts.groups.sector.why + ") · a universe's breadth adds nothing to the chart " + noUniChip + " · resting greyed with its reason until the server has said " + execOk + " · a rigged set moves the menu " + rigged;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { _subjects = setWas || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
+    log(ok, NAME, note);
+  });
+
+  await step("the waiting line says an indicator's words: while its ask is on its way the indicator's name, never its spec; an ask an edit left behind is nothing the chart waits for", async () => {
+    const NAME = "the waiting line says an indicator's words: while its ask is on its way the indicator's name, never its spec; an ask an edit left behind is nothing the chart waits for";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, fetch0 = window.fetch;
+    let release = null;
+    const held = new Promise(res => { release = res; });
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      window.fetch = (u, o) => String(u).startsWith("/indicators?") ? held.then(() => fetch0(u, o)) : fetch0(u, o);   // RIGGED: the asks stand while this holds
+      const c = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 37 });
+      activeInds.push(c); flush();
+      const said = () => { paint(); return $("stockBusy").textContent; };
+      const first = await until(() => /indicator SMA 37/.test(said()), 15000), rawA = /sma:37/.test(said());
+      c.period = 38; flush();
+      const second = await until(() => /indicator SMA 38/.test(said()), 15000), text = said(), noLeftover = !/sma:3[78]/.test(text) && !/SMA 37/.test(text);
+      ok = first && !rawA && second && noLeftover;
+      note = "the chip's words while on its way " + first + " (" + text.slice(0, 80) + ") · after an edit the new chip's alone, the old ask not waited for, no spec " + noLeftover;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { release(); window.fetch = fetch0; activeInds.length = n0; selectedTicker = tkWas; flush(); }
+    log(ok, NAME, note);
   });
 
   await step("picking a row's line keeps how it is read: its rank, its word and its number stay when the new line's words hold them, and a word they do not hold asks to be chosen and sends nothing", async () => {
@@ -5358,7 +5499,7 @@
     let ok = false, note = "";
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true;
-      const a = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 }), b = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50 });
+      const a = chipOf({ key: "ret", id: _indSeq++, color: pickIndColor(), period: 21 }), b = chipOf({ key: "ret", id: _indSeq++, color: pickIndColor(), period: 63 });   // lines with no scale: a rank by a price level is refused (2026-11-04)
       activeInds.push(a, b); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
@@ -5401,7 +5542,7 @@
       activeInds.push(sd, sp, ss); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
-      await until(() => CANDLE_PARTS.every(([q]) => ruleVocab(q) !== undefined) && ruleVocab("dollars~s/1D") !== undefined && [sd, sp, ss].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      await until(() => _subjects.kinds.name.parts.every(q => ruleVocab(q.key) !== undefined) && ruleVocab("dollars~s/1D") !== undefined && [sd, sp, ss].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
       flush();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };   // the editor is drawn at the frame: let it happen
@@ -5530,7 +5671,7 @@
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell"); click("addl", "sell"); click("addl", "sell");
       const sellOpts = [...el("sell.0.while.0", "chip").options].map(o => o.value), buyOpts = [...el("buy.0.while.0", "chip").options].map(o => o.value);
-      const posOffered = sellOpts.includes("position") && !buyOpts.includes("position");   // the position is a sell line's
+      const posOpt0 = p2 => [...el(p2, "chip").options].find(o => o.value === "position"), posOffered = !posOpt0("sell.0.while.0").disabled && posOpt0("buy.0.while.0").disabled && posOpt0("buy.0.while.0").textContent.includes("a sell line's");   // the position is a sell line's: greyed on a buy line, saying so
       set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close"); set("buy.0.while.0", "what", "cross_up"); set("buy.0.when", "obj", String(s10.id)); set("buy.0", "exec", "next_open");
       const priceVsEntry = (p2, what, k) => {                    // the candle's close / high against the position's entry price + k x the ATR at entry
         set(p2, "what", what); set(p2, "obj", "position"); set(p2, "obj.addOn", true); set(p2, "obj.addK", String(k)); set(p2, "obj.addChip", String(atr.id)); set(p2, "obj.add.read", "entry");
@@ -5790,8 +5931,8 @@
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; 
       await until(() => Object.keys(_language || {}).length > 0, 15000);                                                      // the language's templates (served by /machines)
-      const s50 = chipOf({ key: "sma", id: _indSeq++, color: "#4cc9f0", period: 50 }), atr = chipOf({ key: "atr", id: _indSeq++, color: "#ffd166", period: 14 }), r21 = chipOf({ key: "ret", id: _indSeq++, color: s50.color, period: 21 });
-      activeInds.push(s50, atr, r21); flush();
+      const r21 = chipOf({ key: "ret", id: _indSeq++, color: "#4cc9f0", period: 21 });
+      activeInds.push(r21); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
@@ -5807,16 +5948,18 @@
       set(P, "sec", "grp:cluster");
       await until(() => ![...el(P, "chip").options].some(o => /asking the server/.test(o.textContent)), 20000);   // a row is greyed while the server's word for it is on its way: the menu is read once it has said, whatever an earlier step already asked
       const fC = fields(P), afterC = fC.slice(fC.indexOf("sec") + 1, fC.indexOf("chip")).join(), chipOpts = [...el(P, "chip").options].map(o => o.value + (o.disabled ? "!" : ""));
-      const mountedC = afterC === "grp.set,grp.window,grp.res" && chipOpts.includes("gline") && chipOpts.includes("breadth") && chipOpts.includes(String(s50.id)) && chipOpts.includes(String(atr.id) + "!");   // an SMA may run over the cluster's line; the ATR (whole candles) is greyed
-      set(P, "grp.window", "63"); set(P, "chip", "gline");
+      const mountedC = afterC === "grp.set,grp.window,grp.res" && chipOpts.includes("gline") && chipOpts.includes("breadth") && chipOpts.includes("machine:sma") && chipOpts.includes("machine:atr!") && !chipOpts.includes(String(r21.id));   // an SMA may run over the cluster's line; the ATR (whole candles) is greyed; a line of the charted name is not the cluster's
+      set(P, "grp.window", "63"); set(P, "chip", "machine:sma"); const g50 = lineById(ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]].chip); await until(() => !!indSpec(g50, 0, 10), 20000); set(P, "chip", "gline");
       const rc = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], specC = refSpec(rc), wordsC = refWords(rc), recC = grpRecipe(rc.grp);
       const clusterOk = mountedC && specC === "group" + grpTag(rc.grp) && recC && recC.window === 63 && recC.res === $("cmWinRes").value && recC.set === $("mapUniverse").value && /^its cluster \(S&P 500 .* 63 .* 1 day\)'s line/.test(wordsC);
       // the object of a group row: a one-series indicator over the SAME cluster's line (the ATR, whole candles, and the candle's parts are not offered)
       await settle(P); set(P, "what", "above"); await settle(P);   // the line's words from the server first: the object list follows the word
-      const objO = [...el(P, "obj").options].map(o => o.value), objOffered = objO.includes(String(s50.id)) && !objO.includes(String(atr.id)) && !objO.includes("candle") && !objO.includes("num");   // its bare line is its own base: no number against it
-      set(P, "obj", String(s50.id));
-      const rc2 = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], objOk = objOffered && !!rc2.obj && refSpec(rc2.obj) === "sma:50(group" + grpTag(rc2.grp) + ")" && /its cluster .*'s SMA 50/.test(refWords(rc2.obj)) && !!recipeOf(d).rule.buy[0].while[0].obj.grp;
-      set(P, "chip", String(s50.id)); await settle(P); set(P, "what", "above"); await settle(P);   // a machine over the line: a number and the line itself both say something against it
+      await until(() => { flush(); return [...el(P, "obj").options].some(o => o.value === String(g50.id)); }, 20000);
+      const objO = [...el(P, "obj").options].map(o => o.value), objOffered = objO.includes(String(g50.id)) && !objO.includes(String(r21.id)) && !objO.includes("candle") && !objO.includes("num");   // its bare line is its own base: no number against it
+      set(P, "obj", String(g50.id));
+      const rc2 = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], objOk = objOffered && !!rc2.obj && refSpec(rc2.obj) === "sma:" + g50.period + "(group" + grpTag(rc2.grp) + ")" && new RegExp("its cluster .*'s SMA " + g50.period).test(refWords(rc2.obj)) && !!recipeOf(d).rule.buy[0].while[0].obj.grp;
+      set(P, "chip", String(g50.id)); await settle(P); set(P, "what", "above"); await settle(P);   // a machine over the line: a number and the line itself both say something against it
+      await until(() => { flush(); return [...el(P, "obj").options].some(o => o.value === "gline"); }, 20000);
       const objM = [...el(P, "obj").options].map(o => o.value), machineOk = objM.includes("num") && objM.includes("gline");
       // THE BASKET SUBJECT: the universe, the measure (the language's), its number, its size, the box count
       set(P, "sec", "grp:basket");
@@ -6239,7 +6382,7 @@
       activeInds.push(s50, atr); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
-      await until(() => CANDLE_PARTS.every(([q]) => ruleVocab(q) !== undefined) && ["close~s/1D", "open~s/1D", "high~s/1D", "position:entry", "position:held~s/1D"].every(q => ruleVocab(q) !== undefined)
+      await until(() => _subjects.kinds.name.parts.every(q => ruleVocab(q.key) !== undefined) && ["close~s/1D", "open~s/1D", "high~s/1D", "position:entry", "position:held~s/1D"].every(q => ruleVocab(q) !== undefined)
         && [s50, atr].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);   // the candle is offered as an object once the server says what its parts measure
       flush();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
@@ -6361,8 +6504,8 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      const posOpt = p2 => [...el(p2, "chip").options].some(o => o.value === "position");
-      const greyedInBuy = !posOpt("buy.0.while.0") && posOpt("sell.0.while.0");   // the position is a sell line's: a buy is decided while nothing is held
+      const posOpt = p2 => [...el(p2, "chip").options].find(o => o.value === "position");
+      const greyedInBuy = posOpt("buy.0.while.0").disabled && !posOpt("sell.0.while.0").disabled;   // the position is a sell line's: a buy is decided while nothing is held
       set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close"); set("buy.0.while.0", "res", "1D");
       await until(() => rowVocab(d.rule.buy[0].while[0]) !== undefined, 15000); flush();
       set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "num", "0");

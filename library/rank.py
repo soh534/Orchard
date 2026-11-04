@@ -29,7 +29,6 @@ import exchange_time as XT
 from memo import Memo
 
 KINDS = ("sp500", "sp500macro", "expanded", "world")
-SIZES = ("1m", "5m", "15m", "1h", "2h", "4h", "1D", "1W", "1M")   # the candle sizes the chart offers (breadth.SIZES: one list owed)
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^rank~u([a-z0-9]+)\((.+)\)$")
 _TABLES = Memo(8)                                 # (spec, size, parts, the world's mtime) -> the table: the whole history, once per process (memo.py: the request threads share it)
@@ -138,7 +137,8 @@ def records(spec, name):
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
     make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION))
-    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(SIZES)]
+    import world as _W
+    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(_W.sizes_held()["name"])]
 
 
 def _selftest():

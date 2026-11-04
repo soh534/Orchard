@@ -53,6 +53,7 @@ DAY_EXEMPT = {   # not read for a day standing in for a moment (the size rules s
 }
 DAY = ("day-api", "day-list", "day-key", "day-word")
 KEPT_EXEMPT = {"library/memo.py": "the one locked memory itself"}   # not read for a value kept by hand
+MENU_ITEM = re.compile(r'^\s*return `<option value="\$\{esc\(it\.key\)\}"')   # menuItem, the one maker of a select's option
 DEFINITION = ("library/exchange_time.py", re.compile(r'^\s*"m": Unit\("minute", "minute", length=60 \* NS,'))   # the unit's own definition: a minute is sixty seconds, said once, where the units are defined
 _CAL = r"\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?\."              # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal
 _RIG = re.compile(r"^_?(?:selftest|rig|test)|^\w*_selftest$")   # a rig, as the code names one: _selftest, _rig_x, test_x - and a part of one, _accessor_selftest
@@ -89,6 +90,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"\bOrderedDict\b|\bnext\(iter\(|\.popitem\(", False),
     ("memo-subscript", "a memo read or written by subscript - a Memo is read by get and written by put; `name[key]` fails only when its line runs",
      None, False),   # read with the file: the names it makes a Memo (marks)
+    ("raw-option", "a select's option made anywhere but the one builder (menu, 2026-11-04: nothing a person can select may be meaningless for its subject), so a list held on the page cannot come back quietly",
+     r'<option\b|createElement\(\s*"option"\s*\)', True),
     ("plain-name", "a top-level let or var of the page - a name that is none of state, a derivation, a store, a constant or the page's declared memory (memory({...}), app/core.js)",
      r"^(?:let|var)\s", False),   # the page alone (marks): its every top-level name declares its kind
 )
@@ -293,6 +296,8 @@ def marks(name, text):
                     continue
                 if rule == "size-compare" and _LOOP.search(line[:m.start()]):
                     continue                                 # `for size in ("15m", "1D")`: the same thing done at every size - the opposite of a split
+                if rule == "raw-option" and name == PAGE and MENU_ITEM.match(src[ln - 1]):
+                    continue                                 # the one builder's own line
                 if rule == "built-in-unit" and name == DEFINITION[0] and DEFINITION[1].match(src[ln - 1]):
                     continue                                 # the minute's own definition in the unit table - the one place a unit is said
                 taken.append((m.start(), m.end()))
