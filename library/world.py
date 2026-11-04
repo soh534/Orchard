@@ -975,6 +975,18 @@ def _members_kept(ds, kind, floor):
     return np.memmap(p, dtype=bool, mode="r", shape=shape)
 
 
+def keep_members(log=print):
+    """EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS (2026-11-05: at 01:38 the first menu ask stood 27 s making them): the refresh's, each time a world stands. Kept already, this only hashes what it read."""
+    import dataset_query as dq
+    ds = dq._load()
+    if ds["matrix"] is None:
+        return
+    t0 = time.time()
+    for kind in dq.UNIVERSES:
+        members_of(ds, kind, dq.FLOOR)
+    log(f"the universes' memberships stand, {time.time() - t0:.0f}s")
+
+
 def _own_full(ds, m):
     """A named record's own cells over every kept trading day (a named list: the security's own cells, member or not)."""
     mx = ds["matrix"]
@@ -1551,6 +1563,15 @@ def _cube_order_selftest(chk):
             shutil.disk_usage = lambda _p: type("U", (), {"free": 200 * 10 ** 9})()
             room_a, room_b = room_for(3000, 10 ** 6, tmp), room_for(10, 10 ** 6, tmp)
             shutil.disk_usage = usage_was
+            was_members, was_load_m, made_m, said_m = globals()["members_of"], dq._load, [], []
+            globals()["members_of"] = lambda ds_, kind_, floor_: made_m.append(kind_)
+            keep_members(log=said_m.append)
+            members_all = made_m == list(dq.UNIVERSES) and len(said_m) == 1
+            made_m.clear()
+            dq._load = lambda: {"matrix": None}
+            keep_members(log=said_m.append)
+            members_none = not made_m and len(said_m) == 1
+            globals()["members_of"], dq._load = was_members, was_load_m
             n_lays = len(lays)
             lay_cubes(("1m",), log=said.append)
             both_laid = "1m" in lays[n_lays:] and fold("1M").exists()
@@ -1585,6 +1606,7 @@ def _cube_order_selftest(chk):
     chk("...AND WHAT A READ THERE WOULD DO, by the disk's own numbers, the same words at every size: held, or a lay that fits, or one that does not with its numbers", states_h["1D"] == {"cube": "held"} and states_h["1m"]["cube"] == "does not fit" and states_h["1M"]["cube"] == "would lay" and states_h["1m"]["needs"] > states_h["1m"]["free"], states_h)
     chk("A LAY THAT WOULD NOT LEAVE THE MACHINE ROOM DOES NOT FIT: the bytes it needs against the free space, less the reserve", not room_a["fits"] and room_a["needs"] == 3000 * 10 ** 6 * (8 * len(FIELDS) + 16) and room_b["fits"], (room_a, room_b))
     chk("A CUBE DROPPED, its json moved aside: its files go and the sweep says the disk given back", drop_gone and any("at 9h" in x and "2.0 GB given back" in x for x in dropped), (drop_gone, dropped))
+    chk("EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS: each universe once; with no world yet, none", members_all and members_none, (members_all, members_none))
     chk("THE MATRIX'S SECOND NAME: the same bytes by a hard link, its json last; another build's links go; the cube's files in that folder untouched", linked and moved_on and cube_untouched, (linked, moved_on, cube_untouched))
     chk("THE OLD NAMES GO once a cube's new json stands, the matrix's files staying; one whose new location holds nothing stays whole and says so", old_gone, old_said)
     chk("...AND THE READER LETS GO OF ITS MAP: a process holds no cube whose json is gone, or its files could never be swept", let_go, let_go)

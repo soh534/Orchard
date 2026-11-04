@@ -126,10 +126,9 @@ def _candles(prog):
 
 
 def _worker():
-    """sync -> (build -> audit if the store is complete and the dataset is stale) -> the 1-minute candles of CANDLE_SET once the dataset
-    is current -> the world's derivations (_cubes: the saved strategies' books, the universes' cubes) - these also when the store is
-    missing sessions but a world stands (2026-11-03). Every transition writes the status; any exception becomes the status' error and
-    ends this pass."""
+    """sync -> (build if the store is complete and the dataset is stale) -> the world's derivations (_world_stands) - these also when the
+    store is missing sessions but a world stands (2026-11-03) -> (the audit after a build) -> the 1-minute candles of CANDLE_SET. Every
+    transition writes the status; any exception becomes the status' error and ends this pass."""
     import ingest
     _feed()
     try:
@@ -151,14 +150,14 @@ def _worker():
         st = ingest.store_status()
         if st["missing"] or not st["present"]:
             if dataset_through() is not None:
-                _cubes()                                       # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
+                _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
             return                                             # not buildable yet: the status says how far along the store is
         if not dataset_stale():
             if not rep.get("errors"):
                 _w["error"] = None
                 _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+            _world_stands()
             _candles(prog)                                         # the dataset is current: the universe's candles, a budget a pass
-            _cubes()
             return
         _w.update(phase="build", prog=None)
         write_status()
@@ -167,6 +166,7 @@ def _worker():
         r = world.build(progress=lambda done, total: prog(done, total, "securities identified"))
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
         print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
+        _world_stands()
         _w["error"] = None if not rep.get("errors") else _w["error"]
         _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
         _w.update(phase="audit")
@@ -178,7 +178,6 @@ def _worker():
         except Exception as e:
             print(f"data audit skipped ({str(e)[:120]})", flush=True)
         _candles(prog)                                             # the dataset is current again: the universe's candles, a budget a pass
-        _cubes()
     except Exception as e:
         _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
         print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
@@ -266,6 +265,13 @@ def _asked_cubes(log):
             log("the universes' cube at %s: asked for, %s" % (z, who))
     qf.update(tuple(x) for x in got["files"])
     return q, qf
+
+
+def _world_stands():
+    """A WORLD THAT STANDS GETS ITS DERIVATIONS FIRST (2026-11-05: the archive's budget ran about nine minutes ahead of the cubes and a landing ended the pass inside it, so from 01:01 to 01:50 no cube moved, new facts landing at 01:30; the first reader made the memberships, 27 s on the menu): the memberships, made here and never by a reader, then the cubes' threads. The archive's budget and the audit wait for neither."""
+    import world
+    world.keep_members(log=lambda line: print(line, flush=True))
+    _cubes()
 
 
 def _cubes():
@@ -604,6 +610,36 @@ def _selftest():
         globals()["_fetch_wants"] = fetch_was
         _w["wants"], _w["file_wants"] = wants_was, files_was
         globals()["_books"] = books_was
+        # A WORLD THAT STANDS GETS ITS DERIVATIONS FIRST: the real pass over hand layers, each way through it
+        import ingest as ingest_o
+        import audit_data as audit_o
+        order_p, was_o = [], (ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_status"], dict(_w))
+        ingest_o.sync = lambda progress=None: {}
+        store_o = [{"missing": 0, "present": 1}]
+        ingest_o.store_status = lambda: store_o[0]
+        world_rig.build = lambda progress=None: (order_p.append("build"), {})[1]
+        world_rig.keep_members = lambda log=None: order_p.append("memberships")
+        audit_o.run = lambda: (order_p.append("audit"), (0, 0, None))[1]
+        globals()["_cubes"] = lambda: order_p.append("cubes")
+        globals()["_candles"] = lambda prog: order_p.append("archive")
+        globals()["_feed"] = globals()["write_status"] = lambda: None
+        stale_o = [True]
+        globals()["dataset_stale"], globals()["dataset_through"] = (lambda: stale_o[0]), (lambda: "a moment")
+        _worker()
+        built_o = list(order_p)
+        order_p.clear()
+        stale_o[0] = False
+        _worker()
+        current_o = list(order_p)
+        order_p.clear()
+        store_o[0] = {"missing": 1, "present": 1}
+        _worker()
+        missing_o = list(order_p)
+        ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_status"] = was_o[:11]
+        _w.clear()
+        _w.update(was_o[11])
+        if built_o != ["build", "memberships", "cubes", "audit", "archive"] or current_o != ["memberships", "cubes", "archive"] or missing_o != ["memberships", "cubes"]:
+            fails.append(f"a world that stands gets its derivations first: {built_o} {current_o} {missing_o}")
         if order_c != ["files", "cubes", "books"]:
             fails.append(f"the cubes before the books: {order_c}")
         if stood_c != [(True, {"a size": {"pid": 7, "job": "j", "at": "then"}})]:
@@ -639,7 +675,8 @@ def _selftest():
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
         # THE CANDLES THAT MUST EXIST (2026-10-08): a clean sync with a current dataset asks the universe's 1-minute candles, once a pass
         asked_c = []
-        real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"])
+        real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"])
+        globals()["_world_stands"] = lambda: None          # a hand world: no derivations to make
         ingest.sync = lambda progress=None: {"errors": [], "changed": False}
         ingest.store_status = lambda root=None, target=None: dict(base, missing=[])
         globals()["dataset_stale"] = lambda: False
@@ -649,7 +686,7 @@ def _selftest():
             _worker()
         finally:
             ingest.sync, ingest.store_status, ingest.sync_candles = real[:3]
-            globals()["dataset_stale"], globals()["candle_stretches"] = real[3:]
+            globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"] = real[3:]
         if asked_c != [("1minute", [("AAA", "2026-08-03", "2026-08-17")])] or (_w.get("candles") or {}).get("kept") != 1:
             fails.append(f"a current dataset did not ask the universe's 1-minute candles: {asked_c} {_w.get('candles')}")
         # note_error from a caller
