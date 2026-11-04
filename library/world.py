@@ -994,9 +994,14 @@ _CUBES_LOCK = threading.Lock()
 WANTS = {}                                          # the sizes this process has marked wanted (the marker touched once)
 
 
+def size_folder(size):
+    """A SIZE'S FOLDER, ITS NAME TELLING EVERY SIZE APART ON ANY FILESYSTEM (2026-11-05: on a disk that knows no case two sizes' folders were one, so a cube of one could not be laid): <count>-<unit word>."""
+    return WORLD / ("%d-%s" % XT.named(size))
+
+
 def cube_json(size):
     """The universes' cube's json at `size`: its names, which of them are laid whole, its slots, its reach, the cube file it names."""
-    return WORLD / str(size) / (UNIVERSES_SET + ".json")
+    return size_folder(size) / (UNIVERSES_SET + ".json")
 
 
 def universe_names(ds):
@@ -1298,41 +1303,69 @@ def _why_anew_now(size):
     return _why_anew(cube(size), size, universe_names(dq._load()), candles.settled_through() * 1_000_000, _cube_code(), XT.Calendar.xnys())
 
 
-def _names_a_size(name):
+def _size_of_folder(name):
+    """The size a folder's name says (size_folder), or None."""
+    count, _, word = name.partition("-")
     try:
-        XT.size_of(name)
-        return True
+        return XT.size_named(count, word) if count.isdigit() else None
     except ValueError:
-        return False
+        return None
 
 
 def _size_folders():
-    """THE ONE WALK OF THE WORLD'S FOLDERS, size -> its folder: a folder naming no size (a cube's second name) is no size's, for whoever walks."""
-    return {p.name: p for p in WORLD.iterdir() if p.is_dir() and _names_a_size(p.name)} if WORLD.exists() else {}
+    """THE ONE WALK OF THE WORLD'S FOLDERS, size -> its folder: a folder naming no size is no size's, for whoever walks."""
+    out = {}
+    for p in WORLD.iterdir() if WORLD.exists() else ():
+        z = _size_of_folder(p.name)
+        if p.is_dir() and z is not None:
+            out[z] = p
+    return out
 
 
-def second_name(size):
-    """THE CUBE'S NEW LOCATION, ITS FOLDER'S NAME TELLING EVERY SIZE APART ON ANY FILESYSTEM (2026-11-04: on a disk that knows no case two sizes' folders were one, so a cube of one could not be laid): <count>-<unit word>."""
-    return WORLD / ("%d-%s" % XT.named(size))
+def _keep_matrix_name():
+    """THE MATRIX'S SECOND NAME, FILLED BEFORE ANYTHING READS IT (2026-11-05: the matrix moves too, so the old folders can go; a format change is a new location, filled before the push, and a gate proves new code on the machine's world): hard links to its cells and digests, the same bytes, and its json last; another build's links go when no process maps them. The next landing moves its readers there and deletes this."""
+    for j in WORLD.glob("*/" + SET + ".json"):
+        d = fileio.read_json(j)
+        to = size_folder(d["size"])
+        if j.parent == to:
+            continue
+        to.mkdir(parents=True, exist_ok=True)
+        stem = Path(d["file"]).stem
+        for q in to.glob(SET + "~*"):
+            if q.stem != stem:
+                try:
+                    q.unlink()
+                except PermissionError:
+                    pass
+        for suffix in (".bin", ".cells"):
+            if (j.parent / (stem + suffix)).exists() and not (to / (stem + suffix)).exists():
+                os.link(j.parent / (stem + suffix), to / (stem + suffix))
+        fileio.write_json(to / j.name, d)
 
 
-def _keep_second_name(p):
-    """A SECOND NAME FOR A CUBE, FILLED BEFORE ANYTHING READS IT (a format change is a new location, filled before the push, and a gate proves new code on the machine's world, so a first look after the landing is too late): hard links to its cells and digests, the same bytes, and its json last; another lay's links go when no process maps them. The first landing of two: the next moves the readers and the lays there and deletes this."""
-    j = p / (UNIVERSES_SET + ".json")
-    d = fileio.read_json(j)
-    to = second_name(d["size"])
-    to.mkdir(parents=True, exist_ok=True)
-    stem = Path(d["file"]).stem
-    for q in to.glob(UNIVERSES_SET + "~*"):
-        if q.stem != stem:
+def _old_names_go(log):
+    """THE CUBES' OLD NAMES (the landing of 2026-11-05 moved the readers and the lays to size_folder): a folder named as the size itself holds its cube by a hard link no reader opens. Removed once a cube's new json stands, a file some process still maps left for the next pass; the matrix's files stay until its own landing. Deleted once the old folders have gone."""
+    for p in WORLD.iterdir() if WORLD.exists() else ():
+        if not p.is_dir():
+            continue
+        try:
+            XT.size_of(p.name)
+        except ValueError:
+            continue
+        if (p / (UNIVERSES_SET + ".json")).exists() and not cube_json(p.name).exists():
+            log(f"the universes' cube at {p.name}: its old name stands and its new one holds no json - left")
+            continue
+        gone = 0
+        for q in p.glob(UNIVERSES_SET + "*"):
             try:
                 q.unlink()
+                gone += 1
             except PermissionError:
                 pass
-    for suffix in (".bin", ".cells"):
-        if (p / (stem + suffix)).exists() and not (to / (stem + suffix)).exists():
-            os.link(p / (stem + suffix), to / (stem + suffix))
-    fileio.write_json(to / j.name, d)
+        if gone:
+            log(f"the universes' cube at {p.name}: {gone} files of its old name removed")
+        if not any(p.iterdir()):
+            p.rmdir()
 
 
 def _cube_work(asked, log):
@@ -1346,55 +1379,50 @@ def _cube_work(asked, log):
         return [], [], [], []
     folders = _size_folders()
     for z in asked:
-        if z not in folders:
-            if z.lower() in {n.lower() for n in folders}:         # the disk's folders know no case: this size's json would overwrite another's
-                log(f"the universes' cube at {z}: asked for, and its folder would be another size's on this disk - not laid")
-            else:
-                folders[z] = WORLD / z
+        folders.setdefault(z, size_folder(z))
     stand, anew, first, nobody = [], [], [], []
     for z, p in folders.items():
         j = p / (UNIVERSES_SET + ".json")
         if not j.exists():
-            (first if z in asked else nobody).append(p)
+            (first if z in asked else nobody).append(z)
         elif not fileio.read_json(j).get("brought"):
-            first.append(p)
+            first.append(z)
         elif _why_anew_now(z) is None:
-            stand.append(p)
+            stand.append(z)
         else:
-            anew.append(p)
+            anew.append(z)
     cal = XT.Calendar.xnys()
     a0, b0 = int(mx["starts"][0]), int(mx["ends"][-1])
-    fewest = lambda ps: sorted(ps, key=lambda p: XT.count(cal, a0, b0, p.name, EVERY_PART))
+    fewest = lambda zs: sorted(zs, key=lambda z: XT.count(cal, a0, b0, z, EVERY_PART))
     return fewest(stand), fewest(anew), fewest(first), nobody
 
 
-def _keep_each(folders, log):
+def _keep_each(sizes, log):
     """keep_cube'd in turn; a failure is logged and the next size taken."""
     out = {}
-    for d in folders:
+    for z in sizes:
         t0 = time.time()
         try:
-            r = keep_cube(d.name, log=log)
-            out[d.name] = r
-            log(f"the universes' cube at {d.name}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
-            _keep_second_name(d)
+            r = keep_cube(z, log=log)
+            out[z] = r
+            log(f"the universes' cube at {z}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
         except Exception as ex:
-            out[d.name] = {"error": str(ex)[:200]}
-            log(f"the universes' cube at {d.name}: {type(ex).__name__}: {str(ex)[:160]}")
+            out[z] = {"error": str(ex)[:200]}
+            log(f"the universes' cube at {z}: {type(ex).__name__}: {str(ex)[:160]}")
     return out
 
 
 def bring_up_cubes(asked=(), log=print):
     """EVERY CUBE WHOLE AND CURRENT, CONTINUED (the data refresh, once the world stands). A LAY NEVER HOLDS A CONTINUATION (2026-11-04: from 17:28 every chart read cubes hours old because the loop was laying one nobody read yet): a first lay, and a lay anew over a cube that stands, are lay_cubes', in a thread of its own, so a continuation waits on nothing of them. NO READER, NO CUBE: a cube's files no json names and no one asks for are swept, saying the disk given back."""
     stand, _anew, _first, nobody = _cube_work(asked, log)
-    for p in nobody:
-        second = second_name(p.name) / (UNIVERSES_SET + ".json")
-        second.unlink(missing_ok=True)
-        sweep_cubes(second)                                   # the bytes stand while any name does: its second name goes first, and only a file's last name gives them back
-        last = {q.name: q.stat().st_size for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells") and q.stat().st_nlink == 1}
+    _keep_matrix_name()
+    _old_names_go(log)
+    for z in nobody:
+        p = size_folder(z)
+        sizes_ = {q.name: q.stat().st_size for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
         gone = sweep_cubes(p / (UNIVERSES_SET + ".json"))
         if gone:
-            log(f"the universes' cube at {p.name}: no json and no one asks - swept {', '.join(gone)}, {sum(last.get(n, 0) for n in gone) / 1e9:.1f} GB given back")
+            log(f"the universes' cube at {z}: no json and no one asks - swept {', '.join(gone)}, {sum(sizes_[n] for n in gone) / 1e9:.1f} GB given back")
     return _keep_each(stand, log)
 
 
@@ -1450,66 +1478,82 @@ def _cube_order_selftest(chk):
     stand, lays = [], []
     said = []
     with tempfile.TemporaryDirectory() as tmp:
+        fold = lambda z: Path(tmp) / ("%d-%s" % XT.named(z))
         for z, d in (("1h", {"brought": "x"}), ("1D", {"brought": "x"}), ("1M", {"brought": "x"}), ("4h", {"brought": "x"}), ("1W", {"brought": "x"}), ("2h", {}), ("3h", {})):
-            (Path(tmp) / z).mkdir()
-            fileio.write_json(Path(tmp) / z / (UNIVERSES_SET + ".json"), dict(d, size=z, file=UNIVERSES_SET + "~first.bin"))        # 2h, 3h: a first lay part done: its json says it was wanted
-        (Path(tmp) / "7h").mkdir()
-        (Path(tmp) / "7h" / (UNIVERSES_SET + "~20260101T000000.bin")).write_bytes(b"x" * 8)   # a cube's files no json names and no one asks for
-        (Path(tmp) / "7h" / (UNIVERSES_SET + "~20260101T000000.cells")).write_bytes(b"x" * 8)
-        (Path(tmp) / "7h" / "@world~20260101T000000.bin").write_bytes(b"x" * 8)
-        (Path(tmp) / "4m").mkdir()
-        (Path(tmp) / "4m" / (UNIVERSES_SET + "~20260101T000000.bin")).write_bytes(b"x" * 8)        # a lay asked for, not yet its first json: not nobody's
+            fold(z).mkdir()
+            fileio.write_json(fold(z) / (UNIVERSES_SET + ".json"), dict(d, size=z, file=UNIVERSES_SET + "~first.bin"))        # 2h, 3h: a first lay part done: its json says it was wanted
+        fold("7h").mkdir()
+        (fold("7h") / (UNIVERSES_SET + "~20260101T000000.bin")).write_bytes(b"x" * 8)   # a cube's files no json names and no one asks for
+        (fold("7h") / (UNIVERSES_SET + "~20260101T000000.cells")).write_bytes(b"x" * 8)
+        (fold("7h") / "@world~20260101T000000.bin").write_bytes(b"x" * 8)
+        fold("4m").mkdir()
+        (fold("4m") / (UNIVERSES_SET + "~20260101T000000.bin")).write_bytes(b"x" * 8)        # a lay asked for, not yet its first json: not nobody's
         try:
             globals()["WORLD"], dq._load = Path(tmp), lambda: {"matrix": {"starts": np.array([a0]), "ends": np.array([b0])}}
             laid_by_older_code = {"4h", "1W"}
             globals()["_why_anew_now"] = lambda z: "the builder changed" if z in laid_by_older_code else None
             globals()["keep_cube"] = lambda size, log=print: (stand.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
             bring_up_cubes(("4m", "15m"), log=said.append)
-            left_files = sorted(q.name for q in (Path(tmp) / "7h").iterdir())
-            asked_kept = (Path(tmp) / "4m" / (UNIVERSES_SET + "~20260101T000000.bin")).exists()
+            left_files = sorted(q.name for q in fold("7h").iterdir())
+            asked_kept = (fold("4m") / (UNIVERSES_SET + "~20260101T000000.bin")).exists()
             globals()["keep_cube"] = lambda size, log=print: (lays.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
             lay_cubes(("4m", "15m"), log=said.append)
             lays_seen = list(lays)
-            # the second name: filled, and nothing to the loops
-            d_1h = Path(tmp) / "1h"
-            (d_1h / (UNIVERSES_SET + "~first.bin")).write_bytes(b"cells")
-            (d_1h / (UNIVERSES_SET + "~first.cells")).write_bytes(b"digests")
-            _keep_second_name(d_1h)
-            to_1h = second_name("1h")
-            linked = os.stat(to_1h / (UNIVERSES_SET + "~first.bin")).st_ino == os.stat(d_1h / (UNIVERSES_SET + "~first.bin")).st_ino and (to_1h / (UNIVERSES_SET + "~first.cells")).read_bytes() == b"digests" and fileio.read_json(to_1h / (UNIVERSES_SET + ".json"))["size"] == d_1h.name
-            fileio.write_json(d_1h / (UNIVERSES_SET + ".json"), {"brought": "x", "size": "1h", "file": UNIVERSES_SET + "~second.bin"})
-            (d_1h / (UNIVERSES_SET + "~second.bin")).write_bytes(b"new")
-            _keep_second_name(d_1h)
-            moved_on = (to_1h / (UNIVERSES_SET + "~second.bin")).exists() and not (to_1h / (UNIVERSES_SET + "~first.bin")).exists() and fileio.read_json(to_1h / (UNIVERSES_SET + ".json"))["file"] == UNIVERSES_SET + "~second.bin"
-            apart = second_name("1m") != second_name("1M") and second_name("1m").name.lower() != second_name("1M").name.lower()
-            n_before = len(lays)                                     # keep_cube here is the last one set: what a loop keeps lands in lays
-            bring_up_cubes((), log=said.append)
-            unread = "1h" in lays[n_before:] and to_1h.name not in lays[n_before:]
-            # a cube dropped: its json moved aside, both names go, the bytes said only when a file's last name goes
-            d_9h, d_11h = Path(tmp) / "9h", Path(tmp) / "11h"
-            for d_x in (d_9h, d_11h):
-                d_x.mkdir()
-                fileio.write_json(d_x / (UNIVERSES_SET + ".json"), {"brought": "x", "size": d_x.name, "file": UNIVERSES_SET + "~one.bin"})
-                with open(d_x / (UNIVERSES_SET + "~one.bin"), "wb") as f_x:
-                    f_x.truncate(2 * 10 ** 9)
-                (d_x / (UNIVERSES_SET + "~one.cells")).write_bytes(b"digests")
-                _keep_second_name(d_x)
-                (d_x / (UNIVERSES_SET + ".json")).rename(d_x / (UNIVERSES_SET + ".json.dropped"))
-            os.link(d_11h / (UNIVERSES_SET + "~one.bin"), Path(tmp) / "a third name")
+            # a cube dropped: its json moved aside, its files go and the bytes are said
+            d_9h = fold("9h")
+            d_9h.mkdir()
+            fileio.write_json(d_9h / (UNIVERSES_SET + ".json"), {"brought": "x", "size": "9h", "file": UNIVERSES_SET + "~one.bin"})
+            with open(d_9h / (UNIVERSES_SET + "~one.bin"), "wb") as f_x:
+                f_x.truncate(2 * 10 ** 9)
+            (d_9h / (UNIVERSES_SET + "~one.cells")).write_bytes(b"digests")
+            (d_9h / (UNIVERSES_SET + ".json")).rename(d_9h / (UNIVERSES_SET + ".json.dropped"))
             dropped = []
             bring_up_cubes((), log=dropped.append)
-            cube_files = lambda d_x: [q.name for q in d_x.iterdir() if q.suffix in (".bin", ".cells", ".json")]
-            both_gone = not cube_files(d_9h) and not cube_files(second_name("9h")) and not cube_files(d_11h) and not cube_files(second_name("11h"))
-            bytes_said = [x for x in dropped if "given back" in x]
-            _CUBES["no such size"] = (1.0, {"a": "map"})
-            let_go = cube("no such size") is None and "no such size" not in _CUBES
+            drop_gone = not [q.name for q in d_9h.iterdir() if q.suffix in (".bin", ".cells", ".json")]
+            _CUBES["13h"] = (1.0, {"a": "map"})
+            let_go = cube("13h") is None and "13h" not in _CUBES
+            # the old names: a cube's old folder goes once its new json stands, and the matrix's files stay; one whose new location holds nothing stays whole
+            old_ok, old_kept = Path(tmp) / "1h", Path(tmp) / "6h"
+            for old_x in (old_ok, old_kept):
+                old_x.mkdir()
+                fileio.write_json(old_x / (UNIVERSES_SET + ".json"), {"brought": "x"})
+                (old_x / (UNIVERSES_SET + "~one.bin")).write_bytes(b"x")
+            (old_ok / "@world~one.bin").write_bytes(b"x")
+            old_said = []
+            _old_names_go(old_said.append)
+            old_gone = sorted(q.name for q in old_ok.iterdir()) == ["@world~one.bin"] and (old_kept / (UNIVERSES_SET + "~one.bin")).exists() and any("6h" in x and "left" in x for x in old_said)
+            for q in old_kept.iterdir():
+                q.unlink()
+            old_kept.rmdir()
+            # the matrix's second name: the same bytes, its json last, another build's links going, and the cube's files in that folder untouched
+            old_m, to_m = Path(tmp) / "1W", fold("1W")
+            old_m.mkdir()
+            fileio.write_json(old_m / (SET + ".json"), {"size": "1W", "file": SET + "~first.bin"})
+            (old_m / (SET + "~first.bin")).write_bytes(b"cells")
+            (old_m / (SET + "~first.cells")).write_bytes(b"digests")
+            cube_files_before = sorted(q.name for q in to_m.iterdir())
+            _keep_matrix_name()
+            linked = os.stat(to_m / (SET + "~first.bin")).st_ino == os.stat(old_m / (SET + "~first.bin")).st_ino and (to_m / (SET + "~first.cells")).read_bytes() == b"digests" and fileio.read_json(to_m / (SET + ".json"))["file"] == SET + "~first.bin"
+            fileio.write_json(old_m / (SET + ".json"), {"size": "1W", "file": SET + "~second.bin"})
+            (old_m / (SET + "~second.bin")).write_bytes(b"new")
+            _keep_matrix_name()
+            moved_on = (to_m / (SET + "~second.bin")).exists() and not (to_m / (SET + "~first.bin")).exists() and fileio.read_json(to_m / (SET + ".json"))["file"] == SET + "~second.bin"
+            cube_untouched = [x for x in sorted(q.name for q in to_m.iterdir()) if x.startswith(UNIVERSES_SET)] == [x for x in cube_files_before if x.startswith(UNIVERSES_SET)]
+            for q in old_m.iterdir():
+                q.unlink()
+            old_m.rmdir()
+            # a folder naming no size is no size's; two sizes the old names could not tell apart are two locations
+            (Path(tmp) / "13-parsec").mkdir()
+            (Path(tmp) / "not a size").mkdir()
+            apart = size_folder("1m") != size_folder("1M") and size_folder("1m").name.lower() != size_folder("1M").name.lower()
             # the disk's own numbers
             usage_was = shutil.disk_usage
             shutil.disk_usage = lambda _p: type("U", (), {"free": 200 * 10 ** 9})()
             room_a, room_b = room_for(3000, 10 ** 6, tmp), room_for(10, 10 ** 6, tmp)
             shutil.disk_usage = usage_was
-            refused = []
-            lay_cubes(("1d",), log=refused.append)
+            n_lays = len(lays)
+            lay_cubes(("1m",), log=said.append)
+            both_laid = "1m" in lays[n_lays:] and fold("1M").exists()
             WANTS.clear()
             want("a size")
             want("a size")
@@ -1517,7 +1561,7 @@ def _cube_order_selftest(chk):
             import candle_store as cs_h
             was_cube, was_sizes, was_kept = globals()["cube"], cs_h.sizes, cs_h.kept_sizes
             try:
-                whole_h, laying_h = ["1h", "1D", to_1h.name], ["2h"]         # the second name's folder stands here with its json, and the reader would read it as it reads any: a walk must not take it for a size
+                whole_h, laying_h = ["1h", "1D"], ["2h"]
                 globals()["cube"] = lambda z: {"brought": "x"} if z in whole_h else ({} if z in laying_h else None)
                 dq._load = lambda: {"matrix": {"starts": np.array([a0]), "ends": np.array([b0])}, "recs": [], "secs": []}
                 was_names, was_room_fn = globals()["universe_names"], globals()["room_for"]
@@ -1536,12 +1580,13 @@ def _cube_order_selftest(chk):
     chk("THE CUBES WHOLE AND CURRENT keep the loop, fewest candles first; a lay anew and a first lay part done are none of theirs", stand == ["1M", "1D", "1h"], stand)
     chk("...THE LAYS the other: those over a cube that stands first, then first lays asked for or begun, each the fewest candles first", lays_seen == ["1W", "4h", "3h", "2h", "15m", "4m"], lays_seen)
     chk("NO READER, NO CUBE: a cube's files with no json and no one asking are swept, saying the disk given back; another set's files stay, and an asked lay's before its first json", left_files == ["@world~20260101T000000.bin"] and asked_kept and any("given back" in x for x in said), (left_files, said))
-    chk("A SIZE WHOSE FOLDER WOULD BE ANOTHER'S ON THIS DISK is said and not laid: its json would overwrite the other's", any("another size's" in x for x in refused), refused)
+    chk("TWO SIZES THE OLD NAMES COULD NOT TELL APART ARE TWO LOCATIONS: a lay refuses no size for its name", both_laid and apart, (both_laid, apart))
     chk("WHAT THE WORLD HOLDS AT WHICH SIZE: a name the store's, the kept and those made of trading days; a cube whole; a first lay under way; each the finest first", (held["name"], held["cube"], held["laying"]) == (["1m", "5m", "1D", "1W", "1M"], ["1h", "1D"], ["2h"]), held)
     chk("...AND WHAT A READ THERE WOULD DO, by the disk's own numbers, the same words at every size: held, or a lay that fits, or one that does not with its numbers", states_h["1D"] == {"cube": "held"} and states_h["1m"]["cube"] == "does not fit" and states_h["1M"]["cube"] == "would lay" and states_h["1m"]["needs"] > states_h["1m"]["free"], states_h)
     chk("A LAY THAT WOULD NOT LEAVE THE MACHINE ROOM DOES NOT FIT: the bytes it needs against the free space, less the reserve", not room_a["fits"] and room_a["needs"] == 3000 * 10 ** 6 * (8 * len(FIELDS) + 16) and room_b["fits"], (room_a, room_b))
-    chk("A SECOND NAME FOR A CUBE: the same bytes by a hard link, its json last; another lay's links go; two sizes' folders apart on any filesystem; nothing to the loops that keep the cubes", linked and moved_on and apart and unread, (linked, moved_on, apart, unread))
-    chk("A CUBE DROPPED GOES BY BOTH ITS NAMES, its json moved aside: nothing of it left at either, and the sweep says the disk given back only for a file's last name", both_gone and any("at 9h" in x and "2.0 GB given back" in x for x in bytes_said) and any("at 11h" in x and "0.0 GB given back" in x for x in bytes_said), (both_gone, bytes_said))
+    chk("A CUBE DROPPED, its json moved aside: its files go and the sweep says the disk given back", drop_gone and any("at 9h" in x and "2.0 GB given back" in x for x in dropped), (drop_gone, dropped))
+    chk("THE MATRIX'S SECOND NAME: the same bytes by a hard link, its json last; another build's links go; the cube's files in that folder untouched", linked and moved_on and cube_untouched, (linked, moved_on, cube_untouched))
+    chk("THE OLD NAMES GO once a cube's new json stands, the matrix's files staying; one whose new location holds nothing stays whole and says so", old_gone, old_said)
     chk("...AND THE READER LETS GO OF ITS MAP: a process holds no cube whose json is gone, or its files could never be swept", let_go, let_go)
     chk("A WANT IS A NOTE IN THIS PROCESS: who asked, the moment, the process and the job; no file anywhere", note.get("pid") == os.getpid() and "at" in note and "job" in note, note)
 
@@ -1757,6 +1802,7 @@ def build(log=print, progress=None, fetch=None, root=None):
         gone = sweep_facts(keep)                                                # the stamped facts no cube names and the newest does not carry
         if gone:
             log("swept " + ", ".join(gone))
+        _keep_matrix_name()
     return out
 
 
@@ -1908,10 +1954,10 @@ def _one_version_selftest(chk):
             state.pop("slots")
         n_ses = int(candles._keys(cal, h_st, h_en, hour, candles.SESSION, False)[2].sum())
         other_size = td_one / "world"
-        (other_size / "1M").mkdir(parents=True)
-        cells_o = np.memmap(other_size / "1M" / "c.bin", dtype=np.float64, mode="w+", shape=(1, 1, len(FIELDS)))
+        (other_size / "1-month").mkdir(parents=True)
+        cells_o = np.memmap(other_size / "1-month" / "c.bin", dtype=np.float64, mode="w+", shape=(1, 1, len(FIELDS)))
         del cells_o
-        (other_size / "1M" / (UNIVERSES_SET + ".json")).write_text(json.dumps({"size": "1M", "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [1], "reach": 1, "file": "c.bin", "shape": [1, 1, len(FIELDS)], "fix_seq": 0, "laid_from": {}, "built": "b", "facts_built": "f"}))
+        (other_size / "1-month" / (UNIVERSES_SET + ".json")).write_text(json.dumps({"size": "1M", "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [1], "reach": 1, "file": "c.bin", "shape": [1, 1, len(FIELDS)], "fix_seq": 0, "laid_from": {}, "built": "b", "facts_built": "f"}))
         world_was = globals()["WORLD"]
         globals()["WORLD"] = other_size
         _CUBES.clear()
@@ -2580,7 +2626,7 @@ def _rig_selftest():
         chk("THE UNIVERSES' CUBE LAID: no cube yet -> a new file with a row per name and room for more, the slots of the one cut over every part from the facts' start through the calendar's end, "
             "A and B laid whole through the last slot the store had settled (the second day's end), L - whose candles the archive lacks - not laid",
             r1["why"] == "no cube yet" and r1["laid"] == 2 and r1["lacking"] == 1 and r1["reach"] == reach1 == day_end[1] and C1["names"] == ["A", "B", "L"] and set(C1["laid"]) == {"A", "B"}
-            and j1["shape"][0] == 3 + 64 and int(C1["starts"][0]) == a0c and int(C1["ends"][-1]) == XT.horizon(cal) and (tdc / hour / j1["file"]).exists()
+            and j1["shape"][0] == 3 + 64 and int(C1["starts"][0]) == a0c and int(C1["ends"][-1]) == XT.horizon(cal) and (size_folder(hour) / j1["file"]).exists()
             and all(s_ == s2 for s_, s2 in zip(C1["starts"].tolist(), [s for s, _e in XT.slots(cal, a0c, XT.horizon(cal), hour, EVERY_PART)])),
             (r1, C1["names"], sorted(C1["laid"]), j1["shape"], XT.wall(reach1), XT.wall(day_end[1])))
         n_asked = len(asked_c)
@@ -2756,7 +2802,7 @@ def _rig_selftest():
             digests_true(C6) and C6["file"] != C5["file"] and np.array_equal(np.asarray(C6["digests"])[[C6["row"][t_] for t_ in C5["names"]], reach6], np.asarray(C5["digests"])[[C5["row"][t_] for t_ in C5["names"]], reach6]))
         chk("THE BUILDER CHANGED: laid anew into a new file (every name whole again), the json naming it - and THE OLD CUBE SERVED UNTIL THE NEW ONE HELD EVERY NAME IT HAD: the json named the old file "
             "while each of the four was laid again (written only once all four stood)",
-            r6["why"] == "the builder changed" and r6["laid"] == 4 and C6["file"] != C1["file"] and (tdc / hour / C6["file"]).exists()
+            r6["why"] == "the builder changed" and r6["laid"] == 4 and C6["file"] != C1["file"] and (size_folder(hour) / C6["file"]).exists()
             and len(seen_files) == 4 and all(f_ == C5["file"] for f_ in seen_files), (r6, C6["file"], seen_files))
         two = XT.size_named(2, "hour")
         W_named = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART, ids=["A"])
@@ -2764,7 +2810,7 @@ def _rig_selftest():
         W = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART)
         chk("A READ FOR NAMED IDS ASKS FOR NO CUBE: it needs those names' candles, not the universe", not W_named.view and not named_marked, named_marked)
         chk("A SIZE WITH NO CUBE: built through the accessor, and marked wanted for the data refresh (the marker beside where its cube will be)",
-            not W.view and two in WANTS and not (tdc / two).exists() and cube_of(two) is None, (W.view, dict(WANTS)))
+            not W.view and two in WANTS and not size_folder(two).exists() and cube_of(two) is None, (W.view, dict(WANTS)))
         three = XT.size_named(3, "hour")
         frozen_was = XT.frozen
         XT.frozen = lambda: True
@@ -2777,7 +2823,7 @@ def _rig_selftest():
         W5 = matrix(ds_c, "full", 0.0, three, day_end[2], day_start[3], EVERY_PART, ids=["A"])        # between one day's end and the next's start: no slot begins - nothing to want
         chk("A WANT IS A READER'S, FOR A SETTLED STRETCH WITH SLOTS: a proving server (the frozen world) marks nothing, the candles under way built for an ask mark nothing, "
             "and a stretch no slot begins in marks nothing",
-            not W3.view and not W4.view and W5.m == 0 and three not in WANTS, sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
+            not W3.view and not W4.view and W5.m == 0 and three not in WANTS, sorted(p_.name for p_ in size_folder(three).iterdir()) if size_folder(three).exists() else "no folder")
         W6 = matrix(ds_c, "full", 0.0, "1D", int(se4[1]), int(se4[1]), EVERY_PART, ids=["A"])       # [t, t) at a kept day's end: the kept size, the end a boundary - the view branch
         W7 = matrix(ds_c, "full", 0.0, "1D", int(se4[1]), int(ss4[2]), EVERY_PART, ids=["A"])       # from one kept day's end to the next's start: no slot begins in it
         chk("AN EMPTY STRETCH IS AN EMPTY MATRIX (2026-11-03): a stretch [t, t) at a kept day's end, and one from that end to the next day's start, are views of no slot "
