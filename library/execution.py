@@ -49,6 +49,10 @@ import matcher as M
 
 ENTRIES = ("resting", "next_open", "at_close")
 EXITS = ENTRIES
+LINE_WORDS = {"resting": "rests at its level", "next_open": "at the next open", "at_close": "at the close"}   # a line's execution, as its header says it
+NO_LEVEL = "this line has no level to rest at"
+ONE_MOMENT = "the next open and the close never stand together in one rule"
+END_INPUT = "this line reads a candle's end: it acts at the next open only"
 STOPS = ("trailing", "replaced")
 UNCLEARS = ("hit", "missed")
 ENGINE_UNCLEAR = {"hit": "stopped", "missed": "held"}             # the matcher's setting for an unclear candle of the finest prices
@@ -203,18 +207,26 @@ class Lines:
 
 def panel_lines(entries, exits, unclear, end_input=frozenset(), levels=frozenset()):
     """THE RULE EDITOR'S CHOICES, LINE BY LINE (2026-10-17) - the same law check_lines enforces, said for the editor: {"buy" / "sell": [{"value":
-    the line's kind after the law ("" where the others rule it out), "offered": {kind: True | False}}], "unclear": {"state": "choose" |
+    the line's kind after the law ("" where the others rule it out), "offered": {kind: True | False}, "why": {kind not offered: the words}}], "unclear": {"state": "choose" |
     "none" | "later", "text"}, "decides": words}. A kind is offered where the line can take it beside the others: next open and the close
     never together, resting only with a level, an end input at the next open only."""
     moment = next((k for k in entries + exits if k in ("next_open", "at_close")), None)
 
+    def why_not(side, i, k):
+        if (side, i) in end_input and k != "next_open":
+            return END_INPUT
+        if k == "resting" and (side, i) not in levels:
+            return NO_LEVEL
+        if k in ("next_open", "at_close") and moment is not None and k != moment:
+            return ONE_MOMENT
+        return None
+
     def offers(side, i):
-        return {k: not ((side, i) in end_input and k != "next_open") and not (k == "resting" and (side, i) not in levels)
-                and not (k in ("next_open", "at_close") and moment is not None and k != moment) for k in ENTRIES}
+        return {k: why_not(side, i, k) is None for k in ENTRIES}
 
     out = {}
     for side, kinds in (("buy", entries), ("sell", exits)):
-        out[side] = [{"value": k if k and offers(side, i).get(k) else "", "offered": offers(side, i)} for i, k in enumerate(kinds)]
+        out[side] = [{"value": k if k and offers(side, i).get(k) else "", "offered": offers(side, i), "why": {k: why_not(side, i, k) for k in ENTRIES if why_not(side, i, k)}} for i, k in enumerate(kinds)]
     vals = [x["value"] for x in out["buy"] + out["sell"]]
     if not all(vals):
         unc = {"state": "later", "text": "unclear minute: depends on the choices before it"}

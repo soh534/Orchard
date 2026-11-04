@@ -9,7 +9,8 @@ close and its open; they have no high or low, and every other number is their me
 THE SET IS DERIVED FROM THE READERS, NEVER KEPT BESIDE THEM: `taken`, `how` and `why` are what the language says when it is asked (rules.group_take, the vocabulary's refusals), so the server cannot offer what it
 would refuse. Everything the registry and the saved lines hold is here by construction; a machine with no words of its own is named as not offered, so a new one fails the rig until it has them.
 
-  subjects() -> {"stamp": moves when a saved line changes, "kinds": {kind: {"words", "parts", "lines", "machines", "swings", "read_as", "book", "comparisons"}}}; the tile's kind holds "measures" and "lines"
+  subjects() -> {"stamp": moves when a saved line changes, "kinds": {kind: {"words", "subjects", "parts", "lines", "machines", "swings", "read_as", "book", "comparisons"}}, "grammar": the rule row's own words, "universes", "groupings"}; the tile's kind holds "measures" and "lines"
+  of_name(t) -> which universes hold a name: {"sets": {universe: {"taken", "why" when not}}, "groups": {grouping: {"taken", "why" when not}}}: the membership a run reads
   an item: {"key", "words", "taken": bool, "why" when it is not, "how": 'own' | 'line' | 'sum' | 'mean', "reads": 'c' | 'bar' | 'composite' (a machine), "rule": whether a rule can say it, "why_rule" when not, "family", "params", "rank": whether its place among its peers means anything, "why_rank" when not}
 
 Run: python subjects.py --selftest"""
@@ -26,6 +27,7 @@ KINDS = {"name": "a name", "group": "a group", "sector": "a sector", "lifelong":
 TILE = "tile"                                            # a tile of a set: what the map's two boxes and the List's measure can show
 GROUPS = ("group", "sector", "lifelong")                 # the subjects whose one thing of their own is a line
 PARTS = {"open": "open", "high": "high", "low": "low", "close": "close", "volume": "volume", "dollars": "dollar volume", "flow": "money flow"}
+PART_PANE = {"open": "price", "high": "price", "low": "price", "close": "price", "volume": "vol", "dollars": "vol", "flow": None}   # the pane a line of it draws on: None one of its own (the money flow, signed dollars, 2026-11-02)
 MACHINES = {"dvol": "$ volume", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
             "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
             "secspy": "sector vs SPY", "sma": "SMA", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
@@ -45,6 +47,8 @@ TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False})
                  "pocpct": ("Dist from point of control (%)", {"signed": True, "window": True}), "leadage": ("Leader age (months in top return \u2155)", {"signed": False, "window": False, "zero_ok": True}),
                  "composite": ("Ledger composite (mom \u2212 stretch \u2212 volbreak \u2212 ext)", {"signed": True, "window": False}), "pe": ("P/E (ttm)", {"signed": True, "window": False, "inv": True}),
                  "rsrsp": ("RS vs RSP (window)", {"signed": True, "window": True}), "rscrowd": ("RS vs crowd (window)", {"signed": True, "window": True}), "cmw": ("Co-move weight (ego)", {"signed": False, "window": False})}
+GROUPINGS = {"cluster": ("cluster", "clusters"), "basket": ("basket", "baskets"), "sector": ("sector", "sectors"), "super": ("supercluster", "superclusters")}   # a name's groups: the words of groups.GROUPINGS
+CHART_KINDS = ("name", "group", "sector", "lifelong")    # what a chart can show: a universe is read by a row, never charted
 NO_FUND = {"marketcap": "a fund has no shares", "pe": "a fund has no earnings", "composite": "a fund has no earnings", "leadage": "a fund has no earnings"}   # what a fund does not have: not taken while a set holds funds
 
 NO_HIGH_LOW = RL.NO_HIGH_LOW
@@ -54,6 +58,17 @@ NO_UNIVERSE_LINE = "a universe has one line of its own, its breadth: read a name
 NOT_A_NAME = "a name is no lifelong circle: this reads the lifelong clusters a strategy trades"
 NOT_A_MEMBER = "a %s is no member of a universe: read its place among its own kind"
 NO_WORDS = "it has no words a rule can use"
+NO_TICKER = "this chart has no ticker"
+NO_CUBE = "no cube yet: read name by name, and the world lays one"
+NOT_YET_UNIVERSE = "a row cannot yet read a machine over a universe's breadth"
+NO_POSITION_YET = "a buy line holds no position yet: this is a sell line's"
+NO_MOMENTS = "it has no moments"
+GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "added": "a line, added to the chart"},   # what a row reads besides a line: each its words
+           "reads": [{"key": "at", "words": "offset", "taken": True}, {"key": "entry", "words": "at entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}, {"key": "highest", "words": "highest of", "taken": True}, {"key": "lowest", "words": "lowest of", "taken": True}],   # where a side reads its line
+           "over": [{"key": "last", "words": "the last", "taken": True}, {"key": "since", "words": "since entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}],   # the stretch a highest or a lowest is of
+           "delay": [{"key": "<=", "words": "at most", "taken": True}, {"key": ">=", "words": "at least", "taken": True}],   # the moment's delay
+           "shares": [{"key": "", "words": "sells all that remains", "taken": True}, {"key": "share", "words": "sells a share of what is held", "taken": True}],   # a sell line's share
+           "objects": [{"key": "num", "words": "a number", "taken": True}, {"key": "candle", "words": "candle", "taken": True}, {"key": "position", "words": "the position's entry price", "taken": True}]}   # what a word can be compared with, besides a line on the chart
 
 
 def _usual(name):
@@ -112,8 +127,18 @@ def _item(kind, key, words, spec, params=None):
 
 def _parts(kind):
     if kind == "universe":
-        return [{"key": k, "words": w, "taken": False, "why": NO_CANDLE} for k, w in PARTS.items()]
-    return [_item(kind, k, w, k) for k, w in PARTS.items()]
+        return [{"key": k, "words": w, "taken": False, "why": NO_CANDLE, "pane": PART_PANE[k]} for k, w in PARTS.items()]
+    return [dict(_item(kind, k, w, k), pane=PART_PANE[k]) for k, w in PARTS.items()]
+
+
+def _sizes(kind):
+    """THE CANDLE SIZES THIS SUBJECT CAN BE READ AT (2026-11-04: from what the world holds, never a list), 'as the chart' first, the largest next. A name is read from its own candles; a universe and a group from the universes' cube, and a size with no cube has one meaning all the same: it is offered, and says what the click does."""
+    import exchange_time as XT
+    import world as W
+    held = W.sizes_held()
+    ordered = list(reversed(held["name"]))
+    cost = {} if kind == "name" else {z: NO_CUBE for z in ordered if z not in held["cube"]}
+    return [{"key": "", "words": "as the chart", "taken": True}] + [dict({"key": z, "words": XT.words(z), "taken": True}, **({"says": cost[z]} if z in cost else {})) for z in ordered]
 
 
 def _lines(kind):
@@ -129,7 +154,7 @@ def _lines(kind):
 def _machines(kind):
     """Every machine the add row offers, then what is built of other lines or runs over the subject's own candles (their sides are lines the row already offers). A universe is read by a row of a rule, never
     charted: what a chart adds is not for it."""
-    out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1]) for k, w in MACHINES.items()]
+    out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {})) for k, w in MACHINES.items()]
     no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"]} if kind in GROUPS else {}
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
@@ -154,13 +179,49 @@ def _read_as(kind):
     as_is = {"key": "", "words": "as is", "taken": True}
     no_member = RL.CIRCLE_NO_MEMBER if kind == "lifelong" else NOT_A_MEMBER % KINDS[kind].split(" ", 1)[1]
     uni = lambda taken_by_name: [dict({"key": u, "words": "its rank in " + t, "taken": taken_by_name}, **({} if taken_by_name else {"why": no_member})) for u, t in dq.UNIVERSE_WORDS.items()]
+    inside = lambda why: [dict({"key": "gin:" + g, "words": "its rank inside its " + w[0], "taken": why is None}, **({} if why is None else {"why": why})) for g, w in GROUPINGS.items()]
     if kind == "name":
-        return [as_is] + uni(True) + [{"key": "gin", "words": "its rank inside its group", "taken": True}, {"key": "life", "words": "its rank among the lifelong clusters", "taken": False, "why": NOT_A_NAME}]
+        return [as_is] + uni(True) + inside(None) + [{"key": "life", "words": "its rank among the lifelong clusters", "taken": False, "why": NOT_A_NAME}]
     if kind == "lifelong":
-        return [as_is] + uni(False) + [{"key": "gin", "words": "its rank inside its group", "taken": False, "why": RL.CIRCLE_NOT_IN_GROUP}, {"key": "life", "words": "its rank among the lifelong clusters", "taken": True}]
+        return [as_is] + uni(False) + inside(RL.CIRCLE_NOT_IN_GROUP) + [{"key": "life", "words": "its rank among the lifelong clusters", "taken": True}]
     if kind in GROUPS:
         return [as_is] + uni(False) + [{"key": "gamong", "words": "its rank among its kind", "taken": True}]
     return [as_is]
+
+
+def _subject_menu(kind):
+    """What a row's subject can be on a chart of this kind: the chart's own, a universe, the ticker's groups (a security the page adds: the ones it has at hand). A chart of no ticker has no ticker's group."""
+    import dataset_query as dq
+    if kind not in CHART_KINDS:
+        return []
+    return [{"key": "", "words": "this chart", "taken": True}] + [{"key": "uni:" + u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [
+        dict({"key": "grp:" + g, "words": "ticker's " + w[0], "taken": kind == "name"}, **({} if kind == "name" else {"why": NO_TICKER})) for g, w in GROUPINGS.items()]
+
+
+_EVER = {}                                               # (the world's version, a universe) -> the ids it ever held
+
+
+def _ever_held(ds, u):
+    """The names a universe ever held: members_of's own answer, once for a world."""
+    import dataset_query as dq
+    import world as W
+    key = (ds.get("mtime"), u)
+    if key not in _EVER:
+        on = W.members_of(ds, u, dq.FLOOR).any(axis=1)
+        _EVER[key] = {m["t"] for m, k in zip(ds["recs"], on) if k}
+    return _EVER[key]
+
+
+def of_name(t):
+    """WHICH SETS HOLD A NAME (2026-11-04, row 2: 'ticker's sector' on QQQ ran, 0 trades, no word): a group of a set is read from the set's members (groups.table: no member, no group at any candle), so a name no universe holds has no cluster, no basket, no sector and no supercluster, and a set that does not hold it has no group of it. The membership a run reads, said before the run."""
+    import dataset_query as dq
+    ds = dq._load()
+    m = ds["by_t"].get(t)
+    word = dq.ticker_now(m) if m else str(t).split("@")[0]
+    held = {u: t in _ever_held(ds, u) for u in dq.UNIVERSE_WORDS}
+    sets = {u: dict({"taken": held[u]}, **({} if held[u] else {"why": "%s is no member of %s" % (word, w)})) for u, w in dq.UNIVERSE_WORDS.items()}
+    groups = {g: dict({"taken": any(held.values())}, **({} if any(held.values()) else {"why": "%s has no %s" % (word, w[0])})) for g, w in GROUPINGS.items()}
+    return {"sets": sets, "groups": groups}
 
 
 def _comparisons():
@@ -177,12 +238,21 @@ def _tile():
 def subjects():
     """Every kind of subject, each with the whole set it takes, and a stamp that moves when a saved line changes (a new line changes every kind's)."""
     words = _comparisons()
-    kinds = {k: {"words": w, "parts": _parts(k), "lines": _lines(k), "machines": _machines(k), "swings": _swings(k), "read_as": _read_as(k), "book": _book() if k != "universe" else [], "comparisons": words} for k, w in KINDS.items()}
+    import dataset_query as dq
+    import execution as EX
+    kinds = {k: {"words": w, "subjects": _subject_menu(k), "sizes": _sizes(k), "parts": _parts(k), "lines": _lines(k), "machines": _machines(k), "swings": _swings(k), "read_as": _read_as(k), "book": _book() if k != "universe" else [], "comparisons": words} for k, w in KINDS.items()}
     kinds[TILE] = _tile()
-    return {"stamp": hashlib.blake2b(json.dumps(LN.table(), sort_keys=True).encode(), digest_size=8).hexdigest(), "kinds": kinds}
+    grammar = dict(GRAMMAR, execs=[dict({"key": k, "words": EX.LINE_WORDS[k], "taken": True}, **({"needs_level": EX.NO_LEVEL} if k == "resting" else {})) for k in EX.ENTRIES],
+                   trades=[{"key": "", "words": "this chart", "taken": True}] + [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "lineages", "words": "the lifelong clusters", "taken": True}, {"key": "list", "words": "a list ...", "taken": True}])
+    return {"stamp": hashlib.blake2b(json.dumps(LN.table(), sort_keys=True).encode(), digest_size=8).hexdigest(), "kinds": kinds, "grammar": grammar,
+            "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()}}
 
 
 def _selftest():
+    import dataset_query as DQ
+    import execution as EX
+    import world as WD
+    GP_WORDS, EX_ENTRIES, DQ_WORDS = GROUPINGS, EX.ENTRIES, DQ.UNIVERSE_WORDS
     fails = []
 
     def chk(name, cond, got=""):
@@ -218,7 +288,26 @@ def _selftest():
     u = S["universe"]
     chk("A UNIVERSE HAS ITS BREADTH: no candle, no saved line; a machine that reads one series can run over its line, one that reads whole candles says why",
         all(not x["taken"] for x in u["parts"] + u["lines"] + u["swings"]) and by("universe", "machines")["sma"]["taken"] and not by("universe", "machines")["ibs"]["taken"] and "whole candles" in by("universe", "machines")["ibs"]["why"] and not by("universe", "machines")["rule"]["taken"], u["parts"])
-    chk("READ AS: a name's rank in a universe, a circle's among the circles and nothing else, never the other way", by("name", "read_as")["sp500"]["taken"] and not by("name", "read_as")["life"]["taken"] and by("lifelong", "read_as")["life"]["taken"] and not by("lifelong", "read_as")["sp500"]["taken"] and not by("lifelong", "read_as")["gin"]["taken"] and by("group", "read_as")["gamong"]["taken"], by("name", "read_as"))
+    chk("READ AS: a name's rank in a universe, a circle's among the circles and nothing else, never the other way", by("name", "read_as")["sp500"]["taken"] and not by("name", "read_as")["life"]["taken"] and by("lifelong", "read_as")["life"]["taken"] and not by("lifelong", "read_as")["sp500"]["taken"] and not by("lifelong", "read_as")["gin:sector"]["taken"] and by("group", "read_as")["gamong"]["taken"], by("name", "read_as"))
+    chk("...a rank inside a group is one item per kind of group, in that kind's word", {x["key"] for x in S["name"]["read_as"] if x["key"].startswith("gin:")} == {"gin:" + g for g in GP_WORDS} and by("name", "read_as")["gin:super"]["words"] == "its rank inside its supercluster", S["name"]["read_as"])
+    chk("A SIZE IS OFFERED BY WHAT THE WORLD HOLDS: every kind the same sizes, 'as the chart' first; a size with no cube says what the click does on a universe and a group, and nothing on a name", all([x["key"] for x in S[k]["sizes"]] == [x["key"] for x in S["name"]["sizes"]] for k in KINDS) and S["name"]["sizes"][0]["key"] == "" and all(x["taken"] for k in KINDS for x in S[k]["sizes"]) and not any("says" in x for x in S["name"]["sizes"]), S["group"]["sizes"])
+    chk("...A GAP IS A GAP: a machine over a universe's breadth has a meaning a row cannot yet read: not_yet, never a refusal of its meaning", all(x.get("not_yet") == NOT_YET_UNIVERSE for x in S["universe"]["machines"] if x["taken"] and x.get("reads") != "composite"), S["universe"]["machines"][:2])
+    chk("A ROW'S SUBJECT: on a name's chart the ticker's groups are taken; on a chart of no ticker each is greyed, 'this chart has no ticker'; a universe is no chart", all(by("name", "subjects")["grp:" + g]["taken"] for g in GP_WORDS) and all(not by(k, "subjects")["grp:" + g]["taken"] and by(k, "subjects")["grp:" + g]["why"] == NO_TICKER for k in GROUPS for g in GP_WORDS) and S["universe"]["subjects"] == [] and all(by(k, "subjects")[""]["taken"] for k in CHART_KINDS), S["group"]["subjects"])
+    chk("THE RULE ROW'S OWN WORDS ARE SERVED: where a side reads, the stretch, the delay, a share, the objects, each execution; what only a sell line has says so", {x["key"] for x in R["grammar"]["reads"]} == {"at", "entry", "highest", "lowest"} and [x for x in R["grammar"]["reads"] if x["key"] == "entry"][0]["why_buy"] == NO_POSITION_YET and {x["key"] for x in R["grammar"]["execs"]} == set(EX_ENTRIES) and [x for x in R["grammar"]["execs"] if x["key"] == "resting"][0]["needs_level"], R["grammar"])
+    chk("...every universe is named once, in the universes' words; every grouping its one word and its plural", {x["key"] for x in R["universes"]} == set(DQ_WORDS) and R["groupings"]["super"] == ["supercluster", "superclusters"], R["universes"])
+    was_load = DQ._load
+    was_members = WD.members_of
+    try:
+        ds_ = {"mtime": "a rig", "by_t": {"A@1": {"t": "A@1"}, "Q@1": {"t": "Q@1"}, "W@1": {"t": "W@1"}}, "recs": [{"t": "A@1"}, {"t": "Q@1"}, {"t": "W@1"}]}
+        DQ._load = lambda: ds_
+        WD.members_of = lambda ds, u, floor: __import__("numpy").array([[True], [False], [u == "world"]])
+        A_, Q_, W_ = of_name("A@1"), of_name("Q@1"), of_name("W@1")
+        chk("A NAME'S GROUPS ARE THE MEMBERSHIP A RUN READS: a name a universe holds has its groups there; a name no universe holds has none, each saying so; a name one universe holds has that set alone",
+            A_["groups"]["sector"]["taken"] and all(A_["sets"][u]["taken"] for u in DQ_WORDS) and not Q_["groups"]["sector"]["taken"] and Q_["groups"]["sector"]["why"].endswith("has no sector") and not any(Q_["sets"][u]["taken"] for u in DQ_WORDS)
+            and W_["groups"]["sector"]["taken"] and W_["sets"]["world"]["taken"] and not W_["sets"]["sp500"]["taken"] and "no member of" in W_["sets"]["sp500"]["why"], (A_, Q_, W_))
+    finally:
+        DQ._load = was_load
+        WD.members_of = was_members
     for spec_ in ("rank~usp500(close)", "rank~usp500(sma:50)", "rank~usp500(atr:14)", "rank~l(close)", "rank~usp500(high)"):
         said_, why_ = _rule(spec_)
         chk("THE READER REFUSES A RANK BY A PRICE LEVEL, in the set's words: %s" % spec_, not said_ and "price level" in str(why_), (said_, why_))
@@ -237,7 +326,7 @@ def _selftest():
         except ValueError as e:
             return str(e)
         return None
-    chk("THE READER REFUSES WHAT THE SET SAYS IS NOT TAKEN: a circle's rank in a universe and inside a group, in the set's own words", said(lambda: RK.records("rank~usp500(ret:21)", circle)) == by("lifelong", "read_as")["sp500"]["why"] and said(lambda: GF.records("rank" + T_ + "(ret:21)", circle)) == by("lifelong", "read_as")["gin"]["why"])
+    chk("THE READER REFUSES WHAT THE SET SAYS IS NOT TAKEN: a circle's rank in a universe and inside a group, in the set's own words", said(lambda: RK.records("rank~usp500(ret:21)", circle)) == by("lifelong", "read_as")["sp500"]["why"] and said(lambda: GF.records("rank" + T_ + "(ret:21)", circle)) == by("lifelong", "read_as")["gin:sector"]["why"])
     chk("...a ranked box is a rank: by a price level refused, by what has no scale read", "price level" in str(said(lambda: GP.check({"g": "basket", "set": "sp500", "line": "sma:50", "res": "1D", "per": 10}))) and said(lambda: GP.check({"g": "basket", "set": "sp500", "line": "ret:21", "res": "1D", "per": 10})) is None)
     chk("THE STAMP MOVES WHEN A SAVED LINE CHANGES, AND ONLY THEN", R["stamp"] == subjects()["stamp"] and len(R["stamp"]) == 16)
     # WHAT IS SAID IS WHAT THE READER DOES: every thing a group takes the language takes, in the same word; every thing it does not, refused in the same words
