@@ -168,7 +168,7 @@ def _ask_recorder():
             st = traceback.extract_stack(f)
             if any(x.name == "_forwarded" for x in st):
                 continue
-            where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-5:]))
+            where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-12:]))
             sys.stderr.write("%s [ask] pid %d %s stands at +%.0f s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
             sys.stderr.flush()
 _BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config

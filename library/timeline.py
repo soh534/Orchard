@@ -577,7 +577,7 @@ class Door:
         C = _c()
         now = self._clock.now
         sp = XT.span(self._cal, now, size)
-        if sp is None:
+        if sp is None or sp[0] >= now:                                 # a candle begun at or after now: nothing of it is known, whatever the data reaches
             return None
         lim = self._src.reached(name, now)                             # as far as the data reaches into the trading day holding now
         recs = [_Cut(r, lim, self._cal) for r in self._src.records(name)]
@@ -708,6 +708,13 @@ def _selftest():
     chk("a kept record of the asked size beside the finest: at 11:07 the candle under way (11:00-11:15) is built from the finest candles ended by now - never nothing because the kept record holds the day; the candles known end at 11:00 and are the kept record's own",
         sf15 is not None and abs(sf15["o"] - tm15[0]["o"]) < 1e-12 and abs(sf15["c"] - tm15[-1]["c"]) < 1e-12 and abs(sf15["h"] - max(m["h"] for m in tm15)) < 1e-12
         and len(v15) == 6 and XT.wall(v15[-1]["t"]) == "2024-01-04 10:45" and abs(v15[-1]["c"] - by15[int(XT.et("2024-01-04", "10:45"))][-1]["c"]) < 1e-12, str(sf15 and (sf15["o"], sf15["c"], len(v15))))
+    reads = []
+    was_reached = src2.reached
+    src2.reached = lambda name_, t_: (reads.append(name_), was_reached(name_, t_))[1]
+    door5 = Door(Clock(XT.et("2024-01-04", "11:15")), src2, cal)
+    chk("A CANDLE BEGUN AT OR AFTER NOW IS NOTHING KNOWN: at the moment one candle ends, the next one holds now; its candle so far is None, and nothing is asked of how far any data reaches to say so",
+        door5.so_far("T", Q) is None and reads == [], reads)
+    src2.reached = was_reached
     clock.advance(cal.close("2024-01-04"))
     chk("at the session's close (16:00) today's trading-day candle is still not known - it ends at midnight",
         raises(lambda: door.candles("T", DAY).at("2024-01-04")))

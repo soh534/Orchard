@@ -30,6 +30,7 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import collections
 import hashlib
 import json
 import os
@@ -295,14 +296,20 @@ def drawdown_tracks(G, eq, a, b):
                 val[t] = run; pk[t] = None if runPk is None else int(starts[runPk]) // 1_000_000; tr[t] = None if runTr is None else int(starts[runTr]) // 1_000_000
             out[lbl] = {"val": val, "pk": pk, "tr": tr}
             continue
+        backs = XT.backs(cal, np.asarray(starts[a:b + 1], dtype=np.int64), n, unit) if b >= a else []   # the horizon: n units before the candle begins, through the candle
+        k0s = np.searchsorted(np.asarray(starts, dtype=np.int64), backs, side="left").tolist() if b >= a else []
+        highs = collections.deque()                                   # the horizon's high as it moves, each candle in and out once: the candles still able to be its high, the earliest of the highest first
         for t in range(a, b + 1):
-            back = XT.back(cal, int(starts[t]), n, unit)             # the horizon: n units before the candle begins, through the candle
-            k0 = max(a, int(np.searchsorted(starts, back, side="left")))
-            hi = -math.inf; hiIdx = t
-            for k in range(k0, t + 1):
-                v = eq[k]
-                if v is not None and v > hi:
-                    hi = v; hiIdx = k
+            back = int(backs[t - a])
+            k0 = max(a, k0s[t - a])
+            v = eq[t]
+            if v is not None:
+                while highs and eq[highs[-1]] < v:
+                    highs.pop()
+                highs.append(t)
+            while highs and highs[0] < k0:
+                highs.popleft()
+            hi, hiIdx = (eq[highs[0]], highs[0]) if highs else (-math.inf, t)
             dd = (1 - eq[t] / hi) if (eq[t] is not None and hi > 0) else 0.0
             if back >= int(starts[a]):                            # the horizon lies whole inside the window
                 if dd > run:
@@ -1228,6 +1235,40 @@ def _selftest():
     # the drawdown horizons: real candles, the unit counted back from each candle's end
     Gd = {"starts": st_, "ends": en_, "px": {}, "o": {}}
     eqd = [1.0, 1.1, 1.0, 1.2, 0.9, 1.0]
+    def tracks_by_walking(G_, eq_, a_, b_, n_, unit_):
+        """The definition, read the long way: at each candle the horizon's candles walked for their first highest."""
+        run_, runPk_, runTr_, cal_, st_, out_ = 0.0, None, None, XT.Calendar.xnys(), G_["starts"], []
+        for t_ in range(a_, b_ + 1):
+            bk = XT.back(cal_, int(st_[t_]), n_, unit_)
+            k_ = max(a_, int(np.searchsorted(st_, bk, side="left")))
+            hi_, hk_ = -math.inf, t_
+            for j_ in range(k_, t_ + 1):
+                if eq_[j_] is not None and eq_[j_] > hi_:
+                    hi_, hk_ = eq_[j_], j_
+            d_ = (1 - eq_[t_] / hi_) if (eq_[t_] is not None and hi_ > 0) else 0.0
+            if bk >= int(st_[a_]):
+                if d_ > run_:
+                    run_, runPk_, runTr_ = d_, hk_, t_
+                out_.append((t_, run_, runPk_, runTr_))
+        return out_
+    size_w = XT.size_named(1, "day")
+    sl_w = XT.slots(XT.Calendar.xnys(), XT.et("2023-01-03", "00:00"), XT.et("2024-06-28", "00:00"), size_w, XT.EVERY_PART)
+    st_w = np.array([a_ for a_, _b in sl_w], dtype=np.int64)
+    G_w = {"starts": st_w, "ends": np.array([b_ for _a, b_ in sl_w], dtype=np.int64)}
+    rng_w, level = np.random.default_rng(7), 100.0
+    eq_w = []
+    for k_w in range(len(sl_w)):
+        level *= 1 + float(rng_w.normal(0, 0.02))
+        eq_w.append(None if k_w % 17 == 3 else round(level, 1))   # gaps, and ties by the rounding: the first of equal highs is the peak
+    got_w = drawdown_tracks(G_w, eq_w, 0, len(eq_w) - 1)
+    same_w = True
+    for lbl_w, n_w, unit_w in HORIZONS:
+        if n_w is None:
+            continue
+        T_w = got_w[lbl_w]
+        for t_w, r_w, pk_w, tr_w in tracks_by_walking(G_w, eq_w, 0, len(eq_w) - 1, n_w, unit_w):
+            same_w = same_w and T_w["val"][t_w] == r_w and T_w["pk"][t_w] == (None if pk_w is None else int(st_w[pk_w]) // 1_000_000) and T_w["tr"][t_w] == (None if tr_w is None else int(st_w[tr_w]) // 1_000_000)
+    chk("THE TRACKS, EACH HORIZON'S HIGH MOVING WITH THE CANDLE: value, peak and trough equal to the definition read the long way at every candle of every horizon, over gaps and ties, on real calendar months", same_w)
     dd = drawdown_tracks(Gd, eqd, 0, 5)
     chk("the 1-trading-day horizon: a drawdown within one calendar unit back - at candle 4 (0.9 after 1.2 the candle before) 25%, the peak and trough the candles' starts (ms)",
         dd["1d"]["val"][4] is not None and abs(dd["1d"]["val"][4] - 0.25) < 1e-9 and dd["1d"]["pk"][4] == int(st_[3]) // 1_000_000 and dd["1d"]["tr"][4] == int(st_[4]) // 1_000_000, str(dd["1d"]))

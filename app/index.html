@@ -2034,6 +2034,7 @@ stateNames({ _quiz: null });                         // the quiz (state)     // 
 // the window's end cuts is drawn as it stands at that end, live or past, the same candle the measures stand on; every gesture (a drag, a zoom,
 // the arrows, a selection) moves the window itself, and what is drawn follows.
 const DEFAULT_PERIOD = "6M";
+const PLOT_PL = 8, PLOT_PR = 46;
 const AUTO_CANDLES = 300;                          // the automatic size: the smallest candles that put at most this many on screen
 stateNames({ view: { a: null, b: "live", res: "1D", period: "max", boot: true } });
 memory({ _viewSig: "" });   // last applied mid|len|res|name
@@ -3535,7 +3536,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const svg = d3.select(svgEl), W0 = box.w || 256, H0 = box.h || 80;
   perfPart("sizeRead", performance.now() - tRead);
   drawnAt(svgEl, box.w, box.h);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
-  const pt = 14, pb = 14, pl = 8, pr = 46;
+  const pt = 14, pb = 14, pl = PLOT_PL, pr = PLOT_PR;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
@@ -4290,7 +4291,7 @@ function _ledgerBinStep(size, inst, a2, b2, nBars) {     // bin DOLLAR-step size
   if (!isFinite(vLo) || vHi <= vLo) { return 0; }
   const H = size.h || 480, W = size.w || 900;      // the pane the profile is drawn on (its chart's), as its observer reported it (THE PASS READS NO LAYOUT)
   window.__lbsHW = H + "x" + W;                    // observability: the geometry this step was computed at (the suite's mirror check reads it)
-  const pl = 8, pr = 46;                           // plotPane's paddings + gutter geometry, mirrored: the slot must be the one the candles actually get
+  const pl = PLOT_PL, pr = PLOT_PR;                // plotPane's paddings + gutter geometry: the slot must be the one the candles actually get
   const gut = Math.max(40, Math.min(Math.round(W * 0.5), vpGutW || Math.min(170, Math.max(80, Math.round((W - pl - pr) * 0.16)))));
   const slot = (W - pr - gut - 7 - pl) / Math.max(1, nBars);
   const bw = Math.max(1, Math.round(Math.max(1, Math.min(slot * 0.62, 13))));   // == the integer-snapped candle BODY width (plotPane's cwW)

@@ -418,6 +418,19 @@ def slot_at(cal, t, size, parts=EVERY_PART, pool=False):
     return None
 
 
+def backs(cal, ends, n, size):
+    """exchange_time.back of many ends, in order, at a size made of trading days: one read of the groups, however many candles ask (2026-11-04: a track of a fine chart asked it per candle per horizon)."""
+    import numpy as np
+    nn, unit = size_of(size)
+    if unit.length is not None:
+        return np.array([back(cal, int(e), n, size) for e in ends], dtype=np.int64)
+    pre = _day_arrays(cal)[0]
+    _number, first, _last = _groups(cal, unit, nn)
+    starts = pre[first].astype(np.int64)
+    g = np.searchsorted(starts, np.asarray(ends, dtype=np.int64), side="left") - 1
+    return np.where(g < 0, int(pre[0]), pre[first[np.maximum(0, g - n + 1)]].astype(np.int64))
+
+
 def back(cal, end, n, size, parts=EVERY_PART, pool=False):
     """THE START OF THE n-TH SLOT COUNTED BACK from `end` - the slots begun before it, the last of them the first counted: the start of
     the n candles ending at `end` - the one holding it (as it stands there) and n - 1 whole ones before; at a slot boundary the n whole
