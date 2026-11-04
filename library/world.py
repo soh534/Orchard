@@ -976,7 +976,12 @@ def _members_kept(ds, kind, floor):
         folder.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name("%s.%d.%d.tmp" % (p.name, os.getpid(), threading.get_ident()))
         made.tofile(tmp)
-        fileio.replace(tmp, p)                                                   # two makers lay the same bytes: whichever lands
+        try:
+            fileio.replace(tmp, p)                                               # two makers lay the same bytes: whichever lands
+        except PermissionError:                                                  # the other landed and has it mapped (found 2026-11-04, a new set's two first asks together: a 500): the name says what it read, so that file is this one
+            if not p.exists():
+                raise
+            tmp.unlink()
         for old in folder.glob("%s~*.bin" % str(kind)):
             if old != p:
                 try:
@@ -2212,6 +2217,27 @@ def _rig_selftest():
         dg_moved[1, 3, 0] += np.uint64(1)
         members_of(world_m(dg_=dg_moved), "sp500", 50e6)
         chk("...A ROW LAID AGAIN IN PLACE, THE SAME FILE'S NAME: its digests moved, so what the membership read moved (the dollar-volume floor reads the cells): a new file; the same digests the same file", n_same == 6 and len(made_n) == 7, made_n)
+        replace_was = fileio.replace
+
+        def other_landed(tmp, dest):                                           # the other maker landed its bytes and has its file mapped: the replace is refused
+            Path(dest).write_bytes(Path(tmp).read_bytes())
+            raise PermissionError(5, "mapped by the other maker")
+        try:
+            fileio.replace = other_landed
+            m_race = members_of(world_m(file_="@world~race.bin"), "sp500", 50e6)
+            race_left = [p_.name for p_ in (member_root / "members").iterdir() if p_.suffix == ".tmp"]
+
+            def refused_alone(tmp, dest):
+                raise PermissionError(5, "denied")
+            fileio.replace = refused_alone
+            race_raised = False
+            try:
+                members_of(world_m(file_="@world~alone.bin"), "sp500", 50e6)
+            except PermissionError:
+                race_raised = True
+        finally:
+            fileio.replace = replace_was
+        chk("...TWO MAKERS OF ONE FILE: the loser's replace refused because the winner's file is mapped reads the winner's file, its name says what it read, and leaves no tmp behind; refused with no file there, the error travels", np.asarray(m_race).tolist() == [[True, True, True, False], [False, True, True, False]] and not race_left and race_raised, (np.asarray(m_race).tolist(), race_left, race_raised))
     finally:
         paths.KEPT, g2["_members_made"] = kept_was, made_was
         del _dq3
