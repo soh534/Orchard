@@ -167,6 +167,7 @@
   // 0 — deterministic baseline: a restored "today · LIVE" window boots to an EMPTY map until the
   // snapshot lands, and a restored SECTORS view makes every chart step assert against the wrong
   // pane. Start from 1M, sectors off; the saved view (whatever it was) is restored at the end.
+  await until(() => _subjects, 60000);                // every row's menus are the server's set: a step run alone meets it as one run after others does, whichever ask answers first
   $("tileWindow").value = "-21"; $("tileWindow").dispatchEvent(new Event("change")); flush();
   if (typeof stackMode !== "undefined" && stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }   // the stack steps aside: the pressed source pressed again
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
