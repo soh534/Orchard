@@ -398,7 +398,12 @@ def maker(m, n=2):
             spec = importlib.util.spec_from_file_location(name, p)
             mod = importlib.util.module_from_spec(spec)
             sys.modules[name] = mod
-            spec.loader.exec_module(mod)
+            was = sys.dont_write_bytecode
+            sys.dont_write_bytecode = True                               # a cached file is checked by the source's second and size: a same-length edit within a second would read the older code
+            try:
+                spec.loader.exec_module(mod)
+            finally:
+                sys.dont_write_bytecode = was
             return mod
 
         def of(src, *names):
