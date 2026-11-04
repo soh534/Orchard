@@ -382,6 +382,7 @@ class _Series:
         self.missing = set()                                  # traded days whose candles of this size cannot be built (candles.uncovered)
         self._seen = np.full(len(cal.dates), C.NEVER, dtype=np.int64)   # how far each trading day built is seen (candles.Cover.seen)
         self._reach = None                                    # (candles built, the first the data does not reach)
+        self._row_at, self._row = None, None                  # the candle last read, as its dict
 
     def extend(self, t):
         """Build until the candles ending by t are all there."""
@@ -437,7 +438,10 @@ class _Series:
         return self._de
 
     def row(self, i):
-        return _dict(self.cols, i, self.cal, self._ds, self._de)
+        """Candle i as the engine's dict: one dict, however many of a rule's lines read it in a row (read only, as every reader treats a candle)."""
+        if self._row_at != i:
+            self._row_at, self._row = i, _dict(self.cols, i, self.cal, self._ds, self._de)
+        return self._row
 
     def by_date(self, date):
         if not self.cal.has(date):
@@ -534,6 +538,7 @@ class Door:
     """The only way to read prices: candles that have ended by the clock's now and that the data reaches - one rule at every size."""
 
     def __init__(self, clock, source, cal):
+        self._viewed, self._viewed_at = {}, None             # ONE READ AT A MOMENT (2026-11-04): what is known of a series at a moment is one fact, however many of a rule's lines ask it (a book of six lines asked seven times a decision, 9.26 million reads for 1.32 million decisions)
         self._clock, self._src, self._cal = clock, WithLines(source), cal   # A UNIVERSE'S LINE is the world's, whatever source a run reads its securities from (2026-10-20)
         self._series = {}
 
@@ -559,15 +564,23 @@ class Door:
 
     def candles(self, name, size, since=None):
         """The candles of `size` that have ended by now and that the data reaches (from `since`, a moment, when given)."""
-        self._born(name)
         now = self._clock.now
+        key = (name, size, since)
+        if self._viewed_at != now:
+            self._viewed, self._viewed_at = {}, now
+        else:
+            hit = self._viewed.get(key)
+            if hit is not None:
+                return hit
+        self._born(name)
         s = self.series(name, size, since)
         s.extend(now)
         pre = XT.day_parts(self._cal)[0]
         miss = [k for k in s.missing if int(pre[k]) < now]
         if miss:
             raise NoData("%s %s: no candles of %s can be built - the stored candles they need do not exist" % (name, self._cal.dates[min(miss)], size))
-        return CandleView(s, s.known(now), "%s %s" % (name, size))
+        view = self._viewed[key] = CandleView(s, s.known(now), "%s %s" % (name, size))
+        return view
 
     def so_far(self, name, size):
         """THE CANDLE HOLDING NOW, SO FAR: built by the one reducer from the series' stored candles that had ended by now (the data as it
@@ -715,6 +728,22 @@ def _selftest():
     chk("A CANDLE BEGUN AT OR AFTER NOW IS NOTHING KNOWN: at the moment one candle ends, the next one holds now; its candle so far is None, and nothing is asked of how far any data reaches to say so",
         door5.so_far("T", Q) is None and reads == [], reads)
     src2.reached = was_reached
+    reads_d = []
+    was_known = _Series.known
+    _Series.known = lambda self_, now_: (reads_d.append(now_), was_known(self_, now_))[1]
+    try:
+        clock_o = Clock(XT.et("2024-01-04", "11:15"))
+        door_o = Door(clock_o, src2, cal)
+        v1, v2 = door_o.candles("T", Q), door_o.candles("T", Q)
+        one_read = v1 is v2 and len(reads_d) == 1
+        row_same = len(v1) > 0 and v1[len(v1) - 1] is v2[len(v2) - 1]
+        n_before = len(v1)
+        clock_o.advance(XT.et("2024-01-04", "11:30"))
+        v3 = door_o.candles("T", Q)
+        chk("ONE READ AT A MOMENT: however many lines ask, what is known of a series at a moment is read once and the same candle is one dict; the clock moved, it is read again and holds the candle that has ended since",
+            one_read and row_same and v3 is not v1 and len(reads_d) == 2 and len(v3) == n_before + 1, (one_read, row_same, len(reads_d), n_before, len(v3)))
+    finally:
+        _Series.known = was_known
     clock.advance(cal.close("2024-01-04"))
     chk("at the session's close (16:00) today's trading-day candle is still not known - it ends at midnight",
         raises(lambda: door.candles("T", DAY).at("2024-01-04")))
