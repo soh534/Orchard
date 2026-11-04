@@ -242,6 +242,31 @@ def _books(log):
             log("the book of %r: %s: %s" % (name, type(ex).__name__, str(ex)[:160]))
 
 
+def _fetch_wants():
+    """What the serving program's universe reads asked for, as it answers it. The supervisor names the live server's port to its own refresh; a refresh run by hand has none and asks nothing."""
+    port = _os.environ.get("ORCHARD_SERVER_PORT")
+    if not port:
+        return {}
+    import urllib.request
+    with urllib.request.urlopen("http://127.0.0.1:%s/wants" % port, timeout=10) as r:
+        return _json.loads(r.read())
+
+
+def _asked_cubes(log):
+    """THE REFRESH'S OWN QUEUE OF CUBES ASKED FOR (2026-11-04, world.want): taken from the live server inside the program, each logged with the moment, the process and the job that asked. The server restarting answers nothing this pass; its wants are born again at the next ask."""
+    q = _w.setdefault("wants", {})
+    try:
+        got = _fetch_wants()
+    except OSError as ex:
+        log("the cubes asked for: the server did not answer: %s" % str(ex)[:120])
+        return q
+    for z, who in got.items():
+        if z not in q:
+            q[z] = who
+            log("the universes' cube at %s: asked for, %s" % (z, who))
+    return q
+
+
 def _cubes():
     """THE UNIVERSES' CUBES KEPT CURRENT (2026-11-03): world.bring_up_cubes once the world stands - in its own thread, so a long first lay
     never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). THE CUBES FIRST, THE BOOKS AFTER (2026-11-04: the books had grown to hours beside a landing an hour, and restarted with
@@ -260,13 +285,19 @@ def _cubes():
             f = threading.Thread(target=files, name="store-files", daemon=True)
             _w["files"] = f
             f.start()
+        asked = _asked_cubes(log)
+        lays = _w.get("lays")
+        if lays is None or not lays.is_alive():            # A LAY NEVER HOLDS A CONTINUATION (2026-11-04): beside the loop, not in it
+            lays = threading.Thread(target=lambda: world.lay_cubes(dict(asked), log=log), name="world-lays", daemon=True)
+            _w["lays"] = lays
+            lays.start()
         t = _w.get("cubes")
         if t is not None and t.is_alive():
             return
 
         def run():
             f.join()                                       # the files first, the cubes laid from them, the books reading those
-            world.bring_up_cubes(log=log)
+            world.bring_up_cubes(dict(asked), log=log)
             _books(log)
         t = threading.Thread(target=run, name="world-cubes", daemon=True)
         _w["cubes"] = t
@@ -550,17 +581,32 @@ def _selftest():
         # THE CUBES BEFORE THE BOOKS: a book reads the cubes
         import world as world_rig
         import candle_store as cs_rig
-        order_c, bring_was, books_was, cubes_was, up_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes"), cs_rig.bring_up
-        world_rig.bring_up_cubes = lambda log=None: order_c.append("cubes")
+        order_c, bring_was, books_was, cubes_was, up_was, lay_was, lays_was, fetch_was, wants_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes"), cs_rig.bring_up, world_rig.lay_cubes, _w.get("lays"), globals()["_fetch_wants"], _w.get("wants")
+        books_ran, stood_c, said_c = threading.Event(), [], []
+        world_rig.lay_cubes = lambda asked, log=None: stood_c.append((books_ran.wait(10.0), dict(asked)))     # a lay that does not end until the books have run: in the loop, this would wait the whole time
+        globals()["_fetch_wants"] = lambda: {"a size": {"pid": 7, "job": "j", "at": "then"}}
+        _w["wants"] = {}
+        said_q = _asked_cubes(said_c.append)
+        globals()["_fetch_wants"] = lambda: (_ for _ in ()).throw(OSError("the server restarting"))
+        said_q2 = _asked_cubes(said_c.append)
+        globals()["_fetch_wants"] = lambda: {"a size": {"pid": 7, "job": "j", "at": "then"}}
+        world_rig.bring_up_cubes = lambda asked, log=None: order_c.append("cubes")
         cs_rig.bring_up = lambda log=None: (order_c.append("files"), {"failed": 0})[1]
-        globals()["_books"] = lambda log: order_c.append("books")
-        _w["cubes"] = None
+        globals()["_books"] = lambda log: (order_c.append("books"), books_ran.set())
+        _w["cubes"], _w["lays"] = None, None
         _cubes()
         _w["cubes"].join(10)
-        world_rig.bring_up_cubes, _w["cubes"], cs_rig.bring_up = bring_was, cubes_was, up_was
+        _w["lays"].join()
+        world_rig.bring_up_cubes, _w["cubes"], cs_rig.bring_up, world_rig.lay_cubes, _w["lays"] = bring_was, cubes_was, up_was, lay_was, lays_was
+        globals()["_fetch_wants"] = fetch_was
+        _w["wants"] = wants_was
         globals()["_books"] = books_was
         if order_c != ["files", "cubes", "books"]:
             fails.append(f"the cubes before the books: {order_c}")
+        if stood_c != [(True, {"a size": {"pid": 7, "job": "j", "at": "then"}})]:
+            fails.append(f"a lay held the cubes and the books, or the queue did not reach it: {stood_c}")
+        if "a size" not in said_q or said_q2 is not said_q or sum("asked for, " in x for x in said_c) != 1 or not any("did not answer" in x for x in said_c):
+            fails.append(f"the queue of cubes asked for: {said_q} {said_c}")
         # a raised failure inside the worker lands as failed with the message
         real_sync = ingest.sync
         ingest.sync = lambda progress=None: (_ for _ in ()).throw(RuntimeError("Polygon 503 (rigged)"))

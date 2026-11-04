@@ -1002,7 +1002,7 @@ ROOM = 8                                                 # a cube is laid with r
 JSON_EVERY = 60.0                                        # seconds between the json writes along a lay (the names laid so far serve); a rig sets it to 0
 _CUBES = {}                                              # size -> (its json's mtime, the cube loaded): A VALUE KEPT IN MEMORY, the request threads share it
 _CUBES_LOCK = threading.Lock()
-_WANTED = set()                                          # the sizes this process has marked wanted (the marker touched once)
+WANTS = {}                                          # the sizes this process has marked wanted (the marker touched once)
 
 
 def cube_json(size):
@@ -1041,7 +1041,7 @@ def cube(size):
     mm = np.memmap(j.parent / d["file"], dtype=np.float64, mode="r", shape=tuple(d["shape"]))
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
          "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": int(d["reach"]),
-         "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "fix_seq": d["fix_seq"], "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
+         "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "fix_seq": d["fix_seq"], "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
     with _CUBES_LOCK:
         _CUBES[str(size)] = (mt, c)
     return c
@@ -1077,19 +1077,10 @@ def cube_serves(C, names, starts, ends, b):
 
 
 def want(size):
-    """A CUBE ASKED FOR: a reader's ask at a size with no universes' cube marks the size wanted (WORLD/<size>/@universes.wanted); the data
-    refresh lays it (bring_up_cubes). A proving server - the frozen world: the suite's, the gate's, the standing server - marks nothing
-    (2026-11-03: the gate's steps had live laying a 15-minute cube of 32 GB no one asked for); the candle under way, built for the ask by
-    design, is no want either (world.matrix asks only for a settled stretch). Touched once per process."""
-    if XT.frozen() or str(size) in _WANTED:
-        return
-    _WANTED.add(str(size))
-    try:
-        p = cube_json(size).with_suffix(".wanted")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.touch()
-    except OSError:
-        pass
+    """A CUBE ASKED FOR (2026-11-04: three measure scripts reading live's data had marked two cubes nobody read, 47 GB in progress and some 140 GB queued, by a file any process could write): a universe's read at a size with no cube, noted in this process's memory with who asked. The serving program answers /wants from it, the refresh asks that of the live server alone (its own queue), so a suite, a dev server or a script wants nothing, whatever it reads: no mark exists to write. Lost at a restart and born again at the next ask; a lay once begun continues from its json, which is the fact that it was wanted."""
+    if str(size) not in WANTS:
+        import derivations as D
+        WANTS[str(size)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid(), "job": D.current(), "argv": " ".join(sys.argv[:3])}
 
 
 def _inputs_of(facts):
@@ -1121,6 +1112,23 @@ def _scopes_of(facts):
         for st in f["stretches"]:
             out.setdefault(str(st[0]).replace("-", "."), set()).add(f["t"])
     return out
+
+
+def _why_anew(C, size, names, final, code, cal):
+    """Why a cube is laid anew, None when it is continued where it stands."""
+    if C is None:
+        return "no cube yet"
+    if C["laid_from"]["code"] != code:
+        return "the builder changed"
+    if final > int(C["ends"][-1]):
+        return "the store's reach passed its last slot"
+    if len([t for t in names if t not in C["row"]]) > C["cube"].shape[0] - len(C["names"]):
+        return "its rows are full"
+    k0 = int(np.searchsorted(C["starts"], C["reach"], side="left"))
+    sl = XT.slots(cal, C["reach"], final, size, EVERY_PART)
+    if [s for s, _e in sl] != C["starts"][k0:k0 + len(sl)].tolist() or [e for _s, e in sl] != C["ends"][k0:k0 + len(sl)].tolist():
+        return "the calendar's slots moved"
+    return None
 
 
 def keep_cube(size, log=print):
@@ -1162,21 +1170,9 @@ def keep_cube(size, log=print):
     a0 = int(mx["starts"][0])
     with fileio.FileLock(j.with_suffix(".lock")):
         C = cube(size)
-        why = None
-        if C is None:
-            why = "no cube yet"
-        elif C["laid_from"]["code"] != code:
-            why = "the builder changed"
-        elif final > int(C["ends"][-1]):
-            why = "the store's reach passed its last slot"
-        elif len([t for t in names if t not in C["row"]]) > C["cube"].shape[0] - len(C["names"]):
-            why = "its rows are full"
-        else:
-            k0 = int(np.searchsorted(C["starts"], C["reach"], side="left"))
-            sl = XT.slots(cal, C["reach"], final, size, EVERY_PART)
-            if [s for s, _e in sl] != C["starts"][k0:k0 + len(sl)].tolist() or [e for _s, e in sl] != C["ends"][k0:k0 + len(sl)].tolist():
-                why = "the calendar's slots moved"
+        why = _why_anew(C, size, names, final, code, cal)
         moved = {}
+        seq_from = fix_seq if C is None else C["fix_seq"]                     # A REVISION IS NOT LOST TO A RESTART (2026-11-04): the fix log's place as of before this pass, in every json along the way; only the last, the pass whole, names the new one
         under = j.with_suffix(".laying.json")                                 # A LAY SURVIVES A RESTART (2026-11-04: a lay of 3000 s beside a landing an hour would never finish): how far a new file over a standing cube has come, beside it
         if why is not None:
             span_end = XT.horizon(cal)                                       # through the calendar's end: room for every slot it knows
@@ -1193,6 +1189,7 @@ def keep_cube(size, log=print):
                 mm = np.memmap(j.parent / was["file"], dtype=np.float64, mode="r+", shape=tuple(was["shape"]))
                 dg = _digest_map(j.parent / was["file"], tuple(was["shape"]), "r+")
                 state = dict(was, fix_seq=fix_seq, facts_built=facts["built"])
+                seq_from = was["fix_seq"]
                 again = {t for t in names if was["laid"].get(t) != inputs.get(t)}
                 moved = {t: k_ for t, k_ in _rewritten(was["fix_seq"], facts, cs, size, ends, cal).items() if t not in again and t in was["laid"]}
                 log(f"the universes' cube at {size}: {why} - continuing the lay in {was['file']}: {len(was['laid'])} names laid, {len(again)} to go")
@@ -1207,6 +1204,7 @@ def keep_cube(size, log=print):
                 state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": [cap, len(starts), len(FIELDS)], "names": [], "laid": {},
                          "starts": starts.tolist(), "ends": ends.tolist(), "reach": a0, "file": file.name, "built": built, "fix_seq": fix_seq,
                          "laid_from": {"code": code}, "facts_built": facts["built"]}
+                seq_from = fix_seq
                 again = set(names)
                 log(f"the universes' cube at {size}: {why} - laying {len(names)} names x {len(starts)} slots ({XT.wall(a0)} .. {XT.wall(span_end)}), room for {cap - len(names)} more")
         else:
@@ -1215,7 +1213,7 @@ def keep_cube(size, log=print):
             dg = _digest_map(j.parent / C["file"], C["cube"].shape, "r+")
             state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": list(C["cube"].shape), "names": list(C["names"]), "laid": dict(C["laid"]),
                      "starts": starts.tolist(), "ends": ends.tolist(), "reach": C["reach"], "file": C["file"], "built": C["built"], "fix_seq": fix_seq,
-                     "laid_from": {"code": code}, "facts_built": facts["built"]}
+                     "laid_from": {"code": code}, "facts_built": facts["built"], "brought": C.get("brought")}
             again = {t for t in names if t not in C["laid"] or C["laid"][t] != inputs.get(t)}
             moved = {t: j for t, j in _rewritten(C["fix_seq"], facts, cs, size, ends, cal).items() if t not in again and t in C["row"]}
         for t in names:
@@ -1264,9 +1262,9 @@ def keep_cube(size, log=print):
             if time.time() - t_json > JSON_EVERY:                           # a long lay: the names laid so far serve (while the cube on disk still holds names this one lacks, they wait beside it, for a restart to continue) - whole rows through the new reach, continued rows through the old one until all are
                 mm.flush()
                 dg.flush()
-                fileio.write_json(under if held else j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
+                fileio.write_json(under if held else j, dict(state, fix_seq=seq_from, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
                 t_json = time.time()
-                log(f"  {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
+                log(f"  {size} {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
         mm.flush()
         dg.flush()
         del mm, dg
@@ -1282,28 +1280,122 @@ def keep_cube(size, log=print):
     return done
 
 
-def bring_up_cubes(log=print):
-    """EVERY UNIVERSES' CUBE ON DISK OR WANTED, KEPT CURRENT (the data refresh, once the world stands): each size under WORLD with a cube json
-    or a wanted marker, keep_cube'd in turn; a wanted marker is removed once its cube stands. A failure is logged and the next size taken."""
-    out = {}
+def _why_anew_now(size):
+    import candles
+    import dataset_query as dq
+    return _why_anew(cube(size), size, universe_names(dq._load()), candles.settled_through() * 1_000_000, _cube_code(), XT.Calendar.xnys())
+
+
+def _cube_work(asked, log):
+    """THE WORK THE CUBES ASK FOR, by what each is now: (those whole and current, continued where they stand; those that stand and must be laid anew, the old one served until the new holds its names; first lays, one asked for or one begun, whose json is the fact that it was wanted; folders whose cube files are nobody's). Within each THE FEWEST CANDLES FIRST (2026-11-04: in the alphabet's order a first lay of 47 GB stood fifty minutes in front of lays of a minute): what can come current soonest does."""
+    import dataset_query as dq
     if not WORLD.exists():
-        return out
-    for d in sorted(p for p in WORLD.iterdir() if p.is_dir()):
-        j = d / (UNIVERSES_SET + ".json")
-        w = j.with_suffix(".wanted")
-        if not (j.exists() or w.exists()):
-            continue
+        return [], [], [], []
+    mx = dq._load()["matrix"]
+    if mx is None:
+        log("the universes' cubes: the world matrix is not built yet")
+        return [], [], [], []
+    folders = {p.name: p for p in WORLD.iterdir() if p.is_dir()}
+    for z in asked:
+        if z not in folders:
+            if z.lower() in {n.lower() for n in folders}:         # the disk's folders know no case: this size's json would overwrite another's
+                log(f"the universes' cube at {z}: asked for, and its folder would be another size's on this disk - not laid")
+            else:
+                folders[z] = WORLD / z
+    stand, anew, first, nobody = [], [], [], []
+    for z, p in folders.items():
+        j = p / (UNIVERSES_SET + ".json")
+        if not j.exists():
+            (first if z in asked else nobody).append(p)
+        elif not fileio.read_json(j).get("brought"):
+            first.append(p)
+        elif _why_anew_now(z) is None:
+            stand.append(p)
+        else:
+            anew.append(p)
+    cal = XT.Calendar.xnys()
+    a0, b0 = int(mx["starts"][0]), int(mx["ends"][-1])
+    fewest = lambda ps: sorted(ps, key=lambda p: len(XT.slots(cal, a0, b0, p.name, EVERY_PART)))
+    return fewest(stand), fewest(anew), fewest(first), nobody
+
+
+def _keep_each(folders, log):
+    """keep_cube'd in turn; a failure is logged and the next size taken."""
+    out = {}
+    for d in folders:
         t0 = time.time()
         try:
             r = keep_cube(d.name, log=log)
             out[d.name] = r
             log(f"the universes' cube at {d.name}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
-            if w.exists():
-                w.unlink()
         except Exception as ex:
             out[d.name] = {"error": str(ex)[:200]}
             log(f"the universes' cube at {d.name}: {type(ex).__name__}: {str(ex)[:160]}")
     return out
+
+
+def bring_up_cubes(asked=(), log=print):
+    """EVERY CUBE WHOLE AND CURRENT, CONTINUED (the data refresh, once the world stands). A LAY NEVER HOLDS A CONTINUATION (2026-11-04: from 17:28 every chart read cubes hours old because the loop was laying one nobody read yet): a first lay, and a lay anew over a cube that stands, are lay_cubes', in a thread of its own, so a continuation waits on nothing of them. NO READER, NO CUBE: a cube's files no json names and no one asks for are swept, saying the disk given back."""
+    stand, _anew, _first, nobody = _cube_work(asked, log)
+    for p in nobody:
+        sizes_ = {q.name: q.stat().st_size for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
+        gone = sweep_cubes(p / (UNIVERSES_SET + ".json"))
+        if gone:
+            log(f"the universes' cube at {p.name}: no json and no one asks - swept {', '.join(gone)}, {sum(sizes_[n] for n in gone) / 1e9:.1f} GB given back")
+    return _keep_each(stand, log)
+
+
+def lay_cubes(asked=(), log=print):
+    """THE LAYS, one at a time, beside the loop that continues the others (bring_up_cubes): first those over a cube that stands and is read, then the first lays. The cube that stands serves until the new one holds its names (ONE VERSION allows nothing else: it is read whole or not at all); a lay's rows finished survive a restart. Once whole and current a cube is the other loop's."""
+    _stand, anew, first, _nobody = _cube_work(asked, log)
+    return _keep_each(anew + first, log)
+
+
+def _cube_order_selftest(chk):
+    """The two loops through hand folders: each takes what is its own, by what the cube is now, the fewest candles first, whatever their names sort as. A want's note."""
+    import dataset_query as dq
+    import tempfile
+    cal = XT.Calendar.xnys()
+    a0, b0 = XT.stretches(cal, [("2026-01-05", "2026-03-31")])[0]
+    was_world, was_keep, was_load, was_why, was_wants = globals()["WORLD"], globals()["keep_cube"], dq._load, globals()["_why_anew_now"], dict(WANTS)
+    stand, lays = [], []
+    said = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for z, d in (("1h", {"brought": "x"}), ("1D", {"brought": "x"}), ("1M", {"brought": "x"}), ("4h", {"brought": "x"}), ("1W", {"brought": "x"}), ("2h", {}), ("3h", {})):
+            (Path(tmp) / z).mkdir()
+            fileio.write_json(Path(tmp) / z / (UNIVERSES_SET + ".json"), d)        # 2h, 3h: a first lay part done: its json says it was wanted
+        (Path(tmp) / "unasked").mkdir()
+        (Path(tmp) / "unasked" / (UNIVERSES_SET + "~20260101T000000.bin")).write_bytes(b"x" * 8)   # a cube's files no json names and no one asks for
+        (Path(tmp) / "unasked" / (UNIVERSES_SET + "~20260101T000000.cells")).write_bytes(b"x" * 8)
+        (Path(tmp) / "unasked" / "@world~20260101T000000.bin").write_bytes(b"x" * 8)
+        (Path(tmp) / "4m").mkdir()
+        (Path(tmp) / "4m" / (UNIVERSES_SET + "~20260101T000000.bin")).write_bytes(b"x" * 8)        # a lay asked for, not yet its first json: not nobody's
+        try:
+            globals()["WORLD"], dq._load = Path(tmp), lambda: {"matrix": {"starts": np.array([a0]), "ends": np.array([b0])}}
+            laid_by_older_code = {"4h", "1W"}
+            globals()["_why_anew_now"] = lambda z: "the builder changed" if z in laid_by_older_code else None
+            globals()["keep_cube"] = lambda size, log=print: (stand.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
+            bring_up_cubes(("4m", "15m"), log=said.append)
+            left_files = sorted(q.name for q in (Path(tmp) / "unasked").iterdir())
+            asked_kept = (Path(tmp) / "4m" / (UNIVERSES_SET + "~20260101T000000.bin")).exists()
+            globals()["keep_cube"] = lambda size, log=print: (lays.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
+            lay_cubes(("4m", "15m"), log=said.append)
+            lays_seen = list(lays)
+            refused = []
+            lay_cubes(("1d",), log=refused.append)
+            WANTS.clear()
+            want("a size")
+            want("a size")
+            note = dict(WANTS.get("a size") or {})
+        finally:
+            globals()["WORLD"], globals()["keep_cube"], dq._load, globals()["_why_anew_now"] = was_world, was_keep, was_load, was_why
+            WANTS.clear()
+            WANTS.update(was_wants)
+    chk("THE CUBES WHOLE AND CURRENT keep the loop, fewest candles first; a lay anew and a first lay part done are none of theirs", stand == ["1M", "1D", "1h"], stand)
+    chk("...THE LAYS the other: those over a cube that stands first, then first lays asked for or begun, each the fewest candles first", lays_seen == ["1W", "4h", "3h", "2h", "15m", "4m"], lays_seen)
+    chk("NO READER, NO CUBE: a cube's files with no json and no one asking are swept, saying the disk given back; another set's files stay, and an asked lay's before its first json", left_files == ["@world~20260101T000000.bin"] and asked_kept and any("given back" in x for x in said), (left_files, said))
+    chk("A SIZE WHOSE FOLDER WOULD BE ANOTHER'S ON THIS DISK is said and not laid: its json would overwrite the other's", any("another size's" in x for x in refused), refused)
+    chk("A WANT IS A NOTE IN THIS PROCESS: who asked, the moment, the process and the job; no file anywhere", note.get("pid") == os.getpid() and "at" in note and "job" in note, note)
 
 
 def _days_of(mx, width, a, b):
@@ -1400,8 +1492,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
         if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
             M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1], digests=C.get("digests"))
         else:
-            if C is None and not flow and b <= candles.settled_through() * 1_000_000 and len(starts):
-                want(size)                                             # no cube at this size yet, and a stretch the laying could lay with slots asked: the data refresh lays one
+            if C is None and ids is None and not flow and b <= candles.settled_through() * 1_000_000 and len(starts):
+                want(size)                                             # no cube at this size yet, and a stretch the laying could lay with slots asked: the data refresh lays one. A READ FOR NAMED IDS MARKS NOTHING: it needs those names' candles, not the universe
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
             in_cube = cube_slots(C, starts, ends, b)
@@ -2304,7 +2396,7 @@ def _rig_selftest():
     _dq2._load, G["load_facts"], G["universe_names"] = (lambda: ds_c), (lambda built=None: facts_c), (lambda ds: list(names_c))
     tdc = Path(tempfile.mkdtemp(prefix="orchard-world-cube-"))
     G["WORLD"] = tdc
-    _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
+    _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     a0c = int(ss4[0])
     try:
         r1 = keep_cube(hour, log=lambda *_: None)
@@ -2391,6 +2483,30 @@ def _rig_selftest():
             and np.all(V3.vals("c", 0, V3.m)[0] == 3.0) and np.all(V3.vals("c", 0, kk)[1] == 1.0) and np.all(V3.vals("c", kk, V3.m)[1] == 2.0), (r3, asked_c[n0:]))
         chk("...A CORRECTION MOVES ITS NAME'S IDENTITY AND NO OTHER: A's digest through the second day moved with its cells, B's stands, and A's digests are what its new cells say",
             digests_true(cube_of(hour)) and (read_ids(V3, kk)[0] != id_kk[0]).all() and np.array_equal(read_ids(V3, kk)[1], id_kk[1]))
+        # A REVISION IS NOT LOST TO A RESTART: a pass over two rewritten rows stopped after the first; the next pass still takes the second
+        class _Stopped(Exception):
+            pass
+        fixes_c.append({"seq": 2, "size": "1m", "scope": "A", "first": days4[1], "at": 0.0})
+        fixes_c.append({"seq": 3, "size": "1m", "scope": "B", "first": days4[1], "at": 0.0})
+        rows_m, every_m, plain_m, n_m = [], G["JSON_EVERY"], _cn.rows, len(asked_c)
+        G["JSON_EVERY"] = 0.0
+
+        def stops_m(*a_, **k_):
+            if len(rows_m) == 1:
+                raise _Stopped()
+            rows_m.append(a_[0])
+            return plain_m(*a_, **k_)
+        _cn.rows = stops_m
+        stopped_m = False
+        try:
+            keep_cube(hour, log=lambda *_: None)
+        except _Stopped:
+            stopped_m = True
+        finally:
+            _cn.rows, G["JSON_EVERY"] = plain_m, every_m
+        n_m2 = len(asked_c)
+        r_m = keep_cube(hour, log=lambda *_: None)
+        chk("A REVISION IS NOT LOST TO A RESTART: a pass stopped after the first of two rewritten rows, with a json written along the way; the next pass still reads the second again", stopped_m and "B" in [x[0] for x in asked_c[n_m2:]] and r_m["moved"] == 2, (stopped_m, asked_c[n_m:], r_m))
         # B's inputs change (a split): B laid again whole
         facts_c["securities"][1]["split_moments"] = [[int(ss4[1]), 2.0]]
         r4 = keep_cube(hour, log=lambda *_: None)
@@ -2467,9 +2583,12 @@ def _rig_selftest():
             r6["why"] == "the builder changed" and r6["laid"] == 4 and C6["file"] != C1["file"] and (tdc / hour / C6["file"]).exists()
             and len(seen_files) == 4 and all(f_ == C5["file"] for f_ in seen_files), (r6, C6["file"], seen_files))
         two = XT.size_named(2, "hour")
-        W = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART, ids=["A"])
+        W_named = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART, ids=["A"])
+        named_marked = two in WANTS
+        W = matrix(ds_c, "full", 0.0, two, a0c, reach2, EVERY_PART)
+        chk("A READ FOR NAMED IDS ASKS FOR NO CUBE: it needs those names' candles, not the universe", not W_named.view and not named_marked, named_marked)
         chk("A SIZE WITH NO CUBE: built through the accessor, and marked wanted for the data refresh (the marker beside where its cube will be)",
-            not W.view and cube_json(two).with_suffix(".wanted").exists() and cube_of(two) is None, (W.view, sorted(p_.name for p_ in (tdc / two).iterdir())))
+            not W.view and two in WANTS and not (tdc / two).exists() and cube_of(two) is None, (W.view, dict(WANTS)))
         three = XT.size_named(3, "hour")
         frozen_was = XT.frozen
         XT.frozen = lambda: True
@@ -2482,7 +2601,7 @@ def _rig_selftest():
         W5 = matrix(ds_c, "full", 0.0, three, day_end[2], day_start[3], EVERY_PART, ids=["A"])        # between one day's end and the next's start: no slot begins - nothing to want
         chk("A WANT IS A READER'S, FOR A SETTLED STRETCH WITH SLOTS: a proving server (the frozen world) marks nothing, the candles under way built for an ask mark nothing, "
             "and a stretch no slot begins in marks nothing",
-            not W3.view and not W4.view and W5.m == 0 and not cube_json(three).with_suffix(".wanted").exists(), sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
+            not W3.view and not W4.view and W5.m == 0 and three not in WANTS, sorted(p_.name for p_ in (tdc / three).iterdir()) if (tdc / three).exists() else "no folder")
         W6 = matrix(ds_c, "full", 0.0, "1D", int(se4[1]), int(se4[1]), EVERY_PART, ids=["A"])       # [t, t) at a kept day's end: the kept size, the end a boundary - the view branch
         W7 = matrix(ds_c, "full", 0.0, "1D", int(se4[1]), int(ss4[2]), EVERY_PART, ids=["A"])       # from one kept day's end to the next's start: no slot begins in it
         chk("AN EMPTY STRETCH IS AN EMPTY MATRIX (2026-11-03): a stretch [t, t) at a kept day's end, and one from that end to the next day's start, are views of no slot "
@@ -2490,8 +2609,9 @@ def _rig_selftest():
             W6.view and W6.m == 0 and W6.member.shape == (1, 0) and W7.view and W7.m == 0 and W7.member.shape == (1, 0), (W6.m, W6.view, W6.member.shape, W7.m, W7.view))
     finally:
         _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
-        _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
+        _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     _one_version_selftest(chk)
+    _cube_order_selftest(chk)
     return not fails
 
 

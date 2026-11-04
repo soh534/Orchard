@@ -44,9 +44,9 @@ def _again(fn):
             time.sleep(0.1)
 
 
-def open_read(path):
+def open_read(path, buffering=-1):
     """The file opened to read, in bytes, for a reader of a part of it (the caller closes it): the open is the moment a replace is met."""
-    return _again(lambda: open(path, "rb"))
+    return _again(lambda: open(path, "rb", buffering))
 
 
 def read_bytes(path):
