@@ -50,17 +50,17 @@ def verify_state(root=None):
 
 
 CACHE_ROOT = LOCAL / "cache"
-REF = CACHE_ROOT / "reference"   # what Polygon said about each name (name / type / share counts / CIK / SIC / live), each statement with its moment (reference.py; 2026-10-19, a new location: the format changed)
+REF = CACHE_ROOT / "reference2"   # what Polygon said about each name (name / type / share counts / CIK / SIC / live), each statement with its moment (reference.py; 2026-10-19, a new location: the format changed)
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
 DERIVED = LOCAL / "derived"    # REBUILT FROM THE STORE, NEVER A SOURCE: the dataset (the per-name view the server slices) and the derived caches — disposable, per machine (state-vs-data: a derived artifact does not live beside the code)
 WORLD = DERIVED / "world"      # THE WORLD (2026-10-12, the world program's step 1): the securities' facts by moment (facts.json) and the matrix of a set at a size ({size}/{set}.bin + .json), built from the store through the one accessor - a new location; securities.bin (the per-day dataset) is removed by hand once nothing runs the code that read it
-MEMBERS = CACHE_ROOT / "members"  # the curated S&P membership + GICS CSVs (git: data/sp500_*.csv), MIRRORED into the store by the ingest (sha-stamped) so every reader reads the store, never the repo file
+INDEX_LIST = CACHE_ROOT / "index_list"   # THE S&P LIST AS THE PUBLIC TABLES SAID IT, each reply as sent under its revision (index_list.py)
 ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every candle reply Polygon sent, any size, kept as sent (candles_archive.py) - what every derived form is rebuilt from
 INGEST = LOCAL / "ingest"      # THE INGEST'S OWN RECORDS (2026-10-08): the split feed and its check, the re-settle marker - what the ingest keeps beside the candle archive (the per-session day files that lived in .local/days_exact are retired: the candle store holds every security's days, built from the archive)
 KEPT = Path(os.environ.get("ORCHARD_KEPT") or DERIVED).resolve()   # THE INSTANCE'S KEPT DERIVATIONS (2026-10-31, the frozen world): what this instance computes from the data and keeps - the co-move trees, the group and lineage tables, the engine's kept runs, the kept sizes' candle files. The machine's derived data (the store's published files, the world) stays in DERIVED; ORCHARD_KEPT moves this alone, so a proving instance reads the machine's data and writes only its own
 PROVING = LOCAL / "proving"   # THE PROVING HOME (2026-10-31): what a proving instance (the suite's server, the gate's, the standing proving server) keeps of its own while it reads the machine's data as of one moment - its kept derivations (app/proving.py)
-for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, MEMBERS, WORLD, KEPT):
+for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, INDEX_LIST, WORLD, KEPT):
     _d.mkdir(parents=True, exist_ok=True)
 
 

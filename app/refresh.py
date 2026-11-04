@@ -338,10 +338,10 @@ def _passes(state, clock=_time.time, pause=1.0, stop=None):
             state["pass"] = True
             try:
                 try:
-                    import ingest
-                    ingest.ensure_members_mirror()     # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: every later line of the pass said so)
+                    import index_list
+                    index_list.refresh()               # THE S&P LIST'S PUBLIC TABLES (2026-11-04): asks the revision ids, fetches a page that moved, kept as sent; a reply that does not parse leaves the last good one. BEFORE anything derives a status from them (on a cold machine the first status threw: every later line of the pass said so)
                 except Exception as e:
-                    note_error("members mirror", e)
+                    note_error("the S&P list", e)
                 _worker()
             finally:
                 state["pass"] = False
@@ -612,6 +612,8 @@ def _selftest():
             fails.append(f"the files asked for did not reach the bring-up: {asked_files_c} {said_f}")
         if "a size" not in said_q or said_q2 is not said_q or sum("asked for, " in x for x in said_c) != 1 or not any("did not answer" in x for x in said_c):
             fails.append(f"the queue of cubes asked for: {said_q} {said_c}")
+        import index_list as _il
+        _il.refresh(_il.Hand({_il.PAGES["members"]: (1, 1, _il.members_page([("AAA", "A Co", "Energy", "1")])), _il.PAGES["changes"]: (2, 1, _il.changes_page([("January 3, 2020", "AAA", "A Co", "", "")]))}))   # the list a pass has read before its worker
         # a raised failure inside the worker lands as failed with the message
         real_sync = ingest.sync
         ingest.sync = lambda progress=None: (_ for _ in ()).throw(RuntimeError("Polygon 503 (rigged)"))
@@ -733,9 +735,9 @@ def _selftest():
     try:
         STATUS, ASKED = td / "status.json", td / "asked"
         made, t = [], [1000.0]
-        import ingest as _in
-        was_mirror, was_worker = _in.ensure_members_mirror, globals()["_worker"]
-        _in.ensure_members_mirror = lambda: None
+        import index_list as _in
+        was_mirror, was_worker = _in.refresh, globals()["_worker"]
+        _in.refresh = lambda: None
         state = {"pass": False}
         during = []
 
@@ -757,7 +759,7 @@ def _selftest():
                 t[0] += RETRY_S / 2                    # nothing asked, not yet its time
             return steps[0] >= 8
         _passes(state, clock=lambda: t[0], pause=0.0, stop=script)
-        globals()["_worker"], _in.ensure_members_mirror = was_worker, was_mirror
+        globals()["_worker"], _in.refresh = was_worker, was_mirror
         had_file = served().get("state") is not None
         ok = len(made) == 3 and all(during) and not state["pass"] and had_file
         print(("PASS  " if ok else "FAIL  ") + "ONE PASS AT A TIME: at the start, when a page load asks, at the cadence; an ask while a pass runs is that pass, half the cadence with no ask is none; the status file stands before any page asks, and served() reads it", (made, during, had_file) if not ok else "")

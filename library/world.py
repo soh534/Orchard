@@ -8,12 +8,12 @@ RIGHT, None, while its listing is active: Polygon's `active` in the reference re
 ended), and the facts the sources hold
 without a date - today's: name, type, SIC, CIK, GICS, shares, the latest TTM EPS. EACH FROM EXACTLY ONE SOURCE:
     name / type / shares / class_shares / sic / cik   Polygon reference (ref/), for every holder; the ledger's facts for a security that no longer holds its ticker
-    gics                                               data/sp500_members.csv, only names the CSV lists
+    gics                                               the public constituents table, by the security (sp500_universe.set_over), only names it lists
     kind                                               the commodity-ETF list (COMMODITIES): commodity | stock
     eps                                                QUARTERS store (EDGAR XBRL), TTM diluted (dataset_meta._eps_ttm), holders only
     earn                                               EARN store (EDGAR 8-K 2.02), holders only
     stretches / split_moments / holder                 the identity ledger (identity.py) and the split feed, by security
-    sp                                                 data/sp500_*.csv via sp500_universe, by the label on the day
+    sp                                                 the public tables and the successions, by the security (sp500_universe.set_over)
   market cap is NOT a field (shares x close, computed where it is read); the display sector is derived at load (dataset_meta.display_sector).
 Built from the identity ledger brought current over every ticker's priced sessions in the candle store (the whole-market read:
 candle_store.read_ints by scope - before a security exists, only tickers do), the split feed, the index's change list and the fact
@@ -83,7 +83,8 @@ def _facts_code():
     import identity as idn
     import kept
     import sp500_universe as spu
-    return kept.code_id(build_facts, _priced, _earn_moments, _runs, _said, idn, spu)
+    import index_list as ixl
+    return kept.code_id(build_facts, _priced, _earn_moments, _said, idn, spu, ixl)
 
 
 def _cube_code():
@@ -203,18 +204,6 @@ def _earn_moments(ticker, cal):
     return sorted(out)
 
 
-def _runs(flags):
-    """[(i, j)] the runs of True in a boolean sequence, each its first and last index."""
-    out, start = [], None
-    for i, f in enumerate(list(flags) + [False]):
-        if f and start is None:
-            start = i
-        elif not f and start is not None:
-            out.append((start, i - 1))
-            start = None
-    return out
-
-
 def _said(label, holder, ref, cal):
     """WHAT THE SOURCES SAY OF A SECURITY (the part of its record that moves one company at a time): its reference statement `ref`, its filings and its releases."""
     import dataset_meta as dm
@@ -265,8 +254,8 @@ def restate(log=print):
         label = rec["stretches"][-1][0]
         if not rec["holder"] or label not in moved:
             continue
-        ref = reference.record(label) or {}
-        if (ref.get("active") is not False) != (rec["life"][1] is None):
+        ref = reference.record(label, since=rec["stretches"][-1][1])
+        if ref is None or ref.get("active") is False or reference.listed(ref) != (rec["life"][1] is None):
             return None
         said = _said(label, True, ref, cal)
         if any(rec.get(k) != v for k, v in said.items()):
@@ -284,7 +273,7 @@ def restate(log=print):
 
 def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None):
     """THE FACTS BUILD: the identity ledger brought current (identity.sync), the records (identity.records), the splits assigned
-    (identity.assign_splits, the price guard on the store's closes), the index's membership by the label on the day, the reference and
+    (identity.assign_splits, the price guard on the store's closes), the index's membership by the security (sp500_universe.set_over), the reference and
     filing facts - each security's facts by moment, written to facts.json atomically. Raises ingest.StoreIncomplete when the store lacks
     sessions its calendar names, IdentityIncomplete when the ledger could not be completed (the next pass asks again)."""
     import identity as idn
@@ -334,14 +323,14 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if not r['holder'])} no longer holding their ticker, "
         f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records if r['splits'])} with splits) in {time.time() - t0:.0f}s")
 
-    sp = set(spu.universe())                                                   # dash-form, survivorship-free S&P (any member ever)
-    meta = spu.members_frame().copy()
-    meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False)
-    meta = meta.set_index("sym")
-    sp_now = set(meta.index)
+    meta = spu.members_frame().set_index("sym")
     comm = set(COMMODITIES)
-    import pandas as pd
-    in_sp_by_session = [spu.members_asof(d) for d in pd.to_datetime(sessions)]   # the index's members on each session (frozensets, dash form)
+    carried, began = {}, {}                                                    # who carried each ticker when, in moments: what the list's rows are resolved through; and the moment each security began to carry the ticker it holds now
+    for R in records:
+        for pc, span in zip(R["pieces"], XT.stretches(cal, [(pc["from"], pc["to"]) for pc in R["pieces"]])):
+            carried.setdefault(pc["ticker"], []).append((span[0], span[1], R["id"]))
+            began[R["id"]] = span[0]
+    the_set = spu.set_over(carried, cal, number_of={R["id"]: (R.get("facts") or {}).get("cik") for R in records})   # THE SET FOLLOWS THE SECURITY (2026-11-04): membership is a fact about a security at a moment, the list only spells it with a ticker
     session_spans = XT.stretches(cal, [(d, d) for d in sessions])              # each session's trading day as moments
     out = []
     missing_ref = 0
@@ -350,38 +339,32 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         t = R["id"]
         label = R["pieces"][-1]["ticker"]
         holder = R["holder"]
-        flags = [False] * len(sessions)
         lo_all = hi_all = None
-        for pc in R["pieces"]:                                                 # membership is a fact about the LABEL on the day: L3 was in the index as LLL, whoever carries LLL now
+        for pc in R["pieces"]:
             lo, hi = at[pc["from"]], at[pc["to"]]
             jx, _cl = closes_by.get(pc["ticker"], (np.empty(0, dtype=np.int64), np.empty(0)))
             mine = jx[(jx >= lo) & (jx <= hi)]
             if len(mine):
                 lo_all = int(mine[0]) if lo_all is None else min(lo_all, int(mine[0]))
                 hi_all = int(mine[-1]) if hi_all is None else max(hi_all, int(mine[-1]))
-            if pc["ticker"] in sp:
-                for j in range(lo, hi + 1):
-                    if pc["ticker"] in in_sp_by_session[j]:
-                        flags[j] = True
         if lo_all is None:
             continue                                                           # no priced session: no security in the world
-        if holder:
-            ref = reference.record(label)                                     # what Polygon said, each fact the newest statement of it (2026-10-19)
-            if ref is None:
-                missing_ref += 1
-                ref = {}
-        else:                                                                  # a security that no longer holds its ticker: its facts are the ledger's; nothing keyed by the ticker is the holder's
+        ref = reference.record(label, since=began[t]) if holder else None     # what Polygon said of this security, each fact the newest statement of it (2026-10-19)
+        if holder and ref is None:
+            missing_ref += 1
+        listed = holder and (ref is None or reference.listed(ref))
+        if not holder or ref is None or ref.get("active") is False:            # a security that no longer holds its ticker, or a ticker with no live listing, whose reply is about whoever held it before (AT, Atlantic Power's name on a new ETF): its facts are the ledger's answers, by date; nothing keyed by the ticker is the holder's
             idf = R.get("facts") or {}
             ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
-        alive = holder and ref.get("active") is not False                     # THE LIFE IS OPEN TO THE RIGHT WHILE THE LISTING IS ACTIVE (2026-10-13): the reference record's `active` (the newest statement's: the detail endpoint answered - a delisted name's does not; the ingest re-checks an active name every FACTS_REFRESH_DAYS); a holder the store has no statement for is taken as living; a security whose ticker a later one carries has ended
+        alive = listed
         split_spans = XT.stretches(cal, [(first, first) for first, _f in R["splits"]])
         out.append({"t": t, "holder": holder, **_said(label, holder, ref, cal),
-                    "gics": str(meta.at[label, "GICS Sector"]) if (holder and label in sp_now) else None,
+                    "gics": str(meta.at[the_set["written"][t].sym, "GICS Sector"]) if t in the_set["written"] else None,
                     "kind": "commodity" if (holder and label in comm) else "stock",
                     "sec": (R.get("facts") or {}).get("figi"),
                     "stretches": [[pc["ticker"], s, e] for pc, (s, e) in zip(R["pieces"], XT.stretches(cal, [(pc["from"], pc["to"]) for pc in R["pieces"]]))],
                     "split_moments": [[s, float(factor)] for (s, _e), (_first, factor) in zip(split_spans, R["splits"]) if factor != 1.0],
-                    "sp": [[session_spans[i][0], session_spans[j][1]] for i, j in _runs(flags)],
+                    "sp": [[max(a, session_spans[lo_all][0]), session_spans[hi_all][1] if b is None else min(b, session_spans[hi_all][1])] for a, b in the_set["runs"].get(t, ()) if a <= session_spans[hi_all][1] and (b is None or b >= session_spans[lo_all][0])],
                     "life": [session_spans[lo_all][0], None if alive else session_spans[hi_all][1]]})
         if n % 4000 == 0:
             log(f"  {n}/{len(records)} ({time.time() - t0:.0f}s)")
@@ -389,7 +372,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     facts = {"built": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": _facts_code(), "through": sessions[-1], "sessions_n": len(sessions),
              "span": [session_spans[0][0], session_spans[-1][1]],              # the stretch of moments the facts cover: the trading days priced in the store
              "from": {"store_changed_at": cstore.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0},
-             "coverage": _coverage(out, {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej]}),
+             "coverage": _coverage(out, {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej], "set_unresolved": the_set["unresolved"], "set_unheld": the_set["unheld"], "set_other_number": the_set["other_number"]}),
              "securities": out}
     _write_facts(facts, asked_at)
     log(f"wrote {facts_path().name}: {len(out)} securities through {sessions[-1]} (ref missing {missing_ref}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
@@ -1605,7 +1588,8 @@ def stale(root=None):
         return ("facts", "the builder changed")
     if paths.CORRECTIONS.exists() and paths.CORRECTIONS.stat().st_mtime > fm:
         return ("facts", "a confirmed correction")
-    if _newest_mtime(paths.MEMBERS, lambda n: n.endswith(".csv")) > fm:
+    import sp500_universe as spu
+    if max(_newest_mtime(paths.INDEX_LIST, lambda n: n.endswith(".json")), spu.SUCCESSIONS.stat().st_mtime if spu.SUCCESSIONS.exists() else 0.0) > fm:
         return ("facts", "the index's list moved")
     changed = candle_store.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0
     if changed > fm:
@@ -1653,10 +1637,10 @@ def build(log=print, progress=None, fetch=None, root=None):
 # ---------------------------------------------------------------- rigs --------------------------------------------------------------
 def _provenance_selftest(sample=400):
     """THE PROVENANCE RIG on the built facts - one source per field, asserted, not believed: name / type / shares / sic / cik == the ref/
-    record's (or null without one) for every sampled holder; gics == the CSV's for names it lists, null elsewhere; a security that no
+    record's (or null without one) for every sampled holder; gics == the constituents table's for names it lists, null elsewhere; a security that no
     longer holds its ticker carries none of the holder's eps / earnings / gics; no market cap and no sector in the file; the stretches,
     splits, memberships and releases are moments (whole nanoseconds), each stretch's start before its end; a life begins at a moment and
-    is open to the right exactly when the security holds its ticker and its reference record does not say the listing is inactive
+    is open to the right exactly when the security holds its ticker and the reference lists it on an exchange (reference.listed)
     (Sealed Air, taken private in April 2026, ended); coverage counts agree."""
     import random
     import dataset_meta as dm
@@ -1666,7 +1650,7 @@ def _provenance_selftest(sample=400):
     assert (col + '"]') not in src and ("'" + col + "']") not in src, "world.py indexes the CSV name column"
     facts = load_facts()
     recs = facts["securities"]
-    meta = spu.members_frame().copy(); meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False); meta = meta.set_index("sym")
+    sectors = set(spu.members_frame()["GICS Sector"])
     rng = random.Random(7)
     picks = rng.sample(recs, min(sample, len(recs))) + [r for r in recs if r["holder"] and r["stretches"][-1][0] in ("AAPL", "SPCX", "BRK-B", "GLD", "SEE")]
     fails = []
@@ -1691,18 +1675,18 @@ def _provenance_selftest(sample=400):
             if r.get("eps") is not None or r.get("earn") or r.get("gics") is not None:
                 fails.append(f"{t}: a security that no longer holds its ticker carries the holder's eps / earnings / gics")
             continue
-        ref = reference.record(label) or {}
-        cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
-        want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
-                "shares": float(cs) if cs else None, "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None}
-        for k, v in want.items():
-            if r.get(k) != v:
-                fails.append(f"{t}: {k} = {r.get(k)!r}, ref says {v!r}")
-        if (life[1] is None) != (ref.get("active") is not False):
-            fails.append(f"{t}: the life is {'open' if life[1] is None else 'ended'} but the reference record says active = {ref.get('active')!r}")
-        g = str(meta.at[label, "GICS Sector"]) if label in meta.index else None
-        if r.get("gics") != g:
-            fails.append(f"{t}: gics = {r.get('gics')!r}, CSV says {g!r}")
+        ref = reference.record(label, since=r["stretches"][-1][1])
+        if ref is not None and ref["active"] is not False:             # a live listing's facts are its reference's; any other's the ledger's answers, by date
+            cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
+            want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
+                    "shares": float(cs) if cs else None, "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None}
+            for k, v in want.items():
+                if r.get(k) != v:
+                    fails.append(f"{t}: {k} = {r.get(k)!r}, ref says {v!r}")
+        if (life[1] is None) != (ref is None or reference.listed(ref)):
+            fails.append(f"{t}: the life is {'open' if life[1] is None else 'ended'} but the reference record says {ref!r}")
+        if r.get("gics") is not None and r["gics"] not in sectors:
+            fails.append(f"{t}: gics = {r.get('gics')!r}, a sector the list does not name")
     cov = facts.get("coverage") or {}
     for k in ("shares", "type", "gics", "sic", "eps"):
         n = sum(1 for r in recs if r.get(k) is not None)
@@ -2064,7 +2048,7 @@ def _rig_selftest():
         for t5 in "AB":
             (d5 / (t5 + ".json")).write_text("{}", encoding="utf-8")
             os.utime(d5 / (t5 + ".json"), (1000.0, 1000.0))
-    reference.record = lambda t5: (read5.append(t5), said5.get(t5))[1]
+    reference.record = lambda t5, since=None: (read5.append(t5), said5.get(t5))[1]
     _dm5._eps_ttm = lambda t5: {"A": 1.0, "B": 2.0}[t5]
     _dm5.company_shares = lambda w5, c5: w5
     globals()["_earn_moments"] = lambda t5, c5: []
@@ -2077,18 +2061,22 @@ def _rig_selftest():
     try:
         facts_path().write_text(json.dumps(f5), encoding="utf-8")
         os.utime(facts_path(), (5000.0, 5000.0))
-        members_was5, corrections_was5 = paths.MEMBERS, paths.CORRECTIONS
+        members_was5, corrections_was5 = paths.INDEX_LIST, paths.CORRECTIONS
         try:
-            paths.MEMBERS, paths.CORRECTIONS = td5 / "members", td5 / "no corrections"
-            paths.MEMBERS.mkdir()
-            (paths.MEMBERS / "sp500_changes.csv").write_text("date,added,removed\n", encoding="utf-8")
-            os.utime(paths.MEMBERS / "sp500_changes.csv", (4000.0, 4000.0))
+            paths.INDEX_LIST, paths.CORRECTIONS = td5 / "members", td5 / "no corrections"
+            import sp500_universe as spu5
+            succ_was5 = spu5.SUCCESSIONS
+            spu5.SUCCESSIONS = td5 / "no successions"
+            paths.INDEX_LIST.mkdir()
+            (paths.INDEX_LIST / "members~1.json").write_text("{}", encoding="utf-8")
+            os.utime(paths.INDEX_LIST / "members~1.json", (4000.0, 4000.0))
             listed_before = stale()
-            os.utime(paths.MEMBERS / "sp500_changes.csv", (6000.0, 6000.0))
+            os.utime(paths.INDEX_LIST / "members~1.json", (6000.0, 6000.0))
             listed_after = stale()
         finally:
-            paths.MEMBERS, paths.CORRECTIONS = members_was5, corrections_was5
-        chk("THE INDEX'S LIST MOVED, as the store mirrors it: the facts are stale by that reason (a set's rows are what they read); older than the facts, it is no reason",
+            paths.INDEX_LIST, paths.CORRECTIONS = members_was5, corrections_was5
+            spu5.SUCCESSIONS = succ_was5
+        chk("THE INDEX'S LIST MOVED, a new reply of the public tables: the facts are stale by that reason (a set's rows are what they read); older than the facts, it is no reason",
             listed_after == ("facts", "the index's list moved") and listed_before != listed_after, (listed_before, listed_after))
         none_moved = restate(lambda *_: None)
         built0 = load_facts()["built"]
@@ -2121,7 +2109,7 @@ def _rig_selftest():
         chk("...THE BUILD RESTATES INSTEAD OF BUILDING: no whole build, the one lock taken and let go, what it restated said", not full5 and "restated" in r5 and "built_facts" not in r5 and (td5 / "build.lock").exists(), r5)
         asked5 = []
 
-        def moving_record(t5):
+        def moving_record(t5, since=None):
             asked5.append(t5)
             os.utime(paths.REF / "B.json", (time.time() + 50, time.time() + 50))           # a statement lands while the facts are being stated
             return said5.get(t5)
@@ -2263,10 +2251,10 @@ def _rig_selftest():
     facts_code_moved = _facts_code()
     idn_.records = records_was
     import sp500_universe as spu_
-    asof_was = spu_.members_asof
-    spu_.members_asof = lambda *a_, **k_: None
+    asof_was = spu_.set_over
+    spu_.set_over = lambda *a_, **k_: None
     facts_code_index = _facts_code()
-    spu_.members_asof = asof_was
+    spu_.set_over = asof_was
     chk("THE LEDGER DECIDES WHO A RECORD IS AND THE INDEX'S RULE WHO IS IN IT: a change of either's code moves the facts' code, so the next pass builds the facts and only the rows they moved are laid again",
         facts_code_moved != facts_code_ and facts_code_index != facts_code_ and _facts_code() == facts_code_)
     here_ = (_cube_code(), _facts_code())

@@ -74,7 +74,7 @@ gitignored `.local/`; `ORCHARD_LOCAL` relocates it):
   is ~2,160 missing sessions; one session behind is 1 — the same path.
 - **`researchv2/build_dataset.py`** — assembles **`viz/dataset.bin`** (+ manifest) from
   the day store: every US-listed name (~24k), splice-repaired prices + per-day S&P
-  membership (`data/sp500_changes.csv` via `sp500_universe.py`) + metadata (Polygon
+  membership (`data/sp500_list_changes.csv` via `sp500_universe.py`) + metadata (Polygon
   reference, EDGAR earnings dates, EPS). Refuses honestly (`StoreIncomplete`) when the
   store lacks a session. Universes (S&P / $50M expanded / full) are FILTERS the server
   applies at query time — nothing is baked in.

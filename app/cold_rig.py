@@ -21,7 +21,7 @@ untouched), and it asserts the two shapes that matter:
                              broken rig.
 
 Run: python cold_rig.py   (a few seconds; nothing outside the temp dir is read or written except the
-git-tracked S&P CSVs, which are copied in read-only).
+curated successions, read only; the S&P list's pages are a hand fetcher's).
 """
 
 import os
@@ -72,12 +72,13 @@ def main():
     import sp500_universe as spu
     try:
         spu.universe()
-        check(False, "a reader that arrives before the membership mirror fails loudly")
+        check(False, "a reader that arrives before the S&P list fails loudly")
     except RuntimeError as e:
-        check("ensure_members_mirror" in str(e), "a reader that arrives before the membership mirror fails loudly",
+        check("index_list.refresh" in str(e), "a reader that arrives before the S&P list fails loudly",
               "and names its writer")
-    ingest.ensure_members_mirror()                               # what every launch does first (refresh.main)
-    check((paths.MEMBERS / "sp500_members.csv").exists() and spu.universe(), "the mirror lands and the universe reads")
+    import index_list as ixl
+    ixl.refresh(ixl.Hand({ixl.PAGES["members"]: (1, 1, ixl.members_page([("AAA", "A Co", "Energy", "1")])), ixl.PAGES["changes"]: (2, 1, ixl.changes_page([("January 3, 2020", "AAA", "A Co", "", "")]))}))   # what every pass does first (refresh._passes)
+    check(spu.universe(), "the list's replies land and the universe reads")
     import dataset_query as dq
     try:
         ingest.sessions()

@@ -50,7 +50,7 @@ import reference
 import polygon_fetch as pf
 import candles_archive as arc
 import candle_store as cstore
-from paths import ARCHIVE, DERIVED, INGEST, REF, MEMBERS, fact_file, fact_ticker
+from paths import ARCHIVE, DERIVED, INGEST, REF, INDEX_LIST, fact_file, fact_ticker
 
 START = "2018-01-01"
 PARALLEL = 8                                    # grouped-daily calls in flight (the paid plan has no cap; be civil)
@@ -65,7 +65,7 @@ RECHECK_RECENT_S = 3600
 RECHECK_DAYS = 30                              # every older month (a session for the whole market) asked again once this many days since its last ask
 CANDLE_PASS_BUDGET = 600                       # s: a pass asks for candles at most this long - the daily sync is never held behind a long fill; the next pass derives the rest again
 ABORT_AFTER = 5                                 # consecutive fetch failures that end this pass (network down: don't hammer 2,000 calls)
-FACTS_REFRESH_DAYS = 30                         # an ACTIVE name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
+FACTS_REFRESH_DAYS = 30                         # a name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
 
 _lock = threading.Lock()                        # one sync at a time per process
 _unposted = {}                                  # (root, date) -> last attempt: a session Polygon had no bars for yet
@@ -120,7 +120,7 @@ class Polygon:
             if e.code != 404:
                 raise
             rs = []
-        return (rs[0] if rs else {}), False            # {} = Polygon knows nothing about this symbol: an honest all-null record, written once (never re-asked)
+        return (rs[0] if rs else {}), False            # {} = Polygon knows nothing about this symbol yet: asked again at the next pass (_sync_facts)
 
     def identity(self, ticker, date):
         """WHO THIS TICKER WAS ON A DATE (identity.py, 2026-09-22): Polygon's detail record as of that day - the security's id
@@ -162,12 +162,12 @@ def calendar(through=None):
 
 
 def places(root=None):
-    """Where the ingest's root keeps its parts: (the candle archive, the candle store, the reference facts, the S&P mirror) - the
+    """Where the ingest's root keeps its parts: (the candle archive, the candle store, the reference facts, the S&P list's replies) - the
     machine's (paths) for the ingest's own folder, beside a rig's temporary root otherwise."""
     root = Path(root or INGEST)
     if root == Path(INGEST):
-        return Path(ARCHIVE), Path(DERIVED) / "store", Path(REF), Path(MEMBERS)
-    return root.parent / "candles_archive", root.parent / "derived" / "store", root.parent / "cache" / Path(REF).name, root.parent / "cache" / "members"
+        return Path(ARCHIVE), Path(DERIVED) / "store", Path(REF), Path(INDEX_LIST)
+    return root.parent / "candles_archive", root.parent / "derived" / "store", root.parent / "cache" / Path(REF).name, root.parent / "cache" / Path(INDEX_LIST).name
 
 
 def store_status(root=None, target=None):
@@ -216,34 +216,6 @@ def _tickers_index(root, fresh=()):
     return sorted(t.replace(".", "-") for t in st["tickers"])
 
 
-def ensure_members_mirror(root=None):
-    """0. THE CURATED FILES: data/sp500_members.csv + data/sp500_changes.csv (git — S&P membership, its add/remove
-    history, GICS; the one source nobody sells) are MIRRORED into the store, sha-stamped, so every reader (the build,
-    sp500_universe, the studies) reads the store and never the repo file — the same source -> store road as a vendor
-    payload. Re-copied only when the repo file changed (a refreshed membership list lands with the next pass)."""
-    import hashlib
-    import shutil
-    root = Path(root or INGEST)
-    src = Path(__file__).resolve().parent / "data"
-    dst = places(root)[3]
-    dst.mkdir(parents=True, exist_ok=True)
-    meta = _read_json(dst / "meta.json", {})
-    changed = False
-    for fn in ("sp500_members.csv", "sp500_changes.csv"):
-        f = src / fn
-        if not f.exists():
-            continue
-        sha = hashlib.sha1(f.read_bytes()).hexdigest()
-        if meta.get(fn) != sha or not (dst / fn).exists():
-            fileio.write_bytes(dst / fn, f.read_bytes())
-            meta[fn] = sha
-            changed = True
-    if changed:
-        meta["mirrored"] = dt.datetime.now().isoformat(timespec="seconds")
-        fileio.write_json(dst / "meta.json", meta)
-    return changed
-
-
 def fact_universe():
     """The names whose EDGAR facts the ingest OWNS (earnings dates, quarterly filings): the survivorship-free S&P
     universe (every point-in-time member) + the watchlist names — what the cross-sectional views read
@@ -285,7 +257,7 @@ def _fetch_ref(fetch, t, ref, now):
     across every class, incl. non-float - populated for ~6k issuers), class_shares (this listing's own count - the whole for a single-class
     issuer or a fund), cik, sic, and whether the detail endpoint answered (the listing live). The dataset's `shares` is DERIVED from the two
     counts by ONE function (dataset_meta.company_shares). A name Polygon knows nothing about (neither endpoint answers) is one statement
-    saying nothing, not live: present, never asked again."""
+    saying nothing, not live, asked again at every pass while it trades, until it says something (_sync_facts)."""
     raw, active = fetch.reference(t)
     return reference.keep(ref, t, reference.statement(raw, active, reference.moment_of(now)), now)
 
@@ -295,6 +267,13 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
     names' records after FACTS_REFRESH_DAYS) — the same contract prices got: expected − present = the work,
     a few in flight, one atomic file each, resumable, progress in real counts, consecutive failures abort the pass."""
     tickers = _tickers_index(root, fresh)
+    store = places(root)[1]
+    held = cstore.market_state("1D", store)["held"]
+    newest, cal = max(held, default=None), XT.Calendar.xnys()
+
+    def trades_now(t):                                                # its newest candle is in the store's newest session
+        rows = cstore.read_ints("1D", t.replace("-", "."), store)
+        return len(rows) > 0 and cal.session_of(int(rows[-1, cstore.FIELDS.index("end")]))[0] == newest
     present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json") and not f.startswith("_")} if ref.exists() else set()   # the index is bookkeeping, not a record
     missing = [t for t in tickers if t not in present]
     stale = []
@@ -304,8 +283,10 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
             if r is None:
                 stale.append(t)                                       # unreadable -> re-fetch
                 continue
-            if r["active"] and _due(fs.checked_at(ref, t), now, FACTS_REFRESH_DAYS * 86400):   # WHEN it was last checked lives beside the facts (2026-09-08), never in the record
-                stale.append(t)                                       # a delisted name never changes: fetched once, never again
+            if not any(r[f] for f in reference.FACTS) and trades_now(t):   # AN EMPTY ANSWER IS NOT A FACT (2026-11-04: VMRK and SKYD were asked on their first day, before Polygon had them, and kept no name): one still trading has a statement to come, and a repeat writes nothing; ANTM, gone from the source and the market, waits for the cadence below like any other
+                stale.append(t)
+            elif _due(fs.checked_at(ref, t), now, FACTS_REFRESH_DAYS * 86400):   # WHEN it was last checked lives beside the facts (2026-09-08), never in the record. A ticker not live today can be a new listing's tomorrow (AT, AZR, CHIP: a stranger's old name kept for months)
+                stale.append(t)
     todo = missing + stale
     fx = {"expected": len(tickers), "present": len(tickers) - len(missing), "missing": len(missing), "stale": len(stale),
           "fetched": 0, "errors": 0}
@@ -380,11 +361,6 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     rep = {"target": str(target), "fetched": 0, "unposted": [], "errors": [], "resettled": 0, "splits": [],
            "changed": False, "aborted": False, "started": now.isoformat(timespec="seconds")}
     store = places(root)[1]
-    try:
-        if ensure_members_mirror(root):
-            rep["changed"] = True                                     # a refreshed membership list -> the dataset rebuilds (in_sp / gics)
-    except Exception as e:
-        rep["errors"].append(f"members mirror: {str(e)[:160]}")
 
     expected = calendar(target)                                       # 1. THE CALENDAR: the exchange's sessions through the target (exchange_time)
     cal = XT.Calendar.xnys()
@@ -1028,7 +1004,7 @@ def _selftest():
         # ---- THE FACTS (the reference store under the same contract) — a fresh root, sessions first
         td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td's reference store
         root2 = td2 / "days"
-        ref2 = places(root2)[2]                                       # sync() derives it from the root: <local>/days <-> <local>/cache/reference
+        ref2 = places(root2)[2]                                       # sync() derives it from the root: <local>/days <-> <local>/cache/reference2
         fk = _Fake(S)
         n0 = dt.datetime(2020, 1, 17, 18, 0, 0)
         # (f0) sessions incomplete (a hole the feed has not posted, not at the end: missing) -> facts are NOT attempted
@@ -1082,13 +1058,29 @@ def _selftest():
         fk.calls.clear()
         rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=5 * UNPOSTED_COOLDOWN), target=tgt)
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
-        if asked != ["AAA"] or rep["facts"]["stale"] != 1:
-            fails.append(f"staleness pass asked for {asked} (stale {rep['facts']['stale']}), expected AAA only (BBB fresh, CCC delisted)")
+        if asked != ["AAA", "CCC"] or rep["facts"]["stale"] != 2:
+            fails.append(f"staleness pass asked for {asked} (stale {rep['facts']['stale']}), expected AAA and CCC, each last checked long ago, delisted or not: a ticker not live today can be a new listing's tomorrow (BBB fresh)")
+        said_bbb = fact_file(ref2, "BBB").read_text()
+        fact_file(ref2, "BBB").unlink()
+        reference.keep(ref2, "BBB", reference.statement({}, False, reference.moment_of(n0)), n0)
+        _fsm.flush_checked(ref2)
+        fk.calls.clear()
+        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=6 * UNPOSTED_COOLDOWN), target=tgt)
+        if "BBB" not in [c[1] for c in fk.calls if c[0] == "ref"]:
+            fails.append("AN EMPTY ANSWER IS NOT A FACT: a name that states nothing, checked a moment ago, is asked again at the next pass while it trades")
+        last_of = cstore.read_ints
+        cstore.read_ints = lambda size, scope, root_=None: last_of(size, scope, root_)[:-1]                       # BBB with no candle in the store's newest session
+        fk.calls.clear()
+        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=6 * UNPOSTED_COOLDOWN), target=tgt)
+        cstore.read_ints = last_of
+        if "BBB" in [c[1] for c in fk.calls if c[0] == "ref"]:
+            fails.append("...and one that has stopped trading waits for the cadence: the source will not name it at the next pass")
+        fact_file(ref2, "BBB").write_text(said_bbb)
         # (f5) the shape: the file keeps statements (each its moments, the detail endpoint's answer and exactly the one-source facts - no
         #      mcap, no sic_desc); the record derived from them is those facts and whether the listing is live
         st_ = json.loads(fact_file(ref2, "AAA").read_text())["said"][-1]
-        if set(st_) != {"at", "asked", "detail", "facts"} or set(st_["facts"]) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic"} \
-                or set(reference.record("AAA", ref2)) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic", "active"}:
+        if set(st_) != {"at", "asked", "detail", "facts"} or set(st_["facts"]) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic", "exchange"} \
+                or set(reference.record("AAA", ref2)) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic", "exchange", "active"}:
             fails.append(f"reference statement / record fields: {st_} {reference.record('AAA', ref2)}")
         # (f6) A SHARE COUNT IS A FACT ON A DATE (2026-10-19): a re-check whose reply no longer states the counts keeps them (the blank
         #      kept as said); a re-check that says the same leaves the file untouched
