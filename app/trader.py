@@ -409,11 +409,13 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
         return "done already"
     if st.status == "removed" and not st.positions:              # REMOVED IS THE TRADER'S UNTIL FLAT (2026-10-02): its sells at the next open are placed and settled; gone once it holds nothing
         return "removed"
+    end = day_end(t)                                                  # the moment t's candle is complete: the pick, the window and the next open are judged from it
     # 2. settle: what filled on t
     ledger0 = L.read(root, book.name)
     for f in broker.settle(t):
         L.append(root, book.name, _fill_rec(book, f, ledger0, t))
         log("[%s %s] fill %s %d %s @ %.4f (%s)" % (book.name, t, f.side, f.qty, f.ticker, f.price, f.why))
+    slips_owed(book, end, data, root, log)
     st = L.replay(book.name, book.capital, L.read(root, book.name))
     mine = st.by_ticker()                                             # by ticker: a mix book's lots of one name summed - the broker's own view (2026-10-25)
     theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}   # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): the account's position less what the other books on it hold is this book's
@@ -424,7 +426,6 @@ def cycle(book, t, broker, data, root, at, names_of=None, log=say, others=None):
         log("[%s %s] positions differ: ledger %s, broker %s - the close waits; the reconcile's rule decides (the view's lag allowed, halted the second round)" % (book.name, t, mine, theirs))
         return "positions differ - waiting"
     # 3. pick (a book of one strategy; a mix's sleeves choose among their universes at every moment) - and a mix book's money
-    end = day_end(t)                                                  # the moment t's candle is complete: the pick, the window and the next open are judged from it
     if book.mix is not None:
         st = mix_money(book, st, t, end, root, log=log)               # the night's interest (sim), the reset when due - records before the orders (2026-10-25)
     if book.mix is None and st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
@@ -586,6 +587,8 @@ def fills_round(books_, brokers, root, t=None, broker_of=None, log=say, gw=True,
             out[book.name] = n
             if hasattr(broker_of(book), "resting"):                # THE RECONCILE ROUND (2026-09-29): after the fills, the orders and the positions against the broker
                 try:
+                    if hasattr(broker_of(book), "order_ends"):
+                        opening_orders(book, broker_of(book), root, at, log)
                     word = reconcile_book(book, broker_of(book), root, t, A.others_holdings(books_, root, book), log, traded=traded_today(books_, root, book, t), at=at)
                     if word and word != "in sync":
                         out[book.name + ":sync"] = word
@@ -681,6 +684,111 @@ def replaceable(intent, names, filled, held, judged=(), fills=None):
             continue
         out.append(B.Order(**dict(od, qty=int(od["qty"]) - done)) if done else B.Order(**od))
     return out
+
+
+def resent_coid(coid):
+    """The client id of an order sent in an opening order's place: one client id per submission, its why still last."""
+    head, why = coid.rsplit("_", 1)
+    return head + "r_" + why
+
+
+def opening_orders(book, broker, root, at, log=say):
+    """THE PAPER BOOK AT A LATE OPEN (2026-11-04, from a trace of 11-02: IBKR's paper side cancels an opening order ~30 s after the bell when the name's auction has
+    not printed; a real account's waits for it): the last orders record's opening orders past their bell, unfilled in the ledger and with no end recorded, are read at IBKR. An end is
+    written to the ledger with IBKR's reason. A cancel by its system for a late auction is answered once with a market order for the day, the ledger first and then the broker: a failure
+    between them leaves an order of unknown state and never a second one, and resent orders are IBKR's to finish (reconcile.standing). Any other end (a cancel of ours has no system's
+    reason) is only said, as is one read after the session's close. A halted book sends nothing; a book not running sends no buy. Returns whether IBKR still works one of them."""
+    recs = L.read(root, book.name)
+    last = L.last_orders(recs)
+    if last is None or "at" not in last:
+        return False
+    bell, shut = XT.next_session(XT.Calendar.xnys(), XT.stamped(last["at"]))   # the session a next-open order placed at that moment belongs to: its open and its close
+    now = XT.stamped(at)
+    if now < bell:
+        return False
+    filled = {r.get("coid") for r in recs if r["kind"] == "fill"}
+    over = {r["coid"] for r in recs if r["kind"] == "order_end"}
+    todo = [od for od in last["orders"] if od["type"] == "MOO" and od["coid"] not in filled and od["coid"] not in over]
+    if not todo:
+        return False
+    words = broker.order_ends([od["coid"] for od in todo])
+    st = L.replay(book.name, book.capital, recs)
+    working = False
+    for od in todo:
+        w = words.get(od["coid"])
+        if w is None or w["filled"]:
+            continue                                                  # no word, or filled: the executions say which
+        if w["status"].lower() not in ("cancelled", "inactive"):
+            working = True
+            continue
+        L.append(root, book.name, {"t": last["for"], "kind": "order_end", "coid": od["coid"], "ticker": od["ticker"], "side": od["side"], "qty": od["qty"], "status": w["status"], "reason": w["reason"], "at": at})
+        log("[%s %s] %s %d %s: IBKR ended its opening order (%s)" % (book.name, last["for"], od["side"], od["qty"], od["ticker"], w["reason"] or w["status"]))
+        if not w["late_open"]:
+            continue
+        if now >= shut or st.status == "halted" or (st.status != "running" and od["side"] == "BUY"):
+            log("[%s %s] %s not sent again: %s" % (book.name, last["for"], od["ticker"], "the session is over" if now >= shut else "the book is " + st.status))
+            continue
+        order = dict(od, type="MKT", coid=resent_coid(od["coid"]))
+        L.append(root, book.name, {"t": last["for"], "kind": "resend", "of": od["coid"], "order": order, "reason": w["reason"], "at": at})
+        try:
+            broker.send(last["for"], B.Order(**order))
+            log("[%s %s] sent again at the market: %s %d %s" % (book.name, last["for"], od["side"], od["qty"], od["ticker"]))
+        except Exception as ex:
+            L.append(root, book.name, {"t": last["for"], "kind": "resend_failed", "of": od["coid"], "reason": "%s: %s" % (type(ex).__name__, str(ex)[:300]), "at": at})
+            log("[%s %s] %s: the market order's sending failed, its state not known, never sent twice: %s" % (book.name, last["for"], od["ticker"], str(ex)[:200]))
+    return working
+
+
+def slips_owed(book, end, data, root, log=say):
+    """A RE-SENT FILL'S SLIP AGAINST THE OFFICIAL OPEN (2026-11-04): each order sent in an opening order's place, filled and with no slip recorded, whose session's candle the data holds as
+    of the moment `end`: the mean of its fills against that candle's open, % - positive is worse: paid above it, or sold below it. A record, once."""
+    recs = L.read(root, book.name)
+    done = {r["coid"] for r in recs if r["kind"] == "slip"}
+    owed = [r for r in recs if r["kind"] == "resend" and r["order"]["coid"] not in done]
+    if not owed:
+        return
+    import timeline as TL
+    door = TL.Door(TL.Clock(end), data(), XT.Calendar.xnys())
+    for r in owed:
+        od = r["order"]
+        fills = [f for f in recs if f["kind"] == "fill" and f.get("coid") == od["coid"]]
+        if not fills:
+            continue
+        sent_at = XT.stamped(r["at"])
+        bars = door.candles(od["ticker"], XT.size_named(1, "day"))
+        bar = next((bars[i] for i in range(len(bars) - 1, -1, -1) if bars[i]["t"] <= sent_at < bars[i]["t_end"]), None)
+        if bar is None or not bar["o"]:
+            continue
+        qty = sum(int(f["qty"]) for f in fills)
+        price = sum(int(f["qty"]) * float(f["price"]) for f in fills) / qty
+        slip = (price / float(bar["o"]) - 1.0) * 100.0 * (1.0 if od["side"] == "BUY" else -1.0)
+        L.append(root, book.name, {"t": r["t"], "kind": "slip", "coid": od["coid"], "ticker": od["ticker"], "open": float(bar["o"]), "price": price, "slip": slip})
+        log("[%s %s] %s %d %s: filled %.4f against the official open %.4f: %+.2f %%" % (book.name, r["t"], od["side"], qty, od["ticker"], price, float(bar["o"]), slip))
+
+
+WATCH_SECS = 5                                                         # how often IBKR's word is read while it works an opening order past its bell
+ROUND_SECS = 120
+
+
+def between_rounds(books_, brokers, root, log=say, sleep=time.sleep):
+    """THE WAIT BETWEEN ROUNDS (2026-11-04, THE PAPER BOOK AT A LATE OPEN: a cancel answered at the next round was minutes late): a round's wait, woken at the bell, and while IBKR works an
+    opening order its word is read at once and again, so a late auction's cancel is answered within seconds. The rounds keep everything else."""
+    cal = XT.Calendar.xnys()
+    end = XT.now_ns() + ROUND_SECS * XT.NS
+    while True:
+        now = XT.now_ns()
+        if now >= end:
+            return
+        working = False
+        for book in books_:
+            if book.mode in ("ibkr-paper", "ibkr-live") and not B.is_mirror(book):
+                try:
+                    working = opening_orders(book, make_broker(book, brokers, root), root, XT.stamp(XT.now()), log) or working
+                except Exception as ex:
+                    log("[%s] the opening orders' word: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+        bell = XT.next_session(cal, now)
+        wake = now + WATCH_SECS * XT.NS if working else min(end, int(bell[0]) if bell else end)
+        sleep(max(min(wake, end) - now, 1) / XT.NS)
 
 
 def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *, at):
@@ -946,6 +1054,7 @@ def _rig_day(m):
 
 
 def _selftest():
+    import timeline as TL_L
     import timeline as TL
     import datetime as _dt
     _cmd_at = lambda d: XT.stamp(XT.moment(XT.et(d, "08:00")))   # a rig's command acts at 08:00 of its date: after the last day's end, before the next open
@@ -1641,6 +1750,124 @@ def _selftest():
     stQ = L.replay("t1", 100000, L.read(rootQ, "t1"))
     chk("...resumed in the next session: the resume decides from that close (the cycle never got there), and a fresh process asking the close again writes nothing",
         stQ.status == "running" and stQ.decided == td and wQ2 == "done already" and len(L.read(rootQ, "t1")) == nQ, str((stQ.status, stQ.decided, wQ2)))
+    REASON_L = "Cancelled by System: At the open order can not be executed."
+
+    class _LateBroker:
+        mode = "ibkr-paper"
+        def __init__(self): self.word = {}; self.sent = []; self.asked = 0; self.fail = None; self.live = []; self.placed = []; self.cancelled = []; self.pos = {}; self.fills_ = []
+        def order_ends(self, coids): self.asked += 1; return {c: self.word[c] for c in coids if c in self.word}
+        def send(self, t, order):
+            if self.fail:
+                raise self.fail
+            self.sent.append(order); self.live.append(B.Order(ticker=order.ticker, side=order.side, type="MKT", level=None, qty=order.qty, why="", coid=order.coid))
+        def resting(self): return list(self.live)
+        def cancel_orders(self, coids): self.cancelled += list(coids); self.live = [o for o in self.live if o.coid not in set(coids)]
+        def place(self, t, orders, at): self.placed.append((t, [o.coid for o in orders]))
+        def positions(self): return {tk: (q, 0.0) for tk, q in self.pos.items()}
+        def settle(self, t): out, self.fills_ = self.fills_, []; return out
+        def executions(self, days=3): return []
+    word_l = lambda status, reason="", late=False: {"status": status, "filled": 0, "reason": reason, "late_open": late}
+    day_l = "2026-09-29"
+    at_l = lambda hhmm, ss=0: XT.stamp(XT.moment(XT.et(day_l, hhmm, ss)))
+
+    def book_l(name, side="BUY", status=None):
+        rootL = Path(tempfile.mkdtemp(prefix="orchard-late-"))
+        bk = B.validate({"name": name, "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+        if side == "SELL":
+            L.append(rootL, name, {"t": "2026-09-25", "kind": "fill", "ticker": "XOM", "side": "BUY", "price": 170.0, "qty": 13, "why": "entry", "coid": name + "_XOM_1_entry", "fee": 0.0})
+        L.append(rootL, name, {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": day_l, "at": "20260928-16:30:00", "orders": [B.to_dict(B.Order(ticker="XOM", side=side, type="MOO", level=None, qty=13, why="follow", coid=name + "_XOM_20260928.s0_follow"))]})
+        L.append(rootL, name, {"t": "2026-09-28", "kind": "done"})
+        if status:
+            L.append(rootL, name, {"t": "2026-09-28", "kind": "cmd", "cmd": status})
+        return bk, rootL
+    bl, rootLt = book_l("lt"); coid_l = "lt_XOM_20260928.s0_follow"; new_l = "lt_XOM_20260928.s0r_follow"
+    fl = _LateBroker(); quiet_l = []
+    before_bell = opening_orders(bl, fl, rootLt, at_l("09:29", 36), quiet_l.append)
+    asked_before = fl.asked
+    fl.word = {coid_l: word_l("Submitted")}
+    at_bell = opening_orders(bl, fl, rootLt, at_l("09:30", 11), quiet_l.append)
+    recs_bell = [r["kind"] for r in L.read(rootLt, "lt")]
+    chk("A LATE OPEN, BEFORE ITS CANCEL: before the bell IBKR is not asked; at the bell it works the order (the trace's Submitted at 23:30:11): nothing written, nothing sent, read again",
+        before_bell is False and asked_before == 0 and at_bell is True and fl.sent == [] and "order_end" not in recs_bell, (before_bell, asked_before, at_bell, fl.sent, recs_bell))
+    fl.word = {coid_l: word_l("Cancelled", REASON_L, True)}
+    after_cancel = opening_orders(bl, fl, rootLt, at_l("09:30", 31), quiet_l.append)
+    recs_c = L.read(rootLt, "lt")
+    ended = [r for r in recs_c if r["kind"] == "order_end"]
+    sent_r = [r for r in recs_c if r["kind"] == "resend"]
+    chk("IBKR'S SYSTEM CANCELS IT AT 23:30:31, THE AUCTION LATE: one market order for the day under its own client id, its quantity and side and why; the ledger holds IBKR's reason and the deed before the broker heard it",
+        after_cancel is False and [(o.type, o.side, o.qty, o.ticker, o.why, o.coid) for o in fl.sent] == [("MKT", "BUY", 13, "XOM", "follow", new_l)] and len(ended) == 1 and ended[0]["reason"] == REASON_L and len(sent_r) == 1 and sent_r[0]["of"] == coid_l,
+        (fl.sent, ended, sent_r))
+    n_l = len(L.read(rootLt, "lt"))
+    again_l = opening_orders(bl, _LateBroker(), rootLt, at_l("09:31"), quiet_l.append)
+    again_f = opening_orders(bl, fl, rootLt, at_l("09:32"), quiet_l.append)
+    syn_l = reconcile_book(bl, fl, rootLt, day_l, {}, at=at_l("09:32"), log=quiet_l.append)
+    chk("ONE MARKET ORDER, WHATEVER ASKS AGAIN: a fresh process and the next rounds send nothing and write nothing; the reconcile neither cancels what was sent nor hands it over; the last orders record stands as what was sent",
+        again_l is False and again_f is False and len(fl.sent) == 1 and len(L.read(rootLt, "lt")) == n_l and fl.cancelled == [] and fl.placed == [] and syn_l == "in sync" and [od["coid"] for od in L.last_orders(L.read(rootLt, "lt"))["orders"]] == [new_l],
+        (again_l, again_f, len(fl.sent), fl.cancelled, fl.placed, syn_l))
+    fl.live = []
+    syn_l2 = reconcile_book(bl, fl, rootLt, day_l, {}, at=at_l("09:33"), log=quiet_l.append)
+    chk("...and gone from IBKR's list before its fill reached the ledger, it is not handed over again: a duplicate is the one cost never paid", fl.placed == [] and fl.sent[1:] == [] and syn_l2 == "in sync", (fl.placed, syn_l2))
+    fl.fills_ = [B.Fill(t=day_l, ticker="XOM", side="BUY", price=181.8, qty=13, why="follow", coid=new_l, fee=1.0, at="20260929-13:32:00")]
+    fl.pos = {"XOM": 13}
+    fills_round([bl], {}, rootLt, t=day_l, at=at_l("09:34"), broker_of=lambda bk: fl, log=quiet_l.append)
+    st_l = L.replay("lt", 100000, L.read(rootLt, "lt"))
+    day_cand = {"t": XT.et(day_l, "00:00"), "t_end": XT.et(day_l, "23:59"), "o": 180.0}
+
+    class _DaysL:
+        def __init__(self, rows): self.rows = rows
+        def __len__(self): return len(self.rows)
+        def __getitem__(self, i): return self.rows[i]
+    door_was = TL_L.Door
+    TL_L.Door = lambda clock, src, cal: type("D", (), {"candles": lambda self, name, size: _DaysL([day_cand])})()
+    try:
+        slips_owed(bl, XT.et(day_l, "23:59"), lambda: None, rootLt, quiet_l.append)
+        slips_owed(bl, XT.et(day_l, "23:59"), lambda: None, rootLt, quiet_l.append)
+    finally:
+        TL_L.Door = door_was
+    slips_l = [r for r in L.read(rootLt, "lt") if r["kind"] == "slip"]
+    view_l = L.opening_ends(L.read(rootLt, "lt"))
+    chk("ONE FILL, ITS SLIP AGAINST THE OFFICIAL OPEN: the fill enters under the sent order's id and the position is held; bought 181.80 against the open 180.00 is 1.00 % worse, recorded once; the pane's row says IBKR's reason, the sending, the fill and the slip",
+        st_l.by_ticker() == {"XOM": 13} and len(slips_l) == 1 and abs(slips_l[0]["slip"] - 1.0) < 1e-9 and slips_l[0]["open"] == 180.0
+        and view_l == [{"t": day_l, "at": at_l("09:30", 31), "ticker": "XOM", "side": "BUY", "qty": 13, "status": "Cancelled", "reason": REASON_L, "sent": new_l, "sent_at": at_l("09:30", 31), "failed": None, "price": 181.8, "open": 180.0, "slip": slips_l[0]["slip"]}], (st_l.by_ticker(), slips_l, view_l))
+    bo2, rootOurs = book_l("ou"); fo2 = _LateBroker(); fo2.word = {"ou_XOM_20260928.s0_follow": word_l("Cancelled")}
+    w_o = opening_orders(bo2, fo2, rootOurs, at_l("09:31"), quiet_l.append)
+    chk("A CANCEL WITH NO SYSTEM'S REASON (ours): nothing sent again; its end is written once", w_o is False and fo2.sent == [] and [r["reason"] for r in L.read(rootOurs, "ou") if r["kind"] == "order_end"] == [""] and not [r for r in L.read(rootOurs, "ou") if r["kind"] == "resend"], fo2.sent)
+    bo3, rootLate = book_l("lc"); fo3 = _LateBroker(); fo3.word = {"lc_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
+    opening_orders(bo3, fo3, rootLate, at_l("16:01"), quiet_l.append)
+    bo4, rootPz = book_l("pz", status="pause"); fo4 = _LateBroker(); fo4.word = {"pz_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
+    opening_orders(bo4, fo4, rootPz, at_l("09:31"), quiet_l.append)
+    bo5, rootPs = book_l("ps", side="SELL", status="pause"); fo5 = _LateBroker(); fo5.word = {"ps_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
+    opening_orders(bo5, fo5, rootPs, at_l("09:31"), quiet_l.append)
+    chk("...read after the close: its end written, nothing sent; a paused book sends no buy, and its sell goes - the side named on the order",
+        fo3.sent == [] and [r["kind"] for r in L.read(rootLate, "lc")].count("order_end") == 1 and fo4.sent == [] and [(o.side, o.type) for o in fo5.sent] == [("SELL", "MKT")], (fo3.sent, fo4.sent, fo5.sent))
+    bo6, rootFail = book_l("fa"); fo6 = _LateBroker(); fo6.word = {"fa_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}; fo6.fail = RuntimeError("no session")
+    opening_orders(bo6, fo6, rootFail, at_l("09:31"), quiet_l.append)
+    fo6.fail = None
+    opening_orders(bo6, fo6, rootFail, at_l("09:32"), quiet_l.append)
+    reconcile_book(bo6, fo6, rootFail, day_l, {}, at=at_l("09:33"), log=quiet_l.append)
+    view_f = L.opening_ends(L.read(rootFail, "fa"))
+    chk("THE SENDING FAILS: said on the ledger and the pane, its state not known - never sent a second time",
+        fo6.sent == [] and fo6.placed == [] and len(view_f) == 1 and "no session" in (view_f[0]["failed"] or ""), (fo6.sent, fo6.placed, view_f))
+    # the wait between rounds: on a hand clock, asleep until the bell, then IBKR's word at once and again until its cancel
+    bw_, rootW = book_l("wt"); fw = _LateBroker(); clock_w = [XT.et(day_l, "09:29", 0)]
+    was_now = XT.now; XT.now = lambda: XT.moment(clock_w[0])
+    slept = []
+
+    def sleep_w(secs):
+        slept.append(round(secs)); clock_w[0] += int(secs * XT.NS)
+        fw.word = {"wt_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True) if clock_w[0] >= XT.et(day_l, "09:30", 25) else word_l("Submitted")}
+    was_mb = globals()["make_broker"]
+    globals()["make_broker"] = lambda bk, brokers, root: fw
+    try:
+        between_rounds([bw_], {}, rootW, log=quiet_l.append, sleep=sleep_w)
+        first_wait = list(slept); first_sent = list(fw.sent)
+        slept.clear()
+        between_rounds([bw_], {}, rootW, log=quiet_l.append, sleep=sleep_w)
+    finally:
+        XT.now = was_now
+        globals()["make_broker"] = was_mb
+    chk("THE WAIT BETWEEN ROUNDS: asleep until the bell, then IBKR's word every few seconds while it works the order, the cancel answered within them; nothing asked once it is over",
+        first_wait[0] == 60 and all(x == WATCH_SECS for x in first_wait[1:6]) and len(fw.sent) == 1 and len(first_sent) == 1 and sum(first_wait) + sum(slept) >= ROUND_SECS, (first_wait, slept, fw.sent))
     # THE ORDER WINDOW AT THE RECONCILE'S DOOR: a next-open buy from Monday's close is handed over before Tuesday's open; after it, unfilled, it is over
     rootO = Path(tempfile.mkdtemp(prefix="orchard-window-"))
     bo = B.validate({"name": "ow", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
@@ -1840,5 +2067,5 @@ if __name__ == "__main__":
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
                 mark_round("error", None, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})
-            time.sleep(120)
+            between_rounds(books_, brokers, root)
     ap.print_help()
