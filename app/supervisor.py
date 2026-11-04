@@ -550,7 +550,7 @@ def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     app = Path(live) / "app"
     kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
                   blocked=lambda: ("port %d is answered by a server the supervisor did not start - close it" % server_port) if port_answers(server_port) else None),
-            Child("refresh", [PY, app / "refresh.py", "--process"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)})]   # THE REFRESH IS ITS OWN PROCESS (2026-11-04): the worker only routes; a crash here is this table's record and storm handling
+            Child("refresh", [PY, app / "refresh.py", "--process"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_SERVER_PORT": str(server_port)})]   # THE REFRESH IS ITS OWN PROCESS (2026-11-04): the worker only routes; a crash here is this table's record and storm handling
     if trader:
         kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live),
                           probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said

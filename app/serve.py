@@ -1340,6 +1340,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out[_cn] = {"error": _said_of(e)}
             self._reply(json.dumps(out).encode(), code=200)
             return
+        if _family(self.path, "/wants"):                 # THE CUBES THIS PROGRAM'S UNIVERSE READS ASKED FOR (2026-11-04, world.want): this process's and each child's; the refresh asks it of the live server alone
+            import urllib.request
+            import world as _wd
+            out = dict(_wd.WANTS)
+            for _cp in _CHILD_PORTS.values():
+                out.update(json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/wants", timeout=5).read()))
+            self._reply(json.dumps(out).encode(), code=200)
+            return
         for _name, _takes in CHILDREN:                   # THE COMPUTE CHILDREN (one table): the family's child answers it
             _cport = _CHILD_PORTS.get(_name)
             if _cport and _takes(self.path):
@@ -2818,6 +2826,15 @@ def _selftest():
         [g[2] for g in got] == [200, 204, 302, 204, 400, 400, 404, 200, 204] and all(g[3] == 11 for g in got) and got[0][4] > 0 and got[4][4] > 0 and got[7][4] > 0 and one == 1, str((got, one)))
     c.request("GET", "/nosuchfile.js")
     r = c.getresponse(); r.read(); miss = r.status
+    import world as _wd_rig
+    was_wants = dict(_wd_rig.WANTS)
+    _wd_rig.WANTS.clear()
+    _wd_rig.want("a size")
+    c.request("GET", "/wants")
+    r = c.getresponse(); said_w = json.loads(r.read())
+    _wd_rig.WANTS.clear()
+    _wd_rig.WANTS.update(was_wants)
+    chk("/wants answers what this program's universe reads asked for, with who asked", said_w.get("a size", {}).get("pid") == os.getpid(), said_w)
     c.request("GET", "/ping")
     r = c.getresponse(); r.read(); after = r.status
     chk("a missing file's error reply closes its connection; the next request is answered on a new one", miss == 404 and after == 204 and srv.accepted == 2, str((miss, after, srv.accepted)))

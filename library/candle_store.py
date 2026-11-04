@@ -43,6 +43,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
   sessions(size, scope)           (first, last) session the file holds, or None
   head(size, scope)               a file's header as the last bring-up left it (what a reader asks; it writes nothing)
   bring_up(log)                   the refresh's: each file there brought up to its pack or source, each file a reader asked for made (want_file)
+  read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
   fix_seq() / fixes_since(seq)    THE FIX LOG: every rewrite of a session the store already held before a newer one (a correction, a
@@ -50,6 +51,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
   scopes(size) / sizes()          the securities with a file of `size` / the sizes the archive holds
 
 Run: python candle_store.py (rigs on a temporary archive and store)."""
+import contextlib
 import json
 import os
 import struct
@@ -74,6 +76,9 @@ SCALES = {"start": 1, "end": 1, "o": 1_000_000, "h": 1_000_000, "l": 1_000_000, 
 NULL = -9223372036854775808
 LIMIT = 9.2e18
 _ROW = 8 * len(FIELDS)
+_GENERATION = struct.Struct("<qd")                # the header's last 16 bytes: the file's generation, and while it is odd when its write began (seconds; 0 when the writer gave up)
+_GEN_AT = HEADER - _GENERATION.size
+_WRITE_TAKES = 60.0                               # seconds past which an odd generation is a writer that died, not one writing (FileLock's minute; the longest write measured 1.9 s)
 _LOCAL = threading.RLock()
 
 
@@ -210,29 +215,99 @@ def encode(cands, size, where="", cal=None):
 _HEADS = Memo(4096)                               # str(path) -> ((mtime, size), header): a file's header kept while the file is unchanged (memo.py: the request threads share it)
 
 
-def _head(path):
-    st = fileio.stat(path)
-    key = (st.st_mtime_ns, st.st_size)
+def _generation(fh):
+    """The file's (generation, when an odd one's write began). A file written before there was one holds spaces there: an even number like any other."""
+    fh.seek(_GEN_AT)
+    raw = fh.read(_GENERATION.size)
+    return _GENERATION.unpack(raw) if len(raw) == _GENERATION.size else (0, 0.0)
+
+
+def _head_at(fh, path, g):
+    """The header of the open file at generation g, None when it is of another format (kept while the generation and the file stand)."""
+    st = os.fstat(fh.fileno())
+    key = (g, st.st_mtime_ns, st.st_size)
     hit = _HEADS.get(str(path))
     if hit is not None and hit[0] == key:
         return hit[1]
-    with fileio.open_read(path) as fh:
-        magic, hl = struct.unpack("<4sI", fh.read(8))
-        if magic != MAGIC:
-            return None
-        h = json.loads(fh.read(hl).decode("utf-8"))
+    fh.seek(0)
+    magic, hl = struct.unpack("<4sI", fh.read(8))
+    if magic != MAGIC:
+        return None
+    h = json.loads(fh.read(hl).decode("utf-8"))
     if h.get("fields") != FIELDS or h.get("scales") != SCALES or h.get("null") != NULL:
         return None                                  # another format: rebuilt, never read with this one's arithmetic
     _HEADS.put(str(path), (key, h))
     return h
 
 
+def _steady(path, read, wait=True):
+    """A FILE READ AS ONE GENERATION (see A FILE WRITTEN WHERE IT STANDS in the design log): (its header, read(fh, header)), both of one generation, so whole rows of one version, by construction and under no lock. A write under way, or one that moved under the read, is read again, milliseconds later: what a read raised then is no error, for the rows it read were never a file; raised with the generation even and standing it is one, and goes to the pane. (None, None) when the file has no header of this format, or when a write was left part done: the writer said so, or the generation has stood odd for longer than a write can take, the writer having died. wait=False: an odd generation is that at once (the writer's own view, under its lock)."""
+    import derivations as _dv
+    while True:
+        with fileio.open_read(path, 0) as fh:        # no buffer: a read of the generation is the file's, never an earlier one's
+            g, began = _generation(fh)
+            if g & 1:
+                if not wait or began == 0.0 or time.time() - began > _WRITE_TAKES:
+                    return None, None
+            else:
+                try:
+                    h = _head_at(fh, path, g)
+                    got = None if read is None or h is None else read(fh, h)
+                except (struct.error, ValueError):
+                    if _generation(fh)[0] == g:
+                        raise
+                else:
+                    if _generation(fh)[0] == g:
+                        return h, got
+        _dv.check()
+        time.sleep(0.001)
+
+
+def _head(path):
+    return _steady(path, None, wait=False)[0]
+
+
 def _write_head(fh, h):
+    """The header, up to the generation: an in-place write leaves that to _in_place."""
     b = json.dumps(h, separators=(",", ":")).encode("utf-8")
-    if len(b) + 8 > HEADER:
-        raise ValueError("a candle store header past %d bytes" % HEADER)
+    if len(b) + 8 > _GEN_AT:
+        raise ValueError("a candle store header past %d bytes" % _GEN_AT)
     fh.seek(0)
-    fh.write(struct.pack("<4sI", MAGIC, len(b)) + b + b" " * (HEADER - 8 - len(b)))
+    fh.write(struct.pack("<4sI", MAGIC, len(b)) + b + b" " * (_GEN_AT - 8 - len(b)))
+
+
+@contextlib.contextmanager
+def _in_place(path):
+    """THE ONE WRITER'S WRITE WHERE THE FILE STANDS (the caller holds its lock): the generation odd before a row is touched, even after the last; a write that raised says so at once."""
+    with open(path, "r+b") as fh:
+        g = _generation(fh)[0]
+        if g & 1:
+            raise ValueError("%s: a write was left part done; the file is written again whole, never over" % path)
+        fh.seek(_GEN_AT)
+        fh.write(_GENERATION.pack(g + 1, time.time()))
+        fh.flush()
+        try:
+            yield fh
+            fh.flush()
+        except BaseException:
+            fh.seek(_GEN_AT)
+            fh.write(_GENERATION.pack(g + 1, 0.0))
+            fh.flush()
+            raise
+        fh.seek(_GEN_AT)
+        fh.write(_GENERATION.pack(g + 2, 0.0))
+        fh.flush()
+
+
+def _new_file(path, h, rows):
+    """A file written beside its place and put there at once: a reader meets the old one or this one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
+    with open(tmp, "wb") as fh:
+        _write_head(fh, h)
+        fh.write(_GENERATION.pack(0, 0.0))
+        fh.write(rows.tobytes())
+    fileio.replace(tmp, path)
 
 
 def _sessions_of(start):
@@ -295,7 +370,7 @@ def refresh(size, scope, arch=None, root=None):
                 _put(size, scope, changed, rows, root)
                 h = _head(path)
             h = dict(h, pack_bytes=pb, frames=len(frames))
-            with open(path, "r+b") as fh:
+            with _in_place(path) as fh:
                 _write_head(fh, h)
             if settling is not None:
                 _tail_path(size, scope, root).unlink(missing_ok=True)
@@ -307,12 +382,7 @@ def refresh(size, scope, arch=None, root=None):
         rows = encode(arc.read(asz, scope, days[0], days[-1], arch), size, "%s %s" % (size, scope)) if days else np.empty((0, len(FIELDS)), dtype=np.int64)
         h = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": pb,
              "frames": len(frames), "first": days[0] if days else None, "last": days[-1] if days else None}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
-        with open(tmp, "wb") as fh:
-            _write_head(fh, h)
-            fh.write(rows.tobytes())
-        fileio.replace(tmp, path)
+        _new_file(path, h, rows)
         return h
 
 
@@ -423,7 +493,7 @@ def _refresh_kept(size, scope, arch, root):
             firsts = [f["first"] for f in fixes] + gained[:1]
             if not firsts and n_held == h.get("src_n") and last_held == h.get("src_last"):   # the pack moved, no settled session with it (a frame of the session under way): the rows stand, the header names the pack
                 hh = dict(h, src_pack=pack, src_fix=nfix)
-                with open(path, "r+b") as fh:
+                with _in_place(path) as fh:
                     _write_head(fh, hh)
                 return hh
             if not firsts:                                   # fewer sessions, a pack rebuilt: made whole
@@ -447,15 +517,10 @@ def _refresh_kept(size, scope, arch, root):
             hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": 0, "frames": 0,
                   "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None,
                   "src": src, "src_n": n_held, "src_last": last_held, "src_fix": nfix, "src_pack": pack}
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
-            with open(tmp, "wb") as fh:
-                _write_head(fh, hh)
-                fh.write(rows.tobytes())
-            fileio.replace(tmp, path)
+            _new_file(path, hh, rows)
             return hh
         n = h["rows"]
-        with open(path, "r+b") as fh:
+        with _in_place(path) as fh:
             lo, hi = 0, n                                    # the first kept row starting at or after `since`: from there the file is written again
             while lo < hi:
                 mid = (lo + hi) // 2
@@ -478,34 +543,39 @@ def _refresh_kept(size, scope, arch, root):
 
 def read_ints(size, scope, root=None):
     """A security's whole file as its exact int64 rows [n, 9] (FIELDS) - no refresh, no units: for a reader that copies cells (the dataset)."""
-    path = path_of(size, scope, root)
-    h = _head(path)
-    if h is None:
-        raise ValueError("%s %s: no candle store file of this format" % (size, scope))
-    with fileio.open_read(path) as fh:
+    def whole(fh, h):
         fh.seek(HEADER)
         return np.frombuffer(fh.read(h["rows"] * _ROW), dtype=np.int64).reshape(h["rows"], len(FIELDS))
+    h, rows = _steady(path_of(size, scope, root), whole)
+    if h is None:
+        raise ValueError("%s %s: no candle store file of this format" % (size, scope))
+    return rows
+
+
+class _Unreadable(Exception):
+    """A file there with no header this format can read."""
+
+
+def _market_head(size, scope, rows):
+    return {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "source": pf.MARKET,
+            "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None}
 
 
 def _put(size, scope, days, rows, root):
     """A security's rows of the sessions `days` (sorted) replaced by `rows` (encode()d, in time order): appended when every one of `days`
     is after the file's last session; written in place of the old when the old block has as many rows; else the file rewritten."""
     path = path_of(size, scope, root)
-    h = _head(path) if path.exists() else None
+    there = path.exists()
+    h = _head(path) if there else None
     if h is None:
-        hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "source": pf.MARKET,
-              "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
-        with open(tmp, "wb") as fh:
-            _write_head(fh, hh)
-            fh.write(rows.tobytes())
-        fileio.replace(tmp, path)
+        if there:                                            # another format, or a write left part done: never over with these sessions alone
+            raise _Unreadable(path)
+        _new_file(path, _market_head(size, scope, rows), rows)
         return
     if h["last"] is None or days[0] > h["last"]:
         if not len(rows):
             return
-        with open(path, "r+b") as fh:
+        with _in_place(path) as fh:
             fh.seek(HEADER + h["rows"] * _ROW)
             fh.write(rows.tobytes())
             fh.truncate()
@@ -526,7 +596,7 @@ def _put(size, scope, days, rows, root):
     if not len(tail) or set(_sessions_of(tail[:, 0])) <= set(days):    # the sessions put are the file's last: cut there, append
         if np.array_equal(tail, rows):
             return
-        with open(path, "r+b") as fh:
+        with _in_place(path) as fh:
             fh.seek(HEADER + lo * _ROW)
             fh.write(rows.tobytes())
             fh.truncate()
@@ -543,18 +613,14 @@ def _put(size, scope, days, rows, root):
     if len(k) == len(rows) and len(k) and k[-1] - k[0] + 1 == len(k):
         if np.array_equal(cur[k], rows):
             return
-        with open(path, "r+b") as fh:
+        with _in_place(path) as fh:
             fh.seek(HEADER + int(k[0]) * _ROW)
             fh.write(rows.tobytes())
         return
     new = np.concatenate([cur[~inside], rows]) if len(rows) else cur[~inside]
     new = new[np.argsort(new[:, 0], kind="stable")]
     hh = dict(h, rows=int(len(new)), first=_sessions_of(new[:1, 0])[0] if len(new) else None, last=_sessions_of(new[-1:, 0])[0] if len(new) else None)
-    tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
-    with open(tmp, "wb") as fh:
-        _write_head(fh, hh)
-        fh.write(new.tobytes())
-    fileio.replace(tmp, path)
+    _new_file(path, hh, new)
 
 
 _TAILS = Memo(4096)                               # str(its path) -> (its stat, the tail as this process read it)
@@ -750,11 +816,17 @@ def refresh_market(size, arch=None, root=None, progress=None):
                     old_tk.update(c["T"] for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[j], arch)), fr[j][0], {d}).get(d, []))
             rows, names = _grouped(tk_all, np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64))
             seen = set()
+
+            def put(t, its):
+                try:
+                    _put(size, t, chunk, its, root)
+                except _Unreadable:
+                    _whole_from_pack(size, t, arch, root)
             for t, a, b in names:
                 seen.add(t)
-                _put(size, t, chunk, rows[a:b], root)
+                put(t, rows[a:b])
             for t in old_tk - seen:
-                _put(size, t, chunk, np.empty((0, len(FIELDS)), dtype=np.int64), root)
+                put(t, np.empty((0, len(FIELDS)), dtype=np.int64))
             tickers |= seen
             if progress is not None:
                 progress(min(c0 + MARKET_CHUNK, len(changed)), len(changed))
@@ -766,18 +838,21 @@ def refresh_market(size, arch=None, root=None, progress=None):
         return st
 
 
-def _rebuild_one(size, scope, arch=None, root=None):
-    """One security's file of a whole-market size written again from every session the pack holds (a file of another format)."""
+def _whole_from_pack(size, scope, arch, root):
+    """One security's file of a whole-market size written again from every session the pack holds (a file of another format, or a write left part done)."""
     mk, asz = pf.MARKET, archive_size(size)
+    held = arc.held(asz, mk, arch)
+    fr = arc.frames(asz, mk, arch)
+    cands = []
+    for d in sorted(held):
+        cands += [c for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), fr[held[d]][0], {d}).get(d, []) if c.get("T") == scope]
+    rows = encode(cands, size, "%s %s" % (size, scope))
+    _new_file(path_of(size, scope, root), _market_head(size, scope, rows), rows)
+
+
+def _rebuild_one(size, scope, arch=None, root=None):
     with _writes(), fileio.FileLock(_mstate_path(size, root).with_suffix(".lock")):
-        held = arc.held(asz, mk, arch)
-        fr = arc.frames(asz, mk, arch)
-        cands = []
-        for d in sorted(held):
-            cands += [c for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), fr[held[d]][0], {d}).get(d, []) if c.get("T") == scope]
-        path = path_of(size, scope, root)
-        path.unlink()
-        _put(size, scope, sorted(held)[:1] or ["0000-00-00"], encode(cands, size, "%s %s" % (size, scope)), root)
+        _whole_from_pack(size, scope, arch, root)
 
 
 def _read_state(sp):
@@ -896,33 +971,31 @@ def read(size, scope, t0, t1, arch=None, root=None):
     """The rows starting in [t0, t1) (nanoseconds) as real-unit columns {start, end: int64; o h l c v vw n: float64 with NaN for none}: A READER NEVER WRITES A NAME'S FILE (2026-11-04: the first reader after a re-asked month rewrote the name's file and every kept size of it
     under the store's one lock, a cluster pane paying for every member it ever had: an ask stood 2,684 s, 1,212 s of it on that lock, and stopped 1,319 s after its cancel). The file as the last bring-up left it; a session the pack holds and the file lacks, from the pack, in memory;
     the session under way from the market's reply or the name's tail. A session the vendor revised reads its older rows until the refresh brings the file up. Empty columns when it holds none."""
-    h = head(size, scope, root)
-    if h is None and market(size, arch) and path_of(size, scope, root).exists():   # no pack of its own to read through: said at the pane, and asked of the refresh
-        want_file(size, scope, root)
-        raise ValueError("%s %s: its file is of another format; the refresh writes it again" % (size, scope))
     t1 = min(int(t1), XT.now_ns())                           # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
-    rp = reply(size, root) if market(size, arch) else None
-    if rp is None:
-        path = path_of(size, scope, root)
-        tl = _tail_standing(size, scope, arch, root)
-        stop = t1 if tl is None else min(t1, tl["since"])
-        pieces = [x for x in (read_rows(path, h, int(t0), stop), _behind(size, scope, h, path, arch, root, int(t0), stop)) if x is not None and len(x)]
-        if tl is not None and len(tl["rows"]):
-            on = (tl["rows"][:, 0] >= int(t0)) & (tl["rows"][:, 0] < t1)
-            pieces.append(tl["rows"][on])
-        m = np.concatenate(pieces) if len(pieces) > 1 else (pieces[0] if pieces else None)
-        if m is None or not len(m):
-            return empty
-        if len(pieces) > 1 and (np.diff(m[:, 0]) < 0).any():
-            m = m[np.argsort(m[:, 0], kind="stable")]
-        return columns(m)
-    got = rp["index"].get(scope)                             # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY: this name's slice of it, after the file's settled rows
-    under = np.asarray(rp["rows"][got[0]:got[1]], dtype=np.int64) if got is not None else np.empty((0, len(FIELDS)), dtype=np.int64)
-    under = under[(under[:, 0] >= int(t0)) & (under[:, 0] < t1)]
-    settled = read_rows(path_of(size, scope, root), h, int(t0), min(t1, rp["since"]))
-    both = under if settled is None else (np.concatenate([settled, under]) if len(under) else settled)
-    return columns(both) if len(both) else empty
+    path = path_of(size, scope, root)
+    rp = reply(size, root) if market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tail
+    tl = None if rp is not None else _tail_standing(size, scope, arch, root)
+    stop = min(t1, rp["since"]) if rp is not None else (t1 if tl is None else min(t1, tl["since"]))
+    h, settled = read_rows(path, int(t0), stop)
+    if h is None and market(size, arch) and path.exists():   # no pack of its own to read through: said at the pane, and asked of the refresh
+        want_file(size, scope, root)
+        raise ValueError("%s %s: its file is of another format, or a write was left part done; the refresh writes it again" % (size, scope))
+    under = None
+    if rp is not None:
+        got = rp["index"].get(scope)
+        under = np.asarray(rp["rows"][got[0]:got[1]], dtype=np.int64) if got is not None else None
+    elif tl is not None:
+        under = tl["rows"]
+    if under is not None:
+        under = under[(under[:, 0] >= int(t0)) & (under[:, 0] < t1)]
+    pieces = [x for x in (settled, _behind(size, scope, h, path, arch, root, int(t0), stop), under) if x is not None and len(x)]
+    m = np.concatenate(pieces) if len(pieces) > 1 else (pieces[0] if pieces else None)
+    if m is None:
+        return empty
+    if len(pieces) > 1 and (np.diff(m[:, 0]) < 0).any():
+        m = m[np.argsort(m[:, 0], kind="stable")]
+    return columns(m)
 
 
 _LACKS = Memo(budget=64 * 1024 * 1024, weigh=lambda v: 4 * v[2].nbytes)   # str(path) -> ((the pack's bytes, the frames its file had seen), the sessions the file lacks, their stretches)
@@ -953,7 +1026,7 @@ def _behind(size, scope, h, path, arch, root, t0, t1):
         lack = sorted(d for d, i in _held_frames(src, scope, arch, root).items() if i >= n and (tl is None or d != tl[0]))
         spans = _session_stretches(lack)
         if h is not None:                                    # those the file holds no row of
-            none = [k for k in range(len(lack)) if read_rows(path, h, int(spans[k, 0]), int(spans[k, 1])) is None]
+            none = [k for k in range(len(lack)) if read_rows(path, int(spans[k, 0]), int(spans[k, 1]))[1] is None]
             lack, spans = [lack[k] for k in none], spans[none]
         hit = ((pb, n), lack, spans)
         _LACKS.put(str(path), hit)
@@ -977,32 +1050,40 @@ def _behind(size, scope, h, path, arch, root, t0, t1):
     return rows[(rows[:, 0] >= t0) & (rows[:, 0] < t1)]
 
 
-def read_rows(path, h, t0, t1):
-    """The file's rows starting in [t0, t1), or None when it holds none: in pieces, the asking job checked between them."""
-    if h is None or not h["rows"]:
-        return None
+def _rows_in(fh, h, t0, t1):
+    """The open file's rows starting in [t0, t1), or None when it holds none: in pieces, the asking job checked between them."""
     n = h["rows"]
-    with fileio.open_read(path) as fh:
-        def first_at_or_after(tv):
-            lo, hi = 0, n
-            while lo < hi:
-                mid = (lo + hi) // 2
-                if _start_at(fh, mid) < tv:
-                    lo = mid + 1
-                else:
-                    hi = mid
-            return lo
-        a, b = first_at_or_after(t0), first_at_or_after(t1)
-        if b <= a:
-            return None
-        fh.seek(HEADER + a * _ROW)
-        import derivations as _dv
-        chunks = []
-        for i in range(a, b, PIECE_ROWS):                 # A READ IS PIECES OF ROWS, the asking job checked between them (2026-10-14): one rule for every record - a few hundred kilobytes a piece, so a cancelled ask stops within a disk read's worth under any load (a piece of 128 trading days was 128 rows of one record and 50,000 of another)
-            _dv.check()
-            k = min(PIECE_ROWS, b - i)
-            chunks.append(np.frombuffer(fh.read(k * _ROW), dtype=np.int64).reshape(k, len(FIELDS)))
+    if not n:
+        return None
+
+    def first_at_or_after(tv):
+        lo, hi = 0, n
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if _start_at(fh, mid) < tv:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+    a, b = first_at_or_after(t0), first_at_or_after(t1)
+    if b <= a:
+        return None
+    fh.seek(HEADER + a * _ROW)
+    import derivations as _dv
+    chunks = []
+    for i in range(a, b, PIECE_ROWS):                 # A READ IS PIECES OF ROWS, the asking job checked between them (2026-10-14): one rule for every record - a few hundred kilobytes a piece, so a cancelled ask stops within a disk read's worth under any load (a piece of 128 trading days was 128 rows of one record and 50,000 of another)
+        _dv.check()
+        k = min(PIECE_ROWS, b - i)
+        chunks.append(np.frombuffer(fh.read(k * _ROW), dtype=np.int64).reshape(k, len(FIELDS)))
     return chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
+
+
+def read_rows(path, t0, t1):
+    """(the file's header, its rows starting in [t0, t1) or None), both of one generation (_steady); (None, None) when it has no file or no header to read."""
+    try:
+        return _steady(path, lambda fh, h: _rows_in(fh, h, t0, t1))
+    except FileNotFoundError:
+        return None, None
 
 
 def columns(m):
@@ -1017,8 +1098,10 @@ def columns(m):
 
 def head(size, scope, root=None):
     """A file's header as the last bring-up left it, None when it has no file of this format. What a reader asks: it writes nothing."""
-    path = path_of(size, scope, root)
-    return _head(path) if path.exists() else None
+    try:
+        return _steady(path_of(size, scope, root), None)[0]
+    except FileNotFoundError:
+        return None
 
 
 _WANTED = set()                                   # (str(root), size, scope) this process has asked for
@@ -1331,6 +1414,76 @@ def _selftest():
     chk("...A KEPT FILE BEHIND ITS SOURCE: the new session from the source, the revised one as the last bring-up left it, the file not touched", seen_k == [4.0, 5.5, 6.0, 8.5, 9.0] and os.path.getmtime(path_of(KN, "NW", S)) == mt_k and head(KN, "NW", S) == hd_k, seen_k)
     bring_up(lambda *_: None, A, S)
     chk("...and the bring-up takes both", list(read_plain(KN, "NW", 0, END, A, S)["c"]) == [4.5, 5.5, 6.0, 8.5, 9.0], list(read_plain(KN, "NW", 0, END, A, S)["c"]))
+    # A FILE WRITTEN WHERE IT STANDS IS READ AS ONE GENERATION (2026-11-04): a write stopped half way by hand
+    arc.add(rep("GEN", d[0], d[1], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0)]), A)
+    refresh("1m", "GEN", A, S)
+    p_g = path_of("1m", "GEN", S)
+    rows_g = read_ints("1m", "GEN", S)
+    new_g = rows_g.copy()
+    new_g[:, FIELDS.index("c")] = 9_000_000
+    import threading
+    half, on = threading.Event(), threading.Event()
+
+    def stops_half_way():
+        with _in_place(p_g) as fh:
+            fh.seek(HEADER)
+            fh.write(new_g[:1].tobytes())
+            fh.flush()
+            half.set()
+            on.wait(5.0)
+            fh.write(new_g[1:].tobytes())
+    th_w = threading.Thread(target=stops_half_way)
+    th_w.start()
+    half.wait(5.0)
+    box_g = []
+    th_r = threading.Thread(target=lambda: box_g.append(list(read_plain("1m", "GEN", 0, END, A, S)["c"])))
+    th_r.start()
+    th_r.join(0.2)
+    stood_g = th_r.is_alive() and not box_g
+    on.set()
+    th_w.join()
+    th_r.join()
+    chk("A FILE WRITTEN WHERE IT STANDS: a reader beside a write half done waits for it and gets one version whole", stood_g and box_g == [[9.0, 9.0]], (stood_g, box_g))
+    raw_g = p_g.read_bytes()
+    p_g.write_bytes(raw_g[:_GEN_AT] + b" " * 16 + raw_g[HEADER:])
+    chk("...a file written before there was a generation holds spaces there and reads as any other", list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [9.0, 9.0])
+    with _in_place(p_g) as fh:
+        pass
+    chk("...and takes one at its next write", _head(p_g) is not None and list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [9.0, 9.0])
+    try:
+        with _in_place(p_g) as fh:
+            fh.seek(HEADER)
+            fh.write(rows_g[:1].tobytes())
+            raise OSError("the disk is full")
+    except OSError:
+        pass
+    t_g = time.time()
+    left_g = list(read_plain("1m", "GEN", 0, END, A, S)["c"])
+    chk("A WRITE THAT FAILED says so: the reader does not wait, reads through the pack, never the rows left half way, and asks the refresh", time.time() - t_g < 1.0 and left_g == [1.0, 2.0] and head("1m", "GEN", S) is None and json.dumps(["1m", "GEN"]) in fileio.read_text(_wanted_path(S)), left_g)
+    bring_up(lambda *_: None, A, S)
+    chk("...which writes it again whole", head("1m", "GEN", S) is not None and list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [1.0, 2.0], head("1m", "GEN", S))
+    raw_g = p_g.read_bytes()
+    g_g = _GENERATION.unpack(raw_g[_GEN_AT:HEADER])[0]
+    p_g.write_bytes(raw_g[:_GEN_AT] + _GENERATION.pack(g_g + 1, time.time() - 10 * _WRITE_TAKES) + raw_g[HEADER:])
+    chk("A WRITER THAT DIED: a generation odd for longer than a write can take is a file left part done, read through the pack", list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [1.0, 2.0] and head("1m", "GEN", S) is None)
+    p_g.write_bytes(raw_g[:HEADER + _ROW + 8])
+    said_g = None
+    try:
+        read_plain("1m", "GEN", 0, END, A, S)
+    except (ValueError, struct.error) as ex:
+        said_g = str(ex)
+    chk("A READ THAT FAILS WITH THE GENERATION EVEN AND STANDING is an error at the pane: the rows are not there", said_g is not None, said_g)
+    p_g.write_bytes(raw_g)
+    pm_u = path_of("1D", "A", MS)
+    raw_u = pm_u.read_bytes()
+    pm_u.write_bytes(b"OCS0" + raw_u[4:])
+    put_u = None
+    try:
+        _put("1D", "A", [d[0]], encode([dbar("A", d[0], 1.0)], "1D", "rig", cal), MS)
+    except _Unreadable as ex:
+        put_u = ex
+    chk("...and a market file nobody can read is never written over with one session's rows", put_u is not None and pm_u.read_bytes()[:4] == b"OCS0")
+    pm_u.write_bytes(raw_u)
     # THE MARKET'S REPLY, ONE FILE ON THE MACHINE (2026-11-04): the session under way is one file every process maps, a name's tail its slice, no name's file written
     MP, MR = td / "mpack", td / "mreply"
     for day in d[:2]:
