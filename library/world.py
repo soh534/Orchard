@@ -1177,25 +1177,38 @@ def keep_cube(size, log=print):
             if [s for s, _e in sl] != C["starts"][k0:k0 + len(sl)].tolist() or [e for _s, e in sl] != C["ends"][k0:k0 + len(sl)].tolist():
                 why = "the calendar's slots moved"
         moved = {}
+        under = j.with_suffix(".laying.json")                                 # A LAY SURVIVES A RESTART (2026-11-04: a lay of 3000 s beside a landing an hour would never finish): how far a new file over a standing cube has come, beside it
         if why is not None:
             span_end = XT.horizon(cal)                                       # through the calendar's end: room for every slot it knows
             sl = XT.slots(cal, a0, span_end, size, EVERY_PART)
             starts = np.array([s for s, _e in sl], dtype=np.int64)
             ends = np.array([e for _s, e in sl], dtype=np.int64)
             cap = len(names) + max(64, len(names) // ROOM)
+            was = fileio.read_json(under) if under.exists() else None
+            if was is not None and (was["laid_from"]["code"] != code or was["starts"] != starts.tolist() or was["ends"] != ends.tolist() or not (j.parent / was["file"]).exists()
+                                    or len(set(names) - set(was["names"])) > was["shape"][0] - len(was["names"])):
+                was = None
             built = time.strftime("%Y-%m-%dT%H:%M:%S")
-            file = j.parent / (UNIVERSES_SET + "~" + built.replace("-", "").replace(":", "") + ".bin")
-            n_ = 0
-            while file.exists():                                              # A NEW FILE EACH LAY: nothing maps it yet, so its name is its own (two lays in a second: the second named apart)
-                n_ += 1
-                file = file.with_name(file.stem.split("-")[0] + "-%d.bin" % n_)
-            mm = np.memmap(file, dtype=np.float64, mode="w+", shape=(cap, len(starts), len(FIELDS)))   # its rows cost their bytes as they are laid
-            dg = _digest_map(file, (cap, len(starts)), "w+")
-            state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": [cap, len(starts), len(FIELDS)], "names": [], "laid": {},
-                     "starts": starts.tolist(), "ends": ends.tolist(), "reach": a0, "file": file.name, "built": built, "fix_seq": fix_seq,
-                     "laid_from": {"code": code}, "facts_built": facts["built"]}
-            again = set(names)
-            log(f"the universes' cube at {size}: {why} - laying {len(names)} names x {len(starts)} slots ({XT.wall(a0)} .. {XT.wall(span_end)}), room for {cap - len(names)} more")
+            if was is not None:                                               # the lay a restart stopped, continued: the rows it finished stand, each read again only if its inputs or its candles moved since
+                mm = np.memmap(j.parent / was["file"], dtype=np.float64, mode="r+", shape=tuple(was["shape"]))
+                dg = _digest_map(j.parent / was["file"], tuple(was["shape"]), "r+")
+                state = dict(was, fix_seq=fix_seq, facts_built=facts["built"])
+                again = {t for t in names if was["laid"].get(t) != inputs.get(t)}
+                moved = {t: k_ for t, k_ in _rewritten(was["fix_seq"], facts, cs, size, ends, cal).items() if t not in again and t in was["laid"]}
+                log(f"the universes' cube at {size}: {why} - continuing the lay in {was['file']}: {len(was['laid'])} names laid, {len(again)} to go")
+            else:
+                file = j.parent / (UNIVERSES_SET + "~" + built.replace("-", "").replace(":", "") + ".bin")
+                n_ = 0
+                while file.exists():                                          # A NEW FILE EACH LAY: nothing maps it yet, so its name is its own (two lays in a second: the second named apart)
+                    n_ += 1
+                    file = file.with_name(file.stem.split("-")[0] + "-%d.bin" % n_)
+                mm = np.memmap(file, dtype=np.float64, mode="w+", shape=(cap, len(starts), len(FIELDS)))   # its rows cost their bytes as they are laid
+                dg = _digest_map(file, (cap, len(starts)), "w+")
+                state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": [cap, len(starts), len(FIELDS)], "names": [], "laid": {},
+                         "starts": starts.tolist(), "ends": ends.tolist(), "reach": a0, "file": file.name, "built": built, "fix_seq": fix_seq,
+                         "laid_from": {"code": code}, "facts_built": facts["built"]}
+                again = set(names)
+                log(f"the universes' cube at {size}: {why} - laying {len(names)} names x {len(starts)} slots ({XT.wall(a0)} .. {XT.wall(span_end)}), room for {cap - len(names)} more")
         else:
             starts, ends = C["starts"], C["ends"]
             mm = np.memmap(j.parent / C["file"], dtype=np.float64, mode="r+", shape=C["cube"].shape)
@@ -1248,10 +1261,10 @@ def keep_cube(size, log=print):
             else:
                 done["moved" if t in moved else "continued"] += 1
             held = why is not None and C is not None and not set(C["laid"]) <= set(state["laid"])   # a new lay over a cube on disk: that cube serves until this one holds every name it had laid
-            if time.time() - t_json > JSON_EVERY and not held:              # a long lay: the names laid so far serve - whole rows through the new reach, continued rows through the old one until all are
+            if time.time() - t_json > JSON_EVERY:                           # a long lay: the names laid so far serve (while the cube on disk still holds names this one lacks, they wait beside it, for a restart to continue) - whole rows through the new reach, continued rows through the old one until all are
                 mm.flush()
                 dg.flush()
-                fileio.write_json(j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
+                fileio.write_json(under if held else j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
                 t_json = time.time()
                 log(f"  {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
         mm.flush()
@@ -1260,6 +1273,8 @@ def keep_cube(size, log=print):
         state["reach"] = reach
         state["brought"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         fileio.write_json(j, state)
+        if under.exists():
+            under.unlink()
         if why is not None:
             gone = sweep_cubes(j)
             if gone:
@@ -2400,6 +2415,49 @@ def _rig_selftest():
             r6 = keep_cube(hour, log=lambda *_: None)
         finally:
             _cn.rows, G["JSON_EVERY"] = rows_plain, every_was
+        C6 = cube_of(hour)
+        reach6 = int(np.searchsorted(C6["ends"], C6["reach"], side="right")) - 1
+        # A LAY SURVIVES A RESTART: stopped after its first rows, started again; what it had finished is not read again
+        class _Restart(Exception):
+            pass
+        jd = fileio.read_json(cube_json(hour)); was_file = jd["file"]; jd["laid_from"] = {"code": "an older builder"}; fileio.write_json(cube_json(hour), jd)
+        cells_before, rows_seen, every_was, rows_plain = np.array(C6["cube"]), [], G["JSON_EVERY"], _cn.rows
+        G["JSON_EVERY"] = 0.0
+
+        def rows_stopping(*a_, **k_):
+            if len(rows_seen) == 2:
+                raise _Restart()
+            rows_seen.append(a_[0])
+            return rows_plain(*a_, **k_)
+        _cn.rows = rows_stopping
+        stopped = False
+        try:
+            keep_cube(hour, log=lambda *_: None)
+        except _Restart:
+            stopped = True
+        finally:
+            _cn.rows, G["JSON_EVERY"] = rows_plain, every_was
+        _CUBES.clear()
+        under_r = cube_json(hour).with_suffix(".laying.json")
+        prog_r = fileio.read_json(under_r) if under_r.exists() else {"laid": {}, "file": None}
+        served_r = fileio.read_json(cube_json(hour))["file"]
+        chk("A LAY SURVIVES A RESTART: stopped after its first rows, the standing cube still served and how far the new file came written beside it, naming the rows it finished", stopped and served_r == was_file and sorted(prog_r["laid"]) == sorted(rows_seen[:len(prog_r["laid"])]) and len(prog_r["laid"]) >= 1 and prog_r["file"] != was_file, (stopped, served_r, prog_r["laid"], rows_seen))
+        finished_r, rows_after = set(prog_r["laid"]), []
+        _cn.rows = lambda *a_, **k_: (rows_after.append(a_[0]), rows_plain(*a_, **k_))[1]
+        try:
+            r_again = keep_cube(hour, log=lambda *_: None)
+        finally:
+            _cn.rows = rows_plain
+        _CUBES.clear()
+        C_r = cube_of(hour)
+        chk("...STARTED AGAIN IT CONTINUES: the same new file, only the rows it had not finished read, the cells and digests what a whole lay's are, the progress gone, the old file no longer named",
+            C_r["file"] == prog_r["file"] and not (set(rows_after) & finished_r) and set(rows_after) | finished_r == set(C_r["laid"]) and np.array_equal(np.array(C_r["cube"])[[C_r["row"][t_] for t_ in C6["names"]]], cells_before[[C6["row"][t_] for t_ in C6["names"]]], equal_nan=True) and digests_true(C_r) and not under_r.exists() and r_again["why"] == "the builder changed",
+            (r_again, rows_after, finished_r))
+        jd = fileio.read_json(cube_json(hour)); jd["laid_from"] = {"code": "an older builder"}; fileio.write_json(cube_json(hour), jd)
+        fileio.write_json(under_r, {"laid_from": {"code": "a lay of other code"}, "starts": [], "ends": [], "file": "gone.bin", "names": [], "shape": [1, 1, 1], "laid": {}, "fix_seq": 0})
+        r_new = keep_cube(hour, log=lambda *_: None)
+        chk("...progress of other code is no progress: a new lay", r_new["laid"] == len(C_r["names"]) and not under_r.exists(), r_new)
+        _CUBES.clear()
         C6 = cube_of(hour)
         reach6 = int(np.searchsorted(C6["ends"], C6["reach"], side="right")) - 1
         chk("...A CUBE LAID AGAIN OVER THE SAME CANDLES HAS THE SAME IDENTITIES: a new file, every row's digest through the reach unchanged, so a derivation kept by them outlives the lay",
