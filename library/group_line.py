@@ -408,7 +408,8 @@ def records(recipe, avg):
                 out |= rec.files()
         return out
     make = lambda size: (lambda t0, t1: columns(r, avg, size, t0, t1, _c.SESSION))
-    return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, files), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, files)]
+    reads = lambda upto: _c._line_read(P.starts, P.ends, [P.L], upto)                            # the path's level: what its candles of every size are made from
+    return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, files, reads=reads), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, files, reads=reads)]
 
 
 # ---------------------------------------------------------------- rigs ----------------------------------------------------------------

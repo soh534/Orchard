@@ -15,6 +15,8 @@ reducer (line_records, line_candles); a group's line is library/group_line.py (t
 
 import bisect
 import datetime as dt
+import hashlib
+import json
 import math
 import sys
 import os
@@ -102,6 +104,27 @@ class Record:
     def files(self):
         """The candle store's files it reads, as the fix log names them - {(size, scope)} (none for candles kept in memory)."""
         return set()
+
+    def reads(self, upto):
+        """WHAT THE SERIES IS, AS THE WORLD HOLDS IT THROUGH THE MOMENT upto (2026-11-04): an id a kept run read it under and compares when it is continued (kept.reads_of). None: nothing of the
+        world's facts (candles kept in memory)."""
+        return None
+
+
+def _security_read(m, upto):
+    """WHO A SECURITY IS THROUGH THE MOMENT upto, as an id: whether it holds its ticker, the tickers it carried up to then and every split (a split applied moves every price before it, whenever it
+    lands). A stretch still running reaches upto and moves no further; a stretch begun after upto is not read."""
+    return hashlib.blake2b(json.dumps([bool(m["holder"]), [[lab, a, min(b, upto)] for lab, a, b in m["stretches"] if a < upto], m["split_moments"]], separators=(",", ":")).encode(), digest_size=16).hexdigest()
+
+
+def _line_read(starts, ends, cols, upto):
+    """WHAT A LINE HOLDS THROUGH THE MOMENT upto, as an id: its candles ended by then, every number on its moment. Whatever moved the line (a set's members, their candles, the code that makes it) moves
+    this, and nothing else does."""
+    on = np.asarray(ends, dtype=np.int64) <= upto
+    h = hashlib.blake2b(np.asarray(starts, dtype=np.int64)[on].tobytes(), digest_size=16)
+    for c in cols:
+        h.update(np.asarray(c, dtype=np.float64)[on].tobytes())
+    return h.hexdigest()
 
 
 def _take(cols, keep):
@@ -219,6 +242,9 @@ class StoreRecord(Record):
             else:
                 out |= {(size, scope) for _lab, scope, _lo, _hi in self._labels(0, len(self.cal.dates) - 1)}
         return out
+
+    def reads(self, upto):
+        return _security_read(self.m, upto)
 
     def first(self):
         """The security's first trading day in the data - where its record can begin (asked without reading: a finer record is filled on
@@ -400,11 +426,17 @@ class NamedRecord(Record):
         got = [max(lo, r.first() if r.first() is not None else lo) for r, lo, _hi in self._parts(0, len(self.cal.dates) - 1)]
         return min(got) if got else None
 
+    def _every_part(self):
+        return self._parts(0, len(self.cal.dates) - 1)
+
     def files(self):
         out = set()
-        for r, _lo, _hi in self._parts(0, len(self.cal.dates) - 1):
+        for r, _lo, _hi in self._every_part():
             out |= r.files()
         return out
+
+    def reads(self, upto):
+        return "+".join(str(r.reads(upto)) for r, _lo, _hi in self._every_part())
 
 
 def largest_first(cal, sizes):
@@ -910,8 +942,8 @@ class LineRecord(Record):
 
     AHEAD = 16                                           # trading days worked out at once when a stretch is asked (a run asks ahead)
 
-    def __init__(self, size, make, cal, first_start, files, exact=False):
-        self.size, self._make, self.cal, self._first_start, self._files, self.exact = size, make, cal, first_start, files, exact
+    def __init__(self, size, make, cal, first_start, files, exact=False, reads=None):
+        self.size, self._make, self.cal, self._first_start, self._files, self.exact, self._reads = size, make, cal, first_start, files, exact, reads
         self._by_day = {}
 
     def _ensure(self, k0, k1):
@@ -945,6 +977,15 @@ class LineRecord(Record):
 
     def files(self):
         return self._files()
+
+    def reads(self, upto):
+        """Its own columns through upto (or what its maker says, `reads`: a line whose finest candles are a long way to go for the same fact)."""
+        if self._reads is not None:
+            return self._reads(upto)
+        if self._first_start is None:
+            return ""
+        cols = self._make(self._first_start, upto)
+        return _line_read(cols["start"], cols["end"], [cols[f] for f in sorted(cols) if f not in ("start", "end")], upto)
 
     def seen(self, k0, k1, held):
         """A day whose end has passed is seen whole (a day without a candle: the line did not trade); the day under way at the clock
