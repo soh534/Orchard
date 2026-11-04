@@ -1340,38 +1340,6 @@ def _bytes_back(q):
     return st.st_size if st.st_nlink == 1 else 0
 
 
-def _old_names_go(log):
-    """THE OLD FOLDERS GO (the landings of 2026-11-05 moved the cubes and the matrix to size_folder; so the old folders can be deleted): a folder named as the size itself. Everything in it, where each json in it stands at the new location too; a file a process still maps is refused and left for the next pass, and the json goes last, so a process on the old code keeps what it reads until it restarts. Deleted once they have gone."""
-    for p in WORLD.iterdir() if WORLD.exists() else ():
-        if not p.is_dir():
-            continue
-        try:
-            XT.size_of(p.name)
-        except ValueError:
-            continue
-        no_new = [q.name for q in p.glob("*.json") if not (size_folder(p.name) / q.name).exists()]
-        if no_new:
-            log(f"the old folder {p.name}: {', '.join(no_new)} stands and its new location holds none - left")
-            continue
-        gone, left, back = 0, 0, 0
-        for q in sorted(p.iterdir(), key=lambda q_: q_.suffix == ".json"):
-            if q.suffix == ".json" and left:
-                continue
-            back_q = _bytes_back(q)
-            try:
-                q.unlink()
-                gone += 1
-                back += back_q
-            except PermissionError:
-                left += 1
-        if gone:
-            log(f"the old folder {p.name}: {gone} files removed, {back / 1e9:.1f} GB given back")
-        if left:
-            log(f"the old folder {p.name}: {left} files refused, a process maps them - tried again next pass")
-        if not any(p.iterdir()):
-            p.rmdir()
-
-
 def _cube_work(asked, log):
     """THE WORK THE CUBES ASK FOR, by what each is now: (those whole and current, continued where they stand; those that stand and must be laid anew, the old one served until the new holds its names; first lays, one asked for or one begun, whose json is the fact that it was wanted; folders whose cube files are nobody's). Within each THE FEWEST CANDLES FIRST (2026-11-04: in the alphabet's order a first lay of 47 GB stood fifty minutes in front of lays of a minute): what can come current soonest does."""
     import dataset_query as dq
@@ -1419,13 +1387,14 @@ def _keep_each(sizes, log):
 def bring_up_cubes(asked=(), log=print):
     """EVERY CUBE WHOLE AND CURRENT, CONTINUED (the data refresh, once the world stands). A LAY NEVER HOLDS A CONTINUATION (2026-11-04: from 17:28 every chart read cubes hours old because the loop was laying one nobody read yet): a first lay, and a lay anew over a cube that stands, are lay_cubes', in a thread of its own, so a continuation waits on nothing of them. NO READER, NO CUBE: a cube's files no json names and no one asks for are swept, saying the disk given back."""
     stand, _anew, _first, nobody = _cube_work(asked, log)
-    _old_names_go(log)
     for z in nobody:
         p = size_folder(z)
         back = {q.name: _bytes_back(q) for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
         gone = sweep_cubes(p / (UNIVERSES_SET + ".json"))
         if gone:
             log(f"the universes' cube at {z}: no json and no one asks - swept {', '.join(gone)}, {sum(back[n] for n in gone) / 1e9:.1f} GB given back")
+        if not any(p.iterdir()):
+            p.rmdir()                                         # no cube, no folder: the walk finds none and a menu reads a lay that would come
     return _keep_each(stand, log)
 
 
@@ -1512,59 +1481,32 @@ def _cube_order_selftest(chk):
             (d_9h / (UNIVERSES_SET + ".json")).rename(d_9h / (UNIVERSES_SET + ".json.dropped"))
             dropped = []
             bring_up_cubes((), log=dropped.append)
-            drop_gone = not [q.name for q in d_9h.iterdir() if q.suffix in (".bin", ".cells", ".json")]
-            # a second name stands: the sweep says nothing given back, and the old name's removal, the last, says the bytes
-            d_14h, old_14h = fold("14h"), Path(tmp) / "14h"
-            d_14h.mkdir()
-            old_14h.mkdir()
-            with open(d_14h / (UNIVERSES_SET + "~one.bin"), "wb") as f_x:
-                f_x.truncate(2 * 10 ** 9)
-            os.link(d_14h / (UNIVERSES_SET + "~one.bin"), old_14h / (UNIVERSES_SET + "~one.bin"))
-            said_second = []
-            was_old = globals()["_old_names_go"]
-            globals()["_old_names_go"] = lambda log_: None
-            bring_up_cubes((), log=said_second.append)
-            globals()["_old_names_go"] = was_old
-            still_there = (old_14h / (UNIVERSES_SET + "~one.bin")).stat().st_size == 2 * 10 ** 9
-            said_last = []
-            _old_names_go(said_last.append)
-            bytes_honest = still_there and any("at 14h" in x and "0.0 GB given back" in x for x in said_second) and any("14h" in x and "2.0 GB given back" in x for x in said_last) and not old_14h.exists()
+            drop_gone = [q.name for q in d_9h.iterdir() if q.suffix in (".bin", ".cells", ".json")] == []
+            # a second name stands: the sweep says nothing given back and the bytes stand; a name a process maps is not swept and says no bytes
+            d_14h, d_16h = fold("14h"), fold("16h")
+            for d_x in (d_14h, d_16h):
+                d_x.mkdir()
+                with open(d_x / (UNIVERSES_SET + "~one.bin"), "wb") as f_x:
+                    f_x.truncate(2 * 10 ** 9)
+            os.link(d_14h / (UNIVERSES_SET + "~one.bin"), Path(tmp) / "a second name")
             unlink_was = Path.unlink
-            old_mapped = Path(tmp) / "16h"
-            old_mapped.mkdir()
-            (old_mapped / (UNIVERSES_SET + "~one.bin")).write_bytes(b"x")
-            fileio.write_json(old_mapped / (SET + ".json"), {"a": "json"})
-            fold("16h").mkdir()
-            fileio.write_json(fold("16h") / (SET + ".json"), {"a": "json"})
+
             def refused_unlink(self, missing_ok=False):
-                if self.parent == old_mapped:
+                if self.parent == d_16h:
                     raise PermissionError("a process maps it")
                 return unlink_was(self, missing_ok=missing_ok)
             Path.unlink = refused_unlink
-            said_map = []
+            said_second = []
             try:
-                _old_names_go(said_map.append)
+                bring_up_cubes((), log=said_second.append)
             finally:
                 Path.unlink = unlink_was
-            refused_said = any("16h" in x and "refused" in x for x in said_map) and not any("16h" in x and "given back" in x for x in said_map) and (old_mapped / (SET + ".json")).exists()   # the json stays while a process maps a file it names
-            (old_mapped / (UNIVERSES_SET + "~one.bin")).unlink()
-            (old_mapped / (SET + ".json")).unlink()
-            old_mapped.rmdir()
+            bytes_honest = (Path(tmp) / "a second name").stat().st_size == 2 * 10 ** 9 and any("at 14h" in x and "0.0 GB given back" in x for x in said_second) and not d_14h.exists()
+            refused_said = (d_16h / (UNIVERSES_SET + "~one.bin")).exists() and not any("at 16h" in x for x in said_second)
+            (d_16h / (UNIVERSES_SET + "~one.bin")).unlink()
+            d_16h.rmdir()
             _CUBES["13h"] = (1.0, {"a": "map"})
             let_go = cube("13h") is None and "13h" not in _CUBES
-            # the old folders: everything goes once each json stands at the new location; one whose new location holds nothing stays whole
-            old_ok, old_kept = Path(tmp) / "1h", Path(tmp) / "6h"
-            for old_x in (old_ok, old_kept):
-                old_x.mkdir()
-                fileio.write_json(old_x / (UNIVERSES_SET + ".json"), {"brought": "x"})
-                (old_x / (UNIVERSES_SET + "~one.bin")).write_bytes(b"x")
-            (old_ok / "@world~one.bin").write_bytes(b"x")
-            old_said = []
-            _old_names_go(old_said.append)
-            old_gone = not old_ok.exists() and (old_kept / (UNIVERSES_SET + "~one.bin")).exists() and any("6h" in x and "left" in x for x in old_said)
-            for q in old_kept.iterdir():
-                q.unlink()
-            old_kept.rmdir()
             # a folder naming no size is no size's; two sizes the old names could not tell apart are two locations
             (Path(tmp) / "13-parsec").mkdir()
             (Path(tmp) / "not a size").mkdir()
@@ -1618,8 +1560,7 @@ def _cube_order_selftest(chk):
     chk("A LAY THAT WOULD NOT LEAVE THE MACHINE ROOM DOES NOT FIT: the bytes it needs against the free space, less the reserve", not room_a["fits"] and room_a["needs"] == 3000 * 10 ** 6 * (8 * len(FIELDS) + 16) and room_b["fits"], (room_a, room_b))
     chk("A CUBE DROPPED, its json moved aside: its files go and the sweep says the disk given back", drop_gone and any("at 9h" in x and "2.0 GB given back" in x for x in dropped), (drop_gone, dropped))
     chk("EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS: each universe once; with no world yet, none", members_all and members_none, (members_all, members_none))
-    chk("THE BYTES SAID ARE THE BYTES BACK: with a second name standing the sweep says none given back, and the last name's removal says them; a name a process maps is refused and says so, no bytes said, its folder's json staying", bytes_honest and refused_said, (bytes_honest, refused_said, said_second, said_last, said_map))
-    chk("THE OLD FOLDERS GO once each json in them stands at the new location, the matrix's files with them; one whose new location holds nothing stays whole and says so", old_gone, old_said)
+    chk("THE BYTES SAID ARE THE BYTES BACK: with a second name standing the sweep says none given back and the bytes stand; a name a process maps is not swept and says no bytes; a last name's removal says them (the cube dropped above)", bytes_honest and refused_said, (bytes_honest, refused_said, said_second))
     chk("...AND THE READER LETS GO OF ITS MAP: a process holds no cube whose json is gone, or its files could never be swept", let_go, let_go)
     chk("A WANT IS A NOTE IN THIS PROCESS: who asked, the moment, the process and the job; no file anywhere", note.get("pid") == os.getpid() and "at" in note and "job" in note, note)
 
