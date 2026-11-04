@@ -570,19 +570,10 @@ def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, ki
     return (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
 
 
-_LIVE_MARKET = {}                                 # (archive size, session) -> (asked at, nanoseconds; the reply's candles by ticker): the whole market's reply for the session under way, kept for the feed's candle length - every name's tail comes from one ask
-
-
-_LIVE_MARKET_LOCK = threading.Lock()              # the whole market's reply asked once, whichever reader comes first
-
-
 def live_market(size, cal=None, fetch=None):
-    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, CURRENT (2026-11-01): asked again once older than the feed's candle length -
-    once, whichever reader comes first (sixteen names read at once asked it sixteen times) - and kept in memory for every name's tail to
-    be taken from; its trading day and the moment it was asked stamped in the store (candle_store.put_market_tail), the one stamp
-    everything as of a moment is read through (candles.known_by). -> (the trading day's start, asked_at, {ticker: [candles]}), or None
-    when today is no trading day, the hour is one no candle can arrive in, or the instance is frozen. `fetch(archive size, scope)`: the
-    ask (a rig's stand-in)."""
+    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, BROUGHT CURRENT (2026-11-01; 2026-11-04, one file on the machine): asked again once older than the feed's candle length and laid as the store's one reply (candle_store.put_reply), which every
+    process maps and every name's session under way is a slice of; the refresh's feed is its one asker (live_feed), one at a time across processes. -> (the trading day, asked_at), or None when today is no trading day, the hour is one no candle can
+    arrive in, the day is settled in the pack or the instance is frozen. `fetch(archive size, scope)`: the ask (a rig's stand-in)."""
     import candle_store as cs
     if XT.frozen():
         return None
@@ -592,28 +583,34 @@ def live_market(size, cal=None, fetch=None):
     if pa is None:
         return None
     label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
-    asz = cs.archive_size(size)
-    ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
-    import derivations as _dv
-    with _dv.named(_LIVE_MARKET_LOCK, "the market's reply"):
-        hit = _LIVE_MARKET.get((asz, pa[0]))
-        if hit is None or now - hit[0] > arc.FEED_LEN:
-            rep = ask(asz, pf.MARKET)
-            by = {}
-            for c in pf.results(rep):
-                by.setdefault(c["T"], []).append(c)
-            hit = _LIVE_MARKET[(asz, pa[0])] = (int(rep["asked_at"] * XT.NS), by)
-            for k in [k for k in _LIVE_MARKET if k != (asz, pa[0])]:
-                _LIVE_MARKET.pop(k, None)
-            cs.put_market_tail(size, label, hit[0])
-    return pa[0], hit[0], hit[1]
+    if label in (cs.market_state(size).get("held") or {}):
+        return None
+
+    def current():
+        cur = cs.market_tail(size)
+        return cur if cur is not None and cur[0] == label and now - cur[1] <= arc.FEED_LEN else None
+    if current() is not None:
+        return current()
+    with fileio.FileLock(cs.reply_lock(size)):
+        if current() is not None:
+            return current()
+        rep = (fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key())))(cs.archive_size(size), pf.MARKET)
+        cands = pf.results(rep)
+        asked = int(rep["asked_at"] * XT.NS)
+        cs.put_reply(size, label, pa[0], asked, [c["T"] for c in cands], cs.encode(cands, size, "the feed %s" % size, cal))
+    return label, asked
+
+
+def live_feed(cal=None, fetch=None):
+    """THE MARKET'S REPLIES KEPT CURRENT: each size kept as whole-market replies brought up (live_market). The refresh's own, a step at a time; a reader asks nothing."""
+    import candle_store as cs
+    return {size: live_market(size, cal, fetch) for size in cs.sizes() if cs.market(size)}
 
 
 def live_tail(size, scope, cal=None, fetch=None):
     """THE SESSION UNDER WAY INTO THE STORE (2026-10-13: the feed's reply received and added to the one format, read by the
-    lowest level): today's candles of the record asked of the feed in the shape the archive asks it - a record kept as whole-market
-    replies by the market's one reply (kept in memory for the feed's candle length: every name's tail comes from one ask), another by
-    the name's own - and written as the file's tail (candle_store.tail), replaced by the next ask and finally by the settled rows. The
+    lowest level): today's candles of a record asked of the feed by the name's own - and written as the file's tail (candle_store.tail), replaced by the next ask and finally by the settled rows (a record kept as whole-market replies is the market's one
+    reply's: live_market, asked here never). The
     reply reaches as far as the ask moment less the feed's delay, or its last candle's end when that is earlier. Nothing when today is
     no trading day or the hour is one no candle can arrive in. `fetch(archive size, scope)`: the ask (a rig's stand-in)."""
     import candle_store as cs
@@ -625,14 +622,8 @@ def live_tail(size, scope, cal=None, fetch=None):
     label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
     asz = cs.archive_size(size)
     ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
-    if cs.market(size):
-        got = live_market(size, cal, fetch)
-        if got is None:
-            return None
-        asked_at, cands = got[1], got[2].get(scope, [])
-    else:
-        rep = ask(asz, scope)
-        asked_at, cands = int(rep["asked_at"] * XT.NS), pf.results(rep)
+    rep = ask(asz, scope)
+    asked_at, cands = int(rep["asked_at"] * XT.NS), pf.results(rep)
     rows = cs.encode(cands, size, "the feed %s %s" % (size, scope), cal)
     reach = asked_at - arc.FEED_DELAY
     if len(rows):

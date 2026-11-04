@@ -1034,14 +1034,13 @@ def _held(size, scope, a, b, progress=None):
 
 def _live(size, scope):
     """THE SESSION UNDER WAY ASKED (2026-10-13): when the record's file has no tail of the trading day under way, or one asked longer ago
-    than the feed's candle length, the feed's reply for that day's candles of the record - a name's own, or the whole market's one reply -
-    is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. A feed error leaves the tail as it
-    was (the reader reads what the store holds). Returns the trading day under way as the store labels it."""
+    than the feed's candle length, the feed's reply for that day's candles of the name is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. A feed error leaves the tail as it
+    was (the reader reads what the store holds). A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. Returns the trading day under way as the store labels it."""
     import candle_store as cs
     import ingest
     ny = XT.wall(XT.now_ns() - arc.FEED_DELAY)[:10]                  # the trading day the feed's reach lies in
-    if XT.frozen():
-        return ny                                           # THE FROZEN WORLD: nothing is asked of the feed
+    if XT.frozen() or cs.market(size):
+        return ny                                           # THE FROZEN WORLD: nothing is asked of the feed; the market's reply: nothing is asked by a reader
     fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))
     if fresh():
         return ny
@@ -1060,12 +1059,11 @@ def known_by(t):
     """WHAT THE MARKET'S DATA REACHES BY THE MOMENT t, AND THE REPLY IT WAS READ FROM (2026-11-01, live tile numbers: a pane valued
     as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. On the trading day holding t (the last
     begun by it): once every whole-market pack holds the day settled, t itself and no stamp - the store's candles there are the archive's;
-    else the market's reply for that day (ingest.live_market brings it current first; a feed error leaves it as it stands): as far as it
+    else the market's reply for that day, as the refresh's feed last laid it: as far as it
     reached - the moment it was asked less the feed's delay - never past t and never before the day began, its stamp the moment it was
     asked; a day neither settled nor replied: its start, nothing of it known, no stamp. timeline.Source.reached's rule, for the market's
     one reply: everything as of a moment is read as of this (world.matrix, a structure's end, a measure's stretch) and kept by the stamp."""
     import candle_store as cs
-    import ingest
     t = int(t)
     cal = _cal()
     got = cal.session_of(t)                                              # the trading day holding t: its label, its start
@@ -1077,10 +1075,6 @@ def known_by(t):
         return t, None
     reach, stamp = int(begun), None
     for sz in packs:
-        try:
-            ingest.live_market(sz, cal)
-        except Exception:
-            pass                                                         # a feed error: the reply as it stands (the reader reads what the store holds)
         tl = cs.market_tail(sz)
         if tl is not None and tl[0] == label:
             reach = max(reach, tl[1] - arc.FEED_DELAY)
@@ -1111,7 +1105,7 @@ def settled_through():
 def live_ahead(sids, size, workers=16):
     """THE SESSION UNDER WAY FOR MANY NAMES AT ONCE (2026-10-13): for each name, the record a read of `size` will take the day from (the
     largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
-    500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies share the market's one reply."""
+    500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies ask nothing: the market's one reply is the refresh's."""
     if XT.frozen():
         return                                              # THE FROZEN WORLD: nothing is asked of the feed
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -1127,7 +1121,8 @@ def live_ahead(sids, size, workers=16):
             continue
         for r_size in sizes:
             if XT.nests(cal, r_size, size):
-                jobs.append((r_size, lab.replace("-", ".")))
+                if not cs.market(r_size):
+                    jobs.append((r_size, lab.replace("-", ".")))
                 break
     import derivations as _dv
     job = _dv.current()
@@ -1326,10 +1321,9 @@ def _accessor_selftest(chk):
             if cs.market(size):
                 vwap = sum(x["vw"] * x["v"] for x in sess) / sum(x["v"] for x in sess)
                 day = [{"T": scope, "t": feed[0]["t"], "o": sess[0]["o"], "h": max(x["h"] for x in sess), "l": min(x["l"] for x in sess), "c": sess[-1]["c"], "v": float(sum(x["v"] for x in sess)), "vw": vwap, "n": sum(x["n"] for x in sess)}]
-                rows_ = cs.encode(day, size, "rig", cal)
-            else:
-                rows_ = cs.encode(feed, size, "rig", cal)
-            cs.tail(size, scope, week[4], XT.parts_ns(cal, week[4])[0], rows_, XT.now_ns() - arc.FEED_DELAY, XT.now_ns())
+                cs.put_reply(size, week[4], XT.parts_ns(cal, week[4])[0], XT.now_ns(), [scope], cs.encode(day, size, "rig", cal))
+                return week[4]
+            cs.tail(size, scope, week[4], XT.parts_ns(cal, week[4])[0], cs.encode(feed, size, "rig", cal), XT.now_ns() - arc.FEED_DELAY, XT.now_ns())
             return week[4]
         globals()["_live"] = live_stub
         live = candles("F", "1D", *XT.stretch(cal, week[0], week[4]))
@@ -1355,7 +1349,8 @@ def _accessor_selftest(chk):
             t_ = XT.now_ns() / XT.NS
             return {"size": sz, "scope": sc, "url": "rig", "asked": {"from": week[4], "to": week[4]}, "asked_at": t_, "got_at": t_,
                     "pages": [json.dumps({"results": [official("T", week[4], 9)]}).encode()]}
-        _ingm._LIVE_MARKET.clear()
+        cs._REPLIES.clear()
+        cs._reply_path("1D", None).unlink()                       # the reply the stand-in laid for the reads above: the feed's own ask from here
         g1_ = _ingm.live_market("1D", cal, mk_fetch)
         g2_ = _ingm.live_market("1D", cal, mk_fetch)
         stamp_ = cs.market_tail("1D")
@@ -1367,6 +1362,17 @@ def _accessor_selftest(chk):
             len(mk_asks) == 1 and g1_[1] == g2_[1] and stamp_ == (week[4], g1_[1])
             and kb_ == [(g1_[1] - arc.FEED_DELAY, g1_[1]), (t_op + 5 * M1, g1_[1]), (int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS, None)],
             (mk_asks, g1_ and g1_[1], stamp_, kb_))
+        real[6]("1D", "T")
+        slice_ = list(cs.read("1D", "T", int(XT.parts_ns(cal, week[4])[0]), 2 ** 62)["c"])
+        fed_ = _ingm.live_feed(cal, mk_fetch)
+        chk("...A READER ASKS NOTHING: a name's read and known_by reach the feed never; its session under way is its slice of the one reply; the feed's step within the candle length asks nothing either",
+            len(mk_asks) == 1 and slice_ == [official("T", week[4], 9)["c"]] and list(fed_.values()) == [stamp_], (mk_asks, slice_, fed_))
+        t_later, was_now_ = XT.moment(XT.now_ns() + 61 * XT.NS), XT.now
+        XT.now = lambda: t_later
+        fed2_ = _ingm.live_feed(cal, mk_fetch)
+        stamp2_ = cs.market_tail("1D")
+        XT.now = was_now_
+        chk("...a reply older than the feed's candle length asked again by the feed, the new moment the stamp", len(mk_asks) == 2 and list(fed2_.values()) == [stamp2_] and stamp2_[1] > g1_[1], (mk_asks, fed2_, stamp2_))
     finally:
         _p.ARCHIVE, _p.DERIVED, dq._load = real[0], real[1], real[2]
         globals()["_held"], XT.today, XT.now, globals()["_live"] = real[3], real[4], real[5], real[6]
@@ -1478,22 +1484,20 @@ def _selftest():
     chk("THE MOMENT THE STORE'S CANDLES ARE FINAL THROUGH: inside a session its day's start; the session over, its day's start until every whole-market pack holds it settled, then the next day's start; a frozen instance's, now",
         at == [pre(dd[1]), pre(dd[1]), pre(dd[2]), (int(cal_s.parts(dd[1])[3]) + 3_600 * XT.NS) // 1_000_000], (at, [pre(d) for d in dd]))
     # WHAT A MOMENT'S DATA REACHES (2026-11-01) when the market's reply is another day's, or there is none: the day's start, nothing of it known
-    import ingest as _ingk
-    was_f, was_sz, was_mk, was_ms, was_lm, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _ingk.live_market, _cs.market_tail
+    was_f, was_sz, was_mk, was_ms, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _cs.market_tail
     kb = []
     try:
         XT.frozen = lambda: False
         whole = "the whole market's size"
         _cs.sizes, _cs.market = (lambda arch=None: [whole]), (lambda size, arch=None: size is whole)
         _cs.market_state = lambda size, root=None: {"held": {dd[0]: 1}}
-        _ingk.live_market = lambda *a, **k: None
         t_tue = int(cal_s.open(dd[1])) + 3_600 * XT.NS
         _cs.market_tail = lambda size, root=None: (dd[0], int(cal_s.parts(dd[0])[3]))     # Monday's reply: Tuesday has none
         kb.append(known_by(t_tue))
         _cs.market_tail = lambda size, root=None: None
         kb.append(known_by(t_tue))
     finally:
-        XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _ingk.live_market, _cs.market_tail = was_f, was_sz, was_mk, was_ms, was_lm, was_mt
+        XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _cs.market_tail = was_f, was_sz, was_mk, was_ms, was_mt
     chk("...a day the market's reply is not of, or with no reply: the day's start - nothing of it known - and no stamp",
         kb == [(int(cal_s.parts(dd[1])[0]), None)] * 2, kb)
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
