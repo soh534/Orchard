@@ -32,9 +32,13 @@ MACHINES = {"dvol": "$ volume", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY
             "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
             "secspy": "sector vs SPY", "sma": "SMA", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
             "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}   # the add row's words
+TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high",
+          "ret": "THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share",
+          "sum": "THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'",
+          "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"deriv": "derivative", "ratio": "ratio of two chips", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -159,11 +163,11 @@ def _lines(kind):
 def _machines(kind):
     """Every machine the add row offers, then what is built of other lines or runs over the subject's own candles (their sides are lines the row already offers). A universe is read by a row of a rule, never
     charted: what a chart adds is not for it."""
-    out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {})) for k, w in MACHINES.items()]
+    out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in MACHINES.items()]
     no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"]} if kind in GROUPS else {}
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
-    return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own}, **({"why": no_own[k]} if k in no_own else {})) for k, w in COMPOSITES.items()]
+    return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own}, **({"why": no_own[k]} if k in no_own else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in COMPOSITES.items()]
 
 
 def _book():
@@ -256,7 +260,8 @@ def subjects():
                    pair_forms=[{"key": k, "words": w, "taken": True} for k, w in MX.PAIR_FORMS.items()], pair_sets=[{"key": u, "words": t, "taken": True, "says": MX.pairs_said({"kind": u})} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "list", "words": "a list ...", "taken": True}],
                    trades=[{"key": "", "words": "this chart", "taken": True}] + [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "lineages", "words": "the lifelong clusters", "taken": True}, {"key": "list", "words": "a list ...", "taken": True}])
     return {"stamp": hashlib.blake2b(json.dumps(LN.table(), sort_keys=True).encode(), digest_size=8).hexdigest(), "kinds": kinds, "grammar": grammar,
-            "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()}}
+            "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()},
+            "sector_funds": [{"key": dq.holder_of(t), "shown": t, "words": w} for t, w in dq.SECTOR_FUNDS.items()]}
 
 
 def _selftest():
@@ -265,14 +270,15 @@ def _selftest():
     import world as WD
     GP_WORDS, EX_ENTRIES, DQ_WORDS = GROUPINGS, EX.ENTRIES, DQ.UNIVERSE_WORDS
     import mix as MX_
-    was_held, was_states, was_said = WD.sizes_held, WD.cube_states, MX_.pairs_said
+    was_held, was_states, was_said, was_holder = WD.sizes_held, WD.cube_states, MX_.pairs_said, DQ.holder_of
     WD.sizes_held = lambda: {"name": ["1m", "15m", "2h", "1D", "1W"], "cube": ["1D", "1W"], "laying": ["15m"]}   # a world of known sizes: the gate runs this with none
     WD.cube_states = lambda: dict(zip(WD.sizes_held()["name"], ({"cube": "does not fit", "needs": 708.2e9, "free": 419.9e9, "reserve": 100e9, "fits": False}, {"cube": "laying"}, {"cube": "would lay", "needs": 6.4e9, "free": 419.9e9, "reserve": 100e9, "fits": True}, {"cube": "held"}, {"cube": "held"})))
+    DQ.holder_of = lambda t, ds=None: t + "@1"
     MX_.pairs_said = lambda u: "the cost of " + u["kind"]   # as is what a set holds
     try:
         return _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS)
     finally:
-        WD.sizes_held, WD.cube_states, MX_.pairs_said = was_held, was_states, was_said
+        WD.sizes_held, WD.cube_states, MX_.pairs_said, DQ.holder_of = was_held, was_states, was_said, was_holder
 
 
 def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):

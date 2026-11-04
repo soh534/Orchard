@@ -5000,7 +5000,7 @@
       const saved = await fetch("/lines?do=save&key=" + KEY, { method: "POST", body: JSON.stringify({ spec: "sum:{n}(volume)", words: "suite volume sum", holes: [{ hole: "n", words: "candles", usual: 5 }] }) }).then(x => x.json());
       if (saved.error) { throw new Error(saved.error); }
       await reload();
-      const inMenus = menuHas("indType", "saved lines") && !menuHas("indType", "indicators") && menuHas("sizeMetric") && menuHas("colorMetric");
+      const inMenus = await until(() => { flush(); return menuHas("indType", "saved lines") && !menuHas("indType", "indicators") && menuHas("sizeMetric") && menuHas("colorMetric"); }, 15000);   // the add row is the server's set, asked again when the language landed
       $("indType").value = KEY; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const n1 = activeInds.length, usual5 = $("indPeriod").value === "5"; $("indPeriod").value = "7"; $("indAdd").click(); await until(() => activeInds.length > n1, 5000); flush();
       const mx = activeInds[activeInds.length - 1], mxSpec = indSpec(mx, 0, 10), mxWords = indLabel(mx);
@@ -5365,13 +5365,93 @@
     log(ok, "a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", note);
   });
 
-  await step("every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own", async () => {
-    const NAME = "every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own";
+  await step("the add row is the server's set for what the chart shows: a name, a group, a sector, a lifelong circle; each there, greyed exactly when the server says, its reason in its words; a security picked in 'on' reads as a name; a greyed pick adds nothing and says why; a refused indicator says the server's words at its pane; the sector stack is the set's", async () => {
+    const NAME = "the add row is the server's set for what the chart shows: a name, a group, a sector, a lifelong circle; each there, greyed exactly when the server says, its reason in its words; a security picked in 'on' reads as a name; a greyed pick adds nothing and says why; a refused indicator says the server's words at its pane; the sector stack is the set's";
     let ok = false, note = "";
-    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, stackWas = stackMode, grpWas = $("mapGroup").value, setWas = _subjects;
+    const n0 = activeInds.length, typeWas = $("indType").value, onWas = $("indOn").value, tkWas = selectedTicker, stackWas = stackMode, grpWas = $("mapGroup").value;
+    let setNow = null;                                 // the fresh set this step asks for: what it leaves behind, for a snapshot from before it landed would bring back a line since deleted
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
       const S = await fetch("/vocab?subjects=1").then(r => r.json());
+      setNow = S;
+      await until(() => !!_subjects && _subjects.stamp === S.stamp, 15000);
+      const bad = [], seen = {};
+      const offers = (where, sel, items, others) => {
+        const os = [...sel.options].filter(o => !(others || []).some(f => f(o)));
+        for (const it of items) {
+          const o = os.find(o2 => o2.value === it.key);
+          if (!o) { bad.push(where + ": " + it.key + " missing"); continue; }
+          if (o.disabled !== !it.taken) { bad.push(where + ": " + it.key + " greyed " + o.disabled + " against the server's " + !it.taken); }
+          if (!it.taken && !o.textContent.includes(it.why)) { bad.push(where + ": " + it.key + " without its reason"); }
+        }
+        for (const o of os) { if (!items.some(it => it.key === o.value)) { bad.push(where + ": " + o.value + " is the page's own"); } }
+      };
+      const addSet = K => {                              // what the set says of a kind, as the add row offers it: a saved line that is a machine's own line is that machine's entry
+        const lines = K.lines.filter(x => _language[x.key] && !_language[x.key].error && !_language[x.key].machine);
+        return [...K.machines, ...lines];
+      };
+      const others = [o => o.value.startsWith("saved:"), o => o.value.startsWith("mix:")];
+      const check = kind => {
+        seen[kind] = addSet(S.kinds[kind]).filter(x => !x.taken).length;
+        offers(kind, $("indType"), addSet(S.kinds[kind]), others);
+        offers(kind + " swings", $("indInput"), S.kinds[kind].swings, [o => o.value === ""]);
+      };
+      check("name");
+      const rigged = JSON.parse(JSON.stringify(S));      // a rigged set moves the menu: the page holds no list of its own
+      rigged.kinds.name.machines.find(x => x.key === "ema").taken = false; rigged.kinds.name.machines.find(x => x.key === "ema").why = "rigged reason";
+      _subjects = rigged; flush();
+      const riggedOpt = [...$("indType").options].find(o => o.value === "ema"), riggedOk = !!riggedOpt && riggedOpt.disabled && riggedOpt.textContent.includes("rigged reason");
+      _subjects = S; flush();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      for (const [stack, kind] of [["clusters", "lifelong"], ["sectors", "sector"]]) {
+        stackMode = stack; flush();
+        if (chartKind() !== kind) { bad.push(stack + ": the chart reads as " + chartKind()); continue; }
+        check(kind);
+      }
+      stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      // A GREYED PICK ON A GROUP'S CHART: it stays, says why, adds nothing; 'on' a security it is a name's
+      chartGroupAvg("rig add row", rigRecipe(dates.length - 600, 1, 3), "suite"); flush();
+      const kindGroup = chartKind() === "group";
+      if (kindGroup) { check("group"); }
+      const atrIt = S.kinds.group.machines.find(x => x.key === "atr");
+      $("indType").value = "atr"; $("indType").dispatchEvent(new Event("change")); flush();
+      const nBefore = activeInds.length; $("indAdd").click(); flush();
+      const said = $("indDecides").textContent, noAdd = activeInds.length === nBefore && $("indType").value === "atr" && !atrIt.taken && said.includes(atrIt.why);
+      $("indOn").value = ID.QQQ; $("indOn").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const onName = ![...$("indType").options].find(o => o.value === "atr").disabled;
+      $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      // AN INDICATOR THE CHART ALREADY HOLDS, REFUSED: the server's words at its pane, read off the pane
+      $("indDecides").textContent = ""; flush();
+      const atrChip = chipOf({ key: "atr", id: _indSeq++, color: pickIndColor(), period: 14 }); activeInds.push(atrChip); flush();
+      const atrWords = atrIt.why.split(": ").pop();
+      await until(() => { paint(); return $("stockpane").textContent.includes(atrWords); }, 30000);
+      const atPane = $("stockpane").textContent.includes(atrWords);
+      activeInds.length = n0; selectedTicker = ID.AAPL; flush();
+      // THE SECTOR STACK IS THE SET'S: a rigged set of two funds, two subjects
+      stackMode = "sectors"; flush();
+      const subjectsSay = () => JSON.stringify(chartSubjects(selectedTicker).subjects);
+      const allThere = S.sector_funds.every(f => subjectsSay().includes(f.key));
+      _subjects = { ...S, sector_funds: S.sector_funds.slice(1, 3) }; flush();
+      const followsSet = !subjectsSay().includes(S.sector_funds[0].key) && subjectsSay().includes(S.sector_funds[1].key);
+      _subjects = S; flush();
+      const funds = S.sector_funds.length === 11 && S.sector_funds.every(f => f.key && f.shown && f.words) && allThere && followsSet;
+      stackMode = stackWas; flush();
+      ok = !bad.length && riggedOk && kindGroup && noAdd && onName && atPane && funds && seen.lifelong > 0 && seen.name === 0;
+      note = (bad.length ? bad.slice(0, 6).join(" | ") + " · " : "") + "greyed per kind " + JSON.stringify(seen) + " · a rigged set moves the menu " + riggedOk + " · on a group's chart the row reads as a group " + kindGroup + " · a greyed pick adds nothing and says why " + noAdd + " (" + said.slice(0, 80) + ") · on QQQ it is a name's " + onName + " · a refused indicator's words at its pane " + atPane + " (" + atrWords.slice(0, 50) + ") · the sector stack follows the set " + funds;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { _subjects = setNow || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
+    log(ok, NAME, note);
+  });
+
+  await step("every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own", async () => {
+    const NAME = "every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own";
+    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, stackWas = stackMode, grpWas = $("mapGroup").value;
+    let setNow = null;                                 // the fresh set this step asks for: what it leaves behind, for a snapshot from before it landed would bring back a line since deleted
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const S = await fetch("/vocab?subjects=1").then(r => r.json());
+      setNow = S;
       await until(() => !!_subjects && _subjects.stamp === S.stamp, 15000);
       const atr = chipOf({ key: "atr", id: _indSeq++, color: pickIndColor(), period: 14 });
       activeInds.push(atr); flush();
@@ -5474,7 +5554,7 @@
       ok = bad.length === 0 && noneOk && noUniChip && execOk && rigged;
       note = (bad.length ? "NOT THE SET: " + bad.slice(0, 8).join(" | ") + " (" + bad.length + ")" : "every select of every kind is the set") + " · a name no set holds says so " + noneOk + " (" + facts.groups.sector.why + ") · a universe's breadth adds nothing to the chart " + noUniChip + " · resting greyed with its reason until the server has said " + execOk + " · a rigged set moves the menu " + rigged;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
-    finally { _subjects = setWas || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
+    finally { _subjects = setNow || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
   });
 
