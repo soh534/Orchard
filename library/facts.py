@@ -17,17 +17,24 @@ a member's row through the door as records exact to their size (the door's clock
 Run: python facts.py (rigs on a matrix built in memory)."""
 import copy
 import functools
+import math
 import sys
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import kept as KP
 from memo import Memo
+import tables as TB
 import world as W
 
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix) - the same call: (the world, the set, the floor, the size, a, b, the parts)
+KEEP = None                                       # rigs only: the folder a table over hand candles is kept in (the world's are in tables.ROOT)
+_FED = ("o", "h", "l", "c", "v", "vw", "n")       # the numbers of a candle a machine may read
+_CODE = {}                                        # the code a line's table is made by: this process works it out once
 _TABLES = Memo(16)                                # tables kept in memory per process (the newest) (memo.py: the request threads share it)
 _FINAL = Memo(16)                                 # the candles the store can no longer write, stepped: (spec, set, size, parts, world, matrix, the first candle it can still write) -> their table and each member's machine after them
 
@@ -69,23 +76,16 @@ def signed(spec):
     return bool(m and (m[0] in ("return", "distance", "cmf") or str(m[0]).startswith("change of")))
 
 
-def _bars(fields, i, j, starts, ends):
-    bar = {k: (None if np.isnan(a[i, j]) else float(a[i, j])) for k, a in fields.items()}   # a slot not traded: every number None (a candle with no trades)
-    if bar.get("v") is not None:
-        bar["v"] = bar["v"] / 1e6                                         # shares -> millions, the candle service's unit
-    bar["start"], bar["end"] = int(starts[j]), int(ends[j])
-    return bar
-
-
 def _values(M, spec):
     """name x slot: each member's spec as of each slot - its machine stepped over the member's own candles in order."""
     return _stepped(M, spec)[0]
 
 
-def _stepped(M, spec, start=None):
+def _stepped(M, spec, start=None, begin=None, stop=None):
     """name x slot: each member's spec as of each slot - its machine stepped over the member's own candles in order, from `start` (a
     machine per member of M, in M's order, as it stood after the candles before M - stepped on as copies, never touched; None: a fresh
-    one) or fresh. -> (the values, each member's machine after M's last slot). A cancelled ask stops at the next member."""
+    one) or fresh, from the slot `begin` says for each member (None: the first) up to the slot `stop` (None: the last); NaN outside.
+    -> (the values, each member's machine after the last slot stepped). The asking job is checked at each member."""
     import derivations as _dv
     import indicators as I
     _m0, fed, fan = I.machine(spec)
@@ -94,25 +94,76 @@ def _stepped(M, spec, start=None):
     name = I.spec_name(spec)
     if name in I.BENCH_NEEDS or name in I.NEEDS_FLOW or name in I.WINDOWED:
         raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): not a fact over a set yet" % spec)
-    fields = {f: np.asarray(M.vals(f, 0, M.m, masked=False), dtype=np.float64) for f in ("o", "h", "l", "c", "v", "vw", "n") if f in M.fields}
-    c_ = fields["c"]
-    starts, ends = np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64)
+    stop = M.m if stop is None else int(stop)
+    lo = min(stop, min(begin)) if (begin is not None and len(begin)) else 0
+    names = ["c"] if fed == "c" else [f for f in _FED if f in M.fields]
+    fields = {f: np.asarray(M.vals(f, lo, stop, masked=False), dtype=np.float64) for f in names}
+    starts = np.asarray(M.starts, dtype=np.int64)[lo:stop].tolist()
+    ends = np.asarray(M.ends, dtype=np.int64)[lo:stop].tolist()
+    width = stop - lo
     out = np.full((M.n, M.m), np.nan)
     after = []
     for i in range(M.n):
         _dv.check()
         m_ = copy.deepcopy(start[i]) if (start is not None and start[i] is not None) else I.machine(spec)[0]
-        row = c_[i]
-        for j in range(M.m):
-            cj = row[j]
-            if fed == "c":
-                v = m_.step(float(cj) if cj == cj else None)
-            else:
-                v = m_.step(_bars(fields, i, j, starts, ends))
-            if v is not None and v == v:
-                out[i, j] = float(v)
+        first = 0 if begin is None else max(0, int(begin[i]) - lo)
+        got = [math.nan] * width
+        if fed == "c":
+            row = fields["c"][i].tolist()
+            for j in range(first, width):
+                cj = row[j]
+                v = m_.step(cj if cj == cj else None)
+                if v is not None and v == v:
+                    got[j] = float(v)
+        else:
+            rows = [(f, fields[f][i].tolist()) for f in names]
+            for j in range(first, width):
+                bar = {f: (r[j] if r[j] == r[j] else None) for f, r in rows}    # a slot not traded: every number None (a candle with no trades)
+                if bar.get("v") is not None:
+                    bar["v"] = bar["v"] / 1e6                                  # shares -> millions, the candle service's unit
+                bar["start"], bar["end"] = starts[j], ends[j]
+                v = m_.step(bar)
+                if v is not None and v == v:
+                    got[j] = float(v)
+        out[i, lo:stop] = got
         after.append(m_)
     return out, after
+
+
+def _line_code():
+    """The code a line's table is made by: the machines' module and the stepping (kept.code_id)."""
+    if "code" not in _CODE:
+        import indicators as I
+        _CODE["code"] = KP.code_id(I, _stepped)
+    return _CODE["code"]
+
+
+def _final(spec, kind, size, parts, mk, M, cut):
+    """THE LINE OVER THE CANDLES THE STORE CAN NO LONGER WRITE, THE SET'S VIEW OF ITS ONE TABLE (tables.py): a line's value for a name is a function of that name's candles and the machine's
+    code, so it is made once on the machine and read by every process and every restart, whatever else a rebuild moved. Hand candles with no folder, and a reader behind the
+    table, step for themselves. Kept here by what the set reads: its names' candles and who is in it, never the world's version nor who laid them. -> {ids, row, starts, ends, vals, member, after, key}."""
+    fkey = (spec, kind, size, tuple(parts), cut, W.set_id(M))
+    F = _FINAL.get(fkey)
+    if F is not None:
+        return F
+    root = KEEP if KEEP is not None else (TB.ROOT if mk is W.matrix else None)
+    read = None
+    if root is not None and M.m:
+        k = min(M.m, int(np.searchsorted(np.asarray(M.starts, dtype=np.int64), KP.keep_moment(XT.Calendar.xnys(), cut - 1), side="left")))
+        read = TB.read((spec, str(size), tuple(parts), _line_code()), M, lambda M_, start, begin, stop: _stepped(M_, spec, start, begin, stop), k, root)
+    if read is not None:
+        vals, after = read.vals, None
+    else:
+        vals, after = _stepped(M, spec)
+    return _FINAL.put(fkey, {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
+                             "vals": vals, "member": np.asarray(M.member, dtype=bool), "after": after, "read": read, "key": fkey, "final": fkey})
+
+
+def _after(F):
+    """Each member's machine after the final candles: the kept ones read when first needed."""
+    if F["after"] is None:
+        F["after"] = F["read"].after()
+    return F["after"]
 
 
 def _by_what_it_reads(fn):
@@ -139,25 +190,19 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None):
     mk = matrix or MATRIX or W.matrix                                    # the world handed in (2026-10-26): the evaluator's tables are read in the world as it stands; the door says what each moment may see
     first = int(ds["matrix"]["starts"][0])
     end = XT.reach(cal, XT.now_ns(), size)                              # the end of the slot under way at the clock: the table reads to there, the world matrix as far as the data reaches
-    final = _c.settled_through() * 1_000_000
-    s_fin = XT.slot_at(cal, final, size, parts)
-    cut = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write (world.matrix's own split)
-    cut = max(first, min(cut, end))
-    fkey = (spec, kind, size, tuple(parts), ds["mtime"], id(mk), cut)
-    F = _FINAL.get(fkey)
-    if F is None:
-        M = mk(ds, kind, dq.FLOOR, size, first, cut, parts)
-        vals, after = _stepped(M, spec)
-        F = _FINAL.put(fkey, {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64),
-                              "ends": np.asarray(M.ends, dtype=np.int64), "vals": vals, "member": np.asarray(M.member, dtype=bool), "after": after, "key": fkey})
+    cut = W.final_cut(first, size, parts, end)                          # the first candle the store can still write
+    F = _final(spec, kind, size, parts, mk, mk(ds, kind, dq.FLOOR, size, first, cut, parts), cut)
     if end <= cut:
         return F
-    tkey = fkey + (end,) + tuple(_c.known_by(end))
+    tkey = F["key"] + (id(mk), end) + tuple(_c.known_by(end))
     hit = _TABLES.get(tkey)
     if hit is not None:
         return hit
     R = mk(ds, kind, dq.FLOOR, size, cut, end, parts)                   # the candles the store can still write, as far as the data reaches
-    vals_r, _after = _stepped(R, spec, [F["after"][F["row"][t]] if t in F["row"] else None for t in R.ids])
+    if not R.m:                                                         # nothing after the final candles: the table is the final piece's
+        return _TABLES.put(tkey, dict(F, key=tkey))
+    kept_after = _after(F)
+    vals_r, _after_r = _stepped(R, spec, [kept_after[F["row"][t]] if t in F["row"] else None for t in R.ids])
     rmap = np.array([R.row.get(t, -1) for t in F["ids"]], dtype=np.int64)
     has = rmap >= 0
     vals_t, mem_t = np.full((len(F["ids"]), R.m), np.nan), np.zeros((len(F["ids"]), R.m), dtype=bool)
@@ -165,8 +210,8 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None):
         vals_t[has] = vals_r[rmap[has]]
         mem_t[has] = np.asarray(R.member, dtype=bool)[rmap[has]]
     hit = {"ids": F["ids"], "row": F["row"], "starts": np.concatenate([F["starts"], np.asarray(R.starts, dtype=np.int64)]),
-           "ends": np.concatenate([F["ends"], np.asarray(R.ends, dtype=np.int64)]), "vals": np.hstack([F["vals"], vals_t]),
-           "member": np.hstack([F["member"], mem_t]), "key": tkey}
+           "ends": np.concatenate([F["ends"], np.asarray(R.ends, dtype=np.int64)]), "vals": F["vals"].with_tail(vals_t) if isinstance(F["vals"], TB.Rows) else np.hstack([F["vals"], vals_t]),
+           "member": np.hstack([F["member"], mem_t]), "key": tkey, "final": F["final"]}
     return _TABLES.put(tkey, hit)
 
 
@@ -270,7 +315,7 @@ def _selftest():
     MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]   # the stretch asked, laid as world.matrix lays it
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0}
     ok1 = ok2 = False
-    n1 = n1b = 0
+    n1 = n1b = finals = finals_after = 0
     new = []
     try:
         _TABLES.clear()
@@ -287,16 +332,19 @@ def _selftest():
         _FINAL.clear()
         laid.clear()
         whole = lambda spec: _values(mk(None, "sp500", None, "1D", 0, int(en_[-1]) + 1, None), spec)
+        later = lambda: [x for x in laid if x[0] != int(st_[0])]               # the stretches asked after the final candles: a view of the final ones is asked each time, its stepping is what is once
         T1 = {s: table(s, "sp500", "1D")["vals"] for s in ("sma:2", "dollars", "sum:2(dollars)")}
-        n1 = len(laid)
+        n1 = len(later())
+        finals = len(_FINAL)
         table("sma:2", "sp500", "1D")
-        n1b = len(laid)
+        n1b = len(later())
         ok1 = all(np.array_equal(T1[s], whole(s), equal_nan=True) for s in T1)
         F["c"][:, 5] += 1.0
         mk = W.hand(["A", "B", "C"], st_, en_, F, member)                 # THE NEXT REPLY IS A NEW WORLD (world.hand copies its arrays: an edit in place never reached the matrix)
         reply[0] = "the next reply"
         T2 = table("sma:2", "sp500", "1D")["vals"]
-        new = laid[n1b:]
+        new = later()[n1b:]
+        finals_after = len(_FINAL)
         ok2 = np.array_equal(T2, whole("sma:2"), equal_nan=True) and not np.array_equal(T2, T1["sma:2"], equal_nan=True)
         F["c"][:, 5] -= 1.0
         mk = W.hand(["A", "B", "C"], st_, en_, F, member)
@@ -308,7 +356,7 @@ def _selftest():
     chk("THE TABLE STEPPED ON FROM THE FINAL CANDLES (2026-11-01): the candles the store can no longer write stepped once, each member's machine kept after them, the rest "
         "stepped on from copies - the same values as one stepping over the whole history (SMA 2, the dollar volume, a sum of it); asked again with the same reply: nothing laid; "
         "with the next reply: only the candles after the final ones laid again, the values the whole stepping's of the new data",
-        ok1 and n1 == 6 and n1b == n1 and ok2 and len(new) == 1 and new[0][0] == int(st_[3]), (ok1, ok2, n1, n1b, new))
+        ok1 and n1 == 3 and n1b == n1 and ok2 and len(new) == 1 and new[0][0] == int(st_[3]) and finals == 3 and finals_after == 3, (ok1, ok2, n1, n1b, new, finals, finals_after))
     # KEPT BY WHAT IT READS (2026-11-04): a saved line's name is its expansion in the table's key, on a hand store
     import json
     import lines as _sl
@@ -400,6 +448,98 @@ def _selftest():
         _FINAL.clear()
     chk("A LINE READ AT THE CURSOR FROM THE CANDLES IT CAN REACH IS THE WHOLE TABLE'S COLUMN: %d lines at %d moments - a candle's end, inside a candle, the candle under way, past the data - a name with gaps, a late listing, a mid-window joiner, one out of the set for a while" % (len(lines_r), len(moments_r)), not diffs_r, diffs_r[:4])
     chk("... at reads exactly those candles (21 slots for net flow 21); a line with no reach reads its whole table", narrow and whole_e and col_e, (narrow, whole_e, laid_r[:2]))
+    # A LINE'S TABLE IS MADE ONCE AND KEPT BY WHAT IT READ (2026-11-04): hand candles on real slots of the one cut, a folder of their own, every value against one whole stepping of that moment's candles
+    global KEEP
+    import shutil
+    import tables as _tb
+    cal_r = XT.Calendar.xnys()
+    slots_r = XT.slots(cal_r, 1704067200 * 10 ** 9, 1704067200 * 10 ** 9 + 60 * S, "1D", (True, True, True))[:30]
+    st_r = np.array([s_ for s_, _e in slots_r], dtype=np.int64)
+    en_r = np.array([e_ for _s, e_ in slots_r], dtype=np.int64)
+    base = {f: np.ones((3, 30)) * 2e6 if f == "v" else 10.0 + np.arange(90, dtype=float).reshape(3, 30) for f in ("o", "h", "l", "c", "vw", "v")}
+    keep_td = Path(tempfile.mkdtemp(prefix="orchard-facts-kept-"))
+    steps = {"n": 0}
+    stepped_was = globals()["_stepped"]
+
+    def counted(M_, spec_, start=None, begin=None, stop=None):
+        stop_ = M_.m if stop is None else stop
+        steps["n"] += sum(stop_ - (0 if begin is None else b_) for b_ in (begin if begin is not None else [0] * M_.n))
+        return stepped_was(M_, spec_, start, begin, stop)
+
+    def lay_world(ids, upto, moved=None):
+        cells = {f: a[[["A", "B", "C", "D"].index(t_) if t_ != "D" else 0 for t_ in ids]].copy() for f, a in base.items()}
+        for (t_, j_), v_ in (moved or {}).items():
+            cells["c"][ids.index(t_), j_] = v_
+        return W.hand(ids, st_r[:upto], en_r[:upto], cells, np.ones((len(ids), upto), dtype=bool))
+
+    def ask_t(ids, upto, spec_="sma:3", moved=None):
+        nonlocal_mk = lay_world(ids, upto, moved)
+        _c.settled_through = lambda: int(en_r[upto - 1]) // 1_000_000
+        _c.known_by = lambda t: (int(t), "the reply")
+        XT_now = XT.now_ns
+        XT.now_ns = lambda: int(en_r[upto - 1])
+        globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_: nonlocal_mk(ds_, kind_, floor_, size_, a_, b_, parts_)
+        dq._load = lambda: {"matrix": {"starts": st_r[:1]}, "mtime": ("a version", len(steps))}
+        steps["n"] = 0
+        try:
+            T_ = table(spec_, "sp500", "1D")
+        finally:
+            XT.now_ns = XT_now
+        whole_ = stepped_was(nonlocal_mk(None, "sp500", None, "1D", int(st_r[0]), int(en_r[upto - 1]), None), I_resolve(spec_))[0]
+        return T_, steps["n"], whole_
+
+    def I_resolve(spec_):
+        import indicators as I_
+        return I_.resolve(spec_)
+
+    def forget():
+        _TABLES.clear()
+        _FINAL.clear()
+        _tb._HELD.clear()
+    KEEP = keep_td
+    globals()["_stepped"] = counted
+    try:
+        forget()
+        T_a, n_a, W_a = ask_t(["A", "B", "C"], 20)
+        forget()
+        T_b, n_b, W_b = ask_t(["A", "B", "C"], 20)
+        chk("A LINE'S TABLE IS MADE ONCE: the first making steps every candle; read back with nothing in memory it steps nothing and its values are the whole stepping's to the bit",
+            n_a == 3 * 20 and n_b == 0 and np.array_equal(np.asarray(T_a["vals"]), W_a, equal_nan=True) and np.array_equal(np.asarray(T_b["vals"]), W_a, equal_nan=True), (n_a, n_b))
+        _FINAL.clear()
+        T_c, n_c, _w = ask_t(["A", "B", "C"], 20)
+        chk("...A NEW WORLD WITH THE SAME CANDLES costs nothing: the world's version is no part of its key", n_c == 0 and T_c["key"][:6] == T_b["key"][:6], (n_c, T_c["key"], T_b["key"]))
+        T_d, n_d, W_d = ask_t(["A", "B", "C"], 24)
+        chk("...A NEW CANDLE steps on from the kept machines, never from the first candle, and the values are the whole stepping's", 0 < n_d < 3 * 24 and np.array_equal(np.asarray(T_d["vals"]), W_d, equal_nan=True), n_d)
+        T_e, n_e, W_e = ask_t(["A", "B", "C"], 24, moved={("B", 2): 500.0})
+        chk("...A FIXED OLD CANDLE re-steps that member alone, whole; its values change, the others' stand", n_e == 24 and np.array_equal(np.asarray(T_e["vals"]), W_e, equal_nan=True)
+            and not np.array_equal(np.asarray(T_e["vals"])[1], np.asarray(T_d["vals"])[1], equal_nan=True) and np.array_equal(np.asarray(T_e["vals"])[0], np.asarray(T_d["vals"])[0], equal_nan=True), n_e)
+        T_f, n_f, W_f = ask_t(["C", "A"], 24, moved=None)
+        chk("...A SET IS A VIEW: other names in another order read the rows already there, nothing stepped", n_f == 0 and np.array_equal(np.asarray(T_f["vals"]), W_f, equal_nan=True) and T_f["ids"] == ["C", "A"], n_f)
+        T_g, n_g, W_g = ask_t(["A", "B", "C"], 24, spec_="dollars", moved={("B", 2): 500.0})
+        forget()
+        T_h, n_h, W_h = ask_t(["A", "B", "C"], 24, spec_="dollars", moved={("B", 2): 500.0})
+        chk("...a 'bar' machine survives the disk the same: its first making whole, read back nothing stepped, every value the whole stepping's", n_g == 3 * 24 and n_h == 0
+            and np.array_equal(np.asarray(T_g["vals"]), W_g, equal_nan=True) and np.array_equal(np.asarray(T_h["vals"]), W_h, equal_nan=True), (n_g, n_h))
+        with_tail = lay_world(["A", "B"], 24)
+        globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_: with_tail(ds_, kind_, floor_, size_, a_, b_, parts_)
+        _c.settled_through = lambda: int(en_r[19]) // 1_000_000
+        now_was = XT.now_ns
+        XT.now_ns = lambda: int(en_r[23])
+        forget()
+        steps["n"] = 0
+        try:
+            T_t = table("sma:3", "sp500", "1D")
+        finally:
+            XT.now_ns = now_was
+        W_t = stepped_was(with_tail(None, "sp500", None, "1D", int(st_r[0]), int(en_r[23]), None), "sma:3")[0]
+        chk("...THE CANDLES AFTER THE FINAL ONES step on from a kept machine read from the disk, with nothing in memory: the same values as one whole stepping", np.array_equal(np.asarray(T_t["vals"]), W_t, equal_nan=True) and steps["n"] > 0, steps["n"])
+    finally:
+        globals()["_stepped"] = stepped_was
+        KEEP = None
+        MATRIX = None
+        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        forget()
+        shutil.rmtree(keep_td, ignore_errors=True)
     refused = {}
     for bad in ("macd:12,26,9", "beta:63"):
         try:

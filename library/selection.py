@@ -25,6 +25,7 @@ moment (born - never stamped at a close), and it is bought at the open of the fi
   (the treemap's ranked baskets are cut from this one list, its tiles sized by these values)
 
 Run: python selection.py (rigs on a constructed dataset)."""
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import base64
 import json
 import math

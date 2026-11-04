@@ -12,3 +12,7 @@ memo after a loss
 sit out after a loss
 swing break: the outside-band gate conjures its window and sigma boxes
 auto k: auto is a choice of the unit dropdown
+# 2026-11-04 THE NEWEST CANDLE HAS ONE VERSION: the chart reads the store, the map the cube, and the store is rewritten under a frozen cube (a live read's tail, written with no fix logged, until the
+# market's one reply is live; a logged whole-market rewrite after that) - AAPL's 11-03 candle, 61,204,569 shares in the cube, 61,470,164 in the store. These two leave when a pane reads the world wherever the world holds the candle:
+net flow on the chart
+a group's line of whole candles

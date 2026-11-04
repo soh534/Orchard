@@ -18,14 +18,21 @@ continues a run the old code made.
                                     one - what an indicator kept the same way uses (indicators._kept_values).
 
 Run: python kept.py (rigs)."""
+import dis
 import hashlib
+import importlib
+import importlib.util
+import inspect
 import os
 import pickle
+import sys
 import threading
 import time
+import types
 from memo import Memo
 from pathlib import Path
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candle_store as cs
@@ -42,16 +49,181 @@ _LOCK = threading.Lock()
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
 
 
-def _fingerprint():
-    """The engine's code as it stands: every library module's bytes."""
-    h = hashlib.sha1()
-    for p in sorted(Path(__file__).resolve().parent.rglob("*.py")):
-        h.update(p.name.encode("utf-8"))
-        h.update(p.read_bytes())
-    return h.hexdigest()[:16]
+# ---------------------------------------------------------------- ONE CODE IDENTITY PER DERIVATION (2026-11-04) ------------------------
+HERE = Path(__file__).resolve().parent
+LIBRARY = {p.stem for p in HERE.glob("*.py")}
+NOT_THE_CODE = {"world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
+ENGINE = ("simulate", "execution", "matcher", "timeline", "rule_strategy", "swing_strategy", "candle_strategy", "basket_strategy", "signal_strategy", "netflow_strategy")   # what a kept run's code is followed from
 
 
-CODE = _fingerprint()
+def _plain(v):
+    """A value's canonical words when it is plain data - the same in every process whatever its hash seed - else None."""
+    if v is None or isinstance(v, (bool, int, float, str, bytes)):
+        return repr(v)
+    if isinstance(v, (list, tuple)):
+        got = [_plain(x) for x in v]
+        return None if None in got else type(v).__name__ + "(" + ",".join(got) + ")"
+    if isinstance(v, (set, frozenset)):
+        got = [_plain(x) for x in v]
+        return None if None in got else "set(" + ",".join(sorted(got)) + ")"
+    if isinstance(v, dict):
+        got = [(_plain(k), _plain(x)) for k, x in v.items()]
+        return None if any(a is None or b is None for a, b in got) else "dict(" + ",".join(a + ":" + b for a, b in got) + ")"
+    return None
+
+
+def _code_words(c, top=True):
+    """A code object as words: what it runs, never where it stands. No line numbers; no docstring (a function's first constant); a nested class body's line number blanked."""
+    out = [c.co_code.hex(), repr(c.co_names), repr(c.co_varnames), repr(c.co_freevars), repr(c.co_cellvars), str(c.co_argcount), str(c.co_kwonlyargcount), str(c.co_flags)]
+    for i, k in enumerate(c.co_consts):
+        if isinstance(k, types.CodeType):
+            out.append(_code_words(k, False))
+        elif i == 0 and isinstance(k, str) and c.co_flags & inspect.CO_OPTIMIZED:
+            out.append("doc")
+        elif "__firstlineno__" in c.co_names and k == c.co_firstlineno:
+            out.append("line")
+        else:
+            out.append(_plain(k) or repr(type(k)))
+    return "|".join(out)
+
+
+def _constant(name, v):
+    """A module's value by name when it is a constant of the code: an upper-case name holding plain data; a list, a dict or a set only under a public one (a private one is a process's memory - a memo, a marker - and differs from process to process). None otherwise."""
+    if not name.isupper() or (name.startswith("_") and isinstance(v, (list, dict, set))):
+        return None
+    return _plain(v)
+
+
+def _names_in(c):
+    names = set(c.co_names)
+    for k in c.co_consts:
+        if isinstance(k, types.CodeType):
+            names |= _names_in(k)
+    return names
+
+
+def _members(cls):
+    """A class's own functions, and its own plain attributes by name."""
+    fns, plain = [], []
+    for k, v in vars(cls).items():
+        fn = v.__func__ if isinstance(v, (staticmethod, classmethod)) else (v.fget if isinstance(v, property) else v)
+        if inspect.isfunction(fn):
+            fns.append(fn)
+        elif not k.startswith("__") and _plain(v) is not None:
+            plain.append(k + "=" + _plain(v))
+    return fns, sorted(plain)
+
+
+def _defined_in(mod):
+    """A module's own functions and classes; its rigs are no part of what a derivation runs."""
+    return [v for v in vars(mod).values() if (inspect.isfunction(v) or inspect.isclass(v)) and v.__module__ == mod.__name__ and "selftest" not in v.__name__ and not v.__name__.endswith("_rig")]
+
+
+def _imported_by(c):
+    """The modules a code object imports where it runs (a function's own `import x`), by its import instructions."""
+    out = {i.argval.split(".")[0] for i in dis.get_instructions(c) if i.opname == "IMPORT_NAME"}
+    for k in c.co_consts:
+        if isinstance(k, types.CodeType):
+            out |= _imported_by(k)
+    return out
+
+
+def code_id(*things, follow=False):
+    """THE CODE IDENTITY OF A DERIVATION (2026-11-04, the same fact as a cube's builder): the loaded code objects of the functions that make it, and the plain constants they read, hashed: functions, classes or whole modules named.
+    A comment, a docstring, a moved line and another module's landing change nothing; a change to what runs changes it, so exactly the derivations it could change are made again. Hashed from what this process loaded, never the
+    file, so a pull under a running process moves nothing it keys by. With `follow`: and every function the named ones can reach, from the names in their code - a global by what it is, an attribute whose receiver the code cannot say by every
+    function or method of that name in the modules reached - to a fixed point, so it depends on the roots and the code alone, never on what a process happens to have imported. The data's own layers (NOT_THE_CODE) are not followed:
+    what they answer is what the derivation read, and is keyed by that."""
+    funcs, classes = _walk(things, follow)
+    h = hashlib.sha256()                                                 # by qualified name alone, its module's name no part of what runs (a file run as a script is __main__)
+    for k, words in sorted((k.split(".", 1)[1], w) for k, v in list(funcs.items()) + list(classes.items()) for w in v):
+        h.update(("%s\n%s\n" % (k, words)).encode("utf-8", "replace"))
+    return h.hexdigest()[:32]
+
+
+def _walk(things, follow):
+    """code_id's walk: {function's name: its words}, {class's name: its words}."""
+    funcs, classes, seen, names, by_name, joined = {}, {}, set(), set(), {}, set()
+    todo = []
+
+    def join(mod):
+        if mod.__name__ in joined or mod.__name__ in NOT_THE_CODE or mod.__name__ not in LIBRARY:
+            return
+        joined.add(mod.__name__)
+        for v in _defined_in(mod):
+            by_name.setdefault(v.__name__, []).append(v)
+            if v.__name__ in names:
+                todo.append(v)
+            if inspect.isclass(v):
+                for fn in _members(v)[0]:
+                    by_name.setdefault(fn.__name__, []).append(fn)
+                    if fn.__name__ in names:
+                        todo.append(fn)
+
+    for t in things:
+        if isinstance(t, types.ModuleType):
+            todo += _defined_in(t)
+            if follow:
+                join(t)
+        else:
+            todo.append(t)
+    while todo:
+        o = todo.pop()
+        if id(o) in seen:
+            continue
+        seen.add(id(o))
+        if inspect.isclass(o):
+            fns, plain = _members(o)
+            classes.setdefault("%s.%s" % (o.__module__, o.__qualname__), []).append(",".join(plain) + "|" + ",".join(b.__name__ for b in o.__bases__))
+            todo += fns
+            if follow:
+                todo += [b for b in o.__bases__ if b.__module__ in LIBRARY and b.__module__ not in NOT_THE_CODE]
+            continue
+        if not inspect.isfunction(o):
+            continue
+        here = o.__globals__
+        used = _names_in(o.__code__)
+        plain = sorted(k + "=" + _constant(k, here[k]) for k in used if k in here and _constant(k, here[k]) is not None)
+        funcs.setdefault("%s.%s" % (o.__module__, o.__qualname__), []).append(_code_words(o.__code__) + "|" + (_plain(o.__defaults__) or "") + "|" + (_plain(o.__kwdefaults__) or "") + "|" + ",".join(plain))   # a list: a dataclass's generated methods share one name
+        for cell in o.__closure__ or ():
+            try:
+                held = cell.cell_contents
+            except ValueError:
+                continue
+            if inspect.isfunction(held) or (follow and inspect.isclass(held)):
+                todo.append(held)
+        if not follow:
+            continue
+        for k in used - names:
+            names.add(k)
+            todo += by_name.get(k, [])
+        for k in _imported_by(o.__code__):
+            if k in LIBRARY and k not in NOT_THE_CODE:                   # a module this function imports where it runs
+                try:
+                    join(importlib.import_module(k))
+                except Exception:                                        # a module that cannot be loaded here runs nothing here
+                    pass
+        for k in used:
+            g = here.get(k)
+            if inspect.ismodule(g):
+                join(g)
+            elif (inspect.isfunction(g) or inspect.isclass(g)) and g.__module__ in LIBRARY and g.__module__ not in NOT_THE_CODE:
+                todo.append(g)
+            elif isinstance(g, dict):
+                todo += [v for v in g.values() if inspect.isfunction(v) or inspect.isclass(v)]
+            elif isinstance(g, (list, tuple)):
+                todo += [v for v in g if inspect.isfunction(v) or inspect.isclass(v)]
+    return funcs, classes
+
+
+_RUN_CODE = {}
+
+
+def run_code():
+    """A kept run's code identity: the engine and every strategy, through the functions they can reach. What a piece of a run carries beside the cells it read (world.cells_id) and the membership."""
+    if "code" not in _RUN_CODE:
+        _RUN_CODE["code"] = code_id(*[importlib.import_module(m) for m in ENGINE], follow=True)
+    return _RUN_CODE["code"]
 
 
 def _root(root=None):
@@ -59,7 +231,7 @@ def _root(root=None):
 
 
 def _path(key, root=None):
-    return _root(root) / (hashlib.sha1(repr((CODE, key)).encode("utf-8")).hexdigest() + ".pkl")
+    return _root(root) / (hashlib.sha1(repr((run_code(), key)).encode("utf-8")).hexdigest() + ".pkl")
 
 
 def load(key, root=None):
@@ -72,7 +244,7 @@ def load(key, root=None):
         entry = pickle.loads(fileio.read_bytes(p))
     except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ImportError):
         return None
-    if entry.get("code") != CODE or entry.get("key") != key:
+    if entry.get("code") != run_code() or entry.get("key") != key:
         return None
     return _MEM.put(mk, entry)
 
@@ -182,12 +354,78 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
     except D.JobCancelled:
         stood = [r.dumps() for r in runs if r.prev is not None and r.halted is None]   # STOPPED BY ITS ASKS: kept as it stands at its last decision, so the same ask later continues from there
         if stood and len(stood) == len(runs):
-            put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": max(r.prev for r in runs) - 1, "files": set(source.files()), "runs": stood, "made": time.time()}, root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
+            put(key, {"key": key, "code": run_code(), "seq": seq, "keep_at": max(r.prev for r in runs) - 1, "files": set(source.files()), "runs": stood, "made": time.time()}, root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
         raise
     if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs):
         files = set(source.files()) | (set(entry["files"]) if entry is not None and runs is not None else set())
-        put(key, {"key": key, "code": CODE, "seq": seq, "keep_at": at, "files": files, "runs": kept, "made": time.time()}, root)
+        put(key, {"key": key, "code": run_code(), "seq": seq, "keep_at": at, "files": files, "runs": kept, "made": time.time()}, root)
     return runs
+
+
+def _code_selftest(chk):
+    """ONE CODE IDENTITY: hand modules written to a folder and loaded, every edit against the identity; two processes with other hash seeds and other imports."""
+    import subprocess
+    import tempfile
+    SRC = '''"""a module."""
+LOOK = 63
+SET_OF = {"a", "b", "c", "d", "e", "f"}
+
+
+def helper(x):
+    return x * LOOK
+
+
+def other(x):
+    return x + 1
+
+
+class Machine:
+    width = 3
+
+    def step(self, x):
+        return x in {"p", "q", "r", "s", "t"} or helper(x)
+
+
+def maker(m, n=2):
+    """makes it"""
+    # a comment
+    return m.step(n)
+'''
+    with tempfile.TemporaryDirectory() as td:
+        def load(src, name="cid_hand"):
+            p = Path(td) / (name + ".py")
+            p.write_text(src, encoding="utf-8")
+            spec = importlib.util.spec_from_file_location(name, p)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        def of(src, *names):
+            m = load(src)
+            return code_id(*[getattr(m, n) for n in names]) if names else code_id(m)
+        base, base_f = of(SRC), of(SRC, "maker")
+        chk("A COMMENT, A DOCSTRING, BLANK LINES AND A LINE MOVED ARE NO PART OF IT: a whole module and a function named",
+            of(SRC.replace("# a comment", "# another word").replace("makes it", "makes it well").replace("a module.", "the module."), "maker") == base_f
+            and of(SRC.replace("# a comment", "# another word").replace("makes it", "makes it well").replace("a module.", "the module.").replace("def helper", "\n\n\ndef helper")) == base)
+        chk("...WHAT RUNS IS: a line of a function, a default, the class's method, its plain attribute, a constant a function reads",
+            of(SRC.replace("return m.step(n)", "return m.step(n + 1)"), "maker") != base_f and of(SRC.replace("n=2", "n=3"), "maker") != base_f and of(SRC.replace("x * LOOK", "x + LOOK")) != base
+            and of(SRC.replace("width = 3", "width = 4"), "Machine") != of(SRC, "Machine") and of(SRC.replace("LOOK = 63", "LOOK = 64"), "helper") != of(SRC, "helper"))
+        chk("...A FUNCTION NAMED ALONE IS ITSELF: another function's change does not move it", of(SRC.replace("x + 1", "x + 2"), "maker") == base_f and of(SRC.replace("x + 1", "x + 2")) != base)
+        m1 = load(SRC)
+        id1 = code_id(m1.maker, follow=True)
+        (Path(td) / "cid_hand.py").write_text(SRC.replace("x * LOOK", "x + 9"), encoding="utf-8")
+        chk("...THE CODE HASHED IS THE CODE LOADED: a pull landing under a running process moves nothing it keys by", code_id(m1.maker, follow=True) == id1)
+    probe = ("import sys; sys.path.insert(0, %r)\n%s\nimport kept as K\nprint(K.run_code(), K.code_id(sys.modules['indicators'] if 'indicators' in sys.modules else __import__('indicators')))" % (str(HERE), "%s"))
+    outs = []
+    for seed, extra in (("1", ""), ("77", "import comove, groups, facts")):
+        r = subprocess.run([sys.executable, "-c", probe % extra], capture_output=True, text=True, env=dict(os.environ, PYTHONHASHSEED=seed), timeout=180)
+        outs.append(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-300:])
+    chk("A RUN'S CODE IS THE SAME NUMBER IN EVERY PROCESS: two with other hash seeds and other modules imported first", outs[0] == outs[1] and len(outs[0].split()) == 2, outs)
+    fns = _walk([importlib.import_module(m) for m in ENGINE], True)[0]
+    mods = {k.split(".")[0] for k in fns}
+    chk("...AND IT IS WHAT MAKES A RUN: the engine and the strategies in it, none of the data's own layers nor the server (%d functions over %d modules)" % (len(fns), len(mods)),
+        {"simulate", "matcher", "execution", "rule_strategy", "timeline"} <= mods and not (mods & NOT_THE_CODE) and "serve" not in mods and not any(k.endswith(".build_matrix") or k.endswith(".keep_cube") or "selftest" in k for k in fns), sorted(mods))
 
 
 def _selftest():
@@ -204,6 +442,7 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
+    _code_selftest(chk)
     cal = XT.Calendar.xnys()
     rng = random.Random(7)
     DAY = XT.size_named(1, "day")

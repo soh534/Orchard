@@ -25,6 +25,7 @@ Nothing else in the code may compute an exchange-time offset, a session's hours,
 the layer that owns a fact is extended, never copied beside).
 
 Run: python exchange_time.py"""
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import bisect
 import datetime as dt
 import functools

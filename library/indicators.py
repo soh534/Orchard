@@ -28,6 +28,7 @@ import functools
 import math
 import re
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c
@@ -1996,7 +1997,7 @@ def _kept_values(spec, ticker, res, eth, cands):
         files = set()
         for r in _c.store_records(ticker):
             files |= r.files()
-        KP.put(key, {"key": key, "code": KP.CODE, "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
     return [by.get(c["t"]) for c in cands]
 

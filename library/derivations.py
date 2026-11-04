@@ -12,6 +12,7 @@ that reach, so nothing is cut short. Every derived quantity is computed HERE, ca
 
 import math
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c

@@ -40,6 +40,7 @@ import time
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c

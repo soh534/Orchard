@@ -1,0 +1,91 @@
+"""THE PROCESS'S ENVIRONMENT, SET BEFORE ANY NATIVE LIBRARY LOADS (2026-11-04, the machine's map: an idle compute child held 954 MB private and 343 MB
+of working set). OpenBLAS reads its thread count once, as numpy loads it, and commits a buffer for each thread: 749 MB and 23 idle threads in every
+process, none of it ever touched, and with many processes side by side each of those threads would contend with the others for the same cores. The
+app's one heavy BLAS product (comove's P @ C @ P.T at 2,433 names, three times) takes 0.23 s on 24 threads and 0.29 s on one, so one thread is what
+every process runs on: `import numpy` then commits 17 MB.
+
+Every file under app/ and library/ that imports numpy, pandas or scipy imports this module first, at its top level, wherever in the file its own import
+is - a process's first native import may be any of them, a rig or a lone `python app/serve.py` included. The rig reads the code, so a file that
+forgets is a red gate.
+
+Run: python env.py (the rig)."""
+import os
+
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
+
+NATIVE = ("numpy", "pandas", "scipy")                    # the libraries that load OpenBLAS as they are imported
+
+
+def missing(src):
+    """A file's source -> the line of its first native import if it does not import this module at its top level before that line, else None."""
+    import ast
+    tree = ast.parse(src)
+    first = None
+    for n in ast.walk(tree):
+        names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module] if isinstance(n, ast.ImportFrom) and n.module and not n.level else []
+        if any(x.split(".")[0] in NATIVE for x in names) and (first is None or n.lineno < first):
+            first = n.lineno
+    if first is None:
+        return None
+    for n in tree.body:
+        if isinstance(n, ast.Import) and any(a.name == "env" for a in n.names) and n.lineno < first:
+            return None
+    return first
+
+
+def _private_mb(code):
+    """What a fresh process's private commit is after `code`, in MB, with no thread count handed down: the second process's own measure."""
+    import subprocess
+    import sys
+    measure = ("import ctypes, ctypes.wintypes as w\n"
+               "class P(ctypes.Structure):\n"
+               "    _fields_ = [('cb', w.DWORD), ('f', w.DWORD)] + [(x, ctypes.c_size_t) for x in 'pw ws a b c d e g private'.split()]\n"
+               "p = P(); p.cb = ctypes.sizeof(P)\n"
+               "k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = w.HANDLE\n"
+               "a = ctypes.WinDLL('psapi'); a.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.POINTER(P), w.DWORD]\n"
+               "a.GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(p), p.cb)\n"
+               "print(p.private / 2**20)\n")
+    child = {k: v for k, v in os.environ.items() if k != "OPENBLAS_NUM_THREADS"}
+    r = subprocess.run([sys.executable, "-c", code + "\n" + measure], capture_output=True, text=True, timeout=120, env=child)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-400:])
+    return float(r.stdout.strip().splitlines()[-1])
+
+
+def _selftest():
+    from pathlib import Path
+    fails = []
+
+    def chk(name, cond, note=""):
+        print(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(note)))
+        if not cond:
+            fails.append(name)
+    chk("the rig catches a file that forgets: numpy first, a nested numpy, pandas, scipy.linalg, a from-import; a nested env does not count, nor one after",
+        missing("import numpy as np\n") == 1 and missing("import os\n\n\ndef f():\n    import numpy as np\n") == 5 and missing("import pandas as pd\n") == 1
+        and missing("import scipy.linalg\n") == 1 and missing("from numpy import nan\n") == 1 and missing("def f():\n    import env\n\n\nimport numpy\n") == 5
+        and missing("import numpy\nimport env\n") == 1)
+    chk("...and passes one that imports this first, or has no native import",
+        missing("import env\nimport numpy as np\n") is None and missing("import env\n\n\ndef f():\n    import numpy as np\n") is None and missing("import os\n") is None
+        and missing("import env as _env\nimport numpy\n") is None)
+    root = Path(__file__).resolve().parent.parent
+    files = [p for d in ("app", "library") for p in sorted((root / d).glob("*.py"))]
+    forgot = {p.name: missing(p.read_text(encoding="utf-8")) for p in files}
+    forgot = {k: v for k, v in forgot.items() if v is not None}
+    chk("EVERY FILE THAT IMPORTS A NATIVE LIBRARY IMPORTS THIS FIRST: all of app/ and library/ (%d files)" % len(files), len(files) > 50 and not forgot, forgot)
+    chk("the setting stands in this process", os.environ.get("OPENBLAS_NUM_THREADS") == "1")
+    if os.name == "nt":
+        lib = str(root / "library")
+        through = _private_mb("import sys; sys.path.insert(0, %r); import world, numpy" % lib)
+        chk("A SECOND PROCESS WITH NOTHING HANDED DOWN, THE WORLD'S MODULES IMPORTED: its buffers are not committed (under 300 MB private: %.0f MB)" % through, through < 300, through)
+        if (os.cpu_count() or 1) >= 8:
+            bare = _private_mb("import numpy")
+            chk("...and the rig measures what it says: numpy alone with OpenBLAS's own thread count commits more than the whole world's modules on one (%.0f MB, %.0f MB)" % (bare, through),
+                bare > through, (bare, through))
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(0 if _selftest() else 1)

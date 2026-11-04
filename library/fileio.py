@@ -94,10 +94,12 @@ WAITED = None                                     # who hears a lock's wait: (na
 class FileLock:
     """ONE WRITER ACROSS PROCESSES (2026-09-28 in the minute store; 2026-10-08 the one lock, the candle archive's too): a lock file beside
     what it guards, held for a block - the live server, a verify instance (the gate's suite) and a fill share the price data. Windows:
-    msvcrt.locking on the first byte, retried until held (up to a minute: a guarded write takes milliseconds)."""
-    def __init__(self, path):
+    msvcrt.locking on the first byte, retried until held (up to a minute: a guarded write takes milliseconds). A lock held over a long making
+    (tables.py) is waited on without a limit: `wait` None, `check` called at each try (a cancelled ask raises there and stops waiting)."""
+    def __init__(self, path, wait=60.0, check=None):
         self.path = Path(path)
         self.fh = None
+        self.wait, self.check = wait, check
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,17 +107,24 @@ class FileLock:
         t0 = time.perf_counter()
         if os.name == "nt":
             import msvcrt
-            for _ in range(600):
+            t0 = time.time()
+            while True:
                 try:
                     msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
                     if WAITED is not None:
                         WAITED("the file lock " + self.path.stem, time.perf_counter() - t0)
                     break
                 except OSError:
-                    time.sleep(0.1)
-            else:
-                self.fh.close()
-                raise RuntimeError("the lock %s was not released in a minute" % self.path)
+                    pass
+                try:
+                    if self.check is not None:
+                        self.check()
+                    if self.wait is not None and time.time() - t0 > self.wait:
+                        raise RuntimeError("the lock %s was not released in %d s" % (self.path, self.wait))
+                except BaseException:
+                    self.fh.close()
+                    raise
+                time.sleep(0.1)
         else:
             import fcntl
             fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX)

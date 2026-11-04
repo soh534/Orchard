@@ -27,6 +27,7 @@ Run: python group_facts.py (rigs on matrices built in memory)."""
 import re
 import sys
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c
@@ -219,12 +220,7 @@ def table(spec, size, parts=_c.SESSION):
     import facts as _f
     import indicators as I
     spec = I.resolve(spec)                                                     # kept by what it reads: a changed saved line is another table
-    ds = dq._load()
     reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): its tables read through that moment
-    key = (spec, size, parts, ds["mtime"], id(_g.MATRIX), id(_f.MATRIX), reach)
-    hit = _TABLES.get(key)
-    if hit is not None:
-        return hit
     base = line_of(spec)
     if base is None:
         raise ValueError("not a group fact: %r" % (spec,))
@@ -236,10 +232,20 @@ def table(spec, size, parts=_c.SESSION):
         core = I.split_of(core)[1]
     name, g, inner = split(core)
     G = _g.table(g, size, parts)
+    read = [G["key"]]                                                          # KEPT BY WHAT IT READS (2026-11-04): the grouping's and the lines' own identities, composed
+    if name in ("rank", "grank"):
+        T = _f.table(inner, g["set"], size, parts, _f.MATRIX)
+        read.append(T["final"])
+    elif name != "group":
+        Tc, Ta = _f.table("close", g["set"], size, parts, _f.MATRIX), _f.table("sma:%d" % inner, g["set"], size, parts, _f.MATRIX)
+        read += [Tc["final"], Ta["final"]]
+    key = (spec, size, parts, tuple(read), id(_g.MATRIX), id(_f.MATRIX), reach)
+    hit = _TABLES.get(key)
+    if hit is not None:
+        return hit
     if name == "group":
         vals = _group_line(base, g, size, parts)
     elif name in ("rank", "grank"):
-        T = _f.table(inner, g["set"], size, parts, _f.MATRIX)
         if T["ids"] != G["ids"]:
             raise RuntimeError("the group table and the line's table disagree on names")
         v = np.where(T["member"], T["vals"], np.nan)
@@ -249,7 +255,6 @@ def table(spec, size, parts=_c.SESSION):
             import rules as _rl
             vals = _among(v, G["group"], G["count"], "sum" if _rl.group_take(inner) == "sum" else "mean")   # an amount by the members' sum, a rate by their mean
     else:
-        Tc, Ta = _f.table("close", g["set"], size, parts, _f.MATRIX), _f.table("sma:%d" % inner, g["set"], size, parts, _f.MATRIX)
         if Tc["ids"] != G["ids"]:
             raise RuntimeError("the group table and the close table disagree on names")
         vals = _share(Tc["vals"], Ta["vals"], G["group"], G["count"])

@@ -17,6 +17,7 @@ Run: python netflow_strategy.py"""
 import sys
 from collections import deque
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import indicators as I

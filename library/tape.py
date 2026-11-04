@@ -11,6 +11,7 @@ over column lists (bar space): o, c, h, l, v, vw; the results are shapes in bar 
 the browser draws, computes nothing; the same functions serve the setup screen and the wall-case die.
 """
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import math
 
 

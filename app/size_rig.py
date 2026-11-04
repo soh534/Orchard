@@ -30,6 +30,7 @@ os.environ["ORCHARD_LOCAL"] = str(WORLD)                 # the rig's own world, 
 os.environ["ORCHARD_STATE"] = str(WORLD / "state")
 sys.path.insert(0, str(ROOT / "library"))
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np                                        # noqa: E402
 import exchange_time as XT                                # noqa: E402
 import candles_archive as arc                             # noqa: E402

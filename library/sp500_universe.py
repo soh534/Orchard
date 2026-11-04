@@ -8,6 +8,7 @@ standalone — no price-parquet dependency, since we're sourcing prices from Pol
 """
 
 from pathlib import Path
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 import pandas as pd
 

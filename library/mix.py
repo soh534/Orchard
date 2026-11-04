@@ -28,6 +28,7 @@ Run: python mix.py (rigs on constructed books and a hand grid)."""
 import json
 import sys
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c

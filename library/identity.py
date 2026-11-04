@@ -30,6 +30,7 @@ THIS MODULE CHANGES NO PRICE DATA. It owns the ledger (.local/cache/ident, the f
 cut it would make. Cutting the dataset's records by it is the next increment, after the list has been looked at.
 Run the rigs: python library/identity.py --selftest      The report: python library/identity.py --report [world|full]
 """
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import json
 import math
 import re

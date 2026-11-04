@@ -35,6 +35,7 @@ import json
 import threading
 from memo import Memo
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c
@@ -50,7 +51,7 @@ TABLE_DIR = KEPT / "lineage"
 TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ...}) or None (no tree in force yet)
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
-VERSION = None                                    # rigs only: () -> the world's version in place of the dataset's stamp
+VERSION = None                                    # rigs only: () -> what the table read, in place of the world's cells through its last birth
 _TABLES = Memo(8)                                 # the lineage tables kept in memory per process (memo.py: the request threads share it)
 _PROGRESS = {}
 _BUILDING = {}
@@ -66,7 +67,7 @@ def check(g):
 
 
 def _key(g):
-    return (sel.packed(g), dq._load_full()["mtime"]) if BIRTHS is None else (sel.packed(g), "rig")
+    return (sel.packed(g), _read_of(g)) if BIRTHS is None else (sel.packed(g), "rig")
 
 
 def births(g, reach=None):
@@ -144,11 +145,17 @@ def _ranked(nd, members):
     return ([t] if isinstance(t, str) and t in members else []) + [m for m in members if m != t]
 
 
-def _version():
-    """THE WORLD'S VERSION AS A KEPT TABLE HOLDS IT (2026-10-31): the dataset's stamp taken through JSON - the form the table is written
-    in - so the kept and the live compare as equals by construction (the stamp is a tuple and JSON reads it back as a list: they never
-    did, and every process re-keyed the whole table on its first ask)."""
-    v = VERSION() if VERSION is not None else (dq._load_full()["mtime"] if TREES is None else "rig")
+def _read_of(g):
+    """WHAT A KEPT TABLE READ (2026-11-04): the set's names' candles through the last birth and who was in the set then (world.set_id), through JSON - the form the table is written in. A rebuild that
+    moved neither is the same table, nothing keyed: a process paid 5 s for 106 periods (20 s for 461), a table, at every move of the world's version, and that moved about every 15 minutes
+    with no candle changed."""
+    if VERSION is not None or TREES is not None:
+        v = VERSION() if VERSION is not None else "rig"
+    else:
+        ds = dq._load_full()
+        bs = births(g)
+        first = int(ds["matrix"]["starts"][0])
+        v = _world.set_id(_world.matrix(ds, g["set"], dq.FLOOR, g["res"], first, bs[-1] if bs else first, _c.SESSION))
     return json.loads(json.dumps(v))
 
 
@@ -184,11 +191,11 @@ def _build(g, key):
     bs = births(g)
     path = _path_of(g) if TABLE_DIR is not None else None
     kept = _load(path) if path is not None else None
-    mtime = _version()
-    if kept is not None and kept.get("mtime") == mtime and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
+    read = _read_of(g)
+    if kept is not None and kept.get("read") == read and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
         _PROGRESS.pop(key, None)
         return kept                                                   # THE TABLE OF THIS WORLD, kept: read whole - the per-period keys are for a world that moved (a version, a new period)
-    T = {"births": [], "keys": [], "periods": [], "born": {}, "ended": {}, "names": {}, "mtime": mtime}
+    T = {"births": [], "keys": [], "periods": [], "born": {}, "ended": {}, "names": {}, "read": read}
     prev_mem, prev_ids, prev_birth = None, {}, None
     n = len(bs)
     for k, birth in enumerate(bs):
@@ -550,7 +557,7 @@ def lines(g, avg, parts=_c.SESSION):
     reach, the market reply)."""
     cal = XT.Calendar.xnys()
     b = XT.reach(cal, XT.now_ns(), g["res"])
-    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), int(b)) + _cells_read(b)
+    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), int(b)) + _cells_read(g, b, parts)
     hit = _LINES.get(key)
     if hit is not None:
         return hit
@@ -582,10 +589,14 @@ def lines(g, avg, parts=_c.SESSION):
     return _LINES.put(key, out)
 
 
-def _cells_read(b):
-    """WHAT THE LINES' CELLS ARE READ FROM (their key): the rig's hand cells, else the world's version and what the market's data reaches
-    by b (candles.known_by: the slot under way's candles are the market reply's)."""
-    return ("rig",) if CELLS is not None else (dq._load_full()["mtime"], tuple(_c.known_by(b)))
+def _cells_read(g, b, parts):
+    """WHAT THE LINES' CELLS ARE READ FROM (their key): the rig's hand cells, else the set's candles the store can no longer write and who was in the set (world.set_id), and what the market's data
+    reaches by b (candles.known_by: the slot under way's candles are the market reply's)."""
+    if CELLS is not None:
+        return ("rig",)
+    ds = dq._load()
+    first = int(ds["matrix"]["starts"][0])
+    return (_world.set_id(_world.matrix(ds, g["set"], dq.FLOOR, g["res"], first, _world.final_cut(first, g["res"], parts, int(b)), parts)), tuple(_c.known_by(b)))
 
 
 KEY = sel.GROUP_SIGN                             # A LIFELONG CLUSTER AS AN INSTRUMENT is named by its lineage id behind the group sign

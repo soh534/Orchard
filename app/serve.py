@@ -34,6 +34,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact

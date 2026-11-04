@@ -34,6 +34,7 @@ import re
 import sys
 import threading
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
 import candles as _c
@@ -180,20 +181,21 @@ def _marks_at(g, M, j):
     return out
 
 
-def _slot_keys(g, M):
-    """Every slot's input key: the structure's key (or 'none' where no tree is known), and the day's membership of the set."""
+def _slot_keys(g, M, start=0):
+    """Every slot's input key from the slot `start`: the structure's key (or 'none' where no tree is known), and the day's membership of the set. Slots of one period share their tree's key, hashed once."""
     import comove as cm
     out = []
     member = np.asarray(M.member, dtype=bool)
-    for j in range(M.m):
+    keys_of = {}
+    for j in range(int(start), M.m):
         jb = _born_slot(g, M, j)                                                # the slot whose tree is in force here (j itself without a cadence): slots of one period share their key
         win = _win_n(g, max(jb, 0))
         if jb < 0:
             sk = "none"
         elif TREE is not None:
-            sk = _slot_key(g, M, jb)                                            # a rig's hand trees stand at every slot: the key is the hand matrix's content
+            sk = keys_of[jb] = keys_of[jb] if jb in keys_of else _slot_key(g, M, jb)   # a rig's hand trees stand at every slot: the key is the hand matrix's content
         elif getattr(M, "size", None) == g["res"] and (win - 1 if jb >= win else jb) >= cm.CMV_MIN_OVERLAP:
-            sk = _slot_key(g, M, jb)
+            sk = keys_of[jb] = keys_of[jb] if jb in keys_of else _slot_key(g, M, jb)
         elif getattr(M, "size", None) == g["res"]:
             sk = "none"
         else:
@@ -218,19 +220,19 @@ def _table_load(path, ids, starts):
         st = z["starts"]
         if len(st) > len(starts) or not np.array_equal(st, np.asarray(starts)[:len(st)]):
             return None
-        return {"keys": meta["keys"], "group": z["group"], "since": z["since"] if "since" in z else None, "cls": z["cls"] if "cls" in z else None,
+        return {"keys": meta["keys"], "read": meta.get("read"), "read_k": meta.get("read_k"), "group": z["group"], "since": z["since"] if "since" in z else None, "cls": z["cls"] if "cls" in z else None,
                 "born": z["born"] if "born" in z else None, "fresh": z["fresh"] if "fresh" in z else None}
     except Exception:
         return None
 
 
-def _table_save(path, ids, starts, keys, arrays):
+def _table_save(path, ids, starts, keys, arrays, read, read_k):
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".npz.tmp")
     with open(tmp, "wb") as f:
         np.savez(f, starts=np.asarray(starts, dtype=np.int64), **{k: v for k, v in arrays.items() if v is not None})
     fileio.replace(tmp, path.with_suffix(".npz"))
-    fileio.write_json(path.with_suffix(".json"), {"ids": list(ids), "keys": list(keys), "written": XT.now_ns() // 1_000_000})
+    fileio.write_json(path.with_suffix(".json"), {"ids": list(ids), "keys": list(keys), "read": read, "read_k": read_k, "written": XT.now_ns() // 1_000_000})
 
 
 def _cluster(g, M, kept=None, keys=None):
@@ -399,7 +401,9 @@ def table(g, size, parts=_c.SESSION):
     g = check(g)
     ds = dq._load()
     reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # the moment the data reaches - A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
-    key = (sel.packed(g), size, parts, ds["mtime"], id(MATRIX), reach)
+    first_ = int(ds["matrix"]["starts"][0])
+    settled = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first_, W.final_cut(first_, size, parts, reach), parts)
+    key = (sel.packed(g), size, parts, W.set_id(settled), id(MATRIX), reach)   # KEPT BY WHAT IT READS (2026-11-04): its names' candles the store can no longer write and who was in the set, never the world's version; nothing under way is built to ask
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
@@ -413,21 +417,23 @@ def table(g, size, parts=_c.SESSION):
         M = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
         since = None
         if g["g"] in ("super", "cluster"):                                   # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table on disk, resumed from the first slot whose inputs changed
-            keys = _slot_keys(g, M)
             path = _table_path(g, size, parts) if TABLE_DIR is not None and (MATRIX is None or _PERSIST_RIG) else None
             kept = _table_load(path, M.ids, M.starts) if path is not None else None
+            read_k = W.settled_m(M)
+            whole = kept is not None and kept["read_k"] is not None and kept["read_k"] <= M.m and kept["read"] == W.set_id(M, kept["read_k"])   # A TABLE WHOSE CANDLES AND MEMBERSHIP ARE THE SAME holds through there: nothing hashed, only the slots after it keyed
+            keys = (kept["keys"][:kept["read_k"]] + _slot_keys(g, M, kept["read_k"])) if whole else _slot_keys(g, M)
             if g["g"] == "super":
                 group, since, cls_h, born_h, fresh_h = _super(g, M, kept, keys)
                 arrays = {"group": group, "since": since, "cls": cls_h, "born": born_h, "fresh": fresh_h}
             else:
                 group = _cluster(g, M, kept, keys)
                 arrays = {"group": group}
-            if path is not None:
-                _table_save(path, M.ids, M.starts, keys, arrays)
+            if path is not None and not (whole and keys == kept["keys"] and len(kept["group"][0]) == M.m and kept["read_k"] == read_k):
+                _table_save(path, M.ids, M.starts, keys, arrays, W.set_id(M, read_k), read_k)
         else:
             group = {"basket": lambda: _basket(g, M, size, parts), "sector": lambda: _sector(g, M)}[g["g"]]()
         hit = {"ids": list(M.ids), "row": {t: i for i, t in enumerate(M.ids)}, "starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64),
-               "group": group, "count": [int(group[:, j].max()) + 1 if (group[:, j] >= 0).any() else 0 for j in range(M.m)], "since": since, "size": size}
+               "group": group, "count": [int(group[:, j].max()) + 1 if (group[:, j] >= 0).any() else 0 for j in range(M.m)], "since": since, "size": size, "key": key}
         return _TABLES.put(key, hit)
 
 
@@ -583,6 +589,23 @@ def _selftest():
             G7b = table(gs, "1D")
             chk("THE TABLE KEPT ON DISK: the same world asked again after the process forgot computes no slot's marks and reads the same table",
                 built == S7 and _MARKS_CALLS == 0 and np.array_equal(G7b["group"], G7["group"]) and np.array_equal(G7b["since"], G7["since"]) and G7b["count"] == G7["count"], (built, _MARKS_CALLS))
+            sk_was = globals()["_slot_key"]
+            hashed_keys = []
+            globals()["_slot_key"] = lambda g_, M_, j_: (hashed_keys.append(j_), sk_was(g_, M_, j_))[1]
+            try:
+                _TABLES.clear(); _MARKS_CALLS = 0
+                G7e = table(gs, "1D")
+                held_keys = list(hashed_keys)
+                world_again = world6()
+                MATRIX = world_again
+                _TABLES.clear(); _MARKS_CALLS = 0
+                G7f = table(gs, "1D")
+                new_world_keys = list(hashed_keys)
+            finally:
+                globals()["_slot_key"] = sk_was
+                MATRIX = world6()
+            chk("...KEPT BY WHAT IT READ: asked again and in a new world over the same candles and membership, no slot's key is hashed and no marks computed; the table is the same",
+                held_keys == [] and new_world_keys == [] and _MARKS_CALLS == 0 and np.array_equal(G7e["group"], G7["group"]) and np.array_equal(G7f["group"], G7["group"]) and G7e["key"][3] == G7f["key"][3], (held_keys, new_world_keys, _MARKS_CALLS))
             C6[0, 5] = 99.0                                                                    # the world changes at slot 5: A's close there, and the tree there places A and B
             trees7[5] = {"A": "r.0", "B": "r.0", "C": "r.1", "D": "r.1", "E": "r.0", "F": "r.0"}
             MATRIX = world6()
