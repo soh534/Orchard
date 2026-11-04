@@ -844,11 +844,52 @@ def settled_m(M):
     return M.m
 
 
-def final_cut(first, size, parts, end):
-    """THE FIRST CANDLE THE STORE CAN STILL WRITE at a size, within [first, end]: the start of the slot holding the moment the store's candles are final through, or that moment between slots
-    (world.matrix's own split). What a table's identity is read through, so that asking for it builds no candle under way."""
+def _holder(ds, size):
+    """THE CUBE THAT HOLDS THE CANDLES OF A SIZE in the world `ds`: the kept cube at its own size, the universes' cube at any other, or None: (cells, each name's row, the names laid, the slots' starts and ends, how far it reaches)."""
+    mx = ds.get("matrix")
+    if mx is None or mx.get("cube") is None:
+        return None
+    if size == mx["size"]:
+        return mx["cube"], mx["row"], mx["row"], mx["starts"], mx["ends"], int(mx["ends"][-1])
+    C = cube(size)
+    return None if C is None else (C["cube"], C["row"], C["laid"], C["starts"], C["ends"], int(C["reach"]))
+
+
+def laid_through(ds, size):
+    """HOW FAR THE WORLD HOLDS THE CANDLES OF A SIZE (2026-11-04, THE NEWEST CANDLE HAS ONE VERSION): the end of what its cube has laid; a size no cube holds yet, the end of the world's last candle. A fact of this world: what it has read, never a claim that the vendor is done."""
+    H = _holder(ds, size)
+    return int(ds["matrix"]["ends"][-1]) if H is None else H[5]
+
+
+def held_rows(ds, name, size, t0, t1, parts):
+    """A NAME'S CANDLES AS THE WORLD HOLDS THEM (2026-11-04, THE NEWEST CANDLE HAS ONE VERSION: a candle is what the vendor said as last asked, it has versions and never becomes final, and the chart read the store while the map read the cube): the candles
+    overlapping [t0, t1) (moments; None open) that have ended by t1 and lie in what the cube has laid, in the one accessor's columns - (columns, the end of the last slot they cover) - or None when the world holds none of them. A candle not ended by t1 is
+    never answered here: the moment asked reads it as it stood."""
     import candles
-    final = candles.settled_through() * 1_000_000
+    H = _holder(ds, size)
+    if H is None:
+        return None
+    cells, row, laid, starts, ends, reach = H
+    if name not in laid or name not in row:
+        return None
+    hi = reach if t1 is None else min(int(t1), reach)
+    i = 0 if t0 is None else int(np.searchsorted(ends, int(t0), side="right"))
+    j = int(np.searchsorted(ends, hi, side="right"))
+    if j <= i:
+        return None
+    st, en = np.asarray(starts[i:j], dtype=np.int64), np.asarray(ends[i:j], dtype=np.int64)
+    held = np.array(cells[row[name], i:j, :], dtype=np.float64)
+    on = candles._keys(XT.Calendar.xnys(), st, en, size, parts, False)[2] & ~np.isnan(held[:, FIELDS.index("c")])     # the parts of the trading day asked, a slot with a candle in it
+    out = {"start": st[on], "end": en[on], "ok": np.ones(int(on.sum()), dtype=bool)}
+    for k, f in enumerate(FIELDS):
+        out[f] = held[on, k]
+    return out, int(en[-1])
+
+
+def final_cut(ds, first, size, parts, end):
+    """THE FIRST CANDLE THE WORLD DOES NOT HOLD at a size, within [first, end]: the start of the slot holding the moment it has laid through, or that moment between slots
+    (world.matrix's own split). What a table's identity is read through, so that asking for it builds no candle under way."""
+    final = laid_through(ds, size)
     s_fin = XT.slot_at(XT.Calendar.xnys(), final, size, parts)
     cut = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final
     return max(first, min(cut, end))
@@ -995,6 +1036,8 @@ def cube(size):
     if hit is not None and hit[0] == mt:
         return hit[1]
     d = fileio.read_json(j)
+    if d["size"] != size:                                                       # the disk's folders know no case: the folder of one size can be another's, and only the cube says which it is
+        return None
     mm = np.memmap(j.parent / d["file"], dtype=np.float64, mode="r", shape=tuple(d["shape"]))
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
          "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": int(d["reach"]),
@@ -1294,7 +1337,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
     asked = b if asked is None else int(asked)
-    final = candles.settled_through() * 1_000_000                               # the moment through which the store's candles are final
+    final = laid_through(ds, size)                                              # how far this world holds the candles of this size
     stamp = None
     if b > final:                                                               # THE WORLD AS ITS DATA REACHES (2026-11-01): past that moment the stretch is what the market's data reaches by b (candles.known_by) - a candle nothing of which has come is not laid - kept by the reply it was read from
         reach, stamp = candles.known_by(b)
@@ -1342,8 +1385,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
         if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
             M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1], digests=C.get("digests"))
         else:
-            if C is None and not flow and b <= final and len(starts):
-                want(size)                                             # no cube at this size yet, and a settled stretch with slots asked: the data refresh lays one
+            if C is None and not flow and b <= candles.settled_through() * 1_000_000 and len(starts):
+                want(size)                                             # no cube at this size yet, and a stretch the laying could lay with slots asked: the data refresh lays one
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
             in_cube = cube_slots(C, starts, ends, b)
@@ -1523,6 +1566,113 @@ def _provenance_selftest(sample=400):
         print("FAIL", f)
     print(("PASS  " if not fails else "FAIL  ") + f"the facts' provenance: one source per field, every stretch a stretch of moments, a life open while the listing is active ({len(picks)} names checked)")
     return not fails
+
+
+def _one_version_selftest(chk):
+    """THE NEWEST CANDLE HAS ONE VERSION (2026-11-04): over real slots, a hand cube and a hand store that says other numbers: the store moved under the cube, as the vendor's rewrite moves it. A rig whose store equals its cube would prove nothing."""
+    import candles
+    import dataset_query as dq
+    cal = XT.Calendar.xnys()
+    hour = XT.size_named(1, "hour")
+    a0, b0 = XT.stretch(cal, "2024-03-04", "2024-03-08")
+    day_sl = XT.slots(cal, a0, b0, "1D", EVERY_PART)
+    st, en = np.array([s_ for s_, _e in day_sl], dtype=np.int64), np.array([e_ for _s, e_ in day_sl], dtype=np.int64)
+    n_day, m_held = len(st), 3
+    vc = FIELDS.index("c")
+    cells = np.full((3, m_held, len(FIELDS)), np.nan)
+    for r_, base_ in ((0, 100.0), (1, 200.0)):
+        cells[r_, :, :] = base_ + np.arange(m_held)[:, None]
+    cells[1, 1, :] = np.nan                                                    # B traded nothing on the second day
+    mx = {"size": "1D", "cube": cells, "row": {"A": 0, "B": 1, "UNLAID": 2}, "starts": st[:m_held], "ends": en[:m_held]}
+    ds = {"matrix": mx, "mtime": ("one version", 1), "recs": [], "by_t": {}}
+    asks = []
+    import tempfile
+    td_one = Path(tempfile.mkdtemp(prefix="orchard-one-version-"))
+
+    def store(t_, size_, lo_, hi_, sl_=None):                                  # the store: the same slots, its numbers 1000 on: a rewrite the cube has not taken
+        sl_ = (st, en) if sl_ is None else sl_
+        on = (sl_[1] > (0 if lo_ is None else int(lo_))) & (sl_[0] < (2 ** 62 if hi_ is None else int(hi_)))
+        out = {"start": sl_[0][on], "end": sl_[1][on], "ok": np.ones(int(on.sum()), dtype=bool)}
+        for f_ in FIELDS:
+            out[f_] = 1000.0 + np.arange(len(sl_[0]))[on]
+        return out
+    saved = (candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal)
+    state = {}
+
+    def cover_(recs, size_, cal_, k0, k1, t1=None):
+        return ("the store", size_)
+
+    def reduce_(cov, size_, cal_, t0=None, t1=None, parts=(False, True, False), pool=False):
+        asks.append((state["name"], int(-1 if t0 is None else t0)))
+        return store(state["name"], size_, t0, t1, state.get("slots"))
+    held_c = lambda cols: cols["c"].tolist()
+    try:
+        candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal = (lambda *a_, **k_: []), cover_, reduce_, (lambda: ds), (lambda: cal)
+        state["name"] = "A"
+        got = candles.rows("A", "1D", a0, int(en[m_held - 1]), EVERY_PART)
+        chk("A READER IS ANSWERED BY THE WORLD: the candles the cube holds are the cube's numbers, the store moved under it and not read", held_c(got) == [100.0, 101.0, 102.0] and not asks and got["ok"].all() and got["start"].tolist() == st[:3].tolist() and got["end"].tolist() == en[:3].tolist(), got)
+        laying = candles.rows("A", "1D", a0, int(en[m_held - 1]), EVERY_PART, world=ds)
+        chk("...THE LAYING ALONE READS THE STORE: a world handed in is the facts a build is making", held_c(laying) == [1000.0, 1001.0, 1002.0] and len(asks) == 1, laying)
+        asks.clear()
+        past = candles.rows("A", "1D", a0, int(en[-1]), EVERY_PART)
+        chk("...WHAT COMES AFTER WHAT THE WORLD HOLDS is the store's, one series in time order: asked from the end of the last slot held", held_c(past) == [100.0, 101.0, 102.0, 1003.0, 1004.0][:n_day] and asks == [("A", int(en[m_held - 1]))] and past["start"].tolist() == st[:n_day].tolist(), (past, asks))
+        asks.clear()
+        inside = candles.rows("A", "1D", a0, int(st[1]) + 3_600 * XT.NS, EVERY_PART)
+        chk("...A MOMENT INSIDE A CANDLE THE CUBE HOLDS WHOLE READS IT AS IT STOOD, never its later numbers: the slots ended by the moment the world's, that one the store's", held_c(inside) == [100.0, 1001.0] and asks == [("A", int(en[0]))], (inside, asks))
+        asks.clear()
+        mid = candles.rows("A", "1D", int(st[1]) + 1, int(en[1]), EVERY_PART)
+        chk("...a candle overlapping the stretch's start comes whole, as ever", held_c(mid) == [101.0] and not asks, mid)
+        gap = candles.rows("B", "1D", a0, int(en[m_held - 1]), EVERY_PART)
+        chk("...a slot the name has no candle in is no candle", held_c(gap) == [200.0, 202.0] and gap["start"].tolist() == [int(st[0]), int(st[2])], gap)
+        state["name"] = "OTHER"
+        other = candles.rows("OTHER", "1D", a0, int(en[m_held - 1]), EVERY_PART)
+        state["name"] = "A"
+        pooled = candles.rows("A", "1D", a0, int(en[m_held - 1]), EVERY_PART, True)
+        chk("...A NAME THE CUBE DOES NOT LAY and a pooled ask (its candles are not the cube's slots) read the store", held_c(other)[0] == 1000.0 and held_c(pooled)[0] == 1000.0, (other, pooled))
+        after_all = candles.rows("A", "1D", int(en[m_held - 1]), int(en[-1]), EVERY_PART)
+        chk("...a stretch wholly past what the world holds is the store's", held_c(after_all) == [1003.0, 1004.0][:n_day - m_held], after_all)
+        # at any other size, the universes' cube, the parts of the trading day asked
+        h_sl = XT.slots(cal, a0, int(en[0]), hour, EVERY_PART)
+        h_st, h_en = np.array([s_ for s_, _e in h_sl], dtype=np.int64), np.array([e_ for _s, e_ in h_sl], dtype=np.int64)
+        h_cells = np.full((1, len(h_st), len(FIELDS)), 7.0)
+        import world as this_                                                  # the accessor's own import of this module, run as a script a second copy of it
+        cube_was, this_was = globals()["cube"], this_.cube
+        globals()["cube"] = this_.cube = lambda size_: {"cube": h_cells, "row": {"A": 0, "NOTLAID": 0}, "laid": {"A": "its inputs"}, "starts": h_st, "ends": h_en, "reach": int(h_en[-1])} if size_ == hour else None
+        state["slots"] = (h_st, h_en)
+        try:
+            every = candles.rows("A", hour, a0, int(en[0]), EVERY_PART)
+            session = candles.rows("A", hour, a0, int(en[0]), candles.SESSION)
+            state["name"] = "NOTLAID"
+            unlaid = candles.rows("NOTLAID", hour, a0, int(en[0]), EVERY_PART)
+            state["name"] = "A"
+            none_two = laid_through(ds, XT.size_named(2, "hour"))
+            at_hour, at_day = laid_through(ds, hour), laid_through(ds, "1D")
+        finally:
+            globals()["cube"], this_.cube = cube_was, this_was
+            state.pop("slots")
+        n_ses = int(candles._keys(cal, h_st, h_en, hour, candles.SESSION, False)[2].sum())
+        other_size = td_one / "world"
+        (other_size / "1M").mkdir(parents=True)
+        cells_o = np.memmap(other_size / "1M" / "c.bin", dtype=np.float64, mode="w+", shape=(1, 1, len(FIELDS)))
+        del cells_o
+        (other_size / "1M" / (UNIVERSES_SET + ".json")).write_text(json.dumps({"size": "1M", "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [1], "reach": 1, "file": "c.bin", "shape": [1, 1, len(FIELDS)], "fix_seq": 0, "laid_from": {}, "built": "b", "facts_built": "f"}))
+        world_was = globals()["WORLD"]
+        globals()["WORLD"] = other_size
+        _CUBES.clear()
+        try:
+            its_own, another = cube("1M"), cube("1m")
+        finally:
+            globals()["WORLD"] = world_was
+            _CUBES.clear()
+        chk("A CUBE IS OF THE SIZE IT SAYS: the disk's folders know no case, so the folder of one size can be another's: a cube answers for its own size and never for the other", its_own is not None and another is None, (its_own is not None, another is not None))
+        del its_own, another
+        chk("...AT ANY OTHER SIZE the universes' cube answers for the names it has laid, the parts of the trading day asked; a name in its rows but not laid reads the store", every["c"].tolist() == [7.0] * len(h_st) and session["c"].tolist() == [7.0] * n_ses and 0 < n_ses < len(h_st) and unlaid["c"][0] >= 1000.0, (len(h_st), every["c"].tolist()[-3:], session["c"].tolist(), n_ses, unlaid["c"][:2]))
+        chk("...HOW FAR THE WORLD HOLDS is its cube's end at each size, and at a size no cube holds the world's last candle: what it has read, never a claim about the vendor", at_hour == int(h_en[-1]) and at_day == int(en[m_held - 1]) and none_two == int(en[m_held - 1]), (at_hour, at_day, none_two))
+        rows_view = np.array([mx["row"]["A"]], dtype=np.int64)
+        V = Matrix("full", 0.0, "1D", EVERY_PART, a0, int(en[m_held - 1]), ["A"], st[:m_held], en[:m_held], FIELDS, cells, rows_view, 0, np.ones((1, m_held), dtype=bool), np.arange(m_held), True)
+        chk("THE SEAM: chart and map read one version: a name's one accessor and a view of the cube say the same numbers on every candle the world holds, though the store says others", V.vals("c", 0, m_held, masked=False)[0].tolist() == held_c(candles.rows("A", "1D", a0, int(en[m_held - 1]), EVERY_PART)))
+    finally:
+        candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal = saved
 
 
 def _rig_selftest():
@@ -2031,11 +2181,12 @@ def _rig_selftest():
         out = {f: np.full(n_, ver[0]) for f in FIELDS}
         out["start"], out["end"] = np.array([s for s, _e in sl], dtype=np.int64), np.array([e for _s, e in sl], dtype=np.int64)
         return out
-    rows_was, settled_was, ahead_was, known_was = _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by
+    rows_was, laid_was, ahead_was, known_was = _cn.rows, globals()["laid_through"], _cn.live_ahead, _cn.known_by
     s3 = int(XT.parts_ns(cal, days3[2])[0])                                    # the third day's start: from here the store can still write
     a3, b3 = int(ss3[0]), int(se3[2])
     reply = [b3, "the first reply"]                                            # how far the market's data reaches, and the reply it was read from
-    _cn.rows, _cn.settled_through, _cn.live_ahead = rows_h, (lambda: s3 // 1_000_000), (lambda *a, **k: None)
+    _cn.rows, _cn.live_ahead = rows_h, (lambda *a, **k: None)
+    globals()["laid_through"] = lambda ds_, size_: s3                          # this hand world holds the candles through the third day's start
     _cn.known_by = lambda t: (min(int(t), reply[0]), reply[1])
     try:
         j1 = matrix(ds_h, "full", 0.0, hour, a3, b3, EVERY_PART, ids=["A"])
@@ -2062,7 +2213,8 @@ def _rig_selftest():
         past_v = matrix(view_v, "sp500", 0.0, hour, int(ss3[1]), b_v, EVERY_PART)
         fit_v = fit(view_v, "sp500", 0.0, hour, a3, b_v, EVERY_PART)
     finally:
-        _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by = rows_was, settled_was, ahead_was, known_was
+        _cn.rows, _cn.live_ahead, _cn.known_by = rows_was, ahead_was, known_was
+        globals()["laid_through"] = laid_was
     chk("A STRETCH IN A WORLD AS OF A MOMENT, ENDING ON A DAY NOT CLOSED, ANSWERS (it failed in numpy's words): the world's own days, a slot on the day not closed taking the last it holds; a stretch at the kept size the same; one wholly past its days too; fit says the same",
         on_v.ids == ["A"] and on_v.m == len(XT.slots(cal, a3, b_v, hour, EVERY_PART)) and bool(np.asarray(on_v.member).all()) and on_v.member.shape == (1, on_v.m)
         and kept_v.ids == ["A"] and kept_v.m == 2 and kept_v.member.shape == (1, 2) and past_v.ids == ["A"] and past_v.m == 3 and past_v.member.shape == (1, 3) and fit_v[0] == 1, (on_v.member.shape, kept_v.member.shape, past_v.member.shape, fit_v))
@@ -2281,6 +2433,7 @@ def _rig_selftest():
     finally:
         _cn.rows, _cn.settled_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
         _CUBES.clear(); _WANTED.clear(); _KEPT.clear()
+    _one_version_selftest(chk)
     return not fails
 
 

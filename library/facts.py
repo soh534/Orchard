@@ -192,7 +192,7 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None):
     mk = matrix or MATRIX or W.matrix                                    # the world handed in (2026-10-26): the evaluator's tables are read in the world as it stands; the door says what each moment may see
     first = int(ds["matrix"]["starts"][0])
     end = XT.reach(cal, XT.now_ns(), size)                              # the end of the slot under way at the clock: the table reads to there, the world matrix as far as the data reaches
-    cut = W.final_cut(first, size, parts, end)                          # the first candle the store can still write
+    cut = W.final_cut(ds, first, size, parts, end)                          # the first candle the store can still write
     F = _final(spec, kind, size, parts, mk, mk(ds, kind, dq.FLOOR, size, first, cut, parts), cut)
     if end <= cut or (upto is not None and int(upto) <= cut):
         return F
@@ -232,7 +232,7 @@ def _reached(spec, n, kind, size, b, parts, matrix):
     first = int(ds["matrix"]["starts"][0])
     end = XT.reach(cal, XT.now_ns(), size)
     b = min(int(b), end)
-    if b > _c.settled_through() * 1_000_000:
+    if b > W.laid_through(ds, size):
         b = min(b, int(_c.known_by(b)[0]))                               # the candle the market's data reaches: the last one the whole table holds there
     if b <= first:
         return {}
@@ -311,11 +311,11 @@ def _selftest():
     chk("A SUM OVER THE CUT'S LAST TWO SLOTS: B at slot 2 = its slot 1 alone (56), at slot 3 = 52 alone - the untraded slot adds nothing and counts as one of the two",
         abs(sm[1, 2] - 56.0) < 1e-9 and abs(sm[1, 3] - 52.0) < 1e-9 and abs(sm[0, 1] - 44.0) < 1e-9, sm.tolist())
     global MATRIX
-    load_was, settled_was, known_was = dq._load, _c.settled_through, _c.known_by
+    load_was, laid_was, known_was = dq._load, W.laid_through, _c.known_by
 
     laid = []
     MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]   # the stretch asked, laid as world.matrix lays it
-    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0}
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     ok1 = ok2 = False
     n1 = n1b = finals = finals_after = 0
     new = []
@@ -328,7 +328,7 @@ def _selftest():
             col4 == {"A": 17.0, "B": None, "C": 23.0} and col0 == {"A": None, "B": None, "C": None} and _table_at("sma:2", "sp500", "1D", int(st_[0])) == {}, (col4, col0))
         # THE TABLE STEPPED ON FROM THE FINAL CANDLES (2026-11-01): from the fourth slot the store can still write
         reply = ["the first reply"]
-        _c.settled_through = lambda: int(st_[3]) // 1_000_000
+        W.laid_through = lambda ds_, size_: int(st_[3])
         _c.known_by = lambda t: (int(t), reply[0])
         _TABLES.clear()
         _FINAL.clear()
@@ -352,7 +352,7 @@ def _selftest():
         mk = W.hand(["A", "B", "C"], st_, en_, F, member)
     finally:
         MATRIX = None
-        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        dq._load, W.laid_through, _c.known_by = load_was, laid_was, known_was
         _TABLES.clear()
         _FINAL.clear()
     chk("THE TABLE STEPPED ON FROM THE FINAL CANDLES (2026-11-01): the candles the store can no longer write stepped once, each member's machine kept after them, the rest "
@@ -369,10 +369,10 @@ def _selftest():
     hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(dollars)")}, "removed": []}), encoding="utf-8")
     path_was = _sl.PATH
     MATRIX = lambda ds, kind, floor, size, a, b, parts: mk(ds, kind, floor, size, a, b, parts)
-    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0}
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     _sl.PATH = hand
     try:
-        _c.settled_through = lambda: int(en_[-1]) // 1_000_000
+        W.laid_through = lambda ds_, size_: int(en_[-1])
         _c.known_by = lambda t: (int(t), "the reply")
         _TABLES.clear()
         _FINAL.clear()
@@ -387,7 +387,7 @@ def _selftest():
     finally:
         _sl.PATH = path_was
         MATRIX = None
-        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        dq._load, W.laid_through, _c.known_by = load_was, laid_was, known_was
         _TABLES.clear()
         _FINAL.clear()
     # A LINE'S REACH AT THE CURSOR (2026-11-04): over a hand world on the calendar's own slots, every line at every candle, a moment inside the candle and the candle under way: the reached column is the whole table's
@@ -417,7 +417,7 @@ def _selftest():
     laid_r = []
     MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid_r.append((int(a), int(b))), mk_r(ds, kind, floor, size, a, b, parts))[1]
     dq._load = lambda: {"matrix": {"starts": st_r[:1]}, "mtime": 1}
-    _c.settled_through = lambda: int(st_r[-5]) // 1_000_000
+    W.laid_through = lambda ds_, size_: int(st_r[-5])
     _c.known_by = lambda t: (min(int(t), int(en_r[-1])), "the reply")          # the market's data reaches the hand world's last candle, as it says of a day with nothing of it known
     lines_r = ["close", "dollars", "flow", "ibs", "sma:5", "sum:21(flow)", "sum:21(dollars)", "ret:21", "cmf:20", "close~%~sma:10", "sum:9(flow)~/~sum:9(dollars)", "sma:3(ret:5)", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~d", "sma:4~d"]
     moments_r = [int(e_) for e_ in en_r[::7]] + [int(en_r[-1]), int(st_r[20]) + 1, int(st_r[-1]) + 1, int(en_r[-1]) + 10 ** 12]
@@ -445,7 +445,7 @@ def _selftest():
         whole_e = len(laid_r) >= 1 and laid_r[0][0] == int(st_r[0])
     finally:
         MATRIX = None
-        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        dq._load, W.laid_through, _c.known_by = load_was, laid_was, known_was
         _TABLES.clear()
         _FINAL.clear()
     chk("A LINE READ AT THE CURSOR FROM THE CANDLES IT CAN REACH IS THE WHOLE TABLE'S COLUMN: %d lines at %d moments - a candle's end, inside a candle, the candle under way, past the data - a name with gaps, a late listing, a mid-window joiner, one out of the set for a while" % (len(lines_r), len(moments_r)), not diffs_r, diffs_r[:4])
@@ -476,7 +476,7 @@ def _selftest():
 
     def ask_t(ids, upto, spec_="sma:3", moved=None):
         nonlocal_mk = lay_world(ids, upto, moved)
-        _c.settled_through = lambda: int(en_r[upto - 1]) // 1_000_000
+        W.laid_through = lambda ds_, size_: int(en_r[upto - 1])
         _c.known_by = lambda t: (int(t), "the reply")
         XT_now = XT.now_ns
         XT.now_ns = lambda: int(en_r[upto - 1])
@@ -524,7 +524,7 @@ def _selftest():
             and np.array_equal(np.asarray(T_g["vals"]), W_g, equal_nan=True) and np.array_equal(np.asarray(T_h["vals"]), W_h, equal_nan=True), (n_g, n_h))
         with_tail = lay_world(["A", "B"], 24)
         globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_: with_tail(ds_, kind_, floor_, size_, a_, b_, parts_)
-        _c.settled_through = lambda: int(en_r[19]) // 1_000_000
+        W.laid_through = lambda ds_, size_: int(en_r[19])
         now_was = XT.now_ns
         XT.now_ns = lambda: int(en_r[23])
         forget()
@@ -539,15 +539,15 @@ def _selftest():
         globals()["_stepped"] = stepped_was
         KEEP = None
         MATRIX = None
-        dq._load, _c.settled_through, _c.known_by = load_was, settled_was, known_was
+        dq._load, W.laid_through, _c.known_by = load_was, laid_was, known_was
         forget()
         shutil.rmtree(keep_td, ignore_errors=True)
     known_calls = []
-    was_past = (dq._load, _c.settled_through, _c.known_by)
+    was_past = (dq._load, W.laid_through, _c.known_by)
     laid_past = []
     MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid_past.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": "past"}
-    _c.settled_through = lambda: int(st_[3]) // 1_000_000
+    W.laid_through = lambda ds_, size_: int(st_[3])
     _c.known_by = lambda t: (known_calls.append(int(t)), (int(t), "a reply"))[1]
     now_was = XT.now_ns
     XT.now_ns = lambda: int(en_[5])
@@ -560,7 +560,7 @@ def _selftest():
         whole_now = table("sma:2", "sp500", "1D")
     finally:
         MATRIX = None
-        dq._load, _c.settled_through, _c.known_by = was_past
+        dq._load, W.laid_through, _c.known_by = was_past
         XT.now_ns = now_was
         _TABLES.clear()
         _FINAL.clear()

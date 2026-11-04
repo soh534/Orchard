@@ -1417,7 +1417,7 @@ def _selftest():
     _rk.MATRIX = mk_r
     _rk._TABLES.clear()
     load_was2 = _dq2._load
-    _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0}
+    _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     try:
         tape_r = {"T": [{"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(rd, r_cl["T"])]}
         rule_r = {"buy": [{"while": [W("rank~usp500(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2)", "nottop", {"num": 1})]}]}
@@ -1439,7 +1439,7 @@ def _selftest():
     _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = mk_r
     _grp.TREE = lambda end_ns, ids_: {"A": "r.0", "T": "r.0", "B": "r.1"}
     _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
-    _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64)}, "mtime": 0, "by_t": {}}
+    _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0, "by_t": {}}
     GT = _grp.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
     try:
         rule_gi = {"buy": [{"while": [W("rank" + GT + "(sma:2)", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(sma:2)", "nottop", {"num": 1})]}]}
@@ -1472,7 +1472,7 @@ def _selftest():
     _br.MATRIX = fake_matrix
     _facts._TABLES.clear()
     load_was = _dq._load
-    _dq._load = lambda: {"matrix": {"starts": np.array([bst[0][0]], dtype=np.int64)}, "mtime": 0}
+    _dq._load = lambda: {"matrix": {"starts": np.array([bst[0][0]], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     try:
         tape_b = {"T": [{"date": d, "o": 50.0, "h": 50.0, "l": 50.0, "c": 50.0, "v": 1000, "vw": 50.0} for d in bd]}
         rule_b = {"buy": [{"while": [W("breadth:2~usp500", "above", {"num": 0.5})]}], "sell": [{"while": [W("breadth:2~usp500", "below", {"num": 0.5})]}]}

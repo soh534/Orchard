@@ -642,15 +642,39 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
     the one format - 2026-10-13). Columns {start, end (nanoseconds), o h l c, v (shares), vw, n}; `flow`: also mfv, lit (shares) - the
     money-flow volume and the volume of the candle's own FLOW_SIZE candles with a range, NaN where it has none. `world`: whose records
     say the security's tickers and splits - the loaded world (every reader), or the facts a build is making (dataset_query.identity_of,
-    world.build_matrix)."""
+    world.build_matrix). THE NEWEST CANDLE HAS ONE VERSION (2026-11-04): a reader is answered by the world wherever the world holds the candle (world.held_rows), and the store and the feed's reply answer what comes after it; only the laying, which names
+    the facts it builds, reads the store for a candle the world will hold. So chart, map and engine cannot read two versions of one candle."""
     import derivations as _dv
     _dv.check()                                        # THE ONE ACCESSOR checks the asking job: every read on the way to an answer stops the instant the ask is cancelled
     cal = _cal()
     ds = dq._load() if world is None else world
-    recs = store_records(sid, ds, cal, progress, size)
+    held = None
+    if world is None and not pool:
+        import world as W                                # (world imports this module: resolved lazily, never at import time)
+        held = W.held_rows(ds, sid, size, t0, t1, parts)
+    if held is None:
+        return _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress)
+    out, after = held
+    if t1 is None or after < int(t1):
+        more = _stored(sid, ds, cal, size, after, t1, parts, pool, False, progress)
+        out = {k: np.concatenate([out[k], more[k]]) for k in out}
+    if flow:                                           # the flow columns are the candle's own FLOW_SIZE candles', on the candles the world holds
+        fl = _stored(sid, ds, cal, size, t0, t1, parts, pool, True, progress)
+        at = np.searchsorted(fl["start"], out["start"])
+        on = at < len(fl["start"])
+        on[on] = fl["start"][at[on]] == out["start"][on]
+        for k in ("mfv", "lit"):
+            out[k] = np.full(len(out["start"]), np.nan)
+            out[k][on] = fl[k][at[on]]
+    return out
+
+
+def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress):
+    """The security's candles of `size` over [t0, t1) from the store and the feed's reply (see rows)."""
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return _empty_rows(flow, ok=True)
+    recs = store_records(sid, ds, cal, progress, size)
     out = reduce(cover(recs, size, cal, k0, k1, t1), size, cal, t0, t1, parts, pool)
     if flow:
         out = dict(out)

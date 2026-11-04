@@ -827,6 +827,13 @@ def _data_version():
     return str(dataset_query._load()["mtime"])   # one string: the page compares a tail's version to its head's by value
 
 
+def _world_holds(res):
+    """How far the world holds the candles of a size, epoch ms: a page's tail asks from there, what the world holds moving only with the data's version (world.laid_through)."""
+    import dataset_query
+    import world
+    return world.laid_through(dataset_query._load(), res) // 1_000_000
+
+
 def _group_of(q):
     """A GROUP FROM ITS ADDRESS (2026-10-08: model the world, then make wrong impossible): recipe= (library/selection.py,
     url-safe base64 of its JSON) - the server computes its members as of its date's close and its dates; the page never hands over names.
@@ -1676,18 +1683,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if not tk:
                         raise RuntimeError("no ticker")
                     rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
                     return
                 if group is not None:
                     import group_line as _gl
                     g = _group_of(q)
                     rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"]}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), "members": g["tickers"], "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"]}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
                 rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _candles.settled_through(), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
