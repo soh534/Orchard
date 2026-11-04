@@ -236,6 +236,8 @@ def _head_at(fh, path, g):
     h = json.loads(fh.read(hl).decode("utf-8"))
     if h.get("fields") != FIELDS or h.get("scales") != SCALES or h.get("null") != NULL:
         return None                                  # another format: rebuilt, never read with this one's arithmetic
+    if "src" in h and "src_pack" not in h:           # a kept file from before its header named the state of its source (2026-10-31; 93 stood on 2026-11-04, last written that day, and until a reader stopped writing the first read rewrote them): another format, never read
+        return None
     _HEADS.put(str(path), (key, h))
     return h
 
@@ -1414,6 +1416,19 @@ def _selftest():
     chk("...A KEPT FILE BEHIND ITS SOURCE: the new session from the source, the revised one as the last bring-up left it, the file not touched", seen_k == [4.0, 5.5, 6.0, 8.5, 9.0] and os.path.getmtime(path_of(KN, "NW", S)) == mt_k and head(KN, "NW", S) == hd_k, seen_k)
     bring_up(lambda *_: None, A, S)
     chk("...and the bring-up takes both", list(read_plain(KN, "NW", 0, END, A, S)["c"]) == [4.5, 5.5, 6.0, 8.5, 9.0], list(read_plain(KN, "NW", 0, END, A, S)["c"]))
+    # A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE (2026-11-04: a read of one raised KeyError at the pane): another format, read through the source, written again by the refresh
+    KO = XT.size_named(3, "minute")
+    arc.add(rep("OLD", d[0], d[1], [bar(d[0], 0, 3.0), bar(d[1], 0, 4.0)]), A)
+    refresh(KO, "OLD", A, S)
+    p_o = path_of(KO, "OLD", S)
+    with open(p_o, "r+b") as fh:
+        _write_head(fh, {k_: v_ for k_, v_ in _head(p_o).items() if k_ != "src_pack"})
+    _HEADS.clear()
+    mt_o, raw_o = os.path.getmtime(p_o), p_o.read_bytes()
+    seen_o = list(read_plain(KO, "OLD", 0, END, A, S)["c"])
+    chk("A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE is another format: no error at the pane, its numbers from the source in memory, the file not touched", seen_o == [3.0, 4.0] and head(KO, "OLD", S) is None and os.path.getmtime(p_o) == mt_o and p_o.read_bytes() == raw_o, seen_o)
+    bring_up(lambda *_: None, A, S)
+    chk("...the refresh writes it again, naming it, and it reads as any other", (head(KO, "OLD", S) or {}).get("src_pack") is not None and list(read_plain(KO, "OLD", 0, END, A, S)["c"]) == [3.0, 4.0], head(KO, "OLD", S))
     # A FILE WRITTEN WHERE IT STANDS IS READ AS ONE GENERATION (2026-11-04): a write stopped half way by hand
     arc.add(rep("GEN", d[0], d[1], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0)]), A)
     refresh("1m", "GEN", A, S)
