@@ -596,7 +596,7 @@ def _cells_read(g, b, parts):
         return ("rig",)
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
-    return (_world.set_id(_world.matrix(ds, g["set"], dq.FLOOR, g["res"], first, _world.final_cut(first, g["res"], parts, int(b)), parts)), tuple(_c.known_by(b)))
+    return (_world.set_id(_world.matrix(ds, g["set"], dq.FLOOR, g["res"], first, _world.final_cut(ds, first, g["res"], parts, int(b)), parts)), tuple(_c.known_by(b)))
 
 
 KEY = sel.GROUP_SIGN                             # A LIFELONG CLUSTER AS AN INSTRUMENT is named by its lineage id behind the group sign

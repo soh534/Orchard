@@ -402,7 +402,7 @@ def table(g, size, parts=_c.SESSION):
     ds = dq._load()
     reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)   # the moment the data reaches - A TABLE IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): read before the key
     first_ = int(ds["matrix"]["starts"][0])
-    settled = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first_, W.final_cut(first_, size, parts, reach), parts)
+    settled = (MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first_, W.final_cut(ds, first_, size, parts, reach), parts)
     key = (sel.packed(g), size, parts, W.set_id(settled), id(MATRIX), reach)   # KEPT BY WHAT IT READS (2026-11-04): its names' candles the store can no longer write and who was in the set, never the world's version; nothing under way is built to ask
     hit = _TABLES.get(key)
     if hit is not None:
@@ -471,7 +471,7 @@ def _selftest():
 
     import world as _W
     load_was = dq._load
-    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": 0, "by_t": {}}
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0, "by_t": {}}
     MATRIX = _W.hand(ids, st_, en_, F, member)                           # the world's own matrix over the hand candles (world.hand)
     _f.MATRIX = MATRIX
     try:

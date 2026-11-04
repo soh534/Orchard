@@ -285,7 +285,7 @@ def refresh(size, scope, arch=None, root=None):
         held = arc.held(asz, scope, arch)
         if h is not None:
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
-            fixed = [d for d in changed if h["last"] is not None and d <= h["last"] and d != h.get("tail")]   # the tail session settling is no fix: nothing of it was settled before
+            fixed = [d for d in changed if h["last"] is not None and d <= h["last"]]   # the tail session settling too: a cube may have laid the feed's numbers, and only this says they moved (world._rewritten)
             if fixed:                                        # a session the file held, or one before its last, put again: logged before it is written
                 log_fix(size, scope, fixed[0], root)
             if changed:                                      # new sessions or corrected ones: their rows put in place (_put)
@@ -1015,6 +1015,15 @@ def _selftest():
     tail("1m", "R", d[7], ns(d[7], 0), encode([bar(d[7], 0, 18.0)], "1m", "rig", cal), ns(d[7], 1), ns(d[7], 1), S, A)
     chk("the source's tail - the session under way - is never kept: the kept file ends at the last settled session while the source's file holds the tail",
         sessions(KS, "R", A, S) == (d[0], d[6]) and sessions("1m", "R", A, S)[1] == d[7], (sessions(KS, "R", A, S), sessions("1m", "R", A, S)))
+    arc.add(rep("TS", d[0], d[0], [bar(d[0], 0, 4.0)]), A)
+    read("1m", "TS", 0, END, A, S)
+    tail("1m", "TS", d[1], ns(d[1], 0), encode([bar(d[1], 0, 5.0)], "1m", "rig", cal), ns(d[1], 1), ns(d[1], 1), S, A)
+    seq_ts = fix_seq(S)
+    was_ts = list(read("1m", "TS", 0, END, A, S)["c"])
+    arc.add(rep("TS", d[1], d[1], [bar(d[1], 0, 5.5)]), A)
+    now_ts = list(read("1m", "TS", 0, END, A, S)["c"])
+    chk("A TAIL THAT SETTLES IS A LOGGED REWRITE: a cube may have laid the feed's numbers, and with no entry it would hold them for good; the settled rows replace them, the log naming the session",
+        was_ts == [4.0, 5.0] and now_ts == [4.0, 5.5] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(seq_ts, S)] == [("1m", "TS", d[1])], (was_ts, now_ts, fixes_since(seq_ts, S)))
     was_c = list(read(KS, "R", 0, END, A, S)["c"])
     arc.add(rep("R", d[7], d[7], [bar(d[7], 0, 18.0)], asked=(XT.parts_ns(cal, d[7])[1] // XT.NS) + 30 * 60), A)   # a frame asked inside the session under way: the pack moves, no session settles
     g4 = read(KS, "R", 0, END, A, S)

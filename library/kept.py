@@ -52,7 +52,7 @@ _FLIGHT = {}                                     # (folder, key) -> {"done": an 
 # ---------------------------------------------------------------- ONE CODE IDENTITY PER DERIVATION (2026-11-04) ------------------------
 HERE = Path(__file__).resolve().parent
 LIBRARY = {p.stem for p in HERE.glob("*.py")}
-NOT_THE_CODE = {"world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
+NOT_THE_CODE = {"lines", "world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
 ENGINE = ("simulate", "execution", "matcher", "timeline", "rule_strategy", "swing_strategy", "candle_strategy", "basket_strategy", "signal_strategy", "netflow_strategy")   # what a kept run's code is followed from
 
 
@@ -430,7 +430,7 @@ def maker(m, n=2):
     fns = _walk([importlib.import_module(m) for m in ENGINE], True)[0]
     mods = {k.split(".")[0] for k in fns}
     chk("...AND IT IS WHAT MAKES A RUN: the engine and the strategies in it, none of the data's own layers nor the server (%d functions over %d modules)" % (len(fns), len(mods)),
-        {"simulate", "matcher", "execution", "rule_strategy", "timeline"} <= mods and not (mods & NOT_THE_CODE) and "serve" not in mods and not any(k.endswith(".build_matrix") or k.endswith(".keep_cube") or "selftest" in k for k in fns), sorted(mods))
+        {"simulate", "matcher", "execution", "rule_strategy", "timeline"} <= mods and not (mods & NOT_THE_CODE) and "lines" in NOT_THE_CODE and "serve" not in mods and not any(k.endswith(".build_matrix") or k.endswith(".keep_cube") or "selftest" in k for k in fns), sorted(mods))
 
 
 def _selftest():
