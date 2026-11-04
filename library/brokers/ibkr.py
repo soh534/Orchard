@@ -94,6 +94,9 @@ def _row_level(r):
     return float(v) if v not in (None, "") else None
 
 
+LATE_OPEN = "At the open order can not be executed"
+
+
 def _why(coid):
     f = coid.split("_")
     return f[-1] if len(f) >= 4 else ""
@@ -309,6 +312,26 @@ class Ibkr(Broker):
                 return [r for r in rows if self.mine(r.get("order_ref") or r.get("orderRef") or "")]
             time.sleep(1.5)
         return []
+
+    def order_ends(self, coids):
+        """IBKR'S WORD ON THESE ORDERS AS IT LISTS THEM NOW (2026-11-04): {client id: {status, filled, reason, late_open}}; an order it does not list has no word. `reason`: IBKR's own
+        words when its system cancelled the order; late_open: it did so because the name's opening auction had not printed. A read."""
+        want, out = set(coids), {}
+        for r in self._live():
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            if coid in want:
+                reason = " ".join(str(r.get("order_cancellation_by_system_reason") or "").split())
+                status = str(r.get("status") or "")
+                out[coid] = {"status": status, "filled": int(float(r.get("filledQuantity") or 0)), "reason": reason, "late_open": status.lower() == "cancelled" and LATE_OPEN in reason}
+        return out
+
+    def send(self, t, order):
+        """ONE ORDER NOW, BESIDE WHAT RESTS (2026-11-04): nothing of the name's set is replaced, as place's whole set does. What IBKR took is remembered."""
+        c = self.client()
+        try:
+            self._place_each(c, t, [order.ticker], [order])
+        finally:
+            self._save()
 
     def resting(self):
         out = []
@@ -564,6 +587,20 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
+    trace_row = lambda status, reason=None: dict({"orderId": 1636507433, "order_ref": "alpha_XOM_20261030.s0_follow", "ticker": "XOM", "side": "BUY", "orderType": "Market", "origOrderType": "MARKET", "timeInForce": "OPEN", "filledQuantity": 0.0, "remainingQuantity": 13.0, "totalSize": 13.0, "status": status}, **({"order_cancellation_by_system_reason": reason} if reason else {}))
+    fake_w = _FakeClient(); bw = Ibkr(config="paper.json", clock=lambda: 0, client=fake_w, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "w.json", book="alpha")
+    words_w = []
+    for row_w in (trace_row("PreSubmitted"), trace_row("Submitted"), trace_row("Cancelled", "Cancelled by System:\nAt the open order can not be executed."), trace_row("Cancelled")):
+        fake_w.orders_rows = [row_w, dict(row_w, order_ref="beta_XOM_x_follow")]
+        words_w.append(bw.order_ends(["alpha_XOM_20261030.s0_follow", "alpha_DELL_20261030.s0_follow"]))
+    chk("IBKR'S WORD ON AN OPENING ORDER, by a trace: working twice; its system's cancel says why and that the auction was late; a cancel with no system's reason (ours) is not; another book's row and an order not listed have no word",
+        [w["alpha_XOM_20261030.s0_follow"]["status"] for w in words_w] == ["PreSubmitted", "Submitted", "Cancelled", "Cancelled"] and [w["alpha_XOM_20261030.s0_follow"]["late_open"] for w in words_w] == [False, False, True, False]
+        and words_w[2]["alpha_XOM_20261030.s0_follow"]["reason"] == "Cancelled by System: At the open order can not be executed." and all(set(w) == {"alpha_XOM_20261030.s0_follow"} for w in words_w), words_w)
+    fake_s = _FakeClient(); fake_s.orders_rows = [{"orderId": 7, "order_ref": "alpha_SPHB_1_turn", "ticker": "SPHB", "side": "SELL", "orderType": "Stop", "status": "Submitted", "remainingQuantity": 5}]
+    bs_s = Ibkr(config="paper.json", clock=lambda: 0, client=fake_s, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "s2.json", book="alpha")
+    bs_s.mem["conids"]["SPHB"] = 273950
+    bs_s.send("2026-11-02", Order(ticker="SPHB", side="BUY", type="MKT", level=None, qty=5, why="follow", coid="alpha_SPHB_1r_follow"))
+    chk("send: one market order for the day, nothing of the name's set cancelled, IBKR's id remembered", fake_s.cancelled == [] and [(r.order_type, r.tif, r.quantity, r.coid) for r in fake_s.placed] == [("MKT", "DAY", 5, "alpha_SPHB_1r_follow")] and "alpha_SPHB_1r_follow" in bs_s.mem["orders"], (fake_s.cancelled, fake_s.placed))
     fake = _FakeClient(); store = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json"
     b = Ibkr(config="paper.json", clock=_SAT, client=fake, store=store)
     b.client()

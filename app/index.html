@@ -1390,9 +1390,11 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
       for (const j of jobs) { const fn = progW.get(j); if (fn) { fn(all[j] || null); } }
     }).catch(() => {}).finally(() => { if (progW.size && !progTimer) { progTimer = setTimeout(progPoll, 300); } });
   }
-  function taskTouch(channel, ok) {                 // the need running now asks this channel (or finds it answered): the ask is its own while it keeps asking it; ok = the answer at hand is a value, so no error of this channel stands
+  function taskTouch(channel, ok, answered) {        // the need running now asks this channel (or finds it answered): the ask is its own while it keeps asking it; ok = the answer at hand is a value, so no error of this channel stands
     needAsk(channel);
     if (ok && channel in _chanErr) { delete _chanErr[channel]; }
+    const t = answered === undefined ? null : tasks[channel];
+    if (t && t.key !== answered) { taskCancel(channel); }
   }
   function next() {                             // a heavy task landed: the next queued one goes out
     while (heavyN < HEAVY && queue.length) { const t = queue.pop(); if (t.queued) { t.queued = false; t.start(); } }
@@ -1461,7 +1463,7 @@ function deriveAt(name, set, i, w, cw, res, cwres) { const v = _deriveCache[deri
 function measureWords(name) { return (METRICS[name] || {}).label || specWords(name) || name; }
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -> {ticker: value|{v,c}} once landed, else null with the ask made (a need's, the suite's). chan = the consumer it serves (size | color | price ...): the task layer holds one ask on it and cancels the one in flight the instant a new key comes. cw = a crowd measure's own window
   const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set);
-  if (k in _deriveCache) { taskTouch(ch, true); return _deriveCache[k]; }
+  if (k in _deriveCache) { taskTouch(ch, true, k); return _deriveCache[k]; }
   taskTouch(ch);
   if (_deriveBusy[k] || _deriveErr[ch]) { return null; }   // in flight; or a failure standing - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
@@ -1489,7 +1491,7 @@ const _superCache = shallowReactive({});
 const _lineCache = shallowReactive({});               // a reactive cache: a reply landing, or due again, re-arms its readers (the chart list's need)   // THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages per (set, birth, window, size, cadence) - {lineages, b} once landed; {computing, done, total} while the table builds on the server (asked again after 5 s)
 function lineagesGet(set, b, win, res, cad) {
   const k = [set, b, win, res, cad].join("|"), hit = _lineCache[k], ch = "lineages";
-  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err); return hit; }
+  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err, hit.retryAt ? undefined : k); return hit; }
   taskTouch(ch);
   if (taskFlying(ch, k)) { return hit || null; }
   task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`).promise
@@ -1511,7 +1513,7 @@ function superKey(set, i, win, res) { return [set, curKey(i), win, res].join("|"
 function superAt(set, i, win, res) { return _superCache[superKey(set, i, win, res)] || null; }   // the landed sets (or the words of a failure), else null - a read
 function superGet(set, i, win, res) {
   const k = superKey(set, i, win, res), hit = _superCache[k], ch = "super";
-  if (hit) { taskTouch(ch, !hit.err); return hit; }
+  if (hit) { taskTouch(ch, !hit.err, k); return hit; }
   taskTouch(ch);                                   // one ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "superclusters: the sets never apart in any tree of the clustering window so far", k);
@@ -1524,7 +1526,7 @@ function rankingKey(set, i, measure, w, cw, res, cwres) { return [set, curKey(i)
 function rankingAt(set, i, measure, w, cw, res, cwres) { return _basketRankCache[rankingKey(set, i, measure, w, cw, res, cwres)] || null; }   // the landed ranking, else null - a read
 function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): /ranking - the universe's names on the close with the measure, highest first, computed AS OF that close (library/selection.py) -> {names, vals}. ASK AND READ
   const k = rankingKey(set, i, measure, w, cw, res, cwres), hit = _basketRankCache[k], ch = "ranking";
-  if (hit) { taskTouch(ch, !hit.err); return hit; }
+  if (hit) { taskTouch(ch, !hit.err, k); return hit; }
   taskTouch(ch);                                   // one ranking ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the ranking of " + measureWords(measure) + " \u00b7 " + uniLabel(set), k);
@@ -3028,10 +3030,13 @@ function ruleNewObj(c, part) {                       // the object a word takes,
   if (!w || !w[2]) { return null; }
   return w[2].split("|")[0] === "number" ? { num: null } : { chip: null };
 }
-function ruleKeepObj(old, c, part) {                 // a row's word changed: the object it had stays where the new word takes that kind (a line, a number), else the new word's empty object
+function ruleKeepObj(old, c, part) {                 // a row's word or line changed: the object it had stays where the new word takes that kind (a number; a line it can still be read against, by the server's measures), else the new word's empty object
   const fresh = ruleNewObj(c, part); if (!fresh || !old) { return fresh; }
   const voc = rowVocab(c), w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : [];
-  return ("chip" in old && kinds.includes("line")) || ("num" in old && kinds.includes("number")) ? old : fresh;
+  if ("num" in old) { return kinds.includes("number") ? old : fresh; }
+  if (!("chip" in old) || !kinds.includes("line")) { return fresh; }
+  const ov = rowVocab(old);
+  return ov === undefined || ov === null || refSpec(old) === refSpec(c) || (!!ov.measures && !!voc.measures && JSON.stringify(ov.measures) === JSON.stringify(voc.measures)) ? old : fresh;
 }
 const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "crsi", "ibs", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle", "ratio"];   // the chips a ratio can read: one value per bar, a ratio of its own among them (the language reads a side at any depth, 2026-11-04)
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
@@ -5932,7 +5937,7 @@ need("the List", () => {                           // THE LIST'S NEED: the query
 });
 function listGet(q) {                              // ASK AND READ a List query: the landed reply, else null with the ask made - its job named on the List's line, its progress the server's own
   const have = q.key in _rankSrv, d0 = _rankSrv[q.key];
-  taskTouch("rank", have && !(d0 && d0.error));    // ASKED, whether answered, in flight or about to go: the List's need asks it (a getter that returns before saying so lets its own ask be stopped)
+  taskTouch("rank", have && !(d0 && d0.error), have ? q.key : undefined);    // ASKED, whether answered, in flight or about to go: the List's need asks it (a getter that returns before saying so lets its own ask be stopped)
   if (have) { return d0; }
   if (_rankSrvBusy[q.key]) { return null; }
   _rankSrvBusy[q.key] = true;
@@ -6221,7 +6226,8 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, said: _booksSaid, t
   const queued = b => (b.pending || []).length ? `<div style="color:var(--amber);padding:2px 0" title="THE QUEUE (2026-09-29): commands the pane wrote that the trader has not taken yet - it takes them within a round">queued: ${b.pending.map(c => c.cmd + (c.value != null ? " " + Math.round(c.value).toLocaleString() : "") + (c.at ? " (" + c.at.slice(11) + ")" : "")).join(" · ")} · the trader takes it within a round</div>` : "";
   let html = "";
   for (const b of d.books) {
-    const lvl = o => o.level != null ? o.level.toFixed(2) : (o.type === "MOO" ? "the open" : "from the fill");
+    const lvl = o => o.level != null ? o.level.toFixed(2) : (o.type === "MOO" ? "the open" : o.type === "MKT" ? "the market" : "from the fill");
+    const openEnd = e => `<div style="padding:1px 0">${e.side === "BUY" ? "buy" : "sell"} ${e.qty} ${e.ticker}: IBKR ended its opening order at ${e.at} (${e.reason || e.status})${e.sent ? (e.failed ? ` · its market order's sending failed, its state not known: ${e.failed}` : ` · sent at the market at ${e.sent_at}${e.price != null ? `, filled ${e.price.toFixed(2)}${e.slip != null ? `, ${Math.abs(e.slip).toFixed(2)} % ${e.slip > 0 ? "worse" : "better"} than the official open ${e.open.toFixed(2)}` : ", the official open not known yet"}` : ", no fill yet"}`) : " · not sent again"}</div>`;
     const rest = b.resting.map(o => `<div style="padding:1px 0">${o.side === "BUY" ? '<span style="color:var(--long)">buy</span>' : '<span style="color:var(--short)">sell</span>'} ${o.qty} ${o.ticker} · ${o.type} @ ${lvl(o)} · ${o.why}` +
       (o.children || []).map(c => ` <span style="color:var(--ink-5)">+ ${c.type === "TRAIL" ? "stop" : c.type}${c.pct != null ? " " + (100 * c.pct).toFixed(2) + "% under the fill" : ""}${c.level != null ? " @ " + c.level.toFixed(2) : ""}${c.floor != null ? " floor " + c.floor.toFixed(2) : ""} (${c.why})</span>`).join("") + ((o.children || []).length ? ` <span style="color:var(--ink-6)" title="THE ENTRY DAY, AS THE STUDY READS IT (2026-09-29): a buy that fills at the open keeps its stop live all day; a buy that fills at its level during the day has no stop that day - the close judges it">· bought at the open, the stop live from the fill</span>` : "") + `</div>`).join("") || `<div style="color:var(--ink-5)">nothing resting</div>`;
     const pos = b.positions.map(p => `<div>${p.sleeve ? `<span style="color:var(--ink-6)">${p.sleeve}</span> · ` : ""}${p.qty} ${p.ticker} @ ${p.entry.toFixed(2)} since ${p.t}${p.mark != null ? " · mark " + p.mark.toFixed(2) + (p.mark_at != null ? " <span style=\"color:var(--ink-5)\">(" + (typeof p.mark_at === "number" ? "close of the candle from " + nyLabel(p.mark_at) : p.mark_at + " now") + ")</span>" : "") + (p.mark_pct != null ? " " + (p.mark_pct >= 0 ? "+" : "") + p.mark_pct.toFixed(2) + "%" : "") : ""} · ${p.why}</div>`)   /* A MARK SAYS ITS MOMENT (2026-10-31) */.join("") || `<div style="color:var(--ink-5)">flat</div>`;
@@ -6238,6 +6244,7 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, said: _booksSaid, t
       <div style="display:flex;gap:18px;padding:3px 0;color:var(--ink-3)">${capCtl(b)}<span>${b.equity_now != null ? `equity now <b style="color:${b.ret_now >= 0 ? tone("up") : tone("down")}">${usd(b.equity_now)}</b> (${b.ret_now >= 0 ? "+" : ""}${b.ret_now.toFixed(2)}%) <span style="color:var(--ink-6)">· ${b.equity != null ? usd(b.equity) : "unknown"} at the last close</span>` : b.equity != null ? `equity <b style="color:${b.ret >= 0 ? tone("up") : tone("down")}">${usd(b.equity)}</b> (${b.ret >= 0 ? "+" : ""}${b.ret.toFixed(2)}%) <span style="color:var(--ink-6)">at the last close</span>` : `equity <b style="color:var(--amber)">unknown</b> <span style="color:var(--ink-6)">- a held name has no close yet</span>`}</span><span>cash ${usd(b.cash)}</span>${b.mix ? `<span>${Object.keys(b.sleeves || {}).length || "the"} sleeve${Object.keys(b.sleeves || {}).length === 1 ? "" : "s"}</span>` : `<span>${b.slots} slot${b.slots === 1 ? "" : "s"}</span>`}<span>${b.fills} fills</span><span>max drawdown ${b.maxdd.toFixed(2)}%</span><span>last close ${b.last_t || "—"}</span></div>
       <div style="padding:2px 0"><span style="color:var(--ink-6)">positions</span>${pos}</div>${sleeves}
       <div style="padding:2px 0"><span style="color:var(--ink-6)">resting for the next bar${b.resting_from ? " (placed at " + b.resting_from + "'s close)" : ""}</span>${rest}</div>
+      ${(b.opening_ends || []).length ? `<div style="padding:2px 0"><span style="color:var(--ink-6)">opening orders IBKR ended, ${b.opening_ends[0].t}</span>${b.opening_ends.map(openEnd).join("")}</div>` : ""}
       ${b.broker ? brokerBlock(Object.assign({ capital: b.capital, ret_now: b.ret_now }, b.broker)) : ""}
       <details style="padding:2px 0"><summary style="color:var(--ink-6);cursor:pointer">ledger · last ${b.tail.length}</summary>${tail}</details>
     </div>`;

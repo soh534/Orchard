@@ -85,13 +85,14 @@ def standing(orders, opened, filled):
     not yet filled is IBKR's to finish: the name's auction prints when its exchange opens it (an NYSE name seconds to minutes after
     the bell) and IBKR reports the fill after that, or cancels an unfilled opening order itself - so the trader neither hands it over
     again nor cancels it (2026-10-30: the clock called two buys over at the bell and the reconcile cancelled them 13 s after it, before
-    NYSE's auction had filled them). A filled one stands (its exits live from the fill), as does every order resting at a level.
+    NYSE's auction had filled them). A market order sent in an opening order's place is the same (2026-11-04, THE PAPER BOOK AT A LATE OPEN): IBKR's to finish, never handed over again.
+    A filled one stands (its exits live from the fill), as does every order resting at a level.
     `filled`: client id -> quantity filled. Returns (standing, finishing): the orders the trader keeps in sync, and the opening orders
     IBKR is finishing."""
     if not opened:
         return list(orders), []
-    return ([od for od in orders if od["type"] != "MOO" or filled.get(od["coid"])],
-            [od for od in orders if od["type"] == "MOO" and not filled.get(od["coid"])])
+    return ([od for od in orders if od["type"] not in ("MOO", "MKT") or filled.get(od["coid"])],
+            [od for od in orders if od["type"] in ("MOO", "MKT") and not filled.get(od["coid"])])
 
 
 def positions_diff(mine, theirs):

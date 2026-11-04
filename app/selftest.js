@@ -370,7 +370,7 @@
   await step("a cancel reaches the work: an ask the page drops (its connection closed, no cancel sent) stops within a member's candles by the server's own stamp, its job given by the worker; a job already cancelled is never started", async () => {
     let ok = false, note = "";
     try {
-      const n = 100 + Math.floor(Math.random() * 800), name = "sum:" + n + "(dollars)", b = lifeEnd();
+      const n = 100 + Math.floor(Math.random() * 800), name = "sum:" + n + "(ema:9(dollars))", b = lifeEnd();   // a line with no reach (indicators.reach): its whole table is the work, so there is work to stop
       const q = "/derive?" + new URLSearchParams({ name, set: "sp500macro", b: String(b), win: "-21", res: "1D" }).toString();
       const ctl = new AbortController();
       fetch(q, { signal: ctl.signal }).catch(() => {});
@@ -3778,6 +3778,29 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; a paper book's mirror comes right after it with the gap; unknown book or command refused", note);
   });
+  await step("a book says what became of an opening order: IBKR's reason, the market order sent in its place, its fill and its slip against the official open", async () => {
+    let ok = false, note = "";
+    const was = { data: _booksData, open: _dockOpen.books };
+    try {
+      const d = await fetch("/books").then(r => r.json());
+      const b = (d.books || []).find(x => !x.mirror_of && x.mode !== "sim");
+      const served = !!b && Array.isArray(b.opening_ends);
+      const reason = "Cancelled by System: At the open order can not be executed.";
+      const hand = JSON.parse(JSON.stringify(d));
+      hand.books.find(x => x.name === b.name).opening_ends = [
+        { t: "2026-11-02", at: "20261102-09:30:31", ticker: "XOM", side: "BUY", qty: 13, status: "Cancelled", reason, sent: "x_XOM_1r_follow", sent_at: "20261102-09:30:33", failed: null, price: 181.8, open: 180, slip: 1 },
+        { t: "2026-11-02", at: "20261102-09:30:31", ticker: "DELL", side: "BUY", qty: 5, status: "Cancelled", reason, sent: "x_DELL_1r_follow", sent_at: "20261102-09:30:33", failed: "RuntimeError: no session", price: null, open: null, slip: null },
+        { t: "2026-11-02", at: "20261102-09:30:40", ticker: "V", side: "SELL", qty: 6, status: "Cancelled", reason: "" }];
+      _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = hand; flush();
+      const row = $("booksBody").querySelector(`.bookrow[data-book="${b.name}"]`), text = row ? row.textContent : "";
+      const said = text.includes("IBKR ended its opening order at 20261102-09:30:31 (" + reason + ")") && text.includes("filled 181.80, 1.00 % worse than the official open 180.00")
+        && text.includes("its market order's sending failed, its state not known: RuntimeError: no session") && text.includes("sell 6 V: IBKR ended its opening order at 20261102-09:30:40 (Cancelled) · not sent again");
+      ok = served && said;
+      note = "served " + served + " · said " + said + (said ? "" : " · " + text.slice(0, 500));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { _booksData = was.data; _dockOpen.books = was.open; flush(); }
+    log(ok, "a book says what became of an opening order: IBKR's reason, the market order sent in its place, its fill and its slip against the official open", note);
+  });
   await step("a paper book from the Strategy pane (2026-10-25): a saved mix's editor offers 'paper trade' (its capital, its mode); pressed, /books/new writes books/<slug>.json and the Books pane opens on the new book - a mix book, running, its sleeves named; pressed again it is refused (the name is taken)", async () => {
     let ok = false, note = "";
     const stratWas = $("strategy").value, wasOpen = _dockOpen.books;
@@ -5009,6 +5032,37 @@
     log(ok, "a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under saved lines, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
   });
 
+  await step("an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", async () => {
+    let ok = false, note = "";
+    const f0 = window.fetch, cancels = [], flew = [];
+    const held = (u, o) => new Promise((res, rej) => { if (o && o.signal) { o.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))); } });   // RIGGED: an ask that would run for minutes
+    window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/cancel?")) { cancels.push(su); return Promise.resolve(new Response("{}")); } if (/^\/(superclusters|ranking|derive)\?/.test(su)) { flew.push(su); return held(u, o); } return f0(u, o); };
+    const rows = [];
+    try {
+      const kinds = [
+        ["the sets", "super", n => superKey("sp500", n, "-5", "1D"), n => superGet("sp500", n, "-5", "1D"), (k) => { _superCache[k] = markRaw({ sets: [] }); }, (k) => { delete _superCache[k]; }],
+        ["a measure", "derive:size", n => deriveKey("no such measure", "sp500", n, "-5", "", "1D", ""), n => deriveGet("no such measure", "sp500", n, "-5", "size", "", "1D", ""), (k) => { _deriveCache[k] = markRaw({}); }, (k) => { delete _deriveCache[k]; }],
+        ["the ranking", "ranking", n => rankingKey("sp500", n, "beta", "-5", "", "1D", ""), n => rankingGet("sp500", n, "beta", "-5", "", "1D", ""), (k) => { _basketRankCache[k] = markRaw({ names: [], vals: {} }); }, (k) => { delete _basketRankCache[k]; }]];
+      for (const [word, ch, key, get, keep, drop] of kinds) {
+        const a = 111111, b = 222222, nC = cancels.length;
+        get(a);
+        const flying = taskFlying(ch, key(a));
+        const quiet = cancels.length === nC;
+        get(a);                                                                  // the same ask again: never its own cancel
+        const stillOn = taskFlying(ch, key(a)) && cancels.length === nC;
+        keep(key(b));
+        get(b);
+        const stopped = !taskFlying(ch, key(a)) && cancels.length === nC + 1;
+        await new Promise(r => setTimeout(r, 20));
+        drop(key(b));
+        rows.push([word, flying && quiet && stillOn && stopped]);
+      }
+      ok = rows.every(r => r[1]) && cancels.every(c => /[?&]job=/.test(c));
+      note = rows.map(r => r[0] + " " + r[1]).join(" · ") + " · cancels " + cancels.length + " of " + flew.length + " asks";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = f0; }
+    log(ok, "an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", note);
+  });
   await step("a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", async () => {
     const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole on the pane that asked for them";
     let ok = false, note = "", asks = { fail: 0, refuse: 0 };
@@ -5329,7 +5383,7 @@
       $("colorParamN").value = "50"; $("colorParamN").dispatchEvent(new Event("change")); flush();
       const boxAfter = $("colorParam").style.display !== "none" && $("colorParam").compareDocumentPosition($("colorMetric")) & Node.DOCUMENT_POSITION_PRECEDING;   // the period box follows the measure box
       const winOk = $("colorOffset").style.display === "none" && $("colRes").style.display !== "none";                                     // the count gone (its count is the period), the size kept
-      const spec = "close~%~sma:50", keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));
+      const spec = METRICS.smadist.spec(50), keyOf = () => Object.keys(_deriveCache).find(k => k.startsWith(spec + "|"));   // the name the menu asks by: a saved line is named, never copied
       await until(() => keyOf(), 120000); paint();
       const C = _deriveCache[keyOf()], cv = Object.values(C).filter(v => typeof v === "number");
       const served = cv.length > 400 && cv.some(v => v < 0) && cv.some(v => v > 0), signedOk = METRICS.smadist.signed && !$("colorZero").disabled && fmt(spec, -0.4) === "-40.0%" && measureWords(spec) === "distance to SMA 50" && /%$/.test($("legLo").textContent.trim()) && /%$/.test($("legHi").textContent.trim());   // in percent as on a pane - the legend the map really draws, asked as the map asks, by the spec - and its words where a line would show its spec
@@ -5390,15 +5444,15 @@
     }
     log(ok, NAME, note);
   });
-  await step("a typed number stands or is refused: net flow over 1 candle is 'net flow 1' (sum:1(flow)), SMA 1 is the close itself; choppiness's box says its least of 2 and 1 there adds nothing and says so; a blank box adds nothing; 2 stands", async () => {
-    const NAME = "a typed number stands or is refused: net flow over 1 candle is 'net flow 1' (sum:1(flow)), SMA 1 is the close itself; choppiness's box says its least of 2 and 1 there adds nothing and says so; a blank box adds nothing; 2 stands";
+  await step("a typed number stands or is refused: net flow over 1 candle is 'net flow 1' ($netflow:1), SMA 1 is the close itself; choppiness's box says its least of 2 and 1 there adds nothing and says so; a blank box adds nothing; 2 stands", async () => {
+    const NAME = "a typed number stands or is refused: net flow over 1 candle is 'net flow 1' ($netflow:1), SMA 1 is the close itself; choppiness's box says its least of 2 and 1 there adds nothing and says so; a blank box adds nothing; 2 stands";
     const typeWas = $("indType").value, tkWas = selectedTicker, added = [];
     let ok = false, note = "";
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
       const pick = type => { $("indType").value = type; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush(); };
       const add = (type, v) => { pick(type); $("indPeriod").value = v; const n1 = activeInds.length; $("indAdd").click(); flush(); const d = activeInds.length > n1 ? activeInds[activeInds.length - 1] : null; if (d) { added.push(d); } return d; };
-      const nf = add("netflow", "1"), nfOk = !!nf && indSpec(nf, 0, 10) === "sum:1(flow)" && indLabel(nf) === "net flow 1";
+      const nf = add("netflow", "1"), nfOk = !!nf && indSpec(nf, 0, 10) === "$netflow:1" && indLabel(nf) === "net flow 1";
       const sm = add("sma", "1"), smOk = !!sm && indSpec(sm, 0, 10) === "sma:1" && sm.period === 1;
       pick("chop"); const least = $("indPeriod").min, usual = $("indPeriod").value;
       const low = add("chop", "1"), said = $("indDecides").style.display !== "none" ? $("indDecides").textContent : "", refused = low === null && /at least 2/.test(said);
@@ -5847,7 +5901,7 @@
       const ran = await until(() => { paint(); const M = btModel.value; return M.state === "ready" || M.state === "failed"; }, 300000);
       const M = btModel.value, ready = ran && M.state === "ready";
       paint();
-      const head = $("side").textContent, subject = /Signal test/.test(head) && /a list:/.test(head) && !/no record/.test(head);
+      const head = $("side").textContent, subject = /strategy/.test(head) && /a list:/.test(head) && !/no record/.test(head);
       const benchOk = $("benchPick").style.visibility !== "hidden" && $("chartLegend").textContent.includes($("benchPick").value);
       const noNotOffered = ready && M.E.bt.legs.length > 0;
       const whole = ready && "the whole run" in M.E.bt.dd && /the whole run maxDD/.test($("ddBody").textContent) && /gross/.test($("sideGross").textContent) && /trades closed/.test($("stratCheck").textContent);   // the deepest fall of the run, its figures said gross, its count said closed
@@ -6289,7 +6343,7 @@
       const dm = (+row.dataset.t0 + +row.dataset.t1) / 2, span1 = slots(), M = drawnMidMs();   // the trade's middle moment (its legs' candles carry their moments)
       const centred = view.a <= dm && dm <= (view.b === "live" ? Date.now() : view.b) && Math.abs(M - dm) <= 4 * 86400e3;   // the trade's middle moment at the window's middle, within a few days
       const untouched = $("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0 && $("stockInterval").value === res0 && span1 === span0;
-      const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack[_navBack.length - 1] !== navTop0;   // a new entry on top (the stack is bounded: its length stands once it is full)
+      const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack.length > 0 && JSON.stringify(_navBack[_navBack.length - 1].v) === vBefore;   // the back button holds the view before the click (an entry equal to the top is not pushed twice: the stack's top may be it already)
       ok = centred && untouched && noBtn && scrollKept && navGrew && selectedTicker === row.dataset.tk;
       note = "trade " + row.dataset.tk + " " + nyLabel(+row.dataset.t0) + " -> " + nyLabel(+row.dataset.t1) + ": centred=" + centred + " · slots " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " · untouched=" + untouched + " · no zoom-back button=" + noBtn + " · list scroll kept=" + scrollKept + " · nav grew=" + navGrew;
       if (navGrew) { navBack(); }
@@ -6593,6 +6647,7 @@
     const curWasW = _cur.map; paneSet("map", _calT.post[_KD - 1]); paint();                                                                // the cursor on the last KEPT day: at the live edge during a session the day under way is not yet a kept day (found 2026-10-22 00:11 JST, the US session open)
     const i2 = +$("slider").value;
     await until(() => setMembers("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 400000);   // the heavy steps' budget (2026-10-27): the world universe's frame is 1,400 names tiled by their masses; cold it ran 170-181 s in the gates and fell over the old 180 s   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
+    const stillOn = [!setMembers("world", _calT.post[i2]) ? "the members" : "", mapCluGate() !== "ready" ? "the clustering (" + mapCluGate() + ")" : "", !/^clusters · /.test($("legClu").textContent) ? "the legend (" + $("legClu").textContent.slice(0, 60) + ")" : "", !(+mapStamp("rows") > 600) ? "the rows (" + mapStamp("rows") + ")" : "", !($("map").querySelectorAll("g.leaf").length > 600) ? "the tiles" : ""].filter(Boolean).join(", ");
     paint();
     const served = (setMembers("world", _calT.post[i2]) || []).map(r => r.t), rowsN = +mapStamp("rows");
     const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
@@ -6614,7 +6669,7 @@
     const ok = drawnOnce && macroValued.length >= 10 && macroOn.length === macroValued.length && macroNull.every(t2 => !on.has(t2)) && hidden && sizeOk && worldTree && back;
     log(ok, "treemap: the world universe draws every served atom, funds included",
         served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window, the box on for the count) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals hidden=" + hidden +
-        " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back);
+        " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back + (stillOn ? " · at the budget's end still waiting on: " + stillOn : ""));
   });
 
   // 15k — treemap header ⌀ averages: (a) rigged construction — two injected members with returns

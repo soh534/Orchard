@@ -63,9 +63,39 @@ def read(root, name):
     return out
 
 
+def opening_ends(records):
+    """WHAT BECAME OF THE OPENING ORDERS IBKR ENDED UNFILLED, in the newest session any ended (2026-11-04, THE PAPER BOOK AT A LATE OPEN) - the pane's words, from the ledger alone: one
+    row per order, oldest first: t, at, ticker, side, qty, status, reason (IBKR's), and when it was sent again sent (its client id), sent_at, failed (why the sending failed: its state is
+    not known), price (the mean of its fills so far), open and slip (against the official open, % - positive is worse)."""
+    ends = [r for r in records if r["kind"] == "order_end"]
+    if not ends:
+        return []
+    newest = max(r["t"] for r in ends)
+    sent = {r["of"]: r for r in records if r["kind"] == "resend"}
+    failed = {r["of"]: r for r in records if r["kind"] == "resend_failed"}
+    slips = {r["coid"]: r for r in records if r["kind"] == "slip"}
+    out = []
+    for r in ends:
+        if r["t"] != newest:
+            continue
+        row = {k: r.get(k) for k in ("t", "at", "ticker", "side", "qty", "status", "reason")}
+        rs = sent.get(r["coid"])
+        if rs is not None:
+            coid = rs["order"]["coid"]
+            fills = [f for f in records if f["kind"] == "fill" and f.get("coid") == coid]
+            done = sum(int(f["qty"]) for f in fills)
+            sl = slips.get(coid)
+            row.update({"sent": coid, "sent_at": rs.get("at"), "failed": (failed.get(r["coid"]) or {}).get("reason"), "price": sum(int(f["qty"]) * float(f["price"]) for f in fills) / done if done else None,
+                        "open": sl["open"] if sl else None, "slip": sl["slip"] if sl else None})
+        out.append(row)
+    return out
+
+
 def last_orders(records):
     """THE BOOK'S INTENT (one lookup for the trader, the reconcile and the pane, 2026-10-03): its last orders record, or None."""
-    return next((r for r in reversed(records) if r["kind"] == "orders"), None)
+    last = next((r for r in reversed(records) if r["kind"] == "orders"), None)
+    sent = {r["of"]: r["order"] for r in records if r["kind"] == "resend"} if last is not None else None   # an order sent again in another's place stands as what was sent (THE PAPER BOOK AT A LATE OPEN)
+    return dict(last, orders=[sent.get(od.get("coid"), od) for od in last.get("orders", [])]) if sent else last
 
 
 def judged(records):
@@ -201,6 +231,8 @@ def replay(name, capital, records):
             pass                                              # THE ENTRY DAY'S READING (2026-09-29): a buy filled at the open (its stop live that day) or at its level (the close judges) - a fact about orders, no effect on the state
         elif k in ("differ", "agree"):
             pass                                              # THE RECONCILE'S VIEW OF THE POSITIONS (2026-10-03): a first disagreement, and their agreeing again - facts the next round reads, no effect on the state
+        elif k in ("order_end", "resend", "resend_failed", "slip"):      # what became of an opening order, IBKR's word and the trader's deed (2026-11-04): only a fill moves the money
+            pass
         elif k == "sync":
             pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:
@@ -213,10 +245,9 @@ def sleeves_by_coid(records):
     id, so the fill's sleeve is read here - from the ledger's own words, never parsed out of the id."""
     out = {}
     for r in records:
-        if r["kind"] == "orders":
-            for od in r.get("orders", []):
-                if od.get("coid") and od.get("sleeve"):
-                    out[od["coid"]] = od["sleeve"]
+        for od in r.get("orders", []) if r["kind"] == "orders" else [r["order"]] if r["kind"] == "resend" else []:
+            if od.get("coid") and od.get("sleeve"):
+                out[od["coid"]] = od["sleeve"]
     return out
 
 
