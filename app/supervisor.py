@@ -1588,10 +1588,11 @@ def _selftest():
     def _no_env():
         raise RuntimeError("no world yet")
     c6 = Child("c6", [py, "-c", "print(1)"], cwd=tmp, env_fn=_no_env)
+    before_c6 = time.time()
     c6.tick(slog)
-    check("AN ENVIRONMENT MADE AT EACH START (2026-10-31): what env_fn makes reaches the child; one not made leaves it unstarted, saying why, "
-          "tried again after the crash wait", made_to.exists() and made_to.read_text() == "made" and (not c6.alive())
-          and c6.block_reason == "its environment could not be made: no world yet" and c6.next_start > time.time())
+    check("AN ENVIRONMENT MADE AT EACH START (2026-10-31): what env_fn makes reaches the child", made_to.exists() and made_to.read_text() == "made", (made_to.exists(), c5.p.returncode if c5.p is not None else "never started"))
+    check("...one not made leaves it unstarted, saying why", (not c6.alive()) and c6.block_reason == "its environment could not be made: no world yet", c6.block_reason)
+    check("...and it is tried again after the crash wait", c6.next_start > before_c6, c6.next_start - before_c6)
     answers = {"ok": False}
     c4 = Child("c4", [py, "-c", "import time; time.sleep(30)"], cwd=tmp, probe=lambda: answers["ok"], probe_every=0.0, probe_misses=3)
     c4.tick(slog); time.sleep(0.3)
