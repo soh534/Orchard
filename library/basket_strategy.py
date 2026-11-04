@@ -243,11 +243,8 @@ class Basket(S.Strategy):
         tr["moved"] = (XT.wall(f["session"])[:10], int(f["t"]))      # the session its fills came in, and their moment
 
     def _last_close(self, door, n):
-        """A member's last price by now: its trading day's candle so far when it has traded today, else its last trading day's close."""
-        c = door.so_far(n, DAY)
-        if c is not None:
-            return c["c"]
-        v = door.candles(n, DAY)
+        """A MEMBER'S PRICE AT THE DECISION (2026-11-04): a decision stands at the moment a candle ends, so its price is the close of its candle of that size ending at or before now; None before its first."""
+        v = door.candles(n, self.size)
         return v.last()["c"] if len(v) else None
 
     def _close_at(self, door, n, t):
@@ -267,9 +264,9 @@ class Basket(S.Strategy):
         return best
 
     def _traded(self, door, n, day):
-        """Did a member trade in the trading day `day` by now: its candle of that day known, or so far."""
-        v = door.candles(n, DAY)
-        return (len(v) > 0 and v.last()["date"] == day) or door.so_far(n, DAY) is not None
+        """Did a member trade in the trading day `day` by now: its last candle ending at or before now lies in that day."""
+        v = door.candles(n, self.size)
+        return len(v) > 0 and v.last()["date"] == day
 
     def _weights(self, door, now, traded):
         """THE LINE'S WEIGHTS AT THE DECISION over the members it holds that traded today: {member: share of 1}."""
