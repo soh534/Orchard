@@ -22,6 +22,7 @@ moment as it is now - so a step alone takes its own seconds, not a server's star
   options: --port N (default 8795; the server's compute children take the ports after it, one each)  --keep (leave the server up afterwards)  --standing
            --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default its cap: suite_cap)
+EVERY RUN KEEPS ITS LOGS (2026-11-04: language met two once-reds and could hand over nothing but the step's note, the suite logging only wire failures and the next run taking the server's log with it; a once-red without its log never gets a mechanism): each run's result, every line it said, and its server's whole log with the wire lines among them, under one name in the machine's logs/suite: <moment>-<code>.result.txt and .server.log, the gate's and the nightly's as any other. The last RUNS_KEPT runs stay. A run on the standing server takes its slice of that server's log.
 THE SUITE'S CAP IS ITS MEASURED LENGTH AND AS LONG AGAIN (2026-11-04, the gate judged by its own clock): the budget was a number typed by hand, 2400 s
 against a whole suite measured at 1253 s on a quiet night and 2076 s on a busy one, and the gate's own limit sat above it where it could never fire. A
 cap only says a run has hung: it is what the last whole suite this machine finished took (the supervisor's nightly run keeps that length) and as long
@@ -45,6 +46,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library (the key step and the warm-up both import from it)
 KNOWN = HERE / "suite_known.txt"
 SUITE_UNMEASURED = 3600                                  # seconds: the budget of a machine whose nightly has not finished a whole suite yet
+RUNS_KEPT = 64                                           # the runs whose logs stay: a day and more of gates, the suites beside them and the nightly
 
 
 def measured(path=None):
@@ -125,7 +127,53 @@ def standing_ready(port, log=print, secs=300):
     return None
 
 
+def run_logs(folder, code):
+    """The two files of a run that begins now, (result, server's log), and the oldest runs beyond RUNS_KEPT swept. The moment's in the name, so names sort by when."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    stems = sorted({q.name.split(".")[0] for q in folder.iterdir()})
+    for stem in stems[:max(0, len(stems) - (RUNS_KEPT - 1))]:
+        for q in folder.glob(stem + ".*"):
+            q.unlink(missing_ok=True)
+    stem = "%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), str(code or "nocode")[:7])
+    return folder / (stem + ".result.txt"), folder / (stem + ".server.log")
+
+
+def slice_of(src, start, dest):
+    """A run on a server that outlives it: what its log took on since `start` (bytes), copied to the run's own. A log that rolled in between is said, and what it holds now is copied."""
+    src, dest = Path(src), Path(dest)
+    size = src.stat().st_size if src.exists() else 0
+    rolled = size < start
+    with open(dest, "wb") as out:
+        if rolled:
+            out.write(b"(the server's log rolled during this run: its earlier lines are in the file beside it)\n")
+        if size:
+            with open(src, "rb") as fh:
+                fh.seek(0 if rolled else start)
+                out.write(fh.read())
+
+
 def run(port=8795, keep=False, timeout=None, log=print, only=None, standing=False):
+    """THE SUITE, ITS LOGS KEPT (the module's doc): every line said goes to the run's result as it is said, so a run ended from outside keeps what it had."""
+    import paths
+    import procs
+    result, server = run_logs(paths.LOCAL / "logs" / "suite", procs.head(ROOT))
+    was_standing = paths.LOCAL / "logs" / "proving.log"
+    from_byte = was_standing.stat().st_size if standing and was_standing.exists() else 0
+    with open(result, "a", encoding="utf-8") as out:
+        def said(line):
+            out.write(str(line) + "\n")
+            out.flush()
+            log(line)
+        said("this run's logs: %s and .server.log" % result.with_suffix("").with_suffix(""))
+        try:
+            return _run(port, keep, timeout, said, only, standing, server)
+        finally:
+            if standing:
+                slice_of(was_standing, from_byte, server)
+
+
+def _run(port, keep, timeout, log, only, standing, server_log):
     import proving
     import paths
     if timeout is None:
@@ -147,7 +195,7 @@ def run(port=8795, keep=False, timeout=None, log=print, only=None, standing=Fals
         now_ms = int(env["ORCHARD_NOW"])
         env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or paths.verify_state(ROOT)), ROOT))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
         env["PYTHONIOENCODING"] = "utf-8"
-        slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
+        slog = open(server_log, "ab")
         srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
                                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     log("the suite's cap: %d s" % timeout)
@@ -224,7 +272,7 @@ def _selftest():
     p = held.getsockname()[1]
     lines = []
     try:
-        refused = run(port=p, log=lines.append) is False and len(lines) == 1 and lines[0].startswith("FAIL port %d" % p)
+        refused = run(port=p, log=lines.append) is False and len(lines) == 2 and lines[1].startswith("FAIL port %d" % p)
         taken = port_taken(p)
     finally:
         held.close()
@@ -243,6 +291,31 @@ def _selftest():
     capped = none_yet is None and no_length is None and torn is None and length == 2076.2 and suite_cap(length) == 4152 and suite_cap(None) == SUITE_UNMEASURED
     print(("PASS " if capped else "FAIL ") + "the suite's cap: its measured length and as long again; a machine that measured none, a nightly that kept no length and a torn file: the unmeasured budget", (none_yet, no_length, torn, length, suite_cap(length)))
     ok = ok and capped
+    with tempfile.TemporaryDirectory() as td:
+        was_kept, was_time = globals()["RUNS_KEPT"], time.strftime
+        made = []
+        try:
+            globals()["RUNS_KEPT"] = 3
+            for k in range(5):
+                time.strftime = lambda *_a, k=k: "20261104-18000%d" % k
+                res, srv = run_logs(td, "abcdef0123")
+                res.write_text("x", encoding="utf-8")
+                srv.write_text("y", encoding="utf-8")
+                made.append(res.name)
+        finally:
+            globals()["RUNS_KEPT"], time.strftime = was_kept, was_time
+        names = sorted(q.name for q in Path(td).iterdir())
+        kept_ok = names == sorted(n for m in made[-3:] for n in (m, m.replace(".result.txt", ".server.log"))) and made[0] == "20261104-180000-abcdef0.result.txt"
+        print(("PASS " if kept_ok else "FAIL ") + "EVERY RUN KEEPS ITS LOGS: a result and a server's log under one name, the moment first; the oldest swept past the runs kept, both files together", names)
+        src, dst = Path(td) / "standing.log", Path(td) / "run.log"
+        src.write_bytes(b"before\nthis run\n")
+        slice_of(src, 7, dst)
+        sliced = dst.read_bytes() == b"this run\n"
+        src.write_bytes(b"new\n")
+        slice_of(src, 7, dst)
+        rolled = dst.read_bytes().endswith(b"new\n") and b"rolled" in dst.read_bytes()
+        print(("PASS " if sliced and rolled else "FAIL ") + "...a run on the standing server takes its slice of that server's log; a log rolled in between is said", (sliced, rolled))
+        ok = ok and kept_ok and sliced and rolled
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 
