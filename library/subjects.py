@@ -245,7 +245,7 @@ def subjects():
     kinds[TILE] = _tile()
     grammar = dict(GRAMMAR, execs=[dict({"key": k, "words": EX.LINE_WORDS[k], "taken": True}, **({"needs_level": EX.NO_LEVEL} if k == "resting" else {})) for k in EX.ENTRIES],
                    mix_kinds=[{"key": "sleeves", "words": "saved strategies, each with its own money", "taken": True}, {"key": "pairs", "words": "every pair of a set, each pair one account", "taken": True}],
-                   pair_forms=[{"key": k, "words": w, "taken": True} for k, w in MX.PAIR_FORMS.items()], pair_sets=[{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "list", "words": "a list ...", "taken": True}],
+                   pair_forms=[{"key": k, "words": w, "taken": True} for k, w in MX.PAIR_FORMS.items()], pair_sets=[{"key": u, "words": t, "taken": True, "says": MX.pairs_said({"kind": u})} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "list", "words": "a list ...", "taken": True}],
                    trades=[{"key": "", "words": "this chart", "taken": True}] + [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "lineages", "words": "the lifelong clusters", "taken": True}, {"key": "list", "words": "a list ...", "taken": True}])
     return {"stamp": hashlib.blake2b(json.dumps(LN.table(), sort_keys=True).encode(), digest_size=8).hexdigest(), "kinds": kinds, "grammar": grammar,
             "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()}}
@@ -256,12 +256,14 @@ def _selftest():
     import execution as EX
     import world as WD
     GP_WORDS, EX_ENTRIES, DQ_WORDS = GROUPINGS, EX.ENTRIES, DQ.UNIVERSE_WORDS
-    was_held = WD.sizes_held
+    import mix as MX_
+    was_held, was_said = WD.sizes_held, MX_.pairs_said
     WD.sizes_held = lambda: {"name": ["1m", "15m", "2h", "1D", "1W"], "cube": ["15m", "1D", "1W"], "laying": []}   # a world of known sizes: the gate runs this with none
+    MX_.pairs_said = lambda u: "the cost of " + u["kind"]   # as is what a set holds
     try:
         return _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS)
     finally:
-        WD.sizes_held = was_held
+        WD.sizes_held, MX_.pairs_said = was_held, was_said
 
 
 def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):

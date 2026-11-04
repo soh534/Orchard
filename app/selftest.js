@@ -6058,7 +6058,7 @@
     const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
     try {
       _dockFocusPanel = "strategy"; setView(days(0, dates.length - 1, "1D"), true); paint();
-      const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · every pair", tkWas = selectedTicker;
+      const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · every pair", MIX2 = "suite · a list read back", tkWas = selectedTicker;
       let ok = false, note = "";
       try {
         const h = await holders(["XLE", "QQQ", "XLK"]), ids = ["XLE", "QQQ", "XLK"].map(t => h[t]);
@@ -6071,6 +6071,7 @@
         set('[data-mf="name"]', MIX); set('[data-mf="kind"]', "pairs");
         const said = sel => { const e = ed.querySelector(sel); return e && e.selectedOptions[0] ? e.selectedOptions[0].textContent : ""; };   // as the person reads it
         const defaults = val('[data-mf="pairSet"]') === "sectorfunds" && val('[data-mf="pairForm"]') === "log" && val('[data-mf="pairN"]') === "50" && said('[data-mf="pairSize"]') === "1 day" && /each 1 month candle/.test(said('[data-mf="reset"]')) && +val('[data-mf="borrowing"]') === 0;
+        const costWords = said('[data-mf="pairSet"]').match(/(\d+) names, (\d+) pairs/), costOk = !!costWords && +costWords[2] === +costWords[1] * (+costWords[1] - 1) / 2;   // what the set costs, stated on it
         const noSleeve = !ed.querySelector('[data-mf="sleeve"]'), noPaper = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "trade").disabled;
         set('[data-mf="pairSet"]', "list");
         set('[data-mf="pairList"]', "XLE, QQQ, XLK");
@@ -6087,6 +6088,7 @@
         const M = J.bt, n = M.eq.length;
         // BY HAND: each pair's account from its names' own opens and closes: at a candle's end the log of the ratio against its SMA 50 says who holds it from the next open; 1 when the window opens; the whole their mean
         const N = 50, pairs = [[0, 1], [0, 2], [1, 2]];
+        let rankAsked = 0, rankOff = 0;                 // IN THE LOG FORM EVERY PAIR IS ONE RANKING: each name's log close less its SMA of log close, the pair holding the higher of its two
         const byT = id => new Map(cand[id].map(c => [c.t, c]));
         const paths = pairs.map(([i, j]) => {
           const A = byT(ids[i]), B = byT(ids[j]), ts = cs.map(c => c.t).filter(x => A.has(x) && B.has(x)), line = ts.map(x => Math.log(A.get(x).c / B.get(x).c));
@@ -6094,7 +6096,9 @@
           ts.forEach((x, k) => {
             const o = { a: A.get(x).o, b: B.get(x).o }, c = { a: A.get(x).c, b: B.get(x).c };
             let want = hold;
-            if (k >= N) { let s = 0; for (let q = k - N; q < k; q++) { s += line[q]; } s /= N; const v = line[k - 1]; want = v > s ? "a" : v < s ? "b" : hold; }
+            if (k >= N) { let s = 0; for (let q = k - N; q < k; q++) { s += line[q]; } s /= N; const v = line[k - 1]; want = v > s ? "a" : v < s ? "b" : hold;
+              const above = S2 => { let m = 0; for (let q = k - N; q < k; q++) { m += Math.log(S2.get(ts[q]).c); } return Math.log(S2.get(ts[k - 1]).c) - m / N; };
+              if (Math.abs(v - s) > 1e-9) { rankAsked++; if ((above(A) > above(B)) !== (v > s)) { rankOff++; } } }
             if (hold && want !== hold) { V *= o[hold] / last[hold]; hold = want; V *= c[hold] / o[hold]; }
             else if (!hold && want) { hold = want; V *= c[hold] / o[hold]; }
             else if (hold) { V *= c[hold] / last[hold]; }
@@ -6116,13 +6120,42 @@
         const loaded = $("strategy").value === "mix:" + MIX && panelOpen;
         await until(() => { flush(); const hd = ($("sideHead") || {}).textContent || ""; return hd.includes(MIX) && !/backtesting|computing/.test(hd); }, 120000);
         const head = ($("sideHead") || {}).textContent.replace(/\s+/g, " "), headOk = /mix/.test(head) && head.includes(MIX);
-        await until(() => { paint(); return document.querySelectorAll('#priceChart rect.tstrip[data-src="strategy"]').length > 0; }, 30000);
-        const drawn = document.querySelectorAll('#priceChart rect.tstrip[data-src="strategy"]').length;
-        ok = defaults && noSleeve && noPaper && savedOk && inAddRow && three && pairFlat && named && months && compared > 1500 && maxDiff < 1e-9 && loaded && headOk && drawn > 0;
-        note = "defaults stated " + defaults + ", no sleeve row " + noSleeve + ", no paper book yet " + noPaper + " · saved as a recipe with no sleeves " + savedOk + " · in the add row " + inAddRow + " · three pairs, equal parts " + three + " " + pairFlat + " · the whole by hand at " + compared + " candles, worst " + maxDiff.toExponential(1) + " · " + M.legs.length + " trades, each naming its pair " + named + " · years x months " + months + " · loaded from the add row " + loaded + " · the pane says it " + headOk + " (" + head.slice(0, 70) + ") · the charted name's strip draws " + drawn;
+        // THE HOLDINGS: every name by its ticker; in the log form the three accounts rank, so one name is held by two pairs, each listed with its own entry
+        const listText = () => ($("tradesList") || {}).textContent || "";
+        await until(() => { flush(); return /held by 2 pairs at once/.test(listText()); }, 10000);
+        const holdingsOk = /held by 2 pairs at once/.test(listText()) && !listText().includes("@") && M.sleeves.filter(s => listText().includes(s.name)).length === 2;
+        const boxes = () => [...document.querySelectorAll("#priceChart rect.tbox")];
+        await until(() => { paint(); return boxes().length > 0; }, 30000);
+        const drawn = boxes().length, lanes = new Set(boxes().map(e => e.getAttribute("data-lane"))).size;
+        const spans = {};
+        for (const e of boxes()) { const k = e.getAttribute("data-lane"), y0 = +e.getAttribute("y"), y1 = y0 + +e.getAttribute("height"); spans[k] = [Math.min(y0, (spans[k] || [y0])[0]), Math.max(y1, (spans[k] || [0, y1])[1])]; }
+        const laneSpans = Object.values(spans).sort((p, q) => p[0] - q[0]), apart = laneSpans.every((s, i) => !i || s[0] >= laneSpans[i - 1][1] - 1e-6);
+        await until(() => { paint(); const t = document.querySelector('#priceChart text.tstripTot[data-src="strategy"]'); return !!t && !/\u2026$/.test(t.textContent) && !/working/.test(t.textContent); }, 30000);
+        const sumWords = (document.querySelector('#priceChart text.tstripTot[data-src="strategy"]') || {}).textContent || "", noSum = /^held by 2 pairs at once; the whole is in the Strategy pane$/.test(sumWords) && document.querySelectorAll('#priceChart rect.tstrip[data-src="strategy"]').length === 0;
+        // THE SECTOR STACK SAYS THE SAME: the funds these pairs hold, no sum on any row, its words on the row and in the ring's frame, the boxes in lanes
+        click($("sectorsBtn")); paint();
+        const inStack = () => ringFrame().text.panes.chart || "";
+        await until(() => { paint(); const w = inStack(); return /held by 2 pairs at once/.test(w) && !/working/.test(w); }, 60000);
+        const stackWords = inStack(), stackSays = /held by 2 pairs at once/.test(stackWords) && !/\u03a3/.test(stackWords);
+        click($("sectorsBtn")); paint();
+        const rankOk = rankAsked > 1500 && rankOff === 0, gridHad = $("monthGrid").textContent.length > 0;
+        // A SAVED LIST READS BACK IN TICKERS: a security the page holds nothing of, in a mix saved and opened as a person opens one; the id says something else
+        const funds = await holders(["XLU", "XLRE", "XLP", "XLY", "XLI", "XLB", "XLC", "XLV"]), fresh = Object.keys(funds).find(t => funds[t] && !(INSTR[funds[t]] && INSTR[funds[t]].label) && !LABELS[funds[t]]);
+        await fetch("/mixes?do=save&name=" + encodeURIComponent(MIX2), { method: "POST", body: JSON.stringify({ pairs: { universe: { list: [funds[fresh], ids[1]] }, n: 50, size: "1D", form: "log" }, reset: "never", borrowing: 0 }) });
+        await mixesLoad();
+        $("strategy").value = "mix:" + MIX2; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        const namesBox = () => (($("mixEd").querySelector('[data-mf="pairList"]') || {}).value || "");
+        await until(() => { flush(); return namesBox() === fresh + ", QQQ"; }, 10000);
+        const namesRead = namesBox(), namesOk = namesRead === fresh + ", QQQ" && !funds[fresh].startsWith(fresh + "!");
+        // THE PANE AFTER "(none)": no run's figures stay under no run's name
+        $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        await until(() => { flush(); return /no strategy/.test(($("sideHead") || {}).textContent || ""); }, 10000);
+        const gridGone = gridHad && $("monthGrid").textContent === "";
+        ok = defaults && costOk && noSleeve && noPaper && savedOk && inAddRow && three && pairFlat && named && months && compared > 1500 && maxDiff < 1e-9 && loaded && headOk && drawn > 0 && lanes === 2 && apart && noSum && stackSays && namesOk && gridGone && rankOk && holdingsOk;
+        note = "defaults stated " + defaults + ", no sleeve row " + noSleeve + ", no paper book yet " + noPaper + " · saved as a recipe with no sleeves " + savedOk + " · in the add row " + inAddRow + " · three pairs, equal parts " + three + " " + pairFlat + " · the whole by hand at " + compared + " candles, worst " + maxDiff.toExponential(1) + " · " + M.legs.length + " trades, each naming its pair " + named + " · years x months " + months + " · loaded from the add row " + loaded + " · the pane says it " + headOk + " (" + head.slice(0, 70) + ") · the charted name draws " + drawn + " boxes in " + lanes + " lanes, one per pair holding it, no lane crossing another " + apart + " · its strip gives no sum, in words " + noSum + " (" + sumWords + ") · the set states its cost " + costOk + " (" + (costWords ? costWords[0] : "") + ") · a saved list reads back in tickers " + namesOk + " (" + namesRead + ", " + fresh + " is " + (fresh && funds[fresh]) + ") · the months' grid gone with the run " + gridGone + " · the sector stack gives no sum, its words in the ring's frame " + stackSays + " · the holdings in tickers, a name held by two pairs listing each " + holdingsOk + " · of " + rankAsked + " decisions " + rankOff + " differ from comparing each name's log close less its SMA of log close";
       } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
       finally {
-        try { if (_savedMixes[MIX]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(MIX), { method: "POST" }); await mixesLoad(); } } catch (e2) { }
+        try { for (const nm of [MIX, MIX2]) { if (_savedMixes[nm]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(nm), { method: "POST" }); await mixesLoad(); } } } catch (e2) { }
         $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; panelOpen = panelWas; selectedTicker = tkWas; flush();
       }
       log(ok, NAME, note);
