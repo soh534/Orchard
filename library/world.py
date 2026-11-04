@@ -1019,6 +1019,8 @@ def cube(size):
     try:
         mt = fileio.stat(j).st_mtime
     except FileNotFoundError:
+        with _CUBES_LOCK:
+            _CUBES.pop(str(size), None)                       # a cube dropped: this process lets go of its map, or its files could never be swept
         return None
     with _CUBES_LOCK:
         hit = _CUBES.get(str(size))
@@ -1386,10 +1388,13 @@ def bring_up_cubes(asked=(), log=print):
     """EVERY CUBE WHOLE AND CURRENT, CONTINUED (the data refresh, once the world stands). A LAY NEVER HOLDS A CONTINUATION (2026-11-04: from 17:28 every chart read cubes hours old because the loop was laying one nobody read yet): a first lay, and a lay anew over a cube that stands, are lay_cubes', in a thread of its own, so a continuation waits on nothing of them. NO READER, NO CUBE: a cube's files no json names and no one asks for are swept, saying the disk given back."""
     stand, _anew, _first, nobody = _cube_work(asked, log)
     for p in nobody:
-        sizes_ = {q.name: q.stat().st_size for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
+        second = second_name(p.name) / (UNIVERSES_SET + ".json")
+        second.unlink(missing_ok=True)
+        sweep_cubes(second)                                   # the bytes stand while any name does: its second name goes first, and only a file's last name gives them back
+        last = {q.name: q.stat().st_size for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells") and q.stat().st_nlink == 1}
         gone = sweep_cubes(p / (UNIVERSES_SET + ".json"))
         if gone:
-            log(f"the universes' cube at {p.name}: no json and no one asks - swept {', '.join(gone)}, {sum(sizes_[n] for n in gone) / 1e9:.1f} GB given back")
+            log(f"the universes' cube at {p.name}: no json and no one asks - swept {', '.join(gone)}, {sum(last.get(n, 0) for n in gone) / 1e9:.1f} GB given back")
     return _keep_each(stand, log)
 
 
@@ -1477,9 +1482,27 @@ def _cube_order_selftest(chk):
             _keep_second_name(d_1h)
             moved_on = (to_1h / (UNIVERSES_SET + "~second.bin")).exists() and not (to_1h / (UNIVERSES_SET + "~first.bin")).exists() and fileio.read_json(to_1h / (UNIVERSES_SET + ".json"))["file"] == UNIVERSES_SET + "~second.bin"
             apart = second_name("1m") != second_name("1M") and second_name("1m").name.lower() != second_name("1M").name.lower()
-            n_before = len(stand)
+            n_before = len(lays)                                     # keep_cube here is the last one set: what a loop keeps lands in lays
             bring_up_cubes((), log=said.append)
-            unread = to_1h.name not in stand[n_before:]
+            unread = "1h" in lays[n_before:] and to_1h.name not in lays[n_before:]
+            # a cube dropped: its json moved aside, both names go, the bytes said only when a file's last name goes
+            d_9h, d_11h = Path(tmp) / "9h", Path(tmp) / "11h"
+            for d_x in (d_9h, d_11h):
+                d_x.mkdir()
+                fileio.write_json(d_x / (UNIVERSES_SET + ".json"), {"brought": "x", "size": d_x.name, "file": UNIVERSES_SET + "~one.bin"})
+                with open(d_x / (UNIVERSES_SET + "~one.bin"), "wb") as f_x:
+                    f_x.truncate(2 * 10 ** 9)
+                (d_x / (UNIVERSES_SET + "~one.cells")).write_bytes(b"digests")
+                _keep_second_name(d_x)
+                (d_x / (UNIVERSES_SET + ".json")).rename(d_x / (UNIVERSES_SET + ".json.dropped"))
+            os.link(d_11h / (UNIVERSES_SET + "~one.bin"), Path(tmp) / "a third name")
+            dropped = []
+            bring_up_cubes((), log=dropped.append)
+            cube_files = lambda d_x: [q.name for q in d_x.iterdir() if q.suffix in (".bin", ".cells", ".json")]
+            both_gone = not cube_files(d_9h) and not cube_files(second_name("9h")) and not cube_files(d_11h) and not cube_files(second_name("11h"))
+            bytes_said = [x for x in dropped if "given back" in x]
+            _CUBES["no such size"] = (1.0, {"a": "map"})
+            let_go = cube("no such size") is None and "no such size" not in _CUBES
             # the disk's own numbers
             usage_was = shutil.disk_usage
             shutil.disk_usage = lambda _p: type("U", (), {"free": 200 * 10 ** 9})()
@@ -1518,6 +1541,8 @@ def _cube_order_selftest(chk):
     chk("...AND WHAT A READ THERE WOULD DO, by the disk's own numbers, the same words at every size: held, or a lay that fits, or one that does not with its numbers", states_h["1D"] == {"cube": "held"} and states_h["1m"]["cube"] == "does not fit" and states_h["1M"]["cube"] == "would lay" and states_h["1m"]["needs"] > states_h["1m"]["free"], states_h)
     chk("A LAY THAT WOULD NOT LEAVE THE MACHINE ROOM DOES NOT FIT: the bytes it needs against the free space, less the reserve", not room_a["fits"] and room_a["needs"] == 3000 * 10 ** 6 * (8 * len(FIELDS) + 16) and room_b["fits"], (room_a, room_b))
     chk("A SECOND NAME FOR A CUBE: the same bytes by a hard link, its json last; another lay's links go; two sizes' folders apart on any filesystem; nothing to the loops that keep the cubes", linked and moved_on and apart and unread, (linked, moved_on, apart, unread))
+    chk("A CUBE DROPPED GOES BY BOTH ITS NAMES, its json moved aside: nothing of it left at either, and the sweep says the disk given back only for a file's last name", both_gone and any("at 9h" in x and "2.0 GB given back" in x for x in bytes_said) and any("at 11h" in x and "0.0 GB given back" in x for x in bytes_said), (both_gone, bytes_said))
+    chk("...AND THE READER LETS GO OF ITS MAP: a process holds no cube whose json is gone, or its files could never be swept", let_go, let_go)
     chk("A WANT IS A NOTE IN THIS PROCESS: who asked, the moment, the process and the job; no file anywhere", note.get("pid") == os.getpid() and "at" in note and "job" in note, note)
 
 
