@@ -1351,6 +1351,30 @@ def lay_cubes(asked=(), log=print):
     return _keep_each(anew + first, log)
 
 
+_SLOTS_SEEN = {}
+
+
+def sizes_held():
+    """WHAT THE WORLD HOLDS AT WHICH SIZE (2026-11-04, the page's size menus come from it, never a list), each the finest first: {"name": ready to read for a name: the store's sizes, those kept from them, those made of trading days; "cube": a universes' cube whole; "laying": a first lay under way, its names so far serving}."""
+    import candle_store as cs
+    import dataset_query as dq
+    mx = dq._load()["matrix"]
+    cal = XT.Calendar.xnys()
+    a0, b0 = int(mx["starts"][0]), int(mx["ends"][-1])
+    def slots_of(z):                                          # counted once a process: it only sorts
+        if z not in _SLOTS_SEEN:
+            _SLOTS_SEEN[z] = len(XT.slots(cal, a0, b0, z, EVERY_PART))
+        return _SLOTS_SEEN[z]
+    finest = lambda zs: sorted(zs, key=lambda z: -slots_of(z))
+    name = set(cs.sizes()) | set(cs.kept_sizes()) | {"1" + u for u, x in XT.UNITS.items() if x.length is None}
+    whole, laying = [], []
+    for p in WORLD.iterdir() if WORLD.exists() else ():
+        C = cube(p.name) if p.is_dir() else None
+        if C is not None:
+            (whole if C.get("brought") else laying).append(p.name)
+    return {"name": finest(name), "cube": finest(whole), "laying": finest(laying)}
+
+
 def _cube_order_selftest(chk):
     """The two loops through hand folders: each takes what is its own, by what the cube is now, the fewest candles first, whatever their names sort as. A want's note."""
     import dataset_query as dq
@@ -1387,6 +1411,15 @@ def _cube_order_selftest(chk):
             want("a size")
             want("a size")
             note = dict(WANTS.get("a size") or {})
+            import candle_store as cs_h
+            was_cube, was_sizes, was_kept = globals()["cube"], cs_h.sizes, cs_h.kept_sizes
+            try:
+                whole_h, laying_h = ["1h", "1D"], ["2h"]
+                globals()["cube"] = lambda z: {"brought": "x"} if z in whole_h else ({} if z in laying_h else None)
+                cs_h.sizes, cs_h.kept_sizes = (lambda arch=None: ["1m", "1D"]), (lambda root=None, arch=None: ["5m"])
+                held = sizes_held()
+            finally:
+                globals()["cube"], cs_h.sizes, cs_h.kept_sizes = was_cube, was_sizes, was_kept
         finally:
             globals()["WORLD"], globals()["keep_cube"], dq._load, globals()["_why_anew_now"] = was_world, was_keep, was_load, was_why
             WANTS.clear()
@@ -1395,6 +1428,7 @@ def _cube_order_selftest(chk):
     chk("...THE LAYS the other: those over a cube that stands first, then first lays asked for or begun, each the fewest candles first", lays_seen == ["1W", "4h", "3h", "2h", "15m", "4m"], lays_seen)
     chk("NO READER, NO CUBE: a cube's files with no json and no one asking are swept, saying the disk given back; another set's files stay, and an asked lay's before its first json", left_files == ["@world~20260101T000000.bin"] and asked_kept and any("given back" in x for x in said), (left_files, said))
     chk("A SIZE WHOSE FOLDER WOULD BE ANOTHER'S ON THIS DISK is said and not laid: its json would overwrite the other's", any("another size's" in x for x in refused), refused)
+    chk("WHAT THE WORLD HOLDS AT WHICH SIZE: a name the store's, the kept and those made of trading days; a cube whole; a first lay under way; each the finest first", held == {"name": ["1m", "5m", "1D", "1W", "1M"], "cube": ["1h", "1D"], "laying": ["2h"]}, held)
     chk("A WANT IS A NOTE IN THIS PROCESS: who asked, the moment, the process and the job; no file anywhere", note.get("pid") == os.getpid() and "at" in note and "job" in note, note)
 
 
