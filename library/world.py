@@ -1355,6 +1355,12 @@ def _keep_matrix_name():
         fileio.write_json(to / j.name, d)
 
 
+def _bytes_back(q):
+    """What removing this name gives the disk: the file's bytes when it is its last name, nothing while another stands (2026-11-05: a sweep said 47.0 GB given back while the old name held every byte)."""
+    st = q.stat()
+    return st.st_size if st.st_nlink == 1 else 0
+
+
 def _old_names_go(log):
     """THE CUBES' OLD NAMES (the landing of 2026-11-05 moved the readers and the lays to size_folder): a folder named as the size itself holds its cube by a hard link no reader opens. Removed once a cube's new json stands, a file some process still maps left for the next pass; the matrix's files stay until its own landing. Deleted once the old folders have gone."""
     for p in WORLD.iterdir() if WORLD.exists() else ():
@@ -1367,15 +1373,19 @@ def _old_names_go(log):
         if (p / (UNIVERSES_SET + ".json")).exists() and not cube_json(p.name).exists():
             log(f"the universes' cube at {p.name}: its old name stands and its new one holds no json - left")
             continue
-        gone = 0
+        gone, left, back = 0, 0, 0
         for q in p.glob(UNIVERSES_SET + "*"):
+            back_q = _bytes_back(q)
             try:
                 q.unlink()
                 gone += 1
+                back += back_q
             except PermissionError:
-                pass
+                left += 1
         if gone:
-            log(f"the universes' cube at {p.name}: {gone} files of its old name removed")
+            log(f"the universes' cube at {p.name}: {gone} files of its old name removed, {back / 1e9:.1f} GB given back")
+        if left:
+            log(f"the universes' cube at {p.name}: {left} files of its old name refused, a process maps them - tried again next pass")
         if not any(p.iterdir()):
             p.rmdir()
 
@@ -1431,10 +1441,10 @@ def bring_up_cubes(asked=(), log=print):
     _old_names_go(log)
     for z in nobody:
         p = size_folder(z)
-        sizes_ = {q.name: q.stat().st_size for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
+        back = {q.name: _bytes_back(q) for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
         gone = sweep_cubes(p / (UNIVERSES_SET + ".json"))
         if gone:
-            log(f"the universes' cube at {z}: no json and no one asks - swept {', '.join(gone)}, {sum(sizes_[n] for n in gone) / 1e9:.1f} GB given back")
+            log(f"the universes' cube at {z}: no json and no one asks - swept {', '.join(gone)}, {sum(back[n] for n in gone) / 1e9:.1f} GB given back")
     return _keep_each(stand, log)
 
 
@@ -1522,6 +1532,39 @@ def _cube_order_selftest(chk):
             dropped = []
             bring_up_cubes((), log=dropped.append)
             drop_gone = not [q.name for q in d_9h.iterdir() if q.suffix in (".bin", ".cells", ".json")]
+            # a second name stands: the sweep says nothing given back, and the old name's removal, the last, says the bytes
+            d_14h, old_14h = fold("14h"), Path(tmp) / "14h"
+            d_14h.mkdir()
+            old_14h.mkdir()
+            with open(d_14h / (UNIVERSES_SET + "~one.bin"), "wb") as f_x:
+                f_x.truncate(2 * 10 ** 9)
+            os.link(d_14h / (UNIVERSES_SET + "~one.bin"), old_14h / (UNIVERSES_SET + "~one.bin"))
+            said_second = []
+            was_old = globals()["_old_names_go"]
+            globals()["_old_names_go"] = lambda log_: None
+            bring_up_cubes((), log=said_second.append)
+            globals()["_old_names_go"] = was_old
+            still_there = (old_14h / (UNIVERSES_SET + "~one.bin")).stat().st_size == 2 * 10 ** 9
+            said_last = []
+            _old_names_go(said_last.append)
+            bytes_honest = still_there and any("at 14h" in x and "0.0 GB given back" in x for x in said_second) and any("at 14h" in x and "2.0 GB given back" in x for x in said_last) and not old_14h.exists()
+            unlink_was = Path.unlink
+            old_mapped = Path(tmp) / "16h"
+            old_mapped.mkdir()
+            (old_mapped / (UNIVERSES_SET + "~one.bin")).write_bytes(b"x")
+            def refused_unlink(self, missing_ok=False):
+                if self.parent == old_mapped:
+                    raise PermissionError("a process maps it")
+                return unlink_was(self, missing_ok=missing_ok)
+            Path.unlink = refused_unlink
+            said_map = []
+            try:
+                _old_names_go(said_map.append)
+            finally:
+                Path.unlink = unlink_was
+            refused_said = any("at 16h" in x and "refused" in x for x in said_map) and not any("at 16h" in x and "given back" in x for x in said_map)
+            (old_mapped / (UNIVERSES_SET + "~one.bin")).unlink()
+            old_mapped.rmdir()
             _CUBES["13h"] = (1.0, {"a": "map"})
             let_go = cube("13h") is None and "13h" not in _CUBES
             # the old names: a cube's old folder goes once its new json stands, and the matrix's files stay; one whose new location holds nothing stays whole
@@ -1608,6 +1651,7 @@ def _cube_order_selftest(chk):
     chk("A CUBE DROPPED, its json moved aside: its files go and the sweep says the disk given back", drop_gone and any("at 9h" in x and "2.0 GB given back" in x for x in dropped), (drop_gone, dropped))
     chk("EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS: each universe once; with no world yet, none", members_all and members_none, (members_all, members_none))
     chk("THE MATRIX'S SECOND NAME: the same bytes by a hard link, its json last; another build's links go; the cube's files in that folder untouched", linked and moved_on and cube_untouched, (linked, moved_on, cube_untouched))
+    chk("THE BYTES SAID ARE THE BYTES BACK: with a second name standing the sweep says none given back, and the last name's removal says them; a name a process maps is refused and says so, no bytes said", bytes_honest and refused_said, (bytes_honest, refused_said, said_second, said_last, said_map))
     chk("THE OLD NAMES GO once a cube's new json stands, the matrix's files staying; one whose new location holds nothing stays whole and says so", old_gone, old_said)
     chk("...AND THE READER LETS GO OF ITS MAP: a process holds no cube whose json is gone, or its files could never be swept", let_go, let_go)
     chk("A WANT IS A NOTE IN THIS PROCESS: who asked, the moment, the process and the job; no file anywhere", note.get("pid") == os.getpid() and "at" in note and "job" in note, note)
