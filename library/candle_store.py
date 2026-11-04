@@ -18,6 +18,7 @@ THE WHOLE MARKET'S PACK: where the archive holds a whole-market pack for a size 
 is the source of every security's file of that size - refresh_market writes each session the pack holds into the files of the securities
 that traded in it (a later session appended, a corrected one put in place, a security dropped from a session removed), its own state in
 {size}/@market.json. So every security's candles of every size are the same kind of file, read the same way.
+The session under way of such a size is no file's: it is the market's one reply, {size}/@reply.json and the file it names, every name's candles a slice of it (put_reply, reply).
 
 A KEPT SIZE (2026-10-31): a size Polygon does not publish whose
 candles lie inside a part of the trading day (a fixed length - keepable) is a file of this store like any other - reduced by the one
@@ -371,7 +372,7 @@ def _refresh_kept(size, scope, arch, root):
         h = _head(path) if path.exists() else None
         if current(h):
             return h
-        tl = tail_of(src, scope, root)
+        tl = tail_of(src, scope, root, arch)
         held = [d for d in _settled_sessions(src, scope, arch, root) if tl is None or d != tl[0]]
         n_held, last_held = len(held), (held[-1] if held else None)
         import candles as _cn                                # the one reducer; imported here - candles reads this store
@@ -540,7 +541,9 @@ def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=Non
     has traded) written in place of whatever the file holds from `since` (that trading day's start, nanoseconds) on - the previous reply's
     tail, or nothing - in one open; replaced by the next reply and finally by the settled rows from the archive (refresh clears the tail
     then); the header says the session, how far the reply reaches (`tail_reach`) and when it was asked (`tail_asked`). Not a fix of a
-    session held: nothing of it was settled."""
+    session held: nothing of it was settled. A size kept as whole-market replies has no tail: its session under way is the market's one reply (put_reply)."""
+    if market(size, arch):
+        raise ValueError("%s %s: the session under way of a whole-market size is the market's one reply, never a file's tail" % (size, scope))
     refresh(size, scope, arch, root)                                   # the file brought up to its pack first (a name read for the first time has no file yet)
     path = path_of(size, scope, root)
     since = int(since)
@@ -573,10 +576,20 @@ def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=Non
             _write_head(fh, dict(h, rows=nn, first=h["first"] or (session if len(rows) else None), last=last, tail=session, tail_reach=int(reach), tail_asked=int(asked_at)))
 
 
-def tail_of(size, scope, root=None):
-    """The file's tail session - (session, reach, asked_at) - or None when it holds none (a frozen instance has none: the feed is not its)."""
+def tail_of(size, scope, root=None, arch=None):
+    """The record's session under way - (session, reach, asked_at) - or None when none is known (a frozen instance has none: the feed is not its): of a size kept as whole-market replies, the market's one reply (a name it holds no candle of
+    has traded nothing yet, as far as the reply reached); of any other, the file's tail."""
     if XT.frozen():
         return None
+    if market(size, arch):
+        rp = reply(size, root)
+        if rp is None:
+            return None
+        got = rp["index"].get(scope)
+        reach = rp["asked"] - arc.FEED_DELAY
+        if got is not None:
+            reach = min(reach, int(np.max(rp["rows"][got[0]:got[1], 1])))
+        return rp["session"], reach, rp["asked"]
     path = path_of(size, scope, root)
     h = _head(path) if path.exists() else None
     if h is None or h.get("tail") is None:
@@ -584,38 +597,82 @@ def tail_of(size, scope, root=None):
     return h["tail"], int(h["tail_reach"]), int(h["tail_asked"])
 
 
-_MTAIL = {}                                       # str(stamp path) -> (its mtime, (session, asked_at))
+_REPLIES = Memo(8)                                # str(pointer path) -> (its stat, the reply as this process read it)
 
 
-def _mtail_path(size, root):
-    return _root(root) / size / "@tail.json"
+def _reply_path(size, root):
+    return _root(root) / size / "@reply.json"
+
+
+def reply_lock(size, root=None):
+    """The one asker of the market's reply on the machine, across processes (ingest.live_market holds it over the ask and put_reply)."""
+    return _reply_path(size, root).with_suffix(".lock")
+
+
+def _grouped(tickers, rows):
+    """A whole-market reply's rows name by name: (the rows in that order, [(the name, its first row, past its last)])."""
+    tk = np.array(tickers, dtype=object)
+    order = np.lexsort((rows[:, 0], tk)) if len(tk) else np.empty(0, dtype=np.int64)
+    tk, rows = tk[order], rows[order]
+    cuts = np.flatnonzero(np.r_[True, tk[1:] != tk[:-1]]) if len(tk) else np.empty(0, dtype=np.int64)
+    ends = np.r_[cuts[1:], len(tk)]
+    return rows, [(tk[a], a, b) for a, b in zip(cuts.tolist(), ends.tolist())]
+
+
+def put_reply(size, session, since, asked_at, tickers, rows, root=None):
+    """THE MARKET'S REPLY, ONE FILE ON THE MACHINE (2026-11-04): every process asked Polygon and parsed the whole market at each feed step, and each name's tail was then written into that name's own file, one lock and one write a name a reply. It is one fact
+    of one moment, so it is one file: `rows` (encode()d; tickers[i] the name of rows[i]) laid name by name in {size}/@reply~<asked>.bin, int64 rows [n, 9], and the pointer {size}/@reply.json (the trading day it is of, that day's start, the moment asked, the
+    file, each name's rows) replaced last. A new reply is a new file; one a process still maps refuses the sweep and goes at a later one. A frozen instance writes nothing."""
+    if XT.frozen():
+        return
+    p = _reply_path(size, root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows, names = _grouped(tickers, rows)
+    file_ = p.with_name("@reply~%d.bin" % int(asked_at))
+    tmp = file_.with_name(file_.name + ".%d.tmp" % os.getpid())
+    with open(tmp, "wb") as fh:
+        fh.write(rows.tobytes())
+    fileio.replace(tmp, file_)
+    fileio.write_json(p, {"session": session, "since": int(since), "asked": int(asked_at), "file": file_.name, "rows": len(rows), "index": {t: [a, b] for t, a, b in names}})
+    for old in p.parent.glob("@reply~*.bin"):
+        if old != file_:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+
+def reply(size, root=None):
+    """THE MARKET'S ONE REPLY FOR THE SESSION UNDER WAY, as the file holds it: {session, since, asked, index (name -> [first row, past its last]), rows (mapped)} - or None when none was taken, on a frozen instance (the feed is not its) and once its
+    session is settled in the pack (the store's own rows are the archive's then). One stat an ask; read again when the pointer moved, the newer pointer when a sweep took the file from under it."""
+    if XT.frozen():
+        return None
+    p = _reply_path(size, root)
+    for _ in range(3):
+        try:
+            st = fileio.stat(p)
+        except FileNotFoundError:
+            return None
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = _REPLIES.get(str(p))
+        if hit is None or hit[0] != stamp:
+            d = fileio.read_json(p)
+            try:
+                d["rows"] = np.memmap(p.with_name(d["file"]), dtype=np.int64, mode="r", shape=(d["rows"], len(FIELDS))) if d["rows"] else np.empty((0, len(FIELDS)), dtype=np.int64)
+            except FileNotFoundError:
+                continue
+            hit = (stamp, d)
+            _REPLIES.put(str(p), hit)
+        if hit[1]["session"] in (market_state(size, root).get("held") or {}):
+            return None
+        return hit[1]
+    return None
 
 
 def market_tail(size, root=None):
-    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, AS LAST TAKEN (2026-11-01): (session, asked_at) - the trading day it is of and
-    the moment it was asked (nanoseconds) - or None when none was taken (a frozen instance has none: the feed is not its)."""
-    if XT.frozen():
-        return None
-    p = _mtail_path(size, root)
-    try:
-        mt = os.path.getmtime(p)
-    except OSError:
-        return None
-    hit = _MTAIL.get(str(p))
-    if hit is None or hit[0] != mt:
-        st = fileio.read_json(p)
-        hit = _MTAIL[str(p)] = (mt, (st["session"], int(st["asked"])))
-    return hit[1]
-
-
-def put_market_tail(size, session, asked_at, root=None):
-    """The whole market's reply for the session under way taken (ingest.live_market): its trading day and the moment it was asked, once
-    a reply - the stamp everything as of a moment is read through (candles.known_by). A frozen instance writes nothing."""
-    if XT.frozen():
-        return
-    p = _mtail_path(size, root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fileio.write_json(p, {"session": session, "asked": int(asked_at)})
+    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, AS LAST TAKEN (2026-11-01): (session, asked_at) - the trading day it is of and the moment it was asked (nanoseconds) - or None (reply)."""
+    rp = reply(size, root)
+    return None if rp is None else (rp["session"], rp["asked"])
 
 
 _MSTATE = {}                                      # str(state path) -> (its mtime, the state)
@@ -665,21 +722,11 @@ def refresh_market(size, arch=None, root=None, progress=None):
                 j = st["held"].get(d)
                 if j is not None and j < len(fr):                    # a correction: who traded in the session before (their old rows go if they no longer do)
                     old_tk.update(c["T"] for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[j], arch)), fr[j][0], {d}).get(d, []))
-            rows = np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64)
-            tk = np.array(tk_all, dtype=object)
-            order = np.lexsort((rows[:, 0], tk)) if len(tk) else np.empty(0, dtype=np.int64)
-            tk, rows = tk[order], rows[order]
-            cuts = np.flatnonzero(np.r_[True, tk[1:] != tk[:-1]]) if len(tk) else np.empty(0, dtype=np.int64)
-            ends = np.r_[cuts[1:], len(tk)]
+            rows, names = _grouped(tk_all, np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64))
             seen = set()
-            for a, b in zip(cuts.tolist(), ends.tolist()):
-                t = tk[a]
+            for t, a, b in names:
                 seen.add(t)
                 _put(size, t, chunk, rows[a:b], root)
-                hh = _head(path_of(size, t, root))
-                if hh is not None and hh.get("tail") in chunk:          # the tail session among them has settled: it is no tail now
-                    with open(path_of(size, t, root), "r+b") as fh:
-                        _write_head(fh, _settled(hh, chunk))
             for t in old_tk - seen:
                 _put(size, t, chunk, np.empty((0, len(FIELDS)), dtype=np.int64), root)
             tickers |= seen
@@ -825,9 +872,22 @@ def read(size, scope, t0, t1, arch=None, root=None):
     h = refresh(size, scope, arch, root)
     t1 = min(int(t1), XT.now_ns())                           # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
+    rp = reply(size, root) if market(size, arch) else None
+    if rp is None:
+        m = read_rows(path_of(size, scope, root), h, int(t0), t1)
+        return empty if m is None else columns(m)
+    got = rp["index"].get(scope)                             # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY: this name's slice of it, after the file's settled rows
+    under = np.asarray(rp["rows"][got[0]:got[1]], dtype=np.int64) if got is not None else np.empty((0, len(FIELDS)), dtype=np.int64)
+    under = under[(under[:, 0] >= int(t0)) & (under[:, 0] < t1)]
+    settled = read_rows(path_of(size, scope, root), h, int(t0), min(t1, rp["since"]))
+    both = under if settled is None else (np.concatenate([settled, under]) if len(under) else settled)
+    return columns(both) if len(both) else empty
+
+
+def read_rows(path, h, t0, t1):
+    """The file's rows starting in [t0, t1), or None when it holds none: in pieces, the asking job checked between them."""
     if h is None or not h["rows"]:
-        return empty
-    path = path_of(size, scope, root)
+        return None
     n = h["rows"]
     with fileio.open_read(path) as fh:
         def first_at_or_after(tv):
@@ -841,7 +901,7 @@ def read(size, scope, t0, t1, arch=None, root=None):
             return lo
         a, b = first_at_or_after(t0), first_at_or_after(t1)
         if b <= a:
-            return empty
+            return None
         fh.seek(HEADER + a * _ROW)
         import derivations as _dv
         chunks = []
@@ -849,8 +909,7 @@ def read(size, scope, t0, t1, arch=None, root=None):
             _dv.check()
             k = min(PIECE_ROWS, b - i)
             chunks.append(np.frombuffer(fh.read(k * _ROW), dtype=np.int64).reshape(k, len(FIELDS)))
-        m = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
-    return columns(m)
+    return chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
 
 
 def columns(m):
@@ -1027,6 +1086,65 @@ def _selftest():
         refused = str(ex)
     chk("A SIZE MADE OF TRADING DAYS IS NEVER KEPT: it is reduced from the day candles on each read (the accessor's cover reads records day by day); the store refuses to keep it, naming it",
         not keepable(KW, M) and refused is not None and KW in refused and kept_sizes(MS, M) == [], refused)
+    # THE MARKET'S REPLY, ONE FILE ON THE MACHINE (2026-11-04): the session under way is one file every process maps, a name's tail its slice, no name's file written
+    MP, MR = td / "mpack", td / "mreply"
+    for day in d[:2]:
+        arc.add(mrep(day, [dbar("A", day, 10.0), dbar("Z", day, 30.0)]), MP)
+    refresh_market("1D", MP, MR)
+    sd, seq_r = d[2], fix_seq(MR)
+    since_r, end_r = XT.parts_ns(cal, sd)[0], XT.parts_ns(cal, sd)[3]
+    file_a, asked_r = path_of("1D", "A", MR), end_r - 3_600 * XT.NS
+    mt_a, hd_a = os.path.getmtime(file_a), _head(file_a)
+    bars_r = [dbar("Z", sd, 31.0), dbar("N", sd, 5.0), dbar("A", sd, 11.0)]
+    chk("...no reply taken: no session under way, the file's rows", reply("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and market_tail("1D", MR) is None and list(read("1D", "A", 0, END, MP, MR)["c"]) == [10.0, 10.0])
+    put_reply("1D", sd, since_r, asked_r, [c["T"] for c in bars_r], encode(bars_r, "1D", "rig", cal), MR)
+    rd_c = lambda sc, t0=0, t1=END: list(read("1D", sc, t0, t1, MP, MR)["c"])
+    chk("THE MARKET'S REPLY, ONE FILE: a name's session under way is its slice, after its settled rows; a name with no file yet reads its slice and gets no file; a name the reply does not hold reads what it holds; no name's file written",
+        rd_c("A") == [10.0, 10.0, 11.0] and rd_c("Z") == [30.0, 30.0, 31.0] and rd_c("N") == [5.0] and rd_c("Q") == []
+        and os.path.getmtime(file_a) == mt_a and _head(file_a) == hd_a and not path_of("1D", "N", MR).exists() and not path_of("1D", "Q", MR).exists(), (rd_c("A"), rd_c("Z"), rd_c("N")))
+    chk("...cut by the stretch asked like any read: before the day's start the settled rows alone, from it the slice alone", rd_c("A", 0, since_r) == [10.0, 10.0] and rd_c("A", since_r) == [11.0], (rd_c("A", 0, since_r), rd_c("A", since_r)))
+    chk("...its session and reach: the moment asked less the feed's delay, for a name with a candle and one with none; the market's stamp the same moment",
+        tail_of("1D", "A", MR, MP) == (sd, asked_r - arc.FEED_DELAY, asked_r) and tail_of("1D", "Q", MR, MP) == (sd, asked_r - arc.FEED_DELAY, asked_r) and market_tail("1D", MR) == (sd, asked_r), tail_of("1D", "A", MR, MP))
+    tail_refused = None
+    try:
+        tail("1D", "A", sd, since_r, encode([dbar("A", sd, 99.0)], "1D", "rig", cal), asked_r, asked_r, MR, MP)
+    except ValueError as ex:
+        tail_refused = str(ex)
+    chk("...a whole-market size has no file's tail: writing one is refused, nothing written", tail_refused is not None and "one reply" in tail_refused and os.path.getmtime(file_a) == mt_a and rd_c("A")[-1] == 11.0, tail_refused)
+    import subprocess as _sp
+    import sys as _sys
+    other = _sp.run([_sys.executable, "-c", "import sys, json; sys.path.insert(0, %r); import candle_store as cs; print(json.dumps([list(cs.read('1D', t, 0, 2 ** 62, %r, %r)['c']) for t in ('A', 'N')] + [cs.tail_of('1D', 'A', %r, %r)]))"
+                     % (str(Path(__file__).resolve().parent), str(MP), str(MR), str(MR), str(MP))], capture_output=True, text=True, timeout=120)
+    chk("...another process reads the one file, the same", other.returncode == 0 and json.loads(other.stdout) == [[10.0, 10.0, 11.0], [5.0], [sd, asked_r - arc.FEED_DELAY, asked_r]], (other.stdout[-200:], other.stderr[-300:]))
+    held_view = reply("1D", MR)["rows"]                          # a reader in the middle of the old reply
+    held_old = np.array(held_view)
+    asked_r2 = end_r + 3 * 3_600 * XT.NS
+    bars_r2 = [dbar("A", sd, 11.5)]
+    put_reply("1D", sd, since_r, asked_r2, ["A"], encode(bars_r2, "1D", "rig", cal), MR)
+    chk("...A REPLY IS SWAPPED UNDER A READER: the map it holds reads what it read; the next read the new reply, a name it no longer holds its settled rows; reach never past a name's last candle",
+        np.array_equal(np.asarray(held_view), held_old) and rd_c("A") == [10.0, 10.0, 11.5] and rd_c("Z") == [30.0, 30.0] and rd_c("N") == []
+        and tail_of("1D", "A", MR, MP) == (sd, end_r, asked_r2) and tail_of("1D", "Z", MR, MP) == (sd, asked_r2 - arc.FEED_DELAY, asked_r2), tail_of("1D", "A", MR, MP))
+    del held_view
+    _REPLIES.clear()                                             # the reader let go
+    put_reply("1D", sd, since_r, asked_r2 + 1, ["A"], encode(bars_r2, "1D", "rig", cal), MR)
+    left = sorted(x.name for x in (MR / "1D").glob("@reply~*.bin"))
+    chk("...the replies no process maps are swept; the one standing stays", left == ["@reply~%d.bin" % (asked_r2 + 1)], left)
+    (MR / "1D" / ("@reply~%d.bin" % (asked_r2 + 1))).rename(MR / "1D" / "moved.bin")
+    chk("...a pointer whose file is gone reads no reply, never a failure", reply("1D", MR) is None and rd_c("A") == [10.0, 10.0], rd_c("A"))
+    (MR / "1D" / "moved.bin").rename(MR / "1D" / ("@reply~%d.bin" % (asked_r2 + 1)))
+    was_r = XT._PINNED
+    try:
+        XT._PINNED = str(int(end_r) // _MS)
+        froze = reply("1D", MR) is None and market_tail("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and rd_c("A") == [10.0, 10.0]
+        put_reply("1D", sd, since_r, asked_r2 + 3, ["A"], encode(bars_r2, "1D", "rig", cal), MR)
+        froze = froze and not (MR / "1D" / ("@reply~%d.bin" % (asked_r2 + 3))).exists()
+    finally:
+        XT._PINNED = was_r
+    chk("...a frozen instance has none, reads the file as it is and writes none", froze)
+    arc.add(mrep(sd, [dbar("A", sd, 11.75), dbar("Z", sd, 31.75)]), MP)
+    refresh_market("1D", MP, MR)
+    chk("...THE DAY SETTLED IN THE PACK: the reply is over (no session under way, no stamp); the reads are the archive's rows; a settling is no fix",
+        reply("1D", MR) is None and market_tail("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and rd_c("A") == [10.0, 10.0, 11.75] and rd_c("Z") == [30.0, 30.0, 31.75] and fix_seq(MR) == seq_r, (rd_c("A"), fix_seq(MR), seq_r))
     # THE FROZEN WORLD (2026-10-31): a proving instance (exchange_time pinned) reads the machine's files as they are - never brought up to
     # the archive, never written - and every read, every session's asked moment, is cut at its moment; no tail is its
     was = XT._PINNED

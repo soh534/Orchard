@@ -131,6 +131,7 @@ def _worker():
     missing sessions but a world stands (2026-11-03). Every transition writes the status; any exception becomes the status' error and
     ends this pass."""
     import ingest
+    _feed()
     try:
         _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
         write_status()
@@ -184,6 +185,34 @@ def _worker():
     finally:
         _w.update(phase=None, prog=None)
         write_status()
+
+
+FEED_LOOK = 5.0                                       # seconds between looks at whether the market's reply is older than the feed's candle length
+
+
+def _feed():
+    """THE MARKET'S REPLY KEPT CURRENT (2026-11-04): one thread of the refresh's process and the one asker on the machine; every other process maps the file it lays (ingest.live_feed, candle_store.put_reply). A pass may take minutes and the feed
+    does not wait for it. A feed error lands in the status once, and the next step asks again."""
+    with _w["lock"]:
+        t = _w.get("feed")
+        if t is not None and t.is_alive():
+            return
+
+        def run():
+            import ingest
+            said = None
+            while True:
+                try:
+                    ingest.live_feed()
+                    said = None
+                except Exception as e:
+                    if said != str(e)[:80]:
+                        said = str(e)[:80]
+                        note_error("the market's reply", e)
+                _time.sleep(FEED_LOOK)
+        t = threading.Thread(target=run, name="the market's reply", daemon=True)
+        _w["feed"] = t
+        t.start()
 
 
 def _books(log):
@@ -476,8 +505,30 @@ def _selftest():
         if s["state"] != "syncing" or s["error"] is None:
             fails.append(f"syncing-with-error: {s['state']} {s['error']}")
         _w.update(phase=None, error=None)
-        # a raised failure inside the worker lands as failed with the message
+        # THE MARKET'S REPLY KEPT CURRENT: one thread however many passes; a feed error said once while it lasts; the next step asks again and a later error is said again
         import ingest
+        steps, said_f = [], []
+        real_lf, real_ne, real_look = ingest.live_feed, globals()["note_error"], FEED_LOOK
+
+        def rig_feed():
+            steps.append(1)
+            if len(steps) <= 3 or len(steps) == 5:
+                raise RuntimeError("Polygon 503 (rigged feed)")
+            if len(steps) >= 6:
+                threading.Event().wait()                 # the rig's feed ends here: the thread is a daemon and asks nothing more
+        ingest.live_feed = rig_feed
+        globals().update(note_error=lambda where, e: said_f.append(where), FEED_LOOK=0.01)
+        _feed()
+        first_f = _w["feed"]
+        _feed()
+        t_end = _time.time() + 20
+        while len(steps) < 6 and _time.time() < t_end:
+            _time.sleep(0.01)
+        if not (len(steps) == 6 and said_f == ["the market's reply"] * 2 and _w["feed"] is first_f):
+            fails.append(f"the feed: {len(steps)} steps, said {said_f}")
+        ingest.live_feed = real_lf
+        globals().update(note_error=real_ne, FEED_LOOK=real_look)
+        # a raised failure inside the worker lands as failed with the message
         real_sync = ingest.sync
         ingest.sync = lambda progress=None: (_ for _ in ()).throw(RuntimeError("Polygon 503 (rigged)"))
         try:
