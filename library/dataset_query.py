@@ -68,7 +68,7 @@ def _cache(ds, name):
 
 WORLD_WRAPPERS = {"BIL", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "FXY", "FXE", "FXB", "IBIT"}   # rates ladder + credit + currencies + spot BTC: atoms by necessity (world_hierarchy.md)
 WORLD_EXCLUDE = {"DBA", "DBB", "DBC", "PDBC", "IAU"}   # multi-asset baskets + the duplicate gold trust: the aggregate must FORM, never be imported
-SECTOR_FUNDS = ("XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY")   # the eleven Select Sector funds, each one sector of the S&P 500: a name match would also catch their leveraged and income cousins
+SECTOR_FUNDS = {"XLK": "technology", "XLV": "health care", "XLF": "financials", "XLY": "consumer discretionary", "XLC": "communication services", "XLI": "industrials", "XLP": "consumer staples", "XLE": "energy", "XLU": "utilities", "XLRE": "real estate", "XLB": "materials"}   # the eleven Select Sector funds, each one sector of the S&P 500 and its words (the sector stack reads them, 2026-11-05): a name match would also catch their leveraged and income cousins
 MACRO_FAMILY = {
     "BIL": "rates", "SHY": "rates", "IEF": "rates", "TLT": "rates", "TIP": "rates",
     "LQD": "credit", "HYG": "credit",

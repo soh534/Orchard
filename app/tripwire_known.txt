@@ -6,7 +6,7 @@
 app/index.html                           built-in-unit      4
 app/index.html                           day-list          41
 app/index.html                           day-word          56
-app/index.html                           raw-option        37
+app/index.html                           raw-option        36
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1
 app/selftest.js                          colour-literal    80

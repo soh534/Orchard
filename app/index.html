@@ -981,9 +981,9 @@
     </span>
     <span id="indChips"></span><button id="indClear" style="display:none" title="remove every indicator and strategy on the chart">remove all</button>
     <span class="addind">
-      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="crsi">Connors RSI</option><option value="ibs" title="INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high">IBS</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two indicators</option><option value="ret" title="THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share"></option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sum" title="THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'">sum over n candles</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></optgroup><optgroup label="strategies"><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></optgroup></select>
+      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"></optgroup><optgroup label="strategies"></optgroup></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
-      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings indicator or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option><option value="vw">swings read: VWAP</option></select>
+      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings indicator or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
       <select id="indExit" style="font-size:11px;display:none" title="HOW IT SELLS - every exit, its own and its stop. Resting: each exit rests at its level. Next open: the candle that reached an exit level is judged at its close and sold at the next open. At the close: judged a minute before the close and sold at the closing auction. A strategy decides at one moment, so the next open and the close cannot be mixed."><option value="">exits: choose</option><option value="resting">exits resting at their levels</option><option value="next_open">exits at the next open</option><option value="at_close">exits at the close, decided a minute before</option></select>
       <select id="indUnclear" style="font-size:11px;display:none" title="THE UNCLEAR MINUTE (part of what the strategy is): a minute bar cannot say whether a resting exit was touched after the buy when both happened inside it. Assumed hit: the stop fired. Assumed missed: it did not. It exists only when the other choices allow such a minute - exits resting AND a resting buy or IBKR's trailing stop (library/execution.py); otherwise the select is greyed and says why."><option value="">unclear minute: choose</option><option value="hit">unclear minute: stop assumed hit</option><option value="missed">unclear minute: stop assumed missed</option><option value="-" disabled hidden></option></select>
@@ -2496,11 +2496,11 @@ const partWords = q => (partOf(q) || { words: q }).words;
 const bookWords = k => ((_subjects ? _subjects.kinds.name.book.find(x => x.key === k) : null) || { words: k }).words;
 const partRe = () => new RegExp("^(" + _subjects.kinds.name.parts.map(x => x.key).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 stateRaw({ _subjects: null });                       // WHAT EACH KIND OF SUBJECT TAKES (library/subjects.py, /vocab?subjects=1): every menu's set, each thing taken or not with the reason, and the rule row's own words. Nothing on the page lists them
-function subjectsAsk() { fetch("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; }); }
+function subjectsAsk() { return fetch("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; }); }
 const groupWords = g => (_subjects && _subjects.groupings[g]) || ["...", "..."];
 function menuItem(it, cur) {
   const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-  return `<option value="${esc(it.key)}"${cur != null && String(it.key) === String(cur) ? " selected" : ""}${it.taken === false ? " disabled" : ""}>${esc(it.words + (it.taken === false && it.why ? "  (" + it.why + ")" : it.says ? "  (" + it.says + ")" : ""))}</option>`;
+  return `<option value="${esc(it.key)}"${cur != null && String(it.key) === String(cur) ? " selected" : ""}${it.taken === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}>${esc(it.words + (it.taken === false && it.why ? "  (" + it.why + ")" : it.says ? "  (" + it.says + ")" : ""))}</option>`;
 }
 function menu(items, cur, choose) {
   const flat = items.flatMap(it => it.items || [it]), has = cur == null || cur === "" || flat.some(it => String(it.key) === String(cur));
@@ -3376,6 +3376,12 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       const pg = ent.get(ekey(r)).prog;
       if (r.kind === "pane") { panes.push({ d, opts: { lines: [{ word: name, name: name + " …", arr: [], color: d.color, w: 1 }] } }); }
       else { lines.push({ word: name, name: name + " · " + (pg && pg.at ? "running… up to " + new Date(pg.at).toISOString().slice(0, 7) : "working…"), arr: [], color: d.color, quiet: false }); }
+      continue;
+    }
+    const refused = STRATEGY_KEYS.includes(d.key) ? null : ((src(r).meta || {})[r.spec] || {}).error;
+    if (refused) {
+      const said = { word: name, name: name + " · " + refusalWords(refused), arr: [], color: d.color, quiet: false };
+      if (r.kind === "pane") { panes.push({ d, opts: { lines: [said] } }); } else { lines.push(said); }
       continue;
     }
     if (r.kind === "heat") {                          // rspec: rows = horizons (server rolling residuals), x = time, color = value — green = leading
@@ -4528,7 +4534,6 @@ const _gainHtml = (lbl, g) => g == null ? "" : ` <span style="color:var(--ink-5)
 const _gapHtml = ex => ex == null ? "" : ` <span style="color:${ex >= 0 ? tone("up") : tone("down")}">${ex >= 0 ? "+" : ""}${(ex * 100).toFixed(1)}%</span> <span style="color:var(--ink-5)">vs SPY</span>`;
 
 // ===== SECTOR ROTATION view: SPY + the 11 SPDR sector ETFs, stacked (price + volume each) =====
-const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "financials"], ["XLY", "consumer discretionary"], ["XLC", "communication services"], ["XLI", "industrials"], ["XLP", "consumer staples"], ["XLE", "energy"], ["XLU", "utilities"], ["XLRE", "real estate"], ["XLB", "materials"]];
 stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state is a view of it
 // a chart = a subject (a name, or a group's recipe: a sector ETF's security, a circle, a lineage) drawn over the one window at the one size, under the page's chips and the strategy's one run. It owns its block - a header, its price pane, its volume pane where the series has volume, the subpanes the chips ask, a grip - its drawn bars and its panes' scales. The page shows a LIST of charts: the single chart with QQQ / SPY above it behind their boxes, or a stack (SPY first, then the sector ETFs / the circles / the lineages in the window's served order). One drawing path for every one of them; the stack's own reduced drawer and the companion panes' own loop are gone.
 const _chartBox = shallowReactive({});            // subject -> its chart's box record (its panes' sizes as the observer reports them): STATE, born and gone with its chart - what asks by a chart's size (the profile column's pixel step) follows it
@@ -4830,7 +4835,7 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
   } else {
     const spy = ["SPY", "S&P 500", held("SPY")];
     head = [spy, ...comp.filter(x => x[2] !== spy[2])];
-    if (stack === "sectors") { tail = SECTOR_ETFS.map(([shown, name]) => [shown, name, held(shown)]); }
+    if (stack === "sectors") { tail = _subjects.sector_funds.map(f => [f.shown, f.words, f.key]); }   // the sector funds as the universe holds them (dataset_query.SECTOR_FUNDS), never a list here
     else {
       mT = mapTree() || null;
       if (mT && mapLife() && mT.cad) { lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad); }   // THE LINEAGES (2026-10-30): under lifelong clusters with a cadence the subjects are the lineages in force at the tree's birth
@@ -5052,6 +5057,8 @@ $("indClear").addEventListener("click", () => {
 });
 $("indAdd").addEventListener("click", async () => {
   if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
+  const greyed = [$("indType"), $("indInput")].filter(el => el.style.display !== "none").map(el => el.selectedOptions[0]).find(o => o && o.disabled);
+  if (greyed) { $("indDecides").style.display = ""; $("indDecides").textContent = greyed.textContent.replace(/\s+/g, " "); $("indDecides").style.color = tone("short"); return; }
   if (addType().startsWith("mix:")) { if (!panelOpen) { $("dockStrat").click(); } $("strategy").value = addType(); setStrategy(addType()); return; }   // a saved mix: the Strategy pane runs it, and the chart draws its trades on the charted name
   if (addType().startsWith("saved:")) { const d = savedChip(addType().slice(6)); if (d.hide && !d.sigHid) { d.hide = false; } return; }   // A SAVED STRATEGY: the one on the chart, shown, else added with its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
@@ -5336,18 +5343,9 @@ function machineParams(v) {                          // THE NUMBERS A TYPE TAKES
   if (_language[v]) { const h = _language[v].holes[0]; return h ? [[h.words, h.usual, h.least]] : []; }   // a saved line's first open number; a line with none asks none
   return READER_PARAM[v] ? [READER_PARAM[v]] : [];
 }
-function indicatorMenu() {
-  const sel = $("indType"), grp = sel.querySelector('optgroup[label="indicators"]'), was = sel.value;
-  [...grp.children].sort((a, b) => a.textContent.localeCompare(b.textContent)).forEach(o => grp.appendChild(o));
-  if (was) { sel.value = was; }
-}
-indicatorMenu();
 function languageLanded() {
   subjectsAsk();                                     // every menu's set: a saved line moved it
   deriveRefusalsDrop();                              // a refusal read the table that just moved: asked again
-  const grp = $("indType").querySelector('optgroup[label="indicators"]');
-  let mine = $("indType").querySelector('optgroup[label="saved lines"]');
-  if (mine) { mine.remove(); mine = null; }          // said afresh from the table: a line deleted leaves every menu
   for (const k of Object.keys(METRICS)) { if (METRICS[k].saved && !_language[k]) { delete METRICS[k]; } }
   for (const [k, t] of Object.entries(_language)) {
     if (t.error) { continue; }                       // a line that cannot be read says so where it is defined: one bad line never takes the menus down
@@ -5357,16 +5355,31 @@ function languageLanded() {
     t.machine = (t.spec.match(/^([a-z][a-z0-9]*):%d$/) || [])[1] || null;
     if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param && t.holes[0]) { METRICS[k].param = [METRICS[k].param[0], t.usual, t.least]; } }
     else { const h = t.holes[0]; METRICS[k] = { label: t.words, signed: !!t.signed, winFree: true, saved: true, spec: n => lineFill(k, n) }; if (h) { METRICS[k].param = [h.words, h.usual, h.least]; } }
-    const v = t.machine || k;
     if (!t.machine) { IND_SERVER[k] = "pane"; }
-    if (!t.shipped && !mine) { mine = document.createElement("optgroup"); mine.label = "saved lines"; grp.after(mine); }
-    const home = t.shipped ? grp : mine;
-    let o = [...home.children].find(x => x.value === v);
-    if (!o) { o = document.createElement("option"); o.value = v; home.appendChild(o); }
-    o.textContent = t.words;
   }
-  metricBoxes(); indicatorMenu(); syncAddRow();
+  metricBoxes(); syncAddRow();
 }
+function addKind() {                                 // THE SUBJECT THE ADD ROW ADDS TO: a security picked in its 'on', else what the chart shows
+  const on = $("indOn").value;
+  return on && !on.startsWith("line:") && !on.startsWith("chip:") ? "name" : chartKind();
+}
+uiView("the add row's menu", () => {
+  if (!_subjects) { return null; }
+  const S = _subjects.kinds[addKind()], lines = new Map(S.lines.map(x => [x.key, x])), saidAs = {}, items = [], saved = [], byWords = (x, y) => x.words.localeCompare(y.words);
+  for (const t of Object.values(_language)) { if (t.machine) { saidAs[t.machine] = t.words; } }
+  for (const m of S.machines) { items.push(saidAs[m.key] ? { ...m, words: saidAs[m.key] } : m); }
+  for (const [k, t] of Object.entries(_language)) { if (!t.error && !t.machine && lines.has(k)) { (t.shipped ? items : saved).push(lines.get(k)); } }
+  return { pick: addType(), inds: items.filter(x => !STRATEGY_KEYS.includes(x.key)).sort(byWords), strats: items.filter(x => STRATEGY_KEYS.includes(x.key)), saved: saved.sort(byWords), swings: S.swings, swing: $("indInput").value };
+}, V => {
+  if (!V) { return; }
+  const sel = $("indType"), grp = l => sel.querySelector('optgroup[label="' + l + '"]');
+  grp("indicators").innerHTML = menu(V.inds); grp("strategies").innerHTML = menu(V.strats);
+  let mine = grp("saved lines");
+  if (V.saved.length && !mine) { mine = document.createElement("optgroup"); mine.label = "saved lines"; grp("indicators").after(mine); }
+  if (mine) { if (V.saved.length) { mine.innerHTML = menu(V.saved); } else { mine.remove(); } }   // a line deleted leaves every menu
+  sel.value = [...sel.options].some(o => o.value === V.pick) ? V.pick : V.inds.find(x => x.taken).key;   // a pick the subject no longer takes stays, greyed, saying why: nothing changes by itself
+  $("indInput").innerHTML = menu(V.swings.map(x => ({ ...x, words: "swings read: " + x.words })), V.swing, "swings read: choose");
+});
 function specWords(s) {                              // the words of the measure a spec is - the table's, with its number - or null for a line no measure names
   for (const t of Object.values(_language)) { const m = t.re ? s.match(t.re) || s.match(t.named) : null; if (m) { return [t.words, ...m.slice(1)].join(" "); } }
   return null;
@@ -9268,12 +9281,14 @@ async function boot() {
   _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
   const [uni, held0, dd, subs, stratMeta] = await Promise.all([
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
-    _bf("/members?held=" + ["SPY", "QQQ", "RSP", ...SECTOR_ETFS.map(x => x[0])].join(",")),   // the tickers THIS PAGE names (benchmarks, sector panes) -> the ids of the securities holding them today
+    _bf("/members?held=" + ["SPY", "QQQ", "RSP"].join(",")),   // the tickers THIS PAGE names (its benchmarks) -> the ids of the securities holding them today
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
     fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
     fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
+    subjectsAsk(),                                                // every menu's set: the add row's picks are restored into it
   ]);
   HELD = (held0 && held0.held) || {};
+  for (const f of _subjects.sector_funds) { HELD[f.shown] = f.key; }
   for (const o of $("indOn").options) { if (o.value && !o.value.includes(":")) { o.value = held(o.textContent) || ""; } }   // "on QQQ / SPY": the security holding the ticker; the prefixed forms (tk: a typed ticker, line:, chip:) are not tickers - 2026-10-20: this loop had wiped 'another ticker ...' at boot
   const bench = await fetch("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
   { const groups = subs.groups || {}, of = {}; for (const g in groups) { for (const t of groups[g]) { of[t] = g; } } SUBSEC_OF = of; }
@@ -9317,6 +9332,7 @@ async function boot() {
     tl.appendChild(band);
   });
   _checkDataStatus(); setInterval(_checkDataStatus, 180000);
+  flush();                                                        // the menus drawn from the set, for the view's picks to land in
   loadView();
                                                       // treemap + chart up NOW — they don't need the watchlist extras
   // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
