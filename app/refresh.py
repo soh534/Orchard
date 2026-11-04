@@ -247,12 +247,28 @@ def _cubes():
     never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). THE CUBES FIRST, THE BOOKS AFTER (2026-11-04: the books had grown to hours beside a landing an hour, and restarted with
     it, so the cubes they ran ahead of were never reached and every chart read a cube hours old; a book reads faster off a current cube, and a lay continues after a restart)."""
     with _w["lock"]:
+        import candle_store as cs
+        import world
+        log = lambda line: print(line, flush=True)
+        f = _w.get("files")
+        if f is None or not f.is_alive():                  # A READER NEVER WRITES A NAME'S FILE (2026-11-04): after every pass's replies, never held by the books
+
+            def files():
+                rep = cs.bring_up(log)
+                if rep["failed"]:
+                    note_error("store files", RuntimeError("%d files not brought up (the refresh's log names them)" % rep["failed"]))
+            f = threading.Thread(target=files, name="store-files", daemon=True)
+            _w["files"] = f
+            f.start()
         t = _w.get("cubes")
         if t is not None and t.is_alive():
             return
-        import world
-        log = lambda line: print(line, flush=True)
-        t = threading.Thread(target=lambda: (world.bring_up_cubes(log=log), _books(log)), name="world-cubes", daemon=True)
+
+        def run():
+            f.join()                                       # the files first, the cubes laid from them, the books reading those
+            world.bring_up_cubes(log=log)
+            _books(log)
+        t = threading.Thread(target=run, name="world-cubes", daemon=True)
         _w["cubes"] = t
         t.start()
 
@@ -533,15 +549,17 @@ def _selftest():
         globals().update(note_error=real_ne, FEED_LOOK=real_look)
         # THE CUBES BEFORE THE BOOKS: a book reads the cubes
         import world as world_rig
-        order_c, bring_was, books_was, cubes_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes")
+        import candle_store as cs_rig
+        order_c, bring_was, books_was, cubes_was, up_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes"), cs_rig.bring_up
         world_rig.bring_up_cubes = lambda log=None: order_c.append("cubes")
+        cs_rig.bring_up = lambda log=None: (order_c.append("files"), {"failed": 0})[1]
         globals()["_books"] = lambda log: order_c.append("books")
         _w["cubes"] = None
         _cubes()
         _w["cubes"].join(10)
-        world_rig.bring_up_cubes, _w["cubes"] = bring_was, cubes_was
+        world_rig.bring_up_cubes, _w["cubes"], cs_rig.bring_up = bring_was, cubes_was, up_was
         globals()["_books"] = books_was
-        if order_c != ["cubes", "books"]:
+        if order_c != ["files", "cubes", "books"]:
             fails.append(f"the cubes before the books: {order_c}")
         # a raised failure inside the worker lands as failed with the message
         real_sync = ingest.sync

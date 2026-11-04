@@ -875,12 +875,18 @@ def _selftest():
         asked = [c for c in fk.calls if c[0] == "splits"]
         if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)] or not rep["changed"]:
             fails.append(f"the feed's second read: {rep['splits']} asked={asked} feed={split_feed(root)}")
-        # (h) a security's file of another format in the candle store: the store is rebuilt from the archive, nothing asked of Polygon
+        # (h) a security's file of another format in the candle store: a reader says so (A READER NEVER WRITES A NAME'S FILE, 2026-11-04), the refresh writes it again from the archive, nothing asked of Polygon
         pth = cstore.path_of("1D", "BBB", places(root)[1]); buf = bytearray(pth.read_bytes()); buf[:4] = b"OCS0"; pth.write_bytes(bytes(buf))
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN), target=tgt)
-        if days_of("BBB", root) != [fk.bar("BBB", d)["c"] for d in S] or [c for c in fk.calls if c[0] == "grouped" and c[1] not in S[-RESETTLE_WINDOW:]]:
-            fails.append(f"a store file of another format was not rebuilt from the archive: {days_of('BBB', root)}")
+        said_h = None
+        try:
+            days_of("BBB", root)
+        except ValueError as ex:
+            said_h = str(ex)
+        cstore.bring_up(lambda *_: None, *places(root)[:2])
+        if said_h is None or days_of("BBB", root) != [fk.bar("BBB", d)["c"] for d in S] or [c for c in fk.calls if c[0] == "grouped" and c[1] not in S[-RESETTLE_WINDOW:]]:
+            fails.append(f"a store file of another format was not said at the reader and written again by the refresh: {said_h} {days_of('BBB', root)}")
         # (j) a busy lock is reported, not queued
         _lock.acquire()
         try:

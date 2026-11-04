@@ -7,8 +7,8 @@ writes only its own:
                world builds stands at the same moment and reads one world; the next build moves it
   the clock    ORCHARD_NOW pins exchange_time.now there: every read is cut at it, nothing is asked of the archive or a feed, the
                machine's files are read as they are (exchange_time.frozen)
-  its kept     ORCHARD_KEPT = PROVING/kept: the trees, the group and lineage tables, the engine's kept runs, the kept sizes' files it
-               computes, kept across runs (each keyed by what it read, so a later moment reuses what still holds). The machine's
+  its kept     ORCHARD_KEPT = PROVING/kept: the trees, the group and lineage tables, the engine's kept runs, computed and
+               kept across runs (each keyed by what it read, so a later moment reuses what still holds). The machine's
                content-addressed co-move files (a tree, a name registry: the file's name is the key of the content it was built from)
                are linked in - one file, two names; a proving instance never rewrites one, it writes a new key beside it
 
