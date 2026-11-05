@@ -43,8 +43,6 @@ app/fundamentals.json
 app/ohlcv.parquet
 app/.last_refresh
 app/.last_resettle
-app/.data_status.json
-app/.data_audit.json
 
 # Machine-local Claude config (launch.json has absolute paths; settings.local.json is this machine's) - except the project's own
 # settings and their hooks (2026-10-10, the size tripwire at the editor and at each reply): shared through git with both machines

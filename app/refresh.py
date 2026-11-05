@@ -3,12 +3,12 @@
 The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
   world.build()  the securities' facts and the world matrix (.local/derived/world) from the store, when the store or a fact cache moved past them
-  audit_data.run()       the data audit's verdict (viz/.data_audit.json)
+  audit_data.run()       the data audit's verdict (paths.STATE / data_audit.json)
 The supervisor runs this as a process of its own (--process): a pass (sync -> build -> audit) at its start,
 every RETRY_S and when a page load asks (main(), which never blocks). A cold machine and a machine one
 session behind take the same path — the pass just has more to do, and the status shows real counts while it does.
 
-STATUS IS DERIVED, NEVER ASSERTED (viz/.data_status.json, served by /datastatus): every write reads
+STATUS IS DERIVED, NEVER ASSERTED (paths.STATE / data_status.json, served by /datastatus): every write reads
 what IS — the store's completeness (ingest.store_status), the dataset's actual through-date, the
 worker's current phase and progress, the last error with its message and time — and it is written at
 every transition INCLUDING failures. A failure in sync or build lands in the status as failed-with-why;
@@ -33,14 +33,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-STATUS = HERE / ".data_status.json"            # the derived status, surfaced to the browser (/datastatus)
-AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit_data.run)
-ASKED = HERE / ".refresh_asked"                # a page load's ask for a pass: this file's moment moving (main)
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 RELOAD_EXIT = 3                                # 'code changed - start me again' (the supervisor's RELOAD_EXIT, the server's, the trader's)
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import fileio  # noqa: E402
 import paths  # noqa: E402
+STATUS = paths.STATE / "data_status.json"      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
+AUDIT = paths.STATE / "data_audit.json"        # the data audit's verdict (audit_data.run)
+ASKED = paths.STATE / "refresh_asked"          # a page load's ask for a pass: this file's moment moving (main)
 import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)

@@ -20,7 +20,7 @@ Incident registry -> check:
   GOOG vendor-lag EPS (same number two quarters)            -> fin_freshness
   laptop cold start: build read a missing session (2026-08-18) -> store (the day store is complete)
 
-Exit code 1 on any FAIL. Writes viz/.data_audit.json for /datastatus surfacing.
+Exit code 1 on any FAIL. Writes paths.STATE / data_audit.json for /datastatus surfacing.
 """
 
 import json
@@ -28,10 +28,11 @@ import sys
 from pathlib import Path
 
 import fileio
+import paths
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-OUT = ROOT / "app" / ".data_audit.json"
+OUT = paths.STATE / "data_audit.json"
 
 
 # Adjudicated continuity events: every splice-signature jump the audit flags must be judged ONCE —
