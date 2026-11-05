@@ -953,6 +953,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_waits = {}
         self._ask_stopped = None
         self._ask_child = None
+        self._ask_code = None
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
         if ok:
@@ -1083,6 +1084,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for _ in range(20):
             try:
                 with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
+                    self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
                     self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())
                     body = r.read()
                     self.send_response(r.status)
@@ -1092,6 +1094,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.wfile.write(body)
                     return
             except urllib.error.HTTPError as e:            # a real reply with an error status: relay it verbatim
+                self._ask_code = e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made")
                 self._ask_child = (e.headers.get("X-Ask-Work") or 0, e.headers.get("X-Ask-Ended") or time.time())
                 body = e.read()
                 self.send_response(e.code)
@@ -2605,6 +2608,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, max-age=0, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
+        code, made = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made())
+        self.send_header("X-Orchard-Code", code)
+        self.send_header("X-Orchard-Made", str(made))
         if getattr(self, "_ask0", None) is not None:     # THE SERVER'S OWN TIME ON EVERY REPLY (2026-11-04): X-Ask-Work, what the ask cost its thread (ms, the child's when it was forwarded), and X-Ask-Ended, the moment it was ready to go: what the suite's waits spend and a cancel is judged by
             work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())
             self.send_header("X-Ask-Work", "%.1f" % float(work))
@@ -2654,6 +2660,13 @@ def _code_times():
 
 _CODE_TIMES = _code_times()
 _CODE_STAMP = _proving.code_stamp(HERE.parent)        # the code this process runs, named at its start (proving.code_stamp)
+_CODE_NAME = "%s %s" % (procs.head(HERE.parent) or "no commit", _CODE_STAMP)   # its commit and its files' times: what a reply says made it
+
+
+def _kept_made():
+    """How many kept runs this process has made whole: 0 until it has read the kept layer at all."""
+    kept = sys.modules.get("kept")
+    return kept.MADE[0] if kept is not None else 0
 
 
 READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain before going ahead anyway
@@ -2990,6 +3003,43 @@ def _selftest():
         t.join()
     busy[0] = False
     srv4.shutdown(); srv4.server_close()
+    class _HandChild(http.server.BaseHTTPRequestHandler):           # a compute child that answers as another version would
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.send_header("X-Orchard-Code", "the child's code")
+            self.send_header("X-Orchard-Made", "7")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    hand_child = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HandChild)
+    Thread(target=hand_child.serve_forever, daemon=True).start()
+    _CHILD_PORTS["candles"] = hand_child.server_address[1]
+    named = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=named.serve_forever, daemon=True).start()
+    try:
+        cn = http.client.HTTPConnection("127.0.0.1", named.server_address[1], timeout=10)
+        cn.request("GET", "/candles?ticker=A")
+        forwarded = cn.getresponse()
+        forwarded.read()
+        cn.request("GET", "/ping")
+        own = cn.getresponse()
+        own.read()
+        cn.request("GET", "/subsectors.json")
+        filed = cn.getresponse()
+        filed.read()
+        cn.close()
+    finally:
+        _CHILD_PORTS.pop("candles", None)
+        hand_child.shutdown()
+        named.shutdown()
+    head = procs.head(HERE.parent)
+    chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
+        forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
+        and own.getheader("X-Orchard-Code") == _CODE_NAME and filed.getheader("X-Orchard-Code") == _CODE_NAME and bool(head) and _CODE_NAME.startswith(head), (forwarded.getheader("X-Orchard-Code"), own.getheader("X-Orchard-Code"), head))
     chk("the listen queue: 40 new connections at once while the process is busy - none refused, every one answered (the default 5 refused 109 of 200)",
         not refused and len(done) == 40 and all(d.startswith(b"HTTP/1.1 204") for d in done), str((len(refused), len(done), done[:1])))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")

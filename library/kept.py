@@ -51,6 +51,7 @@ _LOCK = threading.Lock()
 _SWEPT = {}                                      # folder -> when it was last swept
 _SWEEP_EVERY = 60.0
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
+MADE = [0]                                       # how many runs this process has had to make from their first candle: what a reply says, so a landing's proof can tell a run read from a run made
 
 
 # ---------------------------------------------------------------- ONE CODE IDENTITY PER DERIVATION (2026-11-04) ------------------------
@@ -263,13 +264,18 @@ def put(key, entry, root=None):
     tmp = p.with_name(p.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
     tmp.write_bytes(zlib.compress(pickle.dumps(entry, protocol=pickle.HIGHEST_PROTOCOL), 1))   # a piece's stages repeat its fills: 4 to 1, 3 ms
     fileio.replace(tmp, p)
+    sweep(d, ".pkl")
+
+
+def sweep(d, ending):
+    """A KEPT FOLDER'S BUDGET: past it the least recently written of its files go."""
     if time.time() - _SWEPT.get(str(d), 0.0) < _SWEEP_EVERY:     # a run of pieces puts hundreds: the folder is read once a minute, never at each
         return
     _SWEPT[str(d)] = time.time()
     files = []
     with os.scandir(d) as it:                                  # the folder read once, each entry's stat once (a glob with two stats a file walked thousands of entries at every put)
         for e in it:
-            if e.name.endswith(".pkl"):
+            if e.name.endswith(ending):
                 st = e.stat()
                 files.append((st.st_mtime, st.st_size, Path(e.path)))
     files.sort(key=lambda x: x[0])
@@ -359,6 +365,7 @@ def piece(key, make, source, first, reach, read_id, end=None, root=None, store=N
             run, held = S.Run.loads(st["run"]), stages[:i + 1]
             break
     if run is None:
+        MADE[0] += 1
         run = make()
     want = [t for t in stage_moments(first, min(int(reach), latest)) if not held or t > held[-1]["at"]]
     tick = lambda k, n, T: D.check()
@@ -436,6 +443,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
         runs = [S.Run.loads(b) for b in entry["runs"]]
     read_before = set(entry["read"]) if runs is not None else set()
     if runs is None:
+        MADE[0] += 1
         runs = make()
 
     def reading():
