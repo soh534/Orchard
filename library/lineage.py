@@ -446,9 +446,9 @@ class LineagePath(_gl.Path):
         self.b0 = b0 if 0 <= b0 < m else None
         self.basej = np.full(m, -1, dtype=np.int64)                  # a held stretch's base close: the candle whose close the weights were set at (-1: none)
         if self.avg == "members" and valid.any():
-            eq = self._held_levels(eq, int(np.argmax(valid)), lambda j: kidx[j] != kidx[j - 1])
+            eq = self._held_levels(eq, int(np.argmax(valid)), np.concatenate([[False], kidx[1:] != kidx[:-1]]))
         elif self.avg == "hold" and self.b0 is not None and eq[self.b0] == eq[self.b0]:
-            eq = self._held_levels(eq, self.b0, lambda j: False)
+            eq = self._held_levels(eq, self.b0, np.zeros(m, dtype=bool))
         self.eq = eq
         self.base = np.full(n, np.nan)
         self.scale = float("nan")
@@ -467,15 +467,15 @@ class LineagePath(_gl.Path):
             self.mbase = np.where(priced, C[:, b0], np.nan)
             self.mref = np.where(priced, 100.0, np.nan)
 
-    def _held_levels(self, eq, b, reforms):
+    def _held_levels(self, eq, b, reform):
         """THE HELD LINE FROM THE CANDLE b ON (2026-11-02): equal weights over the members in force priced at b's close, each member's
-        weight riding its own price (one that stops trading keeps its last close); at a candle j where `reforms(j)` - a new period begins
+        weight riding its own price (one that stops trading keeps its last close); at a candle j where `reform[j]` - a new period begins
         (rebalanced when its members change) - the weights are set equal again at the close before it over the new period's members priced
         there. Before b, the rebalanced levels `eq` as they are; fewer than two members priced at a base: the level stands until the next."""
         Cf, mask = self.last, self.mask
         out = eq.copy()
         m = len(eq)
-        cuts = [j for j in range(b + 1, m) if reforms(j)]               # the candles a new period begins at: each a stretch of its own
+        cuts = (np.flatnonzero(reform[b + 1:]) + b + 1).tolist()           # the candles a new period begins at: each a stretch of its own (A LINE IS STEPPED OVER ITS STRETCHES, NEVER CANDLE BY CANDLE, 2026-11-06: 186,694 calls a moved candle over 84 lines)
         for lo, hi in zip([b + 1] + cuts, cuts + [m]):
             if lo >= hi:
                 continue
@@ -484,7 +484,7 @@ class LineagePath(_gl.Path):
             self.basej[lo:hi] = base
             if rows.sum() >= 2:
                 with np.errstate(invalid="ignore", divide="ignore"):
-                    out[lo:hi] = out[base] * np.mean(Cf[rows][:, lo:hi] / Cf[rows, base][:, None], axis=0)
+                    out[lo:hi] = out[base] * np.mean(Cf[:, lo:hi][rows] / Cf[rows, base][:, None], axis=0)   # the stretch's candles, then its members: never a copy of every member's whole history per stretch
             else:
                 out[lo:hi] = out[base]                                # fewer than two priced at the base: the level stands
             b = base
@@ -516,16 +516,16 @@ class LineagePath(_gl.Path):
             Cprev = np.concatenate([np.full((n, 1), np.nan), Cf[:, :-1]], axis=1)
             Oeff = np.where(O > 0, O, Cprev)                          # a member with no open keeps its last close
             bj = self.basej
-            starts_ = [j for j in range(m) if bj[j] >= 0 and (j == 0 or bj[j] != bj[j - 1])]   # each held stretch: the candles sharing one base close
-            for lo in starts_:
-                hi = lo
-                while hi < m and bj[hi] == bj[lo]:
-                    hi += 1
+            edge = np.flatnonzero(np.concatenate([[True], bj[1:] != bj[:-1]]))   # each held stretch: the candles sharing one base close, from one edge to the next
+            ends_ = np.concatenate([edge[1:], [m]])
+            for lo, hi in zip(edge.tolist(), ends_.tolist()):
+                if bj[lo] < 0:
+                    continue
                 base = int(bj[lo])
                 rows = (mask[:, lo] if self.avg == "members" else mask[:, min(self.b0 + 1, m - 1)]) & (Cf[:, base] > 0)
                 if rows.sum() >= 2:
                     with np.errstate(invalid="ignore", divide="ignore"):
-                        eqo[lo:hi] = self.eq[base] * np.mean(Oeff[rows][:, lo:hi] / Cf[rows, base][:, None], axis=0)
+                        eqo[lo:hi] = self.eq[base] * np.mean(Oeff[:, lo:hi][rows] / Cf[rows, base][:, None], axis=0)
                 else:
                     eqo[lo:hi] = self.eq[base]
         Lo = eqo * self.scale
