@@ -5,7 +5,7 @@ nothing; an allocation applies to the sleeve's own path, so a sleeve not fully i
 the Strategy pane: the same record as one strategy's (what is held at each candle, the equity, the drawdowns, every trade with its
 sleeve, the ledger reconciled to the curve less the interest) and each sleeve's own path beside the mix's.
 
-  A SAVED MIX (library/data/saved_mixes.json beside the saved strategies - paths.MIXES; one reader, one writer, written whole):
+  A SAVED MIX (saved_mixes.json beside the saved strategies - paths.MIXES; one reader, one writer, written whole):
   {name: {"sleeves": [{"name": a saved strategy's name, "allocation": 1.0}, ...], "reset": a candle size (1M: each month) | "never", "borrowing": 0.06}}
   EVERY PAIR OF A SET (2026-11-04): {"pairs": {"universe": a set ({"kind": a universe} or {"list": [ids]}), "n": 50, "size": "1D", "form": "log"}, "reset": ..., "borrowing": ...} in place of
   "sleeves": each pair of the set is a sleeve, allocation 1 / the pairs, one account always in one of its two names by the pair's rule: the first name while the line is above its SMA n, the other while below, at the next open (pair_rules: two plain rules

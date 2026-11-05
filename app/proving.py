@@ -51,9 +51,8 @@ def env(base=None):
     return out
 
 
-def prepare(state, root):
-    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies and mixes and of the checkout's books (a
-    test's save or book never reaches them), its own machine ring. -> the environment that names them."""
+def prepare(state):
+    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies, mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     strat, mixes, bdefs = state / "strategies.json", state / "mixes.json", state / "books_defs"
@@ -67,9 +66,11 @@ def prepare(state, root):
     bdefs.mkdir(parents=True, exist_ok=True)
     for f in bdefs.glob("*.json"):
         f.unlink()
-    for f in (Path(root) / "books").glob("*.json"):
+    for f in paths.BOOKS.glob("*.json"):
         (bdefs / f.name).write_bytes(f.read_bytes())
-    return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(strat), "ORCHARD_MIXES": str(mixes), "ORCHARD_LINES": str(lns), "ORCHARD_BOOKS": str(bdefs),
+    wl = state / "watchlist.txt"
+    wl.write_text(paths.WATCHLIST.read_text(encoding="utf-8") if paths.WATCHLIST.exists() else "", encoding="utf-8")
+    return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(strat), "ORCHARD_MIXES": str(mixes), "ORCHARD_LINES": str(lns), "ORCHARD_BOOKS": str(bdefs), "ORCHARD_WATCHLIST": str(wl),
             "ORCHARD_RING": str(state / "ring_machine")}
 
 
@@ -89,7 +90,7 @@ def standing_env(root, log=print):
     home's (the shared trees linked in), its state written afresh."""
     out = env({})
     link_shared(log)
-    out.update(prepare(STANDING, root))
+    out.update(prepare(STANDING))
     return out
 
 
@@ -202,6 +203,7 @@ def _selftest():
         (root / "library").mkdir()
         (root / "books").mkdir()
         (root / "books" / "b1.json").write_text("{}")
+        was_books, paths.BOOKS = paths.BOOKS, root / "books"
         f = root / "library" / "x.py"
         f.write_text("x = 1\n")
         s1, s1b = code_stamp(root), code_stamp(root)
@@ -210,9 +212,10 @@ def _selftest():
         st = Path(td) / "state"
         (st / "books_defs").mkdir(parents=True)
         (st / "books_defs" / "made_by_a_test.json").write_text("{}")
-        e2 = prepare(st, root)
+        e2 = prepare(st)
+        paths.BOOKS = was_books
         c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == ["b1.json"]
-              and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and e2["ORCHARD_STATE"] == str(st))
+              and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and Path(e2["ORCHARD_WATCHLIST"]).parent == st and e2["ORCHARD_STATE"] == str(st))
     print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied)")
     ok &= c3
     import exchange_time as XT

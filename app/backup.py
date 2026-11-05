@@ -1,19 +1,16 @@
 # -*- coding: utf-8 -*-
-"""THE COPY OF WHAT CANNOT BE MADE AGAIN (2026-11-05: the work safe, 3-2-1 with a tested restore).
+"""THE COPIES OF WHAT CANNOT BE MADE AGAIN (2026-11-05: the work safe, 3-2-1 with a tested restore). Git is the tool: a commit never overwrites an older one, every byte is named by its hash, and a push is the off-machine copy.
 
-  WHAT IS KEPT is what neither the code nor the vendor can give back (SET, each with its reason); everything else on the machine is made again from these. A file is kept because it is named here, so a
-  key, a login or a heavy store cannot arrive by being beside one.
-  THE STORE is git: a bare repository on the other physical disk (DEST), each change one commit. Git is on the machine and is the standard tool for this: a commit never overwrites an older one, every byte is
-  named by its hash (git fsck says whether they still are), and a history goes elsewhere by a push. `latest` beside it is the last copy as plain files.
-  A PASS copies what changed, by size and time, and commits; nothing changed, no commit. A file moving while it is read waits for the next pass. It reads no heavy data and runs at low priority.
+  THE SAVED WORK LIVES IN ITS OWN REPOSITORY (paths.DATA_HOME, E:\\Code\\OrchardData): the app reads and writes it there. A data pass commits what changed, a line per save and never in a save's way, copies in what lives elsewhere (copied_set) and pushes:
+  always to a bare mirror on the other physical disk, and off the machine when SETTINGS says "push": a failed push is an alert, and the save and its commit stand.
+  WHAT IS NOT FOR ANOTHER MACHINE stays on the other disk alone (default_set, the store orchard.git, `latest` the last copy as plain files): the sessions' memory and the exported conversation, the studies' code, and what the vendor and the public tables said at a moment.
+  A file is kept because it is named here, so a key, a login or a heavy store cannot arrive by being beside one: not the broker's folder, the world, the candle archive or the ring.
   A FOLDER OF STATEMENTS IS ONE TAR in the copy (statements/<name>.tar, its bytes a function of its files' names and bytes alone): 25,000 small files cost that disk minutes to write and to list, one at a time (measured 2026-11-05: over 570 s and not done), and git deltas a tar well.
-  THE DRILL (restore, drill): a commit restored into a scratch folder, every file against its hash, and the app's own readers and one strategy's run on the restored files against the same on the machine's. A copy
-  never restored is a hope. The loop runs one a day.
-  THE OFF-MACHINE COPY is one setting: "remote" in SETTINGS, the url to push to after each commit. None: nothing leaves the machine.
+  THE DRILL (drill): the data cloned from its farthest copy into a scratch folder against the repository, the other store restored against `latest`, git's own check of every object, and the app's readers and one saved board's run on the clone against the same on the machine's. A copy never restored is a hope. The loop runs one a day.
   ITS WORD is STATUS: failing() is the alert's sentence, None while copies stand and are fresh.
 
   python backup.py --selftest    the rig, by hand folders
-  python backup.py --once        one pass now      --drill   one drill now      --loop   the machine's child: a pass as work changes, a drill a day      --status"""
+  python backup.py --once        one pass of each now      --drill   one drill now      --loop   the machine's child      --status"""
 import hashlib
 import json
 import os
@@ -29,37 +26,39 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import paths
 
-DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the store's
-STATUS = paths.LOCAL / "supervisor" / "backup.json"     # what the last pass and drill said: read by the alert and the status page
+DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the data's
+STATUS = paths.LOCAL / "supervisor" / "backup.json"     # what the last passes and drill said: read by the alert
 SETTINGS = paths.LOCAL / "supervisor" / "backup_settings.json"
-WORK_EVERY_S = 60                                       # how often the work is looked at: a stat of a few hundred files
-STATEMENTS_EVERY_S = 3600                               # the vendor's statements change with a refresh and are 25,000 files to look at
+DATA_EVERY_S = 15                                       # a save reaches its commit within this
+WORK_EVERY_S = 60
+STATEMENTS_EVERY_S = 3600                               # they change with a refresh and are 25,000 files to read
 DRILL_EVERY_S = 86400
 STALE_S = 3 * STATEMENTS_EVERY_S                        # no pass this long while the loop should run: said as failing
+PUSH_GRACE_S = 600                                      # a push failing this long is an alert: a moment without the network is not
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def _not_heartbeat(p):
     return p.name not in ("round.json", "session.json") and p.suffix != ".log"   # rewritten every round: a heartbeat, never work
 
 
-def _not_lock(p):
-    return p.suffix != ".lock"
-
-
 def _a_script(p):
     return p.suffix in (".py", ".md", ".txt") and p.stat().st_size < 2_000_000   # a study's code and words; its results come back by running it
 
 
+def copied_set():
+    """What lives elsewhere and goes into the data repository as it changes: [(its folder there, the folder on the machine, which of its files, a kind, why it cannot be made again)]."""
+    home = paths.LOCAL.parent                            # the machine's checkout: a version's folder is its code alone
+    return [("copied/state", paths.STATE / "state", _not_heartbeat, "work", "the books' ledgers and the account's: fills that happened once"),
+            ("copied/research", home / "prototyping" / "researcher", None, "work", "the research agent's written results"),
+            ("copied/lab", home / "lab", None, "work", "a person's own workspace")]
+
+
 def default_set():
-    """[(its folder in the copy, the folder on the machine or a file, which of its files, how often, why it cannot be made again)]."""
-    return [("library_data", paths.DATA, _not_lock, "work", "the saved strategies, mixes and lines, and the curated facts, as they stand (several untracked in git)"),
-            ("books", paths.BOOKS, None, "work", "the books' definitions, one untracked in git"),
-            ("state", paths.STATE / "state", _not_heartbeat, "work", "the books' ledgers and the account's: fills that happened once"),
-            ("researcher", paths.ROOT / "prototyping" / "researcher", None, "work", "the research agent's written results, untracked"),
-            ("lab", paths.ROOT / "lab", None, "work", "a person's own workspace"),
-            ("studies", paths.LOCAL / "studies", _a_script, "work", "the studies' code and words, outside git"),
-            ("conversation", paths.LOCAL / "investing_conversation.txt", None, "work", "the exported conversation"),
-            ("memory", Path.home() / ".claude" / "projects" / "E--Code-Orchard" / "memory", None, "work", "the sessions' memory of decisions"),
+    """What stays on the other disk alone."""
+    return [("studies", paths.LOCAL / "studies", _a_script, "work", "the studies' code and words, outside git"),
+            ("conversation", paths.LOCAL / "investing_conversation.txt", None, "work", "the exported conversation: personal, so no further than this disk until said"),
+            ("memory", Path.home() / ".claude" / "projects" / "E--Code-Orchard" / "memory", None, "work", "the sessions' memory of decisions: personal, the same"),
             ("index_list", paths.INDEX_LIST, None, "statements", "the S&P list as the public tables said it, each reply under its revision: a table never says its past again"),
             ("ingest", paths.INGEST, None, "statements", "the split feed and its check as they came"),
             ("reference", paths.REF, None, "statements", "what the vendor said of each name, each statement with its moment: the vendor answers only for today")]
@@ -110,15 +109,28 @@ def unpack(tar_path, into):
         tar.extractall(into, filter="data")
 
 
+GIT = ["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.safecrlf=false", "-c", "core.protectNTFS=false", "-c", "safe.directory=*"]   # the vendor has a ticker CON: a name git refuses on Windows by default
+
+
+def _run(args, env=None, check=True, what=None):
+    e = dict(os.environ, GIT_AUTHOR_NAME="orchard backup", GIT_AUTHOR_EMAIL="backup@orchard", GIT_COMMITTER_NAME="orchard backup", GIT_COMMITTER_EMAIL="backup@orchard", **(env or {}))
+    r = subprocess.run(GIT + list(args), env=e, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    if check and r.returncode != 0:
+        raise RuntimeError("git %s: %s" % (what or args[0], (r.stderr or r.stdout).strip()[-400:]))
+    return r
+
+
 def _git(dest, *args, work=None, check=True, env_more=None):
-    e = dict(os.environ, GIT_DIR=str(Path(dest) / "orchard.git"), GIT_AUTHOR_NAME="orchard backup", GIT_AUTHOR_EMAIL="backup@orchard", GIT_COMMITTER_NAME="orchard backup", GIT_COMMITTER_EMAIL="backup@orchard", **(env_more or {}))
+    """A git command on the other disk's store."""
+    e = dict(env_more or {}, GIT_DIR=str(Path(dest) / "orchard.git"))
     if work is not None:
         e["GIT_WORK_TREE"] = str(work)
-    r = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.safecrlf=false", "-c", "core.protectNTFS=false", "-c", "safe.directory=*", *args], env=e, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if check and r.returncode != 0:
-        raise RuntimeError("git %s: %s" % (args[0], (r.stderr or r.stdout).strip()[-400:]))
-    return r
+    return _run(args, e, check)
+
+
+def _in(repo, *args, check=True):
+    """A git command in a repository with a work tree."""
+    return _run(("-C", str(repo)) + args, check=check, what=args[0])
 
 
 def _init(dest):
@@ -136,55 +148,95 @@ def _same(src, dst):
     return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
 
 
-def run_pass(entries=None, dest=None, kinds=("work", "statements"), settings=None):
-    """One pass: what changed copied to `latest` and committed, a file of the kinds looked at and gone from the machine gone from `latest` (its history stays). -> {commit: its hash or None for nothing new, files, changed, gone, moving}."""
-    entries, dest = default_set() if entries is None else entries, Path(DEST if dest is None else dest)
-    _init(dest)
-    latest = dest / "latest"
+def _sync(entries, kinds, root):
+    """The named files into a folder, a file gone from the machine gone from it, a file moving while it is read left for the next pass (it comes whole). -> (how many there are, changed, gone, moving)."""
+    root = Path(root)
     want = _files([e for e in entries if e[3] != "statements"], kinds)
     changed, moving = 0, []
     for name, src, keep, kind, _why in entries:
         if kind == "statements" and kind in kinds and src.exists():
-            changed += 1 if _pack(src, keep, latest / "statements" / (name + ".tar")) else 0
+            changed += 1 if _pack(src, keep, root / "statements" / (name + ".tar")) else 0
     for rel, src in want.items():
-        dst = latest / rel
+        dst = root / rel
         if _same(src, dst):
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         before = src.stat()
         tmp = dst.with_name(dst.name + ".copying")
         shutil.copy2(src, tmp)
-        if src.stat().st_mtime_ns != before.st_mtime_ns:      # it moved while it was read: the next pass takes it whole
+        if src.stat().st_mtime_ns != before.st_mtime_ns:
             tmp.unlink()
             moving.append(rel)
             continue
         os.replace(tmp, dst)
         changed += 1
-    tops = {name for name, _s, _k, kind, _w in entries if kind in kinds and kind != "statements"}
     gone = 0
-    for top in tops:
-        root = latest / top
-        for dirpath, _dirnames, filenames in os.walk(root):
+    for name, _s, _k, kind, _w in entries:
+        if kind not in kinds or kind == "statements":
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root / name):
             for f in filenames:
                 p = Path(dirpath) / f
-                if p.relative_to(latest).as_posix() not in want and (p.name not in moving):
+                if p.relative_to(root).as_posix() not in want:
                     p.unlink()
                     gone += 1
-    if not changed and not gone and (dest / "orchard.git" / "refs" / "heads" / "main").exists():
-        return {"commit": None, "files": len(want), "changed": 0, "gone": 0, "moving": moving}   # nothing to ask git, each minute
+    return len(want), changed, gone, moving
+
+
+def run_pass(entries=None, dest=None, kinds=("work", "statements")):
+    """One pass of what stays on the other disk: what changed copied to `latest` and committed. -> {commit: its hash or None for nothing new, files, changed, gone, moving}."""
+    entries, dest = default_set() if entries is None else entries, Path(DEST if dest is None else dest)
+    _init(dest)
+    latest = dest / "latest"
+    n, changed, gone, moving = _sync(entries, kinds, latest)
+    has_head = (dest / "orchard.git" / "refs" / "heads" / "main").exists()
+    if not changed and not gone and has_head:
+        return {"commit": None, "files": n, "changed": 0, "gone": 0, "moving": moving}   # nothing to ask git, each minute
     _git(dest, "add", "-A", work=latest)
-    if _git(dest, "diff", "--cached", "--quiet", work=latest, check=False).returncode == 0 and (dest / "orchard.git" / "refs" / "heads" / "main").exists():
-        return {"commit": None, "files": len(want), "changed": changed, "gone": gone, "moving": moving}
+    if _git(dest, "diff", "--cached", "--quiet", work=latest, check=False).returncode == 0 and has_head:
+        return {"commit": None, "files": n, "changed": changed, "gone": gone, "moving": moving}
     _git(dest, "commit", "--allow-empty", "--no-gpg-sign", "-q", "-m", "%s: %d changed, %d gone" % (time.strftime("%Y-%m-%d %H:%M:%S"), changed, gone), work=latest)
-    sha = _git(dest, "rev-parse", "HEAD").stdout.strip()
-    remote = (_read(SETTINGS if settings is None else settings) or {}).get("remote")
-    if remote:
-        _git(dest, "push", "-q", remote, "main")
-    return {"commit": sha, "files": len(want), "changed": changed, "gone": gone, "moving": moving}
+    return {"commit": _git(dest, "rev-parse", "HEAD").stdout.strip(), "files": n, "changed": changed, "gone": gone, "moving": moving}
+
+
+def _pushes(settings=None):
+    return bool((_read(SETTINGS if settings is None else settings) or {}).get("push"))
+
+
+def data_pass(home=None, entries=None, dest=None, settings=None):
+    """One pass of the data repository: what lives elsewhere copied in, what changed committed, the mirror on the other disk brought up, and the origin when a word says so. A failed push is returned, never raised: the save and its commit stand. -> {commit, files, push_error}."""
+    home, dest = Path(paths.DATA_HOME if home is None else home), Path(DEST if dest is None else dest)
+    if not (home / ".git").exists():
+        raise RuntimeError("%s is not the data repository" % home)
+    n = _sync(copied_set() if entries is None else entries, ("work",), home)[0]
+    commit = None
+    said = _in(home, "status", "--porcelain").stdout
+    if said.strip():
+        _in(home, "add", "-A")
+        names = [ln[3:].strip() for ln in said.splitlines()]
+        _run(("-C", str(home), "commit", "--no-gpg-sign", "-q", "-m", "%s: %s%s" % (time.strftime("%Y-%m-%d %H:%M:%S"), ", ".join(names[:4]), " and %d more" % (len(names) - 4) if len(names) > 4 else "")), what="commit")
+        commit = _in(home, "rev-parse", "HEAD").stdout.strip()
+    head = _in(home, "rev-parse", "--verify", "-q", "main", check=False).stdout.strip()
+    if not head:
+        return {"commit": None, "files": n, "push_error": None}
+    mirror = dest / "orchard_data.git"
+    if not (mirror / "HEAD").exists():
+        dest.mkdir(parents=True, exist_ok=True)
+        _run(("init", "--bare", "-q", "--initial-branch=main", str(mirror)))
+    if _run(("--git-dir", str(mirror), "rev-parse", "--verify", "-q", "main"), check=False).stdout.strip() != head:
+        _in(home, "push", "-q", str(mirror), "main")
+    push_error = None
+    if _pushes(settings):
+        r = _in(home, "rev-list", "--count", "origin/main..main", check=False)
+        if r.returncode != 0 or r.stdout.strip() != "0":
+            p = _in(home, "push", "-q", "origin", "main", check=False)
+            if p.returncode != 0:
+                push_error = (p.stderr or p.stdout).strip()[-300:]
+    return {"commit": commit, "files": n, "push_error": push_error}
 
 
 def restore(into, rev="HEAD", dest=None):
-    """A commit's files written into a folder, nothing else touched. -> its commit's hash."""
+    """A commit of the other disk's store written into a folder, nothing else touched. -> its commit's hash."""
     dest, into = Path(DEST if dest is None else dest), Path(into)
     into.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as t:
@@ -203,7 +255,14 @@ def _sha(p):
 
 def _tree(root):
     root = Path(root)
-    return {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for f in filenames:
+            if not f.endswith((".lock", ".copying")):
+                p = Path(dirpath) / f
+                out[p.relative_to(root).as_posix()] = p
+    return out
 
 
 def compare(a, b):
@@ -211,13 +270,6 @@ def compare(a, b):
     fa, fb = _tree(a), _tree(b)
     out = ["only in the first: " + k for k in sorted(set(fa) - set(fb))] + ["only in the second: " + k for k in sorted(set(fb) - set(fa))]
     return out + ["differs: " + k for k in sorted(set(fa) & set(fb)) if _sha(fa[k]) != _sha(fb[k])]
-
-
-def restored_env(root):
-    """The environment that points the app's readers at restored files."""
-    root = Path(root)
-    return {"ORCHARD_STRATEGIES": str(root / "library_data" / paths.STRATEGIES.name), "ORCHARD_MIXES": str(root / "library_data" / paths.MIXES.name), "ORCHARD_LINES": str(root / "library_data" / paths.LINES.name),
-            "ORCHARD_BOOKS": str(root / "books"), "ORCHARD_STATE": str(root)}
 
 
 def reading():
@@ -233,7 +285,7 @@ def reading():
     digest = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True, default=str).encode()).hexdigest()[:16]
     saved, ledgers = SS.every(), {}
     for p in sorted(paths.books_dir().rglob("*")) if paths.books_dir().exists() else []:
-        if p.is_file():
+        if p.is_file() and _not_heartbeat(p):
             ledgers[p.relative_to(paths.books_dir()).as_posix()] = _sha(p)
     out = {"strategies": digest(saved), "mixes": digest(MX.every()), "lines": digest(LN.every()), "books": digest(list(BK.book_rules())), "ledgers": digest(ledgers), "strategies held": len(saved), "ledger files": len(ledgers)}
     picks = sorted(n for n, r in saved.items() if isinstance(r.get("spec"), str) and r["spec"].startswith("rule:") and r.get("board"))     # a saved board: its run is a second over a handful of names
@@ -250,29 +302,38 @@ def _reading_of(env_more):
     import proving
     with tempfile.TemporaryDirectory() as kept:
         e = dict(proving.env(), ORCHARD_KEPT=kept, **env_more)
-        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--reading"], env=e, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--reading"], env=e, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("the reading: %s" % (r.stderr or r.stdout).strip()[-400:])
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
-def drill(dest=None):
-    """THE RESTORE, TESTED: the newest commit restored into a scratch folder against `latest` byte for byte, git's own check of every object, and what the app reads from the restored files against what it reads from the machine's. -> {commit, files, differs, fsck, reading}; raises on a failure."""
-    dest = Path(DEST if dest is None else dest)
+def drill(dest=None, home=None, settings=None):
+    """THE RESTORE, TESTED: the data cloned from its farthest copy into a scratch folder against the repository byte for byte; the other store's newest commit against `latest`; git's own check of every object in both; and what the app reads from the clone against what it reads from the machine's. -> {commit, files, from, reading}; raises on a failure."""
+    dest, home = Path(DEST if dest is None else dest), Path(paths.DATA_HOME if home is None else home)
     t0 = time.time()
-    fsck = _git(dest, "fsck", "--no-progress", check=False)
-    if fsck.returncode != 0:
-        raise RuntimeError("git fsck: %s" % (fsck.stderr or fsck.stdout).strip()[-400:])
+    for fsck in (_git(dest, "fsck", "--no-progress", check=False), _in(home, "fsck", "--no-progress", check=False)):
+        if fsck.returncode != 0:
+            raise RuntimeError("git fsck: %s" % (fsck.stderr or fsck.stdout).strip()[-400:])
+    far = _in(home, "remote", "get-url", "origin").stdout.strip() if _pushes(settings) else str(dest / "orchard_data.git")
     with tempfile.TemporaryDirectory() as t:
-        sha = restore(t, dest=dest)
-        differs = compare(t, dest / "latest")
+        store = Path(t) / "store"
+        restore(store, dest=dest)
+        differs = compare(store, dest / "latest")
         if differs:
-            raise RuntimeError("the restored commit differs from the latest copy: %s" % "; ".join(differs[:5]))
-        files = len(_tree(t))
-        read_copy, read_machine = _reading_of(restored_env(t)), _reading_of({})
+            raise RuntimeError("the store's newest commit differs from the latest copy: %s" % "; ".join(differs[:5]))
+        clone = Path(t) / "clone"
+        _run(("clone", "-q", far, str(clone)), what="clone")
+        if _in(clone, "rev-parse", "HEAD").stdout.strip() != _in(home, "rev-parse", "HEAD").stdout.strip():
+            raise RuntimeError("%s is behind the repository" % far)
+        differs = [d for d in compare(clone, home) if not d.endswith((".lock", ".copying"))]
+        if differs and not _in(home, "status", "--porcelain").stdout.strip():
+            raise RuntimeError("the clone differs from the repository: %s" % "; ".join(differs[:5]))
+        files = len(_tree(clone))
+        read_copy, read_machine = _reading_of({"ORCHARD_DATA": str(clone), "ORCHARD_STATE": str(clone / "copied")}), _reading_of({})
     if read_copy != read_machine:
         raise RuntimeError("the restored files read differently: %s against %s" % (read_copy, read_machine))
-    return {"commit": sha, "files": files, "reading": read_copy, "seconds": round(time.time() - t0, 1)}
+    return {"commit": _in(home, "rev-parse", "HEAD").stdout.strip(), "files": files, "from": far, "reading": read_copy, "seconds": round(time.time() - t0, 1)}
 
 
 def _read(path):
@@ -295,25 +356,45 @@ def _said(path=None, **fields):
 def failing(path=None, now=None):
     """THE ALERT'S SENTENCE: None while copies stand and are fresh."""
     d = _read(STATUS if path is None else path)
+    now = time.time() if now is None else now
     if d is None:
         return "no copy has been made on this machine"
+    if d.get("data_error"):
+        return "the saved work's last commit failed at %s: %s" % (d.get("data_error_at"), d["data_error"])
     if d.get("error"):
         return "the last copy failed at %s: %s" % (d.get("error_at"), d["error"])
     if d.get("drill_error"):
         return "the last restore drill failed at %s: %s" % (d.get("drill_error_at"), d["drill_error"])
-    age = (time.time() if now is None else now) - float(d.get("ok_ts") or 0)
-    return "no copy for %d minutes" % (age // 60) if age > STALE_S else None
+    if d.get("push_error") and now - float(d.get("push_since") or now) > PUSH_GRACE_S:
+        return "the saved work has not reached its origin for %d minutes (each save stands and is committed here): %s" % ((now - float(d["push_since"])) // 60, d["push_error"])
+    for when in ("ok_ts", "data_ok_ts"):
+        if now - float(d.get(when) or 0) > STALE_S:
+            return "no copy for %d minutes" % ((now - float(d.get(when) or 0)) // 60)
+    return None
 
 
-def pass_said(kinds=("work", "statements"), entries=None, dest=None, status=None, settings=None):
-    """One pass, its word kept: a failure is said, never raised, so the loop lives to try again and the alert stands until a pass succeeds."""
+def pass_said(kinds=("work", "statements"), entries=None, dest=None, status=None):
+    """One pass of the other disk's store, its word kept: a failure is said, never raised, so the loop lives to try again and the alert stands until a pass succeeds."""
     try:
-        r = run_pass(entries, dest, kinds, settings)
+        r = run_pass(entries, dest, kinds)
     except Exception as ex:
         return _said(status, error="%s: %s" % (type(ex).__name__, str(ex)[:400]), error_at=time.strftime("%Y-%m-%d %H:%M:%S"))
     fields = {"error": None, "ok_ts": time.time(), "ok_at": time.strftime("%Y-%m-%d %H:%M:%S"), "files": r["files"]}
     if r["commit"]:
-        fields.update(commit=r["commit"], commit_at=time.strftime("%Y-%m-%d %H:%M:%S"), changed=r["changed"], gone=r["gone"])
+        fields.update(commit=r["commit"], commit_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+    return _said(status, **fields)
+
+
+def data_said(home=None, entries=None, dest=None, status=None, settings=None):
+    """One data pass, its word kept."""
+    try:
+        r = data_pass(home, entries, dest, settings)
+    except Exception as ex:
+        return _said(status, data_error="%s: %s" % (type(ex).__name__, str(ex)[:400]), data_error_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+    was = _read(STATUS if status is None else status) or {}
+    fields = {"data_error": None, "data_ok_ts": time.time(), "data_ok_at": time.strftime("%Y-%m-%d %H:%M:%S"), "data_files": r["files"], "push_error": r["push_error"], "push_since": (was.get("push_since") or time.time()) if r["push_error"] else None}
+    if r["commit"]:
+        fields.update(data_commit=r["commit"], data_commit_at=time.strftime("%Y-%m-%d %H:%M:%S"))
     return _said(status, **fields)
 
 
@@ -322,7 +403,7 @@ def drill_said(dest=None, status=None):
         r = drill(dest)
     except Exception as ex:
         return _said(status, drill_error="%s: %s" % (type(ex).__name__, str(ex)[:600]), drill_error_at=time.strftime("%Y-%m-%d %H:%M:%S"))
-    return _said(status, drill_error=None, drill_at=time.strftime("%Y-%m-%d %H:%M:%S"), drill_commit=r["commit"], drill_files=r["files"], drill_seconds=r["seconds"], drill_reading=r["reading"])
+    return _said(status, drill_error=None, drill_at=time.strftime("%Y-%m-%d %H:%M:%S"), drill_commit=r["commit"], drill_files=r["files"], drill_from=r["from"], drill_seconds=r["seconds"], drill_reading=r["reading"])
 
 
 def _below_normal():
@@ -335,23 +416,26 @@ def _below_normal():
 
 
 def loop():
-    """The machine's child: the work looked at each WORK_EVERY_S, the statements each STATEMENTS_EVERY_S, a drill each DRILL_EVERY_S, the drill in a process of its own so what it imports never stays."""
+    """The machine's child: the saved work each DATA_EVERY_S, the other disk's work each WORK_EVERY_S and its statements each STATEMENTS_EVERY_S, a drill each DRILL_EVERY_S in a process of its own so what it imports never stays."""
     _below_normal()
-    last_st = last_drill = 0.0
+    last_work = last_st = last_drill = 0.0
     d = _read(STATUS)
     if d and d.get("drill_at"):
         last_drill = time.mktime(time.strptime(d["drill_at"], "%Y-%m-%d %H:%M:%S"))
     while True:
         now = time.time()
-        said = pass_said(("work",))
-        if now - last_st >= STATEMENTS_EVERY_S and not said.get("error"):
-            said = pass_said(("statements",))
-            if not said.get("error"):
-                last_st = now
-        if now - last_drill >= DRILL_EVERY_S and not said.get("error"):
-            subprocess.run([sys.executable, str(Path(__file__).resolve()), "--drill"], stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        said = data_said()
+        if now - last_work >= WORK_EVERY_S:
+            said = pass_said(("work",))                  # the work first and alone: a first copy of the statements never holds it back
+            last_work = now
+            if now - last_st >= STATEMENTS_EVERY_S and not said.get("error"):
+                said = pass_said(("statements",))
+                if not said.get("error"):
+                    last_st = now
+        if now - last_drill >= DRILL_EVERY_S and not said.get("error") and not said.get("data_error"):
+            subprocess.run([sys.executable, str(Path(__file__).resolve()), "--drill"], stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
             last_drill = now
-        time.sleep(WORK_EVERY_S)
+        time.sleep(DATA_EVERY_S)
 
 
 def _selftest():
@@ -377,16 +461,16 @@ def _selftest():
         (said_dir / "CON.json").write_bytes(b'{"a word": "a name Windows reserves"}')
         (said_dir / "x" / "y.json").write_bytes(b"[1]")
         entries = [("w", work, lambda p: p.suffix not in (".log", ".pem"), "work", "x"), ("s", said_dir, None, "statements", "y")]
-        r1 = run_pass(entries, dest, settings=settings)
+        r1 = run_pass(entries, dest)
         chk("a first pass commits what is named, the file beside it and a key among it not", r1["commit"] and sorted(_tree(dest / "latest")) == ["statements/s.tar", "w/a.json", "w/sub/b.txt"], sorted(_tree(dest / "latest")))
-        r2 = run_pass(entries, dest, settings=settings)
+        r2 = run_pass(entries, dest)
         chk("nothing changed, no commit", r2["commit"] is None, r2)
         time.sleep(1.1)
         (work / "a.json").write_bytes(b'{"a": 2}\r\n')
-        r3 = run_pass(entries, dest, ("work",), settings)
+        r3 = run_pass(entries, dest, ("work",))
         chk("a change is a new commit, the older one still there; a kind not looked at stays as it stood", r3["commit"] and r3["commit"] != r1["commit"] and (dest / "latest" / "statements" / "s.tar").exists(), r3)
         (work / "sub" / "b.txt").unlink()
-        r4 = run_pass(entries, dest, settings=settings)
+        r4 = run_pass(entries, dest)
         old, new = t / "old", t / "new"
         restore(old, r1["commit"], dest)
         restore(new, "HEAD", dest)
@@ -396,38 +480,69 @@ def _selftest():
         chk("a folder of statements comes back from its tar to the byte, a name Windows reserves included", not compare(said_dir, t / "said_back"), compare(said_dir, t / "said_back"))
         time.sleep(1.1)
         os.utime(said_dir / "x" / "y.json")
-        chk("a statement rewritten with the same bytes is no change: the tar is a function of names and bytes", run_pass(entries, dest, ("statements",), settings)["commit"] is None)
+        chk("a statement rewritten with the same bytes is no change: the tar is a function of names and bytes", run_pass(entries, dest, ("statements",))["commit"] is None)
         (said_dir / "x" / "y.json").write_bytes(b"[2]")
-        chk("a statement changed is a new commit", run_pass(entries, dest, ("statements",), settings)["commit"])
+        chk("a statement changed is a new commit", run_pass(entries, dest, ("statements",))["commit"])
         restore(new, "HEAD", dest)
         (new / "w" / "a.json").write_bytes(b"bent")
         chk("compare says what differs and what is only on one side", compare(new, dest / "latest") == ["differs: w/a.json"], compare(new, dest / "latest"))
         chk("git's own check of every object passes", _git(dest, "fsck", "--no-progress", check=False).returncode == 0)
-        said = pass_said(("work",), entries, dest, status, settings)
-        chk("a pass said: fresh and no alert", failing(status) is None and said.get("ok_ts"), said)
+
+        origin = t / "origin.git"
+        _run(("init", "--bare", "-q", "--initial-branch=main", str(origin)))
+        home = t / "OrchardData"
+        _run(("clone", "-q", str(origin), str(home)), check=False)
+        _in(home, "checkout", "-q", "-b", "main", check=False)
+        (home / "saved.json").write_bytes(b'{"mine": 1}\n')
+        (home / "saved.json.lock").write_bytes(b"")
+        (home / ".gitignore").write_bytes(b"*.lock\n*.copying\n")
+        ledgers = t / "ledgers"
+        ledgers.mkdir()
+        (ledgers / "fills.jsonl").write_bytes(b'{"fill": 1}\n')
+        copied = [("copied/state", ledgers, None, "work", "z")]
+        disk = t / "disk3"
+        origin_head = lambda: _run(("--git-dir", str(origin), "rev-parse", "--verify", "-q", "main"), check=False).stdout.strip()
+        mirror_head = lambda: _run(("--git-dir", str(disk / "orchard_data.git"), "rev-parse", "--verify", "-q", "main"), check=False).stdout.strip()
+        d1 = data_pass(home, copied, disk, settings)
+        chk("a data pass commits the save and what lives elsewhere, and brings the mirror up", d1["commit"] and mirror_head() == d1["commit"] and (home / "copied" / "state" / "fills.jsonl").exists() and "saved.json" in _in(home, "ls-files").stdout and "lock" not in _in(home, "ls-files").stdout, d1)
+        chk("with no word, nothing goes to the origin", origin_head() == "" and not _pushes(settings), origin_head())
+        chk("nothing changed, no commit", data_pass(home, copied, disk, settings)["commit"] is None)
+        settings.write_text(json.dumps({"push": True}), encoding="utf-8")
+        d2 = data_pass(home, copied, disk, settings)
+        chk("on a word the commits reach the origin", origin_head() == d1["commit"] and d2["push_error"] is None, (origin_head(), d2))
+        (home / "saved.json").write_bytes(b'{"mine": 2}\n')
+        moved = t / "origin_away.git"
+        origin.rename(moved)
+        said = data_said(home, copied, disk, status, settings)
+        c3 = said.get("data_commit")
+        chk("a failed push is said, the save and its commit stand, the mirror has it", said.get("push_error") and (home / "saved.json").read_bytes() == b'{"mine": 2}\n' and c3 and mirror_head() == c3 and said.get("data_error") is None, said)
+        run_ok = pass_said(("work",), entries, dest, status)
+        chk("...and is no alert for a moment without the network", failing(status) is None, (failing(status), run_ok.get("error")))
+        chk("...and is one when it lasts", "has not reached its origin" in (failing(status, now=time.time() + PUSH_GRACE_S + 60) or ""), failing(status, now=time.time() + PUSH_GRACE_S + 60))
+        moved.rename(origin)
+        said = data_said(home, copied, disk, status, settings)
+        chk("the next pass that can push does, and the alert goes", origin_head() == c3 and not said.get("push_error") and failing(status) is None, (origin_head(), said.get("push_error")))
+        clone = t / "clone"
+        _run(("clone", "-q", str(origin), str(clone)))
+        chk("a clone of the origin is the repository to the byte", not compare(clone, home), compare(clone, home))
         chk("no copy for too long is an alert", "no copy" in (failing(status, now=time.time() + STALE_S + 60) or ""))
         blocked = t / "afile"
         blocked.write_text("a file where the disk should be", encoding="utf-8")
-        said = pass_said(("work",), entries, blocked, status, settings)
+        said = pass_said(("work",), entries, blocked, status)
         chk("a pass that fails is said, not raised, and the alert stands", said.get("error") and "failed" in (failing(status) or ""), said)
-        pass_said(("work",), entries, dest, status, settings)
+        pass_said(("work",), entries, dest, status)
         chk("the next pass that succeeds clears it", failing(status) is None, failing(status))
+        said = data_said(t / "no_repo", copied, disk, status, settings)
+        chk("a data folder that is no repository is an alert", said.get("data_error") and "saved work" in (failing(status) or ""), said)
         chk("a machine with no word yet says so", failing(t / "none.json") == "no copy has been made on this machine")
+        data_said(home, copied, disk, status, settings)
         _said(status, drill_error="a bent copy", drill_error_at="now")
         chk("a failed drill is an alert too", "drill failed" in (failing(status) or ""))
-        far = t / "elsewhere.git"
-        subprocess.run(["git", "init", "--bare", "-q", "--initial-branch=main", str(far)], check=True, stdin=subprocess.DEVNULL)
-        r5 = run_pass(entries, dest, settings=settings)
-        chk("with no remote set, nothing is pushed", r5["commit"] is None and not (far / "refs" / "heads" / "main").exists())
-        settings.write_text(json.dumps({"remote": str(far)}), encoding="utf-8")
-        (work / "a.json").write_bytes(b'{"a": 3}\r\n')
-        os.utime(work / "a.json", (time.time() + 5, time.time() + 5))
-        r6 = run_pass(entries, dest, settings=settings)
-        got = subprocess.run(["git", "-c", "safe.directory=*", "--git-dir", str(far), "rev-parse", "main"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
-        chk("the off-machine copy is one setting: named, each commit goes there", r6["commit"] and got == r6["commit"], (r6, got))
-    names = [e[0] for e in default_set()]
-    chk("the set names nothing heavy and no login: not the candle archive, the world, the ring, the broker's folder, the environment", not any(str(e[1]).lower().endswith(("candles_archive", "world", "ring", "ibkr", ".env", "derived")) for e in default_set()) and {"library_data", "books", "state"} <= set(names), names)
-    chk("every thing kept says why it cannot be made again", all(e[4] for e in default_set()))
+    every = default_set() + copied_set()
+    names = [e[0] for e in every]
+    chk("the sets name nothing heavy and no login: not the candle archive, the world, the ring, the broker's folder, the environment", not any(str(e[1]).lower().endswith(("candles_archive", "world", "ring", "ibkr", ".env", "derived")) for e in every) and {"copied/state", "memory"} <= set(names), names)
+    chk("what is personal stays off the origin's set", not any(n in ("memory", "conversation") for n, *_r in copied_set()))
+    chk("every thing kept says why it cannot be made again", all(e[4] for e in every))
     print("RESULT:", "ALL PASS" if not fails else "FAIL %d" % len(fails))
     return not fails
 
@@ -438,6 +553,7 @@ if __name__ == "__main__":
     if "--reading" in sys.argv:
         print(json.dumps(reading()))
     elif "--once" in sys.argv:
+        print(json.dumps(data_said(), indent=1))
         print(json.dumps(pass_said(), indent=1))
         sys.exit(1 if failing() else 0)
     elif "--drill" in sys.argv:

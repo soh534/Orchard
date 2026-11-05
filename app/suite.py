@@ -199,7 +199,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         timeout = suite_cap(measured())
     if standing:                                                 # THE STANDING PROVING SERVER: its state written afresh, then the steps on it once it runs this code at this moment
         port = proving.PORT
-        proving.prepare(proving.STANDING, ROOT)
+        proving.prepare(proving.STANDING)
         now_ms = standing_ready(port, log)
         if now_ms is None:
             return False
@@ -212,7 +212,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         env = proving.env()                                      # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
         proving.link_shared(log)
         now_ms = int(env["ORCHARD_NOW"])
-        env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or paths.verify_state(ROOT)), ROOT))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
+        env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or paths.verify_state(ROOT))))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
         env["PYTHONIOENCODING"] = "utf-8"
         slog = open(server_log, "ab")
         srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,

@@ -1,10 +1,9 @@
-"""YOUR SAVED STRATEGIES (2026-10-15) - library/data/saved_strategies_5.json (paths.STRATEGIES) beside the watchlist; one reader and one writer. A
+"""YOUR SAVED STRATEGIES (2026-10-15) - saved_strategies_5.json in a person's own repository (paths.STRATEGIES, paths.DATA_HOME); one reader and one writer. A
 saved strategy is a recipe that rebuilds itself on any chart: its buy and sell lines, each row naming its line by what it computes (a spec:
 an indicator's, or the candle's part on its security and candles - close~s/1D - and where it is read: at one moment - its offset or at entry - or the highest / lowest of its last n or since entry), each line's execution and a sell line's share, the unclear minute, costs, where it lives (on), and the indicators its
 rows read as the page defines them (each beside its spec - the one identity: adding the recipe reuses a chip on the chart that computes the
 same line). A name is one strategy: saving under a name replaces it. The file is written whole (fileio) and reaches GitHub when it is
-committed, as the watchlist does. One list for the machine: the live and the dev server read and write the live
-checkout's file; a test server (the suite's, the gate's) is given a throwaway copy of it (paths.STRATEGIES).
+committed by the machine as it changes (app/backup.py). The live server reads and writes it there; a dev server and a test server (the suite's, the gate's) each work on a copy of their own (2026-11-05).
 
   every(path=None)               {name: recipe}, in name order
   save(name, recipe, path=None)  -> all
