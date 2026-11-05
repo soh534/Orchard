@@ -24,6 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
+import fileio
 import paths
 
 DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the data's
@@ -78,7 +79,7 @@ def _files(entries, kinds):
             dirnames[:] = [d for d in dirnames if d not in ("__pycache__", ".git")]
             for f in filenames:
                 p = Path(dirpath) / f
-                if keep is None or keep(p):
+                if (keep is None or keep(p)) and not fileio.in_flight(p):   # a write under way is not a saved fact: the file it becomes comes in its own pass
                     out[name + "/" + p.relative_to(src).as_posix()] = p
     return out
 
@@ -92,7 +93,7 @@ def _pack(src, keep, into):
             dirnames.sort()
             for f in sorted(filenames):
                 p = Path(dirpath) / f
-                if keep is None or keep(p):
+                if (keep is None or keep(p)) and not fileio.in_flight(p):
                     info = tarfile.TarInfo(p.relative_to(src).as_posix())
                     info.size = p.stat().st_size
                     with open(p, "rb") as fh:
@@ -150,7 +151,7 @@ def _same(src, dst):
 
 
 def _sync(entries, kinds, root):
-    """The named files into a folder, a file gone from the machine gone from it, a file moving while it is read left for the next pass (it comes whole). -> (how many there are, changed, gone, moving)."""
+    """The named files into a folder, a file gone from the machine gone from it, a file moving while it is read - or gone between the listing and its read - left for the next pass (it comes whole, or not at all). -> (how many there are, changed, gone, moving)."""
     root = Path(root)
     want = _files([e for e in entries if e[3] != "statements"], kinds)
     changed, moving = 0, []
@@ -159,13 +160,19 @@ def _sync(entries, kinds, root):
             changed += 1 if _pack(src, keep, root / "statements" / (name + ".tar")) else 0
     for rel, src in want.items():
         dst = root / rel
-        if _same(src, dst):
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        before = src.stat()
         tmp = dst.with_name(dst.name + ".copying")
-        shutil.copy2(src, tmp)
-        if src.stat().st_mtime_ns != before.st_mtime_ns:
+        try:
+            if _same(src, dst):
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            before = src.stat()
+            shutil.copy2(src, tmp)
+            after = src.stat()
+        except FileNotFoundError:                        # gone since the listing: its owner took it away (a rename, a delete); the next pass lists what is there
+            tmp.unlink(missing_ok=True)
+            moving.append(rel)
+            continue
+        if after.st_mtime_ns != before.st_mtime_ns:
             tmp.unlink()
             moving.append(rel)
             continue
@@ -507,6 +514,7 @@ def _selftest():
         ledgers = t / "ledgers"
         ledgers.mkdir()
         (ledgers / "fills.jsonl").write_bytes(b'{"fill": 1}\n')
+        (ledgers / "fills.jsonl.77.88.tmp").write_bytes(b'{"fi')                       # a write under way beside it (fileio._tmp's name)
         copied = [("copied/state", ledgers, None, "work", "z")]
         disk = t / "disk3"
         origin_head = lambda: _run(("--git-dir", str(origin), "rev-parse", "--verify", "-q", "main"), check=False).stdout.strip()
@@ -514,7 +522,19 @@ def _selftest():
         d1 = data_pass(home, copied, disk, settings)
         chk("a data pass commits the save and what lives elsewhere, and brings the mirror up", d1["commit"] and mirror_head() == d1["commit"] and (home / "copied" / "state" / "fills.jsonl").exists() and "saved.json" in _in(home, "ls-files").stdout and "lock" not in _in(home, "ls-files").stdout, d1)
         chk("with no word, nothing goes to the origin", origin_head() == "" and not _pushes(settings), origin_head())
+        chk("A WRITE UNDER WAY IS NOT COPIED (2026-11-06): a part-written file beside the ledger stays out of the copy and the commit", not (home / "copied" / "state" / "fills.jsonl.77.88.tmp").exists() and ".tmp" not in _in(home, "ls-files").stdout)
         chk("nothing changed, no commit", data_pass(home, copied, disk, settings)["commit"] is None)
+        vs, vd = t / "vsrc", t / "vdst"
+        vs.mkdir()
+        (vs / "a.json").write_bytes(b"1")
+        (vs / "b.json").write_bytes(b"2")
+        same_was = globals()["_same"]
+        globals()["_same"] = lambda s_, d_: (s_.unlink() if s_.name == "b.json" else None, same_was(s_, d_))[1]   # b.json taken away by its owner between the listing and its read
+        try:
+            vgot = _sync([("v", vs, None, "work", "z")], ("work",), vd)
+        finally:
+            globals()["_same"] = same_was
+        chk("A FILE GONE BETWEEN THE LISTING AND ITS READ is left for the next pass, the rest copied, nothing failed", (vd / "v" / "a.json").exists() and not (vd / "v" / "b.json").exists() and vgot[3] == ["v/b.json"], vgot)
         settings.write_text(json.dumps({"push": True}), encoding="utf-8")
         d2 = data_pass(home, copied, disk, settings)
         chk("on a word the commits reach the origin", origin_head() == d1["commit"] and d2["push_error"] is None, (origin_head(), d2))

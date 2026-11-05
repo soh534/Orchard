@@ -69,6 +69,12 @@ def _tmp(path):
     return path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
 
 
+def in_flight(path):
+    """A WRITE UNDER WAY (2026-11-06, the backup committed heartbeats' part-written files and failed when one went at its rename): a file named as one being written - _tmp's,
+    and every writer's here that names its part-written file so - is never a saved fact; whoever copies the machine takes the file it becomes."""
+    return Path(path).suffix == ".tmp"
+
+
 def write_bytes(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
