@@ -584,7 +584,9 @@ def lines(g, avg, parts=_c.SESSION):
     kept = _lines_load(path, stands) if path is not None else None
     T = table(g)
     lids = sorted(set().union(*[set(per) for per in T["periods"]]))
-    names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for x in per.values()]))
+    alive = {lid for lid in lids if T["ended"].get(lid) is None}
+    again = kept is not None and kept["ids"] == lids                           # A MOVED CANDLE UNDER WAY MOVES THE CLUSTERS ALIVE AT IT, NEVER THE 869 FROM THEIR FIRST CANDLE (2026-11-05: 11 s once a minute, on every strategy over them, while the market's data moves); only their members' candles are read for it
+    names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for lid, x in per.items() if lid in alive or not again]))
     if CELLS is not None:
         cells = lambda ids: CELLS(ids, g["res"], None, int(b), parts)   # a rig's cells (the world is not read)
         st, en = cells(names)[:2]
@@ -598,10 +600,10 @@ def lines(g, avg, parts=_c.SESSION):
             rows = [M.row[t] for t in ids if t in M.row]
             return st, en, O[rows], C[rows], [M.ids[r_] for r_ in rows]
     recipe = lambda lid: {"kind": "lineage", "set": g["set"], "as_of": int(b) // 1_000_000, "window": g["window"], "res": g["res"], "cadence": g["cadence"], "id": lid}
-    if kept is not None and kept["ids"] == lids:                               # A MOVED CANDLE UNDER WAY MOVES THE CLUSTERS ALIVE AT IT, NEVER THE 869 FROM THEIR FIRST CANDLE (2026-11-05: 11 s once a minute, on every strategy over them, while the market's data moves)
+    if again:
         L, Lo = np.array(kept["L"]), np.array(kept["Lo"])
         for i, lid in enumerate(lids):
-            if T["ended"].get(lid) is None:
+            if lid in alive:
                 P = LineagePath(recipe(lid), avg, b, parts, cells=cells)
                 L[i], Lo[i] = P.L, P.Lo
         return _LINES.put(key, dict(kept, L=L, Lo=Lo, key=key))
