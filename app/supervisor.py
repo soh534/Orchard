@@ -64,6 +64,7 @@ import suite as _suite
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 PORT = 8700                                           # the status page (8771-8774 are the app server's compute children - never those)
 SERVER_PORT = 8770
+JUDGE_PORT = 8760
 SERVER_FAMILIES = (8750, 8755)                        # a version's own port and its compute children's after it: the one answering on one, the next beside it on the other
 DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
@@ -810,7 +811,7 @@ class Versions:
 
     def _warm(self, d, port, old_port, glog):
         """The commit's own warm, in its own folder: the commit declares what it is (as it declares its gate). -> its verdict."""
-        env = dict(os.environ, **self.machine_env(), PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        env = dict(os.environ, **self.machine_env(), PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_ANSWERING_PORT=str(self.port))
         p = subprocess.Popen([PY, str(d / "app" / "landing.py"), "--warm", str(port), str(old_port)], cwd=str(d / "app"), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         last = None
@@ -840,19 +841,25 @@ class Versions:
         glog = Log("gate")
         t0 = time.time()
         glog.write("%s: a version beside the one answering (%s)" % (sha[:7], (self.sha or "none")[:7]))
-        nxt, d = None, None
+        nxt, d, judge = None, None, None
         try:
             d = self.folder(sha)
             self._provision(d)
             port = SERVER_FAMILIES[1] if self.port == SERVER_FAMILIES[0] else SERVER_FAMILIES[0]
             nxt = self.child(sha, port, False)
             nxt.start()
+            judge = self.child(self.sha, JUDGE_PORT, False)
+            judge.start()
             self._wait_up(port)
-            verdict = self.warm_fn(d, port, self.port, glog)
+            self._wait_up(JUDGE_PORT)
+            verdict = self.warm_fn(d, port, JUDGE_PORT, glog)
             if verdict["ready"]:
                 landing.hand_over(self.port, port, self.front)
         except Exception as ex:
             verdict = {"ready": False, "why": "%s: %s" % (type(ex).__name__, str(ex)[:300])}
+        finally:
+            if judge is not None:
+                judge.stop()
         if not verdict["ready"]:
             if nxt is not None:
                 nxt.stop()
@@ -863,7 +870,7 @@ class Versions:
             if d is not None:
                 self.retired.append((nxt, d))
             return False
-        old, old_port = self.current, self.port
+        old, old_port, old_sha = self.current, self.port, self.sha
         nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself, in the foreground
         nxt.env["ORCHARD_PRIORITY"] = "foreground"
         nxt.blocked = old.blocked
@@ -872,9 +879,21 @@ class Versions:
         self._serving()
         landing.leave(old_port)
         self.retired.append((old, Path(old.cwd).parent))
+        self._release_notes(sha, old_sha, time.time() - t0, verdict)
         glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "slow_on_both", "refused_by_both") if k in verdict})[:900]))
         self.log.write("landing %s: answers now" % sha[:7])
         return True
+
+    def _release_notes(self, sha, was, secs, verdict):
+        """THE RELEASE NOTES AND THE LANDING'S REPORT, WRITTEN BY THE PIPELINE (2026-11-06): what landed (each commit's first line since the version before), when, what its warm measured. A line of releases.jsonl, read by the status."""
+        r = self.git("log", "--format=%h %s", "%s..%s" % (was, sha)) if was else None
+        commits = [ln[:200] for ln in (r.stdout.splitlines() if r is not None and r.returncode == 0 else [])]
+        note = {"at": now_s(), "sha": sha, "from": was, "after_gate_s": round(secs), "commits": commits,
+                "warm": {k: verdict.get(k) for k in ("passes", "secs", "slow_on_both", "first_reads", "refused_by_both")}}
+        try:
+            fileio.append_line(sup_dir() / "releases.jsonl", json.dumps(note))
+        except OSError as ex:
+            self.log.write("release notes not written: %s" % ex)
 
     def tick(self):
         """A version that has left: its folder goes once it has exited."""
@@ -884,7 +903,11 @@ class Versions:
                     self.retired.remove((ch, d))
 
     def status(self):
-        return {"sha": self.sha, "port": self.port, "held": self.held, "leaving": len(self.retired)}
+        try:
+            notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()[-5:]]
+        except (OSError, ValueError):
+            notes = []
+        return {"sha": self.sha, "port": self.port, "held": self.held, "leaving": len(self.retired), "releases": notes}
 
 
 # ---- the code duty --------------------------------------------------------------------------------------------------------------
@@ -1821,9 +1844,12 @@ def _versions_rig(check, tmp, py):
         names = [s[0] for s in said]
         new = v.children[0]
         check("A GREEN COMMIT: its folder, its server beside the one answering, the warm, the port handed, the old one told to leave, in that order; the new one is the child now and a crash of it binds the port",
-              stood and names == ["provision", "up", "warm", "hand", "leave"] and said[2] == ("warm", "bbb", SERVER_FAMILIES[1], SERVER_FAMILIES[0]) and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)]
+              stood and names == ["provision", "up", "up", "warm", "hand", "leave"] and said[1:3] == [("up", SERVER_FAMILIES[1]), ("up", JUDGE_PORT)] and said[3] == ("warm", "bbb", SERVER_FAMILIES[1], JUDGE_PORT) and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)]
               and v.sha == "bbb" and v.port == SERVER_FAMILIES[1], said)
         check("the version answering is kept on disk, so the next supervisor finds it", fileio.read_json(v.kept) == {"sha": "bbb", "port": SERVER_FAMILIES[1], "pid": new.pid})
+        notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
+        check("THE OLD CODE'S JUDGE: the version answering started again on its own port for the comparison, and stopped after it; and THE RELEASE NOTES: what landed, from what, its warm",
+              ("up", JUDGE_PORT) in said and notes[-1]["sha"] == "bbb" and notes[-1]["from"] == "aaa" and notes[-1]["warm"]["passes"] == 1 and v.status()["releases"][-1]["sha"] == "bbb", notes)
         v.tick()
         check("the folder of the version that left stays while it runs", old.alive() and ("removed", "aaa") not in said)
         old.stop()
@@ -1833,7 +1859,7 @@ def _versions_rig(check, tmp, py):
         stood = v.stand("ccc")
         nxt_stopped = v.retired and v.retired[-1][0] is not None and not v.retired[-1][0].alive()
         check("A VERSION THAT DOES NOT STAND STAYS OUT: its server stopped, the port not asked of anyone, the one answering still the child", not stood and nxt_stopped and v.children[0] is new and new.alive() and v.sha == "bbb"
-              and [s[0] for s in said] == ["provision", "up", "warm"], said)
+              and [s[0] for s in said] == ["provision", "up", "up", "warm"], said)
         said.clear()
         check("...and is not warmed again each minute", not v.stand("ccc") and not said and fileio.read_json(v.held_kept)["ccc"]["why"].startswith("mix 'a'"))
         waiter = subprocess.Popen([py, str(Path(__file__).resolve()), "--wait-alert"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",

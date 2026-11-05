@@ -207,9 +207,9 @@ def until_it_stands(asks, new, old, passes=PASSES, log=print):
 
 
 def replay(port, old_port, log=print):
-    """What the old version answered in the last hour, asked of the new one: the open view, read before a person asks it. A bound, never a condition (anything else may stay a slower first read)."""
+    """What the version answering a person answered in the last hour, asked of the new one: the open view, read before a person asks it. A bound, never a condition (anything else may stay a slower first read)."""
     try:
-        recent = _landing(old_port, "do=recent")["recent"]
+        recent = _landing(int(os.environ.get("ORCHARD_ANSWERING_PORT") or old_port), "do=recent")["recent"]
     except (OSError, ValueError, KeyError) as ex:
         log("the old version's last hour could not be read: %s" % str(ex)[:120])
         return
