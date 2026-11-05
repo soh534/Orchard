@@ -351,10 +351,10 @@ def _selftest():
     def warming(p):
         if p == "/a":
             turns["n"] += 1
-            return slow3 if turns["n"] < 3 else fast
+            return slow3 if turns["n"] < 4 else fast
         return fast
     v = until_it_stands(asks, warming, hand({"/a": fast, "/b": fast}), log=lambda *_: None)
-    chk("passes until one stands: a first making slow, the third pass quick", v["ready"] and v["passes"] == 3, v)
+    chk("passes until one stands: a first making slow through a whole pass, the next pass quick", v["ready"] and v["passes"] == 2, v)
     v = until_it_stands(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
     chk("one that never stands stays out, and says why", not v["ready"] and "'a'" in v["why"], v)
 
