@@ -1606,7 +1606,7 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     return n, m, n * m * len(FIELDS) * 8, False
 
 
-def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None):
+def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     """THE MATRIX OF A SET AT A SIZE OVER [a, b) (moments, nanoseconds), LAID FROM THE WORLD `ds` (dataset_query._load(), the world as
     it stands, or world_at(t), the world as known at a moment - handed in by the reader that owns the moment, never fetched here;
     2026-10-26): `kind` / `floor` the set (dq.umask's universes: sp500, sp500macro, expanded, world, full) or `ids` a named list (the
@@ -1620,7 +1620,6 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
     a, b = int(a), int(b)
-    asked = b if asked is None else int(asked)
     final = laid_through(ds, size)                                              # how far this world holds the candles of this size
     stamp = None
     if b > final:                                                               # THE WORLD AS ITS DATA REACHES (2026-11-01): past that moment the stretch is what the market's data reaches by b (candles.known_by) - a candle nothing of which has come is not laid - kept by the reply it was read from
@@ -1629,14 +1628,14 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
     kept_end = int(mx["ends"][-1])
     s_end = XT.slot_at(XT.Calendar.xnys(), b - 1, size, parts)
     if s_end is not None and a < s_end[0] and s_end[0] < b < s_end[1]:          # THE CANDLE THE STRETCH ENDS IN, AS IT STANDS THERE (2026-10-14): the whole candles before it kept under their own key, that one built for the ask through the accessor (cut at b - a past moment, or the clock: the live row)
-        return Joined(matrix(ds, kind, floor, size, a, s_end[0], parts, ids, flow), matrix(ds, kind, floor, size, s_end[0], b, parts, ids, flow, asked))
+        return Joined(matrix(ds, kind, floor, size, a, s_end[0], parts, ids, flow), matrix(ds, kind, floor, size, s_end[0], b, parts, ids, flow))
     kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
-        return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow, asked))
+        return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow))
     s_fin = XT.slot_at(XT.Calendar.xnys(), final, size, parts)
     first_open = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
     if a < first_open < b:                                                      # the final candles kept under their own key, the rest built for the ask - read as one (Joined)
-        return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow, asked))
+        return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow))
     key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], stamp)   # the reply the candles the store can still write were read from
     hit = _KEPT.get(key)
     if hit is not None:
@@ -1654,7 +1653,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
     names = [m["t"] for m in recs]
     C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
     if C is not None and a < C["reach"] < b:                                   # a stretch reaching past the cube's reach: what it holds read from it, the rest built - read as one
-        return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow, asked))
+        return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow))
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         w1 = max(v0, v1)                                                        # the view's days: the kept days the stretch holds - none for an empty stretch (the slice had been forced to a day: the facts table stepped the final candle twice at the first instant after it, 2026-11-03)
@@ -1684,7 +1683,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False, asked=None)
                 if in_cube is not None and m["t"] in C["laid"]:
                     cells[i] = C["cube"][C["row"][m["t"]], in_cube]
                     continue
-                cols = candles.rows(m["t"], size, a, asked, parts, False, flow)
+                cols = candles.rows(m["t"], size, a, b, parts, False, flow)   # A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): b cut at a reply's reach reads that reply for every name however many land mid-pass (candle_store.reply) - read to a moment past it, a later name took a newer reply's tail for a candle straddling the end and fell to its own feed ask, an hour on the sector map
                 on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
                 if not on.all():
                     cols = {k: v[on] for k, v in cols.items()}
@@ -2536,8 +2535,8 @@ def _rig_selftest():
     chk("A STRETCH IN A WORLD AS OF A MOMENT, ENDING ON A DAY NOT CLOSED, ANSWERS (it failed in numpy's words): the world's own days, a slot on the day not closed taking the last it holds; a stretch at the kept size the same; one wholly past its days too; fit says the same",
         on_v.ids == ["A"] and on_v.m == len(XT.slots(cal, a3, b_v, hour, EVERY_PART)) and bool(np.asarray(on_v.member).all()) and on_v.member.shape == (1, on_v.m)
         and kept_v.ids == ["A"] and kept_v.m == 2 and kept_v.member.shape == (1, 2) and past_v.ids == ["A"] and past_v.m == 3 and past_v.member.shape == (1, 3) and fit_v[0] == 1, (on_v.member.shape, kept_v.member.shape, past_v.member.shape, fit_v))
-    chk("A READ IS TO THE MOMENT ASKED: past the data's reach a name's candles are read to the moment asked, so a tail a newer reply moved on mid-pass stands (no fall to the name's own feed ask); a moment before the reach reads to itself, the candle as it stood",
-        t1_live == b3 and t1_scrub == scrub, (t1_live, b3, t1_scrub, scrub))
+    chk("A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): past the data's reach a name's candles are read to the reach the stretch was cut at - the store reads the reply it is the reach of, however many land mid-pass (candles' and candle_store's rigs); a moment before the reach reads to itself, the candle as it stood",
+        t1_live == s3 + 3 * 3_600 * XT.NS + 1 and t1_scrub == scrub, (t1_live, s3 + 3 * 3_600 * XT.NS + 1, t1_scrub, scrub))
     c1, c1b, c2 = j1.vals("c", 0, j1.m), j1b.vals("c", 0, j1b.m), j2.vals("c", 0, j2.m)
     k3 = int(np.searchsorted(j2.starts, s3))
     chk("THE SLOT UNDER WAY IS KEPT BY THE REPLY IT WAS READ FROM: a stretch reaching past the moment the store's candles are final through is the final candles kept under their own key "

@@ -206,29 +206,29 @@ class _Cut:
         sp = XT.span(cal, cut, r.size)
         self._partial = sp is not None and self._k >= 0 and sp[0] > int(pre[self._k])
 
-    def held(self, k0, k1, want=None):
+    def held(self, k0, k1, want=None, at=None):
         if k1 < self._k:                                      # days wholly before the cut's day: as they are
-            return self.r.held(k0, k1, want)
+            return self.r.held(k0, k1, want, at)
         post = XT.day_parts(self.cal)[3]
         out = set()
-        for k in self.r.held(k0, min(k1, self._k), want):
+        for k in self.r.held(k0, min(k1, self._k), want, at):
             if int(post[k]) <= self.cut or (k == self._k and self._partial):
                 out.add(k)
         return out
 
-    def read(self, k0, k1):
-        got = self.r.read(k0, k1)
+    def read(self, k0, k1, at=None):
+        got = self.r.read(k0, k1, at)
         if k1 < self._k:                                      # days wholly before the cut's day ended before it
             return got
         return {f: v[got["start"] < self.cut] for f, v in got.items()}   # the candles begun before the cut: the straddling one is the cover's to judge (see the class)
 
-    def seen(self, k0, k1, held):
-        return np.minimum(self.r.seen(k0, k1, held), self.cut)
+    def seen(self, k0, k1, held, at=None):
+        return np.minimum(self.r.seen(k0, k1, held, at), self.cut)
 
-    def tail_reach(self, k):
+    def tail_reach(self, k, at=None):
         """The record's tail as it stood at the cut: the feed's candle under way only when its reach lies at or before the cut (its values
         then are what was known by the cut); a reach past the cut holds what came after it - no tail (the cover judges the candle as any)."""
-        rc = self.r.tail_reach(k) if hasattr(self.r, "tail_reach") else None
+        rc = self.r.tail_reach(k, at) if hasattr(self.r, "tail_reach") else None
         return rc if rc is not None and rc <= self.cut else None
 
     def first(self):
@@ -829,13 +829,13 @@ def _selftest():
         def __init__(self, r):
             self.r, self.size = r, r.size
 
-        def held(self, k0, k1, want=None):
-            return self.r.held(k0, k1, want)
+        def held(self, k0, k1, want=None, at=None):
+            return self.r.held(k0, k1, want, at)
 
-        def read(self, k0, k1):
-            return self.r.read(k0, k1)
+        def read(self, k0, k1, at=None):
+            return self.r.read(k0, k1, at)
 
-        def seen(self, k0, k1, held):
+        def seen(self, k0, k1, held, at=None):
             return np.full(k1 - k0 + 1, _cndl.WHOLE, dtype=np.int64)
 
         def first(self):
@@ -854,14 +854,14 @@ def _selftest():
         def __init__(self, r, k, at):
             self.r, self.size, self.k, self.at = r, r.size, k, at
 
-        def held(self, k0, k1, want=None):
-            return self.r.held(k0, k1, want)
+        def held(self, k0, k1, want=None, at=None):
+            return self.r.held(k0, k1, want, at)
 
-        def read(self, k0, k1):
-            return self.r.read(k0, k1)
+        def read(self, k0, k1, at=None):
+            return self.r.read(k0, k1, at)
 
-        def seen(self, k0, k1, held):
-            out = self.r.seen(k0, k1, held)
+        def seen(self, k0, k1, held, at=None):
+            out = self.r.seen(k0, k1, held, at)
             if k0 <= self.k <= k1:
                 out[self.k - k0] = min(int(out[self.k - k0]), self.at)
             return out

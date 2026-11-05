@@ -695,13 +695,13 @@ def _tail_standing(size, scope, arch, root):
     return None if t is None or t["session"] in arc.held(archive_size(size), scope, arch) else t
 
 
-def tail_of(size, scope, root=None, arch=None):
-    """The record's session under way - (session, reach, asked_at) - or None when none is known (a frozen instance has none: the feed is not its): of a size kept as whole-market replies, the market's one reply (a name it holds no candle of
+def tail_of(size, scope, root=None, arch=None, at=None):
+    """The record's session under way - (session, reach, asked_at) - or None when none is known (a frozen instance has none: the feed is not its): of a size kept as whole-market replies, the market's reply as of `at` (reply: a name it holds no candle of
     has traded nothing yet, as far as the reply reached); of any other, the file's tail."""
     if XT.frozen():
         return None
     if market(size, arch):
-        rp = reply(size, root)
+        rp = reply(size, root, at)
         if rp is None:
             return None
         got = rp["index"].get(scope)
@@ -714,6 +714,7 @@ def tail_of(size, scope, root=None, arch=None):
 
 
 _REPLIES = Memo(8)                                # str(pointer path) -> (its stat, the reply as this process read it)
+_KEPT_REPLIES = Memo(8)                           # str(a kept reply's own file) -> the reply as this process read it (a reply never changes once written)
 
 
 def _reply_path(size, root):
@@ -737,8 +738,9 @@ def _grouped(tickers, rows):
 
 def put_reply(size, session, since, asked_at, tickers, rows, root=None):
     """THE MARKET'S REPLY, ONE FILE ON THE MACHINE (2026-11-04): every process asked Polygon and parsed the whole market at each feed step, and each name's tail was then written into that name's own file, one lock and one write a name a reply. It is one fact
-    of one moment, so it is one file: `rows` (encode()d; tickers[i] the name of rows[i]) laid name by name in {size}/@reply~<asked>.bin, int64 rows [n, 9], and the pointer {size}/@reply.json (the trading day it is of, that day's start, the moment asked, the
-    file, each name's rows) replaced last. A new reply is a new file; one a process still maps refuses the sweep and goes at a later one. A frozen instance writes nothing."""
+    of one moment, so it is one file: `rows` (encode()d; tickers[i] the name of rows[i]) laid name by name in {size}/@reply~<asked>.bin, int64 rows [n, 9], what it is (the trading day it is of, that day's start, the moment asked, the file, each name's
+    rows) beside it in {size}/@reply~<asked>.json, and the pointer {size}/@reply.json - the newest reply's own words - replaced last. A REPLY'S REACH NAMES IT (2026-11-06): every reply of the session under way stays, so a read as of a moment
+    that is a reply's reach reads that reply (reply's `at`); the replies of an earlier session go with the first reply of a new one, and one a process still maps refuses the sweep and goes at a later one. A frozen instance writes nothing."""
     if XT.frozen():
         return
     p = _reply_path(size, root)
@@ -749,21 +751,35 @@ def put_reply(size, session, since, asked_at, tickers, rows, root=None):
     with open(tmp, "wb") as fh:
         fh.write(rows.tobytes())
     fileio.replace(tmp, file_)
-    fileio.write_json(p, {"session": session, "since": int(since), "asked": int(asked_at), "file": file_.name, "rows": len(rows), "index": {t: [a, b] for t, a, b in names}})
-    for old in p.parent.glob("@reply~*.bin"):
-        if old != file_:
+    said = {"session": session, "since": int(since), "asked": int(asked_at), "file": file_.name, "rows": len(rows), "index": {t: [a, b] for t, a, b in names}}
+    try:
+        was = fileio.read_json(p)["session"]                           # the session the newest reply was of until now
+    except FileNotFoundError:
+        was = None
+    fileio.write_json(file_.with_suffix(".json"), said)
+    fileio.write_json(p, said)
+    if was == session:
+        return
+    for old in list(p.parent.glob("@reply~*.bin")) + list(p.parent.glob("@reply~*.json")):
+        if old.stem != file_.stem:                                     # the first reply of a session: every other is an earlier session's
             try:
                 old.unlink()
             except OSError:
                 pass
 
 
-def reply(size, root=None):
-    """THE MARKET'S ONE REPLY FOR THE SESSION UNDER WAY, as the file holds it: {session, since, asked, index (name -> [first row, past its last]), rows (mapped)} - or None when none was taken, on a frozen instance (the feed is not its) and once its
-    session is settled in the pack (the store's own rows are the archive's then). One stat an ask; read again when the pointer moved, the newer pointer when a sweep took the file from under it."""
+def reply(size, root=None, at=None):
+    """THE MARKET'S REPLY FOR THE SESSION UNDER WAY, as the file holds it: {session, since, asked, index (name -> [first row, past its last]), rows (mapped)} - or None when none was taken, on a frozen instance (the feed is not its) and once its
+    session is settled in the pack (the store's own rows are the archive's then). The newest; AS OF `at`, A MOMENT THAT IS A REPLY'S REACH (the moment it was asked less the feed's delay - candles.known_by cuts a stretch there), THAT REPLY (2026-11-06,
+    the sector map stalled an hour: a stretch cut at one reply's reach and read after the next reply landed found every name's tail reaching past its end, and fell to a feed ask per name - so a read as of a reach reads the one reply it is the
+    reach of, however many have landed since, and a pass cut there reads one version of the session under way). Any other moment: the newest. One stat an ask; read again when the pointer moved, the newer pointer when a sweep took the file from under it."""
     if XT.frozen():
         return None
     p = _reply_path(size, root)
+    if at is not None:
+        kept = _kept_reply(size, p.with_name("@reply~%d.json" % (int(at) + arc.FEED_DELAY)), root)
+        if kept is not None:
+            return kept
     for _ in range(3):
         try:
             st = fileio.stat(p)
@@ -785,9 +801,25 @@ def reply(size, root=None):
     return None
 
 
-def market_tail(size, root=None):
-    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, AS LAST TAKEN (2026-11-01): (session, asked_at) - the trading day it is of and the moment it was asked (nanoseconds) - or None (reply)."""
-    rp = reply(size, root)
+def _kept_reply(size, said, root):
+    """A kept reply by its own words' file (put_reply), or None when there is none (no reply asked at that moment, or one swept with its session) or its session is settled."""
+    hit = _KEPT_REPLIES.get(str(said))
+    if hit is None:
+        try:
+            d = fileio.read_json(said)
+            d["rows"] = np.memmap(said.with_name(d["file"]), dtype=np.int64, mode="r", shape=(d["rows"], len(FIELDS))) if d["rows"] else np.empty((0, len(FIELDS)), dtype=np.int64)
+        except FileNotFoundError:
+            return None
+        hit = d
+        _KEPT_REPLIES.put(str(said), hit)
+    if hit["session"] in (market_state(size, root).get("held") or {}):
+        return None
+    return hit
+
+
+def market_tail(size, root=None, at=None):
+    """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, AS LAST TAKEN (2026-11-01), or as of `at` (reply): (session, asked_at) - the trading day it is of and the moment it was asked (nanoseconds) - or None (reply)."""
+    rp = reply(size, root, at)
     return None if rp is None else (rp["session"], rp["asked"])
 
 
@@ -991,14 +1023,14 @@ def _start_at(fh, k):
 PIECE_ROWS = 8192                                    # rows a read takes at once between two checks of the asking job (72 bytes a row: 590 KB)
 
 
-def read(size, scope, t0, t1, arch=None, root=None):
+def read(size, scope, t0, t1, arch=None, root=None, at=None):
     """The rows starting in [t0, t1) (nanoseconds) as real-unit columns {start, end: int64; o h l c v vw n: float64 with NaN for none}: A READER NEVER WRITES A NAME'S FILE (2026-11-04: the first reader after a re-asked month rewrote the name's file and every kept size of it
     under the store's one lock, a cluster pane paying for every member it ever had: an ask stood 2,684 s, 1,212 s of it on that lock, and stopped 1,319 s after its cancel). The file as the last bring-up left it; a session the pack holds and the file lacks, from the pack, in memory;
-    the session under way from the market's reply or the name's tail. A session the vendor revised reads its older rows until the refresh brings the file up. Empty columns when it holds none."""
+    the session under way from the market's reply (as of `at`: reply) or the name's tail. A session the vendor revised reads its older rows until the refresh brings the file up. Empty columns when it holds none."""
     t1 = min(int(t1), XT.now_ns())                           # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
     path = path_of(size, scope, root)
-    rp = reply(size, root) if market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tail
+    rp = reply(size, root, at) if market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tail
     tl = None if rp is not None else _tail_standing(size, scope, arch, root)
     stop = min(t1, rp["since"]) if rp is not None else (t1 if tl is None else min(t1, tl["since"]))
     h, settled = read_rows(path, int(t0), stop)
@@ -1183,9 +1215,9 @@ def _selftest():
     fails = []
     read_plain = globals()["read"]
 
-    def read(size_, scope_, t0_, t1_, arch_=None, root_=None):                 # the store's own tests: the file brought up, then read
+    def read(size_, scope_, t0_, t1_, arch_=None, root_=None, at=None):         # the store's own tests: the file brought up, then read
         refresh(size_, scope_, arch_, root_)
-        return read_plain(size_, scope_, t0_, t1_, arch_, root_)
+        return read_plain(size_, scope_, t0_, t1_, arch_, root_, at)
 
     def chk(name, cond, note=""):
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
@@ -1560,11 +1592,18 @@ def _selftest():
     chk("...A REPLY IS SWAPPED UNDER A READER: the map it holds reads what it read; the next read the new reply, a name it no longer holds its settled rows; reach never past a name's last candle",
         np.array_equal(np.asarray(held_view), held_old) and rd_c("A") == [10.0, 10.0, 11.5] and rd_c("Z") == [30.0, 30.0] and rd_c("N") == []
         and tail_of("1D", "A", MR, MP) == (sd, end_r, asked_r2) and tail_of("1D", "Z", MR, MP) == (sd, asked_r2 - arc.FEED_DELAY, asked_r2), tail_of("1D", "A", MR, MP))
+    r1 = asked_r - arc.FEED_DELAY
+    rd_at = lambda sc, at: list(read("1D", sc, 0, END, MP, MR, at=at)["c"])
+    chk("A REPLY'S REACH NAMES IT (2026-11-06): as of the first reply's reach, after the next landed, the first is read - its candles, a name only it held, its reach and moment; as of any other moment the newest",
+        rd_at("A", r1) == [10.0, 10.0, 11.0] and rd_at("Z", r1) == [30.0, 30.0, 31.0] and rd_at("N", r1) == [5.0] and tail_of("1D", "A", MR, MP, at=r1) == (sd, r1, asked_r) and market_tail("1D", MR, at=r1) == (sd, asked_r)
+        and rd_at("A", r1 + 1) == [10.0, 10.0, 11.5] and rd_at("Z", r1 - 1) == [30.0, 30.0] and market_tail("1D", MR, at=r1 + 1) == (sd, asked_r2) and market_tail("1D", MR) == (sd, asked_r2),
+        (rd_at("A", r1), rd_at("Z", r1), rd_at("N", r1), tail_of("1D", "A", MR, MP, at=r1), rd_at("A", r1 + 1)))
     del held_view
     _REPLIES.clear()                                             # the reader let go
     put_reply("1D", sd, since_r, asked_r2 + 1, ["A"], encode(bars_r2, "1D", "rig", cal), MR)
     left = sorted(x.name for x in (MR / "1D").glob("@reply~*.bin"))
-    chk("...the replies no process maps are swept; the one standing stays", left == ["@reply~%d.bin" % (asked_r2 + 1)], left)
+    chk("...every reply of the session under way stays, each with its own words beside it", left == ["@reply~%d.bin" % x for x in (asked_r, asked_r2, asked_r2 + 1)]
+        and sorted(x.name for x in (MR / "1D").glob("@reply~*.json")) == ["@reply~%d.json" % x for x in (asked_r, asked_r2, asked_r2 + 1)], left)
     (MR / "1D" / ("@reply~%d.bin" % (asked_r2 + 1))).rename(MR / "1D" / "moved.bin")
     chk("...a pointer whose file is gone reads no reply, never a failure", reply("1D", MR) is None and rd_c("A") == [10.0, 10.0], rd_c("A"))
     (MR / "1D" / "moved.bin").rename(MR / "1D" / ("@reply~%d.bin" % (asked_r2 + 1)))
@@ -1581,6 +1620,14 @@ def _selftest():
     refresh_market("1D", MP, MR)
     chk("...THE DAY SETTLED IN THE PACK: the reply is over (no session under way, no stamp); the reads are the archive's rows; a settling is no fix",
         reply("1D", MR) is None and market_tail("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and rd_c("A") == [10.0, 10.0, 11.75] and rd_c("Z") == [30.0, 30.0, 31.75] and fix_seq(MR) == seq_r, (rd_c("A"), fix_seq(MR), seq_r))
+    chk("...as of a reach of its replies too: a settled day's reply is never read", reply("1D", MR, r1) is None and market_tail("1D", MR, at=r1) is None and rd_at("A", r1) == [10.0, 10.0, 11.75], rd_at("A", r1))
+    _REPLIES.clear()
+    _KEPT_REPLIES.clear()                                        # the readers let go
+    nd = d[3]
+    asked_n = XT.parts_ns(cal, nd)[1] + 3_600 * XT.NS
+    put_reply("1D", nd, XT.parts_ns(cal, nd)[0], asked_n, ["A"], encode([dbar("A", nd, 12.0)], "1D", "rig", cal), MR)
+    left_n = sorted(x.name for x in (MR / "1D").glob("@reply~*"))
+    chk("...the first reply of the next session takes the earlier session's replies with it; its own stands", left_n == ["@reply~%d.bin" % asked_n, "@reply~%d.json" % asked_n], left_n)
     # A READER NEVER WRITES THE MARKET'S STORE (2026-11-04): the pack grows, the writer holds the lock for as long as it takes - a reader answers at once, from the last state; the session arrives when the writer is done
     import threading
     M2, MS2 = td / "archive_r", td / "store_r"
