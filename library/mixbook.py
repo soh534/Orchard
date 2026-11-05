@@ -46,6 +46,8 @@ def definition(book, mixes=None, saved=None, names_of=None):
             raise ValueError("book %s: the sleeve %r has a row that reads the chart's candles - a paper book has no chart: name the candles in every row and save it again" % (book.name, sl["name"]))
         if not rule.get("universe"):
             raise ValueError("book %s: the sleeve %r trades this chart's security alone - a sleeve names what it trades" % (book.name, sl["name"]))
+        if rule.get("board"):
+            raise ValueError("book %s: the sleeve %r is a board - a paper book holds a fixed slot per name, and a board's shares are not its orders yet" % (book.name, sl["name"]))
         if "lineages" in rule["universe"]:
             raise ValueError("book %s: the sleeve %r trades the lifelong clusters - a paper book trades securities, and a lifelong cluster's members are not its orders yet" % (book.name, sl["name"]))
         names = (names_of or SEL.universe_names)(rule["universe"])

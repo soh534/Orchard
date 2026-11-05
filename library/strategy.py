@@ -397,6 +397,9 @@ def _signal_runs(cfg, src, cal, end):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
         own = RS.decision_res(rule, res)                                # THE CANDLES THE ENGINE DECIDES AT (2026-10-24): the finest the rule's rows read, the chart's when they name none
+        if rule.get("board"):                                           # A BOARD (2026-11-05): one run over its names, the heights of all of them in each decision
+            import board as _bd
+            return _bd.runs(rule, src, cal, end) + (own,)
         if rule.get("universe") and "lineages" in rule["universe"]:     # A RULE THAT TRADES THE LIFELONG CLUSTERS (2026-11-02): every lineage that ever lived an instrument, the rule on each from its birth
             return _lineage_runs(rule, src, cal, own, end) + (own,)   # at the rule's own candles (the finest its rows read): the chart's size is a view, never the book's
         if rule.get("universe"):                                        # A STRATEGY OVER ITS UNIVERSE (2026-10-20): the rule on every name of it over the run, each its own book
@@ -755,7 +758,7 @@ def _book_make(key, spec, chart_res, cfg, own, rule, ds, cut):
         fills.setdefault(t_["key"], []).extend([t_["fill0"]] + [p["fill"] for p in t_["parts"]])
     for t_ in acct["notTaken"]:
         not_taken[t_["key"]] = not_taken.get(t_["key"], 0) + 1
-    out = {"instruments": set(names), "fills": fills, "notTaken": not_taken, "own": own, "slots": acct.get("slots"), "universe": rule["universe"], "halted": halted}
+    out = {"instruments": set(names), "fills": fills, "notTaken": not_taken, "own": own, "slots": acct.get("slots"), "universe": rule["universe"], "halted": halted, "board": bool(rule.get("board"))}
     _book_keep(path, key, out)
     return _BOOKS.put(key, out)
 
@@ -785,14 +788,14 @@ def account(G, books, b, shares="one"):
     candles through b -> {trades (trades.on_candles, each with its worth when it opened), value (the book's value at each close), held
     (what it holds there), closes (the prices it is marked at), skipped (the signals the book did not take)}. `shares`: "one" - one book,
     one position at a time (a rotation among names is one book); ("slots", N) - one book over a universe holding up to N names, 1/N of its
-    value per position, a signal with no free slot not taken (trades.value_slots)."""
+    value per position, a signal with no free slot not taken (trades.value_slots); "chosen" - one book holding every name at the share its order was decided at (trades.value_shares, the 2026-11-05 board)."""
     n = b + 1
     closes = {tk: list((G["px"].get(tk) or [None] * len(G["starts"]))[:n]) for tk, _f in books}
     oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
     if isinstance(shares, tuple) and shares[0] == "slots":
         val, held, taken, skipped = T.value_slots(oc["trades"], closes, n, shares[1])
         return {"trades": taken, "value": val, "held": held, "closes": closes, "skipped": len(skipped), "notTaken": skipped, "slots": int(shares[1])}
-    val, held = T.value(oc["trades"], closes, n)
+    val, held = T.value_shares(oc["trades"], closes, n) if shares == "chosen" else T.value(oc["trades"], closes, n)
     return {"trades": oc["trades"], "value": val, "held": held, "closes": closes, "skipped": 0, "notTaken": []}
 
 
@@ -824,12 +827,14 @@ def _leg(G, t_, a):
 
 
 def _shares_of(cfg):
-    """How a run's books share the money: a fixed slot over a universe (a rule carrying one: ("slots", its N)), else one book."""
+    """How a run's books share the money: a board's by its heights ("chosen"), a fixed slot over a universe (a rule carrying one: ("slots", its N)), else one book."""
     spec = str(cfg.get("spec") or "")
     if cfg.get("strategy") == "signal" and spec.startswith("rule:"):
         import indicators as I
         import rules as RL
         rule = RL.decode(I.split_costs(spec)[0])
+        if rule.get("board"):
+            return "chosen"
         return ("slots", int(rule["slots"])) if rule.get("universe") else "one"
     return "one"
 
@@ -860,6 +865,9 @@ def backtest(G, cfg, books, a, b, bench=None):
         for i in range(a0, b + 1):
             benchEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
     legs = [_leg(G, x["trade"], a) for x in T.in_window(acct["trades"], acct["closes"], val, a, b)]
+    if _shares_of(cfg) == "chosen":
+        for leg, x in zip(legs, T.in_window(acct["trades"], acct["closes"], val, a, b)):
+            leg.update(share=x["trade"]["share"], added=100 * (sum(r_ for _p, r_ in x["parts"]) + (x["open"] or 0.0)))
     bt = {"held": held, "eq": eq, "benchEq": benchEq, "PF": "px", "dd": drawdown_tracks(G, eq, a, b), "ddBench": drawdown_tracks(G, benchEq, a0, b) if a0 is not None else None,
           "legs": legs, "basket": bool(strat.get("basket")), "a": a, "b": b, "benchStart": a0}
     return bt, acct
@@ -893,13 +901,12 @@ def ledger(G, bt, acct):
 
 
 def count(bt, Gb, own):
-    """The panel's count: the trades closed inside the window, and the ones that lasted a candle or less of the run's OWN candles from the window's view (their entry, or the
-    window's start for one carried in, to their end): a trade's own fact, by its moments, never the chart's size (2026-11-04: 1304 at 1D, 13 at 4h, for the same trades)."""
+    """The panel's count: the trades closed inside the window, and the ones that lasted a candle or less of the run's OWN candles, entry to end: a trade's own fact, by its moments, never the
+    chart's size (2026-11-04: 1304 at 1D, 13 at 4h, for the same trades) and never the window's (2026-11-05: a board's month-long trades read 'one-candle' when a window opened just before their re-set)."""
     shut = [L for L in bt["legs"] if L["why"] != "open"]
     st = np.asarray([x for x, _y in XT.slots(XT.Calendar.xnys(), int(Gb["starts"][0]), int(Gb["ends"][-1]), own, _c.SESSION)], dtype=np.int64)
     at = lambda ms: int(np.searchsorted(st, int(ms) * 1_000_000, side="right")) - 1
-    w0 = int(np.searchsorted(st, int(Gb["starts"][bt["a"]]), side="right")) - 1
-    return {"has": False, "trades": len(shut), "oneDay": sum(1 for L in shut if at(L["outT"]) - max(at(L["inT"]), w0) <= 1)}
+    return {"has": False, "trades": len(shut), "oneDay": sum(1 for L in shut if at(L["outT"]) - at(L["inT"]) <= 1)}
 
 
 def warmup_of(strat, W):

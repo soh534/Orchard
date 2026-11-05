@@ -555,6 +555,11 @@ class Door:
         if b is not None and now < b:
             raise LookAhead("%s does not exist yet at %s: it exists from %s (the close its members were chosen at)" % (name, XT.wall(now), XT.wall(b)))
 
+    def ended(self, name):
+        """The moment a name's life ended, once it has by now (Source.ended); None while it lives: a life's end is no fact before it."""
+        e = self._src.ended(name)
+        return e if e is not None and e <= self._clock.now else None
+
     def series(self, name, size, since=None):
         """The engine's own build of a series at a size (the run loop's schedule reads it; a strategy reads it only through candles)."""
         key = (name, size, since)

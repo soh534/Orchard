@@ -250,7 +250,8 @@ def subjects():
     states = W.cube_states()
     kinds = {k: {"words": w, "subjects": _subject_menu(k), "sizes": _sizes(k, states), "parts": _parts(k), "lines": _lines(k), "machines": _machines(k), "swings": _swings(k), "read_as": _read_as(k), "book": _book() if k != "universe" else [], "comparisons": words} for k, w in KINDS.items()}
     kinds[TILE] = _tile()
-    grammar = dict(GRAMMAR, execs=[dict({"key": k, "words": EX.LINE_WORDS[k], "taken": True}, **({"needs_level": EX.NO_LEVEL} if k == "resting" else {})) for k in EX.ENTRIES],
+    import exchange_time as XT
+    grammar = dict(GRAMMAR, money=[{"key": "slots", "words": "a fixed slot each", "taken": True}, {"key": "board", "words": "the money by height", "taken": True, "usual": {"n": 50, "size": XT.size_named(1, "day"), "d": 0.10, "reset": XT.size_named(1, "month")}}], execs=[dict({"key": k, "words": EX.LINE_WORDS[k], "taken": True}, **({"needs_level": EX.NO_LEVEL} if k == "resting" else {})) for k in EX.ENTRIES],
                    mix_kinds=[{"key": "sleeves", "words": "saved strategies, each with its own money", "taken": True}, {"key": "pairs", "words": "every pair of a set, each pair one account", "taken": True}],
                    pair_forms=[{"key": k, "words": w, "taken": True} for k, w in MX.PAIR_FORMS.items()], pair_sets=[{"key": u, "words": t, "taken": True, "says": MX.pairs_said({"kind": u})} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "list", "words": "a list ...", "taken": True}],
                    trades=[{"key": "", "words": "this chart", "taken": True}] + [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "lineages", "words": "the lifelong clusters", "taken": True}, {"key": "list", "words": "a list ...", "taken": True}])

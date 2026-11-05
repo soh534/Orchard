@@ -563,9 +563,33 @@ def universe_bad(u):
     return None
 
 
+def board_bad(rule):
+    """Why a rule's board is not one (None: it is): {"n": its SMA, "size": the candles its heights read, "d": the height gap worth twice the money, "reset": the candle size whose ends its shares are read at}, over a universe of names, with no rows and no slots (library/board.py)."""
+    b, u = rule["board"], rule.get("universe")
+    if not isinstance(b, dict) or set(b) != {"n", "size", "d", "reset"}:
+        return "a board is its SMA n, its heights' candles, the height gap d worth twice the money and its reset: %r" % (b,)
+    if not _whole(b["n"]) or b["n"] < 1:
+        return "a board's SMA reads 1 candle or more: %r" % (b["n"],)
+    if not _num(b["d"]) or b["d"] <= 0:
+        return "a board's gap worth twice the money is above 0: %r" % (b["d"],)
+    for k in ("size", "reset"):
+        if b[k] is None or not _size_ok(b[k]):
+            return "a board reads candles of a size the calendar knows: %r" % (b[k],)
+    if u is None or "lineages" in u:
+        return "a board holds the names of a universe or a list: %r" % (u,)
+    if "slots" in rule or "unclear" in rule or rule.get("buy") or rule.get("sell"):
+        return "a board has its heights alone: no buy or sell lines, no slots, no unclear minute"
+    return universe_bad(u)
+
+
 def _check(rule, chart, execs):
-    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe", "slots"}:
-        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, the universe it trades and its slots: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe", "slots", "board"}:
+        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, the universe it trades and its slots - or its board: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if "board" in rule:
+        bad = board_bad(rule)
+        if bad:
+            raise ValueError(bad)
+        return rule
     if "universe" in rule:
         bad = universe_bad(rule["universe"])
         if bad:

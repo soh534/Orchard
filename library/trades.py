@@ -315,6 +315,44 @@ def value_slots(placed, closes, n, slots):
     return val, held, taken, skipped
 
 
+def value_shares(placed, closes, n):
+    """THE BOOK AT CHOSEN SHARES (2026-11-05, the board): ONE book holding several names at once, each trade the share its opening fill bought - a value order's money, its quantity at its price - of what
+    the book is worth at that moment, never more than the cash it has; marked at each close as a slot's position is. In the order things happened inside a candle, so at one open the sales come first and the
+    buys share what they gave. A name that could not sell keeps its money in it, marked at its last close, and the others take the cash there is; idle cash earns nothing. -> (value per candle, what is held at
+    each close {key: its share of the value, signed} or None); each trade gets "share" and "e0" (its worth when it opened, in the book's units)."""
+    events = {}
+    for t_ in placed:
+        events.setdefault(max(t_["a"], 0), []).append((moment(t_["fill0"]), 1, t_, None))
+        t_["share"] = t_["fill0"]["qty"] * t_["fill0"]["price"]
+        for p in t_["parts"]:
+            events.setdefault(max(p["b"], 0), []).append((moment(p["fill"]), 0, t_, p))
+    cash, open_, left = 1.0, [], {}
+    val, held = [None] * n, [None] * n
+    at = lambda t_, k: mark(t_, closes.get(t_["key"]) or [None] * n, k)
+    for k in range(n):
+        for _m, opens, t_, p in sorted(events.get(k, []), key=lambda x: x[:2]):
+            if not opens:
+                cash += t_["e0"] * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
+                left[id(t_)] -= p["share"]
+                if left[id(t_)] <= FLAT:
+                    open_.remove(t_)
+                continue
+            worth = cash + sum(x["e0"] * left[id(x)] * (1 + x["side"] * (at(x, k - 1) / x["p0"] - 1)) for x in open_)
+            t_["e0"] = min(t_["share"] * worth, cash)
+            cash -= t_["e0"]
+            left[id(t_)] = 1.0
+            open_.append(t_)
+        pos, w = 0.0, {}
+        for t_ in open_:
+            worth = t_["e0"] * left[id(t_)]
+            m = at(t_, k)
+            pos += worth * (1 + t_["side"] * (m / t_["p0"] - 1))
+            w[t_["key"]] = w.get(t_["key"], 0.0) + t_["side"] * worth * (m / t_["p0"])
+        val[k] = cash + pos
+        held[k] = {key: x / val[k] for key, x in w.items()} if (w and val[k] > 0) else None
+    return val, held
+
+
 def in_window(placed, closes, val, a, b):
     """THE TRADES' RESULTS INSIDE A WINDOW of the grid's candles - from candle a's close to candle b's (value's trades, each with its
     "e0"), in units of the book's value at a's close: each part given back inside the window its share of the move from where the window
