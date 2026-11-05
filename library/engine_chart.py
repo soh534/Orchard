@@ -342,6 +342,9 @@ def chart_book(subject, words, spec, ex, cands, res, i1, cal=None, cl=None, book
         return _empty(dict(meta, trades=0, notes=["%s is not one the strategy trades: its book runs on %s" % (words, universe_words(B["universe"]))]))
     fills = [f for f in B["fills"].get(key, []) if f["t_end"] <= cut]
     oc, marks, rects, tagged = _boxes([(key, fills)], cands, hi, ex, cl)
+    if B.get("board"):                                           # a board's trade says the share it held (2026-11-05): its opening fill's money
+        for r_, t_ in zip(rects, [t for t in oc["trades"] if t["end"] >= 0]):
+            r_["share"] = t_["fill0"]["qty"] * t_["fill0"]["price"]
     pos = [oc["pos"][k] for k in range(hi + 1)] + [None] * (N - hi - 1)
     n_not = B["notTaken"].get(key, 0)
     meta.update({"trades": sum(1 for x in rects if x["why"] != "open"), "assumed": sum(1 for x in tagged if x[7]),

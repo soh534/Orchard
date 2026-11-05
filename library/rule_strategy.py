@@ -236,12 +236,15 @@ def word_res(src, chart_res):
 def read_sizes(rule, chart_res):
     """Every candle size the rule's words read, the finer first - the chart's when it reads none."""
     held = {r for c in _clauses(rule) for r in _held_sizes(c, chart_res)}   # the candles a candles-held line counts: their closes are where it can turn true
-    return CS.finer_first(XT.Calendar.xnys(), ({word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)} | held) or {chart_res})
+    board = {rule["board"]["size"], rule["board"]["reset"]} if rule.get("board") else set()   # a board reads its heights' candles and decides at its reset's
+    return CS.finer_first(XT.Calendar.xnys(), ({word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)} | held | board) or {chart_res})
 
 
 def own_res(rule):
     """THE RULE'S OWN CANDLE SIZE WITHOUT A CHART (2026-11-03, the books made with the world): decision_res when every word names the candles it
     reads; None when a word reads the chart's (its book is the chart's to ask)."""
+    if rule.get("board"):
+        return decision_res(rule, None)
     sizes = [word_res(s_, None) for c in _clauses(rule) for s_ in _reads(c)] + [r for c in _clauses(rule) for r in _held_sizes(c, None)]
     if not sizes or any(s_ is None for s_ in sizes):
         return None
@@ -253,6 +256,8 @@ def decision_res(rule, chart_res):
     has none. Every other size it reads must be made of it (exchange_time.nests: its candles lie inside theirs), else refused."""
     cal = XT.Calendar.xnys()
     sizes = read_sizes(rule, chart_res)
+    if rule.get("board"):
+        return sizes[0]                                                  # its book is marked at the finest it reads; a height read at a reset's close is the door's last closed candle, whatever the two sizes
     for r in sizes[1:]:
         if not XT.nests(cal, sizes[0], r):
             raise ValueError("a rule reads candles of %s and %s: the %s candles are not made of %s ones - read sizes that lie inside each other" % (sizes[0], r, r, sizes[0]))

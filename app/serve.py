@@ -1735,8 +1735,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     key, _, body = row.partition(":")
                     bands = []
                     for band in [b for b in body.split(";") if b]:
-                        a2, b2, pct = band.split(",")
-                        bands.append((int(a2), int(b2), float(pct)))
+                        got = band.split(",")
+                        bands.append((int(got[0]), int(got[1])) + tuple(float(x) for x in got[2:]))
                     out[key] = _rd.strip(bands, merge)
                 self._reply(json.dumps({"rows": out}).encode(), code=200)
             except ValueError as e:

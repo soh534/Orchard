@@ -98,14 +98,18 @@ def strip(bands, merge=True):
     streak spanning the run, its percentage the run's compounded result. -> {"streaks": [[a, b, pct, n]] in order of start,
     "total": every band's percentage compounded (the same merged or not), None with no bands, "atOnce": the most positions held at once}.
     A ROW WHOSE TRADES OVERLAP HAS NO SUM (2026-11-04, a name held by several pairs of a mix read 'Σ +730.8%' against a whole of x2.15): compounding is one position after
-    another; several at once multiply into a number that means nothing, so such a row gives no streaks and no total, only how many it holds. One that ends at the open another begins at is no overlap."""
+    another; several at once multiply into a number that means nothing, so such a row gives no streaks and no total, only how many it holds. One that ends at the open another begins at is no overlap.
+    WHAT A ROW ADDED TO THE WHOLE (2026-11-05, the board): a band may carry a fourth number, what its trade added to the book in points (strategy.backtest, the ledger's own): -> "added", their sum. Compounding such a row's boxes would only give the fund's own gain."""
+    added = [x[3] for x in bands if len(x) > 3]
+    bands = [x[:3] for x in bands]
+    said = {"added": sum(added)} if added else {}
     open_ends, at_once = [], 0
     for a, b, _p in sorted(bands, key=lambda x: x[0]):
         open_ends = [e for e in open_ends if e > a]
         open_ends.append(b)
         at_once = max(at_once, len(open_ends))
     if at_once > 1:
-        return {"streaks": [], "total": None, "atOnce": at_once}
+        return dict(said, streaks=[], total=None, atOnce=at_once)
     out = []
     for a, b, p in sorted(bands, key=lambda x: x[0]):
         last = out[-1] if out else None
@@ -121,7 +125,7 @@ def strip(bands, merge=True):
         for _a, _b, p in bands:
             m *= 1 + p / 100
         total = (m - 1) * 100
-    return {"streaks": out, "total": total, "atOnce": at_once}
+    return dict(said, streaks=out, total=total, atOnce=at_once)
 
 
 def _selftest():
@@ -134,6 +138,8 @@ def _selftest():
     in_family = lambda n: _sw.is_name(n) or is_name(n)        # a name the chart accepts: the structure's grammar or the strategies'
     base = {"entry": "swturn", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "",
             "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None}
+    bd = strip([(0, 5, 10.0, 1.25), (5, 8, -20.0, -0.5)], False)
+    chk("a row whose bands carry what they added says their sum, and its boxes still make their streaks", bd["added"] == 0.75 and len(bd["streaks"]) == 2 and bd["atOnce"] == 1 and "added" not in strip([(0, 5, 10.0)]), bd)
     ov = strip([(0, 5, 10.0), (3, 8, 20.0), (4, 9, 5.0)])
     chk("A ROW WHOSE TRADES OVERLAP HAS NO SUM: three at once, no streaks, no total, how many said; one that ends where the next begins is one position after another, compounded", ov == {"streaks": [], "total": None, "atOnce": 3} and strip([(0, 5, 10.0), (5, 8, 10.0)])["atOnce"] == 1 and abs(strip([(0, 5, 10.0), (5, 8, 10.0)])["total"] - 21.0) < 1e-9, ov)
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",

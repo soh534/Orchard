@@ -1831,8 +1831,8 @@ function renderTradeList(V) {                    // a single name's trades, newe
     const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
     const pct = L.pct == null ? "—" : (L.pct >= 0 ? "+" : "") + L.pct.toFixed(1) + "%";
     html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"><span class="tk">${L.sleeve ? `<span class="muted">${L.sleeve} \u00b7 </span>` : ""}${lab(L.ticker)}</span>` +
-      `<span class="pnl ${cls}">${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
-      `<div class="tmeta">${L.short ? "short · " : ""}${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}</div></div>`;
+      `<span class="pnl ${cls}">${L.share != null ? shareWords(L.share) + " \u00b7 " : ""}${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
+      `<div class="tmeta">${L.added != null ? "added " + (L.added >= 0 ? "+" : "") + L.added.toFixed(2) + " points · " : ""}${L.short ? "short · " : ""}${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -2668,9 +2668,9 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     return o;
   };
   const line = ln => { const o = { when: row(ln.when), while: (ln.while || []).map(row), exec: ln.exec || null }; if ("part" in ln) { o.part = ln.part; } if (ln.off) { o.off = true; } return o; };   // each line its execution, a sell line its share
-  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, spec: indSpec(d, 0, 10), indicators: inds };
+  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, board: d.board ? { ...d.board } : null, spec: indSpec(d, 0, 10), indicators: inds };
 }
-function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
+function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, board: R.board || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
 function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null; return !!R && recipeKey(recipeOf(d)) !== recipeKey(R); }   // derived each time: the chip against its saved recipe
 function savedChip(name) {
   return activeInds.find(x => x.key === "rule" && x.saved === name && !savedEdited(x)) || addSaved(name);
@@ -2713,6 +2713,7 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   if (R.unclear) { d.unclear = R.unclear; }
   if (R.costs) { d.costs = { ...R.costs }; }
   if (R.on) { d.on = R.on; }
+  if (R.board) { d.board = { ...R.board }; }   // a board (2026-11-05): its heights choose the money
   if (R.universe) { d.universe = JSON.parse(JSON.stringify(R.universe)); if (R.slots >= 1) { d.slots = R.slots; } }   // what it trades (2026-10-20) and its slots (2026-10-24)
   activeInds.push(d);
   return d;
@@ -2800,8 +2801,17 @@ function ruleTradesHtml(d, esc) {
     + (uk === "list" ? `<input data-p="rule" data-f="universeList" placeholder="tickers, comma-separated" style="width:260px" value="${esc([...(u.list || []).map(id => tickerOf(id)), ...(d.unknownTickers || [])].join(", "))}" title="the names, as tickers: each resolved to the security holding it now">`
       + ((d.unknownTickers || []).length ? `<span style="color:var(--short);font-size:11px"> no security holds ${esc(d.unknownTickers.join(", "))} now</span>` : "") : "")   // a typed name no security holds stays in the box and is said (chip state, so a redraw keeps it)
     + (!uk && chartIsLifelong() ? `<span class="rword">it trades the chart it is on: choose the lifelong clusters here to test it over every one of them</span>` : "")   // a row reading each pane's own lifelong cluster: what testing it as itself means, said beside the one control that sets it
-    + (uk ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">${d.slots === 1 ? "name at a time" : "names" + (d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : "")}</span>` : "")
+    + (uk && uk !== "lineages" ? `<select data-p="rule" data-f="money" title="HOW THE BOOK SHARES ITS MONEY: a fixed slot per name a signal opens, or every name at once at a share by its height">` + menu(_subjects.grammar.money, d.board ? "board" : "slots") + `</select>` : "")
+    + (d.board ? ruleBoardHtml(d.board, esc) : "")
+    + (uk && !d.board ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">${d.slots === 1 ? "name at a time" : "names" + (d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : "")}</span>` : "")
     + `</div></div>`;
+}
+function ruleBoardHtml(b, esc) {
+  const sizes = _subjects.kinds.name.sizes.filter(x => x.key);
+  return `<span class="rword">SMA</span><input type="number" min="1" step="1" data-p="rule" data-f="boardN" value="${b.n == null ? "" : esc(b.n)}" style="width:52px" title="a name's height is its log close above this SMA of its log close">`
+    + `<span class="rword">of the log close at</span><select data-p="rule" data-f="boardSize" title="the candles a height reads">` + menu(sizes, b.size) + `</select>`
+    + `<span class="rword">candles \u00b7 a gap of</span><input type="number" min="0" step="any" data-p="rule" data-f="boardD" value="${b.d == null ? "" : esc(+(b.d * 100).toFixed(6))}" style="width:60px" title="the height gap worth twice the money"><span class="rword">% is worth twice the money \u00b7 re-set at each</span>`
+    + `<select data-p="rule" data-f="boardReset" title="the shares are read at the close ending each candle of this size and moved at the next open">` + menu(sizes, b.reset) + `</select><span class="rword">candle</span>`;
 }
 function ruleExecHtml(d, esc) {                      // the editor's execution row: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides
   const P = (_rulePanels[d.id] || {}).p;
@@ -2813,7 +2823,13 @@ function ruleExecHtml(d, esc) {                      // the editor's execution r
   return h + "</div>";
 }
 function ruleServer(d, a, b, rows) {                 // the chip's rule as the engine reads it - or null while any part is unfinished or names an indicator that is gone; `rows`: each line's execution not asked yet (the panel asks what each line can take)
-  const R = d.rule; if (!R || ruleOld(d) || !R.buy.length || !R.sell.length) { return null; }
+  const R = d.rule;
+  if (R && d.board) {                                // A BOARD HAS NO ROWS (2026-11-05): unfinished while its universe names nothing or a number is not typed
+    const u = d.universe, B = d.board;
+    if (!u || (u.list && !u.list.length) || !(B.n >= 1) || !(B.d > 0) || !B.size || !B.reset) { return null; }
+    return { buy: [], sell: [], universe: u.kind ? { kind: u.kind } : { list: u.list.slice() }, board: { ...B } };
+  }
+  if (!R || ruleOld(d) || !R.buy.length || !R.sell.length) { return null; }
   const C = {}; for (const r of ruleChips(a, b)) { C[r.x.id] = r; }
   const src = id => C[id] && !C[id].why ? C[id].spec : null;
   const refSrc = r => refSpec(r);                    // one reader for every side (2026-10-22): the candle's part, the book's line, a universe's breadth, an indicator - under the row's subject, read as is or as a rank
@@ -2892,6 +2908,7 @@ function ruleLineWords(ln) {
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
   const R = d.rule; if (!R) { return "(no rule)"; }
   if (ruleOld(d)) { return ruleOldWhy(d) + " - remove it and add it again"; }
+  if (d.board) { const B = d.board; return "on " + universeWords(d) + " \u00b7 the money by height: SMA " + B.n + " of the log close at " + sizeWords(B.size) + " candles, a gap of " + +(B.d * 100).toFixed(6) + " % worth twice the money, re-set at each " + sizeWords(B.reset) + " candle"; }
   const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(ruleLineWords).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
   return (d.universe ? "on " + universeWords(d) + (d.slots === 1 ? " \u00b7 one name at a time" : d.slots >= 1 ? " \u00b7 up to " + d.slots + " names, 1/" + d.slots + " each" : "") + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
@@ -3083,8 +3100,7 @@ function ruleEditorHtml() {
     + `<div class="rline"><button data-act="addc" data-p="${p}">+ and</button><span class="rword rsay">\u2192 ${k} ${esc(ruleLineWords(ln))}</span></div></div>`;
   const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? tone("up") : tone("down")}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(k, ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
   const ready = !!ruleServer(d, 0, 10);
-  return head + ruleTradesHtml(d, esc) + secHtml("buy", "BUY") + secHtml("sell", "SELL")
-    + ruleExecHtml(d, esc)
+  return head + ruleTradesHtml(d, esc) + (d.board ? "" : secHtml("buy", "BUY") + secHtml("sell", "SELL") + ruleExecHtml(d, esc))
     + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : ["buy", "sell"].some(k => d.rule[k].length && d.rule[k].every(ruleLineOff)) ? "   \u2190 every " + ["buy", "sell"].filter(k => d.rule[k].length && d.rule[k].every(ruleLineOff)).join(" and every ") + " line is switched off: nothing is asked of the server" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`
     + savedHtml(d, esc);                             // save / replace / delete, bottom right
 }
@@ -3161,6 +3177,7 @@ function ruleKeepObj(old, c, part) {                 // a row's word or line cha
 const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "crsi", "ibs", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle", "ratio"];   // the chips a ratio can read: one value per bar, a ratio of its own among them (the language reads a side at any depth, 2026-11-04)
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
 function ruleExecWords(d) {                          // a strategy chip's execution in its label: each side's kind when its lines agree, else each line's (2026-10-17)
+  if (d.board) { return ""; }                        // a board has no lines: its orders are the next open's, always
   const side = (k, words) => { const ks = d.rule[k].filter(ln => !ruleLineOff(ln)).map(ln => ln.exec || ""); if (ks.some(x => !x)) { return null; } const u = [...new Set(ks)]; return u.length === 1 ? words[u[0]] : (k === "buy" ? "buys: " : "exits: ") + ks.map(execLine).join(", "); };
   const b = side("buy", EXEC_WORDS.entry), x = side("sell", EXEC_WORDS.exit);
   return b && x ? " \u00b7 " + b + " \u00b7 " + x + (d.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.unclear] : "") : " \u00b7 choose each line's execution";
@@ -3808,8 +3825,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
       if (R || list0.state !== "ok") {
-        const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? R.total : null, none = known && !onWay && tot == null;
-        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : R && R.atOnce > 1 ? "held by " + R.atOnce + " " + (key === "strategy" ? opts.stripWord + " at once; the whole is in the Strategy pane" : "trades at once") : none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
+        const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? (R.added != null ? R.added : R.total) : null, none = known && !onWay && tot == null;
+        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : R && R.atOnce > 1 ? "held by " + R.atOnce + " " + (key === "strategy" ? opts.stripWord + " at once; the whole is in the Strategy pane" : "trades at once") : list0.ofBoard ? "its part of the whole is in the Strategy pane" : none ? "no trades here" : R && R.added != null ? (tot >= 0 ? "+" : "") + tot.toFixed(1) + " points" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
         _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
       }
       row += 1;
@@ -3935,7 +3952,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null) { continue; }   // a trade with no known gain carries no number
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
     const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
-    const parts = [(tr.lanes > 1 ? tr.sleeve + " \u00b7 " : "") + (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
+    const parts = [tr.share != null ? shareWords(tr.share) : (tr.lanes > 1 ? tr.sleeve + " \u00b7 " : "") + (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
     if (tr.cl != null && tr.cl >= 0.05) { parts.push("against entry −" + tr.cl.toFixed(1) + "%"); }
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
@@ -4540,20 +4557,22 @@ uiView("the stack buttons", () => ({ clu: mapKind() === "flat" || mapLife() || s
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
 // profiles, subpanes, SPY/QQQ companion panes, off-exchange) is DEFERRED to the next pass — where those
 // derivations move server-side — and is CLEARED here so nothing stale shows.
+function shareWords(x) { return +(x * 100).toFixed(x < 0.1 ? 1 : 0) + " %"; }   // a board's share as a person reads it, on its box and in the list (2026-11-05)
 function barHolding(bv, ms) { const k = _slotBegunBy(bv, ms); return (k >= 0 && ms < bv.ends[k]) ? k : -1; }   // the slot whose stretch [start, end) holds a moment (a leg's candle start): -1 before the first slot or past the last
 function tradesLayer(bv, legs, adds) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs carry their candles' moments (inT / outT); each lands on the bar whose stretch holds it (one rule at every size) -> ▲/▼ marks, outcome rects
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
   if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
-  const at = ms => barHolding(bv, ms), markers = [], vlines = [], trades = [];
+  const at = ms => { const k = barHolding(bv, ms), g = _slotBegunBy(bv, ms); return k >= 0 || g < 0 || g + 1 >= bv.n ? k : g + 1; }, markers = [], vlines = [], trades = [];   // A MOMENT BETWEEN CANDLES LIES ON THE CANDLE AFTER IT (trades.candle_of's law; 2026-11-05, the board's rows short by each first trade: a carried leg's moment is its candle's on the book's own grid, which a chart of finer candles has between two of its own)
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
   const sleeves = [...new Set((legs || []).map(L => L.sleeve).filter(Boolean))].sort();   // A NAME IN SEVERAL SLEEVES, EACH SLEEVE ITS OWN LANE (2026-11-04, the piled boxes of a mix): a lane is a share of the pane's height, so two boxes of different sleeves cannot cover each other, as a share of each box's own prices could; such a box says its span and its gain, its prices are the fills' marks
   for (const L of (legs || [])) {
     const ai = at(L.inT), bi = at(L.outT);
-    if (ai < 0) { continue; }
-    markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? tone("short") : tone("long") });
+    const carried = ai < 0 && _slotBegunBy(bv, L.inT) < 0;   // A LEG ENTERED BEFORE THE CHART'S FIRST CANDLE IS ON THE CHART (2026-11-05, the board's rows short by each first trade): its box from the left edge, its entry its own, as a chip's; no mark where its fill is off the chart
+    if (ai < 0 && !carried) { continue; }
+    if (ai >= 0) { markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? tone("short") : tone("long") }); }
     for (const p of (L.parts || (L.why !== "open" ? [{ outT: L.outT, price: L.outPrice }] : []))) { const pi = at(p.outT); if (pi >= 0) { markers.push({ t: pi, v: lv(pi, p.price), dir: L.short ? "up" : "down", color: L.short ? tone("long") : tone("short") }); } }   // each order that gave some back: a sell for a long, a buy for a short - every part its own (2026-10-18)
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.pct, why: L.why, short: !!L.short, sleeve: L.sleeve, lane: sleeves.indexOf(L.sleeve), lanes: sleeves.length }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: ownS && ai < 0 ? L.inPrice : lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.pct, why: L.why, short: !!L.short, sleeve: L.sleeve, lane: sleeves.indexOf(L.sleeve), lanes: sleeves.length, share: L.share, added: L.added }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: tone("long") }); } }
   return { markers, vlines, trades };
@@ -4598,7 +4617,8 @@ function stripGroups(trades, rowsIn, a, b) {
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched || tr.pct == null) { continue; }   // a watched trade was not taken: no band, no part in the total; a trade with no known gain lays none either
     const key = tr.ind != null ? "chip" + tr.ind : "strategy";
     if (!groups.has(key)) { continue; }            // a source with no row (its chip is hidden) lays no band
-    groups.get(key).push([a2, b2, tr.pct]);
+    if (tr.share != null && tr.added == null) { groups.get(key).ofBoard = true; }   // a board's chip on a chart: what the fund added is the pane's to say, a chart knows no window of the book
+    groups.get(key).push(tr.added != null ? [a2, b2, tr.pct, tr.added] : [a2, b2, tr.pct]);   // a board's trade says what it added to the whole (2026-11-05)
   }
   return groups;
 }
@@ -5108,7 +5128,12 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
   const d = activeInds.find(x => x.id === _ruleEdId), p = e.target.dataset.p, f = e.target.dataset.f; if (!d || !p) { return; }
   const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (f === "unclear") { if (v) { d.unclear = v; } else { delete d.unclear; } }   // the unclear minute, where one can happen
-  else if (f === "universe") { delete d.unknownTickers; if (!v) { delete d.universe; delete d.slots; } else if (v === "list") { d.universe = { list: (d.universe && d.universe.list) || [] }; } else if (v === "lineages") { d.universe = { lineages: lifeClustering(), avg: $("groupAvg").value }; } else { d.universe = { kind: v }; } }   // the lifelong clusters (2026-11-02): the treemap's clustering and the chart's averaging as they stand when chosen
+  else if (f === "money") { if (v === "board") { d.board = { ..._subjects.grammar.money.find(x => x.key === "board").usual }; delete d.slots; } else { delete d.board; } }   // a board (2026-11-05): the server's usual, every number then a field
+  else if (f === "boardN") { d.board.n = v === "" ? null : Math.max(1, Math.round(+v) || 1); }
+  else if (f === "boardD") { d.board.d = v === "" ? null : +v / 100; }
+  else if (f === "boardSize") { d.board.size = v; }
+  else if (f === "boardReset") { d.board.reset = v; }
+  else if (f === "universe") { delete d.unknownTickers; if (!v || v === "lineages") { delete d.board; } if (!v) { delete d.universe; delete d.slots; } else if (v === "list") { d.universe = { list: (d.universe && d.universe.list) || [] }; } else if (v === "lineages") { d.universe = { lineages: lifeClustering(), avg: $("groupAvg").value }; } else { d.universe = { kind: v }; } }   // the lifelong clusters (2026-11-02): the treemap's clustering and the chart's averaging as they stand when chosen
   else if (f === "universeAvg") { if (d.universe && "lineages" in d.universe) { d.universe = { ...d.universe, avg: v }; } }   // WHAT THE STRATEGY TRADES (2026-10-20); its slots go with it
   else if (f === "slots") { d.slots = v === "" ? null : Math.max(1, Math.round(+v) || 1); }   // THE FIXED SLOT (2026-10-24): up to N names, 1/N each - typed, never assumed
   else if (f === "universeList") {                     // the names typed -> the securities holding them today (the server answers; the text stays until it does)

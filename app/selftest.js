@@ -6295,6 +6295,91 @@
     log(ok, "the strategy itself: a saved strategy over its universe picked in the Strategy box, on any chart - the pick and the head say the strategy, its run is the book's, and every name the trades held is listed, each by hand from the legs, opening its chart", note);
   });
 
+  await step("the board strategy: built in the editor (its money the server's menu, every number a field, no buy or sell rows), saved, picked in the Strategy box; every trade says its share, each re-set's shares sum to the whole, the rows add to the book's gain, the ledger reconciles; in the sector rotation each fund's boxes say their share and its row what it added, in points", async () => {
+    const NAME = "the board strategy: built in the editor (its money the server's menu, every number a field, no buy or sell rows), saved, picked in the Strategy box; every trade says its share, each re-set's shares sum to the whole, the rows add to the book's gain, the ledger reconciles; in the sector rotation each fund's boxes say their share and its row what it added, in points";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelWas = panelOpen, nm = "the suite's board", PICKS = [10, 2.5, 5];
+    let ok = false, note = "";
+    try {
+      await until(() => !!_subjects, 15000);
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const el = f => ed.querySelector('[data-p="rule"][data-f="' + f + '"]');
+      const set = (f, v) => { const e2 = el(f); if (!e2) { throw new Error("no control " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      set("universe", "sectorfunds");
+      const menuSays = [...el("money").options].map(o => o.value).join() === _subjects.grammar.money.map(x => x.key).join();
+      set("money", "board");
+      const U = _subjects.grammar.money.find(x => x.key === "board").usual;
+      const usual = +el("boardN").value === U.n && el("boardSize").value === U.size && Math.abs(+el("boardD").value - U.d * 100) < 1e-9 && el("boardReset").value === U.reset;
+      const noNever = ![...el("boardReset").options].some(o => o.value === "never");
+      const noRows = !ed.querySelector('[data-p^="buy"]') && !ed.querySelector('[data-p^="sell"]') && !el("slots");
+      set("boardN", ""); const unfinished = !ruleServer(d, 0, 10); set("boardN", "50");
+      set("boardD", "5");
+      const words = ruleText(d).includes("a gap of 5 % worth twice the money") && !!ruleServer(d, 0, 10) && ruleServer(d, 0, 10).board.d === 0.05;
+      const named = p => nm + " " + p;
+      for (const p of PICKS) { set("boardD", String(p)); _saveName[d.id] = named(p); await savedDo(d, "save"); }
+      const saved = PICKS.every(p => !!_savedStrats[named(p)] && Math.abs(_savedStrats[named(p)].board.d - p / 100) < 1e-12 && _savedStrats[named(p)].universe.kind === "sectorfunds");
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = "saved:" + named(5); $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      const back = activeInds[activeInds.length - 1], reopened = !!back.board && back.board.d === 0.05 && !!ruleServer(back, 0, 10);
+      activeInds.splice(n0); flush();
+      const offered = PICKS.every(p => { const opt = [...$("strategy").options].find(o => o.value === "saved:" + named(p)); return !!opt && !opt.disabled; });
+      panelOpen = true; flush();
+      const run = {};
+      let landed = true;
+      for (const p of PICKS) {                         // each of the three loads, the one asked for and never the last shown
+        $("strategy").value = "saved:" + named(p); $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        landed = landed && await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E.instruments && $("strategy").selectedOptions[0].textContent === named(p); }, 120000);
+        run[p] = btModel.value.E;
+        if (p !== PICKS[PICKS.length - 1]) { setStrategy("none"); activeInds.splice(n0); flush(); }   // a pick's chip stays on the chart: the next must draw alone
+      }
+      const E = run[5], bt = E.bt, legs = bt.legs;
+      // BY HAND AT ONE RE-SET, from the candles the chart serves: the height at the close before it, the share over the sum, the entry at its own open
+      const newest = Math.max(...legs.map(L => L.inT));
+      const funds0 = [...new Set(legs.map(L => L.ticker))], cand = {};
+      for (const tk of funds0) { cand[tk] = (await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=" + U.size + "&eth=0").then(x => x.json())).candles.filter(c => !c.forming); }
+      const at = tk => cand[tk].findIndex(c => c.t <= newest && newest < c.tEnd);
+      const height = tk => { const k = at(tk) - 1, cl = cand[tk].slice(k - U.n + 1, k + 1).map(c => Math.log(c.c)); return cl[cl.length - 1] - cl.reduce((m, x) => m + x, 0) / U.n; };
+      const byHand = gap => { const raw = {}; let sum = 0; for (const tk of funds0) { raw[tk] = Math.pow(2, height(tk) / gap); sum += raw[tk]; } for (const tk of funds0) { raw[tk] /= sum; } return raw; };
+      const sharesAt = p => run[p].bt.legs.filter(L => L.inT === newest);
+      const handAgrees = PICKS.every(p => { const hand = byHand(p / 100), got = sharesAt(p); return got.length === funds0.length && got.every(L => Math.abs(L.share - hand[L.ticker]) < 1e-9); });
+      const entries = sharesAt(5).every(L => Math.abs(L.inPrice - cand[L.ticker][at(L.ticker)].o) < 1e-9) && sharesAt(5).some(L => Math.abs(L.inPrice - cand[L.ticker][at(L.ticker) - 1].c) > 1e-6);
+      const tops = PICKS.map(p => Math.max(...sharesAt(p).map(L => L.share))).sort((a, b) => a - b);
+      const topRises = [10, 5, 2.5].map(p => Math.max(...sharesAt(p).map(L => L.share))).every((x, i, all) => i === 0 || x > all[i - 1]) && tops[0] < tops[2];
+      const everyShare = legs.length > 50 && legs.every(L => L.share > 0 && L.share < 1 && L.added != null);
+      const byOpen = {}; for (const L of legs) { byOpen[L.inT] = (byOpen[L.inT] || 0) + L.share; }
+      const whole = Object.values(byOpen).every(x => Math.abs(x - 1) < 1e-9);
+      const gain = 100 * (bt.eq[bt.b] / bt.eq.find(x => x != null) - 1), added = legs.reduce((m, L) => m + L.added, 0);
+      const adds = Math.abs(gain - added) < 1e-6, resid = Math.abs(E.ledger.resid) < 1e-9;
+      const fromLedger = legs.every((L, k) => Math.abs(L.added - 100 * E.ledger.pnl[k]) < 1e-9);
+      const list = [...$("tradesList").querySelectorAll(".trow")].slice(0, 5).every(x => /\d %/.test(x.textContent) && x.textContent.includes("points"));
+      stackClear();
+      if (stackMode !== "sectors") { click($("sectorsBtn")); }
+      paint();
+      const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")];
+      const held = new Set(legs.map(L => L.ticker));
+      const rowOf = h => h.parentElement.querySelector('text.tstripTot[data-src="strategy"]');
+      const funds = () => hdrs().filter(h => held.has(h.querySelector("b").dataset.tk));
+      const drawn = await until(() => { paint(); return hdrs().length >= 12 && funds().length === held.size && funds().every(h => rowOf(h) && rowOf(h).textContent.includes("points")); }, 120000);
+      const W0 = _drawnWin, onScreen = L => L.outT >= W0.bv.starts[W0.a] && L.inT < W0.bv.ends[W0.b];   // the pane's window may be wider than the chart's: a row sums the trades on screen
+      const rowsSay = funds().map(h => { const tk = h.querySelector("b").dataset.tk, mine = legs.filter(L => L.ticker === tk && onScreen(L)).reduce((m, L) => m + L.added, 0); return [tk, parseFloat(rowOf(h).textContent), mine]; });
+      const rowsAdd = rowsSay.every(([, said, mine]) => Math.abs(said - mine) <= 0.0501);
+      const outside = hdrs().filter(h => !held.has(h.querySelector("b").dataset.tk)).every(h => !rowOf(h) || rowOf(h).textContent === "no trades here");
+      const labelsOf = h => [...h.parentElement.querySelectorAll("svg text")].filter(e => /^\d+(\.\d+)? %$/.test(e.textContent)).sort((a2, b2) => +a2.getAttribute("x") - +b2.getAttribute("x")).map(e => e.textContent);
+      const inOrder = (said, want) => { let j = 0; for (const s of said) { while (j < want.length && want[j] !== s) { j++; } if (j === want.length) { return false; } j++; } return true; };   // each label is its own trade's share, left to right; a box too narrow for its number has none
+      let labels = 0;
+      const boxesSay = funds().every(h => { const tk = h.querySelector("b").dataset.tk, said = labelsOf(h), want = legs.filter(L => L.ticker === tk).sort((a2, b2) => a2.inT - b2.inT).map(L => shareWords(L.share)); labels += said.length; return said.length > 0 && inOrder(said, want); });
+      ok = menuSays && usual && noNever && noRows && unfinished && words && saved && reopened && offered && landed && everyShare && whole && adds && resid && fromLedger && list && handAgrees && entries && topRises && drawn && rowsAdd && outside && boxesSay;
+      note = "the menu is the server's " + menuSays + " · the usual in the fields " + usual + " · no never " + noNever + " · no rows, no slots " + noRows + " · unfinished with a field empty " + unfinished + " · the words " + words + " · saved " + saved + " · opens whole " + reopened + " · a pick " + offered + " · landed " + landed + " · " + legs.length + " trades, each its share " + everyShare + " · each re-set sums to the whole " + whole + " · the book's gain " + gain.toFixed(2) + " against the trades' " + added.toFixed(2) + " " + adds + " · the ledger's residual " + E.ledger.resid + " · its pnl " + fromLedger + " · the list says them " + list + " · at the newest re-set each share equals the hand's from the chart's candles, all three " + handAgrees + " · each entry its candle's open, not the close read " + entries + " · the top share rises as the gap falls " + topRises + " (" + [10, 5, 2.5].map(p => (100 * Math.max(...sharesAt(p).map(L => L.share))).toFixed(1)).join(" / ") + ") · the rows drawn " + drawn + ", each its fund's trades added " + rowsAdd + " (" + rowsSay.map(x => x[1] + " of " + x[2].toFixed(2)).join(" | ") + ") · a name in no book says so " + outside + " · each box says its own trade's share " + boxesSay + " (" + labels + " labels)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally {
+      setStrategy("none"); stackClear(); if (stackMode === "sectors") { click($("sectorsBtn")); } activeInds.splice(n0); _ruleEdId = edWas; panelOpen = panelWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush();
+      for (const p of PICKS) { await fetch("/saved?do=delete&name=" + encodeURIComponent(nm + " " + p), { method: "POST" }).catch(() => {}); }
+      await savedLoad();
+    }
+    log(ok, NAME, note);
+  });
+
   await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said", async () => {
     const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;

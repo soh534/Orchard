@@ -63,6 +63,10 @@ class Strategy:
         """The candle sizes whose ends it decides at (default: its own) - a rule reading several decides at each one's."""
         return [self.size]
 
+    def decides_from(self, borns):
+        """The moment it decides from, given when each series it reads exists (default: once every one does)."""
+        return max(borns)
+
     def initial_state(self):
         return None
 
@@ -90,7 +94,7 @@ def _moments(strategy, names, door, source, cal, end=None):
     trading day of the source's latest moment) is read only when a decision could fall inside it - its feed costs a call per name."""
     import execution as E
     bs = [b for b in (source.born(n) for n in strategy.reads(names)) if b is not None]
-    b0 = max(bs) if bs else None
+    b0 = strategy.decides_from(bs) if bs else None
     sizes = strategy.decision_sizes()
     latest = source.latest()
     bound = np.iinfo(np.int64).max if latest is None else latest
@@ -164,18 +168,18 @@ class _Books(dict):
         return M.Book()
 
 
-def run_many(strategy, names, source, cal=None, end=None, mode="auto", unclear="stopped", progress=None):
+def run_many(strategy, names, source, cal=None, end=None, mode="auto", unclear="stopped", progress=None, until=None):
     """THE RUN OVER MANY NAMES: run's loop with one matcher book per name in `names` (every name the strategy may trade). The schedule
     is the strategy's instants over the sessions any of the names trades in, to the moment `end`, never past the data. At an instant the
     strategy sees the door (the closed candles of any name) and a copy of the books (_Books: every book that holds, rests or filled since
     the last decision); it answers Decision(place=((name, order),
     ...), cancel=True for every book or {name: True | order ids}). Between two instants each book with live orders is carried by the
     matcher over its own name's candles; a market that cannot be told stops the run, naming the name. progress(k, n, T) at each
-    decision: the k-th of n, at the moment T.
+    decision: the k-th of n, at the moment T. `until`: each book carried past the last decision to that moment by the matcher alone (a strategy that decides rarely: its last orders fill long before any next decision).
     Returns a ManyResult."""
     r = Run(strategy, names, cal, mode, unclear, one=False)
     r.go(source, end, progress=progress)
-    return r.result(source)
+    return r.result(source, until)
 
 
 class Run:
@@ -333,12 +337,23 @@ class Run:
             M.place(self.books[n], od, T, self.cal)
 
     def result(self, source=None, until=None):
-        """What the run says so far (a Result for one name, a ManyResult for several); `until`: the one book carried past the last decision
+        """What the run says so far (a Result for one name, a ManyResult for several); `until`: each book carried past the last decision
         to that moment by the matcher alone - on a copy, the run itself still continuable from its last decision."""
         if not self.one:
             res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled))
-            res.books = {n: b for n, b in self.books.items() if b.fills or b.orders}
-            res.fills = {n: b.fills for n, b in self.books.items() if b.fills}
+            books = dict(self.books)
+            if until is not None and self.halted is None and self.prev is not None and until > self.prev:
+                for n, b in self.books.items():
+                    if not b.orders:
+                        continue
+                    try:
+                        books[n], assumed = M.advance(b.clone(), n, self.prev, until, source, self.cal, self.mode, self.unclear, stats=res.settled)
+                        res.assumed += assumed
+                    except M.Halt as ex:
+                        res.halted = {"at": self.prev, "why": "%s: %s" % (n, ex)}
+                        break
+            res.books = {n: b for n, b in books.items() if b.fills or b.orders}
+            res.fills = {n: b.fills for n, b in books.items() if b.fills}
             return res
         name = self.names[0]
         res = Result(name, assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled))
