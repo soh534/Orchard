@@ -140,10 +140,10 @@ def make_all(log=print):
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
 def ask(port, path, timeout=None):
     """(seconds, status, the code the reply names, how many runs its process has made whole). A reply with an error status is an answer; no reply is status 0."""
-    url = "http://127.0.0.1:%d%s" % (port, path)
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Orchard-Warm": "1"})
     t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             r.read()
             return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
     except urllib.error.HTTPError as e:

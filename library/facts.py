@@ -130,12 +130,12 @@ def _stepped(M, spec, start=None, begin=None, stop=None):
     return out, after
 
 
-def _line_code():
-    """The code a line's table is made by: the machines' module and the stepping (kept.code_id)."""
-    if "code" not in _CODE:
+def _line_code(spec):
+    """The code a line's table is made by: its machine as built and the stepping (kept.built_id), never the rest of the machines' module."""
+    if spec not in _CODE:
         import indicators as I
-        _CODE["code"] = KP.code_id(I, _stepped)
-    return _CODE["code"]
+        _CODE[spec] = KP.built_id(I.machine(spec), _stepped)
+    return _CODE[spec]
 
 
 def _final(spec, kind, size, parts, mk, M, cut):
@@ -150,7 +150,7 @@ def _final(spec, kind, size, parts, mk, M, cut):
     read = None
     if root is not None and M.m:
         k = min(M.m, int(np.searchsorted(np.asarray(M.starts, dtype=np.int64), KP.keep_moment(XT.Calendar.xnys(), cut - 1), side="left")))
-        read = TB.read((spec, str(size), tuple(parts), _line_code()), M, lambda M_, start, begin, stop: _stepped(M_, spec, start, begin, stop), k, root)
+        read = TB.read((spec, str(size), tuple(parts), _line_code(spec)), M, lambda M_, start, begin, stop: _stepped(M_, spec, start, begin, stop), k, root)
     if read is not None:
         vals, after = read.vals, None
     else:
@@ -450,6 +450,10 @@ def _selftest():
         _FINAL.clear()
     chk("A LINE READ AT THE CURSOR FROM THE CANDLES IT CAN REACH IS THE WHOLE TABLE'S COLUMN: %d lines at %d moments - a candle's end, inside a candle, the candle under way, past the data - a name with gaps, a late listing, a mid-window joiner, one out of the set for a while" % (len(lines_r), len(moments_r)), not diffs_r, diffs_r[:4])
     chk("... at reads exactly those candles (21 slots for net flow 21); a line with no reach reads its whole table", narrow and whole_e and col_e, (narrow, whole_e, laid_r[:2]))
+    import os as _os
+    import subprocess as _sp
+    _lc = _sp.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import facts; print(facts._line_code('sma:50'))" % str(Path(__file__).resolve().parent)], capture_output=True, text=True, env=dict(_os.environ, PYTHONHASHSEED="77"), timeout=120).stdout.strip()
+    chk("A LINE'S TABLE IS KEPT BY ITS OWN MACHINE AS BUILT: another line another identity, another process the same", _line_code("sma:50") != _line_code("sma:20") and _line_code("sma:50") != _line_code("ema:50") and _lc == _line_code("sma:50"), _lc)
     # A LINE'S TABLE IS MADE ONCE AND KEPT BY WHAT IT READ (2026-11-04): hand candles on real slots of the one cut, a folder of their own, every value against one whole stepping of that moment's candles
     global KEEP
     import shutil
