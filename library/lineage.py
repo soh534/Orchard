@@ -341,9 +341,12 @@ def _grouping(r):
 
 
 def label(g, lid):
+    return label_in(table(g), lid)
+
+
+def label_in(T, lid):
     """A LIFELONG CLUSTER IN WORDS (2026-11-03, a book's trade list names what it traded): what the treemap calls its circle (its bearer's
     ticker), how many names it held in its last period, since its birth."""
-    T = table(g)
     n = next((len(per[lid]["members"]) for per in reversed(T["periods"]) if lid in per), 0)
     born = T["born"].get(lid)
     return "%s cluster \u00b7 %d names \u00b7 since %s" % (str(T["names"][lid]).split("@")[0], n, XT.wall(int(born))[:10] if born is not None else "?")
@@ -571,14 +574,14 @@ def lines(g, avg, parts=_c.SESSION):
     reach, the market reply)."""
     cal = XT.Calendar.xnys()
     b = XT.reach(cal, XT.now_ns(), g["res"])
-    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), int(b)) + _cells_read(g, b, parts)
+    read = _cells_read(g, b, parts)
+    key = (sel.packed(g), _gl.check_avg(avg), tuple(parts), int(b)) + read
     hit = _LINES.get(key)
     if hit is not None:
         return hit
-    path = _lines_path(key) if TABLE_DIR is not None else None
-    kept = _lines_load(path, key) if path is not None else None
-    if kept is not None:
-        return _LINES.put(key, kept)
+    stands = key[:4] + read[:1]                                                # what the store can no longer write: the market's reply moves once a minute, and only the clusters still alive read it
+    path = _lines_path(stands) if TABLE_DIR is not None else None
+    kept = _lines_load(path, stands) if path is not None else None
     T = table(g)
     lids = sorted(set().union(*[set(per) for per in T["periods"]]))
     names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for x in per.values()]))
@@ -594,10 +597,17 @@ def lines(g, avg, parts=_c.SESSION):
         def cells(ids):
             rows = [M.row[t] for t in ids if t in M.row]
             return st, en, O[rows], C[rows], [M.ids[r_] for r_ in rows]
+    recipe = lambda lid: {"kind": "lineage", "set": g["set"], "as_of": int(b) // 1_000_000, "window": g["window"], "res": g["res"], "cadence": g["cadence"], "id": lid}
+    if kept is not None and kept["ids"] == lids:                               # A MOVED CANDLE UNDER WAY MOVES THE CLUSTERS ALIVE AT IT, NEVER THE 869 FROM THEIR FIRST CANDLE (2026-11-05: 11 s once a minute, on every strategy over them, while the market's data moves)
+        L, Lo = np.array(kept["L"]), np.array(kept["Lo"])
+        for i, lid in enumerate(lids):
+            if T["ended"].get(lid) is None:
+                P = LineagePath(recipe(lid), avg, b, parts, cells=cells)
+                L[i], Lo[i] = P.L, P.Lo
+        return _LINES.put(key, dict(kept, L=L, Lo=Lo, key=key))
     Ls, Los, born, ended = [], [], [], []
     for lid in lids:
-        r = {"kind": "lineage", "set": g["set"], "as_of": int(b) // 1_000_000, "window": g["window"], "res": g["res"], "cadence": g["cadence"], "id": lid}
-        P = LineagePath(r, avg, b, parts, cells=cells)
+        P = LineagePath(recipe(lid), avg, b, parts, cells=cells)
         Ls.append(P.L)
         Los.append(P.Lo)
         born.append(P.born_at)
@@ -605,12 +615,12 @@ def lines(g, avg, parts=_c.SESSION):
     out = {"ids": lids, "row": {t: i for i, t in enumerate(lids)}, "born": np.asarray(born, dtype=np.int64), "ended": ended, "starts": st, "ends": en,
            "L": np.vstack(Ls) if Ls else np.zeros((0, len(st))), "Lo": np.vstack(Los) if Los else np.zeros((0, len(st))), "key": key}
     if path is not None:
-        _lines_save(path, key, out)
+        _lines_save(path, stands, out)
     return _LINES.put(key, out)
 
 
 def _lines_path(key):
-    """A LIFELONG CLUSTER'S LINES ARE KEPT ON DISK (2026-11-05, a real landing's first reads: 869 lines stepped again for every strategy over the clusters once memory had moved on, 5 to 10 s of a first reply): one file per what they read and the code that makes them."""
+    """A LIFELONG CLUSTER'S LINES ARE KEPT ON DISK (2026-11-05, a real landing's first reads: 869 lines stepped again for every strategy over the clusters 5 to 17 s of a first reply): one file per the candles the store can no longer write and the code that makes them."""
     if "lines" not in _CODE:
         import kept as KP
         _CODE["lines"] = KP.code_id(lines, LineagePath, follow=True)
@@ -927,13 +937,36 @@ def _selftest():
         made_lines, was_init = [], LineagePath.__init__
         LineagePath.__init__ = lambda self, *a_, **k_: (made_lines.append(1), was_init(self, *a_, **k_))[1]
         XK2 = lines(g, "rebal", _c.SESSION)
+        alive_n = len(made_lines)
+        made_lines.clear()
         _CODE["lines"], code_was = "another code", _CODE["lines"]
         _LINES.clear()
         XK3 = lines(g, "rebal", _c.SESSION)
+        whole_n = len(made_lines)
         _CODE["lines"] = code_was
+        ended_ids = [lid_ for lid_ in XK1["ids"] if table(g)["ended"].get(lid_) is not None]
+        chk("THE LINES ARE KEPT ON DISK: with the memory gone (another process, or four other clusterings since) only the clusters still alive are stepped, the same numbers; another code steps its own whole", alive_n == len(XK1["ids"]) - len(ended_ids) and whole_n == len(XK1["ids"]) > 0 and bool(ended_ids) and XK2["ids"] == XK1["ids"]
+            and XK2["ended"] == XK1["ended"] and np.array_equal(XK2["L"], XK1["L"], equal_nan=True) and np.array_equal(XK2["Lo"], XK1["Lo"], equal_nan=True) and np.array_equal(XK2["born"], XK1["born"]) and XK3["ids"] == XK1["ids"], (alive_n, whole_n, len(XK1["ids"]), len(ended_ids)))
+        cells_was, read_was = CELLS, globals()["_cells_read"]
+
+        def moved_cells(ids, res, a, b_, parts_):                              # the candle under way moved: the last slot's numbers, nothing the store can no longer write
+            st_, en_, O_, C_, nm_ = cells_was(ids, res, a, b_, parts_)
+            O_, C_ = np.array(O_, dtype=np.float64), np.array(C_, dtype=np.float64)
+            O_[:, -1], C_[:, -1] = O_[:, -1] * 1.5, C_[:, -1] * 2.0
+            return st_, en_, O_, C_, nm_
+        CELLS = moved_cells
+        globals()["_cells_read"] = lambda g_, b_, parts_: ("rig", "the market's reply moved")
+        made_lines.clear()
+        _LINES.clear()
+        XK4 = lines(g, "rebal", _c.SESSION)
+        stepped_n = len(made_lines)
+        was_dir_2, TABLE_DIR = TABLE_DIR, None
+        _LINES.clear()
+        XK5 = lines(g, "rebal", _c.SESSION)
+        TABLE_DIR = was_dir_2
+        CELLS, globals()["_cells_read"] = cells_was, read_was
         LineagePath.__init__ = was_init
-        chk("THE LINES ARE KEPT ON DISK: with the memory gone (another process, or four other clusterings since) they are read and not stepped, the same numbers; another code steps its own", len(made_lines) == len(XK1["ids"]) > 0 and XK2["ids"] == XK1["ids"]
-            and XK2["ended"] == XK1["ended"] and np.array_equal(XK2["L"], XK1["L"], equal_nan=True) and np.array_equal(XK2["Lo"], XK1["Lo"], equal_nan=True) and np.array_equal(XK2["born"], XK1["born"]) and XK3["ids"] == XK1["ids"], (len(made_lines), len(XK1["ids"])))
+        chk("A CANDLE UNDER WAY THAT MOVES: only the clusters still alive are stepped, and the lines are exactly those stepped whole from every first candle", stepped_n == alive_n and np.array_equal(XK4["L"], XK5["L"], equal_nan=True) and np.array_equal(XK4["Lo"], XK5["Lo"], equal_nan=True) and not np.array_equal(XK4["L"], XK1["L"], equal_nan=True), (stepped_n, alive_n))
         TABLE_DIR = was_dir
         _LINES.clear()
         XL = lines(g, "rebal", _c.SESSION)

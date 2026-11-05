@@ -124,11 +124,15 @@ def grid(names, res, a, b, lines=None):
         C, O = M.vals("c", 0, M.m), M.vals("o", 0, M.m)
         for t in M.ids:
             out["px"][t] = nn(C[M.row[t]]); out["o"][t] = nn(O[M.row[t]])
-    for t, (st, op, cl) in (lines or {}).items():                     # A LIFELONG CLUSTER'S OWN CANDLES (2026-11-02): its open and close at the grid's candles that are its own
+    named = set(names)
+    for t, (st, op, cl) in (lines or {}).items():                     # A LIFELONG CLUSTER'S OWN CANDLES (2026-11-02): its open and close at the grid's candles that are its own - those the book read, not every one of the 869 (2026-11-05)
+        if t not in named:
+            continue
         k = np.searchsorted(st, out["starts"])
         hit = (k < len(st)) & (st[np.minimum(k, len(st) - 1)] == out["starts"]) if len(st) else np.zeros(len(out["starts"]), dtype=bool)
-        out["px"][t] = [float(cl[kk]) if (h and cl[kk] == cl[kk]) else None for kk, h in zip(k.tolist(), hit.tolist())]
-        out["o"][t] = [float(op[kk]) if (h and op[kk] == op[kk]) else None for kk, h in zip(k.tolist(), hit.tolist())]
+        at = np.minimum(k, len(st) - 1) if len(st) else k
+        out["px"][t] = [x if (h and x == x) else None for x, h in zip(cl[at].tolist() if len(st) else [None] * len(k), hit.tolist())]
+        out["o"][t] = [x if (h and x == x) else None for x, h in zip(op[at].tolist() if len(st) else [None] * len(k), hit.tolist())]
     return out
 
 
@@ -1075,7 +1079,8 @@ def instrument_words(cfg, books):
     import lineage as _ln
     import rules as RL
     g, _avg = _lineage_universe(RL.decode(I.split_costs(cfg["spec"])[0]))
-    return {tk: _ln.label(g, tk[len(_ln.KEY):]) for tk, _f in books if tk.startswith(_ln.KEY)}
+    T = _ln.table(g)
+    return {tk: _ln.label_in(T, tk[len(_ln.KEY):]) for tk, _f in books if tk.startswith(_ln.KEY)}
 
 
 # ---------------------------------------------------------------- selftest ------------------------------
