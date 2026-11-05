@@ -162,10 +162,15 @@ def _unread(path):
 _UNREAD = [0]
 
 
+def _settled(ask_it, path):
+    """An ask's time once its own memory is back, asked twice at once: both versions compared the same way. A whole pass of everything a person can load evicts what each ask left in memory, and the old version, asked only the few that stand out, keeps its own: a second real warm held a version on 9.3 s against 2.6 s, though the old version takes 10 s over the same whole pass."""
+    return min(ask_it(_unread(path))[0], ask_it(_unread(path))[0])
+
+
 def a_pass(asks, new, old, log=print, fastest=None):
-    """One whole pass. new, old: path -> (seconds, status, ...). -> {stands, refused, slower, slow_on_both}: a refusal the old version gives too is an answer; an ask over the standard the old version is as slow on goes on the list and holds nothing.
+    """One whole pass. new, old: path -> (seconds, status, ...). -> {stands, refused, slower, slow_on_both, first_reads}: a refusal the old version gives too is an answer; an ask over the standard the old version is as slow on goes on the list and holds nothing; one over it only until its memory is back is said too.
     `fastest`: (new, old) {path: seconds} over the passes so far: what is compared is each version's best, for one sample of a machine that is busy says little."""
-    refused, refused_both, slower, both = [], [], [], []
+    refused, refused_both, slower, both, first_reads = [], [], [], [], []
     best_new, best_old = fastest if fastest is not None else ({}, {})
     for kind, name, path in asks:
         got = new(path)
@@ -178,12 +183,17 @@ def a_pass(asks, new, old, log=print, fastest=None):
             else:
                 refused_both.append("%s %r" % (kind, name))
         if secs > ASK_STANDARD_S:
-            was = best_old[path] = min(old(_unread(path))[0], best_old.get(path, float("inf")))
+            first = secs
+            secs = best_new[path] = min(secs, _settled(new, path))
+            if secs <= ASK_STANDARD_S:
+                first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, first, secs))
+                continue
+            was = best_old[path] = min(_settled(old, path), best_old.get(path, float("inf")))
             if secs > was:
                 slower.append("%s %r: %.1f s, the old one %.1f s" % (kind, name, secs, was))
             else:
                 both.append("%s %r: %.1f s, the old one %.1f s" % (kind, name, secs, was))
-    return {"stands": not refused and not slower, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both}
+    return {"stands": not refused and not slower, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
 
 
 def until_it_stands(asks, new, old, passes=PASSES, log=print):
@@ -195,7 +205,7 @@ def until_it_stands(asks, new, old, passes=PASSES, log=print):
         last = a_pass(asks, new, old, log, fastest)
         log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
         if last["stands"]:
-            return {"ready": True, "why": "", "passes": n, "slow_on_both": last["slow_on_both"], "refused_by_both": last["refused_by_both"]}
+            return {"ready": True, "why": "", "passes": n, "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"]}
     said = last["refused"][:6] + last["slower"][:6]
     return {"ready": False, "why": "after %d passes: %s" % (passes, "; ".join(said)), "passes": passes, "slow_on_both": last["slow_on_both"]}
 
@@ -329,9 +339,11 @@ def _selftest():
     a_pass([("mix", "a", "/backtest?x&W=126")], lambda p: (0.1, 500), lambda p: (seen.append(p), (0.1, 200))[1])
     chk("the old version is asked under a key no ask has read, so its reply memo cannot flatter it", seen and "&W=126" not in seen[0] and "&W=" in seen[0], seen)
     picks = iter([(ASK_STANDARD_S + 5, 200), (ASK_STANDARD_S + 1, 200), (ASK_STANDARD_S + 3, 200)])
-    olds = iter([(ASK_STANDARD_S + 2, 200), (ASK_STANDARD_S + 2, 200), (ASK_STANDARD_S + 2, 200)])
-    v = until_it_stands([("mix", "a", "/a")], lambda p: next(picks), lambda p: next(olds), passes=3, log=lambda *_: None)
-    chk("each version's best is what is compared: a busy machine's one slow sample holds nothing", v["ready"] and v["passes"] == 2 and len(v["slow_on_both"]) == 1, v)
+    v = until_it_stands([("mix", "a", "/a")], lambda p: next(picks), lambda p: (ASK_STANDARD_S + 2, 200), passes=3, log=lambda *_: None)
+    chk("each version's best is what is compared: a busy machine's one slow sample holds nothing", v["ready"] and v["passes"] == 1 and len(v["slow_on_both"]) == 1, v)
+    picks = iter([(ASK_STANDARD_S + 6, 200), fast, fast])
+    v = until_it_stands([("mix", "a", "/a")], lambda p: next(picks), lambda p: fast, passes=3, log=lambda *_: None)
+    chk("over the standard only until its memory is back: it holds nothing, and is said, for a whole pass evicts what the old version keeps", v["ready"] and v["first_reads"] and not v["slow_on_both"], v)
     v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": (0.1, 0), "/b": fast}))
     chk("the old version gone too says nothing against the new one", v["stands"], v)
     turns = {"n": 0}
