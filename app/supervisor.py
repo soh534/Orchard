@@ -55,6 +55,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
+import env  # noqa: F401                                 # where this process stands, and everything it starts: the background (env.stand_as)
 import fileio
 import landing
 import paths
@@ -618,6 +619,87 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
     return kids
 
 
+class Probe:
+    """THE SYNTHETIC PROBE AND THE SERVICE LEVEL (2026-11-06, standard practice: what a person experiences measured where it is experienced). Every PROBE_EVERY seconds one of the things a person can load is asked
+    through the port a person uses, in turn (landing.what_can_load, a reply's key no ask has read), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
+    a person's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour. A probe that gets no answer, or a server's failure, three times
+    running, and an hour of the asks over the level, are alerts."""
+
+    def __init__(self, front=SERVER_PORT, ask=None, things=None):
+        self.front = front
+        self.ask = ask if ask is not None else (lambda path: landing.ask(self.front, path, timeout=60))
+        self.things = things
+        self.reads_list = things is None
+        self.turn = 0
+        self.last = None
+        self.failing = 0
+        self.at = 0.0
+
+    def tick(self, now=None):
+        now = time.time() if now is None else now
+        if now - self.at < PROBE_EVERY:
+            return
+        self.at = now
+        try:
+            if self.reads_list and (self.things is None or self.turn % len(self.things) == 0):
+                self.things = landing.what_can_load()
+            kind, name, path = self.things[self.turn % len(self.things)]
+        except Exception as ex:
+            kind, name, path = "menu", "the saved strategies", "/saved"
+            self.log_line({"error": "what a person can load could not be read: %s" % str(ex)[:160]})
+        self.turn += 1
+        fresh = re.sub(r"&W=\d+", "&W=%d" % (1000 + self.turn % 9000), path)
+        secs, status, code, _made = self.ask(fresh)
+        self.last = {"at": now_s(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": (code or "")[:12]}
+        self.failing = self.failing + 1 if (status == 0 or status in (502, 503, 504)) else 0
+        self.log_line(self.last)
+
+    def log_line(self, d):
+        try:
+            fileio.append_line(logs_dir() / "probe.jsonl", json.dumps(d))
+        except OSError:
+            pass
+
+    def service_level(self, now=None, path=None):
+        """{asks, over, slowest, path} of the asks in the last hour (slo.jsonl's minutes)."""
+        now = time.time() if now is None else now
+        path = path or logs_dir() / "slo.jsonl"
+        asks = over = 0
+        slowest, slow_path = 0.0, ""
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, path.stat().st_size - 400_000))
+                tail = f.read().decode("utf-8", "replace").splitlines()[1:]
+        except OSError:
+            tail = []
+        for line in tail:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d["minute"] >= now - 3600:
+                asks += d["asks"]
+                over += d["over"]
+                if d["slowest"] > slowest:
+                    slowest, slow_path = d["slowest"], d["path"]
+        return {"asks": asks, "over": over, "slowest": slowest, "path": slow_path}
+
+    def events(self, now=None):
+        ev = {}
+        if self.failing >= PROBE_FAILS:
+            ev["probe failing"] = "%d probes running got no answer or a server's failure through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last))
+        sl = self.service_level(now)
+        if sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]:
+            ev["service level missed"] = "%d of the %d asks in the last hour stood over %.0f s; the slowest %.1f s: %s" % (sl["over"], sl["asks"], landing.ASK_STANDARD_S, sl["slowest"], sl["path"])
+        return ev
+
+
+PROBE_EVERY = 60.0
+PROBE_FAILS = 3                                       # probes running with no answer before it is an alert: one is a blip, three are an outage
+SLO_OVER = 0.01
+SLO_MIN_ASKS = 20                                     # an hour with fewer asks says nothing of a percentage
+
+
 class Versions:
     """THE VERSION THAT ANSWERS A PERSON (2026-11-05, a landing a person never notices; app/landing.py says what it is). A version is a commit in a folder of its own that no pull ever moves, its server on its own ports,
     reading the machine's data and kept files. A green commit gets one beside the version answering; it is warmed; when it stands it takes the port a person uses and the one before it leaves. One that does not stand stays
@@ -664,7 +746,8 @@ class Versions:
 
     def child(self, sha, port, front):
         d = self.folder(sha)
-        env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"))
+        env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
+                   ORCHARD_PRIORITY="foreground" if front else "background")   # a release beside the one answering waits in the background until it takes the port
         return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=env, own_log=True, on_start=self._started,
                      blocked=(lambda: ("port %d is answered by a server the supervisor did not start - close it" % self.front) if port_answers(self.front) else None) if front else None)
 
@@ -682,6 +765,10 @@ class Versions:
             self.sha, self.port = was["sha"], was["port"]
             self.current = self.child(self.sha, self.port, True)
             self.current.found(was["pid"])
+            try:
+                landing._landing(self.port, "do=foreground")
+            except OSError as ex:
+                self.log.write("the release found could not be told it answers a person: %s" % ex)
         else:
             self.sha, self.port = head, SERVER_FAMILIES[0]
             self.current = self.child(head, self.port, True)
@@ -777,7 +864,8 @@ class Versions:
                 self.retired.append((nxt, d))
             return False
         old, old_port = self.current, self.port
-        nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself
+        nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself, in the foreground
+        nxt.env["ORCHARD_PRIORITY"] = "foreground"
         nxt.blocked = old.blocked
         self.children[self.children.index(old)] = nxt
         self.current, self.sha, self.port = nxt, sha, port
@@ -1220,6 +1308,8 @@ class Supervisor:
         self.books = []
         self.own_hash = self._own_hash()
         self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its own file changed after a landed pull; a /restart asked)
+        self.probe = Probe(server_port) if children is None else None   # a rig's supervisor asks nothing of a port
+        self.probe_busy = False
         self.http = None
 
     @staticmethod
@@ -1230,6 +1320,14 @@ class Supervisor:
             return None
 
     # -- duties
+    def _probe_thread(self):
+        try:
+            self.probe.tick()
+        except Exception as ex:
+            self.log.write("probe failed: %s" % ex)
+        finally:
+            self.probe_busy = False
+
     def _code_thread(self):
         try:
             if self.code.tick():
@@ -1277,6 +1375,10 @@ class Supervisor:
         """THE RUNBOOK LINE (2026-10-02: a halt nobody hears is a halt nobody resolves): what to do about an event, by its
         kind - sent under the event's own words, so the email says what happened and what resumes it."""
         t = text or ""
+        if key == "probe failing":
+            return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and serving.json; the release before it is in .local/supervisor/versions while it soaks."
+        if key == "service level missed":
+            return "The asks are slow: read the [ask] lines over 3 s in server.log for what they spent (cpu, blocked, rest, beside) and what ran beside them; the slowest is named above."
         if key.startswith("landing held "):
             return "The version answering a person stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
         if key.startswith("book ") and key.endswith(" in trouble"):
@@ -1337,6 +1439,8 @@ class Supervisor:
                 ev["%s keeps dying" % ch.name] = "last exit %s" % json.dumps(ch.last)
             if ch.block_reason and not ch.alive():
                 ev["%s not started" % ch.name] = ch.block_reason
+        if self.probe is not None:
+            ev.update(self.probe.events())
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
                 ev["book %s %s" % (b["name"], b.get("status"))] = b.get("reason", "")
@@ -1352,6 +1456,9 @@ class Supervisor:
             ch.tick(self.log)
         if self.code.versions is not None:
             self.code.versions.tick()
+        if self.probe is not None and not self.probe_busy:
+            self.probe_busy = True
+            threading.Thread(target=self._probe_thread, name="the probe", daemon=True).start()
         now = time.time()
         if not self.code_busy and now - self.code_last >= FETCH_EVERY:
             self.code_busy = True
@@ -1384,7 +1491,8 @@ class Supervisor:
         st = {"now": now_s(), "host": socket.gethostname(),
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
                              "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
-              "code": self.code.status(), "children": [ch.status() for ch in self.children], "gateway": self.gateway, "books": self.books, "trader": trader_round(),
+              "code": self.code.status(), "children": [ch.status() for ch in self.children],
+              "experience": {"probe": self.probe.last, "service_level": self.probe.service_level()} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
         with self.lock:
             self.status = st
@@ -1649,6 +1757,28 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
 
 
 # ---- rigs ---------------------------------------------------------------------------------------------------------------------------
+def _probe_rig(check, tmp):
+    """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
+    asked, answers = [], iter([(0.4, 200, "c1", "0"), (0.0, 0, None, None), (0.0, 0, None, None), (0.0, 502, None, None), (0.3, 200, "c1", "0")])
+    p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")])
+    for k_ in range(4):
+        p.tick(now=1000.0 + k_ * PROBE_EVERY)
+    check("THE PROBE asks the things a person can load in turn through a person's port, a reply's key no ask has read, and three running with no answer or a server's failure are an alert",
+          asked[0].startswith("/backtest?a&W=") and "&W=126" not in asked[0] and asked[1] == "/saved" and "probe failing" in p.events(now=0.0), asked)
+    p.tick(now=1000.0 + 4 * PROBE_EVERY)
+    check("...and one answer ends it", "probe failing" not in p.events(now=0.0) and len((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()) >= 5)
+    slo = tmp / "slo_rig.jsonl"
+    now = 2_000_000.0
+    lines = [{"minute": now - 600, "asks": 100, "over": 2, "slowest": 7.5, "path": "/backtest?x"}, {"minute": now - 7200, "asks": 500, "over": 400, "slowest": 30.0, "path": "/old"}]
+    slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    sl = p.service_level(now=now, path=slo)
+    check("THE SERVICE LEVEL is the asks of the last hour, an older hour no part of it", sl == {"asks": 100, "over": 2, "slowest": 7.5, "path": "/backtest?x"}, sl)
+    p.service_level = lambda now=None, path=None: sl
+    check("...and more than one in a hundred over the standard is an alert, naming the slowest", "/backtest?x" in p.events().get("service level missed", ""))
+    p.service_level = lambda now=None, path=None: {"asks": 100, "over": 1, "slowest": 4.0, "path": "/y"}
+    check("...one in a hundred is not", "service level missed" not in p.events())
+
+
 def _versions_rig(check, tmp, py):
     """A LANDING A PERSON NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
     said = []
@@ -2130,6 +2260,7 @@ def _selftest():
     gw.nightly = {"suite_secs": 2076.2}
     n_hung = gw.run_nightly(sha_c, 8)
     _versions_rig(check, tmp, py)
+    _probe_rig(check, tmp)
     check("...a run that said no RESULT is red and measured nothing: the length before it stands, so the next cap is no higher", not n_hung["ok"] and n_hung["suite_secs"] == 2076.2 and gw.nightly["suite_secs"] == 2076.2, n_hung)
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
     return not fails

@@ -95,6 +95,8 @@ SLOW_ASK_S = 2.0                               # an ask this long says its own t
 _ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
 _ASKS_DONE = collections.deque(maxlen=64)      # the last asks ended in this process: their time, and how long a cancelled one took to stop
 _ASK_SEQ = itertools.count(1)
+_SLO = {}
+_SLO_LOCK = Lock()
 _RECENT = collections.deque(maxlen=4000)       # (when, the path) of what the page asked here: what a new version reads before it takes the port (landing.replay)
 _RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye")
 
@@ -999,6 +1001,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         _ASKS.pop(threading.get_ident(), None)
         path = getattr(self, "path", "") or ""
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
+        machine = bool(self.headers.get("X-Orchard-Warm"))
+        if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
+            _slo_note(wall, path)
         if wall < SLOW_ASK_S:
             return
         blocked = sum(self._ask_waits.values())
@@ -1007,7 +1012,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         beside = [a["path"][:50] for a in list(_ASKS.values())][:4] if rest >= SLOW_ASK_S else []
         sys.stderr.write("%s [ask] pid %d %s %s wall %.1f s cpu %.1f s queued %.1f s blocked %.1f s%s rest %.1f s%s%s%s\n" % (
             time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), self.command, path[:160], wall, cpu, self._ask_queued, blocked, " (%s)" % names if names else "", rest,
-            " beside %s" % beside if beside else "", " stopped %s ms after its cancel" % self._ask_stopped if self._ask_stopped is not None else "", " OVER %.0f s" % ASK_STANDARD_S if wall > ASK_STANDARD_S else ""))
+            " beside %s" % beside if beside else "", " stopped %s ms after its cancel" % self._ask_stopped if self._ask_stopped is not None else "", " by the machine" if machine else "") + (" OVER %.0f s" % ASK_STANDARD_S if wall > ASK_STANDARD_S else ""))
         sys.stderr.flush()
 
     def _one_request(self):
@@ -1089,7 +1094,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             path += ("&" if "?" in path else "?") + "job=" + job
         if _client_gone(self.connection):              # an ask whose connection is gone is never started
             raise _ClientGone("before it was forwarded")
-        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"X-Ask-Sent": repr(time.time())})
+        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **({"X-Orchard-Warm": "1"} if self.headers.get("X-Orchard-Warm") else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
         _DROPS.watch(self.connection, port, job)
         try:
@@ -1189,6 +1194,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if do == "recent":
             hour = time.time() - 3600
             self._reply(json.dumps({"recent": list(dict.fromkeys(p for t, p in list(_RECENT) if t > hour))}).encode(), code=200)
+        elif do == "foreground":
+            import urllib.request
+            env.stand_as(env.FOREGROUND)
+            os.environ["ORCHARD_PRIORITY"] = env.FOREGROUND              # a child started from now on stands with it
+            for _cport in list(_CHILD_PORTS.values()):
+                try:
+                    urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/landing?do=foreground" % _cport, method="POST", data=b""), timeout=10).read()
+                except OSError:
+                    pass                                                 # a child gone: its restart reads the standing above
+            self._reply(json.dumps({"priority": env.priority_class()}).encode(), code=200)
         elif do == "pid":
             self._reply(json.dumps({"pid": os.getpid()}).encode(), code=200)
         elif do == "share":
@@ -2733,9 +2748,7 @@ def _writes_in_flight():
     continuously-polled slow endpoint (the Portfolio dock's /portfolio against IBKR's gateway in
     its Sunday maintenance window: dozens of hung HTTPS calls) meant that moment never came — the
     reloader sat dead for hours and two server changes silently never went live (2026-08-17)."""
-    if _refresh_lock.locked():
-        return True
-    with _hb_lock:
+    with _hb_lock:                                    # the page-load pass (_refresh_lock) writes no data any more, only the status, whole or not at all: the refresh is its own process (2026-11-04); counting it held a server that had left its port for as long as a cold status took (2026-11-06, the landing rig)
         if _hb["posts"] > 0:
             return True
     with _min_locks_guard:
@@ -3101,6 +3114,17 @@ def _selftest():
         _CHILD_PORTS.pop("candles", None)
         hand_child.shutdown()
         named.shutdown()
+    import tempfile as _tf
+    slo_file = Path(_tf.mkdtemp(prefix="orchard-slo-")) / "slo.jsonl"
+    _SLO.clear()
+    _slo_note(3.5, "/backtest?slow")
+    _slo_note(0.2, "/saved")
+    _slo_flush(slo_file)
+    early = slo_file.exists()
+    _slo_flush(slo_file, time.time() + 60)
+    said = [json.loads(x) for x in slo_file.read_text(encoding="utf-8").splitlines()]
+    chk("THE SERVICE LEVEL OF THE ASKS: a minute is a line once it has ended - the asks, how many stood over the standard, the slowest and what it was",
+        not early and len(said) == 1 and said[0]["asks"] == 2 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow", said)
     head = procs.head(HERE.parent)
     chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
@@ -3164,6 +3188,37 @@ _LEAVING = threading.Event()                   # this server has handed the port
 _OWN = {}                                      # "server": this process's listener on its own port
 DRAIN_S = 600                                  # how long a server that has left the port waits for the asks in flight: a page's cancel ends its ask at once, so this bounds only what nobody cancels
 FRESH_S = 5.0                                  # how long it waits for the first ask on a connection it had accepted: closing one is a refusal the browser does not ask again, one kept idle it does
+
+
+def _slo_note(wall, path):
+    m = int(time.time() // 60)
+    with _SLO_LOCK:
+        r = _SLO.setdefault(m, [0, 0, 0.0, ""])
+        r[0] += 1
+        r[1] += wall > ASK_STANDARD_S
+        if wall > r[2]:
+            r[2], r[3] = wall, path[:160]
+
+
+def _slo_writer():
+    """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
+    a line of logs/slo.jsonl. Every ask the page makes but its ticks; never the machine's own (a warm's, a probe's: X-Orchard-Warm)."""
+    import paths as _pt
+    while True:
+        time.sleep(20)
+        _slo_flush(_pt.STATE / "logs" / "slo.jsonl")
+
+
+def _slo_flush(path, now=None):
+    """Every minute that has ended, a line."""
+    now = int((time.time() if now is None else now) // 60)
+    with _SLO_LOCK:
+        done = [(m, _SLO.pop(m)) for m in sorted(_SLO) if m < now]
+    for m, r in done:
+        try:
+            fileio.append_line(path, json.dumps({"minute": m * 60, "pid": os.getpid(), "asks": r[0], "over": r[1], "slowest": round(r[2], 2), "path": r[3]}))
+        except OSError:
+            pass
 
 
 def _front_open(port, shared=None):
@@ -3281,6 +3336,7 @@ def _serve():
             _CHILD_PORTS[_name] = _cport
     worker = "--worker" in sys.argv
     Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
+    Thread(target=_slo_writer, name="the service level", daemon=True).start()
     if "--front" in sys.argv:
         _front = int(sys.argv[sys.argv.index("--front") + 1])
         _free_port(_front)
@@ -3298,11 +3354,13 @@ def _serve():
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(0.6, lambda: _open_browser(open_url)).start()
     print(f"Orchard {'worker' if worker else 'server'} at http://localhost:{PORT}/  (Ctrl-C to stop)")
-    try:                                              # the data pipeline starts with the server (a cold machine begins its first-time setup at launch, not at the first page load), and the derived status replaces whatever a previous worker last wrote
-        with _refresh_lock:
-            (None if _VERIFY else refresh.main())
-    except Exception as e:
-        refresh.note_error("startup refresh", e)
+    def _first_pass():                                # the data pipeline starts with the server (a cold machine begins its first-time setup at launch, not at the first page load) - beside the port, never before it: a state with no status yet derives one from the store, which held the port shut for as long as that took (2026-11-06)
+        try:
+            with _refresh_lock:
+                (None if _VERIFY else refresh.main())
+        except Exception as e:
+            refresh.note_error("startup refresh", e)
+    Thread(target=_first_pass, name="the first pass asked", daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

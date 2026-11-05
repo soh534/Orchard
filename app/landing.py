@@ -38,14 +38,6 @@ MAKE_S = 3 * 3600                                  # a making past this has stop
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
 
 
-def _below_normal():
-    """A warm's making gives way to everything a person is asking."""
-    if os.name == "nt":
-        import ctypes
-        k = ctypes.WinDLL("kernel32")
-        k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)
-
-
 def _spec_of(recipe):
     import rules as RL
     return recipe.get("spec") or (RL.encode(recipe["rule"]) if recipe.get("rule") else None)
@@ -129,7 +121,7 @@ def make_all(log=print):
     specs = _specs_to_make()
     t0 = time.time()
     slowest, failed = 0.0, 0
-    with concurrent.futures.ProcessPoolExecutor(MAKERS, initializer=_below_normal) as pool:
+    with concurrent.futures.ProcessPoolExecutor(MAKERS) as pool:                 # each stands in the background as every process does (env.stand_as)
         for secs, why in pool.map(_make_one, specs, timeout=MAKE_S):
             slowest = max(slowest, secs)
             if why:
@@ -250,6 +242,7 @@ def hand_over(old_port, new_port, front):
     except OSError:
         held = ""
     _landing(new_port, "do=take&port=%d" % front, held.encode("ascii"))
+    _landing(new_port, "do=foreground")
 
 
 def leave(old_port):
@@ -303,6 +296,21 @@ def watch(front, out, log=print):
 
 
 # ---- the rig ---------------------------------------------------------------------------------------------------------------------
+def _class_of(pid):
+    """Another process's priority class, read from the system."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_uint]
+    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, 0, pid)                                     # PROCESS_QUERY_LIMITED_INFORMATION
+    try:
+        return k.GetPriorityClass(h)
+    finally:
+        k.CloseHandle(h)
+
+
 def _selftest():
     import http.client
     import shutil
@@ -422,8 +430,11 @@ def _selftest():
         flying = socket.create_connection(("127.0.0.1", front), timeout=10)    # an ask in flight at the switch: its body still coming, so it cannot finish yet
         flying.sendall(b"POST /nosuch HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n")
         time.sleep(0.5)
+        pid_b = _landing(port_b, "do=pid")["pid"]
+        class_was = _class_of(pid_b)
         hand_over(port_a, port_b, front)
         time.sleep(0.5)
+        chk("A RELEASE WAITS IN THE BACKGROUND AND TAKES THE FOREGROUND WITH THE PORT: below normal while it warmed, normal once it answers a person", class_was == 0x4000 and _class_of(pid_b) == 0x20, (hex(class_was), hex(_class_of(pid_b))))
         chk("both hold the port now: neither has gone", srv_a.poll() is None and srv_b.poll() is None)
         leave(port_a)
         t_left = time.time() + 0.5

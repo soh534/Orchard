@@ -36,6 +36,7 @@ ROOT = HERE.parent
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 RELOAD_EXIT = 3                                # 'code changed - start me again' (the supervisor's RELOAD_EXIT, the server's, the trader's)
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
+import env  # noqa: E402,F401                  # before any native library, and it sets where this process stands: the background
 import fileio  # noqa: E402
 import paths  # noqa: E402
 STATUS = paths.STATE / "data_status.json"      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
@@ -359,19 +360,6 @@ def _passes(state, clock=_time.time, pause=1.0, stop=None):
         _time.sleep(pause)
 
 
-def _below_normal():
-    """Neither a page nor a gate's suite waits for this process's CPU."""
-    if _os.name == "nt":
-        import ctypes
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.GetCurrentProcess.restype = ctypes.c_void_p            # a handle is a pointer's width: passed as ctypes' default int the pseudo-handle is invalid (2026-11-04: error 6, and live's process stayed at normal)
-        k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        if not k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000):   # BELOW_NORMAL_PRIORITY_CLASS
-            raise OSError(ctypes.get_last_error(), "SetPriorityClass refused")
-    else:
-        _os.nice(5)
-
-
 def _leash(state, every=1.0, head_every=10.0):
     """The supervisor gone: this process ends, nothing lingers. The code changed: it exits RELOAD_EXIT for the supervisor to start it again, between
     passes - a pass under way ends first (the books and the cubes, their own thread, are kept on disk as they go and begin again)."""
@@ -396,7 +384,6 @@ def _process():
     764 of 1500 sampled instants, nearly all of them this pass's loops, 18 serving asks; after, 36 and none of them this): a crash is the
     supervisor's record and storm handling (crashes_refresh.json), its lines in logs/refresh.log, below normal priority so neither a page nor a gate waits for it.
     A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing the data work writes while it runs."""
-    _below_normal()
     state = {"pass": False}
     threading.Thread(target=_leash, args=(state,), name="the supervisor's leash", daemon=True).start()
     _passes(state)
