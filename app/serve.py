@@ -25,6 +25,10 @@ from functools import partial
 from pathlib import Path
 from threading import Lock, Thread, Timer, active_count
 
+if "--verify" in sys.argv and not os.environ.get("ORCHARD_STRATEGIES"):
+    os.environ.setdefault("ORCHARD_DATA", str(Path(os.environ.get("ORCHARD_STATE") or (Path(__file__).resolve().parent.parent / ".local" / "verify")) / "data"))
+
+
 import refresh   # same directory
 
 for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail the server or a build: under a redirected stdout (a scheduled task, a service, a file) Windows picks cp1252, and one '∪' in a build message raised UnicodeEncodeError
@@ -44,7 +48,15 @@ import fileio                                         # noqa: E402  (library/fil
 import exchange_time as XT                         # every exchange-time fact
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
-    os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule, set here BEFORE paths is imported (it reads the environment once)
+    os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
+    if os.environ.get("ORCHARD_DATA") and not os.environ.get("ORCHARD_STRATEGIES"):   # a dev server's copy, afresh
+        import shutil as _sh
+        import paths as _pd
+        if _pd.DATA_HOME == _pd.MACHINE_DATA or _pd.DATA_HOME == Path(os.environ["ORCHARD_STATE"]).parent:
+            raise RuntimeError("a dev server's copy of the saved work is the machine's own: %s" % _pd.DATA_HOME)
+        _sh.rmtree(_pd.DATA_HOME, ignore_errors=True)
+        if _pd.MACHINE_DATA.exists():
+            _sh.copytree(_pd.MACHINE_DATA, _pd.DATA_HOME, ignore=_sh.ignore_patterns(".git", "copied", "old", "*.lock"))
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and

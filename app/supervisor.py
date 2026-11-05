@@ -654,7 +654,7 @@ class Versions:
     def machine_env(self):
         """A version's folder is its code alone: what is the machine's, the supervisor names."""
         import polygon_fetch
-        env = {"ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_BOOKS": str(self.live / "books"), "ORCHARD_WATCHLIST": str(self.live / "library" / "data" / "watchlist.txt")}
+        env = {"ORCHARD_LOCAL": str(paths.LOCAL)}
         key = polygon_fetch.key_in(self.live / ".env")
         if key:
             env["POLYGON_API_KEY"] = key
