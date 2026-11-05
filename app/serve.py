@@ -975,7 +975,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_child = None
         self._ask_code = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Warm") and not self.path.startswith(_RECENT_NOT):
+        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Machine") and not self.path.startswith(_RECENT_NOT):
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
@@ -1001,7 +1001,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         _ASKS.pop(threading.get_ident(), None)
         path = getattr(self, "path", "") or ""
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
-        machine = bool(self.headers.get("X-Orchard-Warm"))
+        machine = bool(self.headers.get("X-Orchard-Machine"))
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
             _slo_note(wall, path)
         if wall < SLOW_ASK_S:
@@ -1094,7 +1094,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             path += ("&" if "?" in path else "?") + "job=" + job
         if _client_gone(self.connection):              # an ask whose connection is gone is never started
             raise _ClientGone("before it was forwarded")
-        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **({"X-Orchard-Warm": "1"} if self.headers.get("X-Orchard-Warm") else {})))   # the machine's ask is the machine's in the child's line too
+        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **({"X-Orchard-Machine": "1"} if self.headers.get("X-Orchard-Machine") else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
         _DROPS.watch(self.connection, port, job)
         try:
@@ -3204,7 +3204,7 @@ def _slo_note(wall, path):
 
 def _slo_writer():
     """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
-    a line of logs/slo.jsonl. Every ask the page makes but its ticks; never the machine's own (a warm's, a probe's: X-Orchard-Warm)."""
+    a line of logs/slo.jsonl. Every ask the page makes but its ticks; never the machine's own (a warm's, a probe's, a child's ask for a book: X-Orchard-Machine)."""
     import paths as _pt
     while True:
         time.sleep(20)
@@ -3271,7 +3271,7 @@ def _book_from_worker(wport, spec, res):
     job = getattr(_dv._TL, "job", None)
     url = "http://127.0.0.1:%d/book?%s" % (wport, urllib.parse.urlencode(dict({"spec": spec, "res": res}, **({"job": job} if job else {}))))
     try:
-        with urllib.request.urlopen(url, timeout=3600) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Orchard-Machine": "1"}), timeout=3600) as r:
             d = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")
