@@ -131,18 +131,18 @@ def make_all(log=print):
 
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
 def ask(port, path, timeout=None):
-    """(seconds, status, the code the reply names, how many runs its process has made whole). A reply with an error status is an answer; no reply is status 0."""
+    """(seconds, status, the code the reply names, how many runs its process has made whole, the ask's own work in ms as the process that computed it says - X-Ask-Work). A reply with an error status is an answer; no reply is status 0."""
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Orchard-Warm": "1"})
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             r.read()
-            return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
+            return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Ask-Work")
     except urllib.error.HTTPError as e:
         e.read()
-        return time.perf_counter() - t0, e.code, e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made")
+        return time.perf_counter() - t0, e.code, e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made"), e.headers.get("X-Ask-Work")
     except OSError:
-        return time.perf_counter() - t0, 0, None, None
+        return time.perf_counter() - t0, 0, None, None, None
 
 
 def _unread(path):
@@ -154,47 +154,51 @@ def _unread(path):
 _UNREAD = [0]
 
 
-def _settled(ask_it, path):
-    """An ask's time once its own memory is back, asked twice at once: both versions compared the same way. A whole pass of everything a person can load evicts what each ask left in memory, and the old version, asked only the few that stand out, keeps its own: a second real warm held a version on 9.3 s against 2.6 s, though the old version takes 10 s over the same whole pass."""
-    return min(ask_it(_unread(path))[0], ask_it(_unread(path))[0])
+def _work(got):
+    """An answer's own work in seconds, as the process that computed it says: what its code cost, whatever else the machine was doing and at whatever standing the release stood (a release warming stands below normal, 2026-11-06). An answer that says none is judged by its time."""
+    return float(got[4]) / 1000 if got[4] else got[0]
 
 
-def a_pass(asks, new, old, log=print, fastest=None):
-    """One whole pass. new, old: path -> (seconds, status, ...). -> {stands, refused, slower, slow_on_both, first_reads}: a refusal the old version gives too is an answer; an ask over the standard the old version is as slow on goes on the list and holds nothing; one over it only until its memory is back is said too.
-    `fastest`: (new, old) {path: seconds} over the passes so far: what is compared is each version's best, for one sample of a machine that is busy says little."""
+def a_pass(asks, new, old, log=print, seen=None):
+    """One whole pass. new, old: path -> ask's answer. -> {stands, refused, refused_by_both, slower, slow_on_both, first_reads}. Over the standard is a person's experience, the clock, the ask asked again at once so its
+    own memory is back (a whole pass evicts what each ask left: a real warm held a version on 9.3 s against the old one's 2.6 s, though the old one takes 10 s over the same whole pass). Slower than the old
+    version is the code's own work, never the clock: the new release warms below normal beside the old one in the foreground (a third real warm held one on 3.0 s against 2.8 s). Slower means the least work
+    the new one was seen to take is more than the most the old one was: what the two measures' own spread allows, no margin set by hand. A refusal the old version gives too is an answer, and is said.
+    `seen`: (new, old) {path: [answers]} over the passes so far."""
     refused, refused_both, slower, both, first_reads = [], [], [], [], []
-    best_new, best_old = fastest if fastest is not None else ({}, {})
+    seen_new, seen_old = seen if seen is not None else ({}, {})
     for kind, name, path in asks:
         got = new(path)
         status = got[1]
-        secs = best_new[path] = min(got[0], best_new.get(path, got[0]))
         if status == 0 or status >= 400:
             was = old(_unread(path))
             if was[1] != 0 and was[1] < 400:
                 refused.append("%s %r: the new code answers %s, the old one %s" % (kind, name, status, was[1]))
             else:
                 refused_both.append("%s %r" % (kind, name))
-        if secs > ASK_STANDARD_S:
-            first = secs
-            secs = best_new[path] = min(secs, _settled(new, path))
-            if secs <= ASK_STANDARD_S:
-                first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, first, secs))
-                continue
-            was = best_old[path] = min(_settled(old, path), best_old.get(path, float("inf")))
-            if secs > was:
-                slower.append("%s %r: %.1f s, the old one %.1f s" % (kind, name, secs, was))
-            else:
-                both.append("%s %r: %.1f s, the old one %.1f s" % (kind, name, secs, was))
+        if got[0] <= ASK_STANDARD_S:
+            continue
+        mine = seen_new.setdefault(path, [])
+        mine += [got, new(_unread(path)), new(_unread(path))]
+        secs = min(g[0] for g in mine)
+        if secs <= ASK_STANDARD_S:
+            first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, got[0], secs))
+            continue
+        theirs = seen_old.setdefault(path, [])
+        theirs += [old(_unread(path)), old(_unread(path))]
+        least, most = min(_work(g) for g in mine), max(_work(g) for g in theirs)
+        said = "%s %r: %.1f s, the old one %.1f s; its own work %.2f s at the least, the old one's %.2f s at the most" % (kind, name, secs, min(g[0] for g in theirs), least, most)
+        (slower if least > most else both).append(said)
     return {"stands": not refused and not slower, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
 
 
 def until_it_stands(asks, new, old, passes=PASSES, log=print):
     """Whole passes until one stands. -> the verdict: {ready, why, passes, slow_on_both}."""
     last = None
-    fastest = ({}, {})
+    seen = ({}, {})
     for n in range(1, passes + 1):
         t0 = time.time()
-        last = a_pass(asks, new, old, log, fastest)
+        last = a_pass(asks, new, old, log, seen)
         log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
         if last["stands"]:
             return {"ready": True, "why": "", "passes": n, "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"]}
@@ -269,7 +273,7 @@ def watch(front, out, log=print):
         n += 1
         fresh = re.sub(r"&W=\d+", "&W=%d" % (200 + n), path)   # a W no ask has read: the reply's memo cannot answer it, the run underneath is the kept one
         fresh = fresh.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
-        secs, status, code, made = ask(front, fresh)
+        secs, status, code, made, _work = ask(front, fresh)
         row = {"at": time.time(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": code, "made": made, "first": first}
         rows.append(row)
         with open(out, "a", encoding="utf-8") as f:
@@ -327,8 +331,11 @@ def _selftest():
 
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
+    def five(t, work=None):                            # an answer as ask() gives it: the work the process says, the clock's seconds unless told
+        return (t[0], t[1], None, None, "%.1f" % ((t[0] if work is None else work) * 1000))
+
     def hand(table):
-        return lambda p: table[p]
+        return lambda p: five(table[p])
 
     fast, slow3 = (0.5, 200), (ASK_STANDARD_S + 1, 200)
     v = a_pass(asks, hand({"/a": fast, "/b": fast}), hand({"/a": fast, "/b": fast}))
@@ -344,13 +351,17 @@ def _selftest():
     v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": fast, "/b": fast}))
     chk("no reply from the new version where the old one answers: the pass does not stand", not v["stands"], v)
     seen = []
-    a_pass([("mix", "a", "/backtest?x&W=126")], lambda p: (0.1, 500), lambda p: (seen.append(p), (0.1, 200))[1])
+    a_pass([("mix", "a", "/backtest?x&W=126")], lambda p: five((0.1, 500)), lambda p: (seen.append(p), five((0.1, 200)))[1])
     chk("the old version is asked under a key no ask has read, so its reply memo cannot flatter it", seen and "&W=126" not in seen[0] and "&W=" in seen[0], seen)
     picks = iter([(ASK_STANDARD_S + 5, 200), (ASK_STANDARD_S + 1, 200), (ASK_STANDARD_S + 3, 200)])
-    v = until_it_stands([("mix", "a", "/a")], lambda p: next(picks), lambda p: (ASK_STANDARD_S + 2, 200), passes=3, log=lambda *_: None)
+    v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five((ASK_STANDARD_S + 2, 200)), passes=3, log=lambda *_: None)
     chk("each version's best is what is compared: a busy machine's one slow sample holds nothing", v["ready"] and v["passes"] == 1 and len(v["slow_on_both"]) == 1, v)
+    v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=1.9), lambda p: five((2.8, 200), work=2.0))
+    chk("A RELEASE WARMING BELOW NORMAL is slower on the clock, not in its own work: the old one in the foreground 2.8 s, the new one 3.5 s, the same work: not held", v["stands"] and len(v["slow_on_both"]) == 1, v)
+    v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=2.6), lambda p: five((2.8, 200), work=2.0))
+    chk("...and more work than the old one was ever seen to take is slower", not v["stands"] and "least" in v["slower"][0], v)
     picks = iter([(ASK_STANDARD_S + 6, 200), fast, fast])
-    v = until_it_stands([("mix", "a", "/a")], lambda p: next(picks), lambda p: fast, passes=3, log=lambda *_: None)
+    v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five(fast), passes=3, log=lambda *_: None)
     chk("over the standard only until its memory is back: it holds nothing, and is said, for a whole pass evicts what the old version keeps", v["ready"] and v["first_reads"] and not v["slow_on_both"], v)
     v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": (0.1, 0), "/b": fast}))
     chk("the old version gone too says nothing against the new one", v["stands"], v)
@@ -359,8 +370,8 @@ def _selftest():
     def warming(p):
         if p == "/a":
             turns["n"] += 1
-            return slow3 if turns["n"] < 4 else fast
-        return fast
+            return five(slow3 if turns["n"] < 4 else fast)
+        return five(fast)
     v = until_it_stands(asks, warming, hand({"/a": fast, "/b": fast}), log=lambda *_: None)
     chk("passes until one stands: a first making slow through a whole pass, the next pass quick", v["ready"] and v["passes"] == 2, v)
     v = until_it_stands(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
