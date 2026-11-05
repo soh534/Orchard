@@ -1314,6 +1314,7 @@ class Supervisor:
         self.pid = os.getpid()
         self.port = port
         self.code = code if code is not None else Code(self.live, self.log)
+        self.probe = Probe(server_port) if children is None else None   # a rig's supervisor, handed its children, asks nothing of a port
         if children is None:
             self.code.refresh_heads()
             self.code.versions = Versions(self.live, self.log, self.pid, server_port)
@@ -1331,7 +1332,6 @@ class Supervisor:
         self.books = []
         self.own_hash = self._own_hash()
         self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its own file changed after a landed pull; a /restart asked)
-        self.probe = Probe(server_port) if children is None else None   # a rig's supervisor asks nothing of a port
         self.probe_busy = False
         self.http = None
 
