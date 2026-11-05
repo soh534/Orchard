@@ -649,7 +649,7 @@ class Probe:
             self.log_line({"error": "what a person can load could not be read: %s" % str(ex)[:160]})
         self.turn += 1
         fresh = re.sub(r"&W=\d+", "&W=%d" % (1000 + self.turn % 9000), path)
-        secs, status, code, _made = self.ask(fresh)
+        secs, status, code, _made, _work = self.ask(fresh)
         self.last = {"at": now_s(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": (code or "")[:12]}
         self.failing = self.failing + 1 if (status == 0 or status in (502, 503, 504)) else 0
         self.log_line(self.last)
@@ -1759,7 +1759,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
 # ---- rigs ---------------------------------------------------------------------------------------------------------------------------
 def _probe_rig(check, tmp):
     """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
-    asked, answers = [], iter([(0.4, 200, "c1", "0"), (0.0, 0, None, None), (0.0, 0, None, None), (0.0, 502, None, None), (0.3, 200, "c1", "0")])
+    asked, answers = [], iter([(0.4, 200, "c1", "0", "400"), (0.0, 0, None, None, None), (0.0, 0, None, None, None), (0.0, 502, None, None, None), (0.3, 200, "c1", "0", "300")])
     p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")])
     for k_ in range(4):
         p.tick(now=1000.0 + k_ * PROBE_EVERY)
