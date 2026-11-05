@@ -13,6 +13,40 @@ import os
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
+FOREGROUND, BACKGROUND = "foreground", "background"
+
+
+def _kernel():
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetCurrentProcess.restype = ctypes.c_void_p                       # a handle is a pointer's width: as ctypes' default int the pseudo-handle is invalid (the refresh ran at normal priority for days, 2026-11-04)
+    k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    return k
+
+
+def stand_as(standing):
+    """NOTHING THE MACHINE DOES CAN BE FELT BY A PERSON (2026-11-06: things must not interfere with each other): every Orchard process stands below normal on the processor, and every process it
+    starts after it (Windows hands a below-normal class down: a gate's browser, ffmpeg, git), unless it answers a person: ORCHARD_PRIORITY=foreground, the release on its port, its children after it. A release
+    beside it waits below normal until it takes the port (serve.py's /landing?do=foreground). So no job needs to wait for another and no rule says when to run. The processor alone: Windows' background
+    mode, which lowers the disk and memory too, made a lineage rig of 2 s take 144 s and the size rig 605 s on an idle machine, so the background's own work would wait on anything at all."""
+    if os.name != "nt":
+        os.nice(0 if standing == FOREGROUND else 5)
+        return
+    import ctypes
+    k = _kernel()
+    if not k.SetPriorityClass(k.GetCurrentProcess(), 0x00000020 if standing == FOREGROUND else 0x00004000):   # NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS
+        raise OSError(ctypes.get_last_error(), "SetPriorityClass refused")
+
+
+def priority_class():
+    """This process's class as the system reads it: 0x20 normal, 0x4000 below normal."""
+    k = _kernel()
+    return k.GetPriorityClass(k.GetCurrentProcess())
+
+
+stand_as(os.environ.get("ORCHARD_PRIORITY") or BACKGROUND)
+
 
 NATIVE = ("numpy", "pandas", "scipy")                    # the libraries that load OpenBLAS as they are imported
 
@@ -74,6 +108,17 @@ def _selftest():
     forgot = {k: v for k, v in forgot.items() if v is not None}
     chk("EVERY FILE THAT IMPORTS A NATIVE LIBRARY IMPORTS THIS FIRST: all of app/ and library/ (%d files)" % len(files), len(files) > 50 and not forgot, forgot)
     chk("the setting stands in this process", os.environ.get("OPENBLAS_NUM_THREADS") == "1")
+    if os.name == "nt":
+        import subprocess
+        import sys
+        lib = str(root / "library")
+        read = "import sys; sys.path.insert(0, %r); import env; print(env.priority_class())" % lib
+        quiet = "import sys, subprocess; sys.path.insert(0, %r); import env; print(subprocess.run([sys.executable, '-c', 'import ctypes; k = ctypes.WinDLL(\"kernel32\"); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; print(k.GetPriorityClass(k.GetCurrentProcess()))'], capture_output=True, text=True).stdout.strip())" % lib
+        bare = {k_: v_ for k_, v_ in os.environ.items() if k_ != "ORCHARD_PRIORITY"}
+        got = lambda code, env_: subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env_, timeout=60).stdout.strip()
+        back, fore, handed = got(read, bare), got(read, dict(bare, ORCHARD_PRIORITY="foreground")), got(quiet, bare)
+        chk("A PROCESS STANDS IN THE BACKGROUND unless it answers a person: below normal with nothing said, normal as the release on its port, and what a background process starts is below normal though it never reads this module (a gate's browser, ffmpeg)",
+            back == str(0x4000) and fore == str(0x20) and handed == str(0x4000), (back, fore, handed))
     if os.name == "nt":
         lib = str(root / "library")
         through = _private_mb("import sys; sys.path.insert(0, %r); import world, numpy" % lib)
