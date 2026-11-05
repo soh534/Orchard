@@ -114,18 +114,35 @@ def link_shared(log=print):
     return n
 
 
-def warm(port, log=print):
+TREES_S = 3600                                       # how long a whole suite's warm-up waits on one ask: the first read of every moment's tree on new facts took 1,453 s of the machine (2026-11-05)
+
+
+def warm(port, log=print, whole=False):
     """What the world steps read, asked of a proving server before the steps run (2026-10-24; here since 2026-10-31, one list for the
     suite's own server and the standing server, which asks it of itself once it listens): the world set's dollar volume and return
     at the last kept day's close (the page's cursor on a kept day is its 1-day slot's end, the session's close - not the candle's end at
     midnight: the ask must carry the step's own `b` or the server's cache never serves the step), its tree over the clustering window,
     the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
-    a failure is logged, never fatal - the step will say so itself."""
+    a failure is logged, never fatal - the step will say so itself. `whole`: the whole suite's run also makes the trees its steps read through every moment of the S&P (2026-11-05, the nightly red at its cap): a fix that moves who was in a set
+    makes every moment's tree anew, the first whole suite on it paid 3,970 of them inside its clock, and a cap only says a run has hung. On trees already kept these two asks only read them."""
     import urllib.request
     import urllib.parse
     import dataset_query as dq
+    t0 = time.time()
+    for what, path in warm_asks(dq._load()["matrix"], whole):
+        t1 = time.time()
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d%s&job=warm-%s" % (port, path, urllib.parse.quote(what)), timeout=TREES_S if whole else 900) as r:
+                n = len(r.read())
+            log("warm %s: %d B in %.0f s" % (what, n, time.time() - t1))
+        except Exception as ex:
+            log("warm %s: %s" % (what, str(ex)[:120]))
+    log("warm the server: %.0f s" % (time.time() - t0))
+
+
+def warm_asks(mx, whole):
+    """What warm asks of a server, in order: [(what, its path)]."""
     import exchange_time as XT
-    mx = dq._load()["matrix"]
     closes = XT.closes_at(XT.Calendar.xnys(), [mx["starts"][-1], mx["starts"][-60]])   # THE STEP'S MOMENT: the page's cursor on a kept slot is its session's close - the calendar's own answer (the warm asks there, or the server's cache, keyed on b, never serves the step)
     b_last, b_rank = int(closes[0]) // 1_000_000, int(closes[1]) // 1_000_000
     asks = [("the world's dollar volume", "/derive?name=dollarvol&set=world&b=%d&win=-21&res=1D" % b_last),
@@ -134,16 +151,10 @@ def warm(port, log=print):
             ("the world's territory scores", "/gderive?name=dollarvol&kind=tree&swin=-126&sres=1D&sb=%d&b=%d&win=-21&set=world&res=1D" % (b_last, b_last)),   # the tiling of the tree's boxes (a warm treemap step IS the territory scores): the world-universe step read it cold - 125, 170, 181 s in three gates against a 180 s budget (2026-10-27)
             ("the S&P beta ranking", "/ranking?set=sp500&as_of=%d&measure=beta&window=21&res=1D" % b_rank),
             ("the S&P beta derive", "/derive?name=beta&set=sp500&b=%d&win=-21&res=1D" % b_rank)]
-    t0 = time.time()
-    for what, path in asks:
-        t1 = time.time()
-        try:
-            with urllib.request.urlopen("http://127.0.0.1:%d%s&job=warm-%s" % (port, path, urllib.parse.quote(what)), timeout=900) as r:
-                n = len(r.read())
-            log("warm %s: %d B in %.0f s" % (what, n, time.time() - t1))
-        except Exception as ex:
-            log("warm %s: %s" % (what, str(ex)[:120]))
-    log("warm the server: %.0f s" % (time.time() - t0))
+    if whole:
+        as_of = int(mx["ends"][-1]) // 1_000_000
+        asks += [("the S&P's trees over %d candles" % n, "/superclusters?set=sp500&as_of=%d&window=%d&res=1D" % (as_of, n)) for n in (126, 63)]
+    return asks
 
 
 def _selftest():
@@ -204,6 +215,16 @@ def _selftest():
               and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and e2["ORCHARD_STATE"] == str(st))
     print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied)")
     ok &= c3
+    import exchange_time as XT
+    cal = XT.Calendar.xnys()
+    a_, b_ = XT.stretches(cal, [("2026-01-05", "2026-06-30")])[0]
+    import timeline as TL
+    sp_ = XT.spans(cal, a_, b_, XT.size_named(1, "day"), TL.SESSION)
+    mx_ = {"starts": [x for x, _y in sp_], "ends": [y for _x, y in sp_]}
+    some_, all_ = warm_asks(mx_, False), warm_asks(mx_, True)
+    c4 = all_[:len(some_)] == some_ and len(all_) == len(some_) + 2 and all("/superclusters?" in p_ and ("as_of=%d&" % (mx_["ends"][-1] // 1_000_000)) in p_ for _w, p_ in all_[len(some_):]) and not any("/superclusters?" in p_ for _w, p_ in some_)
+    print(("PASS " if c4 else "FAIL ") + "a whole suite's warm-up asks what a part of one does and then the trees through every moment, at the world's last candle end; a part of one asks no tree", [w_ for w_, _p in all_][len(some_):])
+    ok &= c4
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 

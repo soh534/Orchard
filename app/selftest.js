@@ -3078,12 +3078,12 @@
 
   const ROW_STEP = "the add row reads as one sentence: ONE picker - indicators and strategies in two groups - then what is picked's own settings, then on / candles, then + add; a strategy picked after an indicator and an indicator picked again add what is picked";
   await step(ROW_STEP, async () => {
-    const typeWas = $("indType").value, n0 = activeInds.length;
+    const typeWas = $("indType").value, inputWas = $("indInput").value, n0 = activeInds.length;
     const before = (a, b) => !!($(a).compareDocumentPosition($(b)) & Node.DOCUMENT_POSITION_FOLLOWING);   // a comes before b in the row
     let ok = false, note = "";
     try {
       const groups = [...$("indType").querySelectorAll("optgroup")].map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
-      const grouped = /^indicators:\d+ strategies:3( saved:[1-9]\d*)?$/.test(groups) && !document.getElementById("stratType");   // indicators, strategies, and the saved ones when there are any (2026-10-15)
+      const grouped = /^indicators:\d+ strategies:3( saved:[1-9]\d*)?( saved mixes:[1-9]\d*)?$/.test(groups) && !document.getElementById("stratType");   // indicators, strategies, and the saved ones and saved mixes when there are any (2026-10-15; a saved mix loads from the add row, 2026-11-04)
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush();
       const ind = before("indType", "indInput") && before("indPeriod", "indOn") && before("indOn", "indSres") && before("indSres", "indAdd") && $("indInput").style.display !== "none" && $("indOn").style.display !== "none";
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change")); flush();
@@ -3091,12 +3091,12 @@
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const addedRule = activeInds.length === n0 + 1 && activeInds[activeInds.length - 1].key === "rule";
       _ruleEdId = null; flush();
-      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush(); $("indInput").value = [...$("indInput").options].find(o => o.value).value; $("indAdd").click();
       const addedSwings = activeInds.length === n0 + 2 && activeInds[activeInds.length - 1].key === "swings";
       ok = grouped && ind && str && addedRule && addedSwings;
       note = "one picker (" + groups + ")=" + grouped + " · an indicator: its settings, then on / candles, then + add=" + ind + " · a strategy likewise=" + str + " · a rule added=" + addedRule + " · then swings picked and added (not the rule again)=" + addedSwings + (addedSwings ? "" : " [n0 " + n0 + " now " + activeInds.length + ": " + activeInds.slice(-3).map(d => d.key + (d.auto ? "*" : "")).join(",") + " · strategy " + $("strategy").value + "]");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); _ruleEdId = null; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
+    finally { activeInds.splice(n0); _ruleEdId = null; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indInput").value = inputWas; flush(); }
     log(ok, ROW_STEP, note);
   });
 
@@ -3811,8 +3811,8 @@
     const stratWas = $("strategy").value, wasOpen = _dockOpen.books;
     try {
       const mixes = await fetch("/mixes").then(r => r.json());
-      const name = Object.keys(mixes.mixes || {})[0];
-      if (!name) { throw new Error("no saved mix on the test server"); }
+      const name = Object.keys(mixes.mixes || {}).find(n => !mixes.mixes[n].pairs);   // a mix of sleeves: every pair of a set has no paper book yet, and its editor says so
+      if (!name) { throw new Error("no saved mix of sleeves on the test server"); }
       $("strategy").value = "mix:" + name; setStrategy($("strategy").value); flush();
       const modeSel = $("mixEd").querySelector('select[data-mf="bookMode"]'); modeSel.value = "sim"; modeSel.dispatchEvent(new Event("change", { bubbles: true })); flush();
       const btn = $("mixEd").querySelector('button[data-mact="trade"]');

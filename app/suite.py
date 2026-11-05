@@ -206,7 +206,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         if srv is not None and not wait_up(port):
             log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
             return False
-        proving.warm(port, log)                                   # the world steps' reads, asked before any timed step (2026-10-24)
+        proving.warm(port, log, whole=not only)                   # the world steps' reads, asked before any timed step (2026-10-24); the whole suite's trees too (2026-11-05)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
