@@ -64,6 +64,7 @@ import suite as _suite
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 PORT = 8700                                           # the status page (8771-8774 are the app server's compute children - never those)
 SERVER_PORT = 8770
+QUEUE = "queue/"                                      # THE MERGE QUEUE: origin's queue/<name> branches, landed one at a time, the oldest first (Code._from_queue)
 JUDGE_PORT = 8760
 SERVER_FAMILIES = (8750, 8755)                        # a version's own port and its compute children's after it: the one answering on one, the next beside it on the other
 DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
@@ -934,6 +935,7 @@ class Code:
         self.landed_at = None
         self.candidate = None                         # origin/candidate - THE CANDIDATE (2026-10-05): new work is pushed there, never to main
         self.candidate_ahead = False                  # the candidate has commits main has not (main its ancestor, or the two diverged)
+        self.queue_refused = {}                       # queue branch -> (its tip, the files that would not apply on main): left until its tip moves
         self.promote = None                           # the last promotion attempt: {at, sha, ok, why, text}
         self.nightly_kept = sup_dir() / "nightly.json"
         self.nightly = kept_read(self.nightly_kept, {}, log)   # THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31): {moment, sha, ok, at, secs, tail}
@@ -1042,12 +1044,60 @@ class Code:
         self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
         return res
 
+    def _queued(self):
+        """[(name, tip)], the oldest first: what the sessions have handed to the queue (origin's queue/<name> branches)."""
+        c, out, _ = self.git("for-each-ref", "--sort=committerdate", "--format=%(refname) %(objectname)", "refs/remotes/origin/" + QUEUE)
+        got = []
+        for line in out.splitlines() if c == 0 else []:
+            ref, sha = line.split()
+            got.append((ref[len("refs/remotes/origin/"):], sha))
+        return got
+
+    def _candidate_done(self):
+        """The candidate went as far as it can: red at its gate, built on a main that has moved on, or a version that stayed out. Its work is the session's to push to the queue again; the queue goes on."""
+        cand = self.candidate
+        g = self.gate.get(cand) if cand else None
+        return bool(cand and ((g is not None and not g["ok"]) or self.git("merge-base", "--is-ancestor", self.origin, cand)[0] != 0
+                              or (self.versions is not None and cand in self.versions.held)))
+
+    def _from_queue(self):
+        """THE MERGE QUEUE (2026-11-06, standard practice in place of each session's own landing: wait for the gate, compare the candidate's head with live's, rebase, push): a session pushes its work to
+        queue/<name> whenever it is proven, on any base. When nothing waits on the candidate, the oldest is rebuilt on main here (the design log appends by union) and becomes the candidate; its branch goes.
+        One that does not apply on main is left, with an alert naming its files, until its tip moves."""
+        for name, tip in self._queued():
+            if self.queue_refused.get(name, (None,))[0] == tip:
+                continue
+            wt = sup_dir() / "queue"
+            self.git("worktree", "remove", "--force", str(wt))
+            shutil.rmtree(wt, ignore_errors=True)
+            self.git("worktree", "prune")
+            c, out, err = self.git("worktree", "add", "--detach", str(wt), tip, timeout=120)
+            if c != 0:
+                self.log.write("queue %s: the worktree could not be made: %s" % (name, (err or out)[:200]))
+                return
+            here = lambda *a: subprocess.run(["git", *a], cwd=str(wt), capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+            r = here("rebase", self.origin)
+            if r.returncode != 0:
+                files = here("diff", "--name-only", "--diff-filter=U").stdout.split()
+                here("rebase", "--abort")
+                self.queue_refused[name] = (tip, files)
+                self.log.write("queue %s (%s) does not apply on main %s: %s" % (name, tip[:7], self.origin[:7], ", ".join(files) or (r.stderr or r.stdout)[-200:]))
+                continue
+            built = here("rev-parse", "HEAD").stdout.strip()
+            p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % built, ":refs/heads/" + name, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
+            self.log.write("queue %s (%s) -> candidate %s on main %s: %s" % (name, tip[:7], built[:7], self.origin[:7], "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200]))
+            self.queue_refused.pop(name, None)
+            self.fetch()
+            return
+
     def _promote(self):
         """THE CANDIDATE (2026-10-05, gated promotion - the merge queue's way): new work is pushed to origin/candidate, never to main.
         A candidate ahead of main (main its ancestor) is gated once; green, this pushes it to origin/main and the landing in tick takes
         it on the kept verdict - one gate run per change, main only ever holding gated commits, the live code only ever a green one.
         Red, main and the live code stay where they are (the alert names the commit; the next candidate is gated in its place). A
         candidate that has diverged from main (main moved without it) is said and left alone - nothing is ever forced."""
+        if not self.candidate_ahead or self._candidate_done():
+            self._from_queue()
         cand, main = self.candidate, self.origin
         if not (cand and main and self.candidate_ahead):
             return
@@ -1398,6 +1448,8 @@ class Supervisor:
         """THE RUNBOOK LINE (2026-10-02: a halt nobody hears is a halt nobody resolves): what to do about an event, by its
         kind - sent under the event's own words, so the email says what happened and what resumes it."""
         t = text or ""
+        if key.startswith("queue ") and key.endswith(" does not apply"):
+            return "Rebase that work on origin/main, resolve the files named, prove it again and push it to the same queue branch; the queue takes it once its tip moves."
         if key == "probe failing":
             return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and serving.json; the release before it is in .local/supervisor/versions while it soaks."
         if key == "service level missed":
@@ -1445,6 +1497,8 @@ class Supervisor:
         cg = c.gate.get(c.candidate) if (c.candidate and c.candidate_ahead) else None
         if cg and not cg["ok"]:
             ev["gate red " + c.candidate[:7]] = "\n".join(cg["tail"])
+        for name, (tip, files) in c.queue_refused.items():
+            ev["queue %s does not apply" % name] = "%s (%s) does not apply on main %s: %s" % (name, tip[:7], (c.origin or "?")[:7], ", ".join(files) or "see supervisor.log")
         if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
             ev["promotion failing"] = c.promote["text"]
         if c.pull and not c.pull["ok"] and c.behind_now():
@@ -2080,6 +2134,32 @@ def _selftest():
     check("a direct push to main still lands as before, and a candidate not built on main is said and never forced",
           landed and code.head == sha_direct and g(origin, "rev-parse", "main").stdout.strip() == sha_direct and code.promote["why"] == "diverged"
           and code.promote["sha"] == sha_nine and "promotion failing" in ev_, (landed, (code.head or "")[:7], code.promote, list(ev_)))
+
+    # (a3) THE MERGE QUEUE (2026-11-06): work pushed to queue/<name> on any base is rebuilt on main and becomes the candidate, the oldest first; one that does not apply waits with an alert
+    (C / ".gitattributes").write_text("log.md merge=union\n"); (C / "log.md").write_text("one\n"); g(C, "add", "."); g(C, "commit", "-q", "-m", "a log"); g(C, "push", "-q", "origin", "HEAD:main")
+    code.tick()
+    base = g(origin, "rev-parse", "main").stdout.strip()
+    D = tmp / "fourth"
+    g(tmp, "clone", "-q", str(origin), str(D))
+    g(D, "checkout", "-q", "-b", "q1", base)
+    (D / "log.md").write_text("one\nfrom q1\n"); (D / "q1.txt").write_text("q1\n"); g(D, "add", "."); g(D, "commit", "-q", "-m", "q1"); g(D, "push", "-q", "origin", "HEAD:queue/q1")
+    (C / "log.md").write_text("one\nfrom main\n"); g(C, "commit", "-q", "-am", "main moves"); g(C, "push", "-q", "origin", "HEAD:main")   # main moves past the queued work's base
+    code.tick()
+    landed = code.tick()
+    main_q = g(origin, "rev-parse", "main").stdout.strip()
+    heads = g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout.split()
+    g(C, "pull", "-q")
+    check("THE MERGE QUEUE: work pushed on an old base is rebuilt on main, gated and landed, its queue branch gone, and two sessions' appends to the design log both stand",
+          (A / "q1.txt").exists() and code.head == main_q and not heads and (C / "log.md").read_text().splitlines() == ["one", "from main", "from q1"], (heads, (C / "log.md").read_text()))
+    (C / "f.txt").write_text("main's own\n"); g(C, "commit", "-q", "-am", "main writes f"); g(C, "push", "-q", "origin", "HEAD:main")
+    code.tick()
+    g(D, "checkout", "-q", "-b", "q2", base)
+    (D / "f.txt").write_text("a clash\n"); g(D, "commit", "-q", "-am", "q2 clashes"); g(D, "push", "-q", "origin", "HEAD:queue/q2")
+    head_was = code.head
+    code.tick()
+    ev_ = sv_.active_events()
+    check("...and work that does not apply on main is left, the live code unmoved, with an alert naming its file and what to do",
+          code.head == head_was and "queue queue/q2 does not apply" in ev_ and "f.txt" in ev_["queue queue/q2 does not apply"] and "Rebase that work" in ev_["queue queue/q2 does not apply"], list(ev_))
 
     # (a2) THE DEV SERVER (2026-10-08): none without its file; with it, the dev checkout's serve.py as the live server is run (a worker
     # that exits 3 on a code change), a verify instance on the live price data with its own state beside the dev checkout; a checkout
