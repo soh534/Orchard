@@ -31,6 +31,7 @@ grouping without its moment - a recipe, never a list:
 Run: python groups.py (rigs on matrices built in memory)."""
 import hashlib
 import re
+import os
 import sys
 import threading
 
@@ -230,8 +231,19 @@ def _slot_keys(g, M, start=0, kept=None, candles=None):
     return out
 
 
+def _table_code():
+    """The code a group table is made by: this module and the recipes': what it reads of a tree is kept by the tree's own identity (comove.wtree)."""
+    if "code" not in _CODE:
+        import kept as KP
+        _CODE["code"] = KP.code_id(sys.modules[__name__], sel)
+    return _CODE["code"]
+
+
+_CODE = {}
+
+
 def _table_path(g, size, parts):
-    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|" + str(size) + "|" + repr(tuple(parts))).encode()).hexdigest()[:16])
+    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|" + str(size) + "|" + repr(tuple(parts)) + "|" + _table_code()).encode()).hexdigest()[:16])
 
 
 def _table_load(path, ids, starts):
@@ -253,8 +265,10 @@ def _table_load(path, ids, starts):
 
 
 def _table_save(path, ids, starts, keys, candles, arrays, read, read_k):
+    import kept as KP
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".npz.tmp")
+    KP.sweep(TABLE_DIR, ".npz")
+    tmp = path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
     with open(tmp, "wb") as f:
         np.savez(f, starts=np.asarray(starts, dtype=np.int64), **{k: v for k, v in arrays.items() if v is not None})
     fileio.replace(tmp, path.with_suffix(".npz"))
@@ -712,6 +726,12 @@ def _selftest():
             globals()["_marks_at"] = marks_real
         seen_c[name_c] = said_c
     m_c = M_c.m
+    was_code = _table_code()
+    p_a = _table_path(g, "x", ("p",))
+    _CODE["code"] = "another code"
+    p_b = _table_path(g, "x", ("p",))
+    _CODE["code"] = was_code
+    chk("A GROUP TABLE IS KEPT BY THE CODE THAT MADE IT: another code another file, side by side", p_a != p_b and _table_path(g, "x", ("p",)) == p_a and len(was_code) == 32)
     chk("A GROUP'S TABLE COUNTS ITS OWN WALK: the number moves with the slots, a tick below it stops on a cancel and leaves the number alone",
         all([x[:2] for x in seen_c[k]] == [(j_, m_c) for j_ in range(m_c)] for k in seen_c), seen_c)
     print("groups: ALL PASS" if not fails else "groups: %d FAILED" % len(fails))

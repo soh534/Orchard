@@ -32,6 +32,7 @@ the treemap and the stack.
 Run: python lineage.py (the rig: hand trees over three periods, a hand matrix - the ids, the births, the ends, the bearers, the chained line)."""
 import hashlib
 import json
+import os
 import threading
 from memo import Memo
 
@@ -159,8 +160,19 @@ def _read_of(g):
     return json.loads(json.dumps(v))
 
 
+def _table_code():
+    """The code a lineage table is made by, derived: never a version written by hand."""
+    if "code" not in _CODE:
+        import kept as KP
+        _CODE["code"] = KP.code_id(_build, follow=True)
+    return _CODE["code"]
+
+
+_CODE = {}
+
+
 def _path_of(g):
-    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|v4").encode()).hexdigest()[:16] + ".json")   # v3 (2026-10-30 night): the members are the names in the set at the birth; v4 (2026-11-03): one name a circle (comove.distinct_names)
+    return TABLE_DIR / ("table_" + hashlib.sha1((sel.packed(g) + "|" + _table_code()).encode()).hexdigest()[:16] + ".json")   # v3 (2026-10-30 night): the members are the names in the set at the birth; v4 (2026-11-03): one name a circle (comove.distinct_names)
 
 
 def _load(path):
@@ -178,10 +190,12 @@ def _save(path, T):
         return
     try:
         TABLE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(T, f)
         tmp.replace(path)
+        import kept as KP
+        KP.sweep(TABLE_DIR, ".json")
     except Exception:
         pass
 
@@ -561,6 +575,10 @@ def lines(g, avg, parts=_c.SESSION):
     hit = _LINES.get(key)
     if hit is not None:
         return hit
+    path = _lines_path(key) if TABLE_DIR is not None else None
+    kept = _lines_load(path, key) if path is not None else None
+    if kept is not None:
+        return _LINES.put(key, kept)
     T = table(g)
     lids = sorted(set().union(*[set(per) for per in T["periods"]]))
     names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for x in per.values()]))
@@ -586,7 +604,38 @@ def lines(g, avg, parts=_c.SESSION):
         ended.append(P.ended_at)
     out = {"ids": lids, "row": {t: i for i, t in enumerate(lids)}, "born": np.asarray(born, dtype=np.int64), "ended": ended, "starts": st, "ends": en,
            "L": np.vstack(Ls) if Ls else np.zeros((0, len(st))), "Lo": np.vstack(Los) if Los else np.zeros((0, len(st))), "key": key}
+    if path is not None:
+        _lines_save(path, key, out)
     return _LINES.put(key, out)
+
+
+def _lines_path(key):
+    """A LIFELONG CLUSTER'S LINES ARE KEPT ON DISK (2026-11-05, a real landing's first reads: 869 lines stepped again for every strategy over the clusters once memory had moved on, 5 to 10 s of a first reply): one file per what they read and the code that makes them."""
+    if "lines" not in _CODE:
+        import kept as KP
+        _CODE["lines"] = KP.code_id(lines, LineagePath, follow=True)
+    return TABLE_DIR / ("lines_" + hashlib.sha1(repr((key, _CODE["lines"])).encode()).hexdigest()[:16] + ".npz")
+
+
+def _lines_load(path, key):
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            said = json.loads(str(z["said"]))
+            if said["key"] != repr(key):
+                return None
+            return {"ids": said["ids"], "row": {t: i for i, t in enumerate(said["ids"])}, "born": z["born"], "ended": said["ended"], "starts": z["starts"], "ends": z["ends"], "L": z["L"], "Lo": z["Lo"], "key": key}
+    except (OSError, ValueError, KeyError, EOFError):
+        return None
+
+
+def _lines_save(path, key, out):
+    import kept as KP
+    TABLE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
+    with open(tmp, "wb") as f:
+        np.savez(f, said=json.dumps({"key": repr(key), "ids": out["ids"], "ended": out["ended"]}, default=int), born=out["born"], starts=out["starts"], ends=out["ends"], L=out["L"], Lo=out["Lo"])
+    tmp.replace(path)
+    KP.sweep(TABLE_DIR, ".npz")
 
 
 def _cells_read(g, b, parts):
@@ -871,6 +920,22 @@ def _selftest():
         PY = LineagePath(rY, "rebal", int(en[7]), _c.SESSION)
         _LINES.clear()
         _RANKS.clear()
+        import tempfile as _tf
+        was_dir, TABLE_DIR = TABLE_DIR, Path(_tf.mkdtemp(prefix="orchard-lines-"))
+        XK1 = lines(g, "rebal", _c.SESSION)
+        _LINES.clear()
+        made_lines, was_init = [], LineagePath.__init__
+        LineagePath.__init__ = lambda self, *a_, **k_: (made_lines.append(1), was_init(self, *a_, **k_))[1]
+        XK2 = lines(g, "rebal", _c.SESSION)
+        _CODE["lines"], code_was = "another code", _CODE["lines"]
+        _LINES.clear()
+        XK3 = lines(g, "rebal", _c.SESSION)
+        _CODE["lines"] = code_was
+        LineagePath.__init__ = was_init
+        chk("THE LINES ARE KEPT ON DISK: with the memory gone (another process, or four other clusterings since) they are read and not stepped, the same numbers; another code steps its own", len(made_lines) == len(XK1["ids"]) > 0 and XK2["ids"] == XK1["ids"]
+            and XK2["ended"] == XK1["ended"] and np.array_equal(XK2["L"], XK1["L"], equal_nan=True) and np.array_equal(XK2["Lo"], XK1["Lo"], equal_nan=True) and np.array_equal(XK2["born"], XK1["born"]) and XK3["ids"] == XK1["ids"], (len(made_lines), len(XK1["ids"])))
+        TABLE_DIR = was_dir
+        _LINES.clear()
         XL = lines(g, "rebal", _c.SESSION)
         same_lines = all(np.array_equal(XL["L"][XL["row"][lid_]], LineagePath(dict(rX, id=lid_), "rebal", int(en[7]), _c.SESSION).L, equal_nan=True) for lid_ in XL["ids"])
         XR = rank_table(g, "rebal", "ret:1", _c.SESSION)
@@ -955,6 +1020,15 @@ def _selftest():
             kept_err = e_k
         finally:
             _gl._PATHS.clear()
+        was_code, was_dir = _table_code(), TABLE_DIR
+        TABLE_DIR = Path("a rig's folder")
+        p_a = _path_of(g)
+        _CODE["code"] = "another code"
+        p_b = _path_of(g)
+        _CODE["code"] = was_code
+        same = _path_of(g) == p_a
+        TABLE_DIR = was_dir
+        chk("A LINEAGE TABLE IS KEPT BY THE CODE THAT MADE IT: another code another file, side by side", p_a != p_b and same and len(was_code) == 32)
         chk("A LINEAGE'S PATH IS A PATH: kept by the lines' memo as any path, weighed by its bytes (a copy of the shape without them answered every lineage line 500)", kept_ok, kept_err)
         last = {"A": 18.0, "B": 26.0, "C": 34.0, "F": 48.0}
         inside = P.inside(7, np.array([[last[t]] for t in P.names]), np.ones((len(P.names), 1), dtype=bool))   # X's names alone (A B C F): the path's rows

@@ -930,7 +930,16 @@ def _members_made(ds, kind, floor):
     return hit
 
 
+_MEMBERS_CODE = {}
 MEMBERS_READ = ("t", "holder", "label", "labels", "kind", "type", "sp", "first", "last", "row")   # what the membership rule reads of a record
+
+
+def _members_code():
+    """The code a membership is made by: the rule's functions, never the rest of the dataset's module (a function added to it made them all again, 27 s at the first menu ask, 2026-11-05)."""
+    if "code" not in _MEMBERS_CODE:
+        import kept
+        _MEMBERS_CODE["code"] = kept.code_id(_members_made, follow=True, also=("world", "dataset_query"))
+    return _MEMBERS_CODE["code"]
 
 
 def _members_kept(ds, kind, floor):
@@ -951,7 +960,7 @@ def _members_kept(ds, kind, floor):
         if mx.get("digests") is not None:
             h_read.update(np.asarray(mx["digests"][[m["row"] for m in ds["recs"] if m.get("row") is not None], len(mx["starts"]) - 1]).tobytes())
         read = cached["hash"] = h_read.hexdigest()
-    h = hashlib.blake2b((file_ + "|" + read + "|" + repr((kind, float(floor))) + "|" + kept.code_id(dq)).encode("utf-8"), digest_size=8).hexdigest()
+    h = hashlib.blake2b((file_ + "|" + read + "|" + repr((kind, float(floor))) + "|" + _members_code()).encode("utf-8"), digest_size=8).hexdigest()
     folder = paths.KEPT / "members"
     p = folder / ("%s~%s.bin" % (str(kind), h))
     shape = (len(ds["recs"]), len(mx["starts"]))
@@ -966,12 +975,11 @@ def _members_kept(ds, kind, floor):
             if not p.exists():
                 raise
             tmp.unlink()
-        for old in folder.glob("%s~*.bin" % str(kind)):
-            if old != p:
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
+        for old in sorted(folder.glob("%s~*.bin" % str(kind)), key=lambda f: f.stat().st_mtime)[:-2]:   # the newest two stand: two versions answer at once while one warms, neither deletes what the other reads
+            try:
+                old.unlink()
+            except OSError:
+                pass
     return np.memmap(p, dtype=bool, mode="r", shape=shape)
 
 
@@ -2373,6 +2381,12 @@ def _rig_selftest():
         finally:
             fileio.replace = replace_was
         chk("...TWO MAKERS OF ONE FILE: the loser's replace refused because the winner's file is mapped reads the winner's file, its name says what it read, and leaves no tmp behind; refused with no file there, the error travels", np.asarray(m_race).tolist() == [[True, True, True, False], [False, True, True, False]] and not race_left and race_raised, (np.asarray(m_race).tolist(), race_left, race_raised))
+        other_version = member_root / "members" / "sp500~the_other_version.bin"
+        other_version.write_bytes(b"x")
+        members_of(world_m(file_="@world~beside1.bin"), "sp500", 50e6)
+        stood = other_version.exists()
+        members_of(world_m(file_="@world~beside2.bin"), "sp500", 50e6)
+        chk("TWO VERSIONS ANSWER AT ONCE WHILE ONE WARMS: a new membership leaves the newest other standing, the next one lets it go", stood and not other_version.exists(), stood)
     finally:
         paths.KEPT, g2["_members_made"] = kept_was, made_was
         del _dq3

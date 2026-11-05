@@ -133,26 +133,57 @@ def _imported_by(c):
     return out
 
 
-def code_id(*things, follow=False):
+def code_id(*things, follow=False, also=()):
     """THE CODE IDENTITY OF A DERIVATION (2026-11-04, the same fact as a cube's builder): the loaded code objects of the functions that make it, and the plain constants they read, hashed: functions, classes or whole modules named.
     A comment, a docstring, a moved line and another module's landing change nothing; a change to what runs changes it, so exactly the derivations it could change are made again. Hashed from what this process loaded, never the
     file, so a pull under a running process moves nothing it keys by. With `follow`: and every function the named ones can reach, from the names in their code - a global by what it is, an attribute whose receiver the code cannot say by every
     function or method of that name in the modules reached - to a fixed point, so it depends on the roots and the code alone, never on what a process happens to have imported. The data's own layers (NOT_THE_CODE) are not followed:
-    what they answer is what the derivation read, and is keyed by that."""
-    funcs, classes = _walk(things, follow)
+    what they answer is what the derivation read, and is keyed by that. `also`: data layers that ARE the code of this derivation (a membership is made by the world's and the dataset's own functions)."""
+    return _hashed(*_walk(things, follow, also))
+
+
+def _hashed(funcs, classes, more=()):
     h = hashlib.sha256()                                                 # by qualified name alone, its module's name no part of what runs (a file run as a script is __main__)
     for k, words in sorted((k.split(".", 1)[1], w) for k, v in list(funcs.items()) + list(classes.items()) for w in v):
         h.update(("%s\n%s\n" % (k, words)).encode("utf-8", "replace"))
+    for words in more:
+        h.update((words + "\n").encode("utf-8", "replace"))
     return h.hexdigest()[:32]
 
 
-def _walk(things, follow):
-    """code_id's walk: {function's name: its words}, {class's name: its words}."""
+def built_id(built, *things):
+    """THE CODE OF A THING AS IT WAS BUILT (2026-11-05, a line's table: any change in the machines' module made every line's table again, 11 of the last 60 landings): the classes found in the built object, walking what it holds, the functions it
+    holds, the plain numbers it was built with, and what those classes reach by direct reference. How the builder chose them is no part of it: a builder that builds another thing moves this by the thing it built. `things`: what runs it besides."""
+    roots, plain, seen = list(things), [], set()
+    todo = [("", built)]
+    while todo:
+        at, o = todo.pop()
+        if id(o) in seen:
+            continue
+        seen.add(id(o))
+        words = _plain(o)
+        if words is not None:
+            plain.append(at + "=" + words)
+        elif isinstance(o, (list, tuple)):
+            todo += [("%s[%d]" % (at, i), x) for i, x in enumerate(o)]
+        elif isinstance(o, dict):
+            todo += [("%s[%r]" % (at, k), x) for k, x in o.items()]
+        elif inspect.isfunction(o):
+            roots.append(o)
+        elif type(o).__module__ in LIBRARY:
+            roots.append(type(o))
+            todo += [(at + "." + k, x) for k, x in vars(o).items()]
+    return _hashed(*_walk(roots, True, by_name_too=False), sorted(plain))
+
+
+def _walk(things, follow, also=(), by_name_too=True):
+    """code_id's walk: {function's name: its words}, {class's name: its words}. `by_name_too` False: only what the code refers to directly, never every function sharing an attribute's name."""
     funcs, classes, seen, names, by_name, joined = {}, {}, set(), set(), {}, set()
     todo = []
+    not_code = NOT_THE_CODE - set(also)
 
     def join(mod):
-        if mod.__name__ in joined or mod.__name__ in NOT_THE_CODE or mod.__name__ not in LIBRARY:
+        if mod.__name__ in joined or mod.__name__ in not_code or mod.__name__ not in LIBRARY:
             return
         joined.add(mod.__name__)
         for v in _defined_in(mod):
@@ -182,7 +213,7 @@ def _walk(things, follow):
             classes.setdefault("%s.%s" % (o.__module__, o.__qualname__), []).append(",".join(plain) + "|" + ",".join(b.__name__ for b in o.__bases__))
             todo += fns
             if follow:
-                todo += [b for b in o.__bases__ if b.__module__ in LIBRARY and b.__module__ not in NOT_THE_CODE]
+                todo += [b for b in o.__bases__ if b.__module__ in LIBRARY and b.__module__ not in not_code]
             continue
         if not inspect.isfunction(o):
             continue
@@ -199,11 +230,11 @@ def _walk(things, follow):
                 todo.append(held)
         if not follow:
             continue
-        for k in used - names:
+        for k in (used - names) if by_name_too else ():
             names.add(k)
             todo += by_name.get(k, [])
-        for k in _imported_by(o.__code__):
-            if k in LIBRARY and k not in NOT_THE_CODE:                   # a module this function imports where it runs
+        for k in _imported_by(o.__code__) if by_name_too else ():
+            if k in LIBRARY and k not in not_code:                       # a module this function imports where it runs
                 try:
                     join(importlib.import_module(k))
                 except Exception:                                        # a module that cannot be loaded here runs nothing here
@@ -212,7 +243,7 @@ def _walk(things, follow):
             g = here.get(k)
             if inspect.ismodule(g):
                 join(g)
-            elif (inspect.isfunction(g) or inspect.isclass(g)) and g.__module__ in LIBRARY and g.__module__ not in NOT_THE_CODE:
+            elif (inspect.isfunction(g) or inspect.isclass(g)) and g.__module__ in LIBRARY and g.__module__ not in not_code:
                 todo.append(g)
             elif isinstance(g, dict):
                 todo += [v for v in g.values() if inspect.isfunction(v) or inspect.isclass(v)]
@@ -523,6 +554,48 @@ def maker(m, n=2):
         id1 = code_id(m1.maker, follow=True)
         (Path(td) / "cid_hand.py").write_text(SRC.replace("x * LOOK", "x + 9"), encoding="utf-8")
         chk("...THE CODE HASHED IS THE CODE LOADED: a pull landing under a running process moves nothing it keys by", code_id(m1.maker, follow=True) == id1)
+        BUILT = """import math
+
+
+def used(x):
+    return x + 1
+
+
+def unused(x):
+    return x + 2
+
+
+class Inner:
+    def step(self, x):
+        return used(x)
+
+
+class Stranger:
+    def step(self, x):
+        return x
+
+
+class Outer:
+    def __init__(self, n):
+        self.n = n
+        self.inner = Inner()
+
+    def step(self, x):
+        return self.inner.step(x) * self.n
+
+
+def build(n):
+    return Outer(n), "c", None
+"""
+        LIBRARY.add("cid_built")
+        as_built = lambda src, n=5: (lambda m_: built_id(m_.build(n)))(load(src, "cid_built"))
+        b0 = as_built(BUILT)
+        chk("THE CODE OF A THING AS BUILT: the same source and numbers, the same identity", as_built(BUILT) == b0)
+        chk("...the numbers it was built with move it", as_built(BUILT, 6) != b0)
+        chk("...a class it holds inside moves it", as_built(BUILT.replace("return used(x)", "return used(x) + 1")) != b0)
+        chk("...a function its classes refer to moves it", as_built(BUILT.replace("return x + 1", "return x + 9")) != b0)
+        chk("...what it does not hold or refer to moves nothing, even a method of the same name on another class: not every change to the module moves every line", as_built(BUILT.replace("return x + 2", "return x + 9")) == b0 and as_built(BUILT.replace("        return x\n", "        return x * 7\n")) == b0)
+        chk("...how the builder chose it moves nothing while it builds the same thing", as_built(BUILT.replace('return Outer(n), "c", None', 'q = n\n    return Outer(q), "c", None')) == b0)
     probe = ("import sys; sys.path.insert(0, %r)\n%s\nimport kept as K\nprint(K.run_code(), K.code_id(sys.modules['indicators'] if 'indicators' in sys.modules else __import__('indicators')))" % (str(HERE), "%s"))
     outs = []
     for seed, extra in (("1", ""), ("77", "import comove, groups, facts")):

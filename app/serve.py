@@ -973,7 +973,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_child = None
         self._ask_code = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.path.startswith(_RECENT_NOT):
+        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Warm") and not self.path.startswith(_RECENT_NOT):
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
