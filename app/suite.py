@@ -28,11 +28,11 @@ against a whole suite measured at 1253 s on a quiet night and 2076 s on a busy o
 cap only says a run has hung: it is what the last whole suite this machine finished took (the supervisor's nightly run keeps that length) and as long
 again, so a machine busy with other work never reddens a run that is still landing its steps.
 
-KNOWN FAILURES: app/suite_known.txt lists steps that fail today (a line = a step's name or its beginning). They are printed as KNOWN and
-do not fail the run; a step outside the list that fails does. The list shrinks as they are fixed and must never grow silently: a new
-failure is a red gate.
+THE QUARANTINE (2026-11-05: the gate means something): app/suite_known.txt lists steps that fail today, each with its owner, the date it expires and its mechanism. A step in it that fails is printed as
+QUARANTINED and does not fail the run; a step outside it does, and so does one past its date, for a quarantine that never ends is a failure nobody reads. While any stand the gate's line says so and never ALL PASS.
 """
 import json
+import re
 import os
 import subprocess
 import sys
@@ -65,14 +65,33 @@ def suite_cap(length):
     return 2 * int(length) if length else SUITE_UNMEASURED
 
 
-def known_prefixes():
-    if not KNOWN.exists():
-        return []
-    return [ln.strip() for ln in KNOWN.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+def quarantine(path=None, today=None):
+    """Every line of the list: <a step's name or its beginning> | <its owner> | <the date it expires> | <its mechanism>. -> those whose date has not passed, each {step, owner, until, why}. A line short of any of them is refused: an entry with no owner is how a failure stood for five weeks."""
+    path = KNOWN if path is None else path
+    today = time.strftime("%Y-%m-%d") if today is None else today
+    out = []
+    for ln in (path.read_text(encoding="utf-8").splitlines() if path.exists() else []):
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        got = [x.strip() for x in ln.split(" | ")]
+        if len(got) != 4 or not all(got) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", got[2]):
+            raise ValueError("a quarantined step states its owner, the date it expires and its mechanism: %r" % ln[:120])
+        if got[2] >= today:
+            out.append({"step": got[0], "owner": got[1], "until": got[2], "why": got[3]})
+    return out
+
+
+def result_line(result, fails, stand):
+    """The run's last word: ALL PASS only when nothing failed and nothing stands in quarantine."""
+    held = (result["total"] - result["passed"]) - len(fails)
+    last = ""
+    if not fails:
+        last = " · ALL PASS" if not stand else " · PASS, %d IN QUARANTINE (the first expires %s)" % (len(stand), min(q["until"] for q in stand))
+    return "RESULT: %d/%d passed · %d quarantined · %d new failures%s" % (result["passed"], result["total"], held, len(fails), last)
 
 
 def is_known(name, prefixes):
-    return any(name.startswith(p) for p in prefixes)
+    return any(name.startswith(q["step"]) for q in prefixes)
 
 
 def port_taken(port):
@@ -201,7 +220,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
     log("the suite's cap: %d s" % timeout)
     log("the frozen world: the machine's data as of %s (the end of the world's last candle)%s" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)), " - the standing server" if standing else ""))
     fails = []
-    known = known_prefixes()
+    known = quarantine()
     try:
         if srv is not None and not wait_up(port):
             log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
@@ -230,7 +249,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
                     if x.get("ok"):
                         log("PASS " + x["name"] + secs)
                     elif is_known(x["name"], known):
-                        log("KNOWN " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else "") + secs)
+                        log("QUARANTINED " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else "") + secs)
                     else:
                         log("FAIL " + x["name"] + (" - " + x.get("note", "") if x.get("note") else "") + secs)   # the note in full: a failure's evidence is never cut
                         fails.append(x["name"])
@@ -247,7 +266,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
             return False
         for w in rec.get("wire") or []:
             log("WIRE a fetch failed at the network: " + w)   # information for the intermittent "Failed to fetch" - the verify server's log has the other side
-        log("RESULT: %d/%d passed · %d known failures · %d new failures%s" % (result["passed"], result["total"], (result["total"] - result["passed"]) - len(fails), len(fails), " · ALL PASS" if not fails else ""))
+        log(result_line(result, fails, known))
         return not fails
     finally:
         if srv is not None and not keep:
@@ -316,6 +335,29 @@ def _selftest():
         rolled = dst.read_bytes().endswith(b"new\n") and b"rolled" in dst.read_bytes()
         print(("PASS " if sliced and rolled else "FAIL ") + "...a run on the standing server takes its slice of that server's log; a log rolled in between is said", (sliced, rolled))
         ok = ok and kept_ok and sliced and rolled
+        qf = Path(td) / "known.txt"
+        qf.write_text("# a comment\na step | the serving implementer | 2026-11-19 | its mechanism\nan old step | someone | 2026-11-01 | long ago\n", encoding="utf-8")
+        held = quarantine(qf, "2026-11-05")
+        in_force = len(held) == 1 and held[0] == {"step": "a step", "owner": "the serving implementer", "until": "2026-11-19", "why": "its mechanism"} and is_known("a step and more", held) and not is_known("an old step", held)
+        print(("PASS " if in_force else "FAIL ") + "the quarantine: a step in force is known by its beginning, one past its date fails as any other", held)
+        last = quarantine(qf, "2026-11-19"), quarantine(qf, "2026-11-20")
+        print(("PASS " if len(last[0]) == 1 and not last[1] else "FAIL ") + "...it stands through its date and not a day after", last)
+        refused = []
+        for bad in ("a step", "a step | no date | its mechanism", "a step | someone | soon | its mechanism", "a step |  | 2026-11-19 | its mechanism"):
+            qf.write_text(bad + "\n", encoding="utf-8")
+            try:
+                quarantine(qf, "2026-11-05")
+                refused.append(False)
+            except ValueError:
+                refused.append(True)
+        print(("PASS " if all(refused) else "FAIL ") + "...a line with no owner, date or mechanism is refused", refused)
+        one = [{"step": "x", "owner": "o", "until": "2026-11-19", "why": "w"}]
+        lines_ = result_line({"passed": 3, "total": 3}, [], []), result_line({"passed": 2, "total": 3}, [], one), result_line({"passed": 3, "total": 3}, [], one), result_line({"passed": 1, "total": 3}, ["f"], one)
+        worded = lines_[0].endswith("· ALL PASS") and "ALL PASS" not in lines_[1] and "1 IN QUARANTINE" in lines_[1] and "1 quarantined" in lines_[1] and "ALL PASS" not in lines_[2] and "1 IN QUARANTINE" in lines_[2] and "PASS," not in lines_[3] and lines_[3].endswith("1 new failures")
+        print(("PASS " if worded else "FAIL ") + "the gate's line says ALL PASS only with nothing failed and nothing in quarantine", lines_)
+        real = quarantine()
+        print(("PASS " if all(q["owner"] and q["why"] for q in real) else "FAIL ") + "the list as it stands reads: %d in quarantine" % len(real))
+        ok = ok and in_force and len(last[0]) == 1 and not last[1] and all(refused) and worded
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 

@@ -1,14 +1,2 @@
-# KNOWN FAILURES of the UI suite (app/selftest.js), one per line: a step's name or its beginning. Read by app/suite.py: these are
-# printed as KNOWN and do not fail the run; any other failing step does. The nine found 2026-09-26 (104/113 on 85476a7) were fixed
-# one by one on 2026-09-28 and left this file; a line enters only with its failure understood, and leaves when its step is green.
-# 2026-10-01, STEP 3 - the chart draws the engine's run. THE OPTIONS are refused on the engine by name until written as step-by-step
-# strategy logic (low priority); each of their steps leaves this file when its option is on the engine:
-swing turn and break: the max delay is a checkbox
-swing turn: the higher-turn gate conjures for the turn only
-skip ranges: the checkbox conjures for both readers
-the small swing: its checkbox conjures the size
-after a loss, enter only on a break
-memo after a loss
-sit out after a loss
-swing break: the outside-band gate conjures its window and sigma boxes
-auto k: auto is a choice of the unit dropdown
+# THE QUARANTINE (app/suite.py): steps that fail today, one per line: <a step's name or its beginning> | <its owner> | <the date it expires> | <its mechanism>. A step here that fails does not
+# fail the run, and the gate's line says it stands; past its date it is a red gate like any other. A line enters only with its failure understood and leaves when its step is green or is deleted.
