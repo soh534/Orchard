@@ -14,6 +14,7 @@ import http.server
 import itertools
 import json
 import os
+import re
 import select
 import socket
 import sys
@@ -35,6 +36,9 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+if os.environ.get("ORCHARD_LOG"):                        # A SERVER OUTLIVES THE SUPERVISOR'S RESTART (2026-11-05): nothing stands between it and its log, for a child too
+    import fileio as _fileio
+    sys.stdout = sys.stderr = _fileio.LineLog(os.environ["ORCHARD_LOG"])
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
@@ -74,11 +78,13 @@ def _said_of(e):
     return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity)) else f"{type(e).__name__}: {e}"
 
 
-ASK_STANDARD_S = 3.0
+from landing import ASK_STANDARD_S
 SLOW_ASK_S = 2.0                               # an ask this long says its own time in the log (Handler.handle_one_request)
 _ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
 _ASKS_DONE = collections.deque(maxlen=64)      # the last asks ended in this process: their time, and how long a cancelled one took to stop
 _ASK_SEQ = itertools.count(1)
+_RECENT = collections.deque(maxlen=4000)       # (when, the path) of what the page asked here: what a new version reads before it takes the port (landing.replay)
+_RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye")
 
 
 def _client_gone(sock):
@@ -459,7 +465,7 @@ def _relaunch():
     import subprocess, threading, paths as _p
     if os.name != "nt":
         raise ValueError("relaunch: the keeper is launch.bat - a Windows machine's")
-    root = HERE.parent; sup = _p.STATE / "supervisor"
+    root = _p.LOCAL.parent; sup = _p.STATE / "supervisor"       # the live checkout, whichever version's folder this server runs from
     flag = sup / "stop"
     if flag.exists():
         flag.unlink()
@@ -954,6 +960,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_stopped = None
         self._ask_child = None
         self._ask_code = None
+        self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
+        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.path.startswith(_RECENT_NOT):
+            _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
         if ok:
@@ -964,7 +973,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask0 = None
         try:
             return self._one_request()
-        finally:                                                      # THE ASK'S OWN TIME (2026-11-03, the machine's map): over SLOW_ASK_S it says, in the log of the process that served it, its wall time and its thread's CPU; the rest is waiting (a lock, the GIL, a disk, a child it asked). A proxy's line and its child's are two lines for one ask
+        finally:
+            self.server.conns[self.connection] = False                                                      # THE ASK'S OWN TIME (2026-11-03, the machine's map): over SLOW_ASK_S it says, in the log of the process that served it, its wall time and its thread's CPU; the rest is waiting (a lock, the GIL, a disk, a child it asked). A proxy's line and its child's are two lines for one ask
             if self._ask0 is not None:
                 self._ask_said()
 
@@ -1156,7 +1166,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             with _hb_lock:
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
+    def _landing(self):
+        """THE PORT BETWEEN TWO VERSIONS (2026-11-05, app/landing.py; the supervisor's, on this server's own port, from this machine only)."""
+        from urllib.parse import urlparse, parse_qs
+        if self.client_address[0] != "127.0.0.1":
+            self._reply(json.dumps({"error": "this machine's own"}).encode(), code=403)
+            return
+        q = parse_qs(urlparse(self.path).query)
+        do = (q.get("do") or [""])[0]
+        if do == "recent":
+            hour = time.time() - 3600
+            self._reply(json.dumps({"recent": list(dict.fromkeys(p for t, p in list(_RECENT) if t > hour))}).encode(), code=200)
+        elif do == "pid":
+            self._reply(json.dumps({"pid": os.getpid()}).encode(), code=200)
+        elif do == "share":
+            self._reply(json.dumps({"socket": _FRONT["server"].socket.share(int(q["pid"][0])).hex()}).encode(), code=200)
+        elif do == "take":
+            _front_open(int(q["port"][0]), bytes.fromhex(self._body.decode("ascii")) if self._body else None)
+            self._reply(b"{}", code=200)
+        elif do == "leave":
+            self._reply(b"{}", code=200)
+            Thread(target=_leave_port, name="leaving the port", daemon=True).start()
+        else:
+            self._reply(json.dumps({"error": "do=recent, pid, share, take or leave"}).encode(), code=400)
+
     def _post(self):
+        if self.path.startswith("/landing"):
+            self._landing()
+            return
         if self.path.startswith("/ring/video"):
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
@@ -2608,6 +2645,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, max-age=0, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
+        if _LEAVING.is_set():                            # this server has left the port: the page's next ask opens a connection to the version that holds it
+            self.send_header("Connection", "close")
         code, made = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made())
         self.send_header("X-Orchard-Code", code)
         self.send_header("X-Orchard-Made", str(made))
@@ -2670,6 +2709,7 @@ def _kept_made():
 
 
 READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain before going ahead anyway
+SUP_GRACE_S = 120.0  # s a kept server waits for the next supervisor: the keeper starts one at once, so this much silence means Orchard was closed
 
 
 def _writes_in_flight():
@@ -2768,10 +2808,23 @@ def _reload_watch(server):
 
 def _orphan_guard(sup_pid, server):
     """Worker-side leak backstop: if the supervisor dies for ANY reason — including a hard kill that
-    runs no cleanup handlers — stop serving, so we can never linger as an orphan holding the port."""
+    runs no cleanup handlers — stop serving, so we can never linger as an orphan holding the port. A server the supervisor keeps across its own restart
+    (ORCHARD_SUP_FILE, 2026-11-05: 24 of 168 commits changed supervisor.py, each ended the server a person reads) reads whose pid stands in that file, and goes only when nobody has stood there for SUP_GRACE_S."""
+    pidfile = os.environ.get("ORCHARD_SUP_FILE")
+    gone = None
     while True:
         time.sleep(1)
-        if not procs.pid_alive(sup_pid):
+        pid = sup_pid
+        if pidfile:
+            try:
+                pid = int(fileio.read_text(pidfile).strip())
+            except (OSError, ValueError):
+                pid = None
+        if pid is not None and procs.pid_alive(pid):
+            gone = None
+            continue
+        gone = gone or time.time()
+        if not pidfile or time.time() - gone >= SUP_GRACE_S:
             print("supervisor gone - worker exiting so nothing is left listening.")
             os._exit(0)
 
@@ -3073,13 +3126,70 @@ class _Server(http.server.ThreadingHTTPServer):
     # (the wire log). Measured: 109 of 200 new connections refused at 5, none at 128.
     request_queue_size = socket.SOMAXCONN
 
+    def __init__(self, *a, **k):
+        self.conns = {}                                # connection -> None accepted and not yet asked, True an ask in flight, False kept idle (Handler): what a server leaving the port closes at once, and what it waits for
+        super().__init__(*a, **k)
+
+    def process_request(self, request, client_address):
+        self.conns[request] = None                     # accepted, its first ask on its way
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        self.conns.pop(request, None)
+        super().shutdown_request(request)
+
     def handle_error(self, request, client_address):
         # The belt behind do_GET/do_POST's guard: the browser's connection failing outside a
         # handler (the keep-alive read of the next request, the final flush) is the browser
         # gone, never a server fault - swallow exactly that; everything else stays loud.
-        if isinstance(sys.exc_info()[1], _ClientGone):
+        if isinstance(sys.exc_info()[1], _ClientGone) or _LEAVING.is_set():
             return
         super().handle_error(request, client_address)
+
+
+_FRONT = {}
+_LEAVING = threading.Event()                   # this server has handed the port over
+_OWN = {}                                      # "server": this process's listener on its own port
+DRAIN_S = 600                                  # how long a server that has left the port waits for the asks in flight: a page's cancel ends its ask at once, so this bounds only what nobody cancels
+FRESH_S = 5.0                                  # how long it waits for the first ask on a connection it had accepted: closing one is a refusal the browser does not ask again, one kept idle it does
+
+
+def _front_open(port, shared=None):
+    """THE PORT A PERSON USES: bound here, or taken from the version holding it (socket.share, so there is no moment with nobody listening and nothing to hop through)."""
+    srv = _Server(("", port), partial(Handler, directory=str(HERE)), bind_and_activate=shared is None)
+    if shared is not None:
+        srv.socket.close()
+        srv.socket = socket.fromshare(shared)
+        srv.server_address = srv.socket.getsockname()
+    Thread(target=srv.serve_forever, name="the port a person uses", daemon=True).start()
+    _FRONT["server"] = srv
+    print(f"Orchard answers on port {port} now ({_CODE_NAME})", flush=True)
+
+
+def _leave_port():
+    """Another version holds the port now: stop accepting, close the kept connections with no ask on them (a page's next ask opens one to the version that holds it), finish the asks in flight, exit."""
+    _LEAVING.set()
+    front = _FRONT.pop("server", None)
+    if front is not None:
+        front.shutdown()
+        front.socket.close()
+    t0 = time.time()
+    while time.time() - t0 < DRAIN_S:
+        fresh = False
+        for srv in (front, _OWN.get("server")):
+            for conn, busy in list(srv.conns.items()) if srv is not None else ():
+                if busy is None and time.time() - t0 < FRESH_S:
+                    fresh = True
+                elif not busy:
+                    try:
+                        conn.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+        if not fresh and not _ASKS and not _writes_in_flight():
+            break
+        time.sleep(0.1)
+    print("left the port: the asks in flight have ended, %.1f s" % (time.time() - t0), flush=True)
+    os._exit(0)
 
 
 def _book_from_worker(wport, spec, res):
@@ -3148,16 +3258,21 @@ def _serve():
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("", PORT), handler)
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
+    _OWN["server"] = server
     if "--compute-off" not in sys.argv:              # the process split (CHILDREN); --compute-off = single-process for debugging
         import subprocess
         for _k, (_name, _takes) in enumerate(CHILDREN, 1):
             _cport = PORT + _k
             _free_port(_cport)                       # a straggler child from a hard-killed worker must not hold the port
             subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(_cport)],
-                             env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=_name), cwd=str(HERE))   # the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
+                             env={k_: v_ for k_, v_ in dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=_name).items() if k_ != "ORCHARD_SUP_FILE"}, cwd=str(HERE))   # the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
             _CHILD_PORTS[_name] = _cport
     worker = "--worker" in sys.argv
     Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
+    if "--front" in sys.argv:
+        _front = int(sys.argv[sys.argv.index("--front") + 1])
+        _free_port(_front)
+        _front_open(_front)
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
         if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm

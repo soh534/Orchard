@@ -1,0 +1,452 @@
+# -*- coding: utf-8 -*-
+"""A LANDING A PERSON NEVER NOTICES (2026-11-05: the app cannot switch to new code until that code answers as
+fast as the old). What it is in the world: the code answering a person is a version, and a version is fit to answer once it has answered
+everything a person can load; until then the one before it keeps answering. Port 8770 belongs to whichever version is fit.
+
+  the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door, the runs made first by
+                eight processes at once (the kept files are read by every process, each under the code that made it, so nothing the old
+                version reads is touched), then whole passes until one stands: every ask within three seconds, or no slower than the
+                old version answers the same ask; a refusal the old version also gives is an answer; new facts landing meanwhile only
+                make another pass. A version that refuses what the old one answers, or stays slower than both, stays out
+  the hand-over the listening socket shared with the new server (a port with no gap and no hop); the old one stops accepting, closes its
+                kept connections, finishes the asks in flight and exits
+  the watch     --watch: the proof of a real landing. It reaches only the port a person uses, so it cannot warm the version it measures; each
+                saved thing's first ask after the switch counts, its reply kept under no earlier ask; each reply names the code that made it
+
+  python app/landing.py --warm <port> <the old version's port>    the last line is the verdict, as json
+  python app/landing.py --watch <the port a person uses> <out.jsonl>    until the code answering has moved and every saved thing has been read once
+  python app/landing.py --selftest                                the rig: the verdicts on hand asks, and two real servers handing over a port
+"""
+import concurrent.futures
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
+
+ASK_STANDARD_S = 3.0
+MAKERS = 8                                         # processes making runs at once: eight books took 281 s against about 1,500 s one after another, 4 GB of memory (measured 2026-11-05)
+PASSES = 6                                         # whole passes before a version that keeps an ask over the standard stays out
+MAKE_S = 3 * 3600                                  # a making past this has stopped: the version stays out
+REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
+
+
+def _below_normal():
+    """A warm's making gives way to everything a person is asking."""
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)
+
+
+def _spec_of(recipe):
+    import rules as RL
+    return recipe.get("spec") or (RL.encode(recipe["rule"]) if recipe.get("rule") else None)
+
+
+def _own_size(spec):
+    """The candles a strategy decides on, when its rows name them; the world's own when they read the chart's."""
+    import dataset_query as dq
+    import indicators as I
+    import rule_strategy as RS
+    import rules as RL
+    try:
+        return RS.own_res(RL.decode(I.split_costs(I.resolve(spec))[0])) or dq.SIZE
+    except ValueError:
+        return dq.SIZE
+
+
+def what_can_load():
+    """[(kind, name, path)]: the menu, every saved strategy as the Strategy box and the chart's chip ask it, every saved mix (2026-11-05: what must be ready before a switch)."""
+    import dataset_query as dq
+    import exchange_time as XT
+    import mix as MX
+    import saved_strategies as SS
+    ds = dq._load()
+    first = int(ds["matrix"]["starts"][0]) // 1_000_000
+    now = XT.now_ns() // 1_000_000
+    any_chart = dq.holder_of("SPY", ds)
+    window = "&W=126&t0=%d&t1=%d&bench=SPY" % (first, now)
+    out = [("menu", "what each subject takes", "/vocab?subjects=1"), ("menu", "the saved strategies", "/saved"), ("menu", "the saved mixes", "/mixes")]
+    for name, recipe in SS.every().items():
+        spec = _spec_of(recipe)
+        if not spec:
+            continue
+        size, q = _own_size(spec), urllib.parse.quote(spec)
+        u = recipe.get("universe") or {}
+        if u:
+            out.append(("strategy", name, "/backtest?strategy=signal" + window + "&res=" + size + "&spec=" + q + "&col=" + q + "&exec=open"))
+        chart = (u.get("list") or [any_chart])[0]
+        out.append(("chart", name, "/indicators?ticker=" + urllib.parse.quote(chart) + "&res=" + size + "&ind=" + q))
+    for name, M in MX.every().items():
+        try:
+            size = _own_size(MX.sleeves_of(M)[0]["specs"][0])
+        except (ValueError, IndexError, KeyError):
+            size = dq.SIZE
+        out.append(("mix", name, "/backtest?strategy=mix&name=" + urllib.parse.quote(name) + "&mixv=warm" + window + "&res=" + size))
+    return out
+
+
+def _specs_to_make():
+    """Every strategy a saved thing runs, once: what the eight processes make."""
+    import mix as MX
+    import saved_strategies as SS
+    specs = {_spec_of(r) for r in SS.every().values() if r.get("universe")}
+    for M in MX.every().values():
+        try:
+            specs |= {s for sl in MX.sleeves_of(M) for s in sl["specs"]}
+        except (ValueError, KeyError):
+            pass                                       # a mix that cannot say its sleeves: the pass asks it and the server's word stands
+    return sorted(s for s in specs if s)
+
+
+def _make_one(spec):
+    """One strategy's run and book, kept where every process reads them. A refusal is the pass's to judge."""
+    import indicators as I
+    import rule_strategy as RS
+    import rules as RL
+    import strategy as S
+    t0 = time.time()
+    try:
+        rule = RL.decode(I.split_costs(I.resolve(spec))[0])
+        own = RS.own_res(rule)
+        if rule.get("universe") and own:
+            S.book_fills(spec, own)
+        return round(time.time() - t0, 1), None
+    except Exception as ex:
+        return round(time.time() - t0, 1), "%s: %s" % (type(ex).__name__, str(ex)[:160])
+
+
+def make_all(log=print):
+    """The runs, made by MAKERS processes before the server is asked: nothing moved costs a look at each key."""
+    specs = _specs_to_make()
+    t0 = time.time()
+    slowest, failed = 0.0, 0
+    with concurrent.futures.ProcessPoolExecutor(MAKERS, initializer=_below_normal) as pool:
+        for secs, why in pool.map(_make_one, specs, timeout=MAKE_S):
+            slowest = max(slowest, secs)
+            if why:
+                failed += 1
+    log("%d strategies made or found in %.0f s by %d processes, the slowest %.0f s, %d refused" % (len(specs), time.time() - t0, MAKERS, slowest, failed))
+
+
+# ---- the asks --------------------------------------------------------------------------------------------------------------------
+def ask(port, path, timeout=None):
+    """(seconds, status, the code the reply names, how many runs its process has made whole). A reply with an error status is an answer; no reply is status 0."""
+    url = "http://127.0.0.1:%d%s" % (port, path)
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            r.read()
+            return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
+    except urllib.error.HTTPError as e:
+        e.read()
+        return time.perf_counter() - t0, e.code, e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made")
+    except OSError:
+        return time.perf_counter() - t0, 0, None, None
+
+
+def a_pass(asks, new, old, log=print):
+    """One whole pass. new, old: path -> (seconds, status, ...). -> {stands, refused, slower, slow_on_both}: a refusal the old version gives too is an answer; an ask over the standard the old version is as slow on goes on the list and holds nothing."""
+    refused, refused_both, slower, both = [], [], [], []
+    for kind, name, path in asks:
+        got = new(path)
+        secs, status = got[0], got[1]
+        if status == 0 or status >= 400:
+            was = old(path)
+            if was[1] != 0 and was[1] < 400:
+                refused.append("%s %r: the new code answers %s, the old one %s" % (kind, name, status, was[1]))
+            else:
+                refused_both.append("%s %r" % (kind, name))
+        if secs > ASK_STANDARD_S:
+            was = old(path)
+            if secs > was[0]:
+                slower.append("%s %r: %.1f s, the old one %.1f s" % (kind, name, secs, was[0]))
+            else:
+                both.append("%s %r: %.1f s, the old one %.1f s" % (kind, name, secs, was[0]))
+    return {"stands": not refused and not slower, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both}
+
+
+def until_it_stands(asks, new, old, passes=PASSES, log=print):
+    """Whole passes until one stands. -> the verdict: {ready, why, passes, slow_on_both}."""
+    last = None
+    for n in range(1, passes + 1):
+        t0 = time.time()
+        last = a_pass(asks, new, old, log)
+        log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
+        if last["stands"]:
+            return {"ready": True, "why": "", "passes": n, "slow_on_both": last["slow_on_both"], "refused_by_both": last["refused_by_both"]}
+    said = last["refused"][:6] + last["slower"][:6]
+    return {"ready": False, "why": "after %d passes: %s" % (passes, "; ".join(said)), "passes": passes, "slow_on_both": last["slow_on_both"]}
+
+
+def replay(port, old_port, log=print):
+    """What the old version answered in the last hour, asked of the new one: the open view, read before a person asks it. A bound, never a condition (anything else may stay a slower first read)."""
+    try:
+        recent = _landing(old_port, "do=recent")["recent"]
+    except (OSError, ValueError, KeyError) as ex:
+        log("the old version's last hour could not be read: %s" % str(ex)[:120])
+        return
+    t0, done = time.time(), 0
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for got in pool.map(lambda p: None if time.time() - t0 > REPLAY_S else ask(port, p, timeout=REPLAY_S), recent):
+            done += got is not None
+    log("%d of the old version's %d asks of the last hour asked of the new one in %.0f s" % (done, len(recent), time.time() - t0))
+
+
+def warm(port, old_port, log=print):
+    """The whole warm: -> the verdict."""
+    t0 = time.time()
+    make_all(log)
+    asks = what_can_load()
+    verdict = until_it_stands(asks, lambda p: ask(port, p), lambda p: ask(old_port, p), log=log)
+    if verdict["ready"]:
+        replay(port, old_port, log)
+    verdict["secs"] = round(time.time() - t0, 1)
+    return verdict
+
+
+# ---- the hand-over: the supervisor's, on the two servers' own ports --------------------------------------------------------------
+def _landing(port, what, body=b""):
+    req = urllib.request.Request("http://127.0.0.1:%d/landing?%s" % (port, what), method="POST", data=body)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def hand_over(old_port, new_port, front):
+    """The port a person uses, held by the new server from this moment; the old one still holds it until told to leave. A server that is gone gives nothing to share: the new one binds it. The socket is shared with the process the new server says it is (a virtual environment's python.exe is a launcher: the pid a parent holds is not the interpreter's)."""
+    try:
+        held = _landing(old_port, "do=share&pid=%d" % _landing(new_port, "do=pid")["pid"])["socket"]
+    except OSError:
+        held = ""
+    _landing(new_port, "do=take&port=%d" % front, held.encode("ascii"))
+
+
+def leave(old_port):
+    """The old server stops accepting, closes its kept connections, finishes what is in flight and exits."""
+    try:
+        _landing(old_port, "do=leave")
+    except OSError:
+        pass                                           # gone already: nothing to leave
+
+
+# ---- the proof of a real landing -------------------------------------------------------------------------------------------------
+def watch(front, out, log=print):
+    """Asks through the port a person uses only, one every second or so, naming what answered; when the code moves, every saved thing is read once, each reply under a key no ask has read, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
+    import dataset_query as dq
+    asks = what_can_load()
+    ds = dq._load()
+    names = [m["t"] for m in ds["recs"] if m.get("sp")]
+    any_chart = urllib.parse.quote(dq.holder_of("SPY", ds))
+    rows, seen = [], None
+    n = 0
+
+    def one(kind, name, path, first):
+        nonlocal n
+        n += 1
+        fresh = re.sub(r"&W=\d+", "&W=%d" % (200 + n), path)   # a W no ask has read: the reply's memo cannot answer it, the run underneath is the kept one
+        fresh = fresh.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
+        secs, status, code, made = ask(front, fresh)
+        row = {"at": time.time(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": code, "made": made, "first": first}
+        rows.append(row)
+        with open(out, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+        return row
+
+    while True:
+        kind, name, path = asks[n % len(asks)]
+        row = one(kind, name, path, False)
+        if row["code"] is not None:
+            seen = seen or row["code"]
+            if row["code"] != seen:
+                break
+        time.sleep(1.0)
+    log("the code answering moved: %s -> %s, after %d asks, the slowest %.2f s, %d unanswered" % (seen[:12], row["code"][:12], len(rows), max(r["secs"] for r in rows), sum(1 for r in rows if r["status"] == 0)))
+    firsts = [one(k_, nm, p, True) for k_, nm, p in asks]
+    wrong = [r for r in firsts if r["code"] != row["code"]]
+    over = [r for r in firsts if r["secs"] > ASK_STANDARD_S]
+    lost = [r for r in rows if r["status"] == 0]
+    runs = [int(r["made"] or 0) for r in firsts if r["kind"] in ("strategy", "mix")]
+    verdict = {"asks": len(firsts), "slowest": max(r["secs"] for r in firsts), "over": [(r["kind"], r["name"], r["secs"]) for r in over], "wrong_code": len(wrong), "unanswered": len(lost), "refused": [(r["kind"], r["name"], r["status"]) for r in firsts if r["status"] >= 400], "runs_made_in_the_first_reads": max(runs) - min(runs) if runs else 0}
+    log("first reads after the switch: " + json.dumps(verdict))
+    return not over and not wrong and not lost
+
+
+# ---- the rig ---------------------------------------------------------------------------------------------------------------------
+def _selftest():
+    import http.client
+    import shutil
+    import socket
+    import subprocess
+    import tempfile
+    import threading
+    ok = True
+
+    def chk(name, cond, note=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(("PASS " if cond else "FAIL "), name, note if not cond else "")
+
+    asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
+
+    def hand(table):
+        return lambda p: table[p]
+
+    fast, slow3 = (0.5, 200), (ASK_STANDARD_S + 1, 200)
+    v = a_pass(asks, hand({"/a": fast, "/b": fast}), hand({"/a": fast, "/b": fast}))
+    chk("every ask within the standard: the pass stands", v["stands"] and not v["refused"] and not v["slower"], v)
+    v = a_pass(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": fast, "/b": fast}))
+    chk("the new code refuses what the old one answers: the pass does not stand, and says which", not v["stands"] and "'a'" in v["refused"][0], v)
+    v = a_pass(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": (0.1, 500), "/b": fast}))
+    chk("a refusal the old code also gives is an answer, and is said", v["stands"] and v["refused_by_both"] == ["mix 'a'"], v)
+    v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}))
+    chk("over the standard and slower than the old one: the pass does not stand", not v["stands"] and len(v["slower"]) == 1, v)
+    v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": (ASK_STANDARD_S + 2, 200), "/b": fast}))
+    chk("over the standard and no slower than the old one: on the list, it holds nothing", v["stands"] and len(v["slow_on_both"]) == 1, v)
+    v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": fast, "/b": fast}))
+    chk("no reply from the new version where the old one answers: the pass does not stand", not v["stands"], v)
+    v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": (0.1, 0), "/b": fast}))
+    chk("the old version gone too says nothing against the new one", v["stands"], v)
+    turns = {"n": 0}
+
+    def warming(p):
+        if p == "/a":
+            turns["n"] += 1
+            return slow3 if turns["n"] < 3 else fast
+        return fast
+    v = until_it_stands(asks, warming, hand({"/a": fast, "/b": fast}), log=lambda *_: None)
+    chk("passes until one stands: a first making slow, the third pass quick", v["ready"] and v["passes"] == 3, v)
+    v = until_it_stands(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
+    chk("one that never stands stays out, and says why", not v["ready"] and "'a'" in v["why"], v)
+
+    # two real servers, each from its own folder of code, handing over a real port
+    td = Path(tempfile.mkdtemp(prefix="orchard-landing-"))
+    procs_ = []
+
+    def free_ports(n):
+        socks = [socket.socket() for _ in range(n)]
+        for s in socks:
+            s.bind(("127.0.0.1", 0))
+        got = [s.getsockname()[1] for s in socks]
+        for s in socks:
+            s.close()
+        return got
+
+    def folder(name):
+        d = td / name
+        for sub in ("app", "library"):
+            (d / sub).mkdir(parents=True)
+            for f in (HERE.parent / sub).glob("*.py"):
+                shutil.copy2(f, d / sub / f.name)
+        for f in HERE.glob("*.html"):
+            shutil.copy2(f, d / "app" / f.name)
+        shutil.copytree(HERE.parent / "library" / "data", d / "library" / "data", dirs_exist_ok=True)
+        return d
+
+    a_dir, b_dir = folder("a"), folder("b")
+    os.utime(b_dir / "library" / "paths.py", (1_700_000_000, 1_700_000_000))      # another version's code, by what the reply names
+    front, port_a, port_b = free_ports(3)
+    env = dict(os.environ, ORCHARD_LOCAL=str(td / "local"), PYTHONIOENCODING="utf-8")
+    for k in ("ORCHARD_SUP_PID", "ORCHARD_KEPT", "ORCHARD_STATE", "ORCHARD_NOW"):
+        env.pop(k, None)
+
+    def serve(d, port, *more):
+        log = open(td / ("%s.log" % d.name), "ab")
+        p = subprocess.Popen([sys.executable, str(d / "app" / "serve.py"), str(port), "--worker", "--compute-off", *more], cwd=str(d / "app"), env=env, stdout=log, stderr=subprocess.STDOUT)
+        procs_.append(p)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if ask(port, "/ping", timeout=2)[1] != 0:
+                return p
+            time.sleep(0.2)
+        raise RuntimeError("the server on %d did not answer: %s" % (port, (td / ("%s.log" % d.name)).read_text(encoding="utf-8", errors="replace")[-400:]))
+
+    try:
+        srv_a = serve(a_dir, port_a, "--front", str(front))
+        srv_b = serve(b_dir, port_b)
+        code_a, code_b = ask(port_a, "/ping")[2], ask(port_b, "/ping")[2]
+        chk("two versions, each reply naming its own", code_a and code_b and code_a != code_b, (code_a, code_b))
+        chk("the port a person uses is the first one's", ask(front, "/ping")[2] == code_a)
+        replies, stop = [], threading.Event()
+
+        def hammer():                                  # a new connection after another, as a page's asks: none may be refused, whatever the moment
+            while not stop.is_set():
+                replies.append((time.time(), ) + ask(front, "/ping", timeout=5)[1:3])
+                time.sleep(0.003)
+        th = threading.Thread(target=hammer, daemon=True)
+        th.start()
+        kept = http.client.HTTPConnection("127.0.0.1", front, timeout=10)     # a page's kept connection, idle at the moment of the switch
+        kept.request("GET", "/ping")
+        got = kept.getresponse()
+        got.read()
+        kept_was = got.getheader("X-Orchard-Code")
+        flying = socket.create_connection(("127.0.0.1", front), timeout=10)    # an ask in flight at the switch: its body still coming, so it cannot finish yet
+        flying.sendall(b"POST /nosuch HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n")
+        time.sleep(0.5)
+        hand_over(port_a, port_b, front)
+        time.sleep(0.5)
+        chk("both hold the port now: neither has gone", srv_a.poll() is None and srv_b.poll() is None)
+        leave(port_a)
+        t_left = time.time() + 0.5
+        time.sleep(2.0)
+        chk("the old server waits for the ask in flight", srv_a.poll() is None)
+        flying.sendall(b"hello")
+        flying.settimeout(10)
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            more = flying.recv(4096)
+            if not more:
+                break
+            answer += more
+        flying.close()
+        head = answer.decode("latin-1").lower()
+        chk("the ask in flight at the switch is answered by the code that took it, and says its connection ends", code_a.lower() in head and "connection: close" in head, head[:300])
+        for _ in range(100):
+            if srv_a.poll() is not None:
+                break
+            time.sleep(0.1)
+        chk("and then the old server exits, on its own, with nothing wrong", srv_a.poll() == 0, srv_a.poll())
+        time.sleep(0.5)
+        stop.set()
+        th.join(10)
+        refused = [r for r in replies if r[1] == 0]
+        after = [r for r in replies if r[0] > t_left]
+        chk("NEW CONNECTIONS THROUGH THE SWITCH: none refused, the old code's then the new's", replies and not refused and any(r[2] == code_a for r in replies) and any(r[2] == code_b for r in replies), (len(replies), len(refused)))
+        chk("after the old one left, every reply names the new code", after and all(r[2] == code_b for r in after), [r[2] for r in after if r[2] != code_b][:3])
+        try:
+            kept.request("GET", "/ping")
+            got = kept.getresponse()
+        except (http.client.HTTPException, OSError):
+            kept.close()
+            kept.request("GET", "/ping")               # a browser opens a new one when a kept connection is gone
+            got = kept.getresponse()
+        got.read()
+        chk("a page's kept connection was closed by the old server, and its next ask reaches the new code", kept_was == code_a and got.getheader("X-Orchard-Code") == code_b, (kept_was, got.getheader("X-Orchard-Code")))
+        kept.close()
+    finally:
+        for p in procs_:
+            if p.poll() is None:
+                p.kill()
+                p.wait(10)
+        shutil.rmtree(td, ignore_errors=True)
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
+    if "--watch" in sys.argv:
+        at = sys.argv.index("--watch")
+        sys.exit(0 if watch(int(sys.argv[at + 1]), sys.argv[at + 2]) else 1)
+    if "--warm" in sys.argv:
+        at = sys.argv.index("--warm")
+        print(json.dumps(warm(int(sys.argv[at + 1]), int(sys.argv[at + 2]))), flush=True)
+        sys.exit(0)

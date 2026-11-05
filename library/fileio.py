@@ -165,6 +165,29 @@ def append_line(path, line, limit=ROLL_AT):
         h.write(str(line).rstrip("\r\n") + "\n")
 
 
+class LineLog:
+    """A PROCESS'S OWN LOG (2026-11-05: a server outlives the supervisor's restart, so nothing may stand between it and its log): its print lines, each stamped and appended to a rolling log, whichever thread said them. Set as sys.stdout and sys.stderr."""
+
+    def __init__(self, path, limit=ROLL_AT):
+        self.path, self.limit, self.held = path, limit, threading.local()
+
+    def write(self, text):
+        buf = getattr(self.held, "text", "") + str(text)
+        *lines, self.held.text = buf.split("\n")
+        for line in lines:
+            try:
+                append_line(self.path, time.strftime("%Y-%m-%d %H:%M:%S ") + line, self.limit)
+            except OSError:
+                pass
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+
 def _selftest():
     import tempfile
     fails = []
