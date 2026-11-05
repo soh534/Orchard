@@ -1098,13 +1098,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         t0 = time.perf_counter()
         _DROPS.watch(self.connection, port, job)
         try:
-            self._forwarded(url, port)
+            self._forwarded(url, port, job)
         finally:
             _DROPS.forget(self.connection)
             self._ask_waits["the child"] = time.perf_counter() - t0
 
-    def _forwarded(self, url, port):
-        """The ask's trip to the child and its reply's back (_proxy)."""
+    def _forwarded(self, url, port, job):
+        """The ask's trip to the child and its reply's back (_proxy). AN ASK GIVEN UP IS CANCELLED (2026-11-06, the sector map: the wait on the child ended at 600 s with
+        'asked again', and the child worked on for an hour beside each new ask - four or five copies of one pass at once): the answer said unreachable, its job is stopped at the child."""
         import urllib.request
         import urllib.error
         last = None
@@ -1138,6 +1139,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ConnectionError, TimeoutError) as e:
                 last = e
                 break
+        _Drops._cancel(port, job)
         self._reply(json.dumps({"error": f"compute child unreachable: {last}", "transient": True}).encode(), code=502)
 
     def do_GET(self):

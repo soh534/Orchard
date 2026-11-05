@@ -1856,16 +1856,16 @@ def _selftest():
         def __init__(self, r):
             self.r, self.size = r, r.size
 
-        def held(self, k0, k1, want=None):
-            return self.r.held(k0, k1, want)
+        def held(self, k0, k1, want=None, at=None):
+            return self.r.held(k0, k1, want, at)
 
-        def read(self, k0, k1):
+        def read(self, k0, k1, at=None):
             if k0 <= kB <= k1:
                 asked.append(self.size)
-            return self.r.read(k0, k1)
+            return self.r.read(k0, k1, at)
 
-        def seen(self, k0, k1, held):
-            return self.r.seen(k0, k1, held)
+        def seen(self, k0, k1, held, at=None):
+            return self.r.seen(k0, k1, held, at)
 
         def first(self):
             return self.r.first()
