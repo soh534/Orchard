@@ -567,9 +567,9 @@ def _shared_run(key, path, make):
     return m.out
 
 
-def _run_path(kept_as, reads):
-    """One file per strategy: the newest run is all that is ever read (its key says what it was made from)."""
-    return paths.KEPT / "books" / ("run_" + hashlib.sha1((kept_as + "|" + reads).encode()).hexdigest()[:16] + ".json")
+def _run_path(kept_as, reads, code):
+    """One file per strategy and the code that makes it: the newest run is all that is ever read (its key says what it was made from); another code's stands beside it, so two versions serving at once never touch each other's."""
+    return paths.KEPT / "books" / ("run_" + hashlib.sha1((kept_as + "|" + reads + "|" + code).encode()).hexdigest()[:16] + ".json")
 
 
 def _rule_of(cfg):
@@ -627,17 +627,20 @@ def _run_kept(path, key):
 
 
 def _run_keep(path, key, out):
+    import kept as KP
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(path.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
     body = {"key": json.loads(json.dumps(key, default=str)), "books": [[tk, list(fills)] for tk, fills in out[0]], "halted": out[1], "own": out[2]}   # a book's fills are matcher.Fills, a sequence: as a list, and nothing stringified on its way (a wrong type stops here, never comes back as text)
     tmp.write_text(json.dumps(body, default=lambda o: o.item()), encoding="utf-8")
     os.replace(tmp, path)
+    KP.sweep(path.parent, ".json")
 
 
 def _engine_run(cfg):
     """The strategy run by the engine over all the data (the books, the halt and the candle size it decided at - the finest its rows read,
     the chart's when they name none; 2026-10-24), kept per config: the engine reads no candle before it closes, so the run through the
     data's end holds, up to any window end, exactly the fills of the run cut there."""
+    import kept as KP
     import timeline as TL
     cal = XT.Calendar.xnys()
     uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
@@ -647,7 +650,7 @@ def _engine_run(cfg):
     if uni:                                                                                # A RUN IS KEPT BY WHAT IT READ (2026-11-04): a rebuild of the world that moved no candle moves nothing; its slots are the book's accounting, no part of what each name did
         rule_ = _rule_of(cfg)
         kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
-        key = (run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), cut, kept_as, str(cfg.get("own")))
+        key = (KP.run_code(), run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), cut, kept_as, str(cfg.get("own")))   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
     else:
         key = (one_read_id(cfg, cut), ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
     hit = _RUNS.get(key)
@@ -662,7 +665,7 @@ def _engine_run(cfg):
             return _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)  # net-flow follow decides at the chart's candles
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
-        return _shared_run(key, _run_path(kept_as, reads_key(cfg)), make)
+        return _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code()), make)
     return _RUNS.put(key, make())
 
 
@@ -687,10 +690,12 @@ def _book_kept(path, key):
 
 
 def _book_keep(path, key, out):
+    import kept as KP
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(path.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
     tmp.write_text(json.dumps(dict(out, key=key, instruments=sorted(out["instruments"])), default=str), encoding="utf-8")
     os.replace(tmp, path)
+    KP.sweep(path.parent, ".json")
 
 
 def book_fills(spec, chart_res):
@@ -702,6 +707,7 @@ def book_fills(spec, chart_res):
     slot}; own: the book's candle size; slots; universe; halted}. Kept per strategy, data version and reach (engine_chart.chart_book reads
     it for every chart; the Strategy pane's run is the same book over its window)."""
     import engine_chart as _ec
+    import kept as KP
     import rule_strategy as RS
     cal = XT.Calendar.xnys()
     import indicators as I
@@ -713,7 +719,7 @@ def book_fills(spec, chart_res):
     cfg = {"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
     ds = dq._load()
     cut = XT.reach(cal, XT.now_ns(), own)
-    key = (run_read_id(rule, own, cut), ("reads", reads_key(cfg)), cut, spec)
+    key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), cut, spec)
     hit = _BOOKS.get(key)
     if hit is not None:
         return hit
@@ -1359,6 +1365,40 @@ def _selftest():
                 t_.join()
             chk("ONE BOOK AT A TIME PER KEY: three asks of one book at once - the hook asked once, the other two waited and read the same book",
                 len(asked) == 1 and all(g_ is got3[0] for g_ in got3) and got3[0] is not None and got3[0]["instruments"] == {"A", "B"}, (len(asked), [g_ is got3[0] for g_ in got3]))
+            import kept as KP_                                       # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red on the real engine: a changed engine read 136 fills its own making would have had as 1,349): the same reads, the same cut, another code
+            code_was, kept_was, made_c = KP_._RUN_CODE.get("code"), paths.KEPT, []
+            signal_was = globals()["_signal_runs"]
+            paths.KEPT = _td / "by_code"
+            globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made_c.append(KP_.run_code()), ([("X", [{"t": 1, "by": KP_.run_code()}])], None, "1D"))[1]
+            try:
+                cfg_c = normalize({"strategy": "signal", "W": 21, "t0": 0, "t1": 1, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "bench": "SPY"})
+                KP_._RUN_CODE["code"] = "code A"
+                _RUNS.clear()
+                a1 = _engine_run(cfg_c)
+                _RUNS.clear()
+                a2 = _engine_run(cfg_c)
+                KP_._RUN_CODE["code"] = "code B"
+                _RUNS.clear()
+                b1 = _engine_run(cfg_c)
+                KP_._RUN_CODE["code"] = "code A"
+                _RUNS.clear()
+                a3 = _engine_run(cfg_c)
+                chk("A KEPT RUN NAMES THE CODE THAT MADE IT: read back under its own code, made again under another with the same reads and cut, and both stand side by side, so two versions serving at once never touch each other's",
+                    made_c == ["code A", "code B"] and a2[0][0][1][0]["by"] == "code A" and b1[0][0][1][0]["by"] == "code B" and a3[0][0][1][0]["by"] == "code A", (made_c, a2[0][0][1], b1[0][0][1], a3[0][0][1]))
+                asked.clear(); _BOOKS.clear()
+                BOOK_FROM = lambda spec, res: (asked.append((spec, res)), dict(out_, instruments=["A", "B"]))[1]
+                book_fills(sp, "1D")
+                KP_._RUN_CODE["code"] = "code B"
+                book_fills(sp, "1D")
+                chk("a book's key names its code too: another code asks for its own book", len(asked) == 2, asked)
+            finally:
+                globals()["_signal_runs"] = signal_was
+                paths.KEPT = kept_was
+                _RUNS.clear()
+                if code_was is None:
+                    KP_._RUN_CODE.pop("code", None)
+                else:
+                    KP_._RUN_CODE["code"] = code_was
         finally:
             dq._load, BOOK_FROM = real_load, real_from
             _BOOKS.clear()
