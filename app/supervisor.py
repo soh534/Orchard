@@ -71,7 +71,7 @@ STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
-GATE_RIGS = ("app/tripwire.py", "app/size_rig.py", "app/landing.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
+GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -602,6 +602,8 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
     if trader:
         kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live),
                           probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said
+    if trader:
+        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}))
     gw = gateway_child(live)
     if gw is not None:
         kids.append(gw)
@@ -1338,6 +1340,11 @@ class Supervisor:
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
                 ev["book %s %s" % (b["name"], b.get("status"))] = b.get("reason", "")
+        if any(ch.name == "backup" for ch in self.children):
+            import backup
+            why = backup.failing()
+            if why:
+                ev["backup failing"] = why
         return {k: "%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v)) for k, v in ev.items()}
 
     def tick(self):

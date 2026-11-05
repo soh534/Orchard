@@ -36,6 +36,7 @@ DRILL_EVERY_S = 86400
 STALE_S = 3 * STATEMENTS_EVERY_S                        # no pass this long while the loop should run: said as failing
 PUSH_GRACE_S = 600                                      # a push failing this long is an alert: a moment without the network is not
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+RELOAD_EXIT = 3                                         # 'code changed - start me again' (the supervisor's RELOAD_EXIT)
 
 
 def _not_heartbeat(p):
@@ -417,12 +418,19 @@ def _below_normal():
 
 def loop():
     """The machine's child: the saved work each DATA_EVERY_S, the other disk's work each WORK_EVERY_S and its statements each STATEMENTS_EVERY_S, a drill each DRILL_EVERY_S in a process of its own so what it imports never stays."""
+    import procs
     _below_normal()
+    sup = os.environ.get("ORCHARD_SUP_PID")
+    born = procs.head(HERE.parent)
     last_work = last_st = last_drill = 0.0
     d = _read(STATUS)
     if d and d.get("drill_at"):
         last_drill = time.mktime(time.strptime(d["drill_at"], "%Y-%m-%d %H:%M:%S"))
     while True:
+        if sup and sup.isdigit() and not procs.pid_alive(int(sup)):
+            os._exit(0)                                  # the supervisor gone: nothing lingers
+        if procs.head(HERE.parent) != born:
+            os._exit(RELOAD_EXIT)                        # the code changed: the supervisor starts it again
         now = time.time()
         said = data_said()
         if now - last_work >= WORK_EVERY_S:
