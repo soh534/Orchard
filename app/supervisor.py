@@ -73,6 +73,7 @@ CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
+ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
@@ -397,6 +398,9 @@ class Child:
             elif code == RELOAD_EXIT:
                 kind = "code changed"
                 self.next_start = now
+            elif code == ENDED_BY_WINDOWS:                # Windows shutting down ended it: no crash, no storm
+                kind = "ended by Windows shutting down"
+                self.next_start = now + CRASH_WAIT
             else:
                 kind = "crash" if code != 0 else "exit"
                 self.exits.append(now)
@@ -2252,6 +2256,13 @@ def _selftest():
     while time.time() - t0 < 3.0 and c1.restarts < 2:
         c1.tick(slog); time.sleep(0.05)
     check("a child that exits 3 (code changed) is respawned at once", c1.restarts >= 2 and c1.last["kind"] == "code changed", c1.status())
+    cw = Child("cw", [py, "-c", "import os; os._exit(%d)" % ENDED_BY_WINDOWS], cwd=tmp)
+    t0 = time.time()
+    while time.time() - t0 < 3.0 and cw.restarts < 1:
+        cw.tick(slog); time.sleep(0.05)
+    cw.stop()
+    check("A CHILD ENDED BY WINDOWS SHUTTING DOWN (exit code 0x40010004, a restart of 2026-11-06) is said so - no crash, none counted toward a storm",
+          cw.last is not None and cw.last["code"] == ENDED_BY_WINDOWS and cw.last["kind"] == "ended by Windows shutting down" and cw.exits == [], cw.status())
     check("the child's output landed in its rolling log", any("hi" in ln for ln in tail(c1.log.path, 20)), tail(c1.log.path, 5))
     c1.stop()
     c2 = Child("c2", [py, "-c", "import sys; sys.exit(1)"], cwd=tmp)
