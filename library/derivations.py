@@ -216,6 +216,11 @@ def check():
         raise JobCancelled(job, _CANCELLED.get(job))
 
 
+def cancelled_at(job):
+    """When this process took the job's cancel (epoch seconds), or None: the moment its asker stopped waiting."""
+    return _CANCELLED.get(job) if job else None
+
+
 def is_cancelled(job):
     """Whether a job was cancelled - asked without consuming the cancellation (a run shared by several asks reads every waiter's)."""
     return bool(job) and job in _CANCELLED
