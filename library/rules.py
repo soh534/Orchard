@@ -688,10 +688,25 @@ def resolved(spec):
     return spec if named == rule else encode(named) + sep + tail
 
 
+def _short(x, first):
+    """A LINE IN THE FEWEST WORDS ITS PANE NEEDS (2026-11-07: a pane's words repeated 'SPDN's close at 1 day candles / SPY's
+    close at 1 day candles' twice): a ratio of two closes by their tickers ('SPDN \u00f7 SPY'), a machine over the pane's first line as its own ('its SMA 50'),
+    any other line its spoken words. The long form stays the line's words, under the cursor."""
+    import indicators as _ind
+    n = _ind._parse(_ind._named(x))                            # the line by its structure: a separator inside a fact's parentheses is the fact's own (2026-11-07, the warm: a lifelong rank cut at its inner ratio)
+    if n.sep is None and n.inner is not None and n.inner == first and n.tk is None and n.size is None:
+        return "its " + _ind.spoken(x).split(" of ")[0]
+    if n.sep == "~/~":
+        got = [_ind.split_source(side) for side in (n.a, n.b)]
+        if all(base == "close" and tk for base, tk, _res in got):
+            return " \u00f7 ".join(tk.split("@")[0] for _b, tk, _r in got)
+    return _ind.spoken(x)
+
+
 def reads(rule):
     """WHAT A RULE READS, ONE COMPARISON A UNIT (2026-11-06: a strategy shows what it read): every row of every line as the comparison it makes - its line
     and the line or number it is compared with - rows comparing the same two things one unit, in the order first read: [{"lines": [the specs a
-    chart draws, the row's line first], "words": [each line in words], "refs": [the numbers it is compared with, in the line's own units],
+    chart draws, the row's line first], "words": [each line in words], "short": [each in the fewest words its pane needs (_short)], "refs": [the numbers it is compared with, in the line's own units],
     "price": every line is the traded security's own price (it belongs on its price), "rows": [{"side": "buy" | "sell", "said": the row in
     words, "rel": the word against the unit's first line ('is below': the first line is below the second), "obj": its number in words or ""}]}]. A line of the book (the position's, a trade's) has no line on a chart: its row is said, nothing drawn; a rule's own facts (a
     swing event's delay) compare nothing. Derived from the rule alone, so what a strategy shows cannot be other than what it reads."""
@@ -710,7 +725,7 @@ def reads(rule):
                 u = at.get(key)
                 if u is None:
                     drawn = [x for x in (a, b) if x is not None and book_line(x) is None]
-                    u = at[key] = {"lines": drawn, "words": [_ind.spoken(x) for x in drawn], "refs": [], "price": bool(drawn) and all(_ind.securities(x) == {None} and comparable(x, "close") for x in drawn), "rows": []}
+                    u = at[key] = {"lines": drawn, "words": [_ind.spoken(x) for x in drawn], "short": [_short(x, drawn[0]) for x in drawn], "refs": [], "price": bool(drawn) and all(_ind.securities(x) == {None} and comparable(x, "close") for x in drawn), "rows": []}
                     units.append(u)
                 if n is not None and "per" not in o and n not in u["refs"]:
                     u["refs"].append(n)                                   # a number per a candle size is in other units than the line's: said, not drawn
@@ -1017,11 +1032,15 @@ def _selftest():
                     {"while": [{"src": "sum:21(flow)", "what": "below", "obj": {"num": 0}}, {"src": "volume", "what": "above", "obj": {"num": 5, "per": "1D"}}], "exec": "next_open"},
                     {"while": [{"src": "position:held~s/1D", "what": "above", "obj": {"num": 5}}], "exec": "next_open"}]}
     U = reads(rd_)
+    RK = "rank~l(close~s/1D~/~sma:50~s/1D)~s/1D"
+    UK = reads({"buy": [{"while": [{"src": RK, "what": "top", "obj": {"num": 3}}], "exec": "next_open"}], "sell": [{"while": [{"src": RK, "what": "nottop", "obj": {"num": 3}}], "exec": "next_open"}]})
+    chk("...a lifelong rank whose own line is a ratio is one line in its own words, its ratio inside its parentheses never cut (2026-11-07, the warm refused a leader top 3 alone)",
+        len(UK) == 1 and UK[0]["lines"] == [RK] and UK[0]["short"] == [UK[0]["words"][0]] and UK[0]["refs"] == [3], UK)
     by = {tuple(u["lines"]): u for u in U}
     chk("WHAT A RULE READS (2026-11-06): the ratio below its SMA 50 to buy and the SMA above the ratio to sell are one unit of two lines and two rows; net flow against 0 one unit, 0 its level, "
-        "both rows; each row said against the unit's first line (the SMA below the ratio: the ratio above it); the close against its SMA 50 on its price; a number per a candle size said, never a level in the line's units; the position's line said, nothing drawn; in the order first read",
+        "both rows; each row said against the unit's first line (the SMA below the ratio: the ratio above it), its lines in the fewest words ('SPDN ÷ SPY', 'its SMA 50'); the close against its SMA 50 on its price; a number per a candle size said, never a level in the line's units; the position's line said, nothing drawn; in the order first read",
         [tuple(u["lines"]) for u in U] == [(RA, RS), ("sum:21(flow)",), ("close", "sma:50"), ("volume",), ()]
-        and [r["side"] for r in by[(RA, RS)]["rows"]] == ["buy", "sell"] and [r["rel"] for r in by[(RA, RS)]["rows"]] == ["below", "above"] and not by[(RA, RS)]["price"] and by[(RA, RS)]["refs"] == []
+        and [r["side"] for r in by[(RA, RS)]["rows"]] == ["buy", "sell"] and [r["rel"] for r in by[(RA, RS)]["rows"]] == ["below", "above"] and by[(RA, RS)]["short"] == ["SPDN ÷ SPY", "its SMA 50"] and not by[(RA, RS)]["price"] and by[(RA, RS)]["refs"] == []
         and by[("sum:21(flow)",)]["refs"] == [0] and len(by[("sum:21(flow)",)]["rows"]) == 2 and by[("close", "sma:50")]["price"] is True
         and by[("volume",)]["refs"] == [] and "5 per 1 day candle" in by[("volume",)]["rows"][0]["said"] and U[-1]["lines"] == [] and U[-1]["refs"] == [5] and "SPDN" in by[(RA, RS)]["words"][0],
         [(u["lines"], u["refs"], u["price"], [r["said"] for r in u["rows"]]) for u in U])
