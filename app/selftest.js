@@ -6074,6 +6074,46 @@
       log(ok, NAME, note);
     } finally { back(); }
   });
+  // sleeves read, each sleeve's caption in its colour, a strip row a sleeve with SPDN's stretches named in its row - and THE SEAM: the picture agrees with
+  // the run, every leg of each sleeve beginning and ending at the next open after its side of the two served lines turned, no turn without its leg
+  await step("a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws one pane of SPDN ÷ SPY and its SMA 50 with each sleeve's caption in its colour, a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg", async () => {
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] });   // the step's own stage (self-contained)
+    try {
+      _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 253), dates.length - 1, "1D"), true); paint();   // a year at one-day candles
+      const NAME = "a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws one pane of SPDN ÷ SPY and its SMA 50 with each sleeve's caption in its colour, a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg";
+      const MIX = "research · spy/spdn leader", pickWas = $("strategy").value;
+      let ok = false, note = "";
+      try {
+        if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
+        $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the Strategy pane's own pick
+        await until(() => { flush(); return btModel.value.state === "ready" && !!_btMix && (_btReads || []).length === 2; }, 180000);
+        const textsOf = () => [...document.querySelectorAll("#stockBody svg text")].map(x => x.textContent);
+        const landed = () => { const P0 = chartPicture(ID.SPY), s0 = P0 && (P0.subs || []).find(x => x.id === (_btReads || [{}])[0].id); return !!s0 && s0.opts.lines.filter(l => (l.arr || []).some(v => v != null)).length === 2; };   // the pane's two lines landed, never its waiting frame
+        await until(() => { paint(); return landed() && !!document.querySelector('#priceChart text.tstripTot[data-src="sleeve1"]'); }, 90000);
+        const texts = textsOf(), R = _btReads, caps = (R[0].rows || []).map(r => [r.said, r.col]);
+        const P = chartPicture(ID.SPY), sub = P && (P.subs || []).find(x => x.id === R[0].id), L2 = sub ? sub.opts.lines : [], nm = L2.map(l => l.name);   // what the pane plots: the chart's picture
+        const paneOk = R.map(d => d.words).join("|") === "SPDN ÷ SPY|its SMA 50" && !!sub && nm.includes("SPDN ÷ SPY") && nm.includes("its SMA 50") && L2.filter(l => (l.arr || []).some(v => v != null)).length === 2 && P.subs.filter(x => String(x.id).startsWith("read")).length === 1;
+        const capOk = caps.length === 2 && caps[0][0] === "SPY: in while below · out while above" && caps[1][0] === "SPDN: in while above · out while below" && caps[0][1] === sleeveCol(0) && caps[1][1] === sleeveCol(1) && caps.every(c => L2.some(l => l.name === c[0] && l.color === c[1]));
+        const rowsOk = ["sleeve0", "sleeve1"].every(k => !!document.querySelector('#priceChart text.tstripTot[data-src="' + k + '"]')) && !document.querySelector('#priceChart text.tstripTot[data-src="strategy"]');
+        const named = [...document.querySelectorAll('#priceChart text.tstripLbl[data-src="sleeve1"]')].map(x => x.textContent), namedOk = named.length > 0 && named.every(t => /^holds SPDN [+-]?\d/.test(t));
+        // THE SEAM: the turns of the served lines against the run's own legs, each sleeve in its own direction
+        const E = btModel.value.E, res = E.res, sp = R.map(d => d.spec);
+        const [ind, cn] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.SPY) + "&res=" + res + "&ind=" + sp.map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=" + res).then(x => x.json())]);
+        if (ind.error) { throw new Error(ind.error); }
+        const C = cn.candles, A = ind.cols[sp[0]], B = ind.cols[sp[1]], t0 = E.t0, t1 = E.t1, legs = _btMix.all;
+        const turns = belowIn => { let st = false; const out = []; for (let e = 0; e < C.length; e++) { if (A[e] == null || B[e] == null) { continue; } const s2 = A[e] === B[e] ? st : (belowIn ? A[e] < B[e] : A[e] > B[e]); if (s2 !== st && e + 1 < C.length && C[e + 1].t >= t0 && C[e + 1].t < t1 && !C[e + 1].forming) { out.push((s2 ? "in@" : "out@") + C[e + 1].t); } st = s2; } return out; };   // a turn at a close: the leg's moment is the next open; a sleeve begins out (in cash until its side first holds)
+        const ends = tk => legs.filter(L => L.ticker.split("@")[0] === tk).flatMap(L => (L.inT >= t0 ? ["in@" + L.inT] : []).concat(L.why !== "open" ? ["out@" + L.outT] : []));
+        const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+        const wS = turns(true), gS = ends("SPY"), wD = turns(false), gD = ends("SPDN");
+        const seamOk = wS.length > 2 && wD.length > 2 && same(wS, gS) && same(wD, gD);
+        ok = paneOk && capOk && rowsOk && namedOk && seamOk;
+        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk
+          + " · THE SEAM: SPY's turns " + wS.length + " = its leg ends " + gS.length + ", SPDN's " + wD.length + " = " + gD.length + " " + seamOk + (seamOk ? "" : " (turns not legs: " + wS.filter(x => !gS.includes(x)).concat(wD.filter(x => !gD.includes(x))).slice(0, 3).join(", ") + "; legs not turns: " + gS.filter(x => !wS.includes(x)).concat(gD.filter(x => !wD.includes(x))).slice(0, 3).join(", ") + ")");
+      } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+      finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
+      log(ok, NAME, note);
+    } finally { back(); }
+  });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
   await step("the strategy itself: a saved strategy over its universe picked in the Strategy box, on any chart - the pick and the head say the strategy, its run is the book's, and every name the trades held is listed, each by hand from the legs, opening its chart", async () => {

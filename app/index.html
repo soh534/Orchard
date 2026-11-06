@@ -3444,7 +3444,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       continue;
     }
     if (d.key === "read") {
-      const ln = { word: name, name, arr: C[r.spec] || [], color: d.color, w: 1.3 }, said = (d.rows || []).map(rw => ({ name: rw.said, arr: [], color: rw.col, quiet: false }));
+      const ln = { word: name, name, tip: d.long, arr: C[r.spec] || [], color: d.color, w: 1.3 }, said = (d.rows || []).map(rw => ({ name: rw.said, arr: [], color: rw.col, quiet: false }));
       if (r.kind === "pane") { panes.push({ d, opts: Object.assign({ lines: [ln].concat(said) }, d.refs && d.refs.length ? { refs: d.refs } : {}) }); }
       else if (d.home === "price") { lines.push(ln, ...said); }
       else { toPane.push({ id: d.home, ln }); }
@@ -8658,7 +8658,7 @@ function readChipsOf(R, trading) {
     const id0 = "read" + j, by = new Map();
     for (const rw of u.rows) { if (!by.has(rw.sleeve)) { by.set(rw.sleeve, []); } by.get(rw.sleeve).push((rw.side === "buy" ? "in" : "out") + " while " + rw.rel + (rw.obj ? " " + rw.obj : "")); }
     const rows = [...by].map(([i, said]) => ({ said: (trading[i] || "") + ": " + said.join(" \u00b7 "), col: sleeveCol(i) }));   // ONE CAPTION A SLEEVE, in its colour: what it trades, and when it is in and out against this pane's lines - 'SPY: in while below \u00b7 out while above'
-    u.lines.forEach((sp, k) => out.push({ key: "read", id: k ? id0 + "." + k : id0, spec: sp, words: u.words[k], color: k ? tone("amber") : tone("ink-2"), home: u.price ? "price" : id0, refs: k ? [] : u.refs, rows: k ? [] : rows }));
+    u.lines.forEach((sp, k) => out.push({ key: "read", id: k ? id0 + "." + k : id0, spec: sp, words: u.short[k], long: u.words[k], color: k ? tone("amber") : tone("ink-2"), home: u.price ? "price" : id0, refs: k ? [] : u.refs, rows: k ? [] : rows }));
   });
   return out;
 }
