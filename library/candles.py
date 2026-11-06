@@ -1458,9 +1458,9 @@ def _accessor_selftest(chk):
         kb_ = [known_by(XT.now_ns()), known_by(t_op + 5 * M1), known_by(int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS)]
         chk("THE MARKET'S REPLY STAMPED, WHAT A MOMENT'S DATA REACHES (2026-11-01): the whole market's reply asked once a feed candle, its moment stamped in "
             "the store; inside Friday's session - not held - the data reaches the ask less the feed's delay, its stamp the ask; five minutes after the open, "
-            "before that reach: the moment itself; Thursday, held: the moment itself and no stamp",
+            "before every reply's reach: nothing of the day known through it, its start and no stamp (2026-11-07: a reader reads the market's kept word through its moment, never the feed); Thursday, held: the moment itself and no stamp",
             len(mk_asks) == 1 and g1_[1] == g2_[1] and stamp_ == (week[4], g1_[1])
-            and kb_ == [(g1_[1] - arc.FEED_DELAY, g1_[1]), (t_op + 5 * M1, g1_[1]), (int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS, None)],
+            and kb_ == [(g1_[1] - arc.FEED_DELAY, g1_[1]), (int(XT.parts_ns(cal, week[4])[0]), None), (int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS, None)],
             (mk_asks, g1_ and g1_[1], stamp_, kb_))
         real[6]("1D", "T")
         slice_ = list(cs.read("1D", "T", int(XT.parts_ns(cal, week[4])[0]), 2 ** 62)["c"])

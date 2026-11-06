@@ -53,6 +53,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
 Run: python candle_store.py (rigs on a temporary archive and store)."""
 import contextlib
 import json
+import bisect
 import os
 import struct
 import threading
@@ -770,16 +771,27 @@ def put_reply(size, session, since, asked_at, tickers, rows, root=None):
 
 def reply(size, root=None, at=None):
     """THE MARKET'S REPLY FOR THE SESSION UNDER WAY, as the file holds it: {session, since, asked, index (name -> [first row, past its last]), rows (mapped)} - or None when none was taken, on a frozen instance (the feed is not its) and once its
-    session is settled in the pack (the store's own rows are the archive's then). The newest; AS OF `at`, A MOMENT THAT IS A REPLY'S REACH (the moment it was asked less the feed's delay - candles.known_by cuts a stretch there), THAT REPLY (2026-11-06,
-    the sector map stalled an hour: a stretch cut at one reply's reach and read after the next reply landed found every name's tail reaching past its end, and fell to a feed ask per name - so a read as of a reach reads the one reply it is the
-    reach of, however many have landed since, and a pass cut there reads one version of the session under way). Any other moment: the newest. One stat an ask; read again when the pointer moved, the newer pointer when a sweep took the file from under it."""
+    session is settled in the pack (the store's own rows are the archive's then). The newest; AS OF `at`, THE MARKET'S WORD THROUGH THAT MOMENT: the latest reply whose reach (the moment it was asked less the feed's delay) does not pass it - a
+    moment that is a reply's reach reads that reply (2026-11-06, the sector map: a stretch cut at one reply's reach read one reply however many landed after it); a moment between two reaches the earlier (2026-11-07, the frontier mixes stood
+    60 s: the warm's and the probe's asks name the moment they began, a past moment inside the session under way, and the newest reply's reach passing it sent every name's day to its own feed ask - a reader reads the world and the market's
+    kept replies, only the laying reads the feed); a moment before the session's first reply's reach, none. One stat an ask; read again when the pointer moved, the newer pointer when a sweep took the file from under it."""
     if XT.frozen():
         return None
     p = _reply_path(size, root)
     if at is not None:
-        kept = _kept_reply(size, p.with_name("@reply~%d.json" % (int(at) + arc.FEED_DELAY)), root)
+        kept = _kept_reply(size, p.with_name("@reply~%d.json" % (int(at) + arc.FEED_DELAY)), root)   # a reach names its reply at once
         if kept is not None:
             return kept
+    newest = _newest_reply(size, p, root)
+    if at is None or newest is None or newest["asked"] - arc.FEED_DELAY <= int(at):
+        return newest
+    asked = _asked_through(p, newest, int(at) + arc.FEED_DELAY)
+    got = None if asked is None else _kept_reply(size, p.with_name("@reply~%d.json" % asked), root)
+    return got if got is not None and got["session"] == newest["session"] else None
+
+
+def _newest_reply(size, p, root):
+    """The newest reply, as its pointer holds it (reply)."""
     for _ in range(3):
         try:
             st = fileio.stat(p)
@@ -799,6 +811,23 @@ def reply(size, root=None, at=None):
             return None
         return hit[1]
     return None
+
+
+_KEPT_ASKED = {}                                  # str(pointer path) -> (the newest reply's moment, the moments the kept replies beside it were asked, in order): listed again when a newer reply lands
+
+
+def _asked_through(p, newest, limit):
+    """The moment the latest kept reply asked at or before `limit` was asked, or None: the folder's kept replies listed once a newest reply (17 ms over 27,703 entries)."""
+    hit = _KEPT_ASKED.get(str(p))
+    if hit is None or hit[0] != newest["asked"]:
+        got = []
+        with os.scandir(p.parent) as it:
+            for e in it:
+                if e.name.startswith("@reply~") and e.name.endswith(".json"):
+                    got.append(int(e.name[len("@reply~"):-len(".json")]))
+        hit = _KEPT_ASKED[str(p)] = (newest["asked"], sorted(got))
+    k = bisect.bisect_right(hit[1], limit) - 1
+    return hit[1][k] if k >= 0 else None
 
 
 def _kept_reply(size, said, root):
@@ -1629,9 +1658,10 @@ def _selftest():
         and tail_of("1D", "A", MR, MP) == (sd, end_r, asked_r2) and tail_of("1D", "Z", MR, MP) == (sd, asked_r2 - arc.FEED_DELAY, asked_r2), tail_of("1D", "A", MR, MP))
     r1 = asked_r - arc.FEED_DELAY
     rd_at = lambda sc, at: list(read("1D", sc, 0, END, MP, MR, at=at)["c"])
-    chk("A REPLY'S REACH NAMES IT (2026-11-06): as of the first reply's reach, after the next landed, the first is read - its candles, a name only it held, its reach and moment; as of any other moment the newest",
+    chk("A REPLY'S REACH NAMES IT (2026-11-06): as of the first reply's reach, after the next landed, the first is read - its candles, a name only it held, its reach and moment; THE MARKET'S WORD THROUGH A MOMENT (2026-11-07): a moment between the two reaches the first, one at or past the second's the newest, one before the first's none",
         rd_at("A", r1) == [10.0, 10.0, 11.0] and rd_at("Z", r1) == [30.0, 30.0, 31.0] and rd_at("N", r1) == [5.0] and tail_of("1D", "A", MR, MP, at=r1) == (sd, r1, asked_r) and market_tail("1D", MR, at=r1) == (sd, asked_r)
-        and rd_at("A", r1 + 1) == [10.0, 10.0, 11.5] and rd_at("Z", r1 - 1) == [30.0, 30.0] and market_tail("1D", MR, at=r1 + 1) == (sd, asked_r2) and market_tail("1D", MR) == (sd, asked_r2),
+        and rd_at("A", r1 + 1) == [10.0, 10.0, 11.0] and market_tail("1D", MR, at=r1 + 1) == (sd, asked_r) and rd_at("A", asked_r2 - arc.FEED_DELAY + 1) == [10.0, 10.0, 11.5]
+        and market_tail("1D", MR, at=asked_r2) == (sd, asked_r2) and rd_at("Z", r1 - 1) == [30.0, 30.0] and market_tail("1D", MR, at=r1 - 1) is None and market_tail("1D", MR) == (sd, asked_r2),
         (rd_at("A", r1), rd_at("Z", r1), rd_at("N", r1), tail_of("1D", "A", MR, MP, at=r1), rd_at("A", r1 + 1)))
     del held_view
     _REPLIES.clear()                                             # the reader let go
