@@ -2091,6 +2091,11 @@ function slotHolding(res, ms) {                    // the slot of a size a momen
   const k = slotBegunBy(res, ms);
   return (k >= 0 && S.starts[k] < ms && ms < S.ends[k]) ? k : slotEndedBy(res, ms);
 }
+function endedBy(res, ms) {                       // THE END OF THE LAST CANDLE OF A SIZE ENDED BY A MOMENT (the calendar's slots): what a measure or a grouping reads as of it - nothing of a candle under way; null while the size's slots land, or before its first candle ends
+  const S = slotsOf(res); if (!S) { return null; }
+  const e = S.ends[slotEndedBy(res, ms)];
+  return e <= ms ? e : null;
+}
 function slotEndingFrom(res, ms) {                 // the first slot of a size ending at or after a moment (the first cursor a trailing window laid from the life's start can honour)
   const S = _slots[slotKey(res)]; if (!S) { return 0; }
   let lo = 0, hi = S.n - 1, k = S.n - 1;
@@ -6702,7 +6707,7 @@ function comoveWindow(kind) {
     win = mapLife() ? "all" : backCount($("cmWindow").value || "-126"); res = $("cmWinRes").value || "1D";   // THE LIFELONG WINDOW (2026-10-30): every candle known at the moment
     cad = $("cmCadOn").checked ? ($("cmCad").value || "1W") : null;   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the server resolves the cursor to the birth of the tree in force; the reply says it
     const fz = mapFrozen();
-    b = fz ? fz.b : paneT("map"); k = fz ? fz.k : paneCur("map");
+    b = fz ? fz.b : endedBy(res, paneT("map")); k = fz ? fz.k : paneCur("map");
     wlbl = win === "all" ? (fz ? "all history to " + paneLabel("map", fz.b) + " in " + sizeWords(res) + " candles (FROZEN)" : "all history to the cursor (" + paneLabel("map", b) + ") in " + sizeWords(res) + " candles")
          : fz ? "as of " + fz.date + " (" + sizeWords(win) + " of " + sizeWords(res) + " candles into it, FROZEN)"
               : sizeWords(win) + " of " + sizeWords(res) + " candles into the cursor (" + paneLabel("map", b) + ")";
@@ -7870,7 +7875,10 @@ function mapFrameOf() {                            // THE TREEMAP'S FRAME: the m
   const coW = sinceF ? "@" + paneSlots("map").starts[Math.min(paneN("map") - 1, mfz.k + 1)] : metricWin("colorMetric") || ($("colorOffset").value || "-21");   // the colour's own signed window (+N = lead-lag: evaluated past the cursor)
   const sizeKey = sizeM.spec ? sizeM.spec(-metricWin("sizeMetric")) : $("sizeMetric").value, colorKey = colorM.spec ? colorM.spec(-metricWin("colorMetric")) : $("colorMetric").value;   // A PRESET WITH A NUMBER (2026-10-22): the measure asked of the server carries its number
   const crowdT = sizeKey === "rscrowd", crowdC = colorKey === "rscrowd";
-  return { i, sizeM, colorM, sizeKey, colorKey, sizeW, coW, gmode, grpClu, mfz, sinceF, since0, set: $("mapUniverse").value,
+  const si = endedBy($("tileRes").value, i), superB = gmode === "super" ? endedBy($("cmWinRes").value || "1D", i) : null;
+  const tree = _mapSub ? comoveWindow("map") : null;
+  if (si == null || (gmode === "super" && superB == null) || (tree && tree.b == null)) { return null; }   // a size's slots on their way
+  return { i, si, superB, sizeM, colorM, sizeKey, colorKey, sizeW, coW, gmode, grpClu, mfz, sinceF, since0, set: $("mapUniverse").value,
            tileRes: $("tileRes").value, colRes: $("colRes").value,
            tileCw: crowdT ? backCount($("tileCrowdWin").value) : "", tileCwWin: crowdT ? $("tileCrowdWin").value : "", tileCwRes: crowdT ? $("tileCrowdRes").value : "",   // a crowd measure's own window and size (each axis conjures its own)
            colCw: crowdC ? backCount($("colCrowdWin").value) : "", colCwWin: crowdC ? $("colCrowdWin").value : "", colCwRes: crowdC ? $("colCrowdRes").value : "",
@@ -7878,7 +7886,7 @@ function mapFrameOf() {                            // THE TREEMAP'S FRAME: the m
            rankMode: gmode === "rank" && sizeKey !== "cmw", egoSized: sizeKey === "cmw",   // co-move weight is not a measure of the universe: the ego crowd sizes the tiles
            superWin: backCount($("cmWindow").value || "-126"), superRes: $("cmWinRes").value || "1D", rankN: Math.max(2, Math.round(+$("rankN").value) || 20),
            egoFocus: gmode === "ego" ? (selectedTicker || _shownStock || null) : null, egoWin: $("egoWin").value, egoRes: $("egoRes").value,
-           tree: _mapSub ? comoveWindow("map") : null, predMode: mapPredMode(), scrub: _scrubLive, order: $("cluOrder").value, solidPick: $("clusterTile").value === "solid",
+           tree, predMode: mapPredMode(), scrub: _scrubLive, order: $("cluOrder").value, solidPick: $("clusterTile").value === "solid",
            showUnheld: $("mapUnheld").checked, showAlone: $("mapAlone").checked, markBands: $("markBands").checked, life: mapLife(), group: $("mapGroup").value };
 }
 const mapFrame = derive(mapFrameOf);
@@ -7886,11 +7894,11 @@ function mapPredOn() { const g = mapKind(); return !!_predRun() && (g === "tree"
 function mapPredMode() { return mapPredOn() ? $("mapPredict").value : "off"; }
 function mapScoreKinds(F) {
   if (["none", "ego", "rank", "super"].includes(F.gmode)) { return []; }
-  return F.gmode === "sector" ? [["sector", structKey({ win: String(F.sizeW).slice(1), res: F.tileRes, b: F.i })]] : F.tree ? [[F.gmode === "flat" ? "own" : "tree", structKey(F.tree)]] : [];
+  return F.gmode === "sector" ? [["sector", structKey({ win: String(F.sizeW).slice(1), res: F.tileRes, b: F.si })]] : F.tree ? [[F.gmode === "flat" ? "own" : "tree", structKey(F.tree)]] : [];
 }
 function mapFits(F) {                              // the size menus the server greys for this frame (/fit), each with what it asks
-  const out = [["tileRes", F.sizeKey, F.set, F.i, F.sizeW, F.tileCw], ["colRes", F.colorKey, F.set, F.i, F.coW, F.colCw]];
-  if (F.tileCwWin) { out.push(["tileCrowdRes", "rscrowd", F.set, F.i, F.tileCwWin, ""]); }
+  const out = [["tileRes", F.sizeKey, F.set, F.si, F.sizeW, F.tileCw], ["colRes", F.colorKey, F.set, F.i, F.coW, F.colCw]];
+  if (F.tileCwWin) { out.push(["tileCrowdRes", "rscrowd", F.set, F.si, F.tileCwWin, ""]); }
   if (F.colCwWin) { out.push(["colCrowdRes", "rscrowd", F.set, F.i, F.colCwWin, ""]); }
   if (F.tree) { out.push(["cmWinRes", "cluster", F.set, F.tree.b, F.tree.win === "all" ? "all" : "-" + F.tree.win, ""]); }
   if (F.egoFocus) { out.push(["egoRes", "rscrowd", F.set, F.i, F.egoWin, ""]); }
@@ -7904,13 +7912,13 @@ need("the treemap", () => {                        // THE TREEMAP'S NEED: every 
     const { i, set } = F;
     if (set !== "sp500" && !setMembers(set, i)) { return; }   // the universe's membership first: no values are asked for the wrong set
     for (const f of mapFits(F)) { fitAsk(...f); }
-    if (F.gmode === "super") { superGet(set, i, F.superWin, F.superRes); }
-    if (F.rankMode) { rankingGet(set, i, F.sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes); }
-    if (!F.egoSized && !F.rankMode && F.sizeKey != null) { deriveGet(F.sizeKey, set, i, F.sizeW, "size", F.tileCw, F.tileRes, F.tileCwRes); }
+    if (F.gmode === "super") { superGet(set, F.superB, F.superWin, F.superRes); }
+    if (F.rankMode) { rankingGet(set, F.si, F.sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes); }
+    if (!F.egoSized && !F.rankMode && F.sizeKey != null) { deriveGet(F.sizeKey, set, F.si, F.sizeW, "size", F.tileCw, F.tileRes, F.tileCwRes); }
     if (!F.since0 && F.colorKey != null) { deriveGet(F.colorKey, set, i, F.coW, "color", F.colCw, F.colRes, F.colCwRes); }
     if (F.showPrice) { deriveGet("price", set, i, F.sizeW, "price", "", F.tileRes); }
     for (const [gk, sw] of mapScoreKinds(F)) {
-      if (!F.egoSized) { _gsS.ensure(gk, sw, F.sizeKey, i, F.sizeW, set, F.tileRes); }
+      if (!F.egoSized) { _gsS.ensure(gk, sw, F.sizeKey, F.si, F.sizeW, set, F.tileRes); }
       if (!F.since0) { _gsS.ensure(gk, sw, F.colorKey, i, F.coW, set, F.colRes); }
     }
     const mT = F.tree ? mapTree() : null;
@@ -7920,7 +7928,9 @@ need("the treemap", () => {                        // THE TREEMAP'S NEED: every 
 });
 need("the map's tree", () => {
   if (!(_mapSub || stackMode === "clusters")) { return; }   // the treemap's clustering groupings, and the clusters stack (its rows are the tree's circles)
-  const w = comoveWindow("map"), set = $("mapUniverse").value, prev = mapPrev(w, set), sk = _cmwS.key(w.win, w.res, w.b, prev, set, w.cad), have = _cmwS.map[sk];
+  const w = comoveWindow("map");
+  if (w.b == null) { return; }                     // its size's slots on their way
+  const set = $("mapUniverse").value, prev = mapPrev(w, set), sk = _cmwS.key(w.win, w.res, w.b, prev, set, w.cad), have = _cmwS.map[sk];
   if (have && !have.loading && !have.err && have.root) {
     if (_mapTree.key !== w.key + "|" + set) { const born = have.b != null ? have.b : w.b; Object.assign(_mapTree, { key: w.key + "|" + set, k: w.k, b: w.b, born, cad: w.cad, win: w.win, res: w.res, wlbl: treeWlbl(w, born), set, prev, lastErr: null }); }
     return;
@@ -7986,9 +7996,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     if (!em) { return { wait: { whys: ["the " + set + " universe's membership @ " + at], err: false } }; }
     uni = em;
   }
-  const rankR = F.rankMode ? rankingAt(set, i, sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes) : null;
-  const superR = gmode === "super" ? superAt(set, i, F.superWin, F.superRes) : null;
-  const sizeVals = F.egoSized ? null : F.rankMode ? (rankR && rankR.vals) : sizeKey == null ? {} : deriveAt(sizeKey, set, i, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes);
+  const rankR = F.rankMode ? rankingAt(set, F.si, sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes) : null;
+  const superR = gmode === "super" ? superAt(set, F.superB, F.superWin, F.superRes) : null;
+  const sizeVals = F.egoSized ? null : F.rankMode ? (rankR && rankR.vals) : sizeKey == null ? {} : deriveAt(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes);
   const colorVals = F.since0 ? Object.fromEntries(uni.map(s2 => [s2.t, 0])) : colorKey == null ? {} : deriveAt(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes);
   const priceVals = F.showPrice ? deriveAt("price", set, i, F.sizeW, "", F.tileRes) : null;   // the tile's "$ price" line: blank until it lands, never a hold
   const refusedOf = (key, ...at) => key != null && deriveKey(key, set, i, ...at) in _deriveRefused;
@@ -8001,7 +8011,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   if (kinds.length) {                              // TERRITORY SCORES: in flight, the frame holds like any input; a measure with no territory meaning: undef - the member means, and the line says so
     let busy = false;
     for (const [gk, sw] of kinds) {
-      gsTile[gk] = F.egoSized ? { undef: true, values: {} } : (_gsS.at(gk, sw, sizeKey, i, F.sizeW, set, F.tileRes) || { loading: true });
+      gsTile[gk] = F.egoSized ? { undef: true, values: {} } : (_gsS.at(gk, sw, sizeKey, F.si, F.sizeW, set, F.tileRes) || { loading: true });
       gsColor[gk] = F.since0 ? { undef: false, values: {} } : (_gsS.at(gk, sw, colorKey, i, F.coW, set, F.colRes) || { loading: true });
       busy = busy || !!gsTile[gk].loading || !!gsColor[gk].loading;
     }
@@ -8027,7 +8037,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     }
   }
   if (whys.length) {
-    const fails = [!F.egoSized && !F.rankMode && sizeKey != null ? _deriveErr[deriveKey(sizeKey, set, i, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)] : null, !F.since0 && colorKey != null ? _deriveErr[deriveKey(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes)] : null].filter(Boolean);
+    const fails = [!F.egoSized && !F.rankMode && sizeKey != null ? _deriveErr[deriveKey(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)] : null, !F.since0 && colorKey != null ? _deriveErr[deriveKey(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes)] : null].filter(Boolean);
     return { wait: { whys, err: fails.some(e => e.down) ? "down" : fails.length ? "failed" : false } };   // a failure never wears the "computing" costume: the line says which (asked again after the backoff)
   }
   const rows = [];
@@ -8089,7 +8099,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       const n3 = Math.floor(pairs3.length / 3), f3 = v3 => v3 == null ? "—" : fmt(colorKey, v3);
       if (n3 >= 2) { legend.groups = "territories: top⅓ " + f3(d3.mean(pairs3.slice(0, n3), x3 => x3.c)) + " | bot⅓ " + f3(d3.mean(pairs3.slice(-n3), x3 => x3.c)) + " (" + n3 + " ea of " + pairs3.length + ")"; }
     } }
-  legend.asOf = (sl => (sl && sl.from && sl.from !== nyDate(i - 1)) ? sl.from + " → " : "")(deriveLaid(sizeKey, set, i, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)) + at;
+  legend.asOf = (sl => (sl && sl.from && sl.from !== nyDate(i - 1)) ? sl.from + " → " : "")(deriveLaid(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)) + at;
   const score = kinds.length ? gsColor[kinds[0][0]] : null, scoreOf = key => (score && !score.loading && !score.err && !score.undef && score.values[key] != null) ? score.values[key] : null;   // a territory's own composite outcome over the colour window (the law owns colour too)
   const M = { F: { sizeKey, colorKey, sizeLabel: sizeM.label, colorLabel: colorM.label, evenSize, showPrice: F.showPrice, gmode }, rows, scale, legend, rowIds: rows.map(r => r.s.t), unheld: [],
               ranked: null, super: null, hier: null, sort: null, solid: false, pred: null, follow: null, clu: null, tree: null, line: null,
@@ -8138,7 +8148,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       const part = names.slice(k, k + n), rs = part.map(t => rowOf.get(t)).filter(Boolean);
       drawn += rs.length;
       top.push(groupOf({ name: "#" + (k + 1) + "–" + (k + part.length) + " " + (sizeM.label || sizeKey), rank: true, ord: top.length, children: rs.map(leafOf),
-                         recipe: Object.assign({ kind: "rank", set, as_of: i, measure: sizeKey, window: backCount(F.sizeW), res: F.tileRes, lo: k + 1, hi: k + part.length }, F.tileCwWin ? { cw: F.tileCwWin, cwres: F.tileCwRes } : {}) },
+                         recipe: Object.assign({ kind: "rank", set, as_of: F.si, measure: sizeKey, window: backCount(F.sizeW), res: F.tileRes, lo: k + 1, hi: k + part.length }, F.tileCwWin ? { cw: F.tileCwWin, cwres: F.tileCwRes } : {}) },
                        { avgLabel: "ranked by " + (sizeM.label || sizeKey) }));
     }
     M.ranked = { n, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: top.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
