@@ -115,6 +115,12 @@ class Source:
         """The series asked of it so far."""
         return list(getattr(self, "_recs", {}))
 
+    def held(self, name, size, t0, t1):
+        """THE WORLD WHERE IT HOLDS THE CANDLE (2026-11-06, THE NEWEST CANDLE HAS ONE VERSION, read by the engine too): `name`'s candles of `size`
+        in [t0, t1) that the world holds - (columns, the end of the last slot they cover) as world.held_rows answers - or None where it holds
+        none; the series builds the rest from the records. A source of hand-made records holds nothing of the world's."""
+        return None
+
     def first(self, name, size):
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
         whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
@@ -172,6 +178,11 @@ class StoreSource(Source):
     def latest(self):
         return XT.inst(XT.now())
 
+    def held(self, name, size, t0, t1):
+        import dataset_query as dq
+        import world as W_
+        return W_.held_rows(dq._load(), name, size, t0, t1, SESSION)
+
     def ended(self, name):
         return _c().life_end(name)                                  # a security's life as the world states it
 
@@ -184,6 +195,9 @@ class TickerSource(StoreSource):
         if name not in self._recs:
             self._recs[name] = _c().named_records(name)
         return self._recs[name]
+
+    def held(self, name, size, t0, t1):
+        return None                                                 # a ticker as the broker says it is no security the world holds: its candles are its records'
 
     def ended(self, name):
         """None: a ticker as the broker says it is no security (a later one may carry it) - what became of a holding is the account's own
@@ -250,6 +264,9 @@ class Truncated(Source):
         if name not in self._recs:
             self._recs[name] = [_Cut(r, self._cut, self._cal) for r in self._s.records(name)]
         return self._recs[name]
+
+    def held(self, name, size, t0, t1):
+        return self._s.held(name, size, t0, self._cut if t1 is None else min(int(t1), self._cut))   # the world's candles ended by the cut
 
     def files(self):
         return self._s.files()
@@ -408,18 +425,34 @@ class _Series:
                         end = sp[1]
                     else:
                         break                                        # the next candle has not ended by t: nothing more to build yet
-            k0, k1 = C.days_for(self.cal, self.size, self.to, end)
+            frm = self.to
+            held = self.src.held(self.name, self.size, self.to, end)   # THE WORLD WHERE IT HOLDS THE CANDLE (Source.held): read from it; the records build only what comes after
+            if held is not None:
+                hc, after = held
+                hc = {f: hc[f][(hc["start"] >= self.to) & (hc["start"] < end)] for f in self.cols}
+                if len(hc["start"]):
+                    n_ = len(hc["start"])
+                    self._add(hc)
+                    ka, kb = int(self._ds[-n_]), int(self._de[-1])
+                    sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, NEVER THE WORLD'S: the world holds what a candle is, not that the
+                    self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)   # vendor is done with it (laid_through) - a day seen into its evening leaves its candle unknown to a run
+                    self.cols["ok"][-n_:] = C._reaches(C.Cover(None, sn, ka), self.cal, hc["start"], hc["end"])
+                frm = max(frm, min(int(after), end))
+            k0, k1 = C.days_for(self.cal, self.size, frm, end) if frm < end else (0, -1)
             if k1 >= k0:
                 self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
                 cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, end)
-                self._seen[k0:k1 + 1] = cov.seen
-                got = C.reduce(cov, self.size, self.cal, self.to, end, SESSION)
-                got = {f: v[(got["start"] >= self.to) & (got["start"] < end)] for f, v in got.items()}
-                if len(got["start"]):
-                    self.cols = {f: np.concatenate([self.cols[f], got[f]]) for f in self.cols}
-                    self._ds = XT.days_of(self.cal, self.cols["start"])
-                    self._de = XT.days_of(self.cal, self.cols["end"] - 1)
+                self._seen[k0:k1 + 1] = np.maximum(self._seen[k0:k1 + 1], cov.seen)
+                got = C.reduce(cov, self.size, self.cal, frm, end, SESSION)
+                self._add({f: v[(got["start"] >= frm) & (got["start"] < end)] for f, v in got.items()})
             self.to = None if last_chunk else end
+
+    def _add(self, got):
+        """Candles built, in time order after the ones before."""
+        if len(got["start"]):
+            self.cols = {f: np.concatenate([self.cols[f], got[f]]) for f in self.cols}
+            self._ds = XT.days_of(self.cal, self.cols["start"])
+            self._de = XT.days_of(self.cal, self.cols["end"] - 1)
 
     def seen(self, k):
         """How far trading day k is seen, as the candles built over it found (NEVER before it is built)."""
@@ -505,6 +538,9 @@ class WithLines(Source):
 
     def born(self, name):
         return None if self._line(name) else self._in.born(name)
+
+    def held(self, name, size, t0, t1):
+        return None if self._line(name) else self._in.held(name, size, t0, t1)
 
     def ended(self, name):
         return None if self._line(name) else self._in.ended(name)
@@ -886,6 +922,42 @@ def _selftest():
     gap = TapeSource({"T": [(DAY, days[:2] + days[3:5])]})                         # 2 January .. 5 January with the 4th never come
     wk = Door(Clock(midnight(dates[3]) + 7 * 24 * 3600 * XT.NS), Asked({"T": [(DAY, days[:2])]}, k3, 0), cal).candles("T", "1W")
     chk("a week whose last days the data never reached is not known, its end long past", len(wk) == 0 and len(Door(Clock(midnight(dates[4])), gap, cal).candles("T", "1W")) == 1)
+    # THE ENGINE READS THE WORLD WHEREVER IT HOLDS THE CANDLE (2026-11-06, THE NEWEST CANDLE HAS ONE VERSION): on the machine's real world, a name's series
+    # through every source a run is given - the store, cut at the world's last candle, with the universes' lines, under a basket's line, served
+    # beside lines - equals the one accessor's (candles.rows: what the chart and the map read), every candle and field
+    import dataset_query as dq_
+    import basket_strategy as BS_
+    import world as W_
+    ds_ = dq_._load()
+    end_ = int(ds_["matrix"]["ends"][-1])
+    sids = [t for t in ("AAPL@2018-01-02", "MSFT@2018-01-02", "BRK-B@2018-01-02", "TSLA@2018-01-02") if W_.held_rows(ds_, t, "1D", None, end_, SESSION) is not None]
+    differ = []
+    for size in ("1D", "1h"):
+        for sid in sids:
+            want = _c().rows(sid, size, None, end_)
+            cut = lambda: Truncated(StoreSource(), cal, end_)
+            for label, src in (("cut", cut()), ("with lines", WithLines(cut())), ("a basket's line beside", BS_.LineSource(cut(), "LINE", [])), ("served", BS_.Served(cut(), {}))):
+                s_ = _Series(src, sid, size, cal)
+                s_.extend(end_)
+                if not (len(s_.cols["start"]) == len(want["start"]) and all(np.array_equal(s_.cols[f], want[f], equal_nan=True) for f in ("start", "end", "o", "h", "l", "c", "v", "vw", "n"))):
+                    differ.append((size, sid, label))
+    chk("THE ENGINE READS THE WORLD WHEREVER IT HOLDS THE CANDLE: a series through every source a run is given equals the one accessor's, every candle and field (%d names, two sizes)" % len(sids),
+        sids and not differ, differ[:4])
+
+    class RecordsAlone(StoreSource):                     # the store's records with nothing of the world's: how far the data reaches is theirs alone
+        def held(self, name, size, t0, t1):
+            return None
+    unknown = []
+    for cut_ in (end_, end_ - 10 * 3600 * XT.NS - 1800 * XT.NS):
+        for size in ("1D", "1h"):
+            for sid in sids:
+                a_, b_ = _Series(Truncated(StoreSource(), cal, cut_), sid, size, cal), _Series(Truncated(RecordsAlone(), cal, cut_), sid, size, cal)
+                a_.extend(cut_)
+                b_.extend(cut_)
+                if not (np.array_equal(a_.cols["ok"], b_.cols["ok"]) and a_.known(cut_) == b_.known(cut_)):
+                    unknown.append((size, sid, cut_, a_.known(cut_), b_.known(cut_)))
+    chk("...AND HOW FAR THE DATA REACHES STAYS THE RECORDS' WORD: what a run knows through the world is what the records alone say it reaches, at the world's last candle and inside its newest day (the world holds what a candle is, never that the vendor is done)",
+        sids and not unknown, unknown[:4])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

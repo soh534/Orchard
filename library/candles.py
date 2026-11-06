@@ -492,6 +492,33 @@ class Cover:
         self.cols, self.seen, self.k0 = cols, seen, k0
 
 
+def _record_seen(r, a, b, rest, t1, seen, k0):
+    """One record's word on how far the days a..b of `rest` are seen, written into `seen` (indexed from k0): a day it holds is seen as far
+    as it says; a day it does not hold, as far as the furthest record has seen it. -> the days of `rest` it holds."""
+    hd = r.held(a, b, rest, t1)
+    have = hd & rest
+    ks = np.arange(a, b + 1)
+    sn = r.seen(a, b, hd, t1)
+    open_ = np.isin(ks, np.fromiter(rest, dtype=np.int64, count=len(rest)))
+    mine = np.isin(ks, np.fromiter(have, dtype=np.int64, count=len(have)))
+    seg = seen[a - k0:b - k0 + 1]
+    seen[a - k0:b - k0 + 1] = np.where(mine, sn, np.where(open_, np.maximum(seg, sn), seg))   # a day no record holds: the furthest any has seen it
+    return have
+
+
+def seen_of(records, size, cal, k0, k1):
+    """HOW FAR EACH TRADING DAY k0..k1 IS SEEN, AS cover FINDS IT FOR `size`, WITHOUT READING A CANDLE (2026-11-06: a candle the world holds
+    is read from the world; how far its data reaches stays the records' word): the record that holds a day, the largest first, says how far
+    it is seen; a day none holds, the furthest any has seen it."""
+    rest = set(range(k0, k1 + 1))
+    seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
+    for r in [r for r in records if serves(r, size, cal)]:
+        if not rest:
+            break
+        rest -= _record_seen(r, min(rest), max(rest), rest, None, seen, k0)
+    return seen
+
+
 def cover(records, size, cal, k0, k1, t1=None):
     """THE BEST STORED CANDLES FOR EACH TRADING DAY k0..k1: of the records whose candles lie inside candles of `size` (exchange_time.nests),
     for each day the largest that holds it (a week from its 1-day candles, today from its 1-minute ones while no 1-day candle of it is held).
@@ -510,14 +537,7 @@ def cover(records, size, cal, k0, k1, t1=None):
         if not rest:
             break
         a, b = min(rest), max(rest)
-        hd = r.held(a, b, rest, t1)
-        have = hd & rest
-        ks = np.arange(a, b + 1)
-        sn = r.seen(a, b, hd, t1)
-        open_ = np.isin(ks, np.fromiter(rest, dtype=np.int64, count=len(rest)))
-        mine = np.isin(ks, np.fromiter(have, dtype=np.int64, count=len(have)))
-        seg = seen[a - k0:b - k0 + 1]
-        seen[a - k0:b - k0 + 1] = np.where(mine, sn, np.where(open_, np.maximum(seg, sn), seg))   # a day no record holds: the furthest any has seen it
+        have = _record_seen(r, a, b, rest, t1, seen, k0)
         if not have:
             continue
         got = r.read(min(have), max(have), t1)

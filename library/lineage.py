@@ -718,6 +718,10 @@ class Instruments(TL.Source):
         self._recs[name] = [_c.Rows.of(self.g["res"], rows, self.cal)]
         return self._recs[name]
 
+    def held(self, name, size, t0, t1):
+        self.records(name)                                          # its own names are kept as it reads them: an instrument is no candle of the world's
+        return None if name in self._recs else self._in.held(name, size, t0, t1)
+
     def born(self, name):
         i = self._row(name)
         return int(self.X["born"][i]) if i is not None else self._in.born(name)

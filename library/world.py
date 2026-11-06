@@ -152,9 +152,10 @@ def sweep_cubes(json_p):
 def version(size, set_name=SET):
     """The world's version a loader keys its caches on: the matrix json's modification time once one exists (it names its cube and its
     facts: the pair changes only with it), else the newest facts file's."""
-    j = matrix_json(size, set_name)
-    if j.exists():
-        return (0.0, fileio.stat(j).st_mtime)
+    try:
+        return (0.0, fileio.stat(matrix_json(size, set_name)).st_mtime)    # one look at the file (every read of the dataset asks it)
+    except FileNotFoundError:
+        pass
     f = facts_path()
     return (fileio.stat(f).st_mtime if f.exists() else 0.0, 0.0)
 

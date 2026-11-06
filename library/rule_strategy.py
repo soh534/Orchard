@@ -1118,6 +1118,7 @@ class Reads:
         self.kind = u.get("kind")
         self.names = [t for t in names if not str(t).startswith(_sel().GROUP_SIGN)]
         self._at = Memo(64)                                         # every stage of every piece reads at the same few moments
+        self._first = self._reach = None                            # the world's first moment and the laid cells' end, read once: one world for the run
 
     @staticmethod
     def _over_set(s_):
@@ -1177,15 +1178,20 @@ class Reads:
 
     def first(self):
         """The world's first moment: where a piece's history begins."""
-        import dataset_query as dq
-        return int(dq._load()["matrix"]["starts"][0])
+        if self._first is None:
+            import dataset_query as dq
+            self._first = int(dq._load()["matrix"]["starts"][0])
+        return self._first
 
     def reach(self):
-        """WHERE A PIECE IS KEPT: the laid cells' end (world.laid_through), the least over the sizes its rule reads - the same fact the whole run's identity reads; the tail past it is stepped each time."""
-        import dataset_query as dq
-        import world as W
-        ds = dq._load()
-        return min(W.laid_through(ds, size) for size in self.sizes)
+        """WHERE A PIECE IS KEPT: the laid cells' end (world.laid_through), the least over the sizes its rule reads - the same fact the whole run's identity reads; the tail past it is stepped each time.
+        Read once for the run (2026-11-06): every piece of it kept at the reach the run read, never a laying that landed while it ran."""
+        if self._reach is None:
+            import dataset_query as dq
+            import world as W
+            ds = dq._load()
+            self._reach = min(W.laid_through(ds, size) for size in self.sizes)
+        return self._reach
 
     def whole(self, cut):
         """THE IDENTITY OF WHAT A WHOLE RUN READ, THROUGH THE MOMENT cut: every name's cells' digests as far as they stand laid (world.laid_through, never a flag saying what is final: a cell rewritten and laid again moves it), its sets, who was in the universe. The run's key, with cut: a rebuild of the world that moved no candle moves nothing, and a reply of the market moves nothing inside its slot (a run decides at closes)."""
