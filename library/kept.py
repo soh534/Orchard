@@ -597,11 +597,18 @@ def build(n):
         chk("...what it does not hold or refer to moves nothing, even a method of the same name on another class: not every change to the module moves every line", as_built(BUILT.replace("return x + 2", "return x + 9")) == b0 and as_built(BUILT.replace("        return x\n", "        return x * 7\n")) == b0)
         chk("...how the builder chose it moves nothing while it builds the same thing", as_built(BUILT.replace('return Outer(n), "c", None', 'q = n\n    return Outer(q), "c", None')) == b0)
     probe = ("import sys; sys.path.insert(0, %r)\n%s\nimport kept as K\nprint(K.run_code(), K.code_id(sys.modules['indicators'] if 'indicators' in sys.modules else __import__('indicators')))" % (str(HERE), "%s"))
+    ran_first = ("import importlib\nfor m_ in reversed(%r): importlib.import_module(m_)\nimport comove, groups, facts, lineage, strategy, engine_chart, indicators, exchange_time as XT_, rule_strategy as RS_\n"   # other modules, in another order,
+                 "import kept as K0\nfirst = K0.run_code()\n"                                                                                                       # the identity taken before anything ran,
+                 "XT_.Calendar.xnys()\nfor sp_ in ('sma:50', 'sma:200', 'atr:14'): indicators.parse_spec(sp_)\n"   # then the engine's memos filled
+                 "rule_ = {'buy': [{'while': [{'src': 'close~s/1D', 'what': 'above', 'obj': {'src': 'sma:50~s/1D'}}], 'exec': 'next_open'}], 'sell': [], 'universe': {'kind': 'sp500'}}\n"
+                 "RS_.piece_key(rule_, 'A', '1D'); K0.code_id(lineage.lines, lineage.LineagePath, follow=True)\n"
+                 "assert K0._hashed(*K0._walk([importlib.import_module(m_) for m_ in K0.ENGINE], True)) == first, 'the identity walked again after a run is not the one taken before it'") % (ENGINE,)
     outs = []
-    for seed, extra in (("1", ""), ("77", "import comove, groups, facts")):
-        r = subprocess.run([sys.executable, "-c", probe % extra], capture_output=True, text=True, env=dict(os.environ, PYTHONHASHSEED=seed), timeout=180)
+    for seed, extra in (("1", ""), ("77", "import comove, groups, facts"), ("5", ran_first)):
+        r = subprocess.run([sys.executable, "-c", probe % extra], capture_output=True, text=True, env=dict(os.environ, PYTHONHASHSEED=seed), timeout=300)
         outs.append(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-300:])
-    chk("A RUN'S CODE IS THE SAME NUMBER IN EVERY PROCESS: two with other hash seeds and other modules imported first", outs[0] == outs[1] and len(outs[0].split()) == 2, outs)
+    chk("A RUN'S CODE IS THE SAME NUMBER IN EVERY PROCESS: other hash seeds, other modules imported first and in another order, and the engine's memos filled by a run - and walked again after that run, the number taken before it (2026-11-06: a memo filled at run time and read by the walk would make every kept run a remaking in another process, silently)",
+        outs[0] == outs[1] == outs[2] and len(outs[0].split()) == 2, outs)
     fns = _walk([importlib.import_module(m) for m in ENGINE], True)[0]
     mods = {k.split(".")[0] for k in fns}
     chk("...AND IT IS WHAT MAKES A RUN: the engine and the strategies in it, none of the data's own layers nor the server (%d functions over %d modules)" % (len(fns), len(mods)),
