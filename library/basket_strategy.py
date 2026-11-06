@@ -56,6 +56,9 @@ class LineSource(TL.Source):
     def records(self, name):
         return self._recs if name == self.line else self._in.records(name)
 
+    def held(self, name, size, t0, t1):
+        return None if name == self.line else self._in.held(name, size, t0, t1)
+
     def born(self, name):
         return self._born if name == self.line else self._in.born(name)
 
@@ -87,6 +90,9 @@ class Served(TL.Source):
 
     def records(self, name):
         return self._lines[name] if name in self._lines else self._in.records(name)
+
+    def held(self, name, size, t0, t1):
+        return None if name in self._lines else self._in.held(name, size, t0, t1)
 
     def born(self, name):
         return None if name in self._lines else self._in.born(name)
