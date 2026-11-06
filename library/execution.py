@@ -44,6 +44,9 @@ Run: python execution.py"""
 import sys
 from dataclasses import dataclass
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+import numpy as np
+
 import exchange_time as XT
 import matcher as M
 
@@ -293,7 +296,6 @@ def decision_times(cal, ends, before_close):
     """THE DECISION MOMENTS for candles ending at `ends` (numpy, nanoseconds; 2026-11-06, a series' every candle at once): at each end, or -
     before_close - a minute before its close is set: before the exchange's market-on-close cutoff when its prices end at its last trading
     day's close (the closing auction), else a minute before its prices end (exchange_time.price_ends) - one rule at every size."""
-    import numpy as np
     ends = np.asarray(ends, dtype=np.int64)
     if not before_close:
         return ends.copy()
