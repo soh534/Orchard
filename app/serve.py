@@ -94,6 +94,45 @@ from landing import ASK_STANDARD_S
 SLOW_ASK_S = 2.0                               # an ask this long says its own time in the log (Handler.handle_one_request)
 _ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
 _ASKS_DONE = collections.deque(maxlen=64)      # the last asks ended in this process: their time, and how long a cancelled one took to stop
+_SPANS = collections.deque(maxlen=512)         # the asks ended in this process lately: (start, end, forwarded) - what the time another ask ran beside one is read from (_beside)
+_ASKS_LOG_LOCK = Lock()                        # one line at a time into logs/asks.jsonl (_ask_record)
+
+
+def _beside(t0, t1, me):
+    """THE TIME ANOTHER ASK RAN BESIDE AN ASK IN THIS PROCESS over [t0, t1] (epoch seconds; 2026-11-07, one interpreter per family: the
+    next ask waited out a long one): the union of the other asks' spans that hold this process's interpreter - one forwarded to a child
+    waits on it and holds nothing here."""
+    spans = [(s, e) for s, e, fwd in list(_SPANS) if not fwd and e > t0 and s < t1]
+    spans += [(a["at"], t1) for tid, a in list(_ASKS.items()) if tid != me and not a.get("fwd") and a["at"] < t1]
+    total, reach = 0.0, t0
+    for s, e in sorted((max(s, t0), min(e, t1)) for s, e in spans):
+        if e > reach:
+            total += e - max(s, reach)
+            reach = e
+    return total
+
+
+def _ask_record(line):
+    """EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07: replay an hour of the asks and say what share of their time
+    waited on another ask): one line of logs/asks.jsonl, a rolling log - when it began, what it asked, where it ran, its time split, the
+    time another ask ran beside it, and the child's own split when it was forwarded."""
+    import paths as _pt
+    with _ASKS_LOG_LOCK:
+        try:
+            fileio.append_line(_pt.STATE / "logs" / "asks.jsonl", json.dumps(line))
+        except OSError:
+            pass
+
+
+def from_others(line):
+    """The seconds an ask of the record waited on another ask's work: its rest in the process that ran it while another ask ran beside
+    it there, and the time it stood queued for one. Waiting for its own work (a build it needs, held under a named lock) is not."""
+    c = line.get("child")
+    if c:                                          # forwarded: the child's own split, the time it stood queued there too
+        rest, beside, queued = c["wall"] - c["cpu"] - c["blocked"], c["beside"], line["queued"] + c["queued"]
+    else:
+        rest, beside, queued = line["wall"] - line["queued"] - line["cpu"] - sum(line["blocked"].values()), line["beside"], line["queued"]
+    return min(max(0.0, rest), beside) + queued
 _ASK_SEQ = itertools.count(1)
 _SLO = {}
 _SLO_LOCK = Lock()
@@ -991,8 +1030,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
+        self._ask_at, self._ask_split = time.time(), None
         if ok:
-            _ASKS[threading.get_ident()] = {"path": self.path[:200], "at": time.time()}
+            _ASKS[threading.get_ident()] = {"path": self.path[:200], "at": self._ask_at}
         return ok
 
     def handle_one_request(self):
@@ -1010,13 +1050,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         or the disk, with what else this process was serving at its end."""
         wall = time.perf_counter() - self._ask0[0] + self._ask_queued
         cpu = time.thread_time() - self._ask0[1]
-        _ASKS.pop(threading.get_ident(), None)
+        me, now = threading.get_ident(), time.time()
+        fwd = bool(_ASKS.get(me, {}).get("fwd"))
+        beside_s = _beside(self._ask_at, now, me)
+        _ASKS.pop(me, None)
+        _SPANS.append((self._ask_at, now, fwd))
         path = getattr(self, "path", "") or ""
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
         machine = bool(self.headers.get("X-Orchard-Machine"))
         waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
             _slo_note(waited, path)
+            _ask_record({"at": round(self._ask_at, 3), "path": path[:200], "code": _CODE_COMMIT[:12], "wall": round(wall, 3), "waited": round(waited, 3),
+                         "queued": round(self._ask_queued, 3), "cpu": round(cpu, 3), "blocked": {k: round(v, 3) for k, v in self._ask_waits.items()},
+                         "beside": round(beside_s, 3), "child": self._ask_split, "stopped_ms": self._ask_stopped})
         if wall < SLOW_ASK_S:
             return
         blocked = sum(self._ask_waits.values())
@@ -1107,6 +1154,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             path += ("&" if "?" in path else "?") + "job=" + job
         if _client_gone(self.connection):              # an ask whose connection is gone is never started
             raise _ClientGone("before it was forwarded")
+        _ASKS.get(threading.get_ident(), {})["fwd"] = True   # from here it waits on the child and holds nothing of this process (_beside)
         url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **({"X-Orchard-Machine": "1"} if self.headers.get("X-Orchard-Machine") else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
         _DROPS.watch(self.connection, port, job)
@@ -1126,6 +1174,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
                     self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
+                    self._ask_split = json.loads(r.headers.get("X-Ask-Split") or "null")
                     self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())
                     body = r.read()
                     self.send_response(r.status)
@@ -1136,6 +1185,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
             except urllib.error.HTTPError as e:            # a real reply with an error status: relay it verbatim
                 self._ask_code = e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made")
+                self._ask_split = json.loads(e.headers.get("X-Ask-Split") or "null")
                 self._ask_child = (e.headers.get("X-Ask-Work") or 0, e.headers.get("X-Ask-Ended") or time.time())
                 body = e.read()
                 self.send_response(e.code)
@@ -2697,6 +2747,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())
             self.send_header("X-Ask-Work", "%.1f" % float(work))
             self.send_header("X-Ask-Ended", repr(float(ended)))
+            if self.headers.get("X-Ask-Sent"):           # A FORWARDED ASK'S SPLIT, FOR THE WORKER'S RECORD (2026-11-07): this process's own wall, CPU, named waits, the time another ask ran beside it here
+                self.send_header("X-Ask-Split", json.dumps({"pid": os.getpid(), "family": os.environ.get("ORCHARD_FAMILY") or "", "wall": round(time.perf_counter() - self._ask0[0], 3), "queued": round(self._ask_queued, 3),
+                                                            "cpu": round(time.thread_time() - self._ask0[1], 3), "blocked": round(sum(self._ask_waits.values()), 3),
+                                                            "beside": round(_beside(self._ask_at, time.time(), threading.get_ident()), 3)}))
         self._replied = True                             # the reply has begun: a failure after this point closes the connection instead of answering twice
         super().end_headers()
 
@@ -3162,6 +3216,45 @@ def _selftest():
         _CHILD_PORTS.pop("candles", None)
         hand_child.shutdown()
         named.shutdown()
+    import paths as _pt
+
+    class _BusyChild(Handler):
+        def _get1(self):
+            t_end = time.thread_time() + 0.3
+            while time.thread_time() < t_end:
+                pass
+            self._reply(b"{}")
+    busy_child = _Server(("127.0.0.1", 0), partial(_BusyChild, directory=str(HERE)))
+    Thread(target=busy_child.serve_forever, daemon=True).start()
+    _CHILD_PORTS["candles"] = busy_child.server_address[1]
+    front = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=front.serve_forever, daemon=True).start()
+    rec = _pt.STATE / "logs" / "asks.jsonl"
+    rec.unlink(missing_ok=True)
+
+    def own(path):
+        c_ = http.client.HTTPConnection("127.0.0.1", front.server_address[1], timeout=30)
+        c_.request("GET", path)
+        c_.getresponse().read()
+        c_.close()
+    try:
+        pair = [Thread(target=own, args=("/candles?ticker=%s&job=rec-%s" % (t_, t_),)) for t_ in ("A", "B")]
+        for t_ in pair:
+            t_.start()
+        for t_ in pair:
+            t_.join()
+        own("/candles?ticker=C&job=rec-C")
+        time.sleep(0.2)
+    finally:
+        _CHILD_PORTS.pop("candles", None)
+        busy_child.shutdown()
+        front.shutdown()
+    lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines()} if rec.exists() else {}
+    got = {k: (round(from_others(v), 2), round(v["wall"], 2), (v.get("child") or {}).get("beside")) for k, v in lines.items()}
+    chk("EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - two forwarded at once to one child, each 0.3 s of its interpreter, "
+        "waited about 0.3 s on the other (its rest while the other ran beside it); the same ask alone waited on nothing",
+        sorted(lines) == ["A", "B", "C"] and all(lines[k].get("child") and lines[k]["child"]["pid"] == os.getpid() for k in lines)
+        and all(0.15 <= got[k][0] <= 0.5 for k in ("A", "B")) and got["C"][0] <= 0.05, got)
     import tempfile as _tf
     slo_file = Path(_tf.mkdtemp(prefix="orchard-slo-")) / "slo.jsonl"
     _SLO.clear()
@@ -3182,6 +3275,7 @@ def _selftest():
         def __init__(self, path):
             self.path, self.command, self.headers, self._replied = path, "GET", {}, False
             self._ask0, self._ask_queued, self._ask_waits, self._ask_stopped, self._ask_cancelled_at = (time.perf_counter(), time.thread_time()), 0.0, {}, None, None
+            self._ask_at, self._ask_split = time.time(), None
 
         def _get1(self):
             t_end = time.perf_counter() + 0.6
