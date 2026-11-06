@@ -83,7 +83,19 @@ def what_can_load():
         except (ValueError, IndexError, KeyError):
             size = dq.SIZE
         out.append(("mix", name, "/backtest?strategy=mix&name=" + urllib.parse.quote(name) + "&mixv=warm" + window + "&res=" + size))
-    return out
+    return out + the_page_opens()
+
+
+def the_page_opens():
+    """[("open", whose, path)]: what each browser's newest page open asked to show the view it restored (serve's opens.json; 2026-11-07, the
+    session: a release is not fit until it answers those within the standard too) - asked as a person asked them."""
+    import fileio
+    import paths
+    try:
+        opens = fileio.read_json(paths.STATE / "opens.json")
+    except (OSError, ValueError):
+        return []
+    return [("open", "%s's page open" % browser, path) for browser, o in sorted(opens.items()) for path in o.get("asks", [])]
 
 
 def _specs_to_make():
