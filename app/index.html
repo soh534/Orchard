@@ -660,11 +660,11 @@
   .chdr b:hover { color: var(--blue-2); }
   .cgrip { height: 5px; cursor: ns-resize; flex: 0 0 auto; }
   .cgrip:hover { background: var(--rule-line); }
-  .cprice { flex: 4 1 0; min-height: 0; width: 100%; display: block; cursor: grab; }
+  .cprice { flex: 4 1 var(--strip, 0px); min-height: var(--strip, 0px); width: 100%; display: block; cursor: grab; }   /* THE STRIP TAKES NOTHING OF THE CANDLES (2026-11-07): --strip, the height of the strategy's rows below the candles, is the pane's basis and rides on every floor */
   .cvol { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
-  .cpane.lead.shared > .cprice { min-height: 160px; }   /* THE FLOORS ARE THE SHARED LAYOUT'S (2026-11-03: a stacked lead's net flow pane drew over the next block's price pane): a shared block takes the height its panes need; a stacked block's height is its own - its panes share it, nothing spills */
-  .cpane.shared:not(.lead) > .cprice { min-height: 110px; }   /* a companion keeps a readable height in a short chart */
+  .cpane.lead.shared > .cprice { min-height: calc(160px + var(--strip, 0px)); }   /* THE FLOORS ARE THE SHARED LAYOUT'S (2026-11-03: a stacked lead's net flow pane drew over the next block's price pane): a shared block takes the height its panes need; a stacked block's height is its own - its panes share it, nothing spills */
+  .cpane.shared:not(.lead) > .cprice { min-height: calc(110px + var(--strip, 0px)); }   /* a companion keeps a readable height in a short chart */
   .cpane.lead.shared > .subpane { min-height: 110px; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: var(--splitter); }
   #stockPeriod, #stockStep { font-size: 11px; color: var(--ink-3); display: inline-flex; gap: 2px; align-items: center; }
@@ -3698,7 +3698,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const svg = d3.select(svgEl), W0 = box.w || 256, H0 = box.h || 80;
   perfPart("sizeRead", performance.now() - tRead);
   drawnAt(svgEl, box.w, box.h);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
-  const pt = 14, pb = 14, pl = PLOT_PL, pr = PLOT_PR;
+  const stripH = stripHeight(opts.tradeRows);
+  const pt = 14, pb = 14 + stripH, pl = PLOT_PL, pr = PLOT_PR;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
@@ -3819,14 +3820,14 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.trades) {
     const groups = stripGroups(opts.trades, opts.tradeRows || [], a, b);
     const served = opts.stripServed || null;   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the page sends what is on screen and draws what comes back
-    const base = H0 - pb - 5 - (opts.ribbon ? 4 : 0), pitch = 14;
-    let row = 0;
+    const pitch = STRIP_PITCH, top0 = H0 - pb + 12;
+    const rowOf = new Map((opts.tradeRows || []).map((r2, i) => [r2.key, i]));
     for (const [key, list0] of groups) {
       const R = served ? served.rows[key] : null;
       const list = R ? R.streaks.map(s => ({ a2: Math.max(a, s[0]), b2: Math.min(b, s[1]), pct: s[2], n: s[3] })).filter(st => st.a2 <= st.b2) : [];   // placed inside the window (a held strip may reach past a moved edge)
       const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
       for (const st of list) {
-        const bx = x(st.a2) - _slot / 2, bw = Math.max(1, x(st.b2) - x(st.a2) + _slot), by = base - pitch * row;
+        const bx = x(st.a2) - _slot / 2, bw = Math.max(1, x(st.b2) - x(st.a2) + _slot), by = top0 + pitch * rowOf.get(key);
         svg.append("rect").attr("class", "tstrip").attr("data-src", key).attr("data-pct", st.pct).attr("data-n", st.n).attr("x", bx).attr("width", bw).attr("y", by).attr("height", 4)
           .attr("fill", st.pct >= 0 ? tone("up") : tone("down")).attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).attr("data-tip", key);   // its source named when hovered (sourceLabel)
         const held = [...new Set(opts.trades.filter(tr => (tr.row || "") === key && tr.a <= st.b2 && tr.b >= st.a2).map(tr => tr.who || ""))];   // what this band of the row held: another name's, said
@@ -3835,9 +3836,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (R || list0.state !== "ok") {
         const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? (R.added != null ? R.added : R.total) : null, none = known && !onWay && tot == null;
         const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : R && R.atOnce > 1 ? "held by " + R.atOnce + " " + (key === "strategy" ? opts.stripWord + " at once; the whole is in the Strategy pane" : "trades at once") : list0.ofBoard ? "its part of the whole is in the Strategy pane" : none ? "no trades here" : R && R.added != null ? (tot >= 0 ? "+" : "") + tot.toFixed(1) + " points" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
-        _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
+        _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: top0 + pitch * rowOf.get(key) - 2 });
       }
-      row += 1;
     }
   }
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", tone("border-2")).attr("stroke-dasharray", "2,2"); } } }
@@ -4624,6 +4624,8 @@ function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, na
   if (f.pct) { return (v, dec) => d3.format(",." + (dec != null ? Math.max(0, dec - 2) : 1) + "f")(v * 100) + "%"; }   // a share (a return, a distance) in percent
   return fmtNum;
 }
+const STRIP_PITCH = 14;                            // a strip row: its 4 px band and its number above it
+function stripHeight(rows) { return rows && rows.length ? rows.length * STRIP_PITCH + 4 : 0; }   // the height a price pane's strip takes below its candles
 function stripGroups(trades, rowsIn, a, b) {
   const groups = new Map();
   for (let k = rowsIn.length - 1; k >= 0; k--) { const g0 = []; g0.col = rowsIn[k].col; g0.state = rowsIn[k].state || "ok"; groups.set(rowsIn[k].key, g0); }   // rows stack upward, so the LAST chip takes the bottom row
@@ -4695,7 +4697,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [], others = mixS.length ? _btMix.all.filter(L => L.ticker !== runT) : [];
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
     r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, others, mixS), bx));
-  P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? STACK_VOL : 0) + 60 * P.subs.length)) + "px");   // a stacked block's height: its own (the grip), else room for its panes
+  P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? STACK_VOL : 0) + 60 * P.subs.length)) + (P.stripH || 0) + "px");   // a stacked block's height: its own (the grip), else room for its panes - and its strip, which takes nothing of them
   return P;
 }
 function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {   // WHAT A CHART'S PANES PLOT (pure data, plotPane's options): the price pane's lines, candles, marks, trades, strip and profile; the volume pane's bars; each subpane's
@@ -4760,7 +4762,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
                          yfmt: { vol: page.volDollar }, xlabels: labelArr, yLock: volLock(), pinSpan, offexNote: V.offexNote || null, offexProg: V.offexProg || null, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page } : null;   // THE GUTTER IS THE FRAME'S (2026-09-16): every pane under the price pane keeps the profile column
   const subs = (ind ? ind.panes : []).map(p => ({ id: p.d.id, wkey: "ind" + p.d.id, cls: (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : ""), floor: p.floor || null,
                                                   opts: Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page }) }));   // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space
-  return { price, vol, subs, members, dataPrice: useCandle ? vm : useCurves ? "curves" : vm === "vwap" ? "vwap" : "closes" };
+  return { price, vol, subs, members, stripH: stripHeight(price.tradeRows), dataPrice: useCandle ? vm : useCurves ? "curves" : vm === "vwap" ? "vwap" : "closes" };
 }
 function chartObj(t) {                             // THE CHART OF A SUBJECT: made once, kept while listed - its block, its picture's view, its cursor's view
   let ch = _charts.get(t);
@@ -4783,6 +4785,13 @@ function chartObj(t) {                             // THE CHART OF A SUBJECT: ma
   ch.cursor = uiView("cursor " + t, () => ({ cm: cursorMoment(), P: ch.view.vmc.value }), C => afterLayout("cursor " + t, () => { const r = ch.box.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }, () => drawCursor(ch, C)));   // THE CURSOR LINE (after its chart's paint): moved when the moment moves, placed again when the picture changed
   return ch;
 }
+function shareTheArea() {
+  const blocks = [...$("stockBody").children].filter(e => e.classList.contains("cpane")), shared = blocks.filter(e => e.classList.contains("shared")), tot = shared.reduce((t2, e) => t2 + (+e.style.flexGrow || 0), 0);
+  for (const e of blocks) {
+    const strip = (e._ch && e._ch.stripH) || 0, f = tot ? (+e.style.flexGrow || 0) / tot : 0;
+    e.style.minHeight = e.classList.contains("shared") && strip ? "calc(" + (100 * f).toFixed(3) + "% + " + strip + "px)" : "";
+  }
+}
 function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PICTURE ALONE: the header, the height, the panes - plotPane per pane, the candle click and the pin bound here (a handler is the view's)
   if (!P) { return; }
   if (ch.hdrHtml !== P.hdr) { ch.hdrHtml = P.hdr; ch.hdr.innerHTML = P.hdr; }
@@ -4804,6 +4813,9 @@ function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PIC
     return svg;
   });
   layoutChartPanes(ch, P.weights);                  // the structure first: the panes' shares set before any is measured (they were plotted first, then moved: a second pass)
+  ch.stripH = P.stripH || 0;
+  ch.price.style.setProperty("--strip", ch.stripH + "px");
+  shareTheArea();                                  // ...and its block by the same
   afterLayout("chart " + ch.t, () => chartMeasure(ch), () => {
     const tp0 = performance.now();
     ch.px = plotPane(ch.price, P.a, P.b, Object.assign({}, P.price, { onBarClick: pinCb }));
@@ -4965,6 +4977,7 @@ uiView("the chart list", () => {                     // THE LIST'S VIEW: the hea
     ch.box.classList.toggle("shared", V.shared); ch.box.classList.toggle("lead", isLead);
     if (ch.price.id !== (isLead ? "priceChart" : "")) { ch.price.id = isLead ? "priceChart" : ""; ch.vol.id = isLead ? "volChart" : ""; }   // the lead chart's panes carry the page's names: the y-lock, the ring and the suite read them there
   });
+  shareTheArea();                                  // the blocks placed (one gone, one come, shared or stacked): their shares again
   $("stockRange").innerHTML = V.range;
 });
 uiView("the chart's wait", () => {                  // WHAT THE LEAD CHART WAITS FOR: its series' loads in flight, read from what each was asked - the bar ticks itself
