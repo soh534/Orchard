@@ -1118,6 +1118,7 @@ class Reads:
         self.kind = u.get("kind")
         self.names = [t for t in names if not str(t).startswith(_sel().GROUP_SIGN)]
         self._at = Memo(64)                                         # every stage of every piece reads at the same few moments
+        self._what = None                                           # what the rule reads, as a key (_kept_by)
         self._first = self._reach = None                            # the world's first moment and the laid cells' end, read once: one world for the run
 
     @staticmethod
@@ -1146,11 +1147,32 @@ class Reads:
         self.opaque = True
         return None
 
-    def _column(self, at):
-        """Everything every piece's identity needs at the moment `at`, read once: {size: (its candles' rows by name, the matrix)}, and the sets' identities."""
-        hit = self._at.get(at)
-        if hit is not None:
-            return hit
+    def _kept_by(self, at):
+        """WHAT THE IDENTITIES AT THE MOMENT `at` ARE KEPT BY ACROSS RUNS (2026-11-06: each run read every moment again - a name whose life ended keeps
+        its newest stage at its own end, so a run over the S&P read 99 moments, 0.9 s, for what no candle had moved): what the rule reads, the moment,
+        the world (its facts and memberships: its version) and the version of what holds each size the read touches (world.holder_version, written
+        last at every laying). Read before the cells it keys (_moment), so what is kept under it is never older than it. () past where the world
+        holds a size: the store's candles under way, read for the run alone. What no cube holds is read from the store, whose rewrites of what it
+        held are the fix log's (kept.holds), as for every file a piece read."""
+        import dataset_query as dq
+        import world as W
+        ds = dq._load()
+        sizes = sorted(set(self.sizes) | {s for _k, s in self.sets})
+        if any(at > W.laid_through(ds, s) for s in sizes):
+            return ()
+        if self._what is None:
+            self._what = hashlib.blake2b(repr((self.names, self.others, self.sizes, sorted(self.sets), self.kind, self.opaque)).encode("utf-8"), digest_size=16).digest()
+        return (self._what, at, ds["mtime"], tuple(W.holder_version(ds, s) for s in sizes))
+
+    def _moment(self, at):
+        """The moment `at` for this run: [what it is kept by, the read (_read_column) or None until a piece's identity needs it] - one entry, so the read is never older than its key."""
+        got = self._at.get(at)
+        if got is None:
+            got = self._at.put(at, [self._kept_by(at), None])
+        return got
+
+    def _read_column(self, at):
+        """Everything every piece's identity needs at the moment `at`: {size: (its candles' rows by name, the matrix)}, the sets' identities, the places in the universe."""
         import candles as _c
         import dataset_query as dq
         import numpy as np
@@ -1174,7 +1196,7 @@ class Reads:
             by_t = {m_["t"]: i for i, m_ in enumerate(ds["recs"])}
             k_d = int(np.searchsorted(ds["matrix"]["ends"], at, side="right"))
             member = {t: (mem[by_t[t], :k_d].tobytes() if t in by_t else b"") for t in m0.ids}
-        return self._at.put(at, (rows, repr(sets).encode("utf-8"), member, ds["mtime"] if self.opaque else None))
+        return (rows, repr(sets).encode("utf-8"), member, ds["mtime"] if self.opaque else None)
 
     def first(self):
         """The world's first moment: where a piece's history begins."""
@@ -1217,8 +1239,15 @@ class Reads:
         return h.hexdigest()
 
     def of(self, name, at):
-        """The identity of what `name`'s run read before the moment `at`."""
-        rows, sets, member, world = self._column(int(at))
+        """The identity of what `name`'s run read before the moment `at`: kept across runs by what that read is kept by (_kept_by)."""
+        got = self._moment(int(at))
+        kept = got[0] + (name,) if got[0] else None
+        hit = _IDS.get(kept) if kept else None
+        if hit is not None:
+            return hit
+        if got[1] is None:
+            got[1] = self._read_column(int(at))
+        rows, sets, member, world = got[1]
         h = hashlib.blake2b(sets, digest_size=16)
         h.update(repr(world).encode("utf-8"))
         for size in self.sizes:
@@ -1229,7 +1258,10 @@ class Reads:
                     h.update(ids[i].tobytes())
         if member is not None:
             h.update(member.get(name, b""))
-        return h.hexdigest()
+        return _IDS.put(kept, h.hexdigest()) if kept else h.hexdigest()
+
+
+_IDS = Memo(65536)                                # the pieces' identities, across runs: (what the rule reads, the moment, the world's and its holders' versions, the name) -> Reads.of (memo.py: the request threads share it)
 
 
 def piece_key(rule, name, res):
@@ -1267,18 +1299,32 @@ def _rig_reads(chk):
              "sell": [{"while": [{"src": "close~s/%s" % size, "what": "below", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
     ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
               "sell": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
-    saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through)
+    saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version)
+    read = [0]                                                      # the cells the pieces' identities read, in the last run
 
-    def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True):
+    def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True, at_=at, during=None):
         M_ = member0 if member is None else member
-        mk = W.hand(names, st, en, cols or base(), M_, size)
-        W.matrix = lambda ds, kind, floor, size_, a, b, parts, ids=None, flow=False: mk(ds, kind, floor, size_, a, b, parts, ids if ids is not None else None)
+        world = {"cols": cols or base()}
+
+        def mk(ds, kind, floor, size_, a, b, parts, ids=None, flow=False):
+            read[0] += 1
+            got = W.hand(names, st, en, world["cols"], M_, size)(ds, kind, floor, size_, a, b, parts, ids)
+            if during is not None:                                  # a laying lands while the run reads: the cells and their record move under it
+                world["cols"] = during
+            return got
+        W.matrix = mk
         W.members_of = lambda ds, kind, floor: M_
-        dq._load = lambda: {"matrix": {"starts": st, "ends": en}, "mtime": version, "recs": [{"t": t_} for t_ in names]}
+        dq._load = lambda: {"matrix": {"starts": st, "ends": en}, "mtime": (version, M_.tobytes()), "recs": [{"t": t_} for t_ in names]}   # a world built again: its facts and memberships with it
+        W.holder_version = lambda ds_, size_: repr({f: v.tolist() for f, v in world["cols"].items()})                                    # the cube's record, written last at every laying: it follows its cells
         _c.known_by = lambda t: (int(t), stamp)
         W.laid_through = (lambda ds_, size_: int(en[10])) if held else saved[4]   # the cube's end, or the world's own answer where no cube holds the size
         R = Reads(rule, ["A", "B"], size)
-        return {t_: R.of(t_, at) for t_ in ("A", "B")}, R.whole(int(en[-1]))
+        read[0] = 0
+        got = {t_: R.of(t_, at_) for t_ in ("A", "B")}
+        n_ = read[0]
+        whole = R.whole(int(en[-1]))
+        read[0] = n_
+        return got, whole
     try:
         p0, w0 = ids(plain)
         p_slots, w_slots = ids(dict(plain, slots=5))
@@ -1309,8 +1355,22 @@ def _rig_reads(chk):
         _p, w_first = ids(plain, moved(1, 0), held=False)
         chk("...AT A SIZE NO CUBE HOLDS, by the world's own answer (the end of its last candle): a piece is kept that far, a rebuild moves nothing, and any candle moving moves the whole run's identity, the newest too",
             reach_none == int(en[-1]) and w_rebuilt == w_none and w_last != w_none and w_first != w_none, (reach_none, w_none, w_last))
+        p1, _w = ids(plain)
+        n_again = read[0]
+        p2, _w = ids(plain, version="laid again")
+        chk("KEPT ACROSS RUNS (2026-11-06: a run over the S&P read 99 moments, 0.9 s, every run): a second run at a moment on the same world reads no cell, and a world laid again is read again and says the same",
+            p1 == p0 and n_again == 0 and p2 == p0 and read[0] > 0, (n_again, read[0]))
+        ids(plain, at_=int(en[11]))
+        _p, _w = ids(plain, at_=int(en[11]))
+        chk("...a moment past where the world holds a size is read by every run", read[0] > 0, read[0])
+        ids(plain, moved(0, 5), version="laying", during=moved(0, 6))
+        p_next, _w = ids(plain, moved(0, 6), version="laying")
+        p_fresh, _w = ids(plain, moved(0, 6), version="read fresh")
+        p_was, _w = ids(plain, moved(0, 5), version="read fresh")
+        chk("...A LAYING LANDING WHILE A RUN READS: what that run read is kept by the world as it stood when it began, so the next run, on the world laid, reads it again - never the cells read before it under the record written after",
+            p_next == p_fresh and p_next["A"] != p_was["A"], (p_next, p_fresh, p_was))
     finally:
-        W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through = saved
+        W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version = saved
 
 
 def _rig_end(cal, d):

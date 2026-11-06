@@ -840,6 +840,21 @@ def _holder(ds, size):
     return None if C is None else (C["cube"], C["row"], C["laid"], C["starts"], C["ends"], int(C["reach"]))
 
 
+def holder_version(ds, size):
+    """THE VERSION OF WHAT HOLDS A SIZE'S CANDLES in the world `ds` (2026-11-06), beside _holder: the world's own at the kept size, the universes'
+    cube's record at any other - each written last, after the cells, at every laying (the matrix continued in place, keep_cube) - so a read of
+    what the world holds at that size may be kept across reads by it. None where no cube holds the size: its candles are the store's."""
+    mx = ds.get("matrix")
+    if mx is None or mx.get("cube") is None:
+        return None
+    if size == mx["size"]:
+        return ("the matrix", ds["mtime"])
+    try:
+        return ("the universes' cube", fileio.stat(cube_json(size)).st_mtime)
+    except FileNotFoundError:
+        return None
+
+
 def laid_through(ds, size):
     """HOW FAR THE WORLD HOLDS THE CANDLES OF A SIZE (2026-11-04, THE NEWEST CANDLE HAS ONE VERSION): the end of what its cube has laid; a size no cube holds yet, the end of the world's last candle. A fact of this world: what it has read, never a claim that the vendor is done."""
     H = _holder(ds, size)
@@ -1637,7 +1652,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     first_open = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
     if a < first_open < b:                                                      # the final candles kept under their own key, the rest built for the ask - read as one (Joined)
         return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow))
-    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], stamp)   # the reply the candles the store can still write were read from
+    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], holder_version(ds, size), stamp)   # the cube it views (a new lay is a new file: a view of the old one is never served for it), and the reply the candles the store can still write were read from
     hit = _KEPT.get(key)
     if hit is not None:
         return hit
@@ -2746,6 +2761,9 @@ def _rig_selftest():
             _cn.rows, G["JSON_EVERY"] = rows_plain, every_was
         C6 = cube_of(hour)
         reach6 = int(np.searchsorted(C6["ends"], C6["reach"], side="right")) - 1
+        VN6 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B", "L", "N"])
+        chk("A VIEW IS KEPT BY THE CUBE IT VIEWS (2026-11-06): the same ask on the same world once a new lay stands is a view of the new file, never the kept view of the old one (which would also hold the old file from its sweep)",
+            VN6 is not VN and VN6.view and str(VN6._cube.filename).endswith(C6["file"]) and str(VN._cube.filename).endswith(C5["file"]), (VN6 is VN, getattr(VN6._cube, "filename", None)))
         # A LAY SURVIVES A RESTART: stopped after its first rows, started again; what it had finished is not read again
         class _Restart(Exception):
             pass
