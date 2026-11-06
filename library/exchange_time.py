@@ -28,9 +28,9 @@ Run: python exchange_time.py"""
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import bisect
 import datetime as dt
-import functools
 import os
 import sys
+import threading
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
@@ -62,6 +62,9 @@ def et(date, hhmm, ss=0):
     return inst(dt.datetime(y, m, d, hh, mm, ss, tzinfo=ET))
 
 
+_XNYS, _XNYS_LOCK = [], threading.Lock()          # the process's one New York calendar (Calendar.xnys), and the lock its one build is made under
+
+
 class Calendar:
     """The exchange's sessions: dates (ISO), open and close moments (nanoseconds), in order."""
 
@@ -75,13 +78,18 @@ class Calendar:
         self._part_arrays = None
 
     @staticmethod
-    @functools.lru_cache(maxsize=1)
     def xnys():
-        """The New York Stock Exchange's sessions from 2000 (the exchange_calendars package: holidays and early closes)."""
-        import exchange_calendars as xc
-        cal = xc.get_calendar("XNYS", start="2000-01-01")
-        sch = cal.schedule
-        return Calendar([(s.strftime("%Y-%m-%d"), inst(r["open"]), inst(r["close"])) for s, r in sch.iterrows()])
+        """The New York Stock Exchange's sessions from 2000 (the exchange_calendars package: holidays and early closes). ONE BUILD PER PROCESS
+        (2026-11-07: a new release's compute child took the page's three first asks at once and each built its own - a functools cache does
+        not hold a second caller while the first builds - 1.1 to 1.9 s of the package's own work apiece with no cancellation point in it, so
+        their cancels waited 5.6 s): the first caller builds it under the lock and every other waits for that build. A serving process builds
+        it at its start (serve._warm_world), never inside an ask."""
+        with _XNYS_LOCK:
+            if not _XNYS:
+                import exchange_calendars as xc
+                sch = xc.get_calendar("XNYS", start="2000-01-01").schedule
+                _XNYS.append(Calendar([(s.strftime("%Y-%m-%d"), inst(r["open"]), inst(r["close"])) for s, r in sch.iterrows()]))
+            return _XNYS[0]
 
     def has(self, date):
         return date in self._ix
@@ -823,6 +831,18 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
+    import subprocess
+    once = subprocess.run([sys.executable, "-c", "import sys, threading; sys.path.insert(0, %r)\n"
+                           "import exchange_calendars as xc, exchange_time as XT\n"
+                           "built, was = [], xc.get_calendar\n"
+                           "xc.get_calendar = lambda *a, **k: (built.append(1), was(*a, **k))[1]\n"
+                           "got = []\n"
+                           "ths = [threading.Thread(target=lambda: got.append(XT.Calendar.xnys())) for _ in range(4)]\n"
+                           "[t.start() for t in ths]; [t.join() for t in ths]\n"
+                           "print(len(built), len(got), len({id(c) for c in got}))" % os.path.dirname(os.path.abspath(__file__))],
+                          capture_output=True, text=True, timeout=300).stdout.split()
+    chk("ONE CALENDAR PER PROCESS (2026-11-07): four threads asking a fresh process for it at once - one build, the same calendar for all four (a functools cache built it once per caller)",
+        once == ["1", "4", "1"], once)
     cal = Calendar.xnys()
     chk("the calendar: 2018-05-09 opens 09:30 and closes 16:00 exchange time; 2025-11-28 closes early at 13:00 and its market-on-close cutoff is 12:50; 2025-12-25 is no session",
         wall(cal.open("2018-05-09")) == "2018-05-09 09:30" and wall(cal.close("2018-05-09")) == "2018-05-09 16:00" and wall(cal.close("2025-11-28")) == "2025-11-28 13:00"

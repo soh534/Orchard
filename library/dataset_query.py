@@ -25,6 +25,7 @@ import fileio
 import json
 import struct
 import sys
+import threading
 import time
 from memo import Memo
 from pathlib import Path
@@ -48,6 +49,7 @@ LOOK = 63          # trailing sessions for the dollar-volume median
 MIN_OBS = 30       # need this many observed sessions to judge liquidity
 
 _ds = {"mtime": None}
+_LOAD_LOCK = threading.Lock()                      # one load of the world at a time in this process (_load_full)
 _WORLDS = Memo(6)                                  # (dataset mtime, moment) -> the world as of that moment (a few kept; memo.py: the request threads share it)
 
 
@@ -363,11 +365,27 @@ def _cut_as_before(full, t):
 def _load_full():
     """Load (or reload on change) the world: the facts (world.load_facts) and the matrix of the world set at SIZE (world.load_matrix,
     memory-mapped). A change of either starts every cache afresh (each world keeps its own). Before the matrix is built (a cold machine,
-    or the facts just rebuilt) the facts alone load: every identity read answers, a read of cells says the matrix is not built."""
-    global _ds
+    or the facts just rebuilt) the facts alone load: every identity read answers, a read of cells says the matrix is not built. ONE LOAD AT A
+    TIME (2026-11-07, the calendar's lesson: callers arriving at once each built their own copy of a process-wide fact): a caller arriving
+    during another's load waits for it, its cancel acting while it waits, and reads what that load made."""
     mt = _world.version(SIZE, SET)
     if _ds.get("mtime") == mt:
         return _ds
+    import derivations as _dv
+    while not _LOAD_LOCK.acquire(timeout=0.05):
+        _dv.check()
+    try:
+        mt = _world.version(SIZE, SET)
+        if _ds.get("mtime") == mt:                               # a load that ended while this caller waited made it
+            return _ds
+        return _loaded(mt)
+    finally:
+        _LOAD_LOCK.release()
+
+
+def _loaded(mt):
+    """The world at its version mt, loaded now (under _LOAD_LOCK)."""
+    global _ds
     facts, mx = _world.load_world(SIZE, SET)                     # ONE VERSION (2026-10-14): the cube with the facts it was built from - a newer facts.json landing before its cube is the builder's business, never a reader's refusal
     import derivations as _dv                                    # a cancelled ask stops inside a cold load too (the gate's server: a cancel waited out the world's load, stamped seconds late)
     recs = []
@@ -816,12 +834,61 @@ def last_close(ticker):
     return close_asof(ticker, _load()["dates"][-1])
 
 
+def _rig_one_load(fails):
+    """ONE LOAD OF THE WORLD AT A TIME (2026-11-07): the load itself stood in for (_loaded: counted, 0.6 s), the real _load_full around it -
+    three callers at once: the first loads, a second whose ask is cancelled while it waits stops at its cancel, a third waits and reads what
+    the first loaded."""
+    import threading
+    import derivations as _dv
+    global _ds, _loaded
+    was = (_world.version, _loaded, _ds)
+    loads, out = [], {}
+
+    def load_slowly(mt):
+        global _ds
+        loads.append(mt)
+        time.sleep(0.6)
+        _ds = {"mtime": mt, "loaded by": threading.current_thread().name}
+        return _ds
+
+    def ask(name, job=None):
+        _dv.bind(job)
+        t0 = time.perf_counter()
+        try:
+            out[name] = ("read", _load_full(), time.perf_counter())
+        except _dv.JobCancelled:
+            out[name] = ("stopped by its cancel", None, time.perf_counter())
+        finally:
+            _dv.bind(None)
+    try:
+        _world.version, _loaded, _ds = (lambda size, set_name=None: "the rig's version"), load_slowly, {"mtime": None}
+        ths = [threading.Thread(target=ask, args=("first",), name="first"), threading.Thread(target=ask, args=("cancelled", "rig-load"), name="cancelled"),
+               threading.Thread(target=ask, args=("third",), name="third")]
+        ths[0].start()
+        time.sleep(0.05)
+        ths[1].start(); ths[2].start()
+        time.sleep(0.1)
+        cancelled_at = time.perf_counter()
+        _dv.cancel_job("rig-load")
+        for t in ths:
+            t.join()
+        ok = (len(loads) == 1 and out["first"][0] == "read" and out["third"][0] == "read" and out["third"][1] is out["first"][1]
+              and out["cancelled"][0] == "stopped by its cancel" and out["cancelled"][2] - cancelled_at <= 0.2)
+        if not ok:
+            fails.append("ONE LOAD OF THE WORLD AT A TIME: one load for three callers, the third reading the first's world, the cancelled waiter stopped "
+                         "within 0.2 s of its cancel: %s loads, %s" % (len(loads), {k: (v[0], round(v[2] - cancelled_at, 3)) for k, v in out.items()}))
+    finally:
+        _world.version, _loaded, _ds = was
+        _dv._progdone("rig-load")
+
+
 def _selftest():
     """THE ONE READ, rigged in memory over a matrix of two names and a week (no file): the cells the one accessor gives (every known
     split applied), the world as of a moment putting them back in that moment's units (a factor of 1.35 trillion - MULN's seven reverse
     splits - held); no value = NaN / None; value() is series() for one slot; member_closes masks by the universe; the wire carries series'
     values; the as-of world's calendar, labels and releases cut at the moment. Answers known by construction."""
     fails = []
+    _rig_one_load(fails)
     F = ["px", "o", "h", "l", "vol", "vw"]
     cal = XT.Calendar.xnys()
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
