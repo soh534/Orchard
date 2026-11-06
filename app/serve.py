@@ -138,6 +138,60 @@ def from_others(line):
 _ASK_SEQ = itertools.count(1)
 _SLO = {}
 _SLO_LOCK = Lock()
+_LIVES = {}                                    # a page life -> its browser, as its ring frames say (POST /ring?browser=&page=)
+_OPENS_LOCK = Lock()
+
+
+def _opens_file():
+    import paths as _pt
+    return _pt.STATE / "opens.json"
+
+
+def _open_note(job, path):
+    """THE PAGE OPENS, AS THE SERVER SAW THEM (2026-11-07: a release is not fit until it answers what the page asks when it
+    opens - the page marks those asks X-Page-Open): each browser's newest open - its page life, when it began, the asks that showed the view it
+    restored (their job left off) - kept in the instance's state across releases (opens.json), so the next release's warm asks them first. A
+    page life is known from its own job (the page names each ask's job by its life: a prefix, the life, a count) and its browser from its ring
+    frames; an ask whose life no frame has named yet is kept under its job's head until one does (_life_named)."""
+    head = (job or "").rsplit("-", 1)[0]
+    if not head:
+        return
+    life = next((l_ for l_ in sorted(_LIVES, key=len, reverse=True) if l_ and head.endswith(l_)), None)
+    key, mark = (_LIVES[life], life) if life else ("life " + head, head)
+    bare = re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", path).replace("?&", "?")
+    with _OPENS_LOCK:
+        try:
+            opens = fileio.read_json(_opens_file())
+        except (OSError, ValueError):
+            opens = {}
+        o = opens.get(key)
+        if o is None or o.get("life") != mark:
+            o = opens[key] = {"life": mark, "at": round(time.time(), 3), "asks": []}
+        if bare not in o["asks"]:
+            o["asks"].append(bare)
+            fileio.write_json(_opens_file(), opens)
+
+
+def _life_named(browser, life):
+    """A ring frame names a page life's browser: the asks kept under a job's head that ends with the life move to its browser, as its newest open."""
+    if not browser or not life or _LIVES.get(life) == browser:
+        return
+    _LIVES[life] = browser
+    with _OPENS_LOCK:
+        try:
+            opens = fileio.read_json(_opens_file())
+        except (OSError, ValueError):
+            return
+        moved = [k for k in opens if k.startswith("life ") and k[5:].endswith(life)]
+        if not moved:
+            return
+        o = {"life": life, "at": min(opens[k]["at"] for k in moved), "asks": []}
+        for k in moved:
+            o["asks"] += [p_ for p_ in opens.pop(k)["asks"] if p_ not in o["asks"]]
+        opens[browser] = o
+        fileio.write_json(_opens_file(), opens)
+
+
 _RECENT = collections.deque(maxlen=4000)       # (when, the path) of what the page asked here: what a new version reads before it takes the port (landing.replay)
 _RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye")
 
@@ -1030,6 +1084,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
         if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Machine") and not self.path.startswith(_RECENT_NOT):
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
+            if self.headers.get("X-Page-Open"):
+                from urllib.parse import urlparse as _upo, parse_qs as _pqo
+                _open_note((_pqo(_upo(self.path).query).get("job") or [""])[0], self.path)
         sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
         self._ask_at, self._ask_split = time.time(), None
@@ -1302,6 +1359,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            _life_named(q.get("browser", ""), q.get("page", ""))
             try:
                 name = _ring.write(q.get("browser", ""), self._body, page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0])
                 self._reply(json.dumps({"name": name}).encode(), code=200)
@@ -3219,6 +3277,47 @@ def _selftest():
         _CHILD_PORTS.pop("candles", None)
         hand_child.shutdown()
         named.shutdown()
+    import gzip as _gz
+    import landing as _landing_mod
+    opens_srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=opens_srv.serve_forever, daemon=True).start()
+    _opens_file().unlink(missing_ok=True)
+    _LIVES.clear()
+
+    def _frame(browser, life):
+        c_ = http.client.HTTPConnection("127.0.0.1", opens_srv.server_address[1], timeout=10)
+        c_.request("POST", "/ring?browser=%s&page=%s" % (browser, life), body=_gz.compress(json.dumps({"window": {"boot": True}}).encode()), headers={"Content-Type": "application/octet-stream"})
+        c_.getresponse().read()
+        c_.close()
+
+    def _asked(path, opening=True):
+        c_ = http.client.HTTPConnection("127.0.0.1", opens_srv.server_address[1], timeout=30)
+        c_.request("GET", path, headers={"X-Page-Open": "1"} if opening else {})
+        c_.getresponse().read()
+        c_.close()
+    try:
+        _frame("laptop", "abc123")
+        _asked("/window?set=sp500&job=jabc123-1")
+        _asked("/vocab?subjects=1&job=lzabc123-2")
+        _asked("/saved?job=jabc123-3", opening=False)
+        first = fileio.read_json(_opens_file())
+        _frame("laptop", "def456")
+        _asked("/window?set=world&job=jdef456-1")
+        _asked("/vocab?subjects=1&job=lzzz9999-1")
+        before_named = sorted(fileio.read_json(_opens_file()))
+        _frame("desktop", "zz9999")
+        after = fileio.read_json(_opens_file())
+        warm_reads = _landing_mod.the_page_opens()
+    finally:
+        opens_srv.shutdown()
+    chk("THE PAGE OPENS (2026-11-07: a release is fit only once it answers what the page asks when it opens): each browser's newest open, its marked asks alone "
+        "with their job left off; a new page life replaces the browser's older open; an ask whose life no frame has named yet waits under its job and moves "
+        "to its browser when one does; the warm asks exactly those",
+        first == {"laptop": {"life": "abc123", "at": (first.get("laptop") or {}).get("at"), "asks": ["/window?set=sp500", "/vocab?subjects=1"]}}
+        and before_named == ["laptop", "life lzzz9999"] and (after.get("laptop") or {}).get("asks") == ["/window?set=world"] and (after.get("desktop") or {}).get("asks") == ["/vocab?subjects=1"]
+        and sorted(after) == ["desktop", "laptop"]
+        and warm_reads == [("open", "desktop's page open", "/vocab?subjects=1"), ("open", "laptop's page open", "/window?set=world")],
+        (first, before_named, after, warm_reads))
     import paths as _pt
 
     class _BusyChild(Handler):
