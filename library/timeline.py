@@ -922,42 +922,39 @@ def _selftest():
     gap = TapeSource({"T": [(DAY, days[:2] + days[3:5])]})                         # 2 January .. 5 January with the 4th never come
     wk = Door(Clock(midnight(dates[3]) + 7 * 24 * 3600 * XT.NS), Asked({"T": [(DAY, days[:2])]}, k3, 0), cal).candles("T", "1W")
     chk("a week whose last days the data never reached is not known, its end long past", len(wk) == 0 and len(Door(Clock(midnight(dates[4])), gap, cal).candles("T", "1W")) == 1)
-    # THE ENGINE READS THE WORLD WHEREVER IT HOLDS THE CANDLE (2026-11-06, THE NEWEST CANDLE HAS ONE VERSION): on the machine's real world, a name's series
-    # through every source a run is given - the store, cut at the world's last candle, with the universes' lines, under a basket's line, served
-    # beside lines - equals the one accessor's (candles.rows: what the chart and the map read), every candle and field
-    import dataset_query as dq_
+    # THE ENGINE READS THE WORLD WHEREVER IT HOLDS THE CANDLE; HOW FAR THE DATA REACHES STAYS THE RECORDS' WORD (2026-11-06, THE NEWEST CANDLE HAS ONE
+    # VERSION): a hand world holding the first four trading days at other numbers (the tape's + 1000: a rewrite the world took and the records did not),
+    # its records the tape's - the fourth seen up to 16:30 (early) or past its midnight (late)
     import basket_strategy as BS_
-    import world as W_
-    ds_ = dq_._load()
-    end_ = int(ds_["matrix"]["ends"][-1])
-    sids = [t for t in ("AAPL@2018-01-02", "MSFT@2018-01-02", "BRK-B@2018-01-02", "TSLA@2018-01-02") if W_.held_rows(ds_, t, "1D", None, end_, SESSION) is not None]
-    differ = []
-    for size in ("1D", "1h"):
-        for sid in sids:
-            want = _c().rows(sid, size, None, end_)
-            cut = lambda: Truncated(StoreSource(), cal, end_)
-            for label, src in (("cut", cut()), ("with lines", WithLines(cut())), ("a basket's line beside", BS_.LineSource(cut(), "LINE", [])), ("served", BS_.Served(cut(), {}))):
-                s_ = _Series(src, sid, size, cal)
-                s_.extend(end_)
-                if not (len(s_.cols["start"]) == len(want["start"]) and all(np.array_equal(s_.cols[f], want[f], equal_nan=True) for f in ("start", "end", "o", "h", "l", "c", "v", "vw", "n"))):
-                    differ.append((size, sid, label))
-    chk("THE ENGINE READS THE WORLD WHEREVER IT HOLDS THE CANDLE: a series through every source a run is given equals the one accessor's, every candle and field (%d names, two sizes)" % len(sids),
-        sids and not differ, differ[:4])
+    base_ = _Series(TapeSource({"T": [(DAY, days)]}), "T", DAY, cal)
+    base_.extend(midnight(dates[-1]))
+    wcols = {f: base_.cols[f][:4].copy() for f in base_.cols}
+    for f in ("o", "h", "l", "c"):
+        wcols[f] = wcols[f] + 1000.0
+    wcols["ok"] = np.ones(4, dtype=bool)
 
-    class RecordsAlone(StoreSource):                     # the store's records with nothing of the world's: how far the data reaches is theirs alone
+    class Held(Asked):
         def held(self, name, size, t0, t1):
-            return None
-    unknown = []
-    for cut_ in (end_, end_ - 10 * 3600 * XT.NS - 1800 * XT.NS):
-        for size in ("1D", "1h"):
-            for sid in sids:
-                a_, b_ = _Series(Truncated(StoreSource(), cal, cut_), sid, size, cal), _Series(Truncated(RecordsAlone(), cal, cut_), sid, size, cal)
-                a_.extend(cut_)
-                b_.extend(cut_)
-                if not (np.array_equal(a_.cols["ok"], b_.cols["ok"]) and a_.known(cut_) == b_.known(cut_)):
-                    unknown.append((size, sid, cut_, a_.known(cut_), b_.known(cut_)))
-    chk("...AND HOW FAR THE DATA REACHES STAYS THE RECORDS' WORD: what a run knows through the world is what the records alone say it reaches, at the world's last candle and inside its newest day (the world holds what a candle is, never that the vendor is done)",
-        sids and not unknown, unknown[:4])
+            on = (wcols["start"] >= (wcols["start"][0] if t0 is None else int(t0))) & (wcols["end"] <= (wcols["end"][-1] if t1 is None else int(t1)))
+            return ({f: v[on] for f, v in wcols.items()}, int(wcols["end"][on][-1])) if on.any() else None
+    seen_late = lambda: Held({"T": [(DAY, days)]}, k3, midnight(dates[3]) + half_hour)
+    end_all = midnight(dates[-1])
+    s_w = _Series(seen_late(), "T", DAY, cal)
+    s_w.extend(end_all)
+    chk("THE ENGINE READS THE WORLD WHEREVER IT HOLDS THE CANDLE: the four days the world holds are its numbers, the days after them the records'",
+        s_w.cols["c"][:4].tolist() == wcols["c"].tolist() and s_w.cols["c"][4:].tolist() == base_.cols["c"][4:].tolist(), s_w.cols["c"].tolist())
+    knew = lambda src_: [r["date"] for r in Door(Clock(at_noon.now), src_, cal).candles("T", DAY)][-1]
+    chk("...AND HOW FAR THE DATA REACHES STAYS THE RECORDS' WORD: the fourth day held by the world, its record seen only to 16:30 - at noon the next day a run knows the third day last, as the records alone say; seen past its midnight, the fourth",
+        knew(Held({"T": [(DAY, days)]}, k3, cal.close(dates[3]) + half_hour)) == dates[2] and knew(seen_late()) == dates[3])
+    wrapped = (("with lines", WithLines(seen_late())), ("a basket's line beside", BS_.LineSource(seen_late(), "LINE", [])), ("served", BS_.Served(seen_late(), {})),
+               ("cut at a moment", Truncated(seen_late(), cal, end_all)))
+    differ = []
+    for label, src_ in wrapped:
+        s_ = _Series(src_, "T", DAY, cal)
+        s_.extend(end_all)
+        if s_.cols["c"].tolist() != s_w.cols["c"].tolist() or s_.cols["ok"].tolist() != s_w.cols["ok"].tolist():
+            differ.append(label)
+    chk("...through every source a run is given: with lines, a basket's line beside, served, cut at a moment - the same candles", not differ, differ)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
