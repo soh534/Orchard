@@ -1363,12 +1363,15 @@ const _chanErr = shallowReactive({});               // channel -> the server's o
 // stopped: dropped, never kept.
 // flight, its queue and its poll live in its own scope - no need, derivation or view can name them; what it serves is its API below and
 // the state it writes (_chanErr, the stores' entries). The pane an ask is for is the asking need's own (app/core.js: asking, needPane).
-const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer } = (() => {
+const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens } = (() => {
   let jobN = 0, taskN = 0, heavyN = 0, progTimer = null;   // the page life's job ids and task ids, the heavy asks in flight, the poll's timer
   const progW = new Map();                         // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
   const tasks = {};                                // channel -> { key, job, ctrl, promise, heavy, queued }
   const HEAVY = 5;                                 // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
   const queue = [];                                // heavy tasks waiting for a connection, in the order asked
+  let opening = false;                             // THE PAGE'S OPENING (2026-11-07, world's warm asks each browser's newest opening of both versions): from its view standing until it first rests - no ask in flight as a frame ends; every ask begun in it says so (X-Page-Open: 1)
+  function pageOpens() { opening = true; }
+  frameEnd(() => { if (opening && !Object.keys(tasks).length && !queue.length) { opening = false; } });
   const errOf = {};                                // channel -> the ask its error line answers: another ask on the channel takes the line down
   function newJob(prefix) { return prefix + _pageId + "-" + (++jobN); }   // a job id of this page life (the server binds it for the request's life)
   function progWatch(job, fn) { progW.set(job, fn); if (!progTimer) { progTimer = setTimeout(progPoll, 200); } }
@@ -1406,20 +1409,20 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     if (old) { taskCancel(channel); }
     if (channel in _chanErr && errOf[channel] !== key) { delete _chanErr[channel]; }
     const job = o.job || ("t" + _pageId + "-" + (++taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
-    const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: Date.now() };   /* url + since: the ring's frame names the asks in flight and their age */
+    const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: Date.now(), open: opening };   /* url + since: the ring's frame names the asks in flight and their age */
     let settle, fail;
     me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
     me.settle = settle;
     me.start = () => {
       if (heavy) { heavyN++; }
-      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
+      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
         .then(d => {
           if (tasks[channel] === me) { delete tasks[channel]; }
           if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
           settle((d && d.aborted) ? { aborted: true } : d);
         })
         .catch(e => { if (tasks[channel] === me) { delete tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
-        .finally(() => { if (heavy) { heavyN--; next(); } });
+        .finally(() => { if (heavy) { heavyN--; next(); } if (opening) { _schedule(); } });   // an ask of the opening ended: a frame, at whose end the page may rest (what its reply moved asks in it)
     };
     tasks[channel] = me;
     if (heavy && heavyN >= HEAVY) { me.queued = true; queue.push(me); }   // a connection for it later; a cancel meanwhile means it never goes out
@@ -1427,7 +1430,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     return me;
   }
   function taskLayer() { return { heavy: heavyN, queued: queue.slice(), tasks: { ...tasks } }; }   // the layer as it stands, read: the ring's frame and the suite's notes
-  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer };
+  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens };
 })();
 onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
 uiView("the panes' error lines", () => {          // EACH PANE'S ERROR LINE: the server's words for the asks its needs make now (AN ERROR TRAVELS UP UNTOUCHED AND IS SHOWN AT THE PANE THAT ASKED); the same words once
@@ -9334,7 +9337,6 @@ async function boot() {
     
   }).catch(() => {});
   await slotsLoad("1D");                                          // THE TRADING DAYS' SLOTS: every pane's default cursor size, and the Strategy pane's day grid until step 4c
-  if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window: the last six months the market traded, ending now (the suite waits for it)
   ((dd && dd.drawdowns) || []).forEach(ev => {                            // timeline drawdown ribbon: each episode's moments over the life's span
     const span = lifeEnd() - _life[0];
     const band = document.createElement("div");
@@ -9346,8 +9348,11 @@ async function boot() {
     tl.appendChild(band);
   });
   _checkDataStatus(); setInterval(_checkDataStatus, 180000);
-  flush();                                                        // the menus drawn from the set, for the view's picks to land in
+  flush();                                                        // the menus drawn from the set, for the view's picks to land in (no need runs yet: the page's view does not stand)
   loadView();
+  pageOpens();                                                    // its opening begins: every ask that shows the view, until the page first rests (X-Page-Open)
+  if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window, when the view kept none: the last six months the market traded, ending now (the suite waits for it)
+  viewStands();                                                   // the page's view stands: the needs ask what it requires
                                                       // treemap + chart up NOW — they don't need the watchlist extras
   // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
   // the S&P set, so QUERY their records from the one source (/members?names=) and fold into INSTR — the

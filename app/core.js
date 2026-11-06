@@ -160,6 +160,11 @@ function uiView(name, vmOf, draw) {                    // A VIEW: draw(vm) runs 
 }
 const _needPending = new Set();
 const NEEDS = new Set();
+// THE PAGE'S VIEW STANDS BEFORE ANYTHING IS ASKED (2026-11-07, talk: every reload booted into the default view, asked the map for it,
+// was kept): until then no need runs - each stays pending and runs at the first frame after viewStands(), on the view as restored.
+// The views draw meanwhile (the menus the restore lands its picks in); they ask nothing.
+let _viewStands = false;
+function viewStands() { _viewStands = true; _schedule(); }
 // A NEED OWNS ITS ASKS (2026-11-02, the page's rebuild, its eighth step): each run of a need records the channels it asked (or found
 // answered); an ask lives while some need asks it - a channel the last of its needs no longer asks is the page's to stop at once
 // (onUnasked), when that need runs, not at the end of a pass. Who asks what is state (ASKED: a channel -> the labels of its needs, the
@@ -197,6 +202,8 @@ function need(name, fn) {                            // A NEED: what the state r
   NEEDS.add(n); _needPending.add(n); _schedule();
   return n;
 }
+const FRAME_ENDS = [];                               // WHAT THE PAGE READS OF ITSELF AS A FRAME ENDS (every need asked, every view drawn): the task layer's rest
+function frameEnd(fn) { FRAME_ENDS.push(fn); }
 const FRAME_READS = [];                              // WHAT THE FRAME READS OF THE PAGE BEFORE IT DRAWS (a box's size): the layout's facts become state at the frame's start, whether or not the browser has said they changed
 function frameRead(fn) { FRAME_READS.push(fn); }
 function flush(budget) {                             // THE FRAME: the page's boxes read, the needs asked, then every pending view drawn, in the order asked; what one asks or draws for another runs in this flush too
@@ -210,12 +217,14 @@ function flush(budget) {                             // THE FRAME: the page's bo
   for (const f of FRAME_READS) { go(f); }
   perfPart("reads", performance.now() - tr);
   const tPass = performance.now();
-  for (let guard = 0; (_needPending.size || _pending.size) && guard < 100; guard++) {
-    const needs = [..._needPending]; _needPending.clear();
-    const tn = performance.now();
-    for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
-    tNeeds += performance.now() - tn;
-    if (_needPending.size) { continue; }
+  for (let guard = 0; ((_viewStands && _needPending.size) || _pending.size) && guard < 100; guard++) {
+    if (_viewStands) {                               // the needs first - once the page's view stands (viewStands)
+      const needs = [..._needPending]; _needPending.clear();
+      const tn = performance.now();
+      for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
+      tNeeds += performance.now() - tn;
+      if (_needPending.size) { continue; }
+    }
     const list = [..._pending].sort((p, q) => p.seq - q.seq); _pending.clear();
     for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
   }
@@ -240,6 +249,7 @@ function flush(budget) {                             // THE FRAME: the page's bo
     PERF.frames.push({ t: Date.now(), ms: Math.round(ms), needs: Math.round(tNeeds), parts: Object.fromEntries(Object.entries(C.parts).map(([k, v]) => [k, Math.round(v)])), fam, top: C.top.sort((p, q) => (q[0] + q[1]) - (p[0] + p[1])).slice(0, 5) });
     if (PERF.frames.length > PERF_KEEP) { PERF.frames.shift(); }
   }
+  for (const f of FRAME_ENDS) { go(f); }
   if (first) { throw first; }                        // AN ERROR TRAVELS UP UNTOUCHED: after the frame, to whoever asked for it (the page's error handler, the suite's catch)
 }
 function staleViews() {                             // A VIEW-MODEL IS NEVER STALE (the rig at the seam of state and screen): each live view's memoized view-model against one computed afresh from what it reads - a difference names a view reading something that is not state (its memo kept a value the page has left)
