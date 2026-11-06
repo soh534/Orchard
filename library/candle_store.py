@@ -935,22 +935,57 @@ def _fix_path(root=None):
     return _root(root) / "fixes.jsonl"
 
 
-_FIX_SEQ = {}                                     # str(log path) -> (its size in bytes, its entries)
+_FIX_SEQ = {}                                     # str(log path) -> [the handle held open on it, the bytes read through its last whole line, that line's bytes, its entries, the file it holds]
+_FIX_LOCK = threading.Lock()                      # the request threads share a log's one handle: its seek and read are one at a time
 
 
 def _fixes(root=None):
-    """The fix log's entries, in order: [{seq, size, scope, first, at}] - kept while the file's size is unchanged (it only grows)."""
+    """The fix log's entries, in order: [{seq, size, scope, first, at}]. THE LOG IS READ BY WHAT WAS APPENDED, THROUGH ONE HANDLE HELD OPEN
+    (2026-11-06: every piece of a run asks it, and the refresh appends about once a second. Parsed whole at each growth it cost 152 to 168 s of
+    a run over 693 names; and on this machine opening a file another process has just written waits about a quarter of a second at 6.4 MB,
+    unless the process already holds it open - read through a held handle, a growth costs 0.03 ms). The bytes after the last whole line read,
+    when the line read last still stands just before them; a log cut or rewritten under that line is read again from its start, and a line
+    still being written is read when its end has arrived. The handle stops no one (fileio.open_held): a log deleted, or another file at its
+    name, is read from that file's start. The entries are the same as a whole read's."""
     p = _fix_path(root)
-    try:
-        n = os.path.getsize(p)
-    except OSError:
-        return []
-    hit = _FIX_SEQ.get(str(p))
-    if hit is not None and hit[0] == n:
-        return hit[1]
-    out = [json.loads(line) for line in fileio.read_text(p).splitlines() if line.strip()]
-    _FIX_SEQ[str(p)] = (n, out)
-    return out
+    with _FIX_LOCK:
+        held = _FIX_SEQ.get(str(p))
+        try:
+            st = os.stat(p)
+        except OSError:
+            if held is not None:
+                _FIX_SEQ.pop(str(p))[0].close()
+            return []
+        if held is not None and held[4] != (st.st_ino, st.st_dev):
+            _FIX_SEQ.pop(str(p))[0].close()
+            held = None
+        if held is None:
+            fh_ = fileio.open_held(p)
+            fs_ = os.fstat(fh_.fileno())
+            held = _FIX_SEQ[str(p)] = [fh_, 0, b"", [], (fs_.st_ino, fs_.st_dev)]
+            if held[4] != (st.st_ino, st.st_dev):              # the name moved between the look and the open: the next ask opens it again
+                return []
+        n = st.st_size
+        fh, at, last, out = held[:4]
+        if n == at:
+            return out
+        if at and n > at:
+            fh.seek(at - len(last))
+            got = fh.read(n - at + len(last))
+            if got.startswith(last):
+                return _fixes_more(held, at, got[len(last):])
+        fh.seek(0)
+        held[1:4] = [0, b"", []]
+        return _fixes_more(held, 0, fh.read(n))
+
+
+def _fixes_more(held, at, got):
+    """The whole lines of `got`, read from byte `at` of the log, added to its entries - and where the next read begins."""
+    end = got.rfind(b"\n") + 1
+    if end:
+        whole = got[:end]
+        held[1:4] = [at + end, whole[whole.rfind(b"\n", 0, len(whole) - 1) + 1:], held[3] + [json.loads(line) for line in whole.decode("utf-8").splitlines() if line.strip()]]
+    return held[3]
 
 
 def log_fix(size, scope, first, root=None):
@@ -1693,6 +1728,57 @@ def _selftest():
     after, am = read("1m", "R", 0, END, A, S), read("1D", "A", 0, END, M, MS)
     chk("...unpinned, a security's file is brought up at its read and the market's by its refresh (the correction read and logged; the market's later session appended)",
         99.0 in list(after["c"]) and fix_seq(S) == seq0 + 1 and list(am["c"]) == [10.0, 11.5, 12.0, 13.0, 14.0], (list(after["c"]), list(am["c"])))
+    # THE LOG IS READ BY WHAT WAS APPENDED (2026-11-06): equal to a whole read of its whole lines however it grows, is cut or is rewritten
+    FL = td / "fixlog"
+    flp = _fix_path(FL)
+
+    def whole():                                             # what a whole read finds: every whole line
+        return [json.loads(x) for x in flp.read_bytes().decode("utf-8").split("\n")[:-1] if x.strip()] if flp.exists() else []
+    parsed = [0]
+    was_loads = json.loads
+
+    def counting(s_, *a_, **k_):
+        parsed[0] += 1
+        return was_loads(s_, *a_, **k_)
+    json.loads = counting
+    try:
+        for k_ in range(3):
+            log_fix("1m", "R%d" % k_, "2025-03-0%d" % (k_ + 3), FL)
+        c1 = _fixes(FL) == whole() and len(_fixes(FL)) == 3
+        parsed[0] = 0
+        log_fix("1m", "R3", "2025-03-06", FL)
+        log_fix("1D", "@market", "2025-03-07", FL)
+        was_open, opened = fileio.open_held, [0]
+        fileio.open_held = lambda *a_, **k_: (opened.__setitem__(0, opened[0] + 1), was_open(*a_, **k_))[1]
+        try:
+            got = _fixes(FL)
+        finally:
+            fileio.open_held = was_open
+        n_parsed = parsed[0]                                  # log_fix reads the log for its sequence too: each appended line parsed once, by whoever read first
+        c2 = n_parsed == 2 and opened[0] == 0 and got == whole() and len(got) == 5 and _FIX_SEQ[str(flp)][1] == flp.stat().st_size
+        with open(flp, "ab") as fh_:
+            fh_.write(b'{"seq": 6, "size": "1m", "sco')        # a line still being written
+        c3 = _fixes(FL) == whole() and len(_fixes(FL)) == 5
+        with open(flp, "ab") as fh_:
+            fh_.write(b'pe": "R4", "first": "2025-03-07", "at": 1.0}\n')
+        c4 = _fixes(FL) == whole() and len(_fixes(FL)) == 6 and _fixes(FL)[-1]["scope"] == "R4"
+        lines_ = flp.read_bytes().split(b"\n")
+        flp.write_bytes(b"\n".join(lines_[:2]) + b"\n")         # cut shorter
+        c5 = _fixes(FL) == whole() and len(_fixes(FL)) == 2
+        flp.write_bytes(b"".join(json.dumps({"seq": k_ + 1, "size": "1h", "scope": "Z%d" % k_, "first": "2025-03-03", "at": 2.0}).encode() + b"\n" for k_ in range(9)))   # rewritten longer, other lines
+        c6 = _fixes(FL) == whole() and [f_["scope"] for f_ in _fixes(FL)] == ["Z%d" % k_ for k_ in range(9)]
+        flp.unlink()                                          # deleted while this process holds it: the name goes at once
+        c7 = _fixes(FL) == [] and not flp.exists()
+        log_fix("1m", "N0", "2025-03-03", FL)                 # another file at its name
+        log_fix("1m", "N1", "2025-03-04", FL)
+        c8 = _fixes(FL) == whole() and [f_["scope"] for f_ in _fixes(FL)] == ["N0", "N1"]
+    finally:
+        json.loads = was_loads
+    chk("THE FIX LOG IS READ BY WHAT WAS APPENDED: equal to a whole read of its whole lines", c1)
+    chk("...an append parses the appended lines alone, read through the handle held open: no file opened for it", c2, (n_parsed, opened[0], len(got)))
+    chk("...a line still being written is read when its end has arrived", c3 and c4)
+    chk("...a log cut shorter, or rewritten longer under other lines, is read again from its start", c5 and c6)
+    chk("...THE HANDLE STOPS NO ONE: the log deleted while held goes at once and reads as none; another file at its name is read from its start", c7 and c8)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

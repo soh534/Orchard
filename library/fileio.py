@@ -49,6 +49,24 @@ def open_read(path, buffering=-1):
     return _again(lambda: open(path, "rb", buffering))
 
 
+def open_held(path):
+    """A FILE HELD OPEN TO READ THAT STOPS NO ONE (2026-11-06, the store's fix log, read through one handle for a process's life): on Windows
+    opened sharing read, write and delete, so another process still appends to it, cuts it, replaces it or deletes it - the name goes at once,
+    and the holder reads the file it holds until it opens the name again. Elsewhere a plain open is all of that already."""
+    if os.name != "nt":
+        return open(path, "rb")
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    h = k32.CreateFileW(str(path), 0x80000000, 0x1 | 0x2 | 0x4, None, 3, 0x80, None)   # to read; sharing read, write and delete; the file as it exists
+    if h is None or h == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return os.fdopen(msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY), "rb")
+
+
 def read_bytes(path):
     return _again(lambda: Path(path).read_bytes())
 
