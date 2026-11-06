@@ -3178,8 +3178,88 @@ def _selftest():
         and own.getheader("X-Orchard-Code") == _CODE_NAME and filed.getheader("X-Orchard-Code") == _CODE_NAME and bool(head) and _CODE_NAME.startswith(head), (forwarded.getheader("X-Orchard-Code"), own.getheader("X-Orchard-Code"), head))
     chk("the listen queue: 40 new connections at once while the process is busy - none refused, every one answered (the default 5 refused 109 of 200)",
         not refused and len(done) == 40 and all(d.startswith(b"HTTP/1.1 204") for d in done), str((len(refused), len(done), done[:1])))
+    import subprocess as _sp
+    import tempfile as _tf2
+    import candles as _candles
+    _cal, _size = XT.Calendar.xnys(), XT.size_named(1, "day")
+    _sl = XT.slots(_cal, XT.et("2024-01-02", "00:00"), XT.et("2024-03-15", "00:00"), _size, _candles.SESSION)[:40]
+    _slots = Path(_tf2.mkdtemp(prefix="orchard-cold-")) / "slots.json"
+    _slots.write_text(json.dumps([[int(a_), int(b_)] for a_, b_ in _sl]), encoding="utf-8")
+    got = _sp.run([sys.executable, "-c", "import sys; sys.path[:0] = [%r, %r]; import serve; serve._cold_cancel_rig(%r)" % (str(HERE), str(HERE.parent / "library"), str(_slots))],
+                  capture_output=True, text=True, timeout=600, env=dict(os.environ, ORCHARD_LOCAL=str(_slots.parent)))
+    said = json.loads((got.stdout.strip().splitlines() or ["{}"])[-1] or "{}")
+    chk("A CANCEL STOPS THE WORK IN A COLD PROCESS (2026-11-07: a new release's child took the page's three boot asks at once, each built the exchange's calendar, and their cancels "
+        "waited 5.6 s): a fresh serving process, warmed as it starts, then three derives through the route at once as its first asks - the two cancelled 0.1 s in end within "
+        "0.5 s of their cancel, and the third, never cancelled, finishes in its own time (the same ask alone, measured after, plus at most 0.5 s)",
+        bool(said.get("cancelled")) and all(x["stopped"] and x["after_cancel_s"] <= 0.5 for x in said["cancelled"]) and said["beside_s"] <= said["alone_s"] + 0.5,
+        (said, got.stderr[-400:]))
+    print("  the cold rig measured: %s" % json.dumps(said))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
+
+
+def _cold_cancel_rig(slots_file):
+    """The cancel rig's own process (_selftest runs it fresh, nothing of a calendar or a world in it - its slots made by the parent): a hand
+    world of 20,000 names, the serving process's start warm, then the page's boot asks through the real route as the process's first asks.
+    Prints {cancelled: [{stopped, after_cancel_s}], beside_s, alone_s} as its last line."""
+    import threading
+    import urllib.parse as up
+    import numpy as np
+    import dataset_query as dq
+    import derivations as dv
+    import world as _wd
+    sl = json.loads(Path(slots_file).read_text(encoding="utf-8"))
+    st, en = np.array([a_ for a_, _b in sl], dtype=np.int64), np.array([b_ for _a, b_ in sl], dtype=np.int64)
+    size = XT.size_named(1, "day")
+    names = ["N%05d" % k for k in range(20000)] + ["SPY"]
+    px = 100 * np.cumprod(1 + np.random.default_rng(7).normal(0, 0.01, (len(names), len(st))), axis=1)
+    member = np.ones(px.shape, dtype=bool)
+    mk = _wd.hand(names, st, en, {"o": px, "h": px, "l": px, "c": px, "vw": px, "v": np.full(px.shape, 1e6)}, member, size)
+    recs = [{"t": t, "row": k, "shares": 1e8} for k, t in enumerate(names)]
+    ds = {"matrix": {"starts": st, "ends": en, "size": size}, "mtime": "the cold rig", "recs": recs, "by_t": {m["t"]: m for m in recs}}
+    dq._load = lambda: ds
+    _wd.matrix = lambda ds_, kind, floor, size_, a, b, parts, ids=None, flow=False: mk(ds_, kind, floor, size_, a, b, parts, ids)
+    _wd.members_of = lambda ds_, kind, floor: member
+    _warm_world()                                   # the serving process's start, as _serve_compute runs it (in its own thread there, long before the page asks)
+
+    class _Ask:
+        def __init__(self, path):
+            self.path, self.headers, self._replied = path, {}, False
+
+        def _reply(self, body, code=200, **kw):
+            self._replied = True
+
+    b_ms = int(en[-1]) // 1_000_000
+    ask = lambda win, job: "/derive?name=return&set=sp500&b=%d&win=-%d&res=1D&job=%s" % (b_ms, win, job)
+    out = {}
+
+    def run(path):
+        job = up.parse_qs(up.urlparse(path).query)["job"][0]
+        dv.bind(job)
+        try:
+            dv.check()
+            Handler._get1(_Ask(path))
+            out[job] = (False, time.perf_counter())
+        except dv.JobCancelled:
+            out[job] = (True, time.perf_counter())
+        finally:
+            dv.bind(None)
+    ths = [threading.Thread(target=run, args=(p,)) for p in (ask(21, "c-1"), ask(20, "c-2"), ask(19, "beside"))]
+    t0 = time.perf_counter()
+    for t in ths:
+        t.start()
+    time.sleep(0.1)
+    cancelled_at = time.perf_counter()
+    dv.cancel_job("c-1")
+    dv.cancel_job("c-2")
+    for t in ths:
+        t.join()
+    beside = out["beside"][1] - t0
+    dv._cache.clear()
+    t1 = time.perf_counter()
+    run(ask(19, "alone"))
+    print(json.dumps({"cancelled": [{"stopped": out[j][0], "after_cancel_s": round(out[j][1] - cancelled_at, 3)} for j in ("c-1", "c-2")],
+                      "beside_s": round(beside, 3), "alone_s": round(out["alone"][1] - t1, 3)}))
 
 
 def main():
@@ -3362,11 +3442,13 @@ def _serve_compute(port):
 
 
 def _warm_world():
-    """The world as every derive reads it - the facts, the cube mapped, the S&P membership over the kept days - loaded once at the start
-    of the process that will serve them, so the first ask pays nothing but its own work."""
+    """The world as every derive reads it - the exchange's calendar, the facts, the cube mapped, the S&P membership over the kept days - loaded
+    once at the start of the process that will serve them, so the first ask pays nothing but its own work (2026-11-07: the calendar was not
+    among them, and a new child's first three asks built it three times over, 5.6 s, their cancels waiting on it)."""
     try:
         import dataset_query as dq
         import world as _world
+        XT.Calendar.xnys()
         ds = dq._load()
         _world.members_of(ds, "sp500", dq.FLOOR)
     except Exception as ex:
