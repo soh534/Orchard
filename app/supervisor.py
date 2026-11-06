@@ -625,11 +625,18 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
 class Probe:
     """THE SYNTHETIC PROBE AND THE SERVICE LEVEL (2026-11-06, standard practice: what a person experiences measured where it is experienced). Every PROBE_EVERY seconds one of the things a person can load is asked
     through the port a person uses, in turn (landing.what_can_load, a reply's key no ask has read), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
-    a person's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour. A probe that gets no answer, or a server's failure, three times
-    running, and an hour of the asks over the level, are alerts."""
+    a person's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour, OF THE RELEASE ANSWERING A PERSON (2026-11-06: an
+    alert at 15:28 named a /books ask of 14:31, before the release that fixed it landed at 14:48 - a rolling hour over two releases alerted on a cause no longer true). Each minute names the release that
+    served it and its asks by route: an alert is raised only from the answering release's own asks, and AN ALERT STANDING AT A LANDING STAYS UNTIL THE RELEASE ANSWERING A PERSON SERVES ITS ROUTE WITHIN THE
+    STANDARD (judging each release's hour alone cleared a true alert at the 14:21 landing: /books still 16.9 s on the next release, which had served too few asks to judge) - kept across the
+    supervisor's own restarts. A probe that gets no answer, or a server's failure, three times running, and an hour of the asks over the level, are alerts."""
 
-    def __init__(self, front=SERVER_PORT, ask=None, things=None):
+    def __init__(self, front=SERVER_PORT, ask=None, things=None, answering=lambda: None, slo=None, kept=None, log=None):
         self.front = front
+        self.answering = answering
+        self.slo = Path(slo) if slo is not None else logs_dir() / "slo.jsonl"
+        self.kept = Path(kept) if kept is not None else sup_dir() / "service_level.json"
+        self.standing = kept_read(self.kept, {}, log if log is not None else Log("supervisor"))   # the service level's alert standing: {release that raised it, its route, its words}, or {}
         self.ask = ask if ask is not None else (lambda path: landing.ask(self.front, path, timeout=60))
         self.things = things
         self.reads_list = things is None
@@ -663,12 +670,13 @@ class Probe:
         except OSError:
             pass
 
-    def service_level(self, now=None, path=None):
-        """{asks, over, slowest, path} of the asks in the last hour (slo.jsonl's minutes)."""
+    def service_level(self, now=None):
+        """{asks, over, slowest, path, release, routes} of the asks in the hour before `now` served by the release answering a person (slo.jsonl's minutes that name it; routes: {route: [asks, over, slowest]})."""
         now = time.time() if now is None else now
-        path = path or logs_dir() / "slo.jsonl"
+        release = self.answering()
+        path = self.slo
         asks = over = 0
-        slowest, slow_path = 0.0, ""
+        slowest, slow_path, routes = 0.0, "", {}
         try:
             with open(path, "rb") as f:
                 f.seek(max(0, path.stat().st_size - 400_000))
@@ -680,21 +688,40 @@ class Probe:
                 d = json.loads(line)
             except ValueError:
                 continue
-            if d["minute"] >= now - 3600:
+            if now - 3600 <= d["minute"] and d["minute"] + 60 <= now and release is not None and d.get("code") == release:   # the minutes ended in the hour before now
                 asks += d["asks"]
                 over += d["over"]
                 if d["slowest"] > slowest:
                     slowest, slow_path = d["slowest"], d["path"]
-        return {"asks": asks, "over": over, "slowest": slowest, "path": slow_path}
+                for k, (a, o, s) in d.get("routes", {}).items():
+                    r = routes.setdefault(k, [0, 0, 0.0])
+                    r[0], r[1], r[2] = r[0] + a, r[1] + o, max(r[2], s)
+        return {"asks": asks, "over": over, "slowest": slowest, "path": slow_path, "release": release, "routes": routes}
 
     def events(self, now=None):
         ev = {}
         if self.failing >= PROBE_FAILS:
             ev["probe failing"] = "%d probes running got no answer or a server's failure through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last))
         sl = self.service_level(now)
-        if sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]:
-            ev["service level missed"] = "%d of the %d asks in the last hour stood over %.0f s; the slowest %.1f s: %s" % (sl["over"], sl["asks"], landing.ASK_STANDARD_S, sl["slowest"], sl["path"])
+        st = self.standing
+        if sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]:            # raised only from the answering release's own asks
+            st = {"release": sl["release"], "route": sl["path"].split("?", 1)[0][:80],
+                  "text": "%d of the %d asks in the last hour of the release answering a person (%s) stood over %.0f s; the slowest %.1f s: %s" % (sl["over"], sl["asks"], sl["release"][:7], landing.ASK_STANDARD_S, sl["slowest"], sl["path"])}
+        elif st and (st["release"] == sl["release"] or self._served(sl, st["route"])):
+            st = {}                                                                         # its own release calm on its own hour, or the release answering since has served its route within the standard
+        if st != self.standing:
+            self.standing = st
+            kept_write(self.kept, st)
+        if st:
+            ev["service level missed"] = st["text"] if st["release"] == sl["release"] else "%s - held: the release answering a person now (%s) has not served %s within %.0f s in its last hour" % (
+                st["text"], (sl["release"] or "none")[:7], st["route"], landing.ASK_STANDARD_S)
         return ev
+
+    @staticmethod
+    def _served(sl, route):
+        """Has the release answering a person served `route` within the standard in its hour: asked, none over."""
+        r = sl["routes"].get(route)
+        return r is not None and r[0] > 0 and r[1] == 0
 
 
 PROBE_EVERY = 60.0
@@ -1365,7 +1392,7 @@ class Supervisor:
         self.pid = os.getpid()
         self.port = port
         self.code = code if code is not None else Code(self.live, self.log)
-        self.probe = Probe(server_port) if children is None else None   # a rig's supervisor, handed its children, asks nothing of a port
+        self.probe = Probe(server_port, answering=lambda: self.code.versions.sha, log=self.log) if children is None else None   # a rig's supervisor, handed its children, asks nothing of a port
         if children is None:
             self.code.refresh_heads()
             self.code.versions = Versions(self.live, self.log, self.pid, server_port)
@@ -1570,7 +1597,7 @@ class Supervisor:
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
                              "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
-              "experience": {"probe": self.probe.last, "service_level": self.probe.service_level()} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
+              "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
         with self.lock:
             self.status = st
@@ -1838,7 +1865,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
 def _probe_rig(check, tmp):
     """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
     asked, answers = [], iter([(0.4, 200, "c1", "0", "400"), (0.0, 0, None, None, None), (0.0, 0, None, None, None), (0.0, 502, None, None, None), (0.3, 200, "c1", "0", "300")])
-    p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")])
+    p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_p.json")
     for k_ in range(4):
         p.tick(now=1000.0 + k_ * PROBE_EVERY)
     check("THE PROBE asks the things a person can load in turn through a person's port, a reply's key no ask has read, and three running with no answer or a server's failure are an alert",
@@ -1847,14 +1874,51 @@ def _probe_rig(check, tmp):
     check("...and one answer ends it", "probe failing" not in p.events(now=0.0) and len((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()) >= 5)
     slo = tmp / "slo_rig.jsonl"
     now = 2_000_000.0
-    lines = [{"minute": now - 600, "asks": 100, "over": 2, "slowest": 7.5, "path": "/backtest?x"}, {"minute": now - 7200, "asks": 500, "over": 400, "slowest": 30.0, "path": "/old"}]
+    fixed, now_on = "a" * 40, "b" * 40
+    lines = [{"minute": now - 600, "code": now_on, "asks": 100, "over": 2, "slowest": 7.5, "path": "/backtest?x", "routes": {"/backtest": [100, 2, 7.5]}},
+             {"minute": now - 7200, "code": now_on, "asks": 500, "over": 400, "slowest": 30.0, "path": "/old", "routes": {"/old": [500, 400, 30.0]}},
+             {"minute": now - 1800, "code": fixed, "asks": 40, "over": 10, "slowest": 16.9, "path": "/books", "routes": {"/books": [40, 10, 16.9]}},
+             {"minute": now, "code": now_on, "asks": 9, "over": 9, "slowest": 60.0, "path": "/later", "routes": {"/later": [9, 9, 60.0]}}]
     slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
-    sl = p.service_level(now=now, path=slo)
-    check("THE SERVICE LEVEL is the asks of the last hour, an older hour no part of it", sl == {"asks": 100, "over": 2, "slowest": 7.5, "path": "/backtest?x"}, sl)
-    p.service_level = lambda now=None, path=None: sl
-    check("...and more than one in a hundred over the standard is an alert, naming the slowest", "/backtest?x" in p.events().get("service level missed", ""))
-    p.service_level = lambda now=None, path=None: {"asks": 100, "over": 1, "slowest": 4.0, "path": "/y"}
-    check("...one in a hundred is not", "service level missed" not in p.events())
+    answering = [now_on]
+    q = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=lambda: answering[0], slo=slo, kept=tmp / "slo_kept_q.json")
+    sl = q.service_level(now=now)
+    check("THE SERVICE LEVEL is the asks of the hour before now served by the release answering a person, by route too: an older hour no part of it, nor the release before it within the hour, nor a minute not yet ended",
+          (sl["asks"], sl["over"], sl["slowest"], sl["path"], sl["release"], sl["routes"]) == (100, 2, 7.5, "/backtest?x", now_on, {"/backtest": [100, 2, 7.5]}), sl)
+    said = q.events(now=now).get("service level missed", "")
+    check("...and more than one in a hundred over the standard is an alert, naming the slowest and the release", "/backtest?x" in said and "bbbbbbb" in said, said)
+    lines[0].update(over=1, slowest=4.0, routes={"/backtest": [100, 1, 4.0]})
+    slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    check("...one in a hundred is not (the release that raised it, calm on its own hour)", "service level missed" not in q.events(now=now))
+    answering[0] = None
+    check("...none answering, nothing judged", q.service_level(now=now)["asks"] == 0 and "service level missed" not in q.events(now=now))
+    # still 16.9 s on 360db65 at 14:31, and 0.27 s on 8eb7c3e from 14:48.
+    import datetime as _dt
+    jst = lambda hms: float(_dt.datetime.strptime("2026-11-06 " + hms, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_dt.timezone(_dt.timedelta(hours=9))).timestamp())
+    replay = HERE / "slo_rig_2026-11-06.jsonl"
+    codes = {d["code"][:7]: d["code"] for d in (json.loads(x) for x in replay.read_text(encoding="utf-8").splitlines() if x.strip())}
+    landed = [(jst("10:13:57"), codes["6ba734e"]), (jst("12:51:06"), codes["4183cbe"]), (jst("13:04:59"), codes["39003ff"]), (jst("14:21:08"), codes["360db65"]), (jst("14:48:17"), codes["8eb7c3e"])]
+    clock = [0.0]
+    on = lambda: [c for t_, c in landed if t_ <= clock[0]][-1]
+    kept_replay = tmp / "slo_kept_replay.json"
+    r = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=on, slo=replay, kept=kept_replay)
+    moments = sorted({jst("12:41:00") + 60 * k for k in range(180)} | {jst("14:21:08"), jst("14:48:17"), jst("15:28:18")})
+    seen, restarted = {}, None
+    for t_ in moments:
+        clock[0] = t_
+        if t_ == jst("14:30:00"):                                    # the supervisor restarted while the alert is held: a new probe, the same kept file
+            r = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=on, slo=replay, kept=kept_replay)
+            restarted = r.standing
+        seen[t_] = r.events(now=t_).get("service level missed")
+    raised = min(t_ for t_ in moments if seen[t_])
+    held = [t_ for t_ in moments if jst("14:21:08") <= t_ < jst("14:49:00")]
+    after = [t_ for t_ in moments if t_ >= jst("14:49:00")]
+    check("THE DAY REPLAYED, 2026-11-06: RAISED at 13:45 from 39003ff's own asks (/books), and not a minute before",
+          raised == jst("13:45:00") and "/books" in seen[raised] and codes["39003ff"][:7] in seen[raised], (raised, seen.get(raised)))
+    check("...HELD THROUGH 360db65 (landed 14:21:08 with no asks; /books still 16.9 s at 14:31), saying so, and through a restart of the supervisor",
+          all(seen[t_] and "held" in seen[t_] for t_ in held) and bool(restarted) and restarted.get("route") == "/books", [(t_, (seen[t_] or "")[-90:]) for t_ in held[:3]])
+    check("...CLEARED once 8eb7c3e's first minute serving /books within the standard (14:48) has ended, and calm after it - at 15:28:18 too, where the rolling hour over two releases alerted on 14:31's ask",
+          not any(seen[t_] for t_ in after) and seen[jst("15:28:18")] is None and not (kept_replay.read_text(encoding="utf-8") if kept_replay.exists() else "").strip("{} \n"), [(t_, seen[t_]) for t_ in after if seen[t_]][:3])
 
 
 def _versions_rig(check, tmp, py):
