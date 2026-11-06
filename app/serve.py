@@ -287,12 +287,35 @@ def _books_forward(remote, path, method):
 
 
 _BROKER_READERS = {}
+_BROKER_WORDS = {}                                    # what is asked of the broker -> {"word": its last answer, "asking": the moment a read under way began, or None}
+_BROKER_LOCK = Lock()
 
 
-def _broker_view(mode, timeout=25.0, stand_in=None, book=None):
-    """THE BROKER'S LIVE VIEW FOR THE PANE (2026-09-26): the adapter's pure read, bounded - the pane must answer even when IBKR's
-    gateway hangs (the Sunday maintenance window, a lapsed session). One reader per config lives in this process (its session and
-    tickler reused); an error or a timeout is said as the view, never swallowed."""
+def _broker_word(key, read):
+    """THE BROKER'S WORD AS LAST READ (2026-11-06, the Books pane stood 17 s on every poll: each ask read IBKR's view of each paper book in turn on its
+    own path, and with no order resting the live-orders read polls four times 1.5 s apart): an outside fact arrives when it arrives - the reader is
+    answered at once with the last answer this server read for `key`, the moment in its own words (a view's `at`), and a read is started when none is
+    under way (one at a time a key), its answer the next ask's. Before the first answer lands: {"pending": the moment the read began}."""
+    with _BROKER_LOCK:
+        ent = _BROKER_WORDS.setdefault(key, {"word": None, "asking": None})
+        if ent["asking"] is None:
+            ent["asking"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+            def go():
+                try:
+                    w = read()
+                except Exception as ex:
+                    w = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:200])}
+                with _BROKER_LOCK:
+                    ent["word"], ent["asking"] = w, None
+            Thread(target=go, daemon=True, name="the broker's word").start()
+        return ent["word"] if ent["word"] is not None else {"pending": ent["asking"]}
+
+
+def _broker_view(mode, stand_in=None, book=None):
+    """THE BROKER'S LIVE VIEW FOR THE PANE (2026-09-26): the adapter's pure read, as last read (_broker_word: the pane answers whatever IBKR's gateway
+    is doing - the Sunday maintenance window, a lapsed session, a slow read). One reader per book lives in this process (its session reused); an error
+    is said as the view, never swallowed."""
     if _VERIFY:                                                        # the verify instance: the sim's word stands in for the broker's (its resting set, its positions)
         return stand_in
     from brokers.ibkr import Ibkr
@@ -300,37 +323,25 @@ def _broker_view(mode, timeout=25.0, stand_in=None, book=None):
     rd = _BROKER_READERS.get((key, book))
     if rd is None:
         rd = _BROKER_READERS[(key, book)] = Ibkr(config=key, book=book)   # one reader per book: it sees the book's own orders and executions (the account's positions are offset by the caller)
-    out = {}
-
-    def go():
-        try:
-            out["view"] = rd.view()
-        except Exception as ex:
-            out["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
-    th = Thread(target=go, daemon=True); th.start(); th.join(timeout)
-    if th.is_alive():
-        return {"error": "IBKR did not answer within %d s" % timeout}
-    return out.get("view") or {"error": out.get("error") or "no view"}
+    return _broker_word(("view", key, book), rd.view)
 
 
-def _broker_quote(tickers, timeout=15.0):
-    """A live quote per name through the machine's paper session (the one broker session a trader machine has), bounded; a machine
-    without the gateway answers {} and the headline says so."""
+def _broker_said(bv):
+    """Whether a view is the broker's word (not an error, not one on its way)."""
+    return "error" not in bv and "pending" not in bv
+
+
+def _broker_quote(tickers):
+    """A live quote per name through the machine's paper session (the one broker session a trader machine has), as last read (_broker_word):
+    {ticker: price or None}, {} before the first read lands; a machine without the gateway answers {} and the headline says so."""
     if not tickers or _VERIFY:
         return {}
     from brokers.ibkr import Ibkr
     rd = _BROKER_READERS.get("paper.json")
     if rd is None:
         rd = _BROKER_READERS["paper.json"] = Ibkr(config="paper.json")
-    out = {}
-
-    def go():
-        try:
-            out["q"] = rd.quote(list(tickers))
-        except Exception as ex:
-            out["error"] = str(ex)[:120]
-    th = Thread(target=go, daemon=True); th.start(); th.join(timeout)
-    return out.get("q") or {}
+    got = _broker_word(("quote", tuple(tickers)), lambda: rd.quote(list(tickers)))
+    return {} if ("pending" in got or "error" in got) else got
 
 
 def _supervisor_status():
@@ -401,7 +412,7 @@ def _books_view():
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
                 bv = _broker_view(bk.mode, stand_in=(_sim_view(_lots_by_ticker(st), [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name)
                 waits = None
-                if "error" not in bv:                                   # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28) - the account layer's one rule
+                if _broker_said(bv):                                    # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28) - the account layer's one rule
                     import account as _A
                     try:
                         others = _A.others_holdings(_books_defs(), _books_root(), bk)
@@ -415,10 +426,10 @@ def _books_view():
                                 pos[tk] = dict(p, qty=q)
                         bv = dict(bv, positions=pos)
                 today_ny = XT.today()
-                vd = None if waits else B.broker_verdict(out[-1]["resting"], st.by_ticker(), bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if "error" not in bv else None
+                vd = None if waits else B.broker_verdict(out[-1]["resting"], st.by_ticker(), bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if _broker_said(bv) else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd, "waiting": waits}   # waiting: the mate whose ledger cannot be replayed, in the trader's words
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
-                if "error" not in bv:                                   # the rows at the broker's own marks - the headline's source (a ticker IBKR does not mark keeps the latest close)
+                if _broker_said(bv):                                    # the rows at the broker's own marks - the headline's source (a ticker IBKR does not mark keeps the latest close)
                     for tk, pv in (bv.get("positions") or {}).items():
                         if pv.get("mark") is not None and tk in marks:
                             marks[tk] = float(pv["mark"]); mark_at[tk] = "IBKR"
@@ -3015,6 +3026,37 @@ def _selftest():
     chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker; "
         "A ROUTE IS A NAME: /books, /books/new and /books/cmd are the worker's, not the engine's /book",
         all(took[p] == [n] for p, n in fam.items()) and all(took[p] == [] for p in took if p not in fam), str(took))
+    # THE BROKER'S WORD AS LAST READ (2026-11-06): a broker whose view takes 1.5 s - the pane's ask is answered at once, before the first word with
+    # the moment its read began, then with the last word; one read under way at a time; a failed read is said as the word
+    class _SlowIbkr:
+        reads = 0
+
+        def view(self):
+            _SlowIbkr.reads += 1
+            time.sleep(1.5)
+            if _SlowIbkr.reads == 3:
+                raise RuntimeError("the gateway said no")
+            return {"at": "read %d" % _SlowIbkr.reads, "orders": [], "fills": [], "positions": {}, "values": {}}
+    was_v = globals()["_VERIFY"]
+    globals()["_VERIFY"] = False
+    _BROKER_READERS[("paper.json", "rig-slow")] = _SlowIbkr()
+    try:
+        ask = lambda: (lambda t0: (_broker_view("ibkr-paper", book="rig-slow"), time.perf_counter() - t0))(time.perf_counter())
+        w1, s1 = ask()
+        w2, s2 = ask()
+        time.sleep(1.8)
+        w3, s3 = ask()
+        time.sleep(1.8)
+        w4, _s4 = ask()
+        time.sleep(1.8)
+        w5, _s5 = ask()
+    finally:
+        globals()["_VERIFY"] = was_v
+        _BROKER_READERS.pop(("paper.json", "rig-slow"), None)
+    chk("THE BROKER'S WORD AS LAST READ (2026-11-06): with IBKR taking 1.5 s, the pane's ask answers at once - before the first word with the moment its read began, "
+        "a second ask meanwhile starting no other read; then the last word (its own moment), its next read under way; a failed read said as the word",
+        "pending" in w1 and "pending" in w2 and not _broker_said(w1) and w3.get("at") == "read 1" and _broker_said(w3) and w4.get("at") == "read 2" and "the gateway said no" in w5.get("error", "")
+        and max(s1, s2, s3) < 0.2 and _SlowIbkr.reads >= 3, (w1, w2, w3, w4, w5, round(max(s1, s2, s3), 3), _SlowIbkr.reads))
     # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
     # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
     import json as _json, subprocess as _sp, tempfile as _tf
