@@ -85,13 +85,15 @@ class Result:
     settled: dict = field(default_factory=dict)     # the matcher's count: session stretches settled by a coarser candle ("coarse"), walked at the finest prices ("finest")
 
 
-def _moments(strategy, names, door, source, cal, end=None):
+def _moments(strategy, names, door, source, cal, end=None, after=None):
     """THE SCHEDULE (one rule at every size, 2026-10-11): for each series the strategy decides from (Strategy.reads - the names it trades,
     or a basket's line), every candle of each size it decides at whose trading day is `end` or before - decided at its end once the data
     reaches it (the door's own rule: candles.reduce's ok - up to the first the data does not reach), or a minute before its close is set
     (execution.decision_time) where the data reaches that moment - after the candle began, from the moment every series it reads exists
     (Source.born). The candles are the door's own (one build for the schedule and the strategy's reading). The session under way (the
-    trading day of the source's latest moment) is read only when a decision could fall inside it - its feed costs a call per name."""
+    trading day of the source's latest moment) is read only when a decision could fall inside it - its feed costs a call per name. `after`: the
+    moments after it alone (a run continued from its last decision). EVERY CANDLE OF A SERIES AT ONCE (2026-11-06: a run over the S&P walked
+    1,940 candles a name in the interpreter, 0.5 s a step, to keep about one): execution.decision_times over the series' columns."""
     import execution as E
     bs = [b for b in (source.born(n) for n in strategy.reads(names)) if b is not None]
     b0 = strategy.decides_from(bs) if bs else None
@@ -103,27 +105,30 @@ def _moments(strategy, names, door, source, cal, end=None):
         under = sp[0]                                             # the trading day under way begins
         if not any(under < E.decision_time(cal, e, strategy.before_close) <= latest for sz in sizes for _s, e in XT.spans(cal, under, latest, sz, TL.SESSION)):
             bound = under
-    out = set()
+    out = []
     import derivations as _dv
     for n in strategy.reads(names):                               # the series it decides from: their candles' ends are its moments
         _dv.check()                                               # the asking job's cancellation ends the schedule here (a run over many names reads each before any decision)
         for sz in sizes:
             s_ = door.series(n, sz)
             s_.extend(bound)
-            for s, e, ok, k in zip(s_.cols["start"].tolist(), s_.cols["end"].tolist(), s_.cols["ok"].tolist(), s_.days_end().tolist()):
-                t = E.decision_time(cal, e, strategy.before_close)
-                if t > bound:
-                    break
-                if t >= e and not ok:
-                    break                                         # the data does not reach this candle: the door knows none from here
-                if end is not None and t > end:
-                    continue
-                if t <= s or (b0 is not None and t < b0):
-                    continue
-                if t < e and s_.seen(k) < t:
-                    continue                                      # a decision inside the candle: the data must reach that moment
-                out.add(t)
-    return sorted(out)
+            st, en = s_.cols["start"], s_.cols["end"]
+            t = E.decision_times(cal, en, strategy.before_close)
+            stop = np.flatnonzero((t > bound) | ((t >= en) & ~np.asarray(s_.cols["ok"], dtype=bool)))   # past the bound, or a candle the data does not reach: the door knows none from here
+            j = int(stop[0]) if len(stop) else len(t)
+            t, st, en = t[:j], st[:j], en[:j]
+            keep = t > st
+            if end is not None:
+                keep &= t <= end
+            if b0 is not None:
+                keep &= t >= b0
+            if after is not None:
+                keep &= t > after
+            inside = t < en                                       # a decision inside the candle: the data must reach that moment
+            if inside.any():
+                keep &= ~inside | (s_.seens()[:j] >= t)
+            out.append(t[keep])
+    return np.unique(np.concatenate(out)).tolist() if out else []
 
 
 def run(strategy, name, source, cal=None, end=None, mode="auto", unclear="stopped", until=None):
@@ -229,7 +234,7 @@ class Run:
         it). `stages`: moments in order - returns [(its last decision's moment, the run as it stood there, as bytes)] instead, one for each decision that is the last at or
         before one of them. What a stage read ends at that decision, whatever moment asked for it; a moment before the run's first decision has no stage and is passed. `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
-        instants = [T for T in _moments(self.strategy, self.names, door, source, self.cal, end) if self.prev is None or T > self.prev]
+        instants = _moments(self.strategy, self.names, door, source, self.cal, end, self.prev)
         ends = {n: source.ended(n) for n in self.names}           # each name's life's end (Source.ended): None while it lives
         kept = None
         due, staged = list(stages or ()), []

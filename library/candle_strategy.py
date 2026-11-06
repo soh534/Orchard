@@ -148,6 +148,11 @@ def _selftest():
     mh = S._moments(W("X", "1h", exc), ["X"], TL.Door(TL.Clock(0), src1, cal), src1, cal)
     chk("an hourly strategy acting at the close decides a minute before each hour's end, the last a minute before the market-on-close cutoff (15:49)",
         len(mh) == 7 and [XT.wall(t)[-5:] for t in mh] == ["10:29", "11:29", "12:29", "13:29", "14:29", "15:29", "15:49"], str([XT.wall(t)[-5:] for t in mh]))
+    sched = lambda size_, ex_, src_, after=None: S._moments(W("X", size_, ex_), ["X"], TL.Door(TL.Clock(0), src_, cal), src_, cal, after=after)
+    md = sched("1D", ex, src)
+    chk("A RUN CONTINUED FROM A DECISION IS SCHEDULED FROM IT (2026-11-06): the moments after a decision are the whole schedule's past it - acting at the close inside each candle, or at its end; after the last, none",
+        len(md) >= 3 and sched("1D", ex, src, md[1]) == md[2:] and sched("1D", ex, src, md[-1]) == [] and sched("1h", exc, src1, mh[2]) == mh[3:] and sched("1h", exc, src1, mh[0] - 1) == mh,
+        (len(md), sched("1D", ex, src, md[1]), md))
     # THE ONE READING OF A SERIES: each ended candle once, in order, only once it has ended - by now, or by a bound
     k0 = cal.index("2024-01-02")
     ds = cal.dates[k0:k0 + 30]

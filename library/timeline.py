@@ -458,6 +458,10 @@ class _Series:
         """How far trading day k is seen, as the candles built over it found (NEVER before it is built)."""
         return int(self._seen[k])
 
+    def seens(self):
+        """seen for every candle at once (numpy): how far the trading day each ends in is seen."""
+        return self._seen[self._de]
+
     def known(self, now):
         """How many candles are known at `now`: those that have ended by now and that the data reaches, up to the first that it does not."""
         n = int(np.searchsorted(self.cols["end"], now, side="right"))
