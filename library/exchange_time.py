@@ -733,12 +733,27 @@ def horizon(cal):
     return int(_day_arrays(cal)[3][-1])
 
 
-def price_end(cal, end):
-    """The moment a candle ending at `end` stops having prices: its own end, or - when it reaches past its last trading day's session - that
-    session's close (the closing auction is the close's print; the engine reads the regular session)."""
+def last_closes(cal, ends):
+    """THE CLOSE OF EACH CANDLE'S LAST TRADING DAY (numpy, nanoseconds): the session close of the trading day holding the last moment of a candle
+    ending at each of `ends`, -1 where that moment lies in none."""
     import numpy as np
-    k = int(days_of(cal, np.asarray([end - 1], dtype=np.int64))[0])
-    return min(int(end), int(_day_arrays(cal)[2][k])) if k >= 0 else int(end)
+    ends = np.asarray(ends, dtype=np.int64)
+    k = days_of(cal, ends - 1)
+    return np.where(k >= 0, _day_arrays(cal)[2][np.clip(k, 0, None)], -1)
+
+
+def price_ends(cal, ends):
+    """The moment each candle ending at `ends` stops having prices (numpy): its own end, or - when it reaches past its last trading day's session -
+    that session's close (the closing auction is the close's print; the engine reads the regular session)."""
+    import numpy as np
+    ends = np.asarray(ends, dtype=np.int64)
+    cl = last_closes(cal, ends)
+    return np.where(cl >= 0, np.minimum(ends, cl), ends)
+
+
+def price_end(cal, end):
+    """price_ends for one candle."""
+    return int(price_ends(cal, [int(end)])[0])
 
 
 def session_on_or_before(date, cal=None):

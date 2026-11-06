@@ -289,17 +289,21 @@ def panel(end_input, entry, exit, trail, form, rest_entry=True, rest_exit=True):
             "decides": Execution(entry, exit).reads() if entry and exit else ""}
 
 
-def decision_time(cal, end, before_close):
-    """The decision moment for a candle ending at `end`: at its end, or - before_close - a minute before its close is set: before the
-    exchange's market-on-close cutoff when its prices end at the session's close (the closing auction), else a minute before its prices
-    end (exchange_time.price_end) - one rule at every size."""
+def decision_times(cal, ends, before_close):
+    """THE DECISION MOMENTS for candles ending at `ends` (numpy, nanoseconds; 2026-11-06, a series' every candle at once): at each end, or -
+    before_close - a minute before its close is set: before the exchange's market-on-close cutoff when its prices end at its last trading
+    day's close (the closing auction), else a minute before its prices end (exchange_time.price_ends) - one rule at every size."""
+    import numpy as np
+    ends = np.asarray(ends, dtype=np.int64)
     if not before_close:
-        return end
-    pe = XT.price_end(cal, end)
-    s = XT.session_at(cal, pe - 1)
-    if s is not None and pe == s[1]:
-        return s[1] - XT.MOC_CUTOFF - MARGIN
-    return pe - MARGIN
+        return ends.copy()
+    pe = XT.price_ends(cal, ends)
+    return np.where(pe == XT.last_closes(cal, ends), pe - XT.MOC_CUTOFF - MARGIN, pe - MARGIN)
+
+
+def decision_time(cal, end, before_close):
+    """decision_times for one candle."""
+    return int(decision_times(cal, [int(end)], before_close)[0])
 
 
 def act(kind, side, qty, why, *, level=None, reached=False, ends_session=True, children=(), oca=None):
