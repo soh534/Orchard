@@ -2739,7 +2739,8 @@ def _code_times():
 
 _CODE_TIMES = _code_times()
 _CODE_STAMP = _proving.code_stamp(HERE.parent)        # the code this process runs, named at its start (proving.code_stamp)
-_CODE_NAME = "%s %s" % (procs.head(HERE.parent) or "no commit", _CODE_STAMP)   # its commit and its files' times: what a reply says made it
+_CODE_COMMIT = procs.head(HERE.parent) or "no commit"   # the release this process is: its commit
+_CODE_NAME = "%s %s" % (_CODE_COMMIT, _CODE_STAMP)   # its commit and its files' times: what a reply says made it
 
 
 def _kept_made():
@@ -3163,12 +3164,14 @@ def _selftest():
     _SLO.clear()
     _slo_note(3.5, "/backtest?slow")
     _slo_note(0.2, "/saved")
+    _slo_note(1.5, "/backtest?quick")
     _slo_flush(slo_file)
     early = slo_file.exists()
     _slo_flush(slo_file, time.time() + 60)
     said = [json.loads(x) for x in slo_file.read_text(encoding="utf-8").splitlines()]
-    chk("THE SERVICE LEVEL OF THE ASKS: a minute is a line once it has ended - the asks, how many stood over the standard, the slowest and what it was",
-        not early and len(said) == 1 and said[0]["asks"] == 2 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow", said)
+    chk("THE SERVICE LEVEL OF THE ASKS: a minute is a line once it has ended - the asks, how many stood over the standard, the slowest and what it was, the release that served them (its commit), and the same by route",
+        not early and len(said) == 1 and said[0]["asks"] == 3 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow" and said[0].get("code") == procs.head(HERE.parent)
+        and len(said[0].get("code") or "") == 40 and said[0].get("routes") == {"/backtest": [2, 1, 3.5], "/saved": [1, 0, 0.2]}, said)
     head = procs.head(HERE.parent)
     chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
@@ -3236,17 +3239,24 @@ FRESH_S = 5.0                                  # how long it waits for the first
 
 def _slo_note(wall, path):
     m = int(time.time() // 60)
+    over = wall > ASK_STANDARD_S
     with _SLO_LOCK:
-        r = _SLO.setdefault(m, [0, 0, 0.0, ""])
+        r = _SLO.setdefault(m, [0, 0, 0.0, "", {}])
         r[0] += 1
-        r[1] += wall > ASK_STANDARD_S
+        r[1] += over
         if wall > r[2]:
             r[2], r[3] = wall, path[:160]
+        by = r[4].setdefault(path.split("?", 1)[0][:80], [0, 0, 0.0])   # its route: the path without its query
+        by[0] += 1
+        by[1] += over
+        by[2] = max(by[2], wall)
 
 
 def _slo_writer():
     """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
-    a line of logs/slo.jsonl. Every ask the page makes but its ticks; never the machine's own (a warm's, a probe's, a child's ask for a book: X-Orchard-Machine)."""
+    a line of logs/slo.jsonl, naming the release that served them (its commit: the supervisor judges the release answering a person on its own minutes) and the same by route (the path without its
+    query: an alert held across a landing ends when the release answering a person serves its route within the standard). Every ask the page makes but its ticks; never the machine's own (a warm's, a
+    probe's, a child's ask for a book: X-Orchard-Machine)."""
     import paths as _pt
     while True:
         time.sleep(20)
@@ -3260,7 +3270,8 @@ def _slo_flush(path, now=None):
         done = [(m, _SLO.pop(m)) for m in sorted(_SLO) if m < now]
     for m, r in done:
         try:
-            fileio.append_line(path, json.dumps({"minute": m * 60, "pid": os.getpid(), "asks": r[0], "over": r[1], "slowest": round(r[2], 2), "path": r[3]}))
+            fileio.append_line(path, json.dumps({"minute": m * 60, "pid": os.getpid(), "code": _CODE_COMMIT, "asks": r[0], "over": r[1], "slowest": round(r[2], 2), "path": r[3],
+                                                 "routes": {k: [a, o, round(s, 2)] for k, (a, o, s) in sorted(r[4].items())}}))
         except OSError:
             pass
 
