@@ -248,7 +248,7 @@ def _fetch_wants():
     if not port:
         return {"cubes": {}, "files": []}
     import urllib.request
-    with urllib.request.urlopen("http://127.0.0.1:%s/wants" % port, timeout=10) as r:
+    with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/wants" % port, headers={"X-Orchard-Machine": "1"}), timeout=10) as r:
         return _json.loads(r.read())
 
 

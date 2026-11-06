@@ -106,9 +106,8 @@ def port_taken(port):
 
 
 def busy_ports(port):
-    """The suite's ports already in use: the server's and its compute children's (serve.CHILDREN: N+1 on, one each)."""
-    import serve
-    return [p for p in range(port, port + 1 + len(serve.CHILDREN)) if port_taken(p)]
+    """The suite's port, when something already answers on it (its compute processes take ports the system gives: serve._Pool)."""
+    return [port] if port_taken(port) else []
 
 
 def wait_up(port, secs=180):

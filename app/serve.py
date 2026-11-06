@@ -75,13 +75,141 @@ def _family(path, *names):
     return path.split("?", 1)[0] in names
 
 
-CHILDREN = (   # THE COMPUTE CHILDREN, ONE TABLE (2026-10-31): each its own interpreter - its own lock - beside the serving worker, at the worker's port + its place here; a request goes to the child whose family takes it, the rest stay with the worker (the page, its ticks, the status)
+CHILDREN = (   # THE COMPUTE FAMILIES, ONE TABLE (2026-10-31; their processes a pool since 2026-11-07, _Pool): each family's asks served by processes of its own beside the serving worker; a request goes to the family that takes it, the rest stay with the worker (the page, its ticks, the status)
     ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (_family(p, "/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
     ("world", lambda p: _family(p, "/world", "/wderive", "/predict", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
     ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
 )
-_CHILD_PORTS = {}      # name -> port: set in _serve() as each child is spawned; empty inside a child (it answers its family itself) and under --compute-off
+_NOT_THE_WORK = ("job", "b", "sb", "a", "t0", "t1", "prev", "W", "mixv")   # an ask's moment and its own names: the same work asked at another moment goes where that work's memory is (_work_key)
+
+
+def _work_key(path):
+    """THE WORK AN ASK ASKS FOR (2026-11-07, the pool): its route and its query, less its moment and its own names."""
+    from urllib.parse import urlsplit, parse_qsl
+    u = urlsplit(path)
+    return u.path + "?" + "&".join(sorted("%s=%s" % kv for kv in parse_qsl(u.query, keep_blank_values=True) if kv[0] not in _NOT_THE_WORK))
+
+
+class _Pool:
+    """THE COMPUTE PROCESSES (2026-11-07; the asks waited on each other inside one interpreter per family - the minute's two
+    colour derives about 3 s each where alone they take 1.6 to 2.0 s, a reload's burst 4 to 5.6 s): each family's asks are served by processes of
+    its own, each its own interpreter. An ask goes to the process that last served the same work while that one serves nothing else (its memory
+    is warm there, and one work is never built twice at once), else to an idle one, else to the one that last served it; when no idle process is
+    left one more is started, so a spare stands ready and no ask waits for a start - never more than the machine runs at once (its logical
+    cores). The worker alone holds it, and knows where each forwarded job runs: a cancel or a progress poll goes there alone. What a burst started
+    goes once the burst is over: a member idle for RETIRE_S beyond the KEEP each family keeps is stopped, the longest idle first (each holds memory
+    of its own - on live 0.3 to 1.75 GB a process, 2026-11-09)."""
+    KEEP = 2                                       # a family's standing members: one to work, one ready
+    RETIRE_S = 600                                 # how long a member beyond them stands idle before it is stopped
+
+    def __init__(self, spawn, cap):
+        self._lock = Lock()
+        self._spawn, self._cap = spawn, cap        # spawn(family) -> (port, process), a member started
+        self._members = {}                         # family -> [[port, process or None, ready, {work: asks in flight}, idle since (monotonic) or None while it serves]]
+        self._home = {}                            # (family, work) -> the port that last served it
+        self._jobs = {}                            # job -> the port its ask runs on
+
+    def add(self, family, port, proc=None, ready=False):
+        with self._lock:
+            self._members.setdefault(family, []).append([port, proc, ready, {}, time.monotonic()])
+
+    def start(self, family):
+        port, proc = self._spawn(family)
+        self.add(family, port, proc)
+        Thread(target=self._until_ready, args=(port, proc), name="a member's start", daemon=True).start()
+
+    def _until_ready(self, port, proc):
+        import urllib.request
+        while proc is None or proc.poll() is None:
+            try:
+                urllib.request.urlopen("http://127.0.0.1:%d/ping" % port, timeout=2).read()
+                with self._lock:
+                    for ms in self._members.values():
+                        for m in ms:
+                            if m[0] == port:
+                                m[2] = True
+                return
+            except Exception:
+                time.sleep(0.2)
+
+    @staticmethod
+    def _alive(m):
+        return m[1] is None or m[1].poll() is None
+
+    def take(self, family, work, job=None):
+        """The port an ask of `family` doing `work` is served on, counted in flight until give()."""
+        grow = False
+        with self._lock:
+            ms = self._members[family] = [m for m in self._members.get(family, []) if self._alive(m)]
+            ready = [m for m in ms if m[2]]
+            home = next((m for m in ready if m[0] == self._home.get((family, work))), None)
+            pick = home if home is not None and set(home[3]) <= {work} else None
+            if pick is None:
+                pick = next((m for m in ready if not m[3]), None)
+            if pick is None:
+                pick = home or min(ready or ms, key=lambda m: sum(m[3].values()), default=None)
+            if pick is None:
+                raise RuntimeError("no process of the %s family is running" % family)
+            pick[3][work] = pick[3].get(work, 0) + 1
+            pick[4] = None
+            self._home[(family, work)] = pick[0]
+            if job:
+                self._jobs[job] = pick[0]
+            grow = not any(not m[3] for m in ms) and sum(len(v) for v in self._members.values()) < self._cap
+        if grow:
+            Thread(target=self.start, args=(family,), name="a member's start", daemon=True).start()
+        return pick[0]
+
+    def give(self, port, family, work, job=None):
+        with self._lock:
+            for m in self._members.get(family, []):
+                if m[0] == port and work in m[3]:
+                    m[3][work] -= 1
+                    if not m[3][work]:
+                        del m[3][work]
+                    if not m[3]:
+                        m[4] = time.monotonic()
+            if job and self._jobs.get(job) == port:
+                del self._jobs[job]
+
+    def retire(self, now=None):
+        """Stops the members idle for RETIRE_S beyond the KEEP of their family, the longest idle first; their ports, in the order stopped. A member
+        leaves the pool under the lock, so no ask is sent to it after; it serves nothing then, by construction."""
+        now = time.monotonic() if now is None else now
+        gone = []
+        with self._lock:
+            for family, ms in self._members.items():
+                alive = [m for m in ms if self._alive(m)]
+                idle = sorted((m for m in alive if m[2] and not m[3] and m[4] is not None and now - m[4] >= self.RETIRE_S), key=lambda m: m[4])
+                for m in idle[:max(0, len(alive) - self.KEEP)]:
+                    ms.remove(m)
+                    gone.append(m)
+            ports = {m[0] for m in gone}
+            for k in [k for k, port in self._home.items() if port in ports]:
+                del self._home[k]
+        for m in gone:
+            if m[1] is not None:
+                procs.kill_tree(m[1].pid)
+        return [m[0] for m in gone]
+
+    def retiring(self):
+        """The worker's thread: retire() each tenth of RETIRE_S."""
+        while True:
+            time.sleep(self.RETIRE_S / 10)
+            self.retire()
+
+    def port_of(self, job):
+        with self._lock:
+            return self._jobs.get(job)
+
+    def ports(self):
+        """[(family, port)] of every member alive."""
+        with self._lock:
+            return [(f, m[0]) for f, ms in self._members.items() for m in ms if self._alive(m)]
+
+
+_POOL = None           # the worker's compute processes (_Pool), made in _serve(); None inside a member (it answers its family itself) and under --compute-off
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 from memo import Memo                         # A VALUE KEPT IN MEMORY (2026-10-31): the request threads share what is kept between requests
 def _said_of(e):
@@ -1194,11 +1322,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _proxy(self, port):
-        """Forward this GET to the compute child verbatim and relay the reply. While the child
+    def _proxy(self, family):
+        """Forward this GET to a process of the family's pool (_Pool) verbatim and relay the reply. While it
         computes, THIS process's thread is blocked on I/O — GIL released — so cheap requests
-        keep flowing beside any heavy build. Brief connection-refusals are retried (the child
-        binds within ~a second of the worker spawning it)."""
+        keep flowing beside any heavy build. Brief connection-refusals are retried (a process
+        binds within ~a second of its start)."""
         import urllib.request
         import urllib.error
         from urllib.parse import urlparse as _up, parse_qs as _pq
@@ -1209,6 +1337,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             path += ("&" if "?" in path else "?") + "job=" + job
         if _client_gone(self.connection):              # an ask whose connection is gone is never started
             raise _ClientGone("before it was forwarded")
+        work = _work_key(self.path)
+        port = _POOL.take(family, work, job)
+        try:
+            self._proxied(path, port, job)
+        finally:
+            _POOL.give(port, family, work, job)
+
+    def _proxied(self, path, port, job):
+        import urllib.request
         _ASKS.get(threading.get_ident(), {})["fwd"] = True   # from here it waits on the child and holds nothing of this process (_beside)
         url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **({"X-Orchard-Machine": "1"} if self.headers.get("X-Orchard-Machine") else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
@@ -1318,7 +1455,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import urllib.request
             env.stand_as(env.FOREGROUND)
             os.environ["ORCHARD_PRIORITY"] = env.FOREGROUND              # a child started from now on stands with it
-            for _cport in list(_CHILD_PORTS.values()):
+            for _f, _cport in (_POOL.ports() if _POOL is not None else []):
                 try:
                     urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/landing?do=foreground" % _cport, method="POST", data=b""), timeout=10).read()
                 except OSError:
@@ -1527,11 +1664,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import urllib.request
             now = time.time()
             out = {os.environ.get("ORCHARD_FAMILY") or "worker": {"asks": [dict(a, age=round(now - a["at"], 3)) for a in list(_ASKS.values())], "done": list(_ASKS_DONE)}}
-            for _cn, _cp in _CHILD_PORTS.items():
+            for _cn, _cp in (_POOL.ports() if _POOL is not None else []):   # A FAMILY'S ASKS ARE ITS MEMBERS' (the pool): each member's under its family, each ask naming the member's port
+                fam_ = out.setdefault(_cn, {"asks": [], "done": []})
                 try:
-                    out.update(json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/asks", timeout=5).read()))
+                    got_ = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/asks", headers={"X-Orchard-Machine": "1"}), timeout=5).read()).get(_cn) or {}
+                    fam_["asks"] += [dict(a, port=_cp) for a in got_.get("asks", [])]
+                    fam_["done"] += [dict(a, port=_cp) for a in got_.get("done", [])]
                 except Exception as e:
-                    out[_cn] = {"error": _said_of(e)}
+                    fam_.setdefault("errors", {})[str(_cp)] = _said_of(e)
             self._reply(json.dumps(out).encode(), code=200)
             return
         if _family(self.path, "/wants"):                 # THE CUBES AND THE FILES THIS PROGRAM'S READS ASKED FOR (2026-11-04, world.want, candle_store.want_file): this process's and each child's; the refresh asks it of the live server alone
@@ -1539,16 +1679,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import candle_store as _cs
             import world as _wd
             cubes, files = dict(_wd.WANTS), set(_cs.WANTED_FILES)
-            for _cp in _CHILD_PORTS.values():
-                _got = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/wants", timeout=5).read())
+            for _f, _cp in (_POOL.ports() if _POOL is not None else []):
+                _got = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/wants", headers={"X-Orchard-Machine": "1"}), timeout=5).read())
                 cubes.update(_got["cubes"])
                 files.update(tuple(x) for x in _got["files"])
             self._reply(json.dumps({"cubes": cubes, "files": sorted(files)}).encode(), code=200)
             return
-        for _name, _takes in CHILDREN:                   # THE COMPUTE CHILDREN (one table): the family's child answers it
-            _cport = _CHILD_PORTS.get(_name)
-            if _cport and _takes(self.path):
-                self._proxy(_cport)
+        for _name, _takes in CHILDREN:                   # THE COMPUTE FAMILIES (one table): a process of the family's pool answers it
+            if _POOL is not None and _takes(self.path):
+                self._proxy(_name)
                 return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
@@ -2309,7 +2448,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             arrived = time.time()                # the moment the cancel arrived: a reply that finished is judged against it (the server's own clock, never the page's)
             derivations.cancel_job((q.get("job") or [""])[0] or None)
-            for _cp in _CHILD_PORTS.values():   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
+            _cp = _POOL.port_of((q.get("job") or [""])[0]) if _POOL is not None else None
+            if _cp is not None:                  # the job runs in exactly ONE process, and the pool knows which: the cancel goes there alone
                 try:
                     import urllib.request
                     urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read()
@@ -2325,17 +2465,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             jobs = [j for j in (qq.get("jobs") or [""])[0].split(",") if j] or ([one] if one else [])
             out = {j: derivations.get_progress(j) for j in jobs}
             missing = [j for j in jobs if not out[j]]
-            if missing:                            # not ours (cold minute fetches run here) -> a job lives in exactly ONE child: ask each for the rest, at once
+            if missing and _POOL is not None:      # not ours (cold minute fetches run here) -> a job lives in exactly ONE process, and the pool knows which
                 import urllib.request
-                for _cp in _CHILD_PORTS.values():
+                at = collections.defaultdict(list)
+                for j in missing:
+                    if _POOL.port_of(j) is not None:
+                        at[_POOL.port_of(j)].append(j)
+                for _cp, _js in at.items():
                     try:
-                        pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(missing), timeout=2).read() or b"{}")
+                        pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(_js), timeout=2).read() or b"{}")
                         for j, p in ((pj.get("jobs") or {}).items()):
                             if p:
                                 out[j] = p
-                        missing = [j for j in missing if not out[j]]
-                        if not missing:
-                            break
                     except Exception:
                         pass
             if one and not (qq.get("jobs") or [""])[0]:
@@ -3260,7 +3401,10 @@ def _selftest():
 
     hand_child = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HandChild)
     Thread(target=hand_child.serve_forever, daemon=True).start()
-    _CHILD_PORTS["candles"] = hand_child.server_address[1]
+    global _POOL
+    was_pool = _POOL
+    _POOL = _Pool(None, 1)
+    _POOL.add("candles", hand_child.server_address[1], ready=True)
     named = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
     Thread(target=named.serve_forever, daemon=True).start()
     try:
@@ -3276,7 +3420,7 @@ def _selftest():
         filed.read()
         cn.close()
     finally:
-        _CHILD_PORTS.pop("candles", None)
+        _POOL = was_pool
         hand_child.shutdown()
         named.shutdown()
     import gzip as _gz
@@ -3320,17 +3464,102 @@ def _selftest():
         and sorted(after) == ["desktop", "laptop"]
         and warm_reads == [("open", "desktop's page open", "/vocab?subjects=1"), ("open", "laptop's page open", "/window?set=world")],
         (first, before_named, after, warm_reads))
+    # THE COMPUTE PROCESSES (2026-11-07): the pool's choice, on members made by hand, then members started for real
+    started = []
+    hp = _Pool(lambda family: (started.append(family), (9000 + len(started), None))[1], 4)
+    hp.add("clustering", 1, ready=True); hp.add("clustering", 2, ready=True)
+    ret, beta = _work_key("/derive?name=return&set=sp500&b=1&job=x"), _work_key("/derive?name=beta&set=sp500&b=1&job=y")
+    p_ret = hp.take("clustering", ret, "j-ret")
+    p_beta = hp.take("clustering", beta, "j-beta")
+    p_ret2 = hp.take("clustering", _work_key("/derive?name=return&set=sp500&b=2&job=z"), "j-ret2")
+    time.sleep(0.2)
+    grew = list(started)
+    jobs_in = (hp.port_of("j-ret"), hp.port_of("j-beta"))
+    for p_, w_, j_ in ((p_ret, ret, "j-ret"), (p_beta, beta, "j-beta"), (p_ret2, ret, "j-ret2")):
+        hp.give(p_, "clustering", w_, j_)
+    p_beta_again = hp.take("clustering", beta)
+    hp.give(p_beta_again, "clustering", beta)
+    chk("THE COMPUTE PROCESSES (2026-11-07, the asks waited on each other inside one interpreter per family): two works at once on two processes - the minute's return and beta "
+        "side by side; the same work at another moment where it ran (one build, its memory warm); none idle left - one more started; a job's process known while it runs, "
+        "forgotten after; a work asked again goes home",
+        p_ret != p_beta and p_ret2 == p_ret and grew == ["clustering"] and jobs_in == (p_ret, p_beta) and hp.port_of("j-ret") is None and p_beta_again == p_beta,
+        (p_ret, p_beta, p_ret2, grew, jobs_in, p_beta_again))
+    hp2 = _Pool(lambda family: (started.append(family), (9100 + len(started), None))[1], 3)
+    hp2.add("world", 1, ready=True); hp2.add("world", 2, ready=True); hp2.add("world", 3, ready=True)
+    taken = [hp2.take("world", "w%d" % k) for k in range(4)]
+    time.sleep(0.2)
+    chk("...never more processes than the machine runs at once: at the cap a fourth work waits where the work load is least, and nothing more is started",
+        len(set(taken[:3])) == 3 and taken[3] in taken[:3] and started == ["clustering"], (taken, started))
+    import subprocess as _sp2
+
+    def _real(family):
+        s_ = socket.socket(); s_.bind(("127.0.0.1", 0)); cport = s_.getsockname()[1]; s_.close()
+        return cport, _sp2.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)], env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_FAMILY=family),
+                                 cwd=str(HERE), stdout=_sp2.DEVNULL, stderr=_sp2.DEVNULL)
+    # ...WHAT A BURST STARTED GOES ONCE IT IS OVER (2026-11-09): on members made by hand, the clock handed in
+    hp3 = _Pool(None, 8)
+    for p_ in (1, 2, 3, 4):
+        hp3.add("candles", p_, ready=True)
+    busy_ = hp3.take("candles", "w-busy")
+    hp3._home[("candles", "w-old")] = [m_ for m_ in (1, 2, 3, 4) if m_ != busy_][0]   # the work an idle member last served
+    soon_ = hp3.retire(time.monotonic() + 1)
+    late_ = hp3.retire(time.monotonic() + _Pool.RETIRE_S + 1)
+    again_ = hp3.retire(time.monotonic() + 2 * _Pool.RETIRE_S)
+    left_ = sorted(m_[0] for m_ in hp3._members["candles"])
+    chk("...WHAT A BURST STARTED GOES ONCE IT IS OVER: a member idle for RETIRE_S beyond the family's KEEP is stopped, the longest idle first; one serving an ask and the KEEP "
+        "stay, one idle less than RETIRE_S stays, and the work it last served goes home elsewhere",
+        soon_ == [] and late_ == [m_ for m_ in (1, 2, 3, 4) if m_ != busy_][:2] and again_ == [] and busy_ in left_ and len(left_) == _Pool.KEEP and ("candles", "w-old") not in hp3._home,
+        "%s %s %s %s busy %s" % (soon_, late_, again_, left_, busy_))
+
+    def _pings(ports_):
+        out_ = []
+        for p_ in ports_:
+            try:
+                c_ = http.client.HTTPConnection("127.0.0.1", p_, timeout=10)
+                c_.request("GET", "/ping")
+                out_.append(c_.getresponse().status)
+                c_.close()
+            except OSError as e_:
+                out_.append(type(e_).__name__)
+        return out_
+
+    def _until_ready(rp_):
+        t0_ = time.time()
+        while time.time() - t0_ < 60 and not all(m_[2] for m_ in rp_._members["candles"]):
+            time.sleep(0.2)
+    rp = _Pool(_real, 4)
+    rp.start("candles"); rp.start("candles")
+    _until_ready(rp)
+    real_ports = [m[0] for m in rp._members["candles"]]
+    answered = _pings(real_ports)
+    chk("...members started for real: two processes of a family, each at a port the system gave, ready once they answer - none at the worker's port + its place",
+        len(set(real_ports)) == 2 and all(isinstance(a_, int) and 200 <= a_ < 300 for a_ in answered) and all(m[2] for m in rp._members["candles"]), (real_ports, answered))
+    rp.start("candles")
+    _until_ready(rp)
+    third_ = [m[0] for m in rp._members["candles"] if m[0] not in real_ports]
+    stopped_ = rp.retire(time.monotonic() + _Pool.RETIRE_S + 1)
+    after_ = _pings(third_ + real_ports)
+    chk("...a member retired for real is gone: three of a family standing idle, the longest idle retired - its port answers nothing (the interpreter behind the launcher ended with it), the two kept answer",
+        len(third_) == 1 and len(stopped_) == 1 and stopped_[0] in third_ + real_ports and after_[(third_ + real_ports).index(stopped_[0])] not in (200, 204)
+        and sum(1 for a_ in after_ if a_ in (200, 204)) == 2, "third %s stopped %s pings %s" % (third_, stopped_, after_))
+    for m in rp._members["candles"]:
+        if m[1] is not None:
+            procs.kill_tree(m[1].pid)
     import paths as _pt
 
     class _BusyChild(Handler):
         def _get1(self):
+            if self.path.startswith("/wants"):
+                self._reply(json.dumps({"cubes": {}, "files": []}).encode())
+                return
             t_end = time.thread_time() + 0.3
             while time.thread_time() < t_end:
                 pass
             self._reply(b"{}")
     busy_child = _Server(("127.0.0.1", 0), partial(_BusyChild, directory=str(HERE)))
     Thread(target=busy_child.serve_forever, daemon=True).start()
-    _CHILD_PORTS["candles"] = busy_child.server_address[1]
+    _POOL = _Pool(None, 1)
+    _POOL.add("candles", busy_child.server_address[1], ready=True)
     front = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
     Thread(target=front.serve_forever, daemon=True).start()
     rec = _pt.STATE / "logs" / "asks.jsonl"
@@ -3348,12 +3577,26 @@ def _selftest():
         for t_ in pair:
             t_.join()
         own("/candles?ticker=C&job=rec-C")
+        import refresh as _rf
+        was_port = os.environ.get("ORCHARD_SERVER_PORT")
+        os.environ["ORCHARD_SERVER_PORT"] = str(front.server_address[1])
+        try:
+            wanted = _rf._fetch_wants()                                     # the refresh's ask of the serving program, which asks each member in turn
+        finally:
+            if was_port is None:
+                os.environ.pop("ORCHARD_SERVER_PORT", None)
+            else:
+                os.environ["ORCHARD_SERVER_PORT"] = was_port
         time.sleep(0.2)
     finally:
-        _CHILD_PORTS.pop("candles", None)
+        _POOL = was_pool
         busy_child.shutdown()
         front.shutdown()
-    lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines()} if rec.exists() else {}
+    recorded = [json.loads(x)["path"] for x in rec.read_text(encoding="utf-8").splitlines()] if rec.exists() else []
+    chk("...THE MACHINE'S OWN ASKS ARE NOT A PERSON'S (2026-11-09: 2,941 of the 6,568 lines of the record on live were /wants): the refresh's /wants of the serving program, and the program's "
+        "of each member, are the machine's where they are asked - answered, and no line of a person's",
+        set(wanted) == {"cubes", "files"} and not [p_ for p_ in recorded if p_.startswith("/wants")], (wanted, recorded))
+    lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines() if "ticker=" in x} if rec.exists() else {}
     named = lambda k: [p_.split("ticker=")[1][:1] for p_ in ((lines.get(k) or {}).get("child") or {}).get("beside_of", []) if "ticker=" in p_]
     got = {k: (named(k), round(from_others(v), 3), round(v["wall"], 3), (v.get("child") or {}).get("beside")) for k, v in lines.items()}
     chk("EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - of two forwarded at once to one child, each names the other as "
@@ -3702,14 +3945,22 @@ def _serve():
     server = _Server(("", PORT), handler)
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
     _OWN["server"] = server
-    if "--compute-off" not in sys.argv:              # the process split (CHILDREN); --compute-off = single-process for debugging
+    if "--compute-off" not in sys.argv:              # the process split (CHILDREN, _Pool); --compute-off = single-process for debugging
         import subprocess
-        for _k, (_name, _takes) in enumerate(CHILDREN, 1):
-            _cport = PORT + _k
-            _free_port(_cport)                       # a straggler child from a hard-killed worker must not hold the port
-            subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(_cport)],
-                             env={k_: v_ for k_, v_ in dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=_name).items() if k_ != "ORCHARD_SUP_FILE"}, cwd=str(HERE))   # the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
-            _CHILD_PORTS[_name] = _cport
+
+        def _spawn(family):
+            s_ = socket.socket()
+            s_.bind(("127.0.0.1", 0))                # a port the system gives: the members are as many as the asks need, beside whatever else listens
+            cport = s_.getsockname()[1]
+            s_.close()
+            return cport, subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)],
+                                           env={k_: v_ for k_, v_ in dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=family).items() if k_ != "ORCHARD_SUP_FILE"}, cwd=str(HERE))
+        global _POOL
+        _POOL = _Pool(_spawn, os.cpu_count() or 1)
+        for _name, _takes in CHILDREN:
+            for _k in range(_Pool.KEEP):
+                _POOL.start(_name)                   # one to work and one to stand ready, warmed from the start; the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
+        Thread(target=_POOL.retiring, name="the pool's retirement", daemon=True).start()
     worker = "--worker" in sys.argv
     Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
     Thread(target=_slo_writer, name="the service level", daemon=True).start()
