@@ -6411,6 +6411,7 @@ function bookCmd(name, cmd) {
 }
 function brokerBlock(br) {
   const col = { filled: tone("up"), resting: tone("ink-3"), held: tone("up"), spent: tone("ink-5"), other: tone("amber"), missing: tone("down"), unknown: tone("down") };   // spent (2026-09-29): an exit whose pair filled, or whose name is no longer held - explained, muted
+  if (br.view && br.view.pending) { return `<div style="padding:2px 0"><span style="color:var(--ink-6)">at IBKR</span> <span style="color:var(--ink-5)">its word is on its way - asked at ${br.view.pending}</span></div>`; }   // THE BROKER'S WORD AS LAST READ (2026-11-06): none read yet by this server - the pane answers now, the word comes with a later read
   if (br.view && br.view.error) { return `<div style="padding:2px 0"><span style="color:var(--ink-6)">at IBKR</span> <span style="color:var(--amber)">${br.view.error}</span></div>`; }
   if (br.waiting) { return `<div style="padding:2px 0"><span style="color:var(--ink-6)">at IBKR</span> <span style="color:var(--amber)">waits: ${br.waiting}</span></div>`; }   // an account-mate's ledger cannot be replayed: the account's positions cannot be attributed (the trader's word, 2026-10-03)
   const v = br.verdict || { orders: [], positions: [], ok: true };
