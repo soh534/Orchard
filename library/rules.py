@@ -688,6 +688,47 @@ def resolved(spec):
     return spec if named == rule else encode(named) + sep + tail
 
 
+def reads(rule):
+    """WHAT A RULE READS, ONE COMPARISON A UNIT (2026-11-06: a strategy shows what it read): every row of every line as the comparison it makes - its line
+    and the line or number it is compared with - rows comparing the same two things one unit, in the order first read: [{"lines": [the specs a
+    chart draws, the row's line first], "words": [each line in words], "refs": [the numbers it is compared with, in the line's own units],
+    "price": every line is the traded security's own price (it belongs on its price), "rows": [{"side": "buy" | "sell", "said": the row in
+    words, "rel": the word against the unit's first line ('is below': the first line is below the second), "obj": its number in words or ""}]}]. A line of the book (the position's, a trade's) has no line on a chart: its row is said, nothing drawn; a rule's own facts (a
+    swing event's delay) compare nothing. Derived from the rule alone, so what a strategy shows cannot be other than what it reads."""
+    import exchange_time as XT
+    import indicators as _ind
+    units, at = [], {}
+    for side in ("buy", "sell"):
+        for ln in rule.get(side) or []:
+            rows = ([("when", ln["when"])] if ln.get("when") is not None else []) + [("while", c) for c in ln.get("while") or [] if isinstance(c, dict) and "fact" not in c]
+            for part, c in rows:
+                a = c["src"]
+                o = c.get("obj") if isinstance(c.get("obj"), dict) else None
+                b = o["src"] if o is not None and isinstance(o.get("src"), str) else None
+                n = o["num"] if o is not None and _num(o.get("num")) else None
+                key = frozenset((a, b)) if b is not None else (a,)
+                u = at.get(key)
+                if u is None:
+                    drawn = [x for x in (a, b) if x is not None and book_line(x) is None]
+                    u = at[key] = {"lines": drawn, "words": [_ind.spoken(x) for x in drawn], "refs": [], "price": bool(drawn) and all(_ind.securities(x) == {None} and comparable(x, "close") for x in drawn), "rows": []}
+                    units.append(u)
+                if n is not None and "per" not in o and n not in u["refs"]:
+                    u["refs"].append(n)                                   # a number per a candle size is in other units than the line's: said, not drawn
+                w = (WORDS.get(family(a)) or {}).get(part, {}).get(c["what"], (c["what"], None))[0]
+                flip = {"above": "below", "below": "above", "cross_up": "cross_down", "cross_down": "cross_up"}
+                rel_what = flip.get(c["what"], c["what"]) if (b is not None and u["lines"] and a != u["lines"][0]) else c["what"]   # the row read the other way round: the first line's word
+                rel = (WORDS.get(family(a)) or {}).get(part, {}).get(rel_what, (rel_what, None))[0]
+                if b is not None:
+                    obj = _ind.spoken(b) + (" %d back" % -o["offset"] if o.get("offset") else "") + (" + %g × %s" % (o["add"]["k"], _ind.spoken(o["add"]["src"])) if isinstance(o.get("add"), dict) else "")
+                elif n is not None:
+                    obj = "%g" % n + (" per %s candle" % XT.words(o["per"]) if o.get("per") else "")
+                else:
+                    obj = ""
+                u["rows"].append({"side": side, "said": ("not " if c.get("not") else "") + " ".join(x for x in (_ind.spoken(a), w, obj) if x),
+                                  "rel": ("not " if c.get("not") else "") + (rel[3:] if rel.startswith("is ") else rel), "obj": obj if b is None else ""})
+    return units
+
+
 # ---------------------------------------------------------------- the rigs ---
 def _selftest():
     fails = []
@@ -967,6 +1008,23 @@ def _selftest():
     n_, s_, b_, m_, t_ = row_(bare_, {"num": 100}), row_(bare_, {"src": bare_, "offset": -1}), row_(bare_, {"src": over_}), row_(over_, {"num": 95}), row_(over_, {"src": bare_})
     chk("...refused in words, a number and the line itself: it says why, naming no spec; the line against a machine over it, a machine against a number and against the line stand",
         "100 at every candle" in (n_ or "") and "~g" not in n_ and "100 at every candle" in (s_ or "") and b_ is None and m_ is None and t_ is None, (n_, s_, b_, m_, t_))
+    # WHAT A RULE READS (2026-11-06): each row the comparison it makes, rows comparing the same two things one unit, by hand
+    RA = "close~sSPDN@x/1D~/~close~sSPY@x/1D"
+    RS = "sma:50(" + RA + ")"
+    rd_ = {"buy": [{"while": [{"src": RA, "what": "below", "obj": {"src": RS}}, {"src": "sum:21(flow)", "what": "above", "obj": {"num": 0}}], "exec": "next_open"},
+                   {"while": [{"src": "close", "what": "above", "obj": {"src": "sma:50"}}], "exec": "next_open"}],
+           "sell": [{"while": [{"src": RS, "what": "below", "obj": {"src": RA}}], "exec": "next_open"},
+                    {"while": [{"src": "sum:21(flow)", "what": "below", "obj": {"num": 0}}, {"src": "volume", "what": "above", "obj": {"num": 5, "per": "1D"}}], "exec": "next_open"},
+                    {"while": [{"src": "position:held~s/1D", "what": "above", "obj": {"num": 5}}], "exec": "next_open"}]}
+    U = reads(rd_)
+    by = {tuple(u["lines"]): u for u in U}
+    chk("WHAT A RULE READS (2026-11-06): the ratio below its SMA 50 to buy and the SMA above the ratio to sell are one unit of two lines and two rows; net flow against 0 one unit, 0 its level, "
+        "both rows; each row said against the unit's first line (the SMA below the ratio: the ratio above it); the close against its SMA 50 on its price; a number per a candle size said, never a level in the line's units; the position's line said, nothing drawn; in the order first read",
+        [tuple(u["lines"]) for u in U] == [(RA, RS), ("sum:21(flow)",), ("close", "sma:50"), ("volume",), ()]
+        and [r["side"] for r in by[(RA, RS)]["rows"]] == ["buy", "sell"] and [r["rel"] for r in by[(RA, RS)]["rows"]] == ["below", "above"] and not by[(RA, RS)]["price"] and by[(RA, RS)]["refs"] == []
+        and by[("sum:21(flow)",)]["refs"] == [0] and len(by[("sum:21(flow)",)]["rows"]) == 2 and by[("close", "sma:50")]["price"] is True
+        and by[("volume",)]["refs"] == [] and "5 per 1 day candle" in by[("volume",)]["rows"][0]["said"] and U[-1]["lines"] == [] and U[-1]["refs"] == [5] and "SPDN" in by[(RA, RS)]["words"][0],
+        [(u["lines"], u["refs"], u["price"], [r["said"] for r in u["rows"]]) for u in U])
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

@@ -376,6 +376,37 @@ def sleeves_of(M):
     return out
 
 
+def reads_of(M, of_mix):
+    """WHAT A MIX READS (2026-11-06: a strategy shows what it read): each sleeve's rows as rules.reads says them, a comparison two sleeves
+    make one unit whose rows say their sleeve (its place among the mix's sleeves) - the SPDN/SPY ratio against its SMA 50 that one sleeve buys
+    below and the other above is one unit. [unit + rows [{"sleeve", "side", "said"}]]. A mix of every pair: None - its picture is a person's to choose."""
+    import indicators as I
+    if "pairs" in M:
+        return None
+    units, at = [], {}
+    for i, sl in enumerate(of_mix):
+        for spec in sl["specs"]:
+            for u in RL.reads(RL.decode(I.split_costs(spec)[0])):
+                key = frozenset(u["lines"]) if len(u["lines"]) > 1 else tuple(u["lines"]) or ("said", u["rows"][0]["said"])
+                v = at.get(key)
+                if v is None:
+                    v = at[key] = dict(u, refs=list(u["refs"]), rows=[])
+                    units.append(v)
+                v["refs"] += [x for x in u["refs"] if x not in v["refs"]]
+                v["rows"] += [dict(r, sleeve=i) for r in u["rows"]]
+    return units
+
+
+def trades_words(sl):
+    """What a sleeve trades, in a few words: its names' tickers when three or fewer, else how many (a mix of every pair: the pair's own name)."""
+    import indicators as I
+    import selection as SEL
+    if sl.get("shares") == "one":
+        return sl["name"]
+    names = sorted({t for spec in sl["specs"] for t in SEL.universe_names(RL.decode(I.split_costs(spec)[0])["universe"])})
+    return ", ".join(dq.tickers_of(names, dq._load())[t] for t in names) if len(names) <= 3 else "%d names" % len(names)
+
+
 def run(cfg):
     """One request: the saved mix's sleeves run by the engine through the data's end, accounted together over the window's candles."""
     import derivations as D
@@ -458,7 +489,8 @@ def run(cfg):
             words.update(S.instrument_words(c_, books))
     return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
             "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words),
-            "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"]} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"]}}
+            "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"], "trades": trades_words(sl)} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"], "pairs": "pairs" in M},
+            "reads": reads_of(M, of_mix)}
 
 
 # ---------------------------------------------------------------- rigs
@@ -606,6 +638,13 @@ def _selftest():
         finally:
             LN.PATH, SS.PATH = was
         chk("WHAT A MIX'S RUN READS moves with a saved line a sleeve names (the key its reply is kept by: a changed definition is another run)", r0 != r1 and "$" not in r0, (r0, r1))
+    RA = "close~sSPDN@x/1D~/~close~sSPY@x/1D"
+    sp_a = RL.encode({"buy": [{"while": [{"src": RA, "what": "below", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}], "sell": [{"while": [{"src": RA, "what": "above", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}]})
+    sp_b = RL.encode({"buy": [{"while": [{"src": RA, "what": "above", "obj": {"src": "sma:50(" + RA + ")"}}, {"src": "sum:21(flow)", "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": RA, "what": "below", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}]})
+    R_ = reads_of({"sleeves": []}, [{"name": "a", "specs": [sp_a]}, {"name": "b", "specs": [sp_b]}])
+    chk("WHAT A MIX READS (2026-11-06): the ratio against its SMA 50 that one sleeve buys below and the other above is one unit, its four rows each saying its sleeve; the other sleeve's net flow its own unit; a mix of every pair: none",
+        len(R_) == 2 and [(r["sleeve"], r["side"]) for r in R_[0]["rows"]] == [(0, "buy"), (0, "sell"), (1, "buy"), (1, "sell")] and R_[1]["lines"] == ["sum:21(flow)"] and [r["sleeve"] for r in R_[1]["rows"]] == [1]
+        and reads_of({"pairs": {}}, []) is None, R_)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
