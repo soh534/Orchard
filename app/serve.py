@@ -983,6 +983,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask0 = (time.perf_counter(), time.thread_time())        # the ask begins here: a kept connection's wait for its next request is no ask's
         self._ask_waits = {}
         self._ask_stopped = None
+        self._ask_cancelled_at = None
         self._ask_child = None
         self._ask_code = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
@@ -1013,8 +1014,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = getattr(self, "path", "") or ""
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
         machine = bool(self.headers.get("X-Orchard-Machine"))
+        waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
-            _slo_note(wall, path)
+            _slo_note(waited, path)
         if wall < SLOW_ASK_S:
             return
         blocked = sum(self._ask_waits.values())
@@ -1405,6 +1407,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"aborted": job, "after_ms": c.after_ms()}).encode(), code=200)   # after_ms: the server's own stamp - from the cancel's arrival to this reply (the contract's number)
         finally:
             _dv.waits_into(None)
+            self._ask_cancelled_at = _dv.cancelled_at(job)
             _dv._progdone(job)                         # the ask's job ends with it (the worker gives every forwarded ask one)
             _dv.bind(None)
 
@@ -3172,6 +3175,38 @@ def _selftest():
     chk("THE SERVICE LEVEL OF THE ASKS: a minute is a line once it has ended - the asks, how many stood over the standard, the slowest and what it was, the release that served them (its commit), and the same by route",
         not early and len(said) == 1 and said[0]["asks"] == 3 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow" and said[0].get("code") == procs.head(HERE.parent)
         and len(said[0].get("code") or "") == 40 and said[0].get("routes") == {"/backtest": [2, 1, 3.5], "/saved": [1, 0, 0.2]}, said)
+    import derivations as _dvr
+
+    class _Waited:
+        """An ask as a request handler holds it, its work a wait with no checkpoint (the worker's wait on its child): _get and _ask_said run as they run."""
+        def __init__(self, path):
+            self.path, self.command, self.headers, self._replied = path, "GET", {}, False
+            self._ask0, self._ask_queued, self._ask_waits, self._ask_stopped, self._ask_cancelled_at = (time.perf_counter(), time.thread_time()), 0.0, {}, None, None
+
+        def _get1(self):
+            t_end = time.perf_counter() + 0.6
+            while time.perf_counter() < t_end:
+                time.sleep(0.01)
+            self._reply(b"{}")
+
+        def _reply(self, body, code=200, **kw):
+            self._replied = True
+
+    def _asked(path, cancel_after=None):
+        h = _Waited(path)
+        if cancel_after is not None:
+            Thread(target=lambda: (time.sleep(cancel_after), _dvr.cancel_job("waited-cancelled")), daemon=True).start()
+        Handler._get(h)
+        Handler._ask_said(h)
+    _SLO.clear()
+    _asked("/derive?name=marketcap&job=waited-cancelled", cancel_after=0.1)
+    cancelled = max((r[4].get("/derive") or [0, 0, 0.0])[2] for r in _SLO.values())
+    _SLO.clear()
+    _asked("/derive?name=marketcap&job=waited-whole")
+    whole = max((r[4].get("/derive") or [0, 0, 0.0])[2] for r in _SLO.values())
+    _SLO.clear()
+    chk("THE WAIT ENDS AT THE CANCEL (2026-11-07: three boot asks the page cancelled a second in were counted 5.6 s, and raised the alert): an ask whose work ran 0.6 s past "
+        "a cancel at 0.1 s is counted for what a person waited, about 0.1 s; one never cancelled, for all of its 0.6 s", 0.08 <= cancelled <= 0.25 and whole >= 0.58, (cancelled, whole))
     head = procs.head(HERE.parent)
     chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
@@ -3336,7 +3371,7 @@ def _slo_writer():
     """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
     a line of logs/slo.jsonl, naming the release that served them (its commit: the supervisor judges the release answering a person on its own minutes) and the same by route (the path without its
     query: an alert held across a landing ends when the release answering a person serves its route within the standard). Every ask the page makes but its ticks; never the machine's own (a warm's, a
-    probe's, a child's ask for a book: X-Orchard-Machine)."""
+    probe's, a child's ask for a book: X-Orchard-Machine). Each ask is counted for what a person waited (2026-11-07): one the page cancelled, up to its cancel."""
     import paths as _pt
     while True:
         time.sleep(20)
