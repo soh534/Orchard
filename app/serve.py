@@ -2267,7 +2267,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                        "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "res": g1("res"),                                                   # the chart's candle size
                        "own": g1("own") or None, "name": g1("name", "") or "",            # name: a saved mix's (strategy=mix, 2026-10-24)
-                       "bench": g1("bench", "SPY") or "SPY"}
+                       "bench": g1("bench", "SPY") or "SPY",
+                       "view": g1("view", "pane")}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
                 cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw window clamps HERE, and the cache key is the effective window
@@ -2275,7 +2276,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if cfg["strategy"] == "mix":                                                   # a replaced mix is a new run (2026-10-24): its content keys the cache
                     import mix as _mix
                     mixv = _mix.reads(cfg.get("name") or "")
-                key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv, XT.reach(XT.Calendar.xnys(), XT.now_ns(), cfg["res"]))   # A REPLY IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): the run reads through that moment
+                import candles as _candles
+                key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv, XT.reach(XT.Calendar.xnys(), XT.now_ns(), cfg["res"]) if cfg["view"] == "chart" else min(int(cfg["t1"]), int(_candles.known_by(XT.now_ns())[0])))
                 out = _BACKTESTS.get(key)
                 if out is None:
                     try:

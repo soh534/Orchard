@@ -407,6 +407,18 @@ def trades_words(sl):
     return ", ".join(dq.tickers_of(names, dq._load())[t] for t in names) if len(names) <= 3 else "%d names" % len(names)
 
 
+def own_size(cfg):
+    """THE MIX'S OWN CANDLES: the finest its sleeves decide at (strategy.own_size of each sleeve's specs) - its window's end is their last close."""
+    import strategy as S
+    M = every().get(cfg.get("name") or "")
+    if M is None:
+        raise ValueError("no saved mix named %r" % (cfg.get("name") or ""))
+    check(M)
+    owns =[S.own_size({"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": cfg["res"], "own": None})
+            for sl in sleeves_of(M) for spec in sl["specs"]]
+    return S.own_res(XT.Calendar.xnys(), owns)
+
+
 def run(cfg):
     """One request: the saved mix's sleeves run by the engine through the data's end, accounted together over the window's candles."""
     import derivations as D
@@ -423,27 +435,30 @@ def run(cfg):
     for i_sl, sl in enumerate(of_mix):
         D.count(i_sl, len(of_mix))                                            # a first read of every pair counts its sleeves, and stops on a cancel between them
         for spec in sl["specs"]:
-            cfg_s = S.normalize({"strategy": "signal", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
+            cfg_s = S.normalize({"strategy": "signal", "view": "chart", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
             books, halted, own = S._engine_run(cfg_s)
             runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
     spy = dq.holder_of(cfg.get("bench") or "SPY", ds)                       # THE BENCHMARK (2026-10-25): the security holding the chosen ticker (SPY, QQQ)
-    g0 = XT.back(cal, t0, 2, res)
+    g0 = XT.back(cal, t0, 2, res if cfg["view"] == "chart" else S.own_res(cal, [o_ for _s, _c, _b, _h, o_ in runs]))   # the pane's at its own candles: none of them cut where the history meets the span
     whole, inside = S.names_read([bk for _sl, _c, books, _h, _o in runs for bk in books], [spy] if spy else [], g0)
     owns = [own for _sl, _c, _b, _h, own in runs]
-    own_m, res_b = S.own_res(cal, owns), S.book_res(cal, res, owns)       # THE MIX'S OWN CANDLES (the finest of its sleeves') and its book's inside the span (the finer of those and the chart's) - 2026-10-24
+    own_m = S.own_res(cal, owns)                                             # THE MIX'S OWN CANDLES: the finest of its sleeves'
+    res_b = S.book_res(cal, res, owns) if cfg["view"] == "chart" else own_m
     lines = {}                                                               # a sleeve over the lifelong clusters: the lines its instruments are priced by, as a strategy's own run (strategy._lineage_lines)
     for _sl, c_, _b, _h, _o in runs:
         lines.update(S._lineage_lines(c_) or {})
     G, Gb = S.grids(whole, inside, res, own_m, res_b, g0, int(ds["matrix"]["starts"][0]), t1, lines or None)   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
+    if cfg["view"] == "pane":
+        G = Gb                                                      # the pane's run lives in its own candles (2026-11-07)
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(res))
-    a = int(np.searchsorted(starts, t0, side="left"))
+    a = int(np.searchsorted(starts, t0, side="left")) if cfg["view"] == "chart" else int(np.searchsorted(ends, t0, side="left"))   # the pane: from its own candle closing at t0
     b = int(np.searchsorted(ends, t1, side="right")) - 1
     if b < a:
         raise ValueError("the window holds no whole candle of %s" % XT.words(res))
-    ab, bb = S.window_on(Gb, int(starts[a]), int(ends[b]))
+    ab, bb = S.window_on(Gb, int(starts[a]), int(ends[b])) if cfg["view"] == "chart" else (int(np.searchsorted(Gb["ends"], t0, side="left")), int(np.searchsorted(Gb["ends"], t1, side="right")) - 1)   # the pane's window: from its own close at t0 to its own close at t1 (2026-11-07)
     cut = t1
     notes = []
     sleeves = []

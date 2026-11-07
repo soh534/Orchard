@@ -6262,7 +6262,8 @@
       const funds = () => hdrs().filter(h => held.has(h.querySelector("b").dataset.tk));
       const drawn = await until(() => { paint(); return hdrs().length >= 12 && funds().length === held.size && funds().every(h => rowOf(h) && rowOf(h).textContent.includes("points")); }, 120000);
       const W0 = _drawnWin, onScreen = L => L.outT >= W0.bv.starts[W0.a] && L.inT < W0.bv.ends[W0.b];   // the pane's window may be wider than the chart's: a row sums the trades on screen
-      const rowsSay = funds().map(h => { const tk = h.querySelector("b").dataset.tk, mine = legs.filter(L => L.ticker === tk && onScreen(L)).reduce((m, L) => m + L.added, 0); return [tk, parseFloat(rowOf(h).textContent), mine]; });
+      const chartLegs = ((_btChartS.at(...E._args) || {}).bt || {}).legs || [];   // THE ROWS ARE THE CHART'S TRADES (2026-11-07): each row checked against its own source, the chart's trades reply at the same address
+      const rowsSay = funds().map(h => { const tk = h.querySelector("b").dataset.tk, mine = chartLegs.filter(L => L.ticker === tk && onScreen(L)).reduce((m, L) => m + L.added, 0); return [tk, parseFloat(rowOf(h).textContent), mine]; });
       const rowsAdd = rowsSay.every(([, said, mine]) => Math.abs(said - mine) <= 0.0501);
       const outside = hdrs().filter(h => !held.has(h.querySelector("b").dataset.tk)).every(h => !rowOf(h) || rowOf(h).textContent === "no trades here");
       const labelsOf = h => [...h.parentElement.querySelectorAll("svg text")].filter(e => /^\d+(\.\d+)? %$/.test(e.textContent)).sort((a2, b2) => +a2.getAttribute("x") - +b2.getAttribute("x")).map(e => e.textContent);
@@ -7147,8 +7148,8 @@
         if (d.error) { throw new Error(d.error); }
         const eq = d.bt.benchEq, k1 = eq.length - 1;
         const tk = Object.keys(INSTR).find(k => k.startsWith(pick + "@"));
-        const cs = await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=1D&t0=" + d.t0 + "&t1=" + d.t1).then(r => r.json());
-        const C = cs.candles, c0 = C.find(c => c.c != null), cN = [...C].reverse().find(c => c.c != null);
+        const cs = await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=1D&t1=" + d.t1).then(r => r.json());   // through the window's end: its start's close is the candle ending at t0 (2026-11-07: the pane's window begins at its own close at t0)
+        const C = cs.candles, c0 = [...C].reverse().find(c => c.c != null && c.tEnd <= d.t0), cN = [...C].reverse().find(c => c.c != null);   // the close ending at the reply's t0, and the last by its t1
         const said = await until(() => _benchLabel === pick && $("chartLegend").textContent.includes("— " + pick), 15000);
         return { pick, served: eq[k1], own: cN.c / c0.c, label: _benchLabel, legend: said, head: $("benchHead").textContent, url: url.includes("bench=" + pick) };
       };
