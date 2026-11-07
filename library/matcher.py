@@ -296,7 +296,8 @@ def _apply(b, od, px, ctx, at_open):
                   b.seq, ctx["t"], od.id, ch.pct if trail else None, px if trail else None, ch.floor if trail else None)
         b.orders.append(c)
         born.append(c)
-    f = {"t": ctx["t"] if not at_open else ctx["t_open"], "t_end": ctx["t_end"] if not at_open else ctx["t_open"], "session": ctx["session"],
+    t_open = (ctx["t_open"]() if callable(ctx["t_open"]) else ctx["t_open"]) if at_open else None   # THE MOMENT THE OPEN WAS SET (open_moment): asked of the records only when a fill takes it
+    f = {"t": ctx["t"] if not at_open else t_open, "t_end": ctx["t_end"] if not at_open else t_open, "session": ctx["session"],
          "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "parent": od.parent, "kind": od.kind, "res": ctx["res"], "coarse": ctx["coarse"], "at_open": at_open,
          "placed": od.placed}                                        # when its order was placed: the decision that made it
     b.add_fill(f)
@@ -621,6 +622,13 @@ def place(book, od, T, cal):
 MODES = ("auto", "finest", "ticks")         # auto: a stored candle settles what it proves, else it is opened; finest: every candle is opened down to the finest prices; ticks: and those walked one by one
 
 
+def _sessions(cal, t0, t1):
+    """THE SESSIONS WITH MARKET EVENTS IN (t0, t1], oldest first: (the calendar's index of each, its open, its close) - the calendar's day
+    handles read here alone, for the matcher's walk (advance) and the open a reader is shown (open_moments)."""
+    for k in cal.overlapping(t0, t1):
+        yield int(k), cal.opens[k], cal.closes[k]
+
+
 def advance(book, name, t0, t1, src, cal, mode="auto", unclear="stopped", stats=None):
     """The market between two moments, every event in (t0, t1]: each session inside, oldest first, read from the name's records (the source's
     stored candles) largest first - ONE RULE AT EVERY SIZE (2026-10-11): a stored candle settles its stretch only where it proves what its
@@ -635,14 +643,14 @@ def advance(book, name, t0, t1, src, cal, mode="auto", unclear="stopped", stats=
     assumed = []
     b = book
     recs = None
-    for k in cal.overlapping(t0, t1):
+    for k, op, cl in _sessions(cal, t0, t1):
         if not b.orders:                                          # NOTHING RESTS: no candle can fill anything and no order lives to the close - the session is not opened
             if stats is not None:
                 stats["idle"] = stats.get("idle", 0) + 1
             continue
         if recs is None:
             recs, finest = src.records(name), src.finest(name)
-        b, a = _session(b, name, k, t0, t1, recs, finest, cal, mode, unclear, stats)
+        b, a = _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats)
         assumed += a
     b.fills.fold()
     return b, assumed
@@ -653,6 +661,37 @@ def _day_cols(rec, k, op, cl):
     got = rec.read(k, k)
     keep = ~np.isnan(got["c"]) & (got["end"] > op) & (got["start"] < cl)
     return {f: v[keep] for f, v in got.items()}
+
+
+def open_moment(levels, k, p0, op, cl):
+    """THE MOMENT A CANDLE'S OPEN PRICE WAS SET (2026-11-07: a next-open fill and the open a reader is shown are one
+    fact): the start of the first traded record at or after p0 inside the session [op, cl), in the deepest record holding day k (levels:
+    the name's records holding it, largest first; a stored candle with no close is no record) - p0 itself where none holds it. The
+    matcher's at-open stamp and the served open (open_moments, /candles?opens=1) are this one function; None where no record holds the day."""
+    deepest, i = None, 0
+    while levels.get(i) is not None:
+        deepest, i = levels.get(i), i + 1
+    if deepest is None:
+        return None                                           # no record holds the day: nothing opened (the matcher never asks there - its session is not opened)
+    cols = _day_cols(deepest, k, op, cl)
+    starts = np.maximum(cols["start"], op)
+    j = int(np.searchsorted(starts, p0, side="left"))
+    return int(starts[j]) if j < len(starts) else int(p0)
+
+
+def open_moments(name, spans, src, cal):
+    """THE MOMENT EACH CANDLE'S OPEN WAS SET, for a reader (2026-11-07): spans [(t, t_end)] in nanoseconds -> [moment or None], each the
+    matcher's own (open_moment) over the name's records, from its first session at or after the candle's start; None where the candle
+    holds no session."""
+    recs, out = src.records(name), []
+    for t, te in spans:
+        first = next(_sessions(cal, int(t), int(te)), None)
+        if first is None:
+            out.append(None)
+            continue
+        k, op, cl = first
+        out.append(open_moment(_Levels(recs, k), k, max(int(t), int(op)), op, cl))
+    return out
 
 
 class _Levels:
@@ -671,8 +710,7 @@ class _Levels:
         return self._got[i] if i < len(self._got) else None
 
 
-def _session(b, name, k, t0, t1, recs, finest, cal, mode, unclear, stats=None):
-    op, cl = cal.opens[k], cal.closes[k]
+def _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats=None):
     levels = _Levels(recs, k)                                 # the records holding the day, largest first
     bb = b.clone()
     if levels.get(0) is None:                                 # the name did not trade this session: nothing fills; its session orders go at the close
@@ -710,7 +748,7 @@ def _level(b, name, session, k, levels, i, lo, hi, op, cl, finest, mode, unclear
         if p1 <= lo or p0 >= hi:
             continue
         cnd = {"o": float(cols["o"][j]), "h": float(cols["h"][j]), "l": float(cols["l"][j]), "c": float(cols["c"][j])}
-        ctx = {"t": p0, "t_end": p1, "t_open": p0, "session": session, "res": rec.size, "coarse": True, "first_of_session": p0 == op}
+        ctx = {"t": p0, "t_end": p1, "t_open": (lambda p0=p0: open_moment(levels, k, p0, op, cl)), "session": session, "res": rec.size, "coarse": True, "first_of_session": p0 == op}   # a coarse candle's open: the moment it was set, read from the deepest record holding the day (opened)
         if p0 >= lo and p1 <= hi and mode == "auto":
             out = resolve(b, cnd, ctx)
             if out[0] == "ok":
@@ -1058,6 +1096,38 @@ def _selftest():
     o4 = resolve(bc, C(100, 101, 99, 100), ctxm)
     chk("...an order outside the group stands: the long's exit and a short's entry at the same open - the 1 held sold, the short opened",
         o4[0] == "ok" and px(o4) == [("SELL", 100, "exit"), ("SELL", 100, "entry")] and o4[1].pos == -1.0, px(o4) if o4[0] == "ok" else o4[0])
+    # first traded minute is a minute after the session's open - settled whole on the day's record, or walked on its minutes, a fill at the
+    # open takes that minute's start; with no deeper record than the day's, the session's open
+    class _R:                                                  # a hand record holding the day: its candles as columns
+        def __init__(self, size, c_):
+            self.size, self._c = size, c_
+        def read(self, k0, k1):
+            return dict(self._c)
+    class _L:                                                  # the records holding the day, largest first
+        def __init__(self, *rs):
+            self._rs = rs
+        def get(self, i):
+            return self._rs[i] if i < len(self._rs) else None
+    A_ = lambda *v: np.array(v, dtype=float)
+    S_ = lambda *v: np.array(v, dtype=np.int64)
+    day_r = _R(DAY, {"start": S_(op - 9 * 3600 * XT.NS), "end": S_(cl + 8 * 3600 * XT.NS), "o": A_(99.0), "h": A_(101.0), "l": A_(98.0), "c": A_(100.0)})
+    min_r = _R(FINE, {"start": S_(op + M, op + 2 * M), "end": S_(op + 2 * M, op + 3 * M), "o": A_(99.0, 99.5), "h": A_(99.8, 101.0), "l": A_(98.5, 98.0), "c": A_(99.5, 100.0)})
+    bc = Book()
+    bc.seq += 1
+    od_c = Order("BUY", "MOO")
+    od_c.id, od_c.session = bc.seq, op
+    bc.orders.append(od_c)
+    settled, _ac = _level(bc, "T", op, 0, _L(day_r, min_r), 0, op, cl, op, cl, FINE, "auto", "stopped", None)   # the day settled whole on its record (the coarse path)
+    bw = Book()
+    bw.seq += 1
+    od_w = Order("BUY", "MOO")
+    od_w.id, od_w.session = bw.seq, op
+    bw.orders.append(od_w)
+    walked, _aw = _finest_walk(bw, "T", min_r.read(0, 0), 0, 2, 0, op, FINE, "auto", "stopped")
+    t_c = settled.fills[0]["t"] if len(settled.fills) else None
+    t_w = walked.fills[0]["t"] if len(walked.fills) else None
+    chk("THE MOMENT THE OPEN WAS SET: a day whose first traded minute starts a minute after the session's open - a fill at the open settled on the day's record and one walked on its minutes both take that minute's start; with no deeper record than the day's, the session's open",
+        t_c == op + M == t_w == open_moment(_L(day_r, min_r), 0, op, op, cl) and open_moment(_L(day_r), 0, op, op, cl) == op, (t_c, t_w, op + M, op))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

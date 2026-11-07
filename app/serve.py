@@ -1906,7 +1906,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not tk:
                     raise RuntimeError("no ticker")
                 rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)
+                opens = None
+                if (q.get("opens") or [""])[0] == "1":                # THE MOMENT EACH CANDLE'S OPEN WAS SET (2026-11-07): the matcher's own (matcher.open_moments), for a reader that holds a fill against it
+                    import matcher as _mt, timeline as _tl, exchange_time as _xt
+                    opens = [None if m_ is None else m_ // 1_000_000 for m_ in _mt.open_moments(tk, [(r_["t"] * 1_000_000, r_["tEnd"] * 1_000_000) for r_ in rows], _tl.Truncated(_tl.StoreSource(), _xt.Calendar.xnys(), _xt.now_ns()), _xt.Calendar.xnys())]   # the records as known now, as the engine reads them
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:

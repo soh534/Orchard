@@ -486,7 +486,7 @@ def run_swing(name, spec, ps, source, cal=None, execution=None, res="1D", end=No
     runs = swing_runs(name, spec, ps, execution, res, cal, mode)
     for r in runs:
         r.go(source, end)
-    return [CS.said(r) for r in runs]
+    return [CS.said(r, source, end) for r in runs]
 
 
 def _rig_day(m):

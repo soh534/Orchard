@@ -1093,7 +1093,7 @@ def run_rule(name, rule, source, cal=None, res="1D", end=None, mode="auto"):
     runs = rule_runs(name, rule, res, cal, mode, member_lines=getattr(source, "member_lines", False))
     for r in runs:
         r.go(source, end)
-    return [CS.said(r) for r in runs]
+    return [CS.said(r, source, end) for r in runs]
 
 
 class Reads:
@@ -1278,7 +1278,7 @@ def kept_piece(key, make, name, reads, source, end):
 def run_piece(name, rule, reads, source, cal, res, end):
     """One name's run of a rule, kept -> rule_runs' run, as run_rule says it."""
     member = getattr(source, "member_lines", False)
-    return [CS.said(kept_piece(piece_key(rule, name, res), lambda: rule_runs(name, rule, res, cal, "auto", member_lines=member, drawn=False)[0], name, reads, source, end))]
+    return [CS.said(kept_piece(piece_key(rule, name, res), lambda: rule_runs(name, rule, res, cal, "auto", member_lines=member, drawn=False)[0], name, reads, source, end), source, end)]
 
 
 def _rig_reads(chk):
@@ -1421,6 +1421,11 @@ def _selftest():
     f1, _r = fills(turn, "next_open", "resting")
     chk("next open, exits resting: the upturn on day 4 buys at day 5's open (95); the exit rests at the downturn level as known at each close - day 7 trades through 93.6 (104 x 0.9) and sells there",
         f1 == [(5, "in", 95.0), (7, "out", 93.6)], f1)
+    mid5 = cal.open(days[5]) + 3600 * XT.NS                     # an hour into the candle after the upturn's close: its candle not ended
+    r_mid = run_rule("T", XR(turn, "next_open", "resting"), src, cal, end=mid5)[0]
+    got_mid = [(f["side"], f["price"], f["t"]) for f in r_mid["result"].fills]
+    chk("EVERY FILL THE DATA REACHES (2026-11-07): as of an hour into the candle after the upturn's close - that candle not ended - the buy the upturn ordered at its open is a fill already, at 95 at that open; the run's last decision is still the upturn's close",
+        got_mid == [("BUY", 95.0, cal.open(days[5]))], (got_mid, "orders", [(od.side, od.kind) for od in (r_mid["result"].book.orders if r_mid["result"].book else [])], "decisions", r_mid["result"].decisions, "halted", r_mid["result"].halted, "fl", r_mid["fills"][-2:]))
     f2, _r = fills(turn, "resting", "resting", None, "hit")
     chk("a resting buy: after day 3's close the upturn level is the low 85 x 1.1 = 93.5 - day 4 opens at 90 and reaches it: bought AT 93.5 the day it happens; the same exit",
         f2 == [(4, "in", 93.5), (7, "out", 93.6)], f2)

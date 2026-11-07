@@ -224,7 +224,7 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
     another (2026-10-06: its closes on the chart's candles as `cl`), deciding at `run_res` (its own candle size) or the chart's."""
     cal = cal or XT.Calendar.xnys()
     q = _rd.parse(name)
-    got = _runs(ticker, (name, tuple(ps), text(ex)), lambda src, cal_, eres, end: [CS.said(r) for r in _go(("swing", ticker, name, tuple(ps), text(ex), eres), lambda: SS.swing_runs(ticker, name, ps, ex, eres, cal_), src, end, source is None)],
+    got = _runs(ticker, (name, tuple(ps), text(ex)), lambda src, cal_, eres, end: [CS.said(r, src, end) for r in _go(("swing", ticker, name, tuple(ps), text(ex), eres), lambda: SS.swing_runs(ticker, name, ps, ex, eres, cal_), src, end, source is None)],
                 cands, res, i1, source, cal, run_res)
     if got is None:
         return _empty({"engine": True})
@@ -263,7 +263,7 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None)
     import rule_strategy as RS
     cal = cal or XT.Calendar.xnys()
     run_res = RS.decision_res(rule, res)
-    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, end: [CS.said(r) for r in _go(("rule", ticker, _json.dumps(rule, sort_keys=True), text(ex), res), lambda: RS.rule_runs(ticker, rule, res, cal_), src, end, source is None)],
+    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, end: [CS.said(r, src, end) for r in _go(("rule", ticker, _json.dumps(rule, sort_keys=True), text(ex), res), lambda: RS.rule_runs(ticker, rule, res, cal_), src, end, source is None)],
                 cands, res, i1, source, cal, run_res)
     if got is None:
         return _empty({"engine": True, "rule": True})

@@ -434,20 +434,20 @@ def basket_runs(stg, cal=None, mode="auto"):
     return [S.Run(stg, stg.names, cal, mode, stg.ex.matcher_unclear, one=False)]
 
 
-def said(run):
+def said(run, source=None, end=None):
     """What a Basket's run made: {"result": simulate.ManyResult, "trades": [...], "open": the trade still held or None, "fills": the
     line's own fills (the inner strategy's book on the line: each trade bought at the line's close it was decided on, sold at that times
     its value - library/trades.py reads its trades from them), "strategy": the Basket (its inner strategy's cols: the line's position at
     each candle)}."""
     stg = run.strategy
-    return {"result": run.result(), "trades": list(stg.trades), "open": stg.open_trade(), "fills": list(stg._vfills), "strategy": stg}
+    return {"result": run.result(source, end), "trades": list(stg.trades), "open": stg.open_trade(), "fills": list(stg._vfills), "strategy": stg}
 
 
 def run_basket(stg, source, cal=None, end=None, mode="auto"):
     """A Basket's run over its members (said)."""
     run = basket_runs(stg, cal, mode)[0]
     run.go(source, end)
-    return said(run)
+    return said(run, source, end)
 
 
 def _selftest():

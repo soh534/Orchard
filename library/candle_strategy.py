@@ -107,10 +107,12 @@ class CandleStrategy(S.Strategy):
         return c
 
 
-def said(run):
-    """What a candle strategy's run made, in the chart's words: {"side", "result", "fills", "cols", "strategy"} (simulate.Run)."""
+def said(run, source=None, end=None):
+    """What a candle strategy's run made, in the chart's words: {"side", "result", "fills", "cols", "strategy"} (simulate.Run) - EVERY FILL
+    THE DATA REACHES (2026-11-07): each book carried past the last decision to `end` by the matcher alone (a next-open fill inside a candle
+    not yet ended is a fact once its open is), on a copy - the run itself continuable."""
     stg = run.strategy
-    return {"side": getattr(stg, "sgn", 1), "result": run.result(), "fills": list(stg.fl), "cols": {k: list(v) for k, v in stg.cols.items()}, "strategy": stg}
+    return {"side": getattr(stg, "sgn", 1), "result": run.result(source, end), "fills": list(stg.fl), "cols": {k: list(v) for k, v in stg.cols.items()}, "strategy": stg}
 
 
 def _selftest():
