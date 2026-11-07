@@ -438,7 +438,7 @@ def _signal_runs(cfg, src, cal, end):
         name, ps = I.parse_spec(base)
         sides = len(SS.swing_runs(tk, name, ps, ex, res, cal))
         reads = _one_reads(cfg)
-        runs = [CS.said(RS.kept_piece(("swing-piece", said, str(tk), str(res), k), lambda k_=k: SS.swing_runs(tk, name, ps, ex, res, cal)[k_], tk, reads, src, end)) for k in range(sides)]
+        runs = [CS.said(RS.kept_piece(("swing-piece", said, str(tk), str(res), k), lambda k_=k: SS.swing_runs(tk, name, ps, ex, res, cal)[k_], tk, reads, src, end), src, end) for k in range(sides)]
         own = res                                                       # a swing strategy decides at the chart's candles
     else:
         import execution as E
