@@ -3968,7 +3968,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null || tr.stripOnly) { continue; }   // a trade with no known gain carries no number; another name's leg has its number in the strip
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
     const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
-    const parts = [tr.share != null ? shareWords(tr.share) : (tr.lanes > 1 ? tr.sleeve + " \u00b7 " : "") + (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
+    const parts = [tr.share != null ? shareWords(tr.share) : (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
     if (tr.cl != null && tr.cl >= 0.05) { parts.push("against entry −" + tr.cl.toFixed(1) + "%"); }
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
