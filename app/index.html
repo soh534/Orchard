@@ -1707,6 +1707,11 @@ const _btS = lazyStore(                             // THE backtest source: one 
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null, instruments: d.instruments || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
   { progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
+const _btChartS = lazyStore(
+  (...args) => _btS.key(...args) + "&view=chart",
+  d => ({ bt: d.bt, names: d.names || null, mix: d.mix || null, reads: d.reads || null }),
+  null,
+  { progress: true, slot: (sk, W, t0, t1, res, tk) => "chart|" + sk + "|" + (tk || "") });
 function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, swbreak/swtrail: sig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
   let base = spec, nd = 0; while (base.endsWith("~d")) { base = base.slice(0, -2); nd++; }
   let bd = d; while (bd && bd.key === "deriv") { bd = bd.src === "price" ? null : activeInds.find(x => x.id === bd.src); }
@@ -1780,6 +1785,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   $("sideHead").innerHTML = _line1 +
     `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
     `<div id="sideGross" class="muted" style="font-size:11px">gross: before costs and slip</div>` +
+    `<div id="sideValued" class="muted" style="font-size:11px">valued at its own closes, from ${nyLabel(E.t0)} to ${nyLabel(E.t1)} (${sizeWords(bt.bookRes)} candles); a chart's boxes follow that chart's own candles</div>` +
     _badge + _notes;
   $("monthGrid").innerHTML = monthGridHtml(bt.months);
   const _bench = bt.ddBench;
@@ -8669,7 +8675,7 @@ need("the backtest window", () => {                // THE WINDOW'S HANDLES: laid
     if (+$("bktEnd").value !== b) { $("bktEnd").value = b; }
   });
 });
-need("the backtest", () => { const F = stratFrame.value; if (F.active && F.BS && !F.empty) { _btS.ensure(...F.args); } });   // THE RUN: asked while a strategy is picked (the charts draw its trades whether the panel shows or not)
+need("the backtest", () => { const F = stratFrame.value; if (F.active && F.BS && !F.empty) { _btS.ensure(...F.args); _btChartS.ensure(...F.args); } });   // the pane's run and the charts' trades (2026-11-07)   // THE RUN: asked while a strategy is picked (the charts draw its trades whether the panel shows or not)
 need("the strategy pick", () => {                  // THE PICK'S RULES: a saved pick the registry no longer knows is the honest empty state; a pin while the Signal test runs is "test this"
   const sk = $("strategy").value, known = sk === "none" || !!stratOf(sk), pin = sk === "signal" ? selectedTicker : null;
   untracked(() => {
@@ -8712,12 +8718,14 @@ const btLegs = (() => { let memoFor = null, memo = null; return derive(() => {  
   const M = btModel.value, K = btShown.value;
   const R = M.state === "ready" ? M : (M.state === "loading" && K && K.sk === M.sk && K.sig === M.sig) ? K : null;
   if (!R) { return null; }
-  if (R.E === memoFor) { return memo; }  // the same run: the same maps (a chart's picture compares them by identity)
-  const bt = R.E.bt, legsBy = new Map(), addsBy = new Map();
+  const C = R.E._args ? _btChartS.at(...R.E._args) : null, E = C && !C.loading && !C.err ? C : null;   // THE CHART'S TRADES (2026-11-07): the run through the data as it stands, at the chart's closes - never the pane's run, valued at its own
+  if (!E) { return memo && memo.sk === R.sk ? memo : null; }   // on their way: the same strategy's trades as last landed
+  if (E === memoFor) { return memo; }  // the same run: the same maps (a chart's picture compares them by identity)
+  const bt = E.bt, legsBy = new Map(), addsBy = new Map();
   for (const L of bt.legs) { if (!legsBy.has(L.ticker)) { legsBy.set(L.ticker, []); } legsBy.get(L.ticker).push(L); }
   if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.price != null) { if (!addsBy.has(a2.tk)) { addsBy.set(a2.tk, []); } addsBy.get(a2.tk).push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
-  const sleeves = R.E.mix && !R.E.mix.pairs ? R.E.mix.sleeves.map(x => x.name) : [], trading = R.E.mix && !R.E.mix.pairs ? R.E.mix.sleeves.map(x => x.trades) : [];
-  memoFor = R.E; memo = markRaw({ legsBy, addsBy, all: bt.legs, sleeves, names: R.E.names || {}, readDs: readChipsOf(R.E.reads, trading) });
+  const sleeves = E.mix && !E.mix.pairs ? E.mix.sleeves.map(x => x.name) : [], trading = E.mix && !E.mix.pairs ? E.mix.sleeves.map(x => x.trades) : [];
+  memoFor = E; memo = markRaw({ sk: R.sk, legsBy, addsBy, all: bt.legs, sleeves, names: E.names || {}, readDs: readChipsOf(E.reads, trading) });
   return memo;
 }); })();
 derivedNames({                                     // THE RUN'S FACTS OTHERS READ, derived (were written by the pass): the charts' trades, the name the chart shows, the benchmark's name
