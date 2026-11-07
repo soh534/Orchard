@@ -5,9 +5,11 @@ everything a person can load; until then the one before it keeps answering. Port
 
   the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door, the runs made first by
                 eight processes at once (the kept files are read by every process, each under the code that made it, so nothing the old
-                version reads is touched), then whole passes until one stands: every ask within three seconds, or no slower than the
-                old version answers the same ask; a refusal the old version also gives is an answer; new facts landing meanwhile only
-                make another pass. A version that refuses what the old one answers, or stays slower than both, stays out
+                version reads is touched), then whole passes until one stands: nothing refused that the old version answers (a refusal
+                the old version also gives is an answer). An ask over three seconds that took more of its own work than the old
+                version's is said - the landing's list and an alert while the version answers - and holds nothing (
+                2026-11-07: "performance is not too much of an issue at the moment"). A version that refuses what the old one answers
+                stays out
   the hand-over the listening socket shared with the new server (a port with no gap and no hop); the old one stops accepting, closes its
                 kept connections, finishes the asks in flight and exits
   the watch     --watch: the proof of a real landing. It reaches only the port a person uses, so it cannot warm the version it measures; each
@@ -176,7 +178,8 @@ def a_pass(asks, new, old, log=print, seen=None):
     own memory is back (a whole pass evicts what each ask left: a real warm held a version on 9.3 s against the old one's 2.6 s, though the old one takes 10 s over the same whole pass). Slower than the old
     version is the code's own work, never the clock: the new release warms below normal beside the old one in the foreground (a third real warm held one on 3.0 s against 2.8 s). Slower means the least work
     the new one was seen to take is more than the most the old one was: what the two measures' own spread allows, no margin set by hand. A refusal the old version gives too is an answer, and is said.
-    `seen`: (new, old) {path: [answers]} over the passes so far."""
+    A PASS STANDS UNLESS THE NEW CODE REFUSES WHAT THE OLD ONE ANSWERS (2026-11-07: the bar held
+    a correctness fix over 0.4 s): slower is said, never a hold. `seen`: (new, old) {path: [answers]} over the passes so far."""
     refused, refused_both, slower, both, first_reads = [], [], [], [], []
     seen_new, seen_old = seen if seen is not None else ({}, {})
     for kind, name, path in asks:
@@ -201,11 +204,11 @@ def a_pass(asks, new, old, log=print, seen=None):
         least, most = min(_work(g) for g in mine), max(_work(g) for g in theirs)
         said = "%s %r: %.1f s, the old one %.1f s; its own work %.2f s at the least, the old one's %.2f s at the most" % (kind, name, secs, min(g[0] for g in theirs), least, most)
         (slower if least > most else both).append(said)
-    return {"stands": not refused and not slower, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
+    return {"stands": not refused, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
 
 
 def until_it_stands(asks, new, old, passes=PASSES, log=print):
-    """Whole passes until one stands. -> the verdict: {ready, why, passes, slow_on_both}."""
+    """Whole passes until one stands. -> the verdict: {ready, why, passes, slower, slow_on_both}."""
     last = None
     seen = ({}, {})
     for n in range(1, passes + 1):
@@ -213,8 +216,8 @@ def until_it_stands(asks, new, old, passes=PASSES, log=print):
         last = a_pass(asks, new, old, log, seen)
         log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
         if last["stands"]:
-            return {"ready": True, "why": "", "passes": n, "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"]}
-    said = last["refused"][:6] + last["slower"][:6]
+            return {"ready": True, "why": "", "passes": n, "slower": last["slower"], "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"]}
+    said = last["refused"][:6]
     return {"ready": False, "why": "after %d passes: %s" % (passes, "; ".join(said)), "passes": passes, "slow_on_both": last["slow_on_both"]}
 
 
@@ -357,7 +360,7 @@ def _selftest():
     v = a_pass(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": (0.1, 500), "/b": fast}))
     chk("a refusal the old code also gives is an answer, and is said", v["stands"] and v["refused_by_both"] == ["mix 'a'"], v)
     v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}))
-    chk("over the standard and slower than the old one: the pass does not stand", not v["stands"] and len(v["slower"]) == 1, v)
+    chk("over the standard and more of its own work than the old one: the pass stands, the ask said on the slower list", v["stands"] and len(v["slower"]) == 1, v)
     v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": (ASK_STANDARD_S + 2, 200), "/b": fast}))
     chk("over the standard and no slower than the old one: on the list, it holds nothing", v["stands"] and len(v["slow_on_both"]) == 1, v)
     v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": fast, "/b": fast}))
@@ -371,7 +374,7 @@ def _selftest():
     v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=1.9), lambda p: five((2.8, 200), work=2.0))
     chk("A RELEASE WARMING BELOW NORMAL is slower on the clock, not in its own work: the old one in the foreground 2.8 s, the new one 3.5 s, the same work: not held", v["stands"] and len(v["slow_on_both"]) == 1, v)
     v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=2.6), lambda p: five((2.8, 200), work=2.0))
-    chk("...and more work than the old one was ever seen to take is slower", not v["stands"] and "least" in v["slower"][0], v)
+    chk("...and more work than the old one was ever seen to take is slower, said", v["stands"] and "least" in v["slower"][0], v)
     picks = iter([(ASK_STANDARD_S + 6, 200), fast, fast])
     v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five(fast), passes=3, log=lambda *_: None)
     chk("over the standard only until its memory is back: it holds nothing, and is said, for a whole pass evicts what the old version keeps", v["ready"] and v["first_reads"] and not v["slow_on_both"], v)
@@ -382,12 +385,15 @@ def _selftest():
     def warming(p):
         if p == "/a":
             turns["n"] += 1
-            return five(slow3 if turns["n"] < 4 else fast)
+            return five((0.1, 500) if turns["n"] < 2 else fast)
         return five(fast)
     v = until_it_stands(asks, warming, hand({"/a": fast, "/b": fast}), log=lambda *_: None)
-    chk("passes until one stands: a first making slow through a whole pass, the next pass quick", v["ready"] and v["passes"] == 2, v)
+    chk("passes until one stands: a first making refused through a whole pass, the next pass answered", v["ready"] and v["passes"] == 2, v)
     v = until_it_stands(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
-    chk("one that never stands stays out, and says why", not v["ready"] and "'a'" in v["why"], v)
+    v2 = until_it_stands(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
+    chk("A SLOWER RELEASE LANDS, A REFUSING ONE STAYS OUT (2026-11-07: performance is not too much of an issue at the moment): more of its own work "
+        "than the old version on every pass - ready, the ask on the verdict's slower list; refusing what the old one answers on every pass - out, and says why",
+        v["ready"] and v["passes"] == 1 and len(v["slower"]) == 1 and "'a'" in v["slower"][0] and not v2["ready"] and "'a'" in v2["why"] and "500" in v2["why"], (v, v2))
 
     # two real servers, each from its own folder of code, handing over a real port
     td = Path(tempfile.mkdtemp(prefix="orchard-landing-"))
