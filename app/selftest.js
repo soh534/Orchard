@@ -6093,16 +6093,34 @@
         const capOk = caps.length === 2 && caps[0][0] === "SPY: in while below · out while above" && caps[1][0] === "SPDN: in while above · out while below" && caps[0][1] === sleeveCol(0) && caps[1][1] === sleeveCol(1) && caps.every(c => L2.some(l => l.name === c[0] && l.color === c[1]));
         const rowsOk = ["sleeve0", "sleeve1"].every(k => !!document.querySelector('#priceChart text.tstripTot[data-src="' + k + '"]')) && !document.querySelector('#priceChart text.tstripTot[data-src="strategy"]');
         const tboxes = [...document.querySelectorAll("#priceChart rect.tbox")], swatch = row => document.querySelector('#priceChart rect.tstripSrc[data-src="' + row + '"]');
-        const pcEl = document.querySelector("#priceChart"), yLow = pcEl.clientHeight - 14 - (parseFloat(getComputedStyle(pcEl).getPropertyValue("--strip")) || 0), pts = [];   // the candles' area: 14 px above (plotPane's pt) and 14 px and the strip's rows below it - a box reaching either edge is clamped there
-        for (const e of tboxes) { const [p0, p1] = (e.getAttribute("data-p") || "").split(" ").map(Number), y0 = +e.getAttribute("y"), y1 = y0 + +e.getAttribute("height"); if (!(p0 > 0 && p1 > 0) || y0 <= 14.5 || y1 >= yLow - 0.5 || Math.abs(p0 - p1) / Math.max(p0, p1) < 0.002) { continue; } pts.push([Math.max(p0, p1), y0], [Math.min(p0, p1), y1]); }
-        const fitRes = f => { const n = pts.length, X = pts.map(q => f(q[0])), Y = pts.map(q => q[1]), mx = X.reduce((t, v) => t + v, 0) / n, my = Y.reduce((t, v) => t + v, 0) / n, b = X.reduce((t, v, k) => t + (v - mx) * (Y[k] - my), 0) / X.reduce((t, v) => t + (v - mx) * (v - mx), 0); return Math.max(...X.map((v, k) => Math.abs(my + b * (v - mx) - Y[k]))); };
-        const fitWorst = pts.length >= 6 ? Math.min(fitRes(v => v), fitRes(v => Math.log(v))) : Infinity;
+        const pcEl = document.querySelector("#priceChart"), yTop = 14, yLow = pcEl.clientHeight - 14 - (parseFloat(getComputedStyle(pcEl).getPropertyValue("--strip")) || 0);   // the candles' area: plotPane's 14 px above, its 14 px and the strip's rows below
+        const BX = tboxes.map(e => { const [p0, p1] = (e.getAttribute("data-p") || "").split(" ").map(Number), [t0, t1] = (e.getAttribute("data-t") || "").split(" ").map(Number), y0 = +e.getAttribute("y"), h = +e.getAttribute("height"); return { e, hi: Math.max(p0, p1), lo: Math.min(p0, p1), t0, t1, y0, y1: y0 + h, h, x0: +e.getAttribute("x"), x1: +e.getAttribute("x") + +e.getAttribute("width") }; });
+        const inside = y => y > yTop + 0.5 && y < yLow - 0.5, fitPts = [];
+        for (const q of BX) { if (!(q.lo > 0)) { continue; } if (inside(q.y0)) { fitPts.push([q.hi, q.y0]); } if (q.h > 1.51 && inside(q.y1)) { fitPts.push([q.lo, q.y1]); } }   // the scale read from the corners inside the area (a flat box's bottom is its minimum height, not a price)
+        const fitOf = f => { const n = fitPts.length, X2 = fitPts.map(q => f(q[0])), Y = fitPts.map(q => q[1]), mx = X2.reduce((t, v) => t + v, 0) / n, my = Y.reduce((t, v) => t + v, 0) / n, b = X2.reduce((t, v, k2) => t + (v - mx) * (Y[k2] - my), 0) / X2.reduce((t, v) => t + (v - mx) * (v - mx), 0); const g = v => my + b * (f(v) - mx); return { g, worst: Math.max(...fitPts.map(q => Math.abs(g(q[0]) - q[1]))) }; };
+        const fits = fitPts.length >= 4 ? [fitOf(v => v), fitOf(v => Math.log(v))].sort((u, v) => u.worst - v.worst) : [], yOf = fits.length ? fits[0].g : null;
         const chL = [..._charts.values()].find(c => c.price.id === "priceChart"), X = chL && chL.px, bvL = chL && chL.bv, dom = X ? X.domain() : [0, -1];
         const atBar = ms => { const k = barHolding(bvL, ms), g = _slotBegunBy(bvL, ms); return k >= 0 || g < 0 || g + 1 >= bvL.n ? k : g + 1; };   // the bar a moment lies on (a moment between candles on the one after it)
-        let timed = 0, timeWorst = 0;
-        for (const e of tboxes) { const [t0, t1] = (e.getAttribute("data-t") || "").split(" ").map(Number); if (!X || !(t0 > 0 && t1 > 0)) { continue; } const ai = atBar(t0), bi = atBar(t1); if (ai < dom[0] || bi > dom[1] || ai < 0 || bi < 0) { continue; } const x0 = +e.getAttribute("x"), x1 = x0 + +e.getAttribute("width"); timeWorst = Math.max(timeWorst, Math.abs(x0 - X(ai)), bi > ai ? Math.abs(x1 - X(bi)) : 0); timed++; }
-        // at least half the boxes fitted: a box clamped at the pane's edge is the exception, never the rule
-        const cornered = fitWorst < 1 && pts.length / 2 >= tboxes.length / 2 && timed > 0 && timeWorst <= 1, edged = tboxes.length > 0 && tboxes.every(e => { const sw = swatch(e.getAttribute("data-row")); return !!sw && e.getAttribute("stroke") === sw.getAttribute("fill"); });
+        const how = { fit: 0, clamped: 0, flat: 0, cut: 0 }, unexplained = [];
+        for (const q of BX) {
+          const why = [];
+          if (!yOf || !(q.lo > 0)) { why.push("no prices"); }
+          else {
+            const top = Math.abs(q.y0 - yTop) < 0.01 ? (yOf(q.hi) <= yTop + 1 ? "clamped" : "top clamped with its price inside") : (Math.abs(q.y0 - yOf(q.hi)) <= 1 ? "fit" : "top " + (q.y0 - yOf(q.hi)).toFixed(1) + " px off");
+            const flat = Math.abs(q.h - 1.5) < 0.01;
+            const bot = flat ? (Math.abs(yOf(q.lo) - yOf(q.hi)) <= 1.5 ? "flat" : "flat with its prices apart") : Math.abs(q.y1 - yLow) < 0.01 ? (yOf(q.lo) >= yLow - 1 ? "clamped" : "bottom clamped with its price inside") : (Math.abs(q.y1 - yOf(q.lo)) <= 1 ? "fit" : "bottom " + (q.y1 - yOf(q.lo)).toFixed(1) + " px off");
+            for (const w of [top, bot]) { if (w in how) { how[w]++; } else { why.push(w); } }
+          }
+          if (!X || !(q.t0 > 0 && q.t1 > 0)) { why.push("no moments"); }
+          else {
+            const ai = atBar(q.t0), bi = atBar(q.t1);
+            const left = ai >= dom[0] ? (Math.abs(q.x0 - X(ai)) <= 1 ? "fit" : "left " + (q.x0 - X(ai)).toFixed(1) + " px off") : (Math.abs(q.x0 - X(dom[0])) <= 1 ? "cut" : "cut off the window's edge");
+            const right = bi < 0 || bi > dom[1] ? (Math.abs(q.x1 - X(dom[1])) <= 1 || q.x1 <= X(dom[1]) + 1 ? "cut" : "past the window's edge") : bi > ai ? (Math.abs(q.x1 - X(bi)) <= 1 ? "fit" : "right " + (q.x1 - X(bi)).toFixed(1) + " px off") : "fit";
+            for (const w of [left, right]) { if (w in how) { how[w]++; } else { why.push(w); } }
+          }
+          if (why.length) { unexplained.push((q.e.getAttribute("data-p") || "?") + ": " + why.join(", ")); }
+        }
+        const cornered = tboxes.length > 0 && !unexplained.length, edged = tboxes.length > 0 && tboxes.every(e => { const sw = swatch(e.getAttribute("data-row")); return !!sw && e.getAttribute("stroke") === sw.getAttribute("fill"); });
         const named = [...document.querySelectorAll('#priceChart text.tstripLbl[data-src="sleeve1"]')].map(x => x.textContent), namedOk = named.length > 0 && named.every(t => /^holds SPDN [+-]?\d/.test(t));
         // THE SEAM: the turns of the served lines against the run's own legs, each sleeve in its own direction
         const E = btModel.value.E, res = E.res, sp = R.map(d => d.spec);
@@ -6115,7 +6133,7 @@
         const wS = turns(true), gS = ends("SPY"), wD = turns(false), gD = ends("SPDN");
         const seamOk = wS.length > 2 && wD.length > 2 && same(wS, gS) && same(wD, gD);
         ok = paneOk && capOk && rowsOk && namedOk && seamOk && cornered && edged;
-        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk + " · " + tboxes.length + " boxes, cornered at their fills " + cornered + " (prices: " + pts.length / 2 + " fitted, the worst " + fitWorst.toFixed(2) + " px; moments: " + timed + " on the time axis, the worst " + timeWorst.toFixed(2) + " px), edged in their sleeves' colours " + edged
+        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk + " · " + tboxes.length + " boxes, every one explained " + cornered + " (a " + (fits.length ? (fits[0].g === yOf ? "scale fitted within " + fits[0].worst.toFixed(2) + " px" : "") : "no scale") + "; corners and sides: " + Object.entries(how).map(([k2, v]) => k2 + " " + v).join(", ") + (unexplained.length ? "; UNEXPLAINED " + unexplained.slice(0, 4).join(" | ") : "") + "), edged in their sleeves' colours " + edged
           + " · THE SEAM: SPY's turns " + wS.length + " = its leg ends " + gS.length + ", SPDN's " + wD.length + " = " + gD.length + " " + seamOk + (seamOk ? "" : " (turns not legs: " + wS.filter(x => !gS.includes(x)).concat(wD.filter(x => !gD.includes(x))).slice(0, 3).join(", ") + "; legs not turns: " + gS.filter(x => !wS.includes(x)).concat(gD.filter(x => !wD.includes(x))).slice(0, 3).join(", ") + ")");
       } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
       finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
