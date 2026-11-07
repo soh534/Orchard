@@ -744,6 +744,8 @@ class Versions:
         self.kept = sup_dir() / "serving.json"
         self.held_kept = sup_dir() / "held.json"
         self.held = kept_read(self.held_kept, {}, log)  # sha -> {at, why}: a version that did not stand is not warmed again until /retry-landing or a new commit
+        self.slower_kept = sup_dir() / "slower.json"
+        self.slower = kept_read(self.slower_kept, {}, log)  # sha -> {at, asks}: what the version answering did with more of its own work than the one before it - an alert while it answers, never a hold
         self.children = []
         self.current, self.sha, self.port = None, None, None
         self.retired = []                             # (the child, its folder): gone from the port, its folder removed once it has exited
@@ -912,8 +914,10 @@ class Versions:
         self._serving()
         landing.leave(old_port)
         self.retired.append((old, Path(old.cwd).parent))
+        self.slower = {sha: {"at": now_s(), "asks": verdict["slower"]}} if verdict.get("slower") else {}
+        kept_write(self.slower_kept, self.slower)
         self._release_notes(sha, old_sha, time.time() - t0, verdict)
-        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "slow_on_both", "refused_by_both") if k in verdict})[:900]))
+        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "slower", "slow_on_both", "refused_by_both") if k in verdict})[:900]))
         self.log.write("landing %s: answers now" % sha[:7])
         return True
 
@@ -922,7 +926,7 @@ class Versions:
         r = self.git("log", "--format=%h %s", "%s..%s" % (was, sha)) if was else None
         commits = [ln[:200] for ln in (r.stdout.splitlines() if r is not None and r.returncode == 0 else [])]
         note = {"at": now_s(), "sha": sha, "from": was, "after_gate_s": round(secs), "commits": commits,
-                "warm": {k: verdict.get(k) for k in ("passes", "secs", "slow_on_both", "first_reads", "refused_by_both")}}
+                "warm": {k: verdict.get(k) for k in ("passes", "secs", "slower", "slow_on_both", "first_reads", "refused_by_both")}}
         try:
             fileio.append_line(sup_dir() / "releases.jsonl", json.dumps(note))
         except OSError as ex:
@@ -1486,6 +1490,9 @@ class Supervisor:
             return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and serving.json; the release before it is in .local/supervisor/versions while it soaks."
         if key == "service level missed":
             return "The asks are slow: read the [ask] lines over 3 s in server.log for what they spent (cpu, blocked, rest, beside) and what ran beside them; the slowest is named above."
+        if key.startswith("landed slower "):
+            return ("Nothing is held: this version answers a person. The asks above took more of their own work than in the version before it (2026-11-07: "
+                    "performance is not too much of an issue at the moment); a later release that answers them with no more work clears it.")
         if key.startswith("landing held "):
             return "The version answering a person stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
         if key.startswith("book ") and key.endswith(" in trouble"):
@@ -1539,6 +1546,9 @@ class Supervisor:
             for sha, h in c.versions.held.items():
                 if sha in (c.candidate, c.origin):
                     ev["landing held " + sha[:7]] = h["why"]
+            s = c.versions.slower.get(c.versions.sha) if c.versions.sha else None
+            if s:
+                ev["landed slower " + c.versions.sha[:7]] = "\n".join(s["asks"])
         if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
             ev["nightly suite red " + c.nightly["sha"][:7]] = "\n".join(c.nightly.get("tail") or [])
         if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
@@ -1955,7 +1965,8 @@ def _versions_rig(check, tmp, py):
         said.append(("warm", Path(d).name, port, old_port))
         return verdicts[Path(d).name]
 
-    verdicts = {"bbb": {"ready": True, "passes": 1}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"}}
+    verdicts = {"bbb": {"ready": True, "passes": 1}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"},
+                "ddd": {"ready": True, "passes": 1, "slower": ["mix 'the frontier': 3.2 s, the old one 2.6 s; its own work 2.59 s at the least, the old one's 2.44 s at the most"]}}
     v = Hand(tmp, Log("rig"), 1, warm=warm)
     old = v.child("aaa", SERVER_FAMILIES[0], True)
     v.current, v.sha, v.port = old, "aaa", SERVER_FAMILIES[0]
@@ -2002,6 +2013,16 @@ def _versions_rig(check, tmp, py):
         check("A HELD VERSION'S ALERT REACHES WHOEVER WAITS: the waiter wakes with the alert's key and its words, and says how to wait again from there", waiter.returncode == 0 and "landing held ccc" in out_ and "the new code answers 500" in out_ and "--from %d" % alerts_file().stat().st_size in out_, out_)
         sup_.notifier.sync(ev_)
         check("said once while it lasts", alerts_file().read_text(encoding="utf-8").count("landing held ccc") == 1)
+        said.clear()
+        stood = v.stand("ddd")
+        notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
+        ev_ = sup_.active_events()
+        kept_s = fileio.read_json(v.slower_kept)
+        check("A SLOWER RELEASE LANDS (2026-11-07: performance is not too much of an issue at the moment): an ask with more of its own work than the old "
+              "version's holds nothing - the version answers, the ask on the release notes' list, kept across restarts, and an alert while it answers that says nothing is held",
+              stood and v.sha == "ddd" and v.children[0].alive() and notes[-1]["sha"] == "ddd" and notes[-1]["warm"]["slower"] == verdicts["ddd"]["slower"]
+              and list(kept_s) == ["ddd"] and kept_s["ddd"]["asks"] == verdicts["ddd"]["slower"]
+              and "landed slower ddd" in ev_ and "the frontier" in ev_["landed slower ddd"] and "Nothing is held" in ev_["landed slower ddd"], (stood, v.sha, notes[-1], kept_s, ev_))
         c_ = Code(tmp, Log("rig"), gate_cmds=[])
         c_.fetch = lambda: None
         merged = []
@@ -2014,7 +2035,7 @@ def _versions_rig(check, tmp, py):
         check("and moves once the version answers", c_.tick() is True and any(a[0] == "merge" for a in merged), merged)
     finally:
         landing.hand_over, landing.leave = was_hand, was_leave
-        for ch in [new, old] + [r[0] for r in v.retired if r[0] is not None]:
+        for ch in [new, old] + list(v.children) + [r[0] for r in v.retired if r[0] is not None]:
             ch.stop()
     # a real server, started by a process that then exits
     pidf = tmp / "supervisor.pid"
