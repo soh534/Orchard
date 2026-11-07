@@ -25,8 +25,9 @@ IBKR asks questions before accepting an order ("stop orders may fill far from th
 answered yes here, an unknown one raises - the trader halts the book rather than guess. Verify, don't assume: positions() and
 fills() are what the account REPORTS; the trader reconciles its ledger against them every cycle.
 
-Two gateway facts learned on the Portfolio tab (2026-07-13) are kept: /iserver needs receive_brokerage_accounts() first in a
-session, and a fresh session's first orders snapshot is often empty - polled up to three times before it is believed.
+Two gateway facts learned on the Portfolio tab (2026-07-13) are kept: an iserver read needs its brokerage session's accounts call
+first - the client's own (client_class), so no caller can forget it - and a fresh session's first orders snapshot is often empty -
+polled up to three times before it is believed.
 
 One book per IBKR account: the account's positions are the book's; two books on one account cannot be reconciled apart."""
 import json
@@ -63,17 +64,73 @@ def session_problem(ex):
     return isinstance(ex, SessionNotReady) or session_lost(ex)
 
 
+ACCOUNTS_FIRST = "Please query /accounts first"   # the gateway's answer to an iserver read in a brokerage session that has not had its accounts call
+
+
+def _needs_accounts(endpoint):
+    """An iserver read the gateway serves only after its brokerage session's accounts call: every iserver path but the call itself
+    and the session's own (auth/..., reauthenticate)."""
+    p = str(endpoint).strip("/")
+    return p.startswith("iserver/") and p != "iserver/accounts" and not p.startswith("iserver/auth/") and p != "iserver/reauthenticate"
+
+
+_CLIENT_CLASS = []
+
+
+def client_class():
+    """THE ACCOUNTS CALL IS THE CLIENT'S (2026-11-07, the_frontier and weekly_paper 'in trouble' at 15:10:12, as on 11-03, 11-04 and
+    11-05: an iserver read answered 500 "Please query /accounts first"). The gateway serves an iserver read only after its brokerage
+    session's accounts call (/iserver/accounts); that call is a fact of the brokerage session, so it lives in the one client class
+    every IBKR client is built from (the adapter's gateway and OAuth clients, the app server's account view): before the first
+    iserver read in a session it is made, and any accounts call made is kept as the session's answer. A brokerage session ends
+    under a client: IBKR ends it (13 of 13 times since 09-29 the answer came 0-29 s before the owner's next check saw the session
+    'not connected'), or one is made new under an authenticated status. Either way the gateway's own answer says the call was made
+    in a session that is gone: the client forgets it and raises SessionNotReady - the round waits, as for every session problem
+    (the owner's to mend), and the next read makes the call first in the session that stands. Never a caller's duty."""
+    if _CLIENT_CLASS:
+        return _CLIENT_CLASS[0]
+    from ibind import IbkrClient
+    from ibind.support.errors import ExternalBrokerError
+
+    class Brokerage(IbkrClient):
+        _accounts = None                                 # the gateway's answer to the accounts call in the brokerage session this client is in; None = not made in it
+
+        def accounts(self):
+            """The accounts the brokerage session sees - asked once in it."""
+            if self._accounts is None:
+                self.request("GET", "iserver/accounts")
+            return self._accounts
+
+        def request(self, method, endpoint, *a, **k):
+            if str(endpoint).strip("/") == "iserver/accounts":
+                r = IbkrClient.request(self, method, endpoint, *a, **k)
+                self._accounts = r.data
+                return r
+            if not _needs_accounts(endpoint):
+                return IbkrClient.request(self, method, endpoint, *a, **k)
+            self.accounts()
+            try:
+                return IbkrClient.request(self, method, endpoint, *a, **k)
+            except ExternalBrokerError as ex:
+                if ACCOUNTS_FIRST not in str(ex):
+                    raise
+                self._accounts = None                    # the brokerage session the call was made in has ended
+                raise SessionNotReady("the brokerage session ended under the client: the gateway asked for its accounts call again (%s)" % str(endpoint).strip("/")) from ex
+
+    _CLIENT_CLASS.append(Brokerage)
+    return Brokerage
+
+
 def oauth_client(cfg, ibkr_dir):
     """THE OAUTH CLIENT (2026-10-03, one construction for the adapter's live path and the server's account view): an ibind client signed
     with the account's consumer key and tokens and the key files in `ibkr_dir`, its keep-alive started once the object exists (ibind
     would start it inside the constructor, before the session's init - a failure there leaked the thread). The caller owns its lifetime."""
-    from ibind import IbkrClient
     from ibind.oauth.oauth1a import OAuth1aConfig
     d = Path(ibkr_dir)
     oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
                        dh_prime=(d / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(d / "private_encryption.pem"),
                        signature_key_fp=str(d / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
-    c = IbkrClient(use_oauth=True, oauth_config=oc)
+    c = client_class()(use_oauth=True, oauth_config=oc)
     c.start_tickler()
     return c
 
@@ -83,8 +140,7 @@ def _gateway_client(cfg):
     self-signed certificate's warning silenced once here instead of once per request in the log."""
     import urllib3
     urllib3.disable_warnings()
-    from ibind import IbkrClient
-    return IbkrClient(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
+    return client_class()(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
 
 
 def _row_level(r):
@@ -175,14 +231,14 @@ class Ibkr(Broker):
                 if self._client is None or self._gen != f.get("generation"):
                     self._client = (self._factory or _gateway_client)(cfg)
                     self._gen = f.get("generation")
-                    self.account = None                          # a new session: the accounts call again
+                    self.account = None                          # a new session: the account it sees
                     self._suppress(self._client)
             elif self._client is None:
                 if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
                     raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
                 self._client = oauth_client(cfg, IBKR_DIR)
         if self.account is None:
-            accts = self._client.receive_brokerage_accounts().data       # /iserver needs this first in a session (the 2026-07-13 quirk)
+            accts = self._client.accounts()                              # the brokerage session's accounts, its call the client's own (client_class)
             ids = accts.get("accounts") if isinstance(accts, dict) else accts
             ids = [a if isinstance(a, str) else a.get("accountId") or a.get("id") for a in (ids or [])]
             want = [a for a in ids if a and (a.startswith("DU") == (self.mode == "ibkr-paper"))]
@@ -559,7 +615,7 @@ class _FakeClient:
         self.placed = []; self.cancelled = []; self.orders_rows = []; self.trade_rows = []; self.pos_rows = []; self.n = 100
     class _R:
         def __init__(self, d): self.data = d
-    def receive_brokerage_accounts(self): return self._R({"accounts": ["ABC000000"]})
+    def accounts(self): return {"accounts": ["ABC000000"]}
     def security_stocks_by_symbol(self, q): return self._R({q: ([{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}] if q == "SPHB" else [{"contracts": [{"conid": 72063691, "exchange": "NYSE", "isUS": True}]}] if q == "BRK B" else [])})   # IBKR answers an unknown symbol with nothing; Berkshire's class B only by its own spelling (2026-10-25)
     def place_order(self, reqs, answers, account_id=None):
         rows = []
@@ -713,6 +769,70 @@ def _selftest():
     chk("the session not ready: SessionNotReady with the owner's words, nothing built", raised and "lost" in raised and len(made) == 2, raised)
     from ibind.support.errors import ExternalBrokerError
     chk("a 401 from IBKR is a lost session; any other error is not", session_lost(ExternalBrokerError("x", status_code=401)) and not session_lost(RuntimeError("x")) and session_problem(SessionNotReady("y")))
+    # THE ACCOUNTS CALL IS THE CLIENT'S (2026-11-07, the books in trouble at 15:10:12): the gateway at the wire - IBKR's own client
+    # code above it, its HTTP answers as the gateway gave them - whose brokerage session is made new under the client
+    import requests as _rq
+
+    class _Wire:
+        def __init__(self):
+            self.made, self.asked = False, []
+
+        def restart(self):
+            self.made = False                            # a new brokerage session, the status authenticated throughout: the owner's generation does not move
+
+        def request(self, method, url, **k):
+            path = url.split("/v1/api/", 1)[1]
+            self.asked.append(path)
+            r = _rq.models.Response()
+            r.url, r.status_code, r.reason, r._content = url, 200, "OK", b"[]"
+            if path == "iserver/accounts":
+                self.made = True
+                r._content = b'{"accounts": ["ABC000000"], "selectedAccount": "ABC000000"}'
+            elif path.startswith("iserver/") and not self.made:
+                r.status_code, r.reason, r._content = 500, "Internal Server Error", b'{"error":"Please query /accounts first"}'
+            elif path.startswith("iserver/account/") and path.endswith("/summary"):
+                r._content = b'{"netLiquidationValue": 100000}'
+            elif path == "iserver/account/orders":
+                r._content = b'{"orders": []}'
+            return r
+
+        def close(self):
+            pass
+
+    wires = []
+
+    def wired(cfg):
+        c = _gateway_client(cfg)
+        c._session = _Wire()
+        wires.append(c._session)
+        return c
+    gen = {"g": 1}
+    fact3 = lambda: {"up": True, "authenticated": True, "connected": True, "generation": gen["g"], "phase": "authenticated", "since": "t", "logins": 1, "age_s": 1}
+    bw3 = Ibkr(config="paper.json", clock=_SAT, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "w3.json", factory=wired, session=fact3, book="alpha")
+    got1 = bw3.settle("2026-11-06"); w3 = wires[-1]; n1 = len(w3.asked)
+    bw3.positions(); bw3.settle("2026-11-06")
+    chk("a session's first iserver read is preceded by the client's own accounts call, made once in it; the account is the session's; a portfolio read asks nothing of it",
+        got1 == [] and w3.asked[0] == "iserver/accounts" and w3.asked.count("iserver/accounts") == 1 and bw3.account == "ABC000000" and not any(a.startswith("iserver/accounts") for a in w3.asked[n1:]), w3.asked)
+    w3.restart()
+    try:
+        bw3.settle("2026-11-06"); said3 = None
+    except Exception as ex:
+        said3 = ex
+    n2 = len(w3.asked); got3 = bw3.settle("2026-11-06")
+    chk("the brokerage session made new under the client (the owner's generation unmoved): the read the gateway refuses is a session problem - the round waits, never trouble - and the next read makes the accounts call first in the session that stands",
+        said3 is not None and session_problem(said3) and isinstance(said3, SessionNotReady) and got3 == [] and w3.asked[n2:][:1] == ["iserver/accounts"] and len(wires) == 1, (repr(said3), w3.asked[n2:]))
+    gen["g"] = 2; bw3.settle("2026-11-06")
+    chk("a new generation: a new client, its first iserver read again preceded by its accounts call", len(wires) == 2 and wires[-1].asked[0] == "iserver/accounts" and wires[-1].asked.count("iserver/accounts") == 1, wires[-1].asked)
+    cv = wired({"port": 5000}); wv = wires[-1]
+    view1 = (cv.live_orders().data, cv.trades(days="7").data, cv.account_summary("ABC000000").data)
+    wv.restart()
+    try:
+        cv.account_summary("ABC000000"); saidv = None
+    except Exception as ex:
+        saidv = ex
+    nv = len(wv.asked); view2 = cv.account_summary("ABC000000").data
+    chk("the app server's account view needs no accounts call of its own: its orders, trades and summary answer in a fresh session, and after the session is made new the summary answers once the refused read has said so",
+        view1[2] == {"netLiquidationValue": 100000} and wv.asked[0] == "iserver/accounts" and isinstance(saidv, SessionNotReady) and view2 == {"netLiquidationValue": 100000} and wv.asked[nv:][:1] == ["iserver/accounts"], (wv.asked, repr(saidv)))
     # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
     fake4 = _FakeClient(); bu = Ibkr(config="paper.json", clock=_SAT, client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
     bu.place("2026-09-24", [Order(ticker="SPHB", side="BUY", type="STP", level=152.15, qty=657, why="re-entry", coid="sphb_paper_SPHB_20260924_reentry",
