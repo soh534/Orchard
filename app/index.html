@@ -4582,7 +4582,7 @@ function tradesLayer(bv, legs, adds, others = [], mixS = []) {                //
   const at = ms => { const k = barHolding(bv, ms), g = _slotBegunBy(bv, ms); return k >= 0 || g < 0 || g + 1 >= bv.n ? k : g + 1; }, markers = [], vlines = [], trades = [];   // A MOMENT BETWEEN CANDLES LIES ON THE CANDLE AFTER IT (trades.candle_of's law; 2026-11-05, the board's rows short by each first trade: a carried leg's moment is its candle's on the book's own grid, which a chart of finer candles has between two of its own)
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
-  const sleeves = [...new Set((legs || []).map(L => L.sleeve).filter(Boolean))].sort();   // A NAME IN SEVERAL SLEEVES, EACH SLEEVE ITS OWN LANE (2026-11-04, the piled boxes of a mix): a lane is a share of the pane's height, so two boxes of different sleeves cannot cover each other, as a share of each box's own prices could; such a box says its span and its gain, its prices are the fills' marks
+  const sleeves = mixS.length ? mixS : [...new Set((legs || []).map(L => L.sleeve).filter(Boolean))].sort();
   for (const L of (legs || [])) {
     const ai = at(L.inT), bi = at(L.outT);
     const carried = ai < 0 && _slotBegunBy(bv, L.inT) < 0;   // A LEG ENTERED BEFORE THE CHART'S FIRST CANDLE IS ON THE CHART (2026-11-05, the board's rows short by each first trade): its box from the left edge, its entry its own, as a chip's; no mark where its fill is off the chart

@@ -6095,6 +6095,12 @@
         const paneOk = R.map(d => d.words).join("|") === "SPDN ÷ SPY|its SMA 50" && !!sub && nm.includes("SPDN ÷ SPY") && nm.includes("its SMA 50") && L2.filter(l => (l.arr || []).some(v => v != null)).length === 2 && P.subs.filter(x => String(x.id).startsWith("read")).length === 1;
         const capOk = caps.length === 2 && caps[0][0] === "SPY: in while below · out while above" && caps[1][0] === "SPDN: in while above · out while below" && caps[0][1] === sleeveCol(0) && caps[1][1] === sleeveCol(1) && caps.every(c => L2.some(l => l.name === c[0] && l.color === c[1]));
         const rowsOk = ["sleeve0", "sleeve1"].every(k => !!document.querySelector('#priceChart text.tstripTot[data-src="' + k + '"]')) && !document.querySelector('#priceChart text.tstripTot[data-src="strategy"]');
+        const tboxes = [...document.querySelectorAll("#priceChart rect.tbox")], laneOf = e => e.getAttribute("data-lane");
+        const swatch = k => document.querySelector('#priceChart rect.tstripSrc[data-src="sleeve' + k + '"]'), rowY = k => { const e = document.querySelector('#priceChart rect.tstrip[data-src="sleeve' + k + '"]'); return e ? +e.getAttribute("y") : null; };
+        const laneKs = [...new Set(tboxes.map(laneOf))].map(Number).sort((p, q) => p - q), laneTop = k => Math.min(...tboxes.filter(e => laneOf(e) === String(k)).map(e => +e.getAttribute("y")));
+        const laneIsRow = tboxes.length > 0 && tboxes.every(e => { const sw = swatch(laneOf(e)); return !!sw && e.getAttribute("stroke") === sw.getAttribute("fill"); })
+          && laneKs.every((k, i) => !i || (laneTop(k) > laneTop(laneKs[i - 1]) && rowY(k) != null && rowY(laneKs[i - 1]) != null && rowY(k) > rowY(laneKs[i - 1])));
+        const laneSaid = laneKs.map(k => k + ": " + [...new Set(tboxes.filter(e => laneOf(e) === String(k)).map(e => e.getAttribute("stroke")))].join("/") + " against row " + (swatch(k) ? swatch(k).getAttribute("fill") : "none")).join("; ");
         const named = [...document.querySelectorAll('#priceChart text.tstripLbl[data-src="sleeve1"]')].map(x => x.textContent), namedOk = named.length > 0 && named.every(t => /^holds SPDN [+-]?\d/.test(t));
         // THE SEAM: the turns of the served lines against the run's own legs, each sleeve in its own direction
         const E = btModel.value.E, res = E.res, sp = R.map(d => d.spec);
@@ -6106,8 +6112,8 @@
         const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
         const wS = turns(true), gS = ends("SPY"), wD = turns(false), gD = ends("SPDN");
         const seamOk = wS.length > 2 && wD.length > 2 && same(wS, gS) && same(wD, gD);
-        ok = paneOk && capOk && rowsOk && namedOk && seamOk;
-        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk
+        ok = paneOk && capOk && rowsOk && namedOk && seamOk && laneIsRow;
+        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk + " · " + tboxes.length + " boxes, lane k the strip's row k in its colour and order " + laneIsRow + " (" + laneSaid + ")"
           + " · THE SEAM: SPY's turns " + wS.length + " = its leg ends " + gS.length + ", SPDN's " + wD.length + " = " + gD.length + " " + seamOk + (seamOk ? "" : " (turns not legs: " + wS.filter(x => !gS.includes(x)).concat(wD.filter(x => !gD.includes(x))).slice(0, 3).join(", ") + "; legs not turns: " + gS.filter(x => !wS.includes(x)).concat(gD.filter(x => !wD.includes(x))).slice(0, 3).join(", ") + ")");
       } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
       finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
