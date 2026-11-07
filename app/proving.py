@@ -36,7 +36,8 @@ PORT = 8780                                         # the standing proving serve
 
 
 def moment():
-    """The frozen moment (epoch ms): the end of the world's last candle."""
+    """The frozen moment (epoch ms): the end of the world's last candle - the world lays only the candles its records reach (world.build_matrix,
+    candles.reached_through), so it is the end of the last candle the records reached when the world was laid."""
     import dataset_query as dq
     return int(dq._load()["matrix"]["ends"][-1]) // 1_000_000
 

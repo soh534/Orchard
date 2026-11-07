@@ -422,6 +422,14 @@ def _index(size, scope, root, cal):
     return k0, hld, ask
 
 
+def by_session(size, scope, root=None, cal=None):
+    """THE PACK'S SESSIONS BY THE CALENDAR'S TRADING DAYS (2026-11-07: a reach read for every name of a universe at once spent its seconds
+    turning these arrays into dates and back): (k0, held, asked) - from calendar index k0 on, each session's newest frame holding it settled
+    (-1: none) and the epoch second it was last asked and held settled (0: never). The index's own arrays, kept until frames are added:
+    read, never written. held() and asked() are their forms by date."""
+    return _index(size, scope, root, cal or XT.Calendar.xnys())
+
+
 def held(size, scope, root=None, cal=None):
     """{session: index into frames()} - for every session some frame held settled, the newest such frame (a confirmation holds nothing:
     it said the same as the frame already holding). A copy: the caller may keep it."""

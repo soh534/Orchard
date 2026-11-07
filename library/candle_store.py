@@ -1040,33 +1040,30 @@ def fixes_since(seq, root=None):
 
 
 NEVER = -1                                        # a session never asked
-_ASKED = Memo(512)                                # (size, the file the moments come from) -> (its bytes, the moments by trading day)
+_ASKED = Memo(512)                                # (size, the market state's file) -> (the pack's bytes, the moments by trading day)
 
 
 def asked(size, scope, arch=None, root=None):
     """WHEN EACH SESSION'S DATA WAS SEEN (2026-10-11): the moment (nanoseconds) the archive last asked each session of `scope` and held it
     settled - by a frame or a confirmation (candles_archive.asked) - as an array by the calendar's trading days, NEVER for one never asked.
     The data of a session reaches no further than that moment less the feed's delay (candles.StoreRecord.reach). A size kept as
-    whole-market replies: the pack's moments, as refresh_market took them in."""
+    whole-market replies: the pack's moments, as refresh_market took them in; another: the archive's own index of the pack, by trading day
+    (candles_archive.by_session)."""
     cal = XT.Calendar.xnys()
     if not published(size, arch):
         size = source_of(size, cal, arch)                 # a kept size's sessions were seen when its source's were
-    if market(size, arch):
-        st = _read_state(_mstate_path(size, root))
-        key, ck, got = st["pack_bytes"], (size, str(_mstate_path(size, root))), (lambda: st["asked"])
-    else:
-        asz = archive_size(size)
-        pack = arc.path_of(asz, scope, arch)
-        try:
-            key = os.path.getsize(pack)
-        except OSError:
-            key = None
-        ck, got = (size, str(pack)), (lambda: arc.asked(asz, scope, arch))
+    out = np.full(len(cal.dates), NEVER, dtype=np.int64)
+    if not market(size, arch):
+        k0, _held, sec = arc.by_session(archive_size(size), scope, arch, cal)
+        on = np.flatnonzero(sec > 0)
+        out[k0 + on] = sec[on].astype(np.int64) * XT.NS
+        return out
+    st = _read_state(_mstate_path(size, root))
+    key, ck = st["pack_bytes"], (size, str(_mstate_path(size, root)))
     hit = _ASKED.get(ck)
     if hit is not None and hit[0] == key:
         return hit[1]
-    out = np.full(len(cal.dates), NEVER, dtype=np.int64)
-    for d, sec in got().items():
+    for d, sec in st["asked"].items():
         if cal.has(d):
             out[cal.index(d)] = int(sec) * XT.NS
     _ASKED.put(ck, (key, out))
