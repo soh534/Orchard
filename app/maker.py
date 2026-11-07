@@ -8,6 +8,12 @@ lines the saved work reads - every saved strategy over a lifelong clustering, th
 (strategy._lineage_universe) - are asked here: kept and unmoved, a look; moved, made and kept, so the server's next ask reads them made.
 In the background as every process stands (env.stand_as); a round's own memo makes an unmoved world cost a look.
 
+THE TREES THE PAGE OPENS ON (2026-11-07: the tree at a candle that had just ended took 10.9 s and 12.6 s on the screen, at
+14:02 - the map asked it first): each round, the structures the page opens on - the /world and tree-scored /gderive asks of each browser's
+newest page open (serve's opens.json), or, until the page has opened since the server kept them, the /world asks of the last hour (the ask
+record) - are made at now: a structure's tree is the one of the last candle ended by its moment, so a candle that ended, or a close the
+official record changed, is made here within a round, and an unmoved one is a look.
+
   python app/maker.py --loop       the supervisor's child: a round each ROUND_S seconds
   python app/maker.py --once       one round now, said
   python app/maker.py --selftest   a hand world: a birth passes, the round makes its period, an ask after it makes nothing
@@ -48,6 +54,63 @@ def what_saved_work_reads(saved=None):
     return out
 
 
+def what_the_page_opens_on(now_s=None):
+    """[(set, floor, res, win, eth, cad)]: the structures the page opens on, each once - the /world and tree-scored /gderive asks of each
+    browser's newest open (opens.json), else the /world asks of the hour before now_s (logs/asks.jsonl). The moment an ask named is left off."""
+    import paths
+    from urllib.parse import urlsplit, parse_qs
+    now_s = time.time() if now_s is None else now_s
+    try:
+        opens = json.loads((paths.STATE / "opens.json").read_text(encoding="utf-8"))
+        paths_ = [p for o in opens.values() for p in o.get("asks", [])]
+    except (OSError, ValueError):
+        paths_ = []
+    if not any(p.startswith("/world?") or p.startswith("/gderive?") for p in paths_):
+        paths_ = []
+        rec = paths.STATE / "logs" / "asks.jsonl"
+        if rec.exists():
+            for line in rec.read_text(encoding="utf-8").splitlines():
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if now_s - 3600 <= d["at"] <= now_s and d["path"].startswith("/world?"):
+                    paths_.append(d["path"])
+    out = []
+    for p in paths_:
+        u = urlsplit(p)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/world":
+            res, win = q.get("res"), q.get("win")
+        elif u.path == "/gderive" and q.get("kind") in ("tree", "own"):
+            res, win = q.get("sres"), q.get("swin")
+        else:
+            continue
+        if not res or not win:
+            continue
+        s = (q.get("set") or "world", float(q.get("floor") or 50_000_000), res, win, q.get("eth") or "0", q.get("cad") or None)
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def make_trees(structs, log=print, now_ns=None):
+    """Each structure's tree at now (comove.world_tree, kept on disk where the server reads it): made where a candle ended or a close changed, a look where nothing did. -> what was made, said."""
+    import comove as C
+    import exchange_time as XT
+    now_ns = XT.now_ns() if now_ns is None else now_ns
+    made = []
+    for kind, floor, res, win, eth, cad in structs:
+        t0 = time.time()
+        S = C.Struct(kind, floor, res, win, now_ns, eth, cad=cad)
+        tree = C.world_tree(S)
+        if time.time() - t0 >= 1.0:
+            made.append("the tree of %s over %s of %s at %s: made in %.1f s (its build %s ms)" % (kind, win, res, XT.wall(S.end)[:16], time.time() - t0, tree.get("ms")))
+    for line in made:
+        log(line)
+    return made
+
+
 def one_round(reads, log=print):
     """Each grouping's table and each averaging's lines, asked: made where the world moved them, read where it did not. -> what was made, said."""
     import lineage as L
@@ -83,11 +146,60 @@ def loop():
             os._exit(0)                                  # the supervisor gone: nothing lingers
         if procs.head(HERE.parent) != born:
             os._exit(RELOAD_EXIT)                        # the code changed: the supervisor starts it again
+        say = lambda line: print(time.strftime("%Y-%m-%d %H:%M:%S ") + line, flush=True)
         try:
-            one_round(what_saved_work_reads(), log=lambda line: print(time.strftime("%Y-%m-%d %H:%M:%S ") + line, flush=True))
+            one_round(what_saved_work_reads(), log=say)
+            make_trees(what_the_page_opens_on(), log=say)
         except Exception as ex:                          # a round that cannot be made is said and tried again next round: an ask meets the same refusal in its own words
             print(time.strftime("%Y-%m-%d %H:%M:%S ") + "a round failed: %s: %s" % (type(ex).__name__, str(ex)[:300]), flush=True)
         time.sleep(ROUND_S)
+
+
+def _rig_trees(chk):
+    """THE TREES THE PAGE OPENS ON, on hand files: which structures (the page opens, else the /world asks of the last hour), and a round making
+    each at now - made once where none was kept, a look the round after."""
+    import tempfile
+    import comove as C
+    import paths
+    was = (paths.STATE, C.Struct, C.world_tree)
+    home = Path(tempfile.mkdtemp(prefix="orchard-maker-trees-"))
+    (home / "logs").mkdir()
+    now = 1_800_000_000.0
+    try:
+        paths.STATE = home
+        rec = [{"at": now - 600, "path": "/world?set=sp500macro&win=all&res=1D&b=1794027600000&prev=1793854800000"},
+               {"at": now - 300, "path": "/world?set=sp500macro&win=all&res=1D&b=1794027660000"},
+               {"at": now - 7200, "path": "/world?set=world&win=1Y&res=1D&b=1"},
+               {"at": now - 200, "path": "/derive?name=return&set=sp500&b=1&win=-1&res=1D"}]
+        (home / "logs" / "asks.jsonl").write_text("\n".join(json.dumps(d) for d in rec) + "\n", encoding="utf-8")
+        from_record = what_the_page_opens_on(now)
+        (home / "opens.json").write_text(json.dumps({"laptop": {"life": "a", "at": now, "asks": [
+            "/window?set=sp500", "/world?set=sp500&win=6M&res=1D&b=1&prev=2", "/gderive?name=return&kind=tree&swin=all&sres=1D&sb=1&b=1&win=-1&set=sp500macro&res=1D",
+            "/gderive?name=marketcap&kind=sector&swin=1&sres=1D&sb=1&b=1&win=-1&set=sp500&res=1D", "/derive?name=beta&set=sp500&b=1&win=-126&res=1D"]}}), encoding="utf-8")
+        from_opens = what_the_page_opens_on(now)
+        chk("THE TREES THE PAGE OPENS ON (2026-11-07, the tree at a candle just ended took 12.6 s on the screen): from the page opens - its /world and tree-scored "
+            "/gderive asks, the moment left off, each once (a sector score and a measure are no tree); with no open kept yet, the /world asks of the last hour alone",
+            from_opens == [("sp500", 50_000_000.0, "1D", "6M", "0", None), ("sp500macro", 50_000_000.0, "1D", "all", "0", None)]
+            and from_record == [("sp500macro", 50_000_000.0, "1D", "all", "0", None)], (from_opens, from_record))
+        asked, kept = [], set()
+
+        class _S:
+            def __init__(self, kind, floor, res, win, b, eth, cad=None):
+                self.key, self.end = (kind, floor, res, win, eth, cad), b
+                asked.append((self.key, b))
+
+        def _tree(S):
+            if S.key not in kept:
+                time.sleep(1.0)                          # a build: what an ask after a candle's end would otherwise wait for
+                kept.add(S.key)
+            return {"ms": 1000}
+        C.Struct, C.world_tree = _S, _tree
+        first = make_trees(from_opens, log=lambda *_: None, now_ns=123)
+        second = make_trees(from_opens, log=lambda *_: None, now_ns=123)
+        chk("...A ROUND MAKES EACH OF THEM AT NOW, kept where the server reads it: made where none was kept, a look the round after",
+            len(first) == 2 and second == [] and [b for _k, b in asked] == [123] * 4 and len(kept) == 2, (first, second, asked))
+    finally:
+        paths.STATE, C.Struct, C.world_tree = was
 
 
 def _selftest():
@@ -156,6 +268,7 @@ def _selftest():
         L._tree = was_build
         L.TREES, L.BIRTHS, L.CELLS, L.TABLE_DIR, L.VERSION = saved
         L._TABLES.clear(); L._LINES.clear()
+    _rig_trees(chk)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
