@@ -838,10 +838,6 @@ def _ibkr_snapshot_via(c):
     netliq = cash = None
     summary_err = None
     try:
-        try:
-            c.receive_brokerage_accounts()           # /iserver/accounts must run once per session before the iserver summary ("Please query /accounts first")
-        except Exception:
-            pass
         s = c.account_summary(aid).data or {}
 
         def _amt(x):
