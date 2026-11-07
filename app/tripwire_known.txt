@@ -37,7 +37,7 @@ library/candle_store.py                  day-word          13
 library/candles.py                       day-api           50
 library/candles.py                       day-key            4
 library/candles.py                       day-list           4
-library/candles.py                       day-word          41
+library/candles.py                       day-word          33
 library/comove.py                        day-key            1
 library/dataset_meta.py                  day-api            2
 library/dataset_meta.py                  day-word           4
