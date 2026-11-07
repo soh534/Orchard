@@ -3810,8 +3810,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const known = tr.pct != null, gain = known && tr.pct >= 0, tc = !known ? tone("ink-5") : gain ? tone("up") : tone("down"), isShort = tr.side === "short" || tr.short === true;   // fill color follows the served gain (a short's pct is its gain); an unknown gain is grey; a short box is hatched
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
-    const inLane = tr.lanes > 1, laneH = (H0 - pb - pt) / tr.lanes;
-    svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", inLane ? pt + tr.lane * laneH : yT).attr("height", Math.max(1.5, inLane ? laneH : yB - yT)).attr("data-lane", inLane ? tr.lane : null)
+    svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT)).attr("data-p", tr.p0 + " " + tr.p1).attr("data-t", tr.tIn != null ? tr.tIn + " " + tr.tOut : null).attr("data-row", tr.row || null)
       .attr("class", tr.watched ? "twatched" : "tbox").attr("fill", tr.watched ? "none" : (isShort && known) ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", tr.watched ? 0.9 : 0.52)
       .attr("stroke", tr.sleeveCol || tc).attr("stroke-width", tr.watched ? 1.2 : tr.sleeveCol ? 1.6 : 1).attr("stroke-opacity", tr.watched ? 0.85 : tr.sleeveCol ? 0.95 : 0.4).attr("stroke-dasharray", tr.watched ? "2,3" : tr.why === "open" ? "4,3" : null);   // a WATCHED trade (sit out after a loss): an empty dotted box in its would-be colour
   } }
@@ -3974,7 +3973,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
     const rows = est(one) <= rw ? [one]              // one line when it fits; otherwise STACK — the rects are tall, so narrow boxes carry the numbers
       : [parts[0], ...parts.slice(1).filter(s2 => est(s2) <= rw)];   // vertically instead of dropping them ("when the boxes are narrow, it sometimes doesn't show")
-    const ly = tr.lanes > 1 ? pt + (tr.lane + 0.5) * (H0 - pb - pt) / tr.lanes : Math.min(Math.max((y(Math.max(tr.p0, tr.p1)) + y(Math.min(tr.p0, tr.p1))) / 2, pt + 9), H0 - pb - 5);   // centered in the rect, clamped into the pane
+    const ly = Math.min(Math.max((y(Math.max(tr.p0, tr.p1)) + y(Math.min(tr.p0, tr.p1))) / 2, pt + 9), H0 - pb - 5);   // centered in the rect, clamped into the pane
     for (const pt_ of tr.parts || []) {
       if (pt_.b < a || pt_.b > b || pt_.share >= 0.9999) { continue; }
       const add = pt_.share * (pt_.p / tr.p0 - 1) * (isShortTr(tr) ? -100 : 100);
@@ -4252,7 +4251,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
         if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null || tr.pct == null) { continue; }
         const tp = tr.pct;
-        html += `<br><span style="color:${tp >= 0 ? tone("up") : tone("down")}">${tr.who ? tr.sleeve + " holds " + tr.who + ": " : tr.lanes > 1 ? tr.sleeve + ": " : ""}${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : tr.memo ? "entered at the memo level " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
+        html += `<br><span style="color:${tp >= 0 ? tone("up") : tone("down")}">${tr.who ? tr.sleeve + " holds " + tr.who + ": " : tr.sleeve ? tr.sleeve + ": " : ""}${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : tr.memo ? "entered at the memo level " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
           + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
           + (tr.cl != null && tr.cl >= 0.05 ? ` · against entry −${tr.cl.toFixed(1)}%` : "")
           + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? ` · ${tr.members} names at the close` : "") + `</span>`;
@@ -4582,14 +4581,13 @@ function tradesLayer(bv, legs, adds, others = [], mixS = []) {                //
   const at = ms => { const k = barHolding(bv, ms), g = _slotBegunBy(bv, ms); return k >= 0 || g < 0 || g + 1 >= bv.n ? k : g + 1; }, markers = [], vlines = [], trades = [];   // A MOMENT BETWEEN CANDLES LIES ON THE CANDLE AFTER IT (trades.candle_of's law; 2026-11-05, the board's rows short by each first trade: a carried leg's moment is its candle's on the book's own grid, which a chart of finer candles has between two of its own)
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
-  const sleeves = mixS.length ? mixS : [...new Set((legs || []).map(L => L.sleeve).filter(Boolean))].sort();
   for (const L of (legs || [])) {
     const ai = at(L.inT), bi = at(L.outT);
     const carried = ai < 0 && _slotBegunBy(bv, L.inT) < 0;   // A LEG ENTERED BEFORE THE CHART'S FIRST CANDLE IS ON THE CHART (2026-11-05, the board's rows short by each first trade): its box from the left edge, its entry its own, as a chip's; no mark where its fill is off the chart
     if (ai < 0 && !carried) { continue; }
     if (ai >= 0) { markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? tone("short") : tone("long") }); }
     for (const p of (L.parts || (L.why !== "open" ? [{ outT: L.outT, price: L.outPrice }] : []))) { const pi = at(p.outT); if (pi >= 0) { markers.push({ t: pi, v: lv(pi, p.price), dir: L.short ? "up" : "down", color: L.short ? tone("long") : tone("short") }); } }   // each order that gave some back: a sell for a long, a buy for a short - every part its own (2026-10-18)
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: ownS && ai < 0 ? L.inPrice : lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.pct, why: L.why, short: !!L.short, sleeve: L.sleeve, lane: sleeves.indexOf(L.sleeve), lanes: sleeves.length, share: L.share, added: L.added, ...(mixS.length ? { row: "sleeve" + mixS.indexOf(L.sleeve), sleeveCol: sleeveCol(mixS.indexOf(L.sleeve)) } : {}) }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, tIn: L.inT, tOut: L.outT, p0: ownS && ai < 0 ? L.inPrice : lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.pct, why: L.why, short: !!L.short, sleeve: L.sleeve, share: L.share, added: L.added, ...(mixS.length ? { row: "sleeve" + mixS.indexOf(L.sleeve), sleeveCol: sleeveCol(mixS.indexOf(L.sleeve)) } : {}) }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: tone("long") }); } }
   for (const L of others) {                        // A GAP IS NEVER SILENT (2026-11-06): while a mix holds another name, that leg lies in its sleeve's strip row on this chart, named and with its gain - never a box on this name's prices
