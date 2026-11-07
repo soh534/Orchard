@@ -94,22 +94,24 @@ from landing import ASK_STANDARD_S
 SLOW_ASK_S = 2.0                               # an ask this long says its own time in the log (Handler.handle_one_request)
 _ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
 _ASKS_DONE = collections.deque(maxlen=64)      # the last asks ended in this process: their time, and how long a cancelled one took to stop
-_SPANS = collections.deque(maxlen=512)         # the asks ended in this process lately: (start, end, forwarded) - what the time another ask ran beside one is read from (_beside)
+_SPANS = collections.deque(maxlen=512)         # the asks ended in this process lately: (start, end, forwarded, path) - what the asks that ran beside one are read from (_beside)
 _ASKS_LOG_LOCK = Lock()                        # one line at a time into logs/asks.jsonl (_ask_record)
 
 
 def _beside(t0, t1, me):
-    """THE TIME ANOTHER ASK RAN BESIDE AN ASK IN THIS PROCESS over [t0, t1] (epoch seconds; 2026-11-07, one interpreter per family: the
-    next ask waited out a long one): the union of the other asks' spans that hold this process's interpreter - one forwarded to a child
-    waits on it and holds nothing here."""
-    spans = [(s, e) for s, e, fwd in list(_SPANS) if not fwd and e > t0 and s < t1]
-    spans += [(a["at"], t1) for tid, a in list(_ASKS.items()) if tid != me and not a.get("fwd") and a["at"] < t1]
-    total, reach = 0.0, t0
-    for s, e in sorted((max(s, t0), min(e, t1)) for s, e in spans):
+    """THE ASKS THAT RAN BESIDE AN ASK IN THIS PROCESS over [t0, t1] (epoch seconds; 2026-11-07, one interpreter per family: the next ask
+    waited out a long one): (the time at least one of them ran - the union of their spans - and their paths, each once), of the other asks
+    that hold this process's interpreter - one forwarded to a child waits on it and holds nothing here."""
+    spans = [(s, e, p) for s, e, fwd, p in list(_SPANS) if not fwd and e > t0 and s < t1]
+    spans += [(a["at"], t1, a["path"]) for tid, a in list(_ASKS.items()) if tid != me and not a.get("fwd") and a["at"] < t1]
+    total, reach, who = 0.0, t0, []
+    for s, e, p in sorted((max(s, t0), min(e, t1), p) for s, e, p in spans):
+        if p not in who:
+            who.append(p)
         if e > reach:
             total += e - max(s, reach)
             reach = e
-    return total
+    return total, who
 
 
 def _ask_record(line):
@@ -1052,9 +1054,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         cpu = time.thread_time() - self._ask0[1]
         me, now = threading.get_ident(), time.time()
         fwd = bool(_ASKS.get(me, {}).get("fwd"))
-        beside_s = _beside(self._ask_at, now, me)
+        beside_s, beside_of = _beside(self._ask_at, now, me)
         _ASKS.pop(me, None)
-        _SPANS.append((self._ask_at, now, fwd))
+        _SPANS.append((self._ask_at, now, fwd, getattr(self, "path", "")[:200]))
         path = getattr(self, "path", "") or ""
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
         machine = bool(self.headers.get("X-Orchard-Machine"))
@@ -1063,7 +1065,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             _slo_note(waited, path)
             _ask_record({"at": round(self._ask_at, 3), "path": path[:200], "code": _CODE_COMMIT[:12], "wall": round(wall, 3), "waited": round(waited, 3),
                          "queued": round(self._ask_queued, 3), "cpu": round(cpu, 3), "blocked": {k: round(v, 3) for k, v in self._ask_waits.items()},
-                         "beside": round(beside_s, 3), "child": self._ask_split, "stopped_ms": self._ask_stopped})
+                         "beside": round(beside_s, 3), "beside_of": beside_of, "child": self._ask_split, "stopped_ms": self._ask_stopped})
         if wall < SLOW_ASK_S:
             return
         blocked = sum(self._ask_waits.values())
@@ -2748,9 +2750,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("X-Ask-Work", "%.1f" % float(work))
             self.send_header("X-Ask-Ended", repr(float(ended)))
             if self.headers.get("X-Ask-Sent"):           # A FORWARDED ASK'S SPLIT, FOR THE WORKER'S RECORD (2026-11-07): this process's own wall, CPU, named waits, the time another ask ran beside it here
+                beside_s, beside_of = _beside(self._ask_at, time.time(), threading.get_ident())
                 self.send_header("X-Ask-Split", json.dumps({"pid": os.getpid(), "family": os.environ.get("ORCHARD_FAMILY") or "", "wall": round(time.perf_counter() - self._ask0[0], 3), "queued": round(self._ask_queued, 3),
                                                             "cpu": round(time.thread_time() - self._ask0[1], 3), "blocked": round(sum(self._ask_waits.values()), 3),
-                                                            "beside": round(_beside(self._ask_at, time.time(), threading.get_ident()), 3)}))
+                                                            "beside": round(beside_s, 3), "beside_of": [p_[:120] for p_ in beside_of]}))
         self._replied = True                             # the reply has begun: a failure after this point closes the connection instead of answering twice
         super().end_headers()
 
@@ -3250,11 +3253,14 @@ def _selftest():
         busy_child.shutdown()
         front.shutdown()
     lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines()} if rec.exists() else {}
-    got = {k: (round(from_others(v), 2), round(v["wall"], 2), (v.get("child") or {}).get("beside")) for k, v in lines.items()}
-    chk("EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - two forwarded at once to one child, each 0.3 s of its interpreter, "
-        "waited about 0.3 s on the other (its rest while the other ran beside it); the same ask alone waited on nothing",
+    named = lambda k: [p_.split("ticker=")[1][:1] for p_ in ((lines.get(k) or {}).get("child") or {}).get("beside_of", []) if "ticker=" in p_]
+    got = {k: (named(k), round(from_others(v), 3), round(v["wall"], 3), (v.get("child") or {}).get("beside")) for k, v in lines.items()}
+    chk("EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - of two forwarded at once to one child, each names the other as "
+        "beside it there, and what it waited on the other is its rest while the other ran (above nothing, within its wall); the same ask alone names no one and waited on nothing - "
+        "what the record says, never how fast the machine was (the gate red on 137e255: a clock window)",
         sorted(lines) == ["A", "B", "C"] and all(lines[k].get("child") and lines[k]["child"]["pid"] == os.getpid() for k in lines)
-        and all(0.15 <= got[k][0] <= 0.5 for k in ("A", "B")) and got["C"][0] <= 0.05, got)
+        and named("A") == ["B"] and named("B") == ["A"] and all(0 < got[k][1] <= got[k][2] for k in ("A", "B"))
+        and named("C") == [] and got["C"][3] == 0, got)
     import tempfile as _tf
     slo_file = Path(_tf.mkdtemp(prefix="orchard-slo-")) / "slo.jsonl"
     _SLO.clear()
@@ -3287,20 +3293,23 @@ def _selftest():
             self._replied = True
 
     def _asked(path, cancel_after=None):
-        h = _Waited(path)
+        h, cancelled_at = _Waited(path), []
         if cancel_after is not None:
-            Thread(target=lambda: (time.sleep(cancel_after), _dvr.cancel_job("waited-cancelled")), daemon=True).start()
+            Thread(target=lambda: (time.sleep(cancel_after), cancelled_at.append(time.time()), _dvr.cancel_job("waited-cancelled")), daemon=True).start()
         Handler._get(h)
+        work = time.perf_counter() - h._ask0[0]
         Handler._ask_said(h)
+        return (cancelled_at[0] - h._ask_at) if cancelled_at else None, work
     _SLO.clear()
-    _asked("/derive?name=marketcap&job=waited-cancelled", cancel_after=0.1)
+    to_cancel, work_c = _asked("/derive?name=marketcap&job=waited-cancelled", cancel_after=0.1)
     cancelled = max((r[4].get("/derive") or [0, 0, 0.0])[2] for r in _SLO.values())
     _SLO.clear()
-    _asked("/derive?name=marketcap&job=waited-whole")
+    _never, work_w = _asked("/derive?name=marketcap&job=waited-whole")
     whole = max((r[4].get("/derive") or [0, 0, 0.0])[2] for r in _SLO.values())
     _SLO.clear()
-    chk("THE WAIT ENDS AT THE CANCEL (2026-11-07: three boot asks the page cancelled a second in were counted 5.6 s, and raised the alert): an ask whose work ran 0.6 s past "
-        "a cancel at 0.1 s is counted for what a person waited, about 0.1 s; one never cancelled, for all of its 0.6 s", 0.08 <= cancelled <= 0.25 and whole >= 0.58, (cancelled, whole))
+    chk("THE WAIT ENDS AT THE CANCEL (2026-11-07: three boot asks the page cancelled a second in were counted 5.6 s, and raised the alert): an ask whose work ran on past "
+        "its cancel is counted from its start to the cancel's arrival, short of its work; one never cancelled for all of its work - what the record says, never how fast the machine was",
+        abs(cancelled - to_cancel) <= 0.01 and cancelled < work_c and abs(whole - work_w) <= 0.01, (cancelled, to_cancel, work_c, whole, work_w))
     head = procs.head(HERE.parent)
     chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
