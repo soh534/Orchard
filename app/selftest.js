@@ -41,8 +41,8 @@
   const _dayIdx = new Map(dates.map((d, i) => [d, i])), _dayEndedBy = ms => slotEndedBy("1D", ms);   // the rig's date -> day index, and the last trading day ended by a moment (the page's own were deleted with its day grid)
 
   const box = document.createElement("div");
-  box.style.cssText = "position:fixed;top:8px;right:8px;z-index:99999;background:#0d0f12;border:1px solid #3a4250;border-radius:6px;padding:10px 14px;font:12px/1.7 Consolas,monospace;color:#e6e6e6;max-width:460px;max-height:86vh;overflow:auto;box-shadow:0 4px 24px #000c";
-  document.body.appendChild(box);
+  box.style.cssText = "pointer-events:none;position:fixed;top:8px;right:8px;z-index:99999;background:#0d0f12;border:1px solid #3a4250;border-radius:6px;padding:10px 14px;font:12px/1.7 Consolas,monospace;color:#e6e6e6;max-width:460px;max-height:86vh;overflow:auto;box-shadow:0 4px 24px #000c";
+  document.body.appendChild(box);                  // THE SUITE'S BOX TAKES NO HIT (2026-11-10, the dock step red 2 in 3 in a crowded run, green alone): it grows a line a step down over the page it tests, and a drop or a hit-test at a point under it found the box, not the app - harness scaffolding no real user has; read, never touched
   const lines = ["<b>selftest</b>"];
   const show = () => { box.innerHTML = lines.join(""); };
   const log = (ok, name, note) => {
@@ -1249,8 +1249,10 @@
       $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const noStock = !!signalCfg() && signalCfg().tk === "";
       const ranS = await until(() => { paint(); const M2 = btModel.value; return M2.state === "ready" || M2.state === "failed"; }, 900000), M2 = btModel.value, testOk = ranS && M2.state === "ready" && noStock;
+      const chartRun = () => testOk && M2.E._args ? _btChartS.at(...M2.E._args) : null;
+      const chartIn = testOk && await until(() => { paint(); const C = chartRun(); return !!C && !C.loading; }, 900000), Cr = chartRun(), chartErr = Cr && Cr.err ? String(Cr.err) : (chartIn ? "" : "the chart's run never landed");
       const legsT = testOk ? M2.E.bt.legs : [], tradedT = lins.find(tk => { const r2 = unpack(INSTR[tk].recipe); return legsT.some(x => x.ticker === "\u2300" + r2.id); });
-      const onChart = !!tradedT && runKeyOf(tradedT) === "\u2300" + unpack(INSTR[tradedT].recipe).id && (_btLegsBy.get(runKeyOf(tradedT)) || []).length === legsT.filter(x => x.ticker === runKeyOf(tradedT)).length;
+      const onChart = !chartErr && !!tradedT && runKeyOf(tradedT) === "\u2300" + unpack(INSTR[tradedT].recipe).id && (_btLegsBy.get(runKeyOf(tradedT)) || []).length === legsT.filter(x => x.ticker === runKeyOf(tradedT)).length;
       setStrategy("none"); panelOpen = panelOn; flush();
       const sleeve = "the suite's leader sleeve", post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
       const savedS = await post("/saved?do=save&name=" + encodeURIComponent(sleeve), { rule: rs, spec, key: "rule" });
@@ -1262,7 +1264,7 @@
       let opensCluster = false;
       if (someName) { const cq = await fetch("/candles?group=" + encodeURIComponent(someName.t) + "&recipe=" + b64url(JSON.stringify({ kind: "lineage", set: R.clustering.set, window: R.clustering.window, res: R.clustering.res, cadence: R.clustering.cadence, id: someName.t.slice(1), as_of: R.t1 })) + "&res=" + R.clustering.res + "&avg=rebal").then(x => x.json()); opensCluster = !cq.error && (cq.candles || []).length > 0; }
       ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk && testOk && onChart && mixOk && opensCluster;
-      note = heldNames.length + " names held, one's recipe opens its candles " + opensCluster + " · its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
+      note = heldNames.length + " names held, one's recipe opens its candles " + opensCluster + " · its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + (chartErr ? " (" + chartErr + ")" : "") + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
       note += "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
@@ -1727,6 +1729,8 @@
     const wasTk = selectedTicker, realFetch = window.fetch, urls = [];
     const fresh = INSTR[ID.ADBE] ? ID.ADBE : ID.SPY;
     let L = null, rangeL = "", P2 = null;
+    const t0w = performance.now(), waits = [];                                   // WHAT IT WAITED ON (2026-11-10, red once in a family run, 22.5 s against 0.6): each wait's outcome and its second, the asks as the first ended
+    const waited = (what, ok) => { const T = taskLayer(); waits.push(what + " " + ok + " @" + ((performance.now() - t0w) / 1000).toFixed(1) + "s (heavy " + T.heavy + ", queued " + T.queued.length + ", asks " + Object.keys(T.tasks).length + ")"); };
     const purge = () => { for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === fresh) { delete _candleS.map[k]; } } for (const k in _candleS.last) { if (k.indexOf(fresh + "|") === 0) { delete _candleS.last[k]; } } };   // its held stretch too (the store's last landed reply)
     try {
       purge();
@@ -1743,11 +1747,11 @@
         return realFetch.apply(this, arguments);
       };
       exitStack(); selectedTicker = fresh; _dockOpen.chart = true; 
-      click(periodBtn("6M")); paint(); await until(() => lenIs("6M"), 15000);
-      await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!(W.bv.candles[W.bv.n - 1] || {}).forming; }, 20000);
+      click(periodBtn("6M")); paint(); waited("the 6M window", await until(() => lenIs("6M"), 15000));
+      waited("its live candle", await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!(W.bv.candles[W.bv.n - 1] || {}).forming; }, 20000));
       L = drawn(); rangeL = $("stockRange").textContent;
       setView(days(dates.length - 463, dates.length - 337)); paint();                // a window in the past, its stretch ending long before today
-      await until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && W.bv.src._args[3] != null; }, 20000);
+      waited("the past window", await until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && W.bv.src._args[3] != null; }, 20000));
       P2 = drawn();
     } finally {
       window.fetch = realFetch;
@@ -1766,6 +1770,7 @@
         + (shown ? " · drawn at the right edge" : " · NOT DRAWN at the live edge")
         + (dayBlind ? " · it belongs to no settled day" : " · IT CARRIES A SETTLED DAY'S INDEX (n-1 di " + (L && L.bv.dateIndexOf(L.bv.n - 1)) + ", fakeT " + (fakeT && nyLabel(fakeT)) + ", life end " + nyLabel(_life[1]) + ", lastSettled " + lastSettled + " di " + (L && lastSettled >= 0 ? L.bv.dateIndexOf(lastSettled) : "-") + ", last two " + (L ? L.bv.candles.slice(-3).map(c => c.date + "/" + c.di + (c.forming ? "F" : "")).join(" ") : "-") + ")")
         + (said ? " · the range says the last candle is under way" : " · the range is SILENT: \"" + rangeL.slice(-60) + "\"")
+        + (liveAsk && shown && dayBlind && said && pastBlind ? "" : " · waits: " + waits.join(" ; ") + (P2 ? " · the past window drawn: pending " + P2.pending + ", its candles' stretch t1 " + (P2.bv.src && P2.bv.src._args ? P2.bv.src._args[3] : "-") + ", " + P2.bv.candles.filter(c => c && c.forming).length + " forming of " + P2.bv.candles.length + ", the last " + (P2.bv.candles.length ? nyLabel(P2.bv.candles[P2.bv.candles.length - 1].t) : "-") : " · no past window drawn"))
         + (pastBlind ? " · a window in the past never sees it" : " · A WINDOW IN THE PAST SHOWED IT"));
   });
 
@@ -1846,10 +1851,11 @@
   // sort ranked territories by size, so whichever band carried more market cap led — AMAT's 13 loose
   // co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the WEAKEST band read as the headline.
   await step("ego treemap: survives no focus, reads strongest-first", async () => {
-    const wasGroup = $("mapGroup").value, wasSel = selectedTicker;
+    const wasGroup = $("mapGroup").value, wasSel = selectedTicker, dockWas = { ..._dockOpen };
     let threw = null, tiles0 = null;
+    _dockOpen.map = true; paint();                   // THE PANE IT READS, SHOWN (2026-11-10): a treemap with no room draws no frame - its last one stays, stamp and tiles (a focused ego crowd, 70 tiles, met a wait on the grouping alone)
     $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true })); flush();
-    try { selectedTicker = null; paint(); await mapFrameIs(() => mapStamp("group") === "ego"); tiles0 = document.querySelectorAll("#map .leaf").length; }   // the ego grouping's own frame (the frame before it has tiles)
+    try { selectedTicker = null; paint(); await mapFrameIs(() => mapStamp("group") === "ego" && mapStamp("focus") === ""); tiles0 = document.querySelectorAll("#map .leaf").length; }
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
@@ -1890,7 +1896,7 @@
       note = cand.t + ": bands L→R " + byCap.map(b => b.name.replace(/[^0-9.]/g, "") || "focus").join(" ") + " · mcap=" + capOk + " weight=" + wtOk;
     }
     selectedTicker = wasSel;
-    $("mapGroup").value = wasGroup; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    $("mapGroup").value = wasGroup; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true })); Object.assign(_dockOpen, dockWas); paint();
     log(noFocusOk && orderOk, "ego treemap: survives no focus, reads strongest-first",
         (threw ? "THREW with no focus: " + threw : "no-focus renders " + tiles0 + " tiles") + " · " + note);
   });
@@ -7648,16 +7654,13 @@
       while (spent() - t0k < 400000 && !(grpTexts("text.sector-label").length && grpTexts("text.sub-label").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
         await new Promise(r => setTimeout(r, 500));
       }
-      const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression
-        box.style.pointerEvents = "none";             // the suite's OWN log box is harness scaffolding no real user has — in the squashed pane it shadows most of the map and elementFromPoint returned IT (first run's fail). Exempting only the box: an APP element covering a header still fails honestly
-        try {
-          for (const el of cands.slice(0, 6)) {
-            const r = el.querySelector("tspan").getBoundingClientRect();
-            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return el; }
-          }
-          return null;
-        } finally { box.style.pointerEvents = ""; }
+      const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression (the suite's box takes no hit: an APP element covering a header fails honestly)
+        for (const el of cands.slice(0, 6)) {
+          const r = el.querySelector("tspan").getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return el; }
+        }
+        return null;
       };
       const clickDepth = async sel => {
         const el = hitClick(grpTexts(sel));
@@ -7955,10 +7958,12 @@
       const stacked = (() => { const f = dockFind(_dockTree, "map"); return f && f.parent && f.parent.t === "col"; })();
       const tab = [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Chart")), tr = tab.getBoundingClientRect();
       const mr = $("mappane").closest(".dstack").getBoundingClientRect(), tx = mr.right - mr.width * 0.1, ty = mr.top + mr.height / 2;
+      const whatAt = () => { const el = document.elementFromPoint(tx, ty), st = el && el.closest(".dstack"); return (el ? el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (el.classList.length ? "." + [...el.classList].join(".") : "") : "nothing") + " in " + (st ? "a stack of " + (st._dockPids || []).join("+") : "no stack"); };   // WHERE THE DROP LOOKS (2026-11-10, red 2 in 3 in a crowded run, green alone): the element at the point and its stack
+      const atBefore = whatAt(), tabsChart = [...document.querySelectorAll(".dtab")].filter(t => t.textContent.startsWith("Chart")).length;
       tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: tr.left + 10, clientY: tr.top + 5 }));
       document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: tr.left + 40, clientY: tr.top + 30 }));
       document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: tx, clientY: ty }));
-      const ghost = $("dockGhost").style.display === "block";
+      const ghost = $("dockGhost").style.display === "block", atDrag = whatAt();
       document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: tx, clientY: ty }));
       paint();
       const besides = () => { const fm = dockFind(_dockTree, "map"), fc = dockFind(_dockTree, "chart"); return !!fm && !!fc && fm.parent === fc.parent && fm.parent.t === "row" && fc.i === fm.i + 1; };
@@ -7975,7 +7980,8 @@
       const reset = (() => { const fm = dockFind(_dockTree, "map"), fc = dockFind(_dockTree, "chart"); return !!fm && !!fc && fm.parent === fc.parent && fm.parent.t === "col" && fc.i === fm.i + 1; })();
       ok = byHand && stacked && ghost && side && drawnSide && savedOk && closed && back && reset;
       note = "by hand=" + byHand + " (" + [shape(a1), shape(o1.tree), shape(a2) + " " + sz(a2), shape(o2.tree), shape(o3.tree), shape(a3) + " " + sz(a3), "clustering hidden " + shape(cv) + " " + sz(cv) + ", shown " + shape(cw) + " " + sz(cw), "chart, treemap closed, reopened in the other order: " + shape(v2) + " " + sz(v2) + " -> " + shape(v3) + " " + sz(v3), "the chart with no home, the treemap closed: " + shape(nm) + " " + sz(nm)].join(" | ") + ") | default: treemap above chart=" + stacked
-           + " | drag: the preview shown=" + ghost + ", beside in the tree=" + side + ", drawn side by side=" + drawnSide + " | saved=" + savedOk + " | closed, hidden in its place=" + closed + " | reopened there=" + back + " | reset to the default=" + reset;
+           + " | drag: the preview shown=" + ghost + ", beside in the tree=" + side + ", drawn side by side=" + drawnSide + " | saved=" + savedOk + " | closed, hidden in its place=" + closed + " | reopened there=" + back + " | reset to the default=" + reset
+           + (ghost ? "" : " | WHERE IT LOOKED: (" + Math.round(tx) + ", " + Math.round(ty) + ") in the treemap's stack " + [mr.left, mr.top, mr.width, mr.height].map(Math.round).join("/") + " - before the press " + atBefore + ", in the drag " + atDrag + "; " + tabsChart + " Chart tab(s), the tab at " + Math.round(tr.left) + "/" + Math.round(tr.top));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { _dockTree = treeWas; Object.assign(_dockOpen, openWas); selectedTicker = tkWas; _dockVer++; flush(); }
     log(ok, "dock: a pane's tab drags beside another, the layout is saved, a closed pane reopens where it was, reset restores the default", note);
