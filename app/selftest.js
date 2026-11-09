@@ -4306,8 +4306,9 @@
     log(ok, "rule rows switched off: a condition or a whole line off runs the rule as if it were not written; the rows stay, greyed; back on restores it", note);
   });
 
-  await step("every drawing follows its box: the price pane drawn while the rule editor stands under it, the editor closed - drawn again at its new size by itself (with its watcher off, the same moves leave it stretched)", async () => {
-    const keep = activeInds.slice(), edWas = _ruleEdId, mapWas = _dockOpen.map, tkWas = selectedTicker, typeWas = $("indType").value;
+  // Since 2026-11-09 the editor takes nothing of the chart, so its close moves no box: the box is moved by the browser's layout alone - the
+  await step("every drawing follows its box: the price pane drawn while the chart's controls stand taller, back again - drawn again at its new size by itself (with its watcher off, the same moves leave it stretched)", async () => {
+    const keep = activeInds.slice(), edWas = _ruleEdId, mapWas = _dockOpen.map, tkWas = selectedTicker, typeWas = $("indType").value, padWas = $("stockHead").style.paddingBottom;
     let ok = false, note = "";
     const settle = async (f, ms) => { const s0 = spent(); while (spent() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
     try {
@@ -4318,32 +4319,66 @@
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], pc = $("priceChart"), vb = () => pc.viewBox.baseVal;
       await until(() => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return vb().height > 0 && e && e.textContent !== "working…" && ![_indS, _candleS].some(st => Object.values(st.map).some(x => x && x.loading)) && !Object.keys(_deriveBusy).length; }, 60000);   // the run and every other reply landed - the indicators' (one request each), the candles' and the treemap's derivations: a late one draws the pane again inside the control   // the run landed: nothing else redraws the chart while the check waits
-      const run = async () => {
-        _ruleEdId = d.id; flush(); await new Promise(r => setTimeout(r, 400));
+      _ruleEdId = null; flush();
+      const taller = on => { $("stockHead").style.paddingBottom = on ? "48px" : padWas; };   // the controls' box taller by the browser's layout alone
+      const run = async off => {
+        taller(true); await new Promise(r => setTimeout(r, 400));
         flush(); await new Promise(r => setTimeout(r, 400));
         const openH = pc.clientHeight, drawnOpen = vb().height, w0 = _sizeRedraws;
-        _ruleEdId = null; flush();
+        _dockDragging = off;
+        taller(false);
         const fixed = await settle(() => vb().height === pc.clientHeight && vb().width === pc.clientWidth, 3000);
         const watcher = _sizeRedraws - w0;
+        _dockDragging = false;
         return { openH, drawnOpen, closedH: pc.clientHeight, drawnClosed: vb().height, fixed, watcher };
       };
       const curWas = { ..._cur }; for (const k of Object.keys(_cur)) { if (_cur[k] == null) { _cur[k] = _life[1]; } }   // every cursor off the live edge: a cursor standing there renders the page as the edge moves (each minute of a session), and the control must see no drawing but its own (2026-10-15)
       flush(); await settled(); await new Promise(r => setTimeout(r, 2000));   // the panes' frames at the parked cursors land and render before the control begins
       let c = null, f = null, tries = 0;
       for (; tries < 5; tries++) {                  // A QUIET WINDOW (2026-10-16, the gate red in a session): the page's own clock draws it too - the slots of a size laid again as the live edge passes their last one (each minute at 1 minute, once any pane laid it) - so a window another redraw fell in proves nothing either way: taken again
-        _dockDragging = true;
-        c = await run();
-        _dockDragging = false; flush(); await new Promise(r => setTimeout(r, 400));
-        f = await run();
-        if (c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen) { break; }
+        c = await run(true);
+        flush(); await new Promise(r => setTimeout(r, 400));
+        f = await run(false);
+        if (c.drawnOpen === c.openH && c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen) { break; }
       }
       Object.assign(_cur, curWas);
-      const control = c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen;
+      const control = c.drawnOpen === c.openH && c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen;
       ok = tries < 5 && control && f.closedH !== f.openH && f.fixed && f.watcher > 0;
       note = "control (watcher off): box " + c.openH + " -> " + c.closedH + "px, drawing stayed " + c.drawnClosed + "px (stretched: " + control + ") | watcher on: box " + f.openH + " -> " + f.closedH + "px, drawn again at " + f.drawnClosed + "px by its watcher: " + (f.fixed && f.watcher > 0) + " | windows another redraw fell in: " + tries + (tries >= 5 ? " - never a quiet one" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { _dockDragging = false; activeInds = keep.slice(); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); _dockOpen.map = mapWas; selectedTicker = tkWas; flush(); }
-    log(ok, "every drawing follows its box: after the rule editor closes the price pane is drawn again at its new size by itself; with its watcher off the same moves leave it stretched", note);
+    finally { _dockDragging = false; $("stockHead").style.paddingBottom = padWas; activeInds = keep.slice(); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); _dockOpen.map = mapWas; selectedTicker = tkWas; flush(); }
+    log(ok, "every drawing follows its box: after the chart's controls come back to their height the price pane is drawn again at its new size by itself; with its watcher off the same moves leave it stretched", note);
+  });
+
+  // lack of scrolling" - a tall editor pressed the chart area to nothing and its own last rows ran past the pane, where nothing scrolled)
+  await step("the editor takes nothing of the chart: a strategy's editor taller than the room below the controls - the room scrolls, the editor's last row scrolled into view is the row under the pointer there, the chart area keeps the height it has with the editor closed and is all in view scrolled to the bottom; closed, nothing scrolls", async () => {
+    const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, foldWas = !!_paneFold.chart;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; selectedTicker = ID.AAPL; _ruleEdId = null; _paneFold.chart = false; applyFolds(); flush();
+      const room = $("stockRoom"), body = $("stockBody"), ed = $("ruleEd"), hOf = e => e.getBoundingClientRect().height;
+      await until(() => hOf(body) > 50, 20000);
+      const mc = chipOf({ key: "macd", id: _indSeq++, color: pickIndColor() }), s20 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20, unit: "b" }), s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, unit: "b" });
+      const W = (chip, what) => ({ chip, what, obj: null, not: false }), P = (chip, what) => ({ chip: "candle", part: "close", what, obj: { chip }, not: false });
+      const big = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [0, 1, 2].map(() => ({ when: W(mc.id, "cross_up_signal"), while: [P(s20.id, "above"), P(s50.id, "above")] })), sell: [0, 1, 2].map(() => ({ when: W(mc.id, "cross_down_signal"), while: [P(s20.id, "below")] })) } }), "next_open", "next_open");
+      activeInds.push(mc, s20, s50, big); flush();   // the chips first: they stand in the controls, and the room is what is below them
+      const closed0 = { body: hOf(body), room: hOf(room), scrolls: room.scrollHeight > room.clientHeight + 1 };
+      _ruleEdId = big.id; flush();
+      const rows = ed.querySelectorAll(".rline"), last = rows[rows.length - 1], edH = hOf(ed);
+      const taller = edH > hOf(room), keeps = Math.abs(hOf(body) - closed0.body) < 0.5 && Math.abs(hOf(body) - hOf(room)) < 0.5, scrolls = room.scrollHeight > room.clientHeight + 1;
+      last.scrollIntoView({ block: "end" }); flush();
+      const rr = room.getBoundingClientRect(), lr = last.getBoundingClientRect(), hit = document.elementFromPoint(lr.left + 4, lr.top + lr.height / 2);
+      const reached = lr.top >= rr.top - 0.5 && lr.bottom <= rr.bottom + 0.5 && !!hit && last.contains(hit);
+      room.scrollTop = room.scrollHeight; flush();
+      const br = body.getBoundingClientRect(), rr2 = room.getBoundingClientRect(), chartInView = Math.abs(br.top - rr2.top) < 1 && Math.abs(br.bottom - rr2.bottom) < 1;   // within the pixel a scroll offset is whole in
+      _ruleEdId = null; flush();
+      const closed1 = { body: hOf(body), scrolls: room.scrollHeight > room.clientHeight + 1, top: room.scrollTop };
+      const back = Math.abs(closed1.body - closed0.body) < 0.5 && !closed1.scrolls && closed1.top === 0;
+      ok = !closed0.scrolls && Math.abs(closed0.body - closed0.room) < 0.5 && taller && scrolls && keeps && reached && chartInView && back;
+      note = "closed: the chart area " + closed0.body.toFixed(1) + " px in a room of " + closed0.room.toFixed(1) + ", scrolls " + closed0.scrolls + " | the editor " + edH.toFixed(0) + " px (" + rows.length + " rows), taller than the room " + taller + "; the room scrolls " + scrolls + "; the chart area keeps its height " + keeps + " | the last row scrolled into view is the one under the pointer " + reached + " | scrolled to the bottom the chart area is all in view " + chartInView + " | closed again: " + closed1.body.toFixed(1) + " px, scrolls " + closed1.scrolls + ", at the top " + (closed1.top === 0);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); _ruleEdId = edWas; _paneFold.chart = foldWas; applyFolds(); flush(); selectedTicker = tkWas; flush(); }
+    log(ok, "the editor takes nothing of the chart: the room scrolls, the editor's last row is reached, the chart keeps its closed height and is all in view at the bottom; closed, nothing scrolls", note);
   });
 
   // landed says "working..." on its row, then its total once it lands

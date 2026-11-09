@@ -621,17 +621,19 @@
   #stockHead .glbl { color: var(--ink-6); font-size: 10px; }
   #stockFollow { font-size: 11px; color: var(--amber-2); }
   #stockFollow .flink { color: var(--blue-2); cursor: pointer; text-decoration: underline; }
-  #stockHead select, #stockHead input, #stockHead button { background: var(--control); color: var(--ink); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; padding: 1px 4px; }
-  #stockHead button:disabled { opacity: .35; cursor: default; }
-  #stockHead input { width: 46px; }
-  #stockHead input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
+  :is(#stockHead, #ruleEd) select, :is(#stockHead, #ruleEd) input, :is(#stockHead, #ruleEd) button { background: var(--control); color: var(--ink); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; padding: 1px 4px; }
+  :is(#stockHead, #ruleEd) button:disabled { opacity: .35; cursor: default; }
+  :is(#stockHead, #ruleEd) input { width: 46px; }
+  :is(#stockHead, #ruleEd) input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
   #stockHead .addind { display: flex; flex-wrap: wrap; gap: 4px; row-gap: 3px; align-items: center; min-width: 0; }   /* THE ADD ROW WRAPS (with the Books pane open the chart was narrower, the labels stacked word by word and "+ add" fell off the edge): a narrow pane gets a second line, never a cut */
   #stockHead .addind label, #stockHead .addind > span { white-space: nowrap; }
   #stockHead .chip { display: inline-flex; align-items: baseline; max-width: 100%; box-sizing: border-box; vertical-align: top; white-space: nowrap; margin-bottom: 2px; border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }   /* a chip is one box: its words end in an ellipsis inside it, its pencil and its cross always there */
   #stockHead .chip .cw { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #stockHead .chip .ce { margin-left: 4px; opacity: .8; }   /* the pencil on a strategy chip: opens its editor */
   #stockHead .chip.strat { border-style: double; border-width: 3px; padding: 0 5px; }   /* a strategy chip (swing turn, swing break, the rules): the things that trade wear a double border */
-  #ruleEd { flex-basis: 100%; border: 1px solid var(--rule-line); border-radius: 6px; padding: 6px 8px; margin: 4px 0 2px; font-size: 11px; color: var(--ink-3); background: var(--editor-bg); }
+  #stockRoom { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; container-type: size; }   /* THE EDITOR TAKES NOTHING OF THE CHART (2026-11-09): the room below the controls holds the strategy's editor and then the chart area at the room's own height - the height it has with no editor - and scrolls past both; the controls stay put */
+  #stockpane.fold #ruleEd { display: none; }   /* folded, the pane shows its first row of controls and the picture: the editor is controls */
+  #ruleEd { border: 1px solid var(--rule-line); border-radius: 6px; padding: 6px 8px; margin: 4px 10px 2px; font-size: 11px; color: var(--ink-3); background: var(--editor-bg); }
   #ruleEd .rsec { display: flex; gap: 6px; align-items: flex-start; margin: 3px 0; }
   #ruleEd .rhead { width: 34px; font-weight: 700; padding-top: 3px; }
   #ruleEd .rline { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
@@ -649,7 +651,7 @@
   #stockHead .chip.off { opacity: .38; }   /* hidden indicator: chip stays (click to unhide), its drawings are off the panes */
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
-  #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; container-type: size; }   /* the panes keep a readable height (2026-10-07): when they outgrow a short chart the body scrolls */
+  #stockBody { height: 100cqh; display: flex; flex-direction: column; overflow-y: auto; container-type: size; }   /* the panes keep a readable height (2026-10-07): when they outgrow a short chart the body scrolls */
   .cpane { display: flex; flex-direction: column; flex: 0 0 auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT, 2026-10-31): header, price, volume, subpanes, grip; a stacked block has its own height (the grip), the panes share it by their weights */
   .cpane.shared { flex: 0 0 auto; height: auto !important; }   /* A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE (2026-11-07): a shared block is as tall as its panes need and the chart area scrolls past it - each pane's height its own (below), never squeezed by the others' minimums */
   .cpane:not(.shared) { contain: strict; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (2026-11-03, the flight recorder: a frame that drew one chart of the stack spent 500-700 ms in layout, the whole stack laid out again): its height is its own (the grip's), nothing in it changes anything outside it, so the browser lays out the block that changed and no other */
@@ -1015,10 +1017,9 @@
     <label class="sigsel" style="font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: the chosen indicator against zero - which way it trades is the side box beside it (a swing reader brings its own side) — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel. A strategy with its own universe is tested as itself, whatever the chart shows, against the chosen benchmark; on a group's chart it is the only choice, a group's line being no stock">signal <select id="sigPick"><option value="">off</option></select></label>
     <select id="sigSide" style="display:none;font-size:11px" title="THE SIDE of the Signal test (the same three as a swing reader's): long = long while the signal is above zero, flat below; bidirectional = long above zero, short below; short = short while it is below zero, flat above. Not shown for a swing reader: its side is chosen on its own indicator."><option value="long">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
-    <div id="ruleEd" style="display:none"></div>
    </div>
   </div>
-  <div id="stockBody"></div><!-- THE CHART IS AN OBJECT (2026-10-31): the list of chart blocks, each made by the page (chartObj) - the single chart with its companions above it, or a stack -->
+  <div id="stockRoom"><div id="ruleEd" style="display:none"></div><div id="stockBody"></div></div><!-- THE CHART IS AN OBJECT (2026-10-31): the list of chart blocks, each made by the page (chartObj) - the single chart with its companions above it, or a stack -->
 </div>
 <div id="side">
   <div id="sideTop">
