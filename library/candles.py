@@ -1167,6 +1167,9 @@ def _live(size, scope):
     return ny
 
 
+_MSEEN = {}                                        # the whole market's seen, by day: kept while the packs' asked moments are the same arrays (the store keeps one per pack version)
+
+
 def known_by(t):
     """WHAT THE MARKET'S DATA REACHES BY THE MOMENT t, AND THE REPLY IT WAS READ FROM (2026-11-01, live tile numbers: a pane valued
     as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. ONE FACT, THE RECORDS' SEEN (2026-11-09,
@@ -1187,13 +1190,16 @@ def known_by(t):
     t = int(t)
     cal = _cal()
     packs = [sz for sz in cs.sizes() if cs.market(sz)]
-    seen = None                                                          # held: each day seen up to its last ask less the feed's delay
-    for sz in packs:
-        a = cs.asked(sz, pf.MARKET)
-        s_ = np.where(a != cs.NEVER, a - arc.FEED_DELAY, np.iinfo(np.int64).min // 2)
-        seen = s_ if seen is None else np.maximum(seen, s_)
-    replies = [(tl[0], tl[1] - arc.FEED_DELAY, tl[1]) for tl in (cs.market_tail(sz, at=t) for sz in packs) if tl is not None]   # under way: as far as its reply reached
-    return XT.reached_by(cal, seen, replies, t)
+    asked = tuple(cs.asked(sz, pf.MARKET) for sz in packs)              # each pack's moments, kept by the store per its version
+    hit = _MSEEN.get("seen")
+    if hit is None or len(hit[0]) != len(asked) or any(x is not y for x, y in zip(hit[0], asked)):
+        seen = None                                                      # held: each day seen up to its last ask less the feed's delay
+        for a in asked:
+            s_ = np.where(a != cs.NEVER, a - arc.FEED_DELAY, np.iinfo(np.int64).min // 2)
+            seen = s_ if seen is None else np.maximum(seen, s_)
+        hit = (asked, seen)
+        _MSEEN["seen"] = hit
+    return XT.reached_by(cal, hit[1], lambda: [(tl[0], tl[1] - arc.FEED_DELAY, tl[1]) for tl in (cs.market_tail(sz, at=t) for sz in packs) if tl is not None], t)   # under way: as far as its reply reached
 
 
 def words(end, kb, parts=EVERY_PART, cal=None):

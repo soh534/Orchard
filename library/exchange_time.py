@@ -575,22 +575,26 @@ def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
 def reached_by(cal, seen, replies, t):
     """THE LATEST MOMENT UP TO t THAT DATA SEEN DAY BY DAY REACHES (2026-11-09, candles.known_by: the records' seen, the one fact): `seen`
     how far each trading day of the calendar is seen (an int64 array by the calendar's days, epoch ns; below the day's start or None: never
-    asked); `replies` [(the label of the session a reply is of, how far it reached, the moment it was asked)] - a session seen further by its
-    reply than by the store. The day holding t (the last begun by it) seen through t - or through its end, t past it - and every day before
-    it through its end; a day seen short of its end holds the reach at what it saw, back to the latest day seen whole; the day holding t
-    never asked, at its start; a day never asked behind it holds nothing back. -> (the reach, the ask of the reply the day it lies in was
-    seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else."""
+    asked); `replies()` -> [(the label of the session a reply is of, how far it reached, the moment it was asked)] - a session seen further
+    by its reply than by the store - asked only when the store has not seen the day holding t through t (a reply is a read: 2026-11-10, the
+    landing measured 2.5 ms a call reading one for every moment). The day holding t (the last begun by it) seen through t - or through its
+    end, t past it - and every day before it through its end; a day seen short of its end holds the reach at what it saw, back to the latest
+    day seen whole; the day holding t never asked, at its start; a day never asked behind it holds nothing back. -> (the reach, the ask of
+    the reply the day it lies in was seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else."""
     import numpy as np
     t = int(t)
     got = cal.session_of(t)
     if got is None:
         return t, None
     k = cal.index(got[0])
-    start, _op, _cl, end = (a[:k + 1] for a in _day_arrays(cal))
+    start_a, _op, _cl, end_a = _day_arrays(cal)
     low = np.iinfo(np.int64).min // 2
+    if seen is not None and int(seen[k]) >= min(int(end_a[k]), t):
+        return t, None                                                   # the store's own ask saw it through: the archive's candles, no reply read
+    start, end = start_a[:k + 1], end_a[:k + 1]
     s = np.full(k + 1, low, dtype=np.int64) if seen is None else np.maximum(np.asarray(seen[:k + 1], dtype=np.int64), low)
     by_reply = {}
-    for label, reach, asked_at in replies:
+    for label, reach, asked_at in replies():
         if cal.has(label) and cal.index(label) <= k:
             j = cal.index(label)
             if reach > s[j]:
