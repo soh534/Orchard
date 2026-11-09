@@ -27,6 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import env  # noqa: F401                                # where this process stands: the background (env.stand_as)
+import fileio                                           # noqa: E402  (library/fileio.py: a file another process replaces whole, read the one way)
 
 ROUND_S = 60.0                                          # seconds between two rounds: a birth or an official record is made within a minute of the world taking it
 RELOAD_EXIT = 3                                         # the code changed: the supervisor starts it again
@@ -37,7 +38,10 @@ def what_saved_work_reads(saved=None):
     import paths
     import strategy as S
     if saved is None:
-        saved = json.loads(Path(paths.STRATEGIES).read_text(encoding="utf-8")) if Path(paths.STRATEGIES).exists() else {}
+        try:
+            saved = fileio.read_json(paths.STRATEGIES)               # the one way a file another process replaces is read (fileio): a read met mid-replace is tried again
+        except FileNotFoundError:
+            saved = {}                                            # none saved yet; a file that cannot be read is no 'none' - it fails the round, said
     out, seen = [], set()
     for rec in saved.values():
         spec = str(rec.get("spec") or "")
@@ -61,15 +65,18 @@ def what_the_page_opens_on(now_s=None):
     from urllib.parse import urlsplit, parse_qs
     now_s = time.time() if now_s is None else now_s
     try:
-        opens = json.loads((paths.STATE / "opens.json").read_text(encoding="utf-8"))
-        paths_ = [p for o in opens.values() for p in o.get("asks", [])]
-    except (OSError, ValueError):
-        paths_ = []
+        opens = fileio.read_json(paths.STATE / "opens.json")
+    except FileNotFoundError:
+        opens = {}
+    paths_ = [p for o in opens.values() for p in o.get("asks", [])]
     if not any(p.startswith("/world?") or p.startswith("/gderive?") for p in paths_):
         paths_ = []
-        rec = paths.STATE / "logs" / "asks.jsonl"
-        if rec.exists():
-            for line in rec.read_text(encoding="utf-8").splitlines():
+        try:
+            text = fileio.read_text(paths.STATE / "logs" / "asks.jsonl")
+        except FileNotFoundError:
+            text = ""                                             # no ask recorded yet
+        if text:
+            for line in text.splitlines():
                 try:
                     d = json.loads(line)
                 except ValueError:
@@ -181,6 +188,38 @@ def _rig_trees(chk):
             "/gderive asks, the moment left off, each once (a sector score and a measure are no tree); with no open kept yet, the /world asks of the last hour alone",
             from_opens == [("sp500", 50_000_000.0, "1D", "6M", "0", None), ("sp500macro", 50_000_000.0, "1D", "all", "0", None)]
             and from_record == [("sp500macro", 50_000_000.0, "1D", "all", "0", None)], (from_opens, from_record))
+        import threading
+        good = fileio.read_json(home / "opens.json")
+        stop, wrote = threading.Event(), [0]
+
+        def _writer():
+            while not stop.is_set():
+                fileio.write_json(home / "opens.json", good)
+                wrote[0] += 1
+        w = threading.Thread(target=_writer, daemon=True)
+        w.start()
+        reads, other, threw, t_end = 0, [], [], time.time() + 3.0
+        while time.time() < t_end:
+            try:
+                got = what_the_page_opens_on(now)
+                reads += 1
+                if got != from_opens:
+                    other.append(got)
+            except Exception as ex:
+                threw.append("%s: %s" % (type(ex).__name__, ex))
+        stop.set()
+        w.join()
+        chk("A READER BESIDE A WRITER (2026-11-10: on Windows a whole-file replace and a read refuse each other for milliseconds): the opens read while the server "
+            "replaces them, again and again - every read the page's structures, never the hour's asks in their place, never a refusal",
+            reads > 20 and wrote[0] > 20 and not other and not threw, "%d reads beside %d replaces: %d read otherwise %s, %d threw %s" % (reads, wrote[0], len(other), other[:1], len(threw), threw[:1]))
+        (home / "opens.json").write_text('{"laptop": {"asks": ["/world?set=sp5', encoding="utf-8")
+        try:
+            said = ("read", what_the_page_opens_on(now))
+        except ValueError as ex:
+            said = ("refused", str(ex))
+        fileio.write_json(home / "opens.json", good)
+        chk("...ABSENT AND UNREADABLE ARE TWO FACTS: opens that cannot be read fail the round, said - never read as no page open, the hour's asks in their place",
+            said[0] == "refused", said)
         asked, kept = [], set()
 
         class _S:
