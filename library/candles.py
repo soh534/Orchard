@@ -875,7 +875,7 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
     calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label (the moment it
     starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (A CANDLE UNDER WAY, 2026-11-04: the amber words
     on QQQ's candle with the market shut, its slot's end at midnight read as the data still coming: the market still has trading to come into it
-    in the parts it holds, as far as the market's data reaches - the calendar's latest_traded, read as the live edge reads it, known_by's reach,
+    in the parts it holds, as far as the market's data reaches - words' FORMING over known_by's reach,
     whatever its numbers came from and whatever its size); `flow`: mfv, lit (millions) and offExchFrac
     (1 - lit / v: the off-exchange share). A value the candle does not have is None - a line of closes alone has no open, high, low,
     volume or VWAP."""
@@ -886,7 +886,7 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
     st_ns, t_, te_ = cols["start"].tolist(), (cols["start"] // 1_000_000).tolist(), (cols["end"] // 1_000_000).tolist()
     o_, h_, l_, c_, vw_ = (cols[k].tolist() for k in ("o", "h", "l", "c", "vw"))
     v_, n_ = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist()
-    edge = XT.latest_traded(cal, known_by(XT.now_ns())[0], parts)
+    kb = known_by(XT.now_ns())[0]
     ends_ns = cols["end"].tolist()
     if flow:
         mf_, li_ = cols["mfv"].tolist(), cols["lit"].tolist()
@@ -901,7 +901,7 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
         c = {"t": t_[j], "tEnd": te_[j], "key": t_[j], "date": d1, "dateStart": d0, "di": di.get(d1), "diStart": di.get(d0),
              "o": nn(o_[j]), "h": nn(h_[j]), "l": nn(l_[j]), "c": nn(c_[j]), "v": nn(v_[j]), "vw": nn(vw_[j]), "n": n_[j],
              "label": XT.wall(st_ns[j])}
-        if ends_ns[j] > edge and XT.latest_traded(cal, ends_ns[j] - 1, parts) > edge:
+        if ends_ns[j] > kb and words(ends_ns[j], kb, parts, cal)[0]:
             c["forming"] = True
         if flow:
             mf, li = mf_[j], li_[j]
@@ -1169,31 +1169,43 @@ def _live(size, scope):
 
 def known_by(t):
     """WHAT THE MARKET'S DATA REACHES BY THE MOMENT t, AND THE REPLY IT WAS READ FROM (2026-11-01, live tile numbers: a pane valued
-    as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. On the trading day holding t (the last
-    begun by it): once every whole-market pack holds the day settled, t itself and no stamp - the store's candles there are the archive's;
-    else the market's reply for that day, as the refresh's feed last laid it: as far as it
-    reached - the moment it was asked less the feed's delay - never past t and never before the day began, its stamp the moment it was
-    asked; a day neither settled nor replied: its start, nothing of it known, no stamp. timeline.Source.reached's rule, for the market's
-    one reply: everything as of a moment is read as of this (world.matrix, a structure's end, a measure's stretch) and kept by the stamp.
-    The reply is the newest, or - t a reply's reach - that reply (candle_store.reply, 2026-11-06): a moment cut here says the same reach
-    and stamp however many replies land after it, and a read as of it reads the reply it was cut by."""
+    as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. ONE FACT, THE RECORDS' SEEN (2026-11-09,
+    the whole-market pack's 'settled' was a second answer beside the records' - Friday called whole at Saturday 00:00 while
+    its last ask, 23:37, had seen it through 23:07 - and is deleted): each trading day is seen, by the whole-market packs' own records
+    (StoreRecord.seen's rule), up to the moment the archive last asked it less the feed's delay, and - the session under way - as far as the
+    market's reply for it reached (its ask less the feed's delay). The reach is the latest moment up to t the data is seen through: the day
+    holding t (the last begun by it) seen through t, or through its end when t lies past it, and every day before it seen through its end -
+    a day seen short of its end holds the reach at what it saw, back to the latest day seen whole; the day holding t never asked, at its start;
+    a day never asked behind it holds nothing back (the lay's to ask, as in reached_through) - so with no whole-market records the reach is
+    the start of the day holding t. Its stamp: the moment the reply was asked, when the day the reach
+    lies in is seen by its reply rather than the archive (None otherwise: the store's candles there are the archive's). timeline.Source.reached's
+    rule, for the market's records: everything as of a moment is read as of this (world.matrix, a structure's end, a measure's stretch, a
+    candle's words - words) and kept by the stamp. The reply is the newest, or - t a reply's reach - that reply (candle_store.reply,
+    2026-11-06): a moment cut here says the same reach and stamp however many replies land after it, and a read as of it reads the reply it was
+    cut by."""
     import candle_store as cs
     t = int(t)
     cal = _cal()
-    got = cal.session_of(t)                                              # the trading day holding t: its label, its start
-    if got is None:
-        return t, None
-    label, begun, _after = got
     packs = [sz for sz in cs.sizes() if cs.market(sz)]
-    if not packs or all(label in (cs.market_state(sz).get("held") or {}) for sz in packs):
-        return t, None
-    reach, stamp = int(begun), None
+    seen = None                                                          # held: each day seen up to its last ask less the feed's delay
     for sz in packs:
-        tl = cs.market_tail(sz, at=t)
-        if tl is not None and tl[0] == label:
-            reach = max(reach, tl[1] - arc.FEED_DELAY)
-            stamp = tl[1] if stamp is None else max(stamp, tl[1])
-    return min(t, reach), stamp
+        a = cs.asked(sz, pf.MARKET)
+        s_ = np.where(a != cs.NEVER, a - arc.FEED_DELAY, np.iinfo(np.int64).min // 2)
+        seen = s_ if seen is None else np.maximum(seen, s_)
+    replies = [(tl[0], tl[1] - arc.FEED_DELAY, tl[1]) for tl in (cs.market_tail(sz, at=t) for sz in packs) if tl is not None]   # under way: as far as its reply reached
+    return XT.reached_by(cal, seen, replies, t)
+
+
+def words(end, kb, parts=EVERY_PART, cal=None):
+    """THE TWO WORDS OF A CANDLE, AS FAR AS THE DATA REACHES (2026-11-09: two facts, two words, each from the one fact -
+    known_by - and the calendar, never the wall clock): FORMING (the market still has trading to come into it) while
+    the data reaches short of the candle's last trading moment in the parts shown; WHOLE (the release rule: its end has passed AND
+    the records' seen reaches it) once the data reaches its calendar end - what the engine steps and the seam holds the served candles to.
+    Between the two - after its last trade, before its end is seen - neither. `end` the candle's end and `kb` known_by's reach, epoch ns.
+    -> (forming, whole)"""
+    cal = cal or _cal()
+    end, kb = int(end), int(kb)
+    return kb < end and kb < XT.latest_traded(cal, end - 1, parts), kb >= end
 
 
 def reached_through(size, sids, ds=None, parts=EVERY_PART, records=None):
@@ -1554,7 +1566,7 @@ def _reach_selftest(chk):
         return [{"t": et(d, hm) // MS, "o": 10.0, "h": 10.5, "l": 9.5, "c": 10.0, "v": 10.0, "vw": 10.0, "n": 1} for hm in hhmms]
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now_ns, XT.frozen, globals()["_held"], globals()["_live"])
     asks = []
-    got = {}
+    got, kbs, said = {}, {}, {}
     try:
         _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
         globals()["_held"] = lambda *a, **k: asks.append(("the archive",) + a)
@@ -1575,8 +1587,13 @@ def _reach_selftest(chk):
         got["hour"] = reached_through("1h", ["A"])
         got["hour_c"] = reached_through("1h", ["A", "C"])
         got["hour_s"] = reached_through("1h", ["A"], parts=SESSION)
+        wed_end = end_of(week[2])                                                           # Wednesday's day candle ends Thursday 00:00; its last trade in the session, 16:00
+        kbs = {"under way": known_by(et(week[2], "14:00")), "past its last trade": known_by(et(week[2], "20:30")), "past its end, seen short": known_by(et(week[3], "00:10"))}
         arc.add(rep("1day", pf.MARKET, week[2], week[2], [rec_day("A", week[2]), rec_day("C", week[2])], et(week[3], "00:45")))   # Wednesday asked again, 00:45
         cs.refresh_market("1D")
+        kbs["seen past its end"] = known_by(et(week[3], "00:20"))
+        kbs["a day never asked behind"] = known_by(et(week[4], "10:00"))                  # Friday 10:00: Friday nothing asked, Thursday never asked, Wednesday seen whole
+        said = {w_: words(wed_end, kb_[0], SESSION) for w_, kb_ in kbs.items()}
         got["day_again"] = reached_through("1D", ["A", "B", "C"])
         got["day_b"] = reached_through("1D", ["B"])
     finally:
@@ -1584,6 +1601,14 @@ def _reach_selftest(chk):
     chk("THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07): at Thursday 05:00 Wednesday's day candle - its records asked 23:36, seen to 23:06 - is short of its end at "
         "Thursday 00:00, so the day candles reach Tuesday's end; once Wednesday is asked again at 00:45 they reach its end; a name whose life ended Monday holds nothing back",
         got.get("day") == end_of(week[1]) and got.get("day_again") == end_of(week[2]) and got.get("day_b") == end_of(week[2]), {k: XT.wall(v) for k, v in got.items()})
+    chk("THE TWO WORDS, FROM THE ONE FACT (2026-11-09): Wednesday's day candle in the session - at 14:00 forming, not whole; at 20:30, "
+        "past its last trade and seen past it (asked 23:36), neither; at Thursday 00:10, its end passed but its records seen only to 23:06, neither - what the "
+        "market's data reaches is held there, not the day begun since; once asked again at 00:45, seen past its end: whole; on Friday at 10:00, Friday nothing asked and "
+        "Thursday never asked, the reach is Friday's start - a day never asked behind holds nothing back",
+        said.get("under way") == (True, False) and said.get("past its last trade") == (False, False) and said.get("past its end, seen short") == (False, False)
+        and kbs.get("past its end, seen short") == (et(week[2], "23:36") - arc.FEED_DELAY, None) and said.get("seen past its end") == (False, True)
+        and kbs.get("a day never asked behind") == (end_of(week[3]), None),
+        ({w_: (XT.wall(kb_[0]), kb_[1]) for w_, kb_ in kbs.items()}, said))
     chk("...THE SAME RULE AT EVERY SIZE: A's minutes of Wednesday asked 16:31 reach the session's last hour (to 16:00), never the after-hours hour from 16:00 - the session's "
         "parts alone the same 16:00; with C's minutes asked through Tuesday 16:31, Tuesday's 16:00 - the least of the names, C's never-asked Monday behind it holding nothing "
         "back (the lay's to ask); and nothing is asked of the archive or the feed",
@@ -1703,20 +1728,22 @@ def _selftest():
     chk("A CANDLE IS UNDER WAY WHILE THE MARKET STILL HAS TRADING TO COME INTO IT, AS FAR AS ITS DATA REACHES: the same rule at each size, the parts shown, the feed; with the market shut none is, and the live edge stands at the close the candle stopped at",
         all(got == want for _w, got, want in cases_u) and edge_u == pu[2], [(w, got) for w, got, want in cases_u if got != want])
     # WHAT A MOMENT'S DATA REACHES (2026-11-01) when the market's reply is another day's, or there is none: the day's start, nothing of it known
-    was_f, was_sz, was_mk, was_ms, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _cs.market_tail
+    was_f, was_sz, was_mk, was_ms, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.asked, _cs.market_tail
     kb = []
     try:
         XT.frozen = lambda: False
         whole = "the whole market's size"
         _cs.sizes, _cs.market = (lambda arch=None: [whole]), (lambda size, arch=None: size is whole)
-        _cs.market_state = lambda size, root=None: {"held": {dd[0]: 1}}
+        mon_seen = np.full(len(cal_s.dates), _cs.NEVER, dtype=np.int64)
+        mon_seen[cal_s.index(dd[0])] = int(cal_s.parts(dd[0])[3]) + arc.FEED_DELAY + 3_600 * XT.NS   # Monday asked an hour past its end and the feed's delay: seen whole
+        _cs.asked = lambda size, scope, arch=None, root=None: mon_seen
         t_tue = int(cal_s.open(dd[1])) + 3_600 * XT.NS
         _cs.market_tail = lambda size, root=None, at=None: (dd[0], int(cal_s.parts(dd[0])[3]))     # Monday's reply: Tuesday has none
         kb.append(known_by(t_tue))
         _cs.market_tail = lambda size, root=None, at=None: None
         kb.append(known_by(t_tue))
     finally:
-        XT.frozen, _cs.sizes, _cs.market, _cs.market_state, _cs.market_tail = was_f, was_sz, was_mk, was_ms, was_mt
+        XT.frozen, _cs.sizes, _cs.market, _cs.asked, _cs.market_tail = was_f, was_sz, was_mk, was_ms, was_mt
     chk("...a day the market's reply is not of, or with no reply: the day's start - nothing of it known - and no stamp",
         kb == [(int(cal_s.parts(dd[1])[0]), None)] * 2, kb)
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
