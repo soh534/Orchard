@@ -14,18 +14,13 @@ line. Every record carries the exchange date it belongs to and a kind:
 
 replay(records) rebuilds the BookState from the lines alone; the snapshot is a convenience rebuilt from the ledger and CHECKED
 against it on every start - anything that cannot be rebuilt from the ledger does not exist. Appends are flushed and fsynced;
-the snapshot is written atomically (tmp + replace, the factstore's contract)."""
+the snapshot is written atomically (fileio: tmp + replace, the one way)."""
 import json
 import os
 from pathlib import Path
 
 import fileio
 from books import BookState, Position
-
-try:
-    from factstore import _replace
-except Exception:                                                # the rig runs without the store's module on the path
-    _replace = os.replace
 
 
 def state_dir(root, name):
@@ -266,14 +261,12 @@ def schema():
 
 def snapshot(root, name, st, n=None):
     """Write the state atomically beside the ledger, under the shape it has now, with the count of records it stands on (the
-    ledger's length now, unless given)."""
-    d = state_dir(root, name); tmp = d / "state.json.tmp"; dest = d / "state.json"
+    ledger's length now, unless given) - the one way (fileio, 2026-11-09: the factstore's replace this imported had gone, so a bare
+    os.replace stood in and was refused while the supervisor's page read the file)."""
     from dataclasses import asdict
     if n is None:
         n = len(read(root, name))
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"schema": schema(), "n": int(n), "state": asdict(st)}, f, indent=1, sort_keys=True)
-    _replace(str(tmp), str(dest))
+    fileio.write_json(state_dir(root, name) / "state.json", {"schema": schema(), "n": int(n), "state": asdict(st)}, indent=1, sort_keys=True)
 
 
 def read_snapshot(root, name):
@@ -463,6 +456,26 @@ def _selftest():
     chk("the deepest drawdown passes an unknown date over: 2100 -> 1900 = 9.52 %", max_drawdown(curveE) == 9.52, max_drawdown(curveE))
     recJ = [{"kind": "orders", "t": "a", "orders": [1]}, {"kind": "entryday", "coid": "x", "at_open": True}, {"kind": "entryday", "coid": "y"}, {"kind": "orders", "t": "b", "orders": [2]}, {"kind": "fill"}]
     chk("the intent is the last orders record; the judged entries are those not filled at the open", last_orders(recJ)["t"] == "b" and last_orders([]) is None and judged(recJ) == {"y"})
+    import threading
+    held = Path(root) / "sphb" / "state.json"
+    opened, release = threading.Event(), threading.Event()
+
+    def hold():
+        with open(held, "rb"):
+            opened.set()
+            release.wait(5)
+    th = threading.Thread(target=hold)
+    th.start()
+    opened.wait(5)
+    threading.Timer(0.5, release.set).start()
+    try:
+        snapshot(root, "sphb", st)
+        wrote = "written"
+    except Exception as ex:
+        wrote = "%s: %s" % (type(ex).__name__, ex)
+    release.set()
+    th.join()
+    chk("THE SNAPSHOT WRITTEN WHILE A READER HOLDS IT (2026-11-09, the supervisor's page reads it): the write waits out the read and lands, never refused", wrote == "written" and read_snapshot(root, "sphb") == asdict(st), wrote)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

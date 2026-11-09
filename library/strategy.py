@@ -30,10 +30,10 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+import fileio
 import collections
 import hashlib
 import json
-import os
 import paths
 import trades as T
 
@@ -633,12 +633,11 @@ def one_read_id(cfg, cut):
 
 
 def _run_kept(path, key):
-    """The run kept on disk under `path`, made from exactly `key`; None when there is none or it was made from something else."""
+    """The run kept on disk under `path`, made from exactly `key`; None when there is none or it was made from something else. Read the one
+    way (fileio, 2026-11-09): a read meeting another process's replace is tried again, never taken for no run; a file that cannot be read raises."""
     try:
-        if not path.exists():
-            return None
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+        d = fileio.read_json(path)
+    except FileNotFoundError:
         return None
     if d.get("key") != json.loads(json.dumps(key, default=str)):
         return None
@@ -647,11 +646,8 @@ def _run_kept(path, key):
 
 def _run_keep(path, key, out):
     import kept as KP
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
     body = {"key": json.loads(json.dumps(key, default=str)), "books": [[tk, list(fills)] for tk, fills in out[0]], "halted": out[1], "own": out[2]}   # a book's fills are matcher.Fills, a sequence: as a list, and nothing stringified on its way (a wrong type stops here, never comes back as text)
-    tmp.write_text(json.dumps(body, default=lambda o: o.item()), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.write_json(path, body, default=lambda o: o.item())   # the one way: the replace tried again while another process reads the file
     KP.sweep(path.parent, ".json")
 
 
@@ -696,12 +692,11 @@ def _book_path(key):
 def _book_kept(path, key):
     """THE BOOK KEPT ON DISK (2026-11-03): under `path`, made from exactly `key` (the data version, the sizes read, the reach, the
     strategy) - read whole by every process of this machine (the engine's child after a restart, the standing server, live and dev alike);
-    None when there is none or it was made from something else."""
+    None when there is none or it was made from something else. Read the one way (fileio): a read meeting another process's replace is tried
+    again, never taken for no book; a file that cannot be read raises."""
     try:
-        if not path.exists():
-            return None
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+        d = fileio.read_json(path)
+    except FileNotFoundError:
         return None
     if d.get("key") != json.loads(json.dumps(key, default=str)):
         return None
@@ -711,10 +706,7 @@ def _book_kept(path, key):
 
 def _book_keep(path, key, out):
     import kept as KP
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
-    tmp.write_text(json.dumps(dict(out, key=key, instruments=sorted(out["instruments"])), default=str), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.write_json(path, dict(out, key=key, instruments=sorted(out["instruments"])), default=str)   # the one way: the replace tried again while another process reads the file
     KP.sweep(path.parent, ".json")
 
 
@@ -1412,6 +1404,31 @@ def _selftest():
         other = _book_kept(pth, (["rig", 2.0], ("reads", "1D"), 1234567890, "rule:x"))
         chk("a book kept on disk is read back whole under its key - instruments, fills, the signals not taken, slots - and not under another key",
             back is not None and back["instruments"] == {"A", "B"} and back["fills"] == out_["fills"] and back["notTaken"] == {"B": 2} and back["slots"] == 2 and other is None, (back, other))
+        seen_, refused_, stop_ = [], [], threading.Event()      # A KEPT BOOK READ WHILE ANOTHER PROCESS WRITES IT (2026-11-09): every process of the machine reads and writes these files
+
+        def keeper_():
+            while not stop_.is_set():
+                try:
+                    _book_keep(pth, key_, out_)
+                except Exception as ex:
+                    refused_.append("%s: %s" % (type(ex).__name__, ex))
+
+        def asker_():
+            while not stop_.is_set():
+                try:
+                    seen_.append(_book_kept(pth, key_) is not None)
+                except Exception as ex:
+                    refused_.append("%s: %s" % (type(ex).__name__, ex))
+        ths_ = [threading.Thread(target=keeper_), threading.Thread(target=asker_)]
+        for x_ in ths_:
+            x_.start()
+        import time as _tw
+        _tw.sleep(2)
+        stop_.set()
+        for x_ in ths_:
+            x_.join()
+        chk("A KEPT BOOK READ WHILE ANOTHER WRITES IT: a reader beside a writer for two seconds finds the book every time, and the writer is never refused",
+            len(seen_) > 50 and all(seen_) and not refused_, "%d reads, %d found nothing | refused: %s" % (len(seen_), seen_.count(False), refused_[:2]))
         one_ = lambda spec_, res_=DAY_: _one_reads({"strategy": "signal", "spec": spec_, "col": spec_, "ticker": "A", "res": res_})
         chk("WHAT A RUN ON ONE CHART READS: a value held reads its line at the chart's candles, its own name's and any a word names; a swing strategy its own at the chart's; a rule its rows' sizes",
             one_("ret:21").sizes == [DAY_] and one_("ret:21").names == ["A"] and one_("ret:21").others == [] and one_("ret:21", MO_).sizes == [MO_] and one_("close~sB").others == ["B"]
