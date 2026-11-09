@@ -572,6 +572,42 @@ def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
     return slot_at(cal, s[1], size, parts, pool)
 
 
+def reached_by(cal, seen, replies, t):
+    """THE LATEST MOMENT UP TO t THAT DATA SEEN DAY BY DAY REACHES (2026-11-09, candles.known_by: the records' seen, the one fact): `seen`
+    how far each trading day of the calendar is seen (an int64 array by the calendar's days, epoch ns; below the day's start or None: never
+    asked); `replies` [(the label of the session a reply is of, how far it reached, the moment it was asked)] - a session seen further by its
+    reply than by the store. The day holding t (the last begun by it) seen through t - or through its end, t past it - and every day before
+    it through its end; a day seen short of its end holds the reach at what it saw, back to the latest day seen whole; the day holding t
+    never asked, at its start; a day never asked behind it holds nothing back. -> (the reach, the ask of the reply the day it lies in was
+    seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else."""
+    import numpy as np
+    t = int(t)
+    got = cal.session_of(t)
+    if got is None:
+        return t, None
+    k = cal.index(got[0])
+    start, _op, _cl, end = (a[:k + 1] for a in _day_arrays(cal))
+    low = np.iinfo(np.int64).min // 2
+    s = np.full(k + 1, low, dtype=np.int64) if seen is None else np.maximum(np.asarray(seen[:k + 1], dtype=np.int64), low)
+    by_reply = {}
+    for label, reach, asked_at in replies:
+        if cal.has(label) and cal.index(label) <= k:
+            j = cal.index(label)
+            if reach > s[j]:
+                s[j], by_reply[j] = reach, max(by_reply.get(j, asked_at), asked_at)
+    through = s >= np.minimum(end, t)
+    if through[k]:
+        return t, by_reply.get(k)
+    behind = np.flatnonzero(through[:k])
+    j0 = int(behind[-1]) if len(behind) else -1
+    short = np.flatnonzero(s[j0 + 1:k] >= start[j0 + 1:k]) + j0 + 1     # asked and seen short of their end (never asked: below the start)
+    cand = np.concatenate([short, [k]]).astype(np.int64)
+    caps = np.maximum(start[cand], s[cand])
+    i = int(np.argmin(caps))
+    jx, x = int(cand[i]), int(caps[i])
+    return x, (by_reply.get(jx) if x == int(s[jx]) else None)
+
+
 def latest_traded(cal, now, parts=EVERY_PART):
     """THE LATEST MOMENT THE MARKET WAS TRADING, in the parts of the day shown, at or before `now`: now itself when it lies inside a shown
     part of a trading day, else the end of the last shown part before it (a Saturday: Friday's close with the session alone, Friday's
