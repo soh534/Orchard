@@ -1369,6 +1369,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self._ask_split = json.loads(r.headers.get("X-Ask-Split") or "null")
                     self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())
                     body = r.read()
+                    _DROPS.forget(self.connection)       # THE CHILD HAS ANSWERED (2026-11-10): from here a closed connection is the page done reading, never an ask to cancel - a cancel sent after the reply ran beside the child's next ask
                     self.send_response(r.status)
                     self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
                     self.send_header("Content-Length", str(len(body)))
@@ -1380,6 +1381,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._ask_split = json.loads(e.headers.get("X-Ask-Split") or "null")
                 self._ask_child = (e.headers.get("X-Ask-Work") or 0, e.headers.get("X-Ask-Ended") or time.time())
                 body = e.read()
+                _DROPS.forget(self.connection)
                 self.send_response(e.code)
                 self.send_header("Content-Type", e.headers.get("Content-Type") or "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -3547,11 +3549,15 @@ def _selftest():
             procs.kill_tree(m[1].pid)
     import paths as _pt
 
+    pair_in = threading.Barrier(2, timeout=60)        # A AND B ARE IN THE CHILD AT ONCE BY CONSTRUCTION (2026-11-10: a loaded machine ran the two one after the other, and the rig read A beside nobody)
+
     class _BusyChild(Handler):
         def _get1(self):
             if self.path.startswith("/wants"):
                 self._reply(json.dumps({"cubes": {}, "files": []}).encode())
                 return
+            if "ticker=A&" in self.path or "ticker=B&" in self.path:
+                pair_in.wait()
             t_end = time.thread_time() + 0.3
             while time.thread_time() < t_end:
                 pass
@@ -3576,7 +3582,19 @@ def _selftest():
             t_.start()
         for t_ in pair:
             t_.join()
+        t_q = time.time()
+        while [a_ for a_ in list(_ASKS.values()) if not a_.get("fwd")] and time.time() - t_q < 60:   # C ALONE BY CONSTRUCTION: nothing else of this process in flight when it is asked
+            time.sleep(0.05)
         own("/candles?ticker=C&job=rec-C")
+        order = []                                    # the worker's own thread, in order: when it stops watching the page's connection, when it relays the reply
+        real_forget, real_eh = _DROPS.forget, Handler.end_headers
+        _DROPS.forget = lambda s_: (order.append("forget"), real_forget(s_))[1]
+        Handler.end_headers = lambda self_: (order.append("reply") if type(self_) is Handler and "ticker=D" in (getattr(self_, "path", "") or "") else None, real_eh(self_))[1]
+        try:
+            own("/candles?ticker=D&job=rec-D")
+        finally:
+            del _DROPS.forget
+            Handler.end_headers = real_eh
         import refresh as _rf
         was_port = os.environ.get("ORCHARD_SERVER_PORT")
         os.environ["ORCHARD_SERVER_PORT"] = str(front.server_address[1])
@@ -3597,6 +3615,10 @@ def _selftest():
         "of each member, are the machine's where they are asked - answered, and no line of a person's",
         set(wanted) == {"cubes", "files"} and not [p_ for p_ in recorded if p_.startswith("/wants")], (wanted, recorded))
     lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines() if "ticker=" in x} if rec.exists() else {}
+    lines.pop("D", None)
+    chk("...A FORWARDED ASK IS WATCHED ONLY WHILE ITS WORK RUNS (2026-11-10: the page read a reply and closed, the worker took that for a dropped ask and cancelled the finished job at the child - "
+        "the cancel ran beside the child's next ask): the worker stops watching the page's connection once the child has answered, before the reply goes to the page",
+        "forget" in order and "reply" in order and order.index("forget") < order.index("reply"), order)
     named = lambda k: [p_.split("ticker=")[1][:1] for p_ in ((lines.get(k) or {}).get("child") or {}).get("beside_of", []) if "ticker=" in p_]
     got = {k: (named(k), round(from_others(v), 3), round(v["wall"], 3), (v.get("child") or {}).get("beside")) for k, v in lines.items()}
     chk("EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - of two forwarded at once to one child, each names the other as "
@@ -3604,7 +3626,7 @@ def _selftest():
         "what the record says, never how fast the machine was (the gate red on 137e255: a clock window)",
         sorted(lines) == ["A", "B", "C"] and all(lines[k].get("child") and lines[k]["child"]["pid"] == os.getpid() for k in lines)
         and named("A") == ["B"] and named("B") == ["A"] and all(0 < got[k][1] <= got[k][2] for k in ("A", "B"))
-        and named("C") == [] and got["C"][3] == 0, got)
+        and named("C") == [] and got["C"][3] == 0, (got, {k: ((v.get("child") or {}).get("beside_of"), v.get("beside_of")) for k, v in lines.items()}))
     import tempfile as _tf
     slo_file = Path(_tf.mkdtemp(prefix="orchard-slo-")) / "slo.jsonl"
     _SLO.clear()
@@ -3671,10 +3693,11 @@ def _selftest():
                   capture_output=True, text=True, timeout=600, env=dict(os.environ, ORCHARD_LOCAL=str(_slots.parent)))
     said = json.loads((got.stdout.strip().splitlines() or ["{}"])[-1] or "{}")
     chk("A CANCEL STOPS THE WORK IN A COLD PROCESS (2026-11-07: a new release's child took the page's three boot asks at once, each built the exchange's calendar, and their cancels "
-        "waited 5.6 s): a fresh serving process, warmed as it starts, then three derives through the route at once as its first asks - the two cancelled 0.1 s in end within "
-        "0.5 s of their cancel, and the third, never cancelled, finishes in its own time (the same ask alone, measured after, plus at most 0.5 s)",
-        bool(said.get("cancelled")) and all(x["stopped"] and x["after_cancel_s"] <= 0.5 for x in said["cancelled"]) and said["beside_s"] <= said["alone_s"] + 0.5,
-        (said, got.stderr[-400:]))
+        "waited 5.6 s): a fresh serving process, warmed as it starts, then three derives through the route at once as its first asks - the exchange's calendar built once, by the "
+        "start, never by an ask; the two cancelled 0.1 s in stop before their work is done; the third, never cancelled, answers - what happened, never how fast (2026-11-10: "
+        "a clock window of 0.5 s read a loaded machine's 1.233 s as a defect)",
+        bool(said.get("cancelled")) and all(x["stopped"] for x in said["cancelled"]) and said.get("third_answered") is True
+        and said.get("calendar_by_start") == 1 and said.get("calendar_by_asks") == 0, (said, got.stderr[-400:]))
     print("  the cold rig measured: %s" % json.dumps(said))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
@@ -3702,7 +3725,11 @@ def _cold_cancel_rig(slots_file):
     dq._load = lambda: ds
     _wd.matrix = lambda ds_, kind, floor, size_, a, b, parts, ids=None, flow=False: mk(ds_, kind, floor, size_, a, b, parts, ids)
     _wd.members_of = lambda ds_, kind, floor: member
+    import exchange_calendars as _xc
+    _real_gc, built = _xc.get_calendar, []
+    _xc.get_calendar = lambda *a, **k: (built.append(1), _real_gc(*a, **k))[1]   # the exchange's calendar, counted where it is built
     _warm_world()                                   # the serving process's start, as _serve_compute runs it (in its own thread there, long before the page asks)
+    by_start, built[:] = len(built), []
 
     class _Ask:
         def __init__(self, path):
@@ -3737,11 +3764,12 @@ def _cold_cancel_rig(slots_file):
     for t in ths:
         t.join()
     beside = out["beside"][1] - t0
+    by_asks = len(built)
     dv._cache.clear()
     t1 = time.perf_counter()
     run(ask(19, "alone"))
-    print(json.dumps({"cancelled": [{"stopped": out[j][0], "after_cancel_s": round(out[j][1] - cancelled_at, 3)} for j in ("c-1", "c-2")],
-                      "beside_s": round(beside, 3), "alone_s": round(out["alone"][1] - t1, 3)}))
+    print(json.dumps({"cancelled": [{"stopped": out[j][0], "after_cancel_s": round(out[j][1] - cancelled_at, 3)} for j in ("c-1", "c-2")], "third_answered": not out["beside"][0],
+                      "calendar_by_start": by_start, "calendar_by_asks": by_asks, "beside_s": round(beside, 3), "alone_s": round(out["alone"][1] - t1, 3)}))
 
 
 def main():
