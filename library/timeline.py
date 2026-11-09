@@ -63,11 +63,12 @@ class Source:
         return out
 
     def reached(self, name, t):
-        """THE MOMENT THE SERIES' DATA REACHES BY THE MOMENT t (2026-10-31): on the trading day holding t, as far as its data reaches into
-        it (reach), never past t and never before the day began - what a run or a candle as of t can be built from."""
-        pre = XT.day_parts(XT.Calendar.xnys())[0]
-        k = int(np.searchsorted(pre, int(t), side="right")) - 1          # the trading day holding t
-        return min(int(t), max(int(pre[k]), self.reach(name, k)))
+        """THE MOMENT THE SERIES' DATA REACHES BY THE MOMENT t (2026-10-31; 2026-11-10: the calendar's one walk,
+        exchange_time.reached_by, over how far the series' records have seen each day - the same walk the served candles' known_by is): the
+        day holding t seen through t, every day before it through its end; a day seen short holds the reach at what it saw - what a run or a
+        candle as of t can be built from. (It read the day begun by t alone: at Thursday 00:10 with Wednesday seen to 23:06 it said Thursday
+        00:00, and a run kept under that reach stayed kept once Wednesday was seen whole.)"""
+        return XT.reached_by(XT.Calendar.xnys(), lambda k: self.reach(name, k), list, t)[0]
 
     def latest(self):
         """The latest moment any data could exist (None: none beyond what the records hold) - the wall clock for a source with a feed;
