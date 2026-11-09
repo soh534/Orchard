@@ -23,7 +23,7 @@
   const periodBtn = name => [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === name);
   const slots = () => { const W = drawn(); return W ? W.b - W.a + 1 : null; };   // how many slots the chart shows
   const winQ = (d0, d1) => "&t0=" + _calT.pre[_dayIdx.get(d0)] + "&t1=" + _calT.post[_dayIdx.get(d1)];   // a series' stretch in moments, from the first trading day's start to the last one's end (the page asks in moments, 2026-10-11)
-  const lenIs = name => view.period === periodBtn(name).dataset.back && /\d+ candles/.test(range());   // the period pressed (by its button's name) is the window's, its candles drawn and counted in the readout
+  const lenIs = name => !taskLayer().tasks.window && view.period === periodBtn(name).dataset.back && /\d+ candles/.test(range());   // the period pressed (by its button's name) is the window's, its candles drawn and counted in the readout - once the press's own window ask has landed (2026-11-10: a period left by a step before met it while the press's reply was on its way, and that reply then moved a later window back)
   const lastDrawnMs = () => { const W = drawn(); return W && W.bv.n && W.b >= 0 ? slotMs(W.bv, Math.min(W.bv.n - 1, W.b))[1] : null; };   // the end of the last drawn candle, a moment
   const atClose = k => { const W = drawn(); if (!W || W.b < W.a) { return false; } const t = _calT.post[k], m = W.a + Math.floor((W.b - W.a) / 2); return slotMs(W.bv, m - 1)[1] <= t && t < slotMs(W.bv, m)[1]; };   // trading day k's end lies in the chart's middle slot, or in the gap just before it
   const t0 = Date.now(), fails = [], errs = [];
@@ -1688,6 +1688,35 @@
     selectedTicker = wasTk; paint();
     log(kept, "strategy pick: the charted stock stays charted",
         kept ? `${pinned} stayed pinned through a strategy change` : `PIN CLEARED: ${pinned} -> ${selectedTicker}`);
+  });
+
+  // A WINDOW ASK IS FOR THE VIEW IT WAS ASKED FROM (2026-11-10, 'the session under way' red once: a 6M press's /window reply landed after
+  // the step had set a past window, and moved the view back to live). Rigged: the press's reply held until after a later write of the view.
+  await step("a window ask is for the view it was asked from: a later write of the view stops it, and its reply, held until after, moves nothing; a cancelled ask's reply never lands, its body read or not", async () => {
+    const fetch0 = window.fetch, viewWas = { ...view };
+    let ok = false, note = "", release = () => {};
+    const held = new Promise(r => { release = r; });
+    try {
+      window.fetch = (u, o) => String(u).startsWith("/window?") ? held.then(() => fetch0(u, o)) : fetch0(u, o);   // RIGGED: the window's reply held
+      const asked = askWindow({ end: "live", n: 6, res: "1M", whole: 1 }, { period: "6M" });                     // a press's ask
+      const flying = !!taskLayer().tasks.window;
+      setView(days(dates.length - 463, dates.length - 337)); paint();                                           // a later intent: a window in the past
+      const written = view.a + "|" + view.b, stopped = !taskLayer().tasks.window;
+      window.fetch = fetch0; release();
+      const settled = await lands(asked, 15000); paint();
+      const stays = view.a + "|" + view.b === written;
+      let bodyGo = () => {};
+      const body = new Promise(r => { bodyGo = r; });
+      window.fetch = () => Promise.resolve({ status: 200, json: () => body });                                   // RIGGED: an ask whose body is read before its cancel
+      const T = task("suite: a cancelled ask", "k", "/suite-cancelled", { heavy: false });   // quick: started at once, never queued behind heavy asks (a queued one never reads a body)
+      window.fetch = fetch0;
+      bodyGo({ landed: true }); taskCancel("suite: a cancelled ask");
+      const got = await T.promise, neverLands = !!got && got.aborted === true;
+      ok = flying && stopped && settled && stays && neverLands;
+      note = "the press's ask in flight=" + flying + " · stopped by the later write=" + stopped + " · its held reply settled=" + settled + ", the view as written=" + stays + " (" + written + " -> " + view.a + "|" + view.b + ") · a cancelled ask whose body was read lands=" + !neverLands + " (" + JSON.stringify(got) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { window.fetch = fetch0; release(); setView(viewWas, true); flush(); }
+    log(ok, "a window ask is for the view it was asked from: a later write of the view stops it, and its reply, held until after, moves nothing; a cancelled ask's reply never lands, its body read or not", note);
   });
 
   // with NO end (it answers through the newest candle it has, the session under way included), draws that candle at the window's right

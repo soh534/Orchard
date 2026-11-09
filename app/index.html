@@ -1420,7 +1420,8 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
       if (heavy) { heavyN++; }
       fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
         .then(d => {
-          if (tasks[channel] === me) { delete tasks[channel]; }
+          if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
+          delete tasks[channel];
           if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
           settle((d && d.aborted) ? { aborted: true } : d);
         })
@@ -2195,20 +2196,20 @@ function _applyView() {                            // the size the window draws 
 function setView(patch, pick) {
   const p = { ...patch };
   if (barLock && !pick && "res" in p) { p.res = view.res; }
+  taskCancel("window");                             // A WINDOW ASK IS FOR THE VIEW IT WAS ASKED FROM (2026-11-10, the suite: a 6M press's reply, landing after a later write set a past window, moved the view back to live): any write is a later intent - the ask in flight stops, its reply never lands (a window's own landing writes after its task has ended)
   view = { ...view, ...p };
   _winN = null;                                     // a window set here has no laid count until a /window reply (askWindow) or a slot gesture gives it one
   _applyView();
   
 }
 const SIZES = () => [...$("stockInterval").options].map(o => o.value);   // the size menu, as the page offers it
-memory({ _askSeq: 0 });
 function askWindow(ask, opts) {                    // A JUMP KEEPS THE CANDLE SIZE AND THE COUNT OF SLOTS (auto: false - start, now, the arrows, a row, sync); a period button, a wheel notch and a selection pick the size anew. THE SERVER LAYS THE WINDOW (/window): n slots of a size ending at / starting at / around a moment (end "live": now; first: the slot holding the security's first moment), or the page's own [a, b) - and picks THE AUTOMATIC SIZE by the real count of slots over it (unless the size is locked, or the ask keeps it). A later ask stands over an earlier one still on its way
-  const o = opts || {}, auto = o.auto !== false && !barLock, seq = ++_askSeq;
+  const o = opts || {}, auto = o.auto !== false && !barLock;
   const q = { res: view.res, eth: ethSrv(), ticker: selectedTicker, ...ask };   /* the series: its newest candle is laid from ITS clock (the slot under way for a listing that is active, its last candle for one that has ended - candles.series_clock) */
   if (auto) { q.sizes = SIZES().join(","); q.max = AUTO_CANDLES; }
   const url = "/window?" + Object.entries(q).filter(([k, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
-  return task("window", url, url, { heavy: false }).promise.then(d => {   // the chart's one window ask, QUICK (never queued behind heavy ones); a newer one cancels it at once
-    if (seq !== _askSeq || (d && d.aborted)) { return d; }
+  return task("window", url, url, { heavy: false }).promise.then(d => {   // the chart's one window ask, QUICK (never queued behind heavy ones); a newer one, or any write of the view, cancels it at once (setView)
+    if (d && d.aborted) { return d; }
     if (d.error) { say("window: " + d.error); return d; }
     const p = { a: o.max ? null : d.a, b: d.b, period: "period" in o ? o.period : view.period };
     if (auto) { p.res = d.res; }
@@ -2243,8 +2244,7 @@ function dragTo(st, dd) {                          // A DRAG: the slots under th
   const nb = Math.max(st.floor, Math.min(S.n - 1, st.b - dd)), na = nb - span;
   if (nb === st.b && view.a != null) { return; }                              // against a wall: the window stays as it is
   if (na < 0) { askWindow({ end: S.ends[nb], n: span + 1 }, { auto: false }); return; }   // a window reaching before the kept life: the slots there are the cut's over the calendar, laid by the server as it lays "start"
-  view = { ...view, a: S.starts[na], b: nb >= S.n - 1 ? "live" : S.ends[nb] }; _winN = span + 1;   // the slots under the hand are the window's count now
-  _applyView(); 
+  setView({ a: S.starts[na], b: nb >= S.n - 1 ? "live" : S.ends[nb] }); _winN = span + 1;   // the slots under the hand are the window's count now
 }
 function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or fewer slots around the one under the cursor (frac of the way across), the count scaled by f - then the automatic size for the new window
   const bv = W.bv, span = W.b - W.a + 1, ns = Math.max(10, Math.round(span * f));
@@ -2252,7 +2252,7 @@ function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or few
   const na = Math.max(0, Math.min(bv.n - ns, Math.round(W.a + frac * span - frac * ns))), nb = Math.min(bv.n - 1, na + ns - 1);   // within the slots laid (the stretch regrows around the new window)
   const [a, b] = slotsMs(bv, na, nb), bb = _liveEnded(bv, nb) ? "live" : b;
   // (the next notch zooms from the window just set: _drawnWin is derived from it)                           // the next notch zooms from this one, before the frame is drawn
-  view = { ...view, a, b: bb, period: null }; _winN = nb - na + 1; _applyView(); 
+  setView({ a, b: bb, period: null }); _winN = nb - na + 1;
   askWindow({ a, b: bb }, { period: null });
 }
 // --- view history (browser-style ⟨ ⟩): snapshots on discrete jumps only — period clicks, selection zooms, interval changes, "now", quiz. Pan/wheel are naturally reversible and never recorded.
@@ -2269,9 +2269,7 @@ function navPush() {
 function navApply(s2) {
   if (s2.tk && s2.tk !== selectedTicker && INSTR[s2.tk]) { exitStack(); selectedTicker = s2.tk; }   // the snapshot may live on another stock — restore the name first
   _viewSig = "";                                   // force a re-derive
-  view = { ...s2.v };
-  _applyView();
-  
+  setView({ ...s2.v }, true);
 }
 function navBack() {
   if (!_navBack.length) { return; }
@@ -6086,10 +6084,8 @@ function loadView() {
   if (v.lastSet && typeof v.lastSet.t === "number") { _lastSet = { src: String(v.lastSet.src || "slider"), t: v.lastSet.t }; }
   if (v.chartView && typeof v.chartView === "object" && v.chartView.v && "a" in v.chartView.v && v.chartView.v.res) {   // the chart's window across refreshes ("live" follows new candles); one saved before the window was two moments is not converted - the default
     const s2 = v.chartView.v;
-    view = { a: s2.a == null ? null : +s2.a, b: s2.b === "live" ? "live" : +s2.b, res: s2.res, period: s2.period || null };
-    _askSeq++;                                                                 // a window still on its way (the boot's default) stands aside
     _viewSig = "";
-    _applyView();
+    setView({ a: s2.a == null ? null : +s2.a, b: s2.b === "live" ? "live" : +s2.b, res: s2.res, period: s2.period || null, boot: false }, true);
   }
   if (selectedTicker && !INSTR[selectedTicker]) {
     if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking the dataset for "⌀…"
@@ -9107,7 +9103,7 @@ function quizGuess(dir) {                           // dir "up"/"down" = a score
     q.revealed = true; q.ret = ret; q.died = !!d.died;
     if (dir) { q.correct = (dir === "up") === (ret >= 0); _quizScore.n++; if (q.correct) { _quizScore.w++; } }
     else { q.shown = true; }                                                   // "show answer": revealed but not scored
-    view = { ...view, b: d.live ? "live" : d.after }; _applyView();   // reveal the outcome: the window's start stays, its end moves to the moment the server names (ten trading days past the horizon, or live); the candle size as it is
+    setView({ b: d.live ? "live" : d.after });   // reveal the outcome: the window's start stays, its end moves to the moment the server names (ten trading days past the horizon, or live); the candle size as it is
     
     quizBar();
   }).catch(e => { _quizBusy = false; say("quiz: " + String(e).slice(0, 80)); });
