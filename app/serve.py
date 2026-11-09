@@ -389,31 +389,37 @@ class _Drops:
 
 
 _DROPS = _Drops()
-ASK_STANDS_S = 15.0                            # a long ask first says where it stands at this age, then at each doubling
+ASK_STANDS_S = ASK_STANDARD_S
 
 
 def _ask_recorder():
     """THE ASK THAT TAKES LONG SAYS WHERE IT STANDS (2026-11-04: an ask of 189.8 s spent 175 s on neither its CPU nor a named wait, and the next could not be caught from outside): one line per long ask at doubling ages, in the log of the process serving it. A worker's thread forwarding to a child says nothing: the child's says it."""
-    import traceback
     told = {}
     while True:
-        time.sleep(2.0)
-        frames = sys._current_frames()
-        now = time.time()
-        for tid in [t for t in told if t not in _ASKS]:
-            told.pop(tid, None)
-        for tid, a in list(_ASKS.items()):
-            f = frames.get(tid)
-            age = now - a["at"]
-            if f is None or age < told.get(tid, ASK_STANDS_S):
-                continue
-            told[tid] = 2 * max(age, ASK_STANDS_S)
-            st = traceback.extract_stack(f)
-            if any(x.name == "_forwarded" for x in st):
-                continue
-            where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-12:]))
-            sys.stderr.write("%s [ask] pid %d %s stands at +%.0f s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
+        time.sleep(1.0)
+        for line in _where_asks_stand(told, sys._current_frames(), time.time()):
+            sys.stderr.write(line + "\n")
             sys.stderr.flush()
+
+
+def _where_asks_stand(told, frames, now):
+    """One look at the asks in flight: [a line for each ask that has reached its next age to say where it stands]. `told`: thread -> the age of its next line."""
+    import traceback
+    out = []
+    for tid in [t for t in told if t not in _ASKS]:
+        told.pop(tid, None)
+    for tid, a in list(_ASKS.items()):
+        f = frames.get(tid)
+        age = now - a["at"]
+        if f is None or age < told.get(tid, ASK_STANDS_S):
+            continue
+        told[tid] = 2 * max(age, ASK_STANDS_S)
+        st = traceback.extract_stack(f)
+        if any(x.name == "_forwarded" for x in st):
+            continue
+        where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-12:]))
+        out.append("%s [ask] pid %d %s stands at +%.0f s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
+    return out
 _BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _SETUPS = Memo(24)                            # /setups replies by (dataset mtime, size, window, names)
 _WALLCASES = Memo(512)                        # a name's wall cases over the kept history, by (dataset mtime, name)
@@ -3682,6 +3688,24 @@ def _selftest():
         and own.getheader("X-Orchard-Code") == _CODE_NAME and filed.getheader("X-Orchard-Code") == _CODE_NAME and bool(head) and _CODE_NAME.startswith(head), (forwarded.getheader("X-Orchard-Code"), own.getheader("X-Orchard-Code"), head))
     chk("the listen queue: 40 new connections at once while the process is busy - none refused, every one answered (the default 5 refused 109 of 200)",
         not refused and len(done) == 40 and all(d.startswith(b"HTTP/1.1 204") for d in done), str((len(refused), len(done), done[:1])))
+    held_ = threading.Event()
+
+    def _deep_in_its_work():
+        held_.wait(30)
+    th_ = Thread(target=_deep_in_its_work, daemon=True)
+    th_.start()
+    time.sleep(0.05)
+    _ASKS[th_.ident] = {"path": "/rig?stands", "at": time.time() - (ASK_STANDARD_S + 0.1)}
+    told_ = {}
+    try:
+        first_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time()) if "/rig?stands" in l_]
+        again_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time()) if "/rig?stands" in l_]
+        later_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time() + ASK_STANDARD_S + 0.2) if "/rig?stands" in l_]
+    finally:
+        _ASKS.pop(th_.ident, None)
+        held_.set()
+    chk("AN ASK PAST THE STANDARD SAYS WHERE IT STANDS: just past the standard, one line naming the function it is in; at the next look none; past twice its age, one more",
+        len(first_) == 1 and "_deep_in_its_work" in first_[0] and not again_ and len(later_) == 1, (first_, again_, later_))
     import subprocess as _sp
     import tempfile as _tf2
     import candles as _candles
