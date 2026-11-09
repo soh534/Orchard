@@ -632,32 +632,33 @@ def _meta_moments(ds, m):
     return d
 
 
-def members(kind="sp500", floor=FLOOR, at=None):
+def members(kind="sp500", floor=FLOOR, at=None, ds=None):
     """The universe's MEMBERSHIP as metadata JSON - the browser holds no price matrix, so this is what it boots on and asks as of a
     moment. at=None: every record in the universe on at least one trading day (the same list a slice carries) + the kept data's life
     ([a, b) in epoch ms: the first kept trading day's start to the last one's end - the stretch every pane's slider walks); at=<moment,
     nanoseconds>: the ids whose membership holds as of it - on the trading day begun before the moment (the day a measure ending there
-    reads: a moment at a day's end names that day, one inside a day names it too). Cached per dataset."""
-    ds = _load()
+    reads: a moment at a day's end names that day, one inside a day names it too). Cached per dataset.
+    THE SET'S MEMBERSHIP IS ONE FACT (2026-11-09): read from world.members_of - kept on the machine, the one every matrix, strategy and
+    subject reads - never worked out here again (the world set's walk of every record through the rule was 9-12 s of the worker at the
+    first ask after each landing, 2026-11-07)."""
+    import world as _world
+    ds = ds or _load()
     mx = ds["matrix"]
     key = ("members", kind, float(floor), None if at is None else int(at))
     _members_cache = _cache(ds, "members")
     hit = _members_cache.get(key)
     if hit is not None:
         return hit
+    inside = _world.members_of(ds, kind, floor)                    # records x kept trading days, in the order of ds["recs"]
     if at is None:
         out = {"set": kind, "life": [int(mx["starts"][0]) // 1_000_000, int(mx["ends"][-1]) // 1_000_000],
-               "members": [_meta_moments(ds, m) for m in ds["recs"] if umask(ds, m, kind, floor).any()]}
+               "members": [_meta_moments(ds, ds["recs"][r]) for r in np.flatnonzero(inside.any(axis=1))]}
     else:
         at = int(at)
         i = int(np.searchsorted(mx["starts"], at, side="right")) - 1
         if i < 0 or i >= len(mx["starts"]):
             raise ValueError("the moment %s lies outside the kept trading days" % XT.wall(at))
-        names = []
-        for m in ds["recs"]:
-            if m["first"] <= i <= m["last"] and umask(ds, m, kind, floor)[i - m["first"]]:
-                names.append(m["t"])
-        out = {"set": kind, "at": at // 1_000_000, "names": names}
+        out = {"set": kind, "at": at // 1_000_000, "names": [ds["recs"][r]["t"] for r in np.flatnonzero(np.asarray(inside[:, i]))]}
     body = json.dumps(out).encode("utf-8")
     _members_cache[key] = body
     return body
@@ -956,6 +957,20 @@ def _selftest():
             and [r["issuer_primary"] for r in v_["recs"]] == [r["issuer_primary"] for r in c_["recs"]]
     if not same:
         fails.append("THE WORLD AS OF A MOMENT IS A VIEW (2026-10-29): the view differs from the cut as a copy at some moment - records, names, calendar, membership or issuer choice")
+    # THE SET'S MEMBERSHIP IS ONE FACT (2026-11-09): /members answers the kept membership (world.members_of) - the names at no moment its rows, as of a moment its
+    # column - and the rule is never worked out again for the answer (the world set's walk of every record was 9-12 s of the worker at a landing's first ask)
+    made = _world.members_of(full, "full", 0)
+    ruled = []
+    real_umask = umask
+    try:
+        umask = lambda ds_, m, kind, floor: (ruled.append(m["t"]), real_umask(ds_, m, kind, floor))[1]
+        whole = json.loads(members("full", 0, ds=full))
+        as_of = {k_: json.loads(members("full", 0, int(starts[k_]) + 1, ds=full))["names"] for k_ in range(5)}
+    finally:
+        umask = real_umask
+    if not ([m_["t"] for m_ in whole["members"]] == [full["recs"][r]["t"] for r in np.flatnonzero(made.any(axis=1))] == ["A", "B", "C"]
+            and as_of == {k_: [full["recs"][r]["t"] for r in np.flatnonzero(made[:, k_])] for k_ in range(5)} and as_of[1] == ["A", "B"] and as_of[3] == ["A", "B", "C"] and not ruled):
+        fails.append("THE SET'S MEMBERSHIP IS ONE FACT: /members answers the kept membership's rows and columns, the rule not worked out again: %s %s ruled %s" % ([m_["t"] for m_ in whole["members"]], as_of, ruled))
     w2 = _view(full, int(ends[2]))
     a2 = series(w2, w2["by_t"]["A"], "px")
     ok_cut = (w2["dates"] == week[:3] and "C" not in w2["by_t"] and len(a2) == 3 and abs(a2[0] - 0.31 * 100) < 1e-9
