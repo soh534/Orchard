@@ -185,12 +185,6 @@ def _weights(h):
     return {k: float(x) for k, x in h.items()}
 
 
-def _unit(cal, starts, k, size):
-    """The candle of the reset's size holding this candle's start (its start, nanoseconds): a reset falls on the first candle of a new one."""
-    sp = XT.span(cal, int(starts[k]), size)
-    return int(sp[0]) if sp is not None else None
-
-
 def combine(G, sleeves, a, b, reset, borrowing):
     """THE MIX OVER ITS SLEEVES' BOOKS on the grid's candles a..b: `sleeves` = [{name, allocation, acct (strategy.account's reply through
     b)}]. -> (bt (held / eq / legs / a / b / sleeves / interest), ledger, {skipped}) - the pane's shapes."""
@@ -211,8 +205,9 @@ def combine(G, sleeves, a, b, reset, borrowing):
     for s in range(n_s):
         vals[s][a] = alloc[s]
     yr = 365.25 * 86400 * 1e9
+    unit = XT.span_many(cal, starts, reset)[0] if reset != NEVER else None   # the candle of the reset's size holding each candle's start, by the one cut over them all at once: a reset falls on the first candle of a new one
     for k in range(a + 1, b + 1):
-        if reset != NEVER and _unit(cal, starts, k, reset) != _unit(cal, starts, k - 1, reset):
+        if unit is not None and unit[k] != unit[k - 1]:
             base = eq[k - 1]
             alloc = [x * base for x in allocs]
             k_reset = k - 1
@@ -557,6 +552,16 @@ def _selftest():
     chk("A RESET AT THE FIRST CANDLE OF EACH 1M CANDLE (February's first): the base is the equity at the candle before, each sleeve handed its allocation x the base again - the equity at candle 4 by hand; the ledger still reconciles exactly across the reset (a part's result carries its earlier segment's open move)",
         dates[4] >= "2025-02-01" and dates[3] < "2025-02-01" and abs(bt2["eq"][4] - want4) < 1e-12 and abs(led2["resid"]) < 1e-12 and abs(led2["realized"] + led2["openPnl"] - (bt2["eq"][6] - 1.0)) < 1e-12
         and abs(sum(led2["pnl"]) - (bt2["eq"][6] - 1.0)) < 1e-12, (bt2["eq"], want4, led2["resid"]))
+    # THE RESET'S UNITS ARE CUT ONCE (2026-11-09): the candle of the reset's size holding each candle's start, by the calendar's one cut over every candle at once -
+    # never a cut of one moment per candle (63,150 of them were 1.2 s of a 3.1 s ask, the TQQQ dial at 1h)
+    cuts = []
+    real_span = XT.span
+    try:
+        XT.span = lambda *a_, **k_: (cuts.append(1), real_span(*a_, **k_))[1]
+        bt3, _l3, _x3 = combine(G, sleeves, 0, 6, "1M", 0.0)
+    finally:
+        XT.span = real_span
+    chk("THE RESET'S UNITS ARE CUT ONCE: the same equity as above, and no cut of one moment per candle", bt3["eq"] == bt2["eq"] and not cuts, (len(cuts), bt3["eq"]))
     chk("EACH SLEEVE'S OWN PATH beside the mix: A = its book alone (1.2 at the end), B = Y / 50; and its money in the mix at each close",
         abs(bt0["sleeves"][0]["eq"][6] - 1.2) < 1e-12 and abs(bt0["sleeves"][1]["eq"][6] - 56 / 50) < 1e-12 and abs(bt0["sleeves"][0]["money"][6] - 1.2 / want0[6]) < 1e-12, bt0["sleeves"])
 
