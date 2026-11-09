@@ -59,7 +59,7 @@ CLU_CUT = 0.80
 PAIR_CUT = 0.38
 CLU_MIN_OVERLAP = 30
 CLU_MIN_GROUP = 3
-WTREE = "wtree14"
+_WTREE_ID = {}
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 
 from paths import KEPT
@@ -437,7 +437,7 @@ class Struct:
 
     @property
     def chain_key(self):
-        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains2|{WTREE}"   # a lineage is a lineage of one tree's nodes: the chains restart with the tree's version (2026-10-26)
+        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains2|{wtree()}"   # a lineage is a lineage of one tree's nodes: the chains restart with the tree's version (2026-10-26)
 
     def prev(self, prev_b):
         """The same window ending at another moment (the previously shown one): the structure continuity is read against."""
@@ -878,6 +878,17 @@ def _selftest():
     chk("a tree's key is its window's content: the same under a change outside the window, another under a change inside; the chain registry's home the set, the size and the window",
         _rig_struct(_Ua, 0, 30).key == _rig_struct(_Ub, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Uc, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Ua, 0, 31).key
         and _rig_struct(_Ua, 0, 30).chain_key == _rig_struct(_Uc, 0, 30).chain_key and _rig_struct(_Ua, 0, 30).chain_key != _rig_struct(_Ua, 0, 31).chain_key and price_fp(_Ua) != price_fp(_Ub))
+    # THE TREE'S IDENTITY (2026-11-09, in place of wtree1 to wtree14 written by hand): the code the build reaches, read once per process; every registry of a tree carries it.
+    # On comove as the server imports it: run as a script its functions are __main__'s, and code_id follows the library's modules
+    import comove as _cm
+    _wid, _code = _cm.wtree(), _cm._wt_node.__code__
+    _cm._wt_node.__code__ = (lambda *a, **k: None).__code__                     # another code in a function the build reaches
+    _cm._WTREE_ID.clear()
+    _wid2 = _cm.wtree()
+    _cm._wt_node.__code__ = _code
+    _cm._WTREE_ID.clear()
+    chk("THE TREE'S IDENTITY is the code that makes a tree: the same read again, another once a function the build reaches runs other code; the tree's names and its chains carry it",
+        _wid == _cm.wtree() and _wid2 != _wid and _rig_struct(_Ua, 0, 30).chain_key.endswith("|" + wtree()) and _names_key(_rig_struct(_Ua, 0, 30)).endswith("|" + wtree()), f"{_wid} then {_wid2}")
     _S30 = _rig_struct(_Ua, 0, 30); _M30 = _S30.M                                  # A STRUCTURE IS MADE OF ENDED CANDLES (2026-10-27)
     _Sin = Struct("rig", 0.0, "1D", 31, int(_M30.ends[30]) - 3_600_000_000_000, "0", M=_M30, facts=_S30._facts)   # a moment an hour before the 31st candle's end: inside it
     _S29 = Struct("rig", 0.0, "1D", 31, int(_M30.ends[29]), "0", M=_M30, facts=_S30._facts)
@@ -1587,7 +1598,7 @@ def cached_tree(key):
     """THE TREE A STRUCTURE KEY NAMES, FROM THE CACHES ALONE (2026-10-29): memory, else disk; None when it must be built (world_tree(S)
     then). A table walking every slot of the cut reads its trees this way - the key from its own matrix (groups._slot_key), no world
     built at the slot."""
-    k = key + "|" + WTREE
+    k = key + "|" + wtree()
     hit = _WTREE.get(k)
     if hit is not None:
         return hit
@@ -1604,7 +1615,7 @@ def cached_tree(key):
 def world_tree(S):
     """The full measured hierarchy of the structure's set over its window's candles; cached (memory + disk), built ONCE per key per
     process (concurrent askers wait for the build in progress and read the cache)."""
-    key = S.key + "|" + WTREE   # wtree14 (2026-10-26): co-movement = how often the same move, the share its own scale (wtree13 carried it on a sine map, briefly); wtree12: over the candles of a window at a size (step 3; wtree11 carried xy: fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
+    key = S.key + "|" + wtree()   # the last versions written by hand - wtree14 (2026-10-26): co-movement = how often the same move, the share its own scale (wtree13 carried it on a sine map, briefly); wtree12: over the candles of a window at a size (step 3; wtree11 carried xy: fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
@@ -1614,6 +1625,14 @@ def world_tree(S):
         if hit is not None:
             return hit
         return _world_tree_build(S, key)
+
+
+def wtree():
+    """THE TREE'S IDENTITY (2026-11-05, in place of a version written by hand, wtree1 to wtree14): the code that makes a tree. Every registry that describes a tree carries it."""
+    if "id" not in _WTREE_ID:
+        import kept as KP
+        _WTREE_ID["id"] = KP.code_id(_world_tree_build, follow=True)
+    return _WTREE_ID["id"]
 
 
 def _world_tree_build(S, key):
@@ -1878,7 +1897,7 @@ def _nodes_of(root):
 
 
 def _names_key(S):
-    return S.key + "|names2|" + LEADER_RULE + "|" + WTREE     # the names are a tree's: they live and die with its version (names2, 2026-11-03: one name a circle, no name on two)
+    return S.key + "|names2|" + LEADER_RULE + "|" + wtree()     # the names are a tree's: they live and die with its version (names2, 2026-11-03: one name a circle, no name on two)
 
 
 def in_the_set(S):

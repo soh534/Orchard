@@ -95,7 +95,7 @@ def _tree(g, birth):
         t = TREES(int(birth))
         return (t, t["key"], None) if t else (None, "none", None)
     S = _struct(g, birth)
-    key = S.key + "|" + cm.WTREE
+    key = S.key + "|" + cm.wtree()
     try:
         return cm.world_tree(S), key, S
     except ValueError:
@@ -119,7 +119,7 @@ def _struct_key(g, birth):
         t = TREES(int(birth))
         return t["key"] if t else "none"
     try:
-        return _struct(g, birth).key + "|" + cm.WTREE
+        return _struct(g, birth).key + "|" + cm.wtree()
     except ValueError:
         return "none"
 
