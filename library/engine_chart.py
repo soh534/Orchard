@@ -120,10 +120,7 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     last = cands[settled[-1]]
     src = source or TL.StoreSource()
     cut = last["tEnd"] * 1_000_000                                # the run as of the end of the last settled chart candle
-    try:                                                          # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): a run made before the data reached its cut is another run
-        reached = int(src.reached(ticker, cut))
-    except Exception:
-        reached = None
+    reached = int(src.reached(ticker, cut))                       # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): a run made before the data reached its cut is another run
     ck = (ticker,) + tuple(key) + (rres, res, last["t"], reached, id(source) if source is not None else None)
     runs = _CACHE.get(ck)
     if runs is None:

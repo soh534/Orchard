@@ -573,43 +573,48 @@ def begun_from(cal, t, size, parts=EVERY_PART, pool=False):
 
 
 def reached_by(cal, seen, replies, t):
-    """THE LATEST MOMENT UP TO t THAT DATA SEEN DAY BY DAY REACHES (2026-11-09, candles.known_by: the records' seen, the one fact): `seen`
-    how far each trading day of the calendar is seen (an int64 array by the calendar's days, epoch ns; below the day's start or None: never
-    asked); `replies()` -> [(the label of the session a reply is of, how far it reached, the moment it was asked)] - a session seen further
-    by its reply than by the store - asked only when the store has not seen the day holding t through t (a reply is a read: 2026-11-10, the
-    landing measured 2.5 ms a call reading one for every moment). The day holding t (the last begun by it) seen through t - or through its
-    end, t past it - and every day before it through its end; a day seen short of its end holds the reach at what it saw, back to the latest
-    day seen whole; the day holding t never asked, at its start; a day never asked behind it holds nothing back. -> (the reach, the ask of
-    the reply the day it lies in was seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else."""
+    """THE LATEST MOMENT UP TO t THAT DATA SEEN DAY BY DAY REACHES (2026-11-09, candles.known_by: the records' seen, the one fact; 2026-11-10,
+    timeline.Source.reached: the engine's reach is the same walk over a name's records): `seen(k)` how far trading day k of the calendar is
+    seen (epoch ns; below the day's start: never asked) - None: nothing seen; `replies()` -> [(the label of the session a reply is of, how far
+    it reached, the moment it was asked)] - a session seen further by its reply than by the store - asked only when the store has not seen the
+    day holding t through t (a reply is a read: 2026-11-10, 2.5 ms a call reading one for every moment). The day holding t (the last begun by
+    it) seen through t - or through its end, t past it - and every day before it through its end; a day seen short of its end holds the
+    reach at what it saw, back to the latest day seen whole (the walk goes back no further, asking `seen` of each day it passes); the day
+    holding t never asked, at its start; a day never asked behind it holds nothing back. -> (the reach, the ask of the reply the day it lies
+    in was seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else."""
     import numpy as np
     t = int(t)
     got = cal.session_of(t)
     if got is None:
         return t, None
     k = cal.index(got[0])
-    start_a, _op, _cl, end_a = _day_arrays(cal)
+    start, _op, _cl, end = _day_arrays(cal)
     low = np.iinfo(np.int64).min // 2
-    if seen is not None and int(seen[k]) >= min(int(end_a[k]), t):
+    store = (lambda j: low) if seen is None else (lambda j: max(int(seen(j)), low))
+    if store(k) >= min(int(end[k]), t):
         return t, None                                                   # the store's own ask saw it through: the archive's candles, no reply read
-    start, end = start_a[:k + 1], end_a[:k + 1]
-    s = np.full(k + 1, low, dtype=np.int64) if seen is None else np.maximum(np.asarray(seen[:k + 1], dtype=np.int64), low)
-    by_reply = {}
+    fed, by_reply = {}, {}
     for label, reach, asked_at in replies():
         if cal.has(label) and cal.index(label) <= k:
             j = cal.index(label)
-            if reach > s[j]:
-                s[j], by_reply[j] = reach, max(by_reply.get(j, asked_at), asked_at)
-    through = s >= np.minimum(end, t)
-    if through[k]:
+            if reach > max(store(j), fed.get(j, low)):
+                fed[j], by_reply[j] = reach, max(by_reply.get(j, asked_at), asked_at)
+    s = lambda j: max(store(j), fed.get(j, low))
+    if s(k) >= min(int(end[k]), t):
         return t, by_reply.get(k)
-    behind = np.flatnonzero(through[:k])
-    j0 = int(behind[-1]) if len(behind) else -1
-    short = np.flatnonzero(s[j0 + 1:k] >= start[j0 + 1:k]) + j0 + 1     # asked and seen short of their end (never asked: below the start)
-    cand = np.concatenate([short, [k]]).astype(np.int64)
-    caps = np.maximum(start[cand], s[cand])
-    i = int(np.argmin(caps))
-    jx, x = int(cand[i]), int(caps[i])
-    return x, (by_reply.get(jx) if x == int(s[jx]) else None)
+    if seen is None and not fed:
+        return int(start[k]), None                                       # nothing ever seen: no day holds anything back, the day holding t at its start
+    cand = [(max(int(start[k]), s(k)), k)]                               # the day holding t: what it saw, its start when nothing
+    j = k - 1
+    while j >= 0:                                                        # back to the latest day seen whole: nothing before it holds the reach back
+        v = s(j)
+        if v >= int(end[j]):
+            break
+        if v >= int(start[j]):
+            cand.append((v, j))                                          # asked and seen short of its end (never asked: below its start, nothing held back)
+        j -= 1
+    x, jx = min(cand)
+    return x, (by_reply.get(jx) if x == s(jx) else None)
 
 
 def latest_traded(cal, now, parts=EVERY_PART):

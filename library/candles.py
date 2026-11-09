@@ -1201,7 +1201,8 @@ def known_by(t):
             seen = s_ if seen is None else np.maximum(seen, s_)
         hit = (asked, seen)
         _MSEEN["seen"] = hit
-    return XT.reached_by(cal, hit[1], lambda: [(tl[0], tl[1] - arc.FEED_DELAY, tl[1]) for tl in (cs.market_tail(sz, at=t) for sz in packs) if tl is not None], t)   # under way: as far as its reply reached
+    seen = hit[1]
+    return XT.reached_by(cal, None if seen is None else (lambda k: seen[k]), lambda: [(tl[0], tl[1] - arc.FEED_DELAY, tl[1]) for tl in (cs.market_tail(sz, at=t) for sz in packs) if tl is not None], t)   # under way: as far as its reply reached
 
 
 def words(end, kb, parts=EVERY_PART, cal=None):
@@ -1574,7 +1575,30 @@ def _reach_selftest(chk):
         return [{"t": et(d, hm) // MS, "o": 10.0, "h": 10.5, "l": 9.5, "c": 10.0, "v": 10.0, "vw": 10.0, "n": 1} for hm in hhmms]
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now_ns, XT.frozen, globals()["_held"], globals()["_live"])
     asks = []
-    got, kbs, said = {}, {}, {}
+    got, kbs, said, eng = {}, {}, {}, {}
+    import timeline as TL
+
+    class _Hand(TL.StoreSource):                                                            # the engine's source over the hand store: nothing of the world's held
+        def held(self, name, size, t0, t1):
+            return None
+
+        def ended(self, name):
+            return None
+
+        def latest(self):
+            return None
+
+    def engine_at(w_, t):                                                                   # THE ENGINE AT t: whether it knows Wednesday's day candle of A, and its reach
+        import candles as C_                                                                # the module the engine reads (this rig may run as __main__)
+        was = (XT.now_ns, C_._held, C_._live)
+        try:
+            XT.now_ns = lambda: t
+            C_._held = C_._live = lambda *a, **k: None                                      # the engine's own asks of what it lacks: the lay's, not this check's
+            src = _Hand()
+            view = TL.Door(TL.Clock(t), src, cal).candles("A", "1D")
+            eng[w_] = (any(int(view[i]["t_end"]) == end_of(week[2]) for i in range(len(view))), int(src.reached("A", t)))
+        finally:
+            XT.now_ns, C_._held, C_._live = was
     try:
         _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
         globals()["_held"] = lambda *a, **k: asks.append(("the archive",) + a)
@@ -1598,10 +1622,14 @@ def _reach_selftest(chk):
         got["hour_s"] = reached_through("1h", ["A"], parts=SESSION)
         wed_end = end_of(week[2])                                                           # Wednesday's day candle ends Thursday 00:00; its last trade in the session, 16:00
         kbs = {"under way": known_by(et(week[2], "14:00")), "past its last trade": known_by(et(week[2], "20:30")), "past its end, seen short": known_by(et(week[3], "00:10"))}
+        for w_, hm in (("under way", (week[2], "14:00")), ("past its last trade", (week[2], "20:30")), ("past its end, seen short", (week[3], "00:10"))):
+            engine_at(w_, et(*hm))
         arc.add(rep("1day", pf.MARKET, week[2], week[2], [rec_day("A", week[2]), rec_day("C", week[2])], et(week[3], "00:45")))   # Wednesday asked again, 00:45
         cs.refresh_market("1D")
         kbs["seen past its end"] = known_by(et(week[3], "00:20"))
         kbs["a day never asked behind"] = known_by(et(week[4], "10:00"))                  # Friday 10:00: Friday nothing asked, Thursday never asked, Wednesday seen whole
+        engine_at("seen past its end", et(week[3], "00:20"))
+        engine_at("a day never asked behind", et(week[4], "10:00"))
         said = {w_: words(wed_end, kb_[0], SESSION) for w_, kb_ in kbs.items()}
         got["day_again"] = reached_through("1D", ["A", "B", "C"])
         got["day_b"] = reached_through("1D", ["B"])
@@ -1621,6 +1649,11 @@ def _reach_selftest(chk):
         and kbs.get("past its end, seen short") == (et(week[2], "23:36") - arc.FEED_DELAY, None) and said.get("seen past its end") == (False, True)
         and kbs.get("a day never asked behind") == (end_of(week[3]), None),
         ({w_: (XT.wall(kb_[0]), kb_[1]) for w_, kb_ in kbs.items()}, said))
+    chk("THE ENGINE STEPS EXACTLY THE SERVED CANDLES THAT ARE WHOLE (2026-11-10): at each state the engine - a Door over the same records - "
+        "knows Wednesday's day candle exactly when the served words call it whole, and its reach is the served one (known_by): at Thursday 00:10, Wednesday seen to "
+        "23:06, both 23:06 - the engine's reach no longer the day begun since (it said Thursday 00:00)",
+        set(eng) == set(said) and all(eng[w_][0] == said[w_][1] and eng[w_][1] == kbs[w_][0] for w_ in said),
+        {w_: (eng.get(w_, (None, 0))[0], said[w_][1], XT.wall(eng.get(w_, (None, 0))[1]), XT.wall(kbs[w_][0])) for w_ in said})
     chk("...THE SAME RULE AT EVERY SIZE: A's minutes of Wednesday asked 16:31 reach the session's last hour (to 16:00), never the after-hours hour from 16:00 - the session's "
         "parts alone the same 16:00; with C's minutes asked through Tuesday 16:31, Tuesday's 16:00 - the least of the names, C's never-asked Monday behind it holding nothing "
         "back (the lay's to ask); and nothing is asked of the archive or the feed",

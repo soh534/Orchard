@@ -78,6 +78,6 @@ library/rule_strategy.py                 day-key            2
 library/strategy.py                      day-key            2
 library/swing_strategy.py                day-key            3
 library/tape.py                          colour-literal    28
-library/timeline.py                      day-api           22
+library/timeline.py                      day-api           21
 library/timeline.py                      day-key            1
 library/timeline.py                      day-word          12
