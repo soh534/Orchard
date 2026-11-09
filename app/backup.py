@@ -101,7 +101,7 @@ def _pack(src, keep, into):
     if into.exists() and _sha(tmp) == _sha(into):
         tmp.unlink()
         return False
-    os.replace(tmp, into)
+    fileio.replace(tmp, into)
     return True
 
 
@@ -176,7 +176,7 @@ def _sync(entries, kinds, root):
             tmp.unlink()
             moving.append(rel)
             continue
-        os.replace(tmp, dst)
+        fileio.replace(tmp, dst)
         changed += 1
     gone = 0
     for name, _s, _k, kind, _w in entries:
@@ -345,25 +345,31 @@ def drill(dest=None, home=None, settings=None):
 
 
 def _read(path):
+    """THE WORD AS WRITTEN, None when there is none (2026-11-09: ABSENT AND UNREADABLE ARE TWO FACTS - the read went around fileio, met the
+    loop's replace mid-swap, and its refusal was said as "no copy has been made", five times since 11-07): read the one way (fileio: a read
+    meeting the replace is tried again), a word that cannot be read raises."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return fileio.read_json(path)
+    except FileNotFoundError:
         return None
 
 
 def _said(path=None, **fields):
+    """The word with these fields, written the one way (fileio: its own temp name, the replace tried again while a reader holds the file -
+    the loop's raw replace was refused by the supervisor's read and the child died at 2026-11-09 22:07:46); a word that cannot be read
+    raises here, never written over as if it had held nothing."""
     path = Path(STATUS if path is None else path)
     d = dict(_read(path) or {}, **fields)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.write_json(path, d, indent=1)
     return d
 
 
 def failing(path=None, now=None):
     """THE ALERT'S SENTENCE: None while copies stand and are fresh."""
-    d = _read(STATUS if path is None else path)
+    try:
+        d = _read(STATUS if path is None else path)
+    except Exception as ex:
+        return "the backup's word could not be read: %s: %s" % (type(ex).__name__, str(ex)[:300])
     now = time.time() if now is None else now
     if d is None:
         return "no copy has been made on this machine"
@@ -566,6 +572,49 @@ def _selftest():
         data_said(home, copied, disk, status, settings)
         _said(status, drill_error="a bent copy", drill_error_at="now")
         chk("a failed drill is an alert too", "drill failed" in (failing(status) or ""))
+
+        # A READ MEETING THE REPLACE (2026-11-09, five false alerts since 11-07 and a crash of the child at 22:07:46): the supervisor reads the
+        # word while the loop replaces it - a writer and a reader at once, as the machine runs them, for three seconds
+        import threading
+        race = t / "race.json"
+        pass_said(("work",), entries, dest, race)
+        data_said(home, copied, disk, race, settings)
+        seen, raised, stop = [], [], threading.Event()
+
+        def writer():
+            k = 0
+            while not stop.is_set():
+                try:
+                    _said(race, beat=k)
+                except Exception as ex:
+                    raised.append("%s: %s" % (type(ex).__name__, ex))
+                k += 1
+
+        def reader():
+            while not stop.is_set():
+                try:
+                    seen.append(failing(race))
+                except Exception as ex:
+                    raised.append("%s: %s" % (type(ex).__name__, ex))
+        th = [threading.Thread(target=writer), threading.Thread(target=reader)]
+        for x in th:
+            x.start()
+        time.sleep(3)
+        stop.set()
+        for x in th:
+            x.join()
+        chk("A READ MEETING THE REPLACE IS NO 'NO COPY': a reader beside a writer for three seconds hears only that the copies stand, and the writer is never refused", len(seen) > 100 and all(w is None for w in seen) and not raised,
+            "%d reads, %d said something: %s | refused: %s" % (len(seen), sum(1 for w in seen if w is not None), sorted(set(w for w in seen if w))[:3], raised[:3]))
+        bent = t / "bent.json"
+        bent.write_text('{"ok_ts": 1', encoding="utf-8")
+        said_bent = failing(bent)
+        chk("ABSENT AND UNREADABLE ARE TWO FACTS: a word that cannot be read says so, with why - never that no copy was made", said_bent is not None and "could not be read" in said_bent and "no copy" not in said_bent, said_bent)
+        try:
+            _said(bent, beat=1)
+            kept = "written over"
+        except ValueError:
+            kept = bent.read_text(encoding="utf-8")
+        chk("...and a pass never writes its word over one it could not read (what it held is not lost as if it were nothing)", kept == '{"ok_ts": 1', kept)
     every = default_set() + copied_set()
     names = [e[0] for e in every]
     chk("the sets name nothing heavy and no login: not the candle archive, the world, the ring, the broker's folder, the environment", not any(str(e[1]).lower().endswith(("candles_archive", "world", "ring", "ibkr", ".env", "derived")) for e in every) and {"copied/state", "memory"} <= set(names), names)
