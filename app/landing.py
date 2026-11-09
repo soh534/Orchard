@@ -36,6 +36,7 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 ASK_STANDARD_S = 3.0
 MAKERS = 8                                         # processes making runs at once: eight books took 281 s against about 1,500 s one after another, 4 GB of memory (measured 2026-11-05)
 PASSES = 6                                         # whole passes before a version that keeps an ask over the standard stays out
+PAIRS = 16                                         # THE SAME CODE NEVER READS SLOWER (2026-11-10): an ask is slower only when the new version took more of its own work than the old one in every one of this many pairs asked in turn - for the same code each pair is a coin, so the chance is 2^-16 an ask, whatever the noise (the least of three against the most of two said it of the same code on 17 of 164 asks)
 MAKE_S = 3 * 3600                                  # a making past this has stopped: the version stays out
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
 
@@ -173,15 +174,36 @@ def _work(got):
     return float(got[4]) / 1000 if got[4] else got[0]
 
 
-def a_pass(asks, new, old, log=print, seen=None):
+def _in_turn(path, new, old):
+    """THE TWO VERSIONS ASKED IN TURN (2026-11-10, the bar said slower of the same code - 17 of 164 asks, the new one's own work 0.99 to 1.02 of the old one's at the median): pairs, the
+    new version first in one and the old one first in the next, so what the machine does meanwhile falls on both; each pair under keys no ask has read. Stops at the first pair where the new
+    version took no more of its own work than the old one. -> ([new work], [old work], [old seconds]), one of each a pair."""
+    nw, ow, osecs = [], [], []
+    for k in range(PAIRS):
+        if k % 2 == 0:
+            gn = new(_unread(path))
+            go = old(_unread(path))
+        else:
+            go = old(_unread(path))
+            gn = new(_unread(path))
+        nw.append(_work(gn))
+        ow.append(_work(go))
+        osecs.append(go[0])
+        if nw[-1] <= ow[-1]:
+            break
+    return nw, ow, osecs
+
+
+def a_pass(asks, new, old, log=print):
     """One whole pass. new, old: path -> ask's answer. -> {stands, refused, refused_by_both, slower, slow_on_both, first_reads}. Over the standard is a person's experience, the clock, the ask asked again at once so its
     own memory is back (a whole pass evicts what each ask left: a real warm held a version on 9.3 s against the old one's 2.6 s, though the old one takes 10 s over the same whole pass). Slower than the old
-    version is the code's own work, never the clock: the new release warms below normal beside the old one in the foreground (a third real warm held one on 3.0 s against 2.8 s). Slower means the least work
-    the new one was seen to take is more than the most the old one was: what the two measures' own spread allows, no margin set by hand. A refusal the old version gives too is an answer, and is said.
+    version is the code's own work, never the clock: the new release warms below normal beside the old one in the foreground (a third real warm held one on 3.0 s against 2.8 s). Slower means the new
+    one took more of its own work than the old one in every one of PAIRS pairs asked in turn (_in_turn): no margin set by hand, and the same code reads slower with a chance of 2^-PAIRS. A refusal the
+    old version gives too is an answer, and is said.
     A PASS STANDS UNLESS THE NEW CODE REFUSES WHAT THE OLD ONE ANSWERS (2026-11-07: the bar held
-    a correctness fix over 0.4 s): slower is said, never a hold. `seen`: (new, old) {path: [answers]} over the passes so far."""
+    a correctness fix over 0.4 s): slower is said, never a hold."""
+    import statistics
     refused, refused_both, slower, both, first_reads = [], [], [], [], []
-    seen_new, seen_old = seen if seen is not None else ({}, {})
     for kind, name, path in asks:
         got = new(path)
         status = got[1]
@@ -193,27 +215,26 @@ def a_pass(asks, new, old, log=print, seen=None):
                 refused_both.append("%s %r" % (kind, name))
         if got[0] <= ASK_STANDARD_S:
             continue
-        mine = seen_new.setdefault(path, [])
-        mine += [got, new(_unread(path)), new(_unread(path))]
+        mine = [got, new(_unread(path)), new(_unread(path))]
         secs = min(g[0] for g in mine)
         if secs <= ASK_STANDARD_S:
             first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, got[0], secs))
             continue
-        theirs = seen_old.setdefault(path, [])
-        theirs += [old(_unread(path)), old(_unread(path))]
-        least, most = min(_work(g) for g in mine), max(_work(g) for g in theirs)
-        said = "%s %r: %.1f s, the old one %.1f s; its own work %.2f s at the least, the old one's %.2f s at the most" % (kind, name, secs, min(g[0] for g in theirs), least, most)
-        (slower if least > most else both).append(said)
+        nw, ow, osecs = _in_turn(path, new, old)
+        if len(nw) == PAIRS and nw[-1] > ow[-1]:
+            slower.append("%s %r: %.1f s, the old one %.1f s; more of its own work in every one of %d pairs asked in turn, %.2f s against %.2f s at the median"
+                          % (kind, name, secs, min(osecs), PAIRS, statistics.median(nw), statistics.median(ow)))
+        else:
+            both.append("%s %r: %.1f s, the old one %.1f s; its own work %.2f s against the old one's %.2f s in pair %d" % (kind, name, secs, min(osecs), nw[-1], ow[-1], len(nw)))
     return {"stands": not refused, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
 
 
 def until_it_stands(asks, new, old, passes=PASSES, log=print):
     """Whole passes until one stands. -> the verdict: {ready, why, passes, slower, slow_on_both}."""
     last = None
-    seen = ({}, {})
     for n in range(1, passes + 1):
         t0 = time.time()
-        last = a_pass(asks, new, old, log, seen)
+        last = a_pass(asks, new, old, log)
         log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
         if last["stands"]:
             return {"ready": True, "why": "", "passes": n, "slower": last["slower"], "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"]}
@@ -368,13 +389,25 @@ def _selftest():
     seen = []
     a_pass([("mix", "a", "/backtest?x&W=126")], lambda p: five((0.1, 500)), lambda p: (seen.append(p), five((0.1, 200)))[1])
     chk("the old version is asked under a key no ask has read, so its reply memo cannot flatter it", seen and "&W=126" not in seen[0] and "&W=" in seen[0], seen)
-    picks = iter([(ASK_STANDARD_S + 5, 200), (ASK_STANDARD_S + 1, 200), (ASK_STANDARD_S + 3, 200)])
+    import itertools
+    picks = itertools.chain([(ASK_STANDARD_S + 5, 200), (ASK_STANDARD_S + 1, 200), (ASK_STANDARD_S + 3, 200)], itertools.repeat((ASK_STANDARD_S + 1, 200)))
     v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five((ASK_STANDARD_S + 2, 200)), passes=3, log=lambda *_: None)
     chk("each version's best is what is compared: a busy machine's one slow sample holds nothing", v["ready"] and v["passes"] == 1 and len(v["slow_on_both"]) == 1, v)
     v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=1.9), lambda p: five((2.8, 200), work=2.0))
     chk("A RELEASE WARMING BELOW NORMAL is slower on the clock, not in its own work: the old one in the foreground 2.8 s, the new one 3.5 s, the same work: not held", v["stands"] and len(v["slow_on_both"]) == 1, v)
     v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=2.6), lambda p: five((2.8, 200), work=2.0))
-    chk("...and more work than the old one was ever seen to take is slower, said", v["stands"] and "least" in v["slower"][0], v)
+    chk("...and more work than the old one in every pair asked in turn is slower, said", v["stands"] and "every one of %d pairs" % PAIRS in v["slower"][0], v)
+    # THE SAME CODE NEVER READS SLOWER (2026-11-10: the least of three against the most of two said it of the same code on 17 of 164 asks, two servers of one commit)
+    import random
+    rnd = random.Random(20261110)
+    same = lambda p: five((ASK_STANDARD_S + 1, 200), work=rnd.gauss(2.0, 0.15))
+    many = [("mix", "m%d" % i, "/m%d" % i) for i in range(400)]
+    v = a_pass(many, same, same)
+    chk("THE SAME CODE NEVER READS SLOWER: 400 asks over the standard, both versions' own work drawn from one spread - not one said slower", v["stands"] and not v["slower"] and len(v["slow_on_both"]) == 400, len(v["slower"]))
+    order = []
+    a_pass([("mix", "a", "/a")], lambda p: (order.append("new"), five((ASK_STANDARD_S + 1, 200), work=2.6))[1], lambda p: (order.append("old"), five((2.8, 200), work=2.0))[1])
+    chk("...the two asked in turn: the new one first in one pair, the old one first in the next, each pair under keys no ask has read, every pair asked while the new one takes more",
+        order[:3] == ["new"] * 3 and order[3:] == ["new", "old", "old", "new"] * (PAIRS // 2), order[:12])
     picks = iter([(ASK_STANDARD_S + 6, 200), fast, fast])
     v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five(fast), passes=3, log=lambda *_: None)
     chk("over the standard only until its memory is back: it holds nothing, and is said, for a whole pass evicts what the old version keeps", v["ready"] and v["first_reads"] and not v["slow_on_both"], v)
