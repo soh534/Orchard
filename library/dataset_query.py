@@ -282,12 +282,12 @@ def _names(stretches, split_moments):
 
 def identity_of(inputs):
     """THE WORLD A CUBE'S INPUTS MAKE (2026-10-16; 2026-10-19 its inputs alone): each security's record by its id, built from
-    world.cube_inputs and nothing else - its tickers over time, whether it holds its ticker now, its splits: what a read of its candles
+    world.cube_inputs and nothing else - its tickers over time, whether it holds its ticker now, its splits, its life: what a read of its candles
     needs. The matrix build reads the store through it (world.build_matrix): a security listed since the loaded world was built (ACHP,
     first traded 2026-10-14) is known to it, and a read reaching for any other fact fails here instead of laying a cube whose key does not
     cover that fact."""
-    return {"by_t": {t: dict({"t": t, "holder": holder, "stretches": stretches, "split_moments": split_moments}, **_names(stretches, split_moments))
-                     for t, holder, stretches, split_moments in inputs["securities"]}}
+    return {"by_t": {t: dict({"t": t, "holder": holder, "stretches": stretches, "split_moments": split_moments, "life": life}, **_names(stretches, split_moments))
+                     for t, holder, stretches, split_moments, life in inputs["securities"]}}
 
 
 def _cut_as_before(full, t):

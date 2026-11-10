@@ -469,9 +469,10 @@ def _digest_map(cube_path, shape, mode="r"):
 
 def cube_inputs(facts):
     """WHAT A CUBE IS LAID FROM, IN THE FACTS (2026-10-19): the facts' span, and each security's id, whether it holds its ticker, its
-    tickers over time and its splits - what a read of its candles needs (candles.store_records: the tickers it is asked by, the splits
-    applied) and nothing else. Its name, type, share count, sector, filings and memberships lay no cell."""
-    return {"span": list(facts["span"]), "securities": [[f["t"], bool(f["holder"]), f["stretches"], f["split_moments"]] for f in facts["securities"]]}
+    tickers over time, its splits and its life - what a read of its candles needs (candles.store_records: the tickers it is asked by, the
+    splits applied; candles.label_stretches: a life that ended ends its labels, 2026-11-10) and nothing else. Its name, type, share count,
+    sector, filings and memberships lay no cell."""
+    return {"span": list(facts["span"]), "securities": [[f["t"], bool(f["holder"]), f["stretches"], f["split_moments"], f["life"]] for f in facts["securities"]]}
 
 
 def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=None):
@@ -1130,7 +1131,7 @@ def want(size):
 def _inputs_of(facts):
     """Each security's own inputs to its cells (cube_inputs' per-security form: whether it holds its ticker, its tickers over time, its
     splits), hashed: name -> hash. A row whose hash moved is laid again."""
-    return {f["t"]: hashlib.blake2b(json.dumps([bool(f["holder"]), f["stretches"], f["split_moments"]], separators=(",", ":")).encode(), digest_size=8).hexdigest()
+    return {f["t"]: hashlib.blake2b(json.dumps([bool(f["holder"]), f["stretches"], f["split_moments"], f["life"][1]], separators=(",", ":")).encode(), digest_size=8).hexdigest()
             for f in facts["securities"]}
 
 
@@ -2050,7 +2051,7 @@ def _rig_selftest():
             seen.append((sid, world is not None and sid in world["by_t"]))
             return {"start": np.empty(0, dtype=np.int64)}
         f_new = {"built": "2024-03-05T00:00:03", "through": "2024-03-04", "span": [int(ss[0]), int(slots[-1][1])], "coverage": {},
-                 "securities": [{"t": t_, "holder": True, "stretches": [[t_.split("@")[0], int(ss[0]), int(slots[-1][1])]], "split_moments": [], "earn": [], "shares": 1e6} for t_ in ("A", "NEW@2024-03-07")]}
+                 "securities": [{"t": t_, "holder": True, "stretches": [[t_.split("@")[0], int(ss[0]), int(slots[-1][1])]], "split_moments": [], "earn": [], "shares": 1e6, "life": [0, None]} for t_ in ("A", "NEW@2024-03-07")]}
         facts_path().write_text(json.dumps(f_new)); facts_file(f_new["built"]).write_text(json.dumps(f_new))
         _cn.rows = _rows
         try:
@@ -2168,7 +2169,7 @@ def _rig_selftest():
             fv7["built"] = "2024-03-05T00:00:09"
             fv7["span"] = [int(ss[0]), int(more_slots[new_j][1])]
             fv7["securities"][0]["split_moments"] = [[int(ss[1]), 3.0]]
-            fv7["securities"].append({"t": "JOIN@2024-03-08", "holder": True, "stretches": [["JOIN", int(ss[new_j]), int(more_slots[new_j][1])]], "split_moments": [], "earn": [], "shares": 1e6})
+            fv7["securities"].append({"t": "JOIN@2024-03-08", "holder": True, "stretches": [["JOIN", int(ss[new_j]), int(more_slots[new_j][1])]], "split_moments": [], "earn": [], "shares": 1e6, "life": [0, None]})
             facts_path().write_text(json.dumps(fv7)); facts_file(fv7["built"]).write_text(json.dumps(fv7))
             held_map = load_matrix("1D", SET)
             held_c = np.asarray(held_map["cube"])[:len(j5["ids"]), :len(j5["starts"])].copy()
@@ -2653,7 +2654,7 @@ def _rig_selftest():
     recs4 = {t_: {"t": t_, "row": i_, "first": 0, "last": 3} for i_, t_ in enumerate(("A", "B", "L", "N"))}
     ds_c = {"matrix": {"size": "1D", "starts": ss4, "ends": se4, "cube": np.zeros((4, 4, len(FIELDS))), "row": {t_: i_ for i_, t_ in enumerate(("A", "B", "L", "N"))}},
             "recs": list(recs4.values()), "by_t": recs4, "mtime": "rig-cube", "built": "rig-cube"}
-    facts_c = {"built": "rig-cube", "securities": [{"t": t_, "holder": True, "stretches": [[t_, int(ss4[0]), int(se4[-1])]], "split_moments": []} for t_ in ("A", "B", "L")]}
+    facts_c = {"built": "rig-cube", "securities": [{"t": t_, "holder": True, "stretches": [[t_, int(ss4[0]), int(se4[-1])]], "split_moments": [], "life": [0, None]} for t_ in ("A", "B", "L")]}
     names_c = ["A", "B", "L"]
     lacking = {"L"}
     ver_c, asked_c = [1.0], []
@@ -2796,7 +2797,7 @@ def _rig_selftest():
         V4 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B"])
         chk("B'S INPUTS MOVED (a split): B's row laid again whole (3.0 throughout), nothing else", r4["again"] == 1 and r4["continued"] == 0 and r4["laid"] == 0 and np.all(V4.vals("c", 0, V4.m)[1] == 3.0), r4)
         # a name joins the universes: a free row; L's candles arrive: laid
-        names_c.append("N"); facts_c["securities"].append({"t": "N", "holder": True, "stretches": [["N", int(ss4[0]), int(se4[-1])]], "split_moments": []})
+        names_c.append("N"); facts_c["securities"].append({"t": "N", "holder": True, "stretches": [["N", int(ss4[0]), int(se4[-1])]], "split_moments": [], "life": [0, None]})
         lacking.clear()
         r5 = keep_cube(hour, log=lambda *_: None)
         C5 = cube_of(hour)
@@ -2896,6 +2897,23 @@ def _rig_selftest():
     finally:
         _cn.rows, _cn.reached_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
         _CUBES.clear(); WANTS.clear(); _KEPT.clear()
+    # THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES (2026-11-10: a life that ended ends its labels, and the build's own world - the cube's inputs
+    # alone - did not carry the life: every refresh build failed 'life' from 10:04 to the fix, the matrix kept on older facts): a living holder and one
+    # whose life ended, their labels over a stretch past that end, read through the build's world (identity_of(cube_inputs)) and the loaded world alike
+    import candles as _cnl
+    import dataset_query as dq
+    span_ = (int(XT.et("2024-03-04", "00:00")), int(XT.et("2024-03-09", "00:00")))
+    sec_ = lambda t_, end_: {"t": t_, "holder": True, "stretches": [[t_, span_[0], end_ or span_[1]]], "split_moments": [], "life": [span_[0], end_]}
+    facts_l = {"span": list(span_), "securities": [sec_("LIVE", None), sec_("GONE", int(XT.et("2024-03-06", "00:00")))]}
+    loaded_l = {"by_t": {f_["t"]: dict(f_, **dq._names(f_["stretches"], f_["split_moments"])) for f_ in facts_l["securities"]}}
+    try:
+        ident_l = dq.identity_of(cube_inputs(facts_l))
+        via = {t_: (_cnl.label_stretches(t_, "2024-03-04", "2024-03-08", ident_l), _cnl.label_stretches(t_, "2024-03-07", "2024-03-08", ident_l)) for t_ in ("LIVE", "GONE")}
+    except Exception as ex_:
+        via = "%s: %s" % (type(ex_).__name__, ex_)
+    as_loaded = {t_: (_cnl.label_stretches(t_, "2024-03-04", "2024-03-08", loaded_l), _cnl.label_stretches(t_, "2024-03-07", "2024-03-08", loaded_l)) for t_ in ("LIVE", "GONE")}
+    chk("THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES: a living holder and one whose life ended, read through the build's own world (the cube's inputs alone) "
+        "and the loaded world - the same labels, the ended one's none past its end", via == as_loaded and as_loaded["GONE"][1] == [] and as_loaded["LIVE"][1] != [], (via, as_loaded))
     _one_version_selftest(chk)
     _cube_order_selftest(chk)
     return not fails
