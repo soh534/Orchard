@@ -894,6 +894,45 @@ def final_cut(ds, first, size, parts, end):
     return max(first, min(cut, end))
 
 
+def vendor_close(size, scope, start):
+    """The close the vendor sent for a security's candle of `size` beginning at `start` (nanoseconds), as traded: the store's cell, read
+    without a refresh; None when the store holds no such candle."""
+    import candle_store as cs
+    _h, got = cs.read_rows(cs.path_of(size, scope), int(start), int(start) + 1)
+    if got is None or not len(got) or int(got[0, 0]) != int(start):
+        return None
+    c = cs.columns(got[:1])["c"][0]
+    return None if np.isnan(c) else float(c)
+
+
+def newest_differs(ds, vendor=vendor_close):
+    """THE NEWEST CANDLE IS THE VENDOR'S - the guard at the seam between the raw store and the prepared candles. A split re-bases the candles
+    before its day and never the one it begins on or any after, so the newest candle a living security holds is, prepared, exactly the
+    candle the vendor sent: any adjustment found on it is one applied where none can apply (a split dated after it, or any other path that
+    moved a number). For every living security the world lays, its newest candle's close as the one accessor serves it (candles.rows, what
+    the chart, the map and the engine read; the candle over every part of the trading day, as the vendor's is) against the vendor's close
+    for that candle (vendor(size, scope, start)) -> [{"t", "ticker", "start" (ms), "served", "vendor", "factor" (served / vendor)}] for
+    each that differs, the furthest first; a candle the vendor's store does not hold, or one in no stretch of the security, is a
+    difference with vendor None."""
+    import candles
+    mx = ds["matrix"]
+    size = mx["size"]
+    out = []
+    for m in ds["recs"]:
+        if m["life"][1] is not None or m.get("row") is None or m["last"] < m["first"]:
+            continue
+        a = int(mx["starts"][m["last"]])
+        got = candles.rows(m["t"], size, a, int(mx["ends"][m["last"]]), candles.EVERY_PART)
+        served = float(got["c"][-1]) if len(got["c"]) and not np.isnan(got["c"][-1]) else None
+        lab = next((l_ for l_, s_, e_ in m["stretches"] if s_ <= a < e_), None)
+        v = None if lab is None else vendor(size, lab.replace("-", "."), a)
+        if v is None or served is None or served != v:
+            out.append({"t": m["t"], "ticker": lab, "start": a // 1_000_000, "served": served, "vendor": v,
+                        "factor": (served / v) if (v and served is not None) else None})
+    out.sort(key=lambda d: (d["factor"] is not None, -abs(np.log(d["factor"])) if d["factor"] else 0.0, d["t"]))
+    return out
+
+
 def hand(ids, starts, ends, cols, member, size="1D"):
     """A WORLD OF HAND-MADE CANDLES (2026-11-01, the gate red on bbe7ca4: six rigs each wrote their own copy of the matrix - one lacked the
     names' index the table reads, most answered every stretch with their whole history - and passed or failed by the clock): the maker
@@ -2083,6 +2122,45 @@ def _one_version_selftest(chk):
         candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal = saved
 
 
+def _newest_selftest(chk):
+    """THE NEWEST CANDLE IS THE VENDOR'S, checked by construction: a hand world whose newest candles are the vendor's for one living security,
+    carry a split dated after them for another (SNDK's: $12.31 served where the vendor's close was $886.51), lack the vendor's candle for a
+    third; a renamed security read under the ticker it carried at its newest candle; one whose life ended never asked."""
+    import dataset_query as dq
+    cal = XT.Calendar.xnys()
+    size_ = XT.size_named(1, "hour")                                           # any size: the rule is the same at every one
+    a0, b0 = XT.stretch(cal, "2024-03-04", "2024-03-04")
+    sl = XT.slots(cal, a0, b0, size_, EVERY_PART)[:3]
+    st, en = np.array([s_ for s_, _e in sl], dtype=np.int64), np.array([e_ for _s, e_ in sl], dtype=np.int64)
+    names = ["L", "S", "G", "R", "D"]
+    served = {"L": [10.0, 11.0, 12.0], "S": [12.0, 12.2, 886.51 / 72], "G": [5.0, 5.0, 5.0], "R": [7.0, 7.0, 7.0], "D": [3.0, 3.0, 1.0]}
+    cells = np.full((len(names), len(st), len(FIELDS)), np.nan)
+    for i_, t_ in enumerate(names):
+        cells[i_, :, :] = np.array(served[t_])[:, None]
+    mx = {"size": size_, "cube": cells, "row": {t_: i_ for i_, t_ in enumerate(names)}, "starts": st, "ends": en}
+    rec = lambda t_, stretches, ended=None: {"t": t_, "life": [int(st[0]), ended], "row": names.index(t_), "first": 0, "last": len(st) - 1, "stretches": stretches}
+    whole = lambda lab: [[lab, int(st[0]), int(en[-1])]]
+    recs = [rec("L", whole("L")), rec("S", whole("SNDK")), rec("G", whole("G")), rec("R", [["OLD", int(st[0]), int(en[0])], ["NEW", int(st[1]), int(en[-1])]]), rec("D", whole("D"), int(en[-1]))]
+    ds = {"matrix": mx, "mtime": ("newest", 1), "recs": recs, "by_t": {r_["t"]: r_ for r_ in recs}}
+    vend = {("L", int(st[-1])): 12.0, ("SNDK", int(st[-1])): 886.51, ("NEW", int(st[-1])): 7.0, ("OLD", int(st[-1])): 70.0, ("D", int(st[-1])): 3.0}
+    asked = []
+
+    def vendor(size_, scope, start):
+        asked.append(scope)
+        return vend.get((scope, int(start)))
+    was = dq._load
+    try:
+        dq._load = lambda: ds
+        got = newest_differs(ds, vendor)
+    finally:
+        dq._load = was
+    chk("THE NEWEST CANDLE IS THE VENDOR'S, the guard at the seam of the raw store and the prepared candles: each living security's newest candle read through the one accessor "
+        "against the vendor's close for it - one that agrees passes; SNDK's, a split dated after it applied ($12.31 served, $886.51 the vendor's), differs by x1/72; a candle the vendor's "
+        "store does not hold differs (listed first); a renamed security is read under the ticker it carried at that candle (NEW, never OLD); a security whose life ended is not asked",
+        [(d_["t"], d_["vendor"]) for d_ in got] == [("G", None), ("S", 886.51)] and abs(got[1]["factor"] - 1 / 72) < 1e-12 and got[1]["start"] == int(st[-1]) // 1_000_000
+        and "D" not in asked and "OLD" not in asked and "NEW" in asked, (got, asked))
+
+
 def _rig_selftest():
     """The matrix laid by hand and the floor over slots by hand."""
     fails = []
@@ -3008,6 +3086,7 @@ def _rig_selftest():
     chk("THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES: a living holder and one whose life ended, read through the build's own world (the cube's inputs alone) "
         "and the loaded world - the same labels, the ended one's none past its end", via == as_loaded and as_loaded["GONE"][1] == [] and as_loaded["LIVE"][1] != [], (via, as_loaded))
     _one_version_selftest(chk)
+    _newest_selftest(chk)
     _cube_order_selftest(chk)
     _members_sweep_selftest(chk)
     return not fails
