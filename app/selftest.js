@@ -3368,6 +3368,82 @@
     finally { if (P) { try { P.close(); } catch (e) {} } }
     log(ok, "a tab that reloads comes back as it left - hidden, while another tab saved its own view since: its view, the strategy's own chip hidden as it was hidden, the stack at the chart it was at, the strategy editor open with the name typed in its box, a mix's unsaved draft - and one life on the server before and after (the move to the current release is such a reload)", note);
   });
+  // stood at the last ended candle - its first pass was laid at the kept data's end, which stood in for the edge until /edge landed, and a
+  // need holding at that pass was not told when its last ask ended). A second window, its store watched from before its life is written: a
+  // synchronous effect records what is known at the very write. Then the move (a reload with the tab's record), watched the same way.
+  await step("a page knows its live edge before its life: each cursor following the edge has its first pass at the top of its range with the edge known, and after a move it comes back following, standing at the edge - the treemap, the clustering pane, the List", async () => {
+    let ok = false, note = "", P = null;
+    const kinds = ["map", "pane", "rank"], curWas = { ..._cur };
+    const turn = () => new Promise(r => setTimeout(r, 0));
+    const by = async (f, ms) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise(r => setTimeout(r, 50))) { try { if (f()) { return true; } } catch (e) {} } return false; };   // a wait by the clock: asks that never stop flying end it too
+    const watch = async doc0 => {                  // the window's new document: its store watched before its life is written
+      let at = null;
+      for (const t0 = Date.now(); Date.now() - t0 < 60000 && at == null; await turn()) {
+        try { if (P.document !== doc0 && P.location.pathname === "/index.html") { at = P.eval("typeof S === 'object' && typeof paneRangeT === 'function' ? (S._life == null ? 'before' : 'after') : null"); } } catch (e) {}
+      }
+      if (at !== "before") { throw new Error("the window's store could not be watched before its life was written (" + at + ")"); }
+      P.eval("window.__edgeRec = { life: undefined, first: {} }; VueReactivity.effect(() => { const L = S._life, E = S._edge, pa = S._passAt, R = window.__edgeRec; if (L != null && R.life === undefined) { R.life = { edge: E }; } for (const k of ['map', 'pane', 'rank']) { const p = pa[k]; if (p != null && !(k in R.first)) { let hi = null; try { hi = paneRangeT(k).hi; } catch (e) {} R.first[k] = { pass: p, edge: E, hi: hi, cur: S._cur[k] }; } } });");
+      const booted = () => { try { return P.document.readyState === "complete" && !!P._life && P.viewStood() && !Object.values(P.eval("taskLayer()").tasks).some(t => ["map", "comove", "rank"].includes(t.pane)); } catch (e) { return false; } };
+      if (!await by(booted, 120000)) { throw new Error("the window did not boot and rest"); }
+      const rec = JSON.parse(JSON.stringify(P.__edgeRec)), now = {};
+      for (const k of kinds) { const R = P.paneRangeT(k); now[k] = { cur: P._cur[k], t: P.paneT(k), hi: R ? R.hi : null }; }
+      return { rec, now, edge: P._edge };
+    };
+    const good = (w, stage) => {                   // -> what is wrong, by the record
+      const bad = [];
+      if (!w.rec.life || !(w.rec.life.edge > 0)) { bad.push(stage + ": its life written with the edge unknown (" + JSON.stringify(w.rec.life) + ")"); }
+      if (!w.rec.first.map) { bad.push(stage + ": no first pass of the treemap"); }
+      for (const k of Object.keys(w.rec.first)) { const f = w.rec.first[k]; if (!(f.edge > 0) || f.pass !== f.hi || f.cur !== null) { bad.push(stage + ": " + k + "'s first pass " + JSON.stringify(f)); } }
+      for (const k of kinds) { const n = w.now[k]; if (n.hi != null && (n.cur !== null || n.t !== n.hi)) { bad.push(stage + ": " + k + " at rest " + JSON.stringify(n)); } }
+      return bad;
+    };
+    try {
+      for (const k of kinds) { paneSet(k, null); }
+      flush(); saveView();
+      P = window.open("/index.html?v=" + Date.now(), "orchard_edge_rig");
+      const A = await watch(null);
+      const doc0 = P.document;
+      for (const [k, v] of [["visibilityState", "hidden"], ["hidden", true]]) { Object.defineProperty(P.document, k, { configurable: true, get: () => v }); }   // its tab hidden, as the move finds it
+      P.location.reload();                                               // the move
+      const B = await watch(doc0);
+      const bad = good(A, "loaded").concat(good(B, "moved"));
+      ok = !bad.length && Object.keys(A.rec.first).length >= 1;
+      note = (bad.length ? "WRONG: " + bad.join(" · ") + " · " : "") + "loaded: life with the edge " + JSON.stringify(A.rec.life) + ", first passes " + JSON.stringify(A.rec.first) + " · moved: life " + JSON.stringify(B.rec.life) + ", first passes " + JSON.stringify(B.rec.first) + ", at rest " + JSON.stringify(B.now);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (P) { try { P.close(); } catch (e) {} } for (const k of kinds) { paneSet(k, curWas[k]); } flush(); saveView(); }
+    log(ok, "a page knows its live edge before its life: each cursor following the edge has its first pass at the top of its range with the edge known, and after a move it comes back following, standing at the edge - the treemap, the clustering pane, the List", note);
+  });
+  // A PANE'S ASKS IN FLIGHT ARE STATE (2026-11-11): what waits on a cursor's pass (the live edge's passes, through paneBusy) is told the
+  // moment the pane's last ask lands. Rigged: a need asks, for the pane each cursor is of, a quick ask with no job - nothing else changes.
+  await step("a pane's asks in flight are state: whether a cursor's pass is still on its way is known as its pane's ask goes out and the moment it lands, nothing else changing, and the landing runs no need again - the treemap, the clustering pane (its asks are comove's), the List", async () => {
+    const want = reactive({ on: false, kind: "map" }), kinds = ["map", "pane", "rank"], res = {};
+    let note = "", ok = false, rig = null, asked = 0;
+    const by = async (f, ms) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise(r => setTimeout(r, 50))) { paint(); try { if (f()) { return true; } } catch (e) {} } return false; };   // a wait by the clock: asks that never stop flying end it too
+    try {
+      const rest = () => !Object.values(taskLayer().tasks).some(t => ["map", "comove", "rank"].includes(t.pane)) && !Object.values(_jobs).length && !mapWaiting(treemapModel.value);
+      if (!await by(rest, 120000)) { throw new Error("the panes did not come to rest"); }
+      rig = need("the suite's rig: a pane's ask", () => {
+        if (!want.on) { return; }
+        asking(PANES[want.kind].of);
+        try { if (!taskFlying("rig:busy", "edge " + want.kind)) { asked++; } task("rig:busy", "edge " + want.kind, "/edge?eth=0", { heavy: false }); } finally { asking(null); }
+      });
+      for (const k of kinds) {
+        const busy = derive(() => paneBusy(k));
+        const before = busy.value;
+        asked = 0; want.kind = k; want.on = true; flush();
+        const during = busy.value;
+        const landed = await by(() => !taskLayer().tasks["rig:busy"], 15000);
+        const after = busy.value;
+        await by(() => false, 500);                 // frames after the landing: the need that asked is not run again by it
+        want.on = false; flush();
+        res[k] = { before, during, landed, after, asked };
+      }
+      ok = kinds.every(k => res[k].before === false && res[k].during === true && res[k].landed && res[k].after === false && res[k].asked === 1);
+      note = JSON.stringify(res);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + JSON.stringify(res); }
+    finally { if (rig) { rig.dispose(); } flush(); }
+    log(ok, "a pane's asks in flight are state: whether a cursor's pass is still on its way is known as its pane's ask goes out and the moment it lands, nothing else changing, and the landing runs no need again - the treemap, the clustering pane (its asks are comove's), the List", note);
+  });
 
   await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
     const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
