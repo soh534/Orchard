@@ -1213,9 +1213,13 @@ def universe_names(ds):
 def cube(size):
     """THE UNIVERSES' CUBE AT `size` AS IT STANDS ON DISK, or None: {names (its rows, in order), row, laid (name -> the hash of the inputs its
     row was laid from: the rows whose cells are whole), starts / ends (its slots: the one cut over every part of the trading day, from the
-    facts' start through the calendar's end when it was laid), reach (the moment through which its cells are laid), cube (memory-mapped,
-    read only - a row not in `laid` and a cell past `reach` are never read), fix_seq, laid_from, file, built}. Loaded again when its json
-    changed (keep_cube writes the cells in place and the json last)."""
+    facts' start through the calendar's end when it was laid), reach (the moment through which its cells are laid, AS OF THIS PROCESS'S NOW),
+    cube (memory-mapped, read only - a row not in `laid` and a cell past `reach` are never read), fix_seq, laid_from, file, built}. Loaded
+    again when its json changed (keep_cube writes the cells in place and the json last).
+    A CUBE IS READ AS OF NOW: the machine's refresh lays a cube on as each slot ends, past a frozen instance's moment, and what it laid after
+    that moment is the future there. So the reach read here is never past now, and every reader of the cube - held_rows, laid_through,
+    cube_slots, a matrix split at the reach - reads it through now, as a store read holds no row begun at or after now. A slot is laid only
+    once it has ended, so on the machine's own clock the reach is never past now and this is the reach itself."""
     j = cube_json(size)
     try:
         mt = fileio.stat(j).st_mtime
@@ -1232,7 +1236,7 @@ def cube(size):
         return None
     mm = np.memmap(j.parent / d["file"], dtype=np.float64, mode="r", shape=tuple(d["shape"]))
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
-         "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": int(d["reach"]),
+         "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": min(int(d["reach"]), XT.now_ns()),
          "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "fix_seq": d["fix_seq"], "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
     with _CUBES_LOCK:
         _CUBES[str(size)] = (mt, c)
@@ -2964,6 +2968,21 @@ def _rig_selftest():
             r2["why"] is None and r2["continued"] == 2 and r2["again"] == 0 and r2["lacking"] == 1 and C2["file"] == C1["file"] and reach2 == day_end[2] and C2["reach"] == reach2
             and all(t0_ == reach1 and t1_ == reach2 for _s, t0_, t1_, _p in asked_c[n0:] if _s != "L") and V2.view
             and np.all(V2.vals("c", 0, kk) == 1.0) and np.all(V2.vals("c", kk, V2.m) == 2.0) and kk > 0 and V2.m > kk, (r2, C2["file"] == C1["file"], XT.wall(reach2), kk, V2.m))
+        pinned_was = XT._PINNED                                                 # A CUBE IS READ AS OF NOW: an instance pinned at the first reach, the cube laid a day past it
+        XT._PINNED = str(reach1 // 1_000_000)
+        _CUBES.clear()
+        try:
+            Cp = cube_of(hour)
+            hp = held_rows(ds_c, "A", hour, a0c, None, EVERY_PART)
+            past = cube_slots(Cp, np.asarray(C2["starts"][:np.searchsorted(C2["ends"], reach2, side="right")]), np.asarray(C2["ends"][:np.searchsorted(C2["ends"], reach2, side="right")]), reach2)
+            lt_p = laid_through(ds_c, hour)
+        finally:
+            XT._PINNED = pinned_was
+            _CUBES.clear()
+        chk("A CUBE IS READ AS OF NOW: an instance pinned at a moment the cube has been laid past reads it through that moment - its reach, how far the world holds, the candles it holds "
+            "(none of the later day's) and a stretch through the later reach (not the cube's to answer); unpinned, the whole reach again",
+            Cp["reach"] == reach1 and lt_p == reach1 and hp is not None and hp[1] == reach1 and int(hp[0]["end"].max()) <= reach1 and past is None and laid_through(ds_c, hour) == reach2 > reach1,
+            (XT.wall(Cp["reach"]), XT.wall(lt_p), hp and XT.wall(hp[1]), past is None, XT.wall(laid_through(ds_c, hour))))
         V_old = matrix(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B"])
 
         def digests_true(C_):                                                   # every laid row's digest through the reach: what its cells say, by the mix alone
