@@ -1888,7 +1888,7 @@
     const own = !!L && !!slot && L.bv.starts[L.bv.n - 1] === slot[0] && (L.bv.candles[L.bv.n - 1] || {}).date === "2099-01-02" && L.bv.misplaced === 0
       && !!realLast && L.bv.candles.some(c => c && c.t === realLast.t && c.date !== "2099-01-02");   // the candle under way in its own slot, the newest real candle in its own, no candle filed in a slot it did not begin in
     const dayBlind = own && slot[0] >= _life[1] && L.bv.dateIndexOf(L.bv.n - 1) === null && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;   // the candle under way belongs to no kept day - never the last settled day by a clamp
-    const said = /last candle under way \(the feed runs 15 minutes behind\)/.test(rangeL);   // the header's note on a candle under way (its end ahead of the clock)
+    const said = !!(_dsSeen && _dsSeen.feed_behind) && rangeL.indexOf("last candle under way (the feed runs " + _dsSeen.feed_behind + " behind)") >= 0;   // the header's note on a candle under way (its end ahead of the clock), in the server's words for the feed's delay
     const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c && c.forming) && !P2.bv.candles.some(c => c && c.forming);
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
         (liveAsk ? "asked with no end" : "EVERY ASK BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
