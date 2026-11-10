@@ -302,27 +302,12 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     feed = ingest.split_feed(root) if split_feed is None else split_feed       # THE STORE IS RAW: every split is applied by identity, from the feed the ingest keeps
     records = idn.records(ledger, ratio_of=lambda t, a, b: idn.label_ratio(feed, fixes, t, a, b, close_at(t, a), close_at(t, b)), fixes=fixes)
 
-    def px_ratio(ri, on):                                                      # the guard's evidence: the record's close on the split's session (or the first within five after) over its last before
-        if on not in at:
-            return None
-        j = at[on]
-        before = after = None
-        for pc in records[ri]["pieces"]:
-            lo, hi = at[pc["from"]], at[pc["to"]]
-            jx, cl = closes_by.get(pc["ticker"], (np.empty(0, dtype=np.int64), np.empty(0)))
-            for k in range(max(lo, j - 5), min(hi, j - 1) + 1):
-                p = np.searchsorted(jx, k)
-                if p < len(jx) and jx[p] == k and cl[p] > 0 and (before is None or k > before[0]):
-                    before = (k, float(cl[p]))
-            for k in range(max(lo, j), min(hi, j + 4) + 1):
-                p = np.searchsorted(jx, k)
-                if p < len(jx) and jx[p] == k and cl[p] > 0 and (after is None or k < after[0]):
-                    after = (k, float(cl[p]))
-        return (after[1] / before[1]) if (before and after) else None
-    idn.assign_splits(records, feed, fixes, px_ratio=px_ratio)
-    rej = idn.assign_splits.rejected
+    idn.assign_splits(records, feed, fixes, idn.moves_across(sessions, closes_by))   # A SPLIT IS BORN WHEN IT EXECUTES: the store's closes across its day decide it, and a day the store holds no close after holds none
+    rej, unpriced = idn.assign_splits.rejected, idn.assign_splits.unpriced
     if rej:
-        log(f"  {len(rej)} split record(s) the raw prices contradict, NOT applied (first: " + ", ".join(f"{t} {d} x{1 / f:.3g} vs a move of x{r:.3g}" for t, d, f, r in rej[:5]) + ")")
+        log(f"  {len(rej)} split record(s) the raw prices did not show, NOT applied (first: " + ", ".join(f"{t} {d} x{1 / f:.3g} vs a move of x{r:.3g}" for t, d, f, r in rej[:5]) + ")")
+    if unpriced:
+        log(f"  {len(unpriced)} split date(s) with no prices across them, NOT applied (first: " + ", ".join(f"{t} {d}" for t, d, _fs in unpriced[:5]) + ")")
     log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if not r['holder'])} no longer holding their ticker, "
         f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records if r['splits'])} with splits) in {time.time() - t0:.0f}s")
 
@@ -375,7 +360,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     facts = {"built": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": _facts_code(), "through": sessions[-1], "sessions_n": len(sessions),
              "span": [session_spans[0][0], session_spans[-1][1]],              # the stretch of moments the facts cover: the trading days priced in the store
              "from": {"store_changed_at": cstore.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0},
-             "coverage": _coverage(out, {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej], "set_unresolved": the_set["unresolved"], "set_unheld": the_set["unheld"], "set_other_number": the_set["other_number"]}),
+             "coverage": _coverage(out, {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej], "splits_unpriced": [[t, d, fs] for t, d, fs in unpriced], "set_unresolved": the_set["unresolved"], "set_unheld": the_set["unheld"], "set_other_number": the_set["other_number"]}),
              "securities": out}
     _write_facts(facts, asked_at)
     log(f"wrote {facts_path().name}: {len(out)} securities through {sessions[-1]} (ref missing {missing_ref}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
