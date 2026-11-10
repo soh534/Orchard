@@ -331,6 +331,22 @@ def main():
         note_error("asking the refresh for a pass", e)
 
 
+def failing(path=None):
+    """THE ALERT'S SENTENCE (2026-11-10: 28 builds of the world failed over two hours - 'refresh build FAILED: life' - and nothing said so): the
+    error of the world's last build while it stands, None while the world builds or has not failed. A build's error stands until a build ends
+    well (a clean sync retires only a sync's). ABSENT AND UNREADABLE ARE TWO FACTS: no status yet says nothing; one that cannot be read says so."""
+    try:
+        d = fileio.read_json(STATUS if path is None else path)
+    except FileNotFoundError:
+        return None
+    except Exception as ex:
+        return "the refresh's status could not be read: %s: %s" % (type(ex).__name__, str(ex)[:300])
+    e = d.get("error") or {}
+    if e.get("where") == "build":
+        return "the world's build failed at %s: %s" % (e.get("when"), e.get("msg"))
+    return None
+
+
 def served():
     """What /datastatus answers where the refresh runs: the status its process last derived and wrote."""
     return fileio.read_json(STATUS)
