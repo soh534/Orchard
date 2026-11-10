@@ -121,7 +121,7 @@ def earn_events(ticker, cands):
     for t in sorted(set(m["earn"])):                       # each release a MOMENT (world.py): the open of the first session that trades on the news
         at = int(t) // 1_000_000
         if lo <= at < hi:
-            earn.append(at); tpos[XT.wall(int(t))[:10]] = at
+            earn.append(at); tpos[XT.Calendar.xnys().session_of(int(t))[0]] = at   # the session the release's moment falls in (the calendar's one rule)
     bars = []
     if tpos:
         try:

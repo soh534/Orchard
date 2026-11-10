@@ -230,7 +230,7 @@ def _view(full, t):
     w = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole world carries over
     for k in ("dates", "ends"):                              # the slots closed by the moment, and their labels
         w[k] = full[k][:H + 1]
-    w.update(mtime=(full["mtime"], "as of", int(t)), as_of=int(t), _full=full, _H=H, _t=int(t), _tlab=XT.wall(int(t) - 1)[:10], _born=born)
+    w.update(mtime=(full["mtime"], "as of", int(t)), as_of=int(t), _full=full, _H=H, _t=int(t), _tlab=XT.Calendar.xnys().session_of(int(t) - 1)[0], _born=born)   # _tlab: the day an open stretch is cut at, by the calendar's one rule (as as_of's own cut below)
     recs = [RecordAsOf(full["recs"][i], w) for i in born]
     w["recs"] = recs
     w["by_t"] = {r._m["t"]: r for r in recs}
@@ -397,7 +397,7 @@ def _loaded(mt):
         recs = [m for m in recs if m["row"] is not None]         # a security with no candle in the matrix is not in the world's view (as the dataset left out a record with no priced day)
     for m in recs:                                               # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
         m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), macro_family(m))
-    dates = [XT.wall(int(e) - 1)[:10] for e in mx["ends"]] if mx is not None else []   # the slots' labels for the readers still thinking in them; none before the matrix is built
+    dates = [XT.Calendar.xnys().session_of(int(e) - 1)[0] for e in mx["ends"]] if mx is not None else []   # the slots' labels for the readers still thinking in them (the day each slot's last moment falls in, the calendar's one rule); none before the matrix is built
     fresh = dict(mtime=mt, matrix=mx, recs=recs, dates=dates, by_t={m["t"]: m for m in recs}, fields=list(FIELD), coverage=facts.get("coverage") or {},
                  ends=(mx["ends"] if mx is not None else None), built=facts["built"])
     liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per world)
