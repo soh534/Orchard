@@ -1559,9 +1559,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return page if page and page != page_id() else None
 
     def _door(self):
-        """THE DOOR: a page's ask is answered by the release that served the page (see the section above). -> True when the door answered it."""
+        """THE DOOR: a page's ask is answered by the release that served the page (see the section above). -> True when the door answered it.
+        What a page says of itself - its ring frames, its goodbye - is no ask of the code: the release answering a person takes it, whatever the
+        page's version (a frame refused would reload a page a person is looking at)."""
         page = self._foreign()
-        if page is None:
+        if page is None or _family(self.path, "/ring", "/bye"):
             return False
         port = None if self.command != "GET" or self.headers.get("X-Ask-Sent") else _release_of(page)   # no write from another version's page, and never a second hop
         if port is None or port == PORT:

@@ -1373,7 +1373,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   let jobN = 0, taskN = 0, heavyN = 0, progTimer = null;   // the page life's job ids and task ids, the heavy asks in flight, the poll's timer
   const progW = new Map();                         // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
   const tasks = {};                                // channel -> { key, job, ctrl, promise, heavy, queued }
-  const HEAVY = 5;                                 // heavy asks in flight at once: the browser holds six connections to a host, and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
+  const HEAVY = 4;                                 // heavy asks in flight at once: the browser holds six connections to a host, the page's life holds one of them (core.js), and a quick ask (the chart's window, the slots) must never queue behind heavy ones in the browser itself (the dead period button: /window answered in 10 ms, the page saw it 6.5 s later)
   const queue = [];                                // heavy tasks waiting for a connection, in the order asked
   let opening = false;                             // THE PAGE'S OPENING (2026-11-07, world's warm asks each browser's newest opening of both versions): from its view standing until it first rests - no ask in flight as a frame ends; every ask begun in it says so (X-Page-Open: 1)
   function pageOpens() { opening = true; }
@@ -6038,16 +6038,30 @@ function writeView(json) {                         // the saved view written (it
   v._at = Date.now(); _viewStamp = v._at;
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
-function saveView() { writeView(JSON.stringify(viewOf())); }   // written now (the page hiding; the suite)
+function saveView() { if (viewStood()) { writeView(JSON.stringify(viewOf())); } }
 memory({ _saveT: null, _saveJ: null });   // the saved view's own memory: the facts waiting to be written, and the wait
-uiView("the saved view", () => _life ? JSON.stringify(viewOf()) : null, J => {   // THE SAVED VIEW IS A VIEW: written half a second after the facts rest (a drag writes once)
+uiView("the saved view", () => viewStood() ? JSON.stringify(viewOf()) : null, J => {   // THE SAVED VIEW IS A VIEW: written half a second after the facts rest (a drag writes once)
   if (!J) { return; }
   _saveJ = J;
   if (!_saveT) { _saveT = setTimeout(() => { _saveT = null; writeView(_saveJ); }, 500); }
 });
 window.addEventListener("pagehide", () => { try { saveView(); } catch (e) {} });   // flush the debounce on refresh/close — otherwise the last ~500ms of view changes restore stale
+// goes hidden, and reloads at its first rest when told to): the tab keeps its own view and its unsaved work as it leaves - the editor open,
+// the name typed in its box, a mix's draft - and the page it reloads into takes them first (read once: a tab duplicated later opens from the
+// saved view, as a new tab does). The saved view is every tab's (the newest written); a tab's own is its own, so a hidden tab moving while
+const TABKEY = "orchard.tab";
+function draftsOf() { return { ruleEd: _ruleEdId, saveName: { ..._saveName }, mixEd: _mixEd ? JSON.parse(JSON.stringify(_mixEd)) : null }; }   // the page's unsaved work: the strategy editor open, the name typed in its box, the mix editor's draft
+function draftsTake(d) {
+  if (d.ruleEd != null && activeInds.some(x => x.id === d.ruleEd)) { _ruleEdId = d.ruleEd; }
+  for (const k of Object.keys(d.saveName || {})) { _saveName[k] = d.saveName[k]; }
+  if (d.mixEd && d.mixEd.for === $("strategy").value) { _mixEd = d.mixEd; }   // the draft of the mix picked (the need keeps a draft for its pick)
+}
+window.addEventListener("pagehide", () => { try { if (viewStood()) { sessionStorage.setItem(TABKEY, JSON.stringify({ view: viewOf(), drafts: draftsOf() })); } } catch (e) {} });
 function loadView() {
-  let v = null; try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {}
+  let v = null, tab = null;
+  try { tab = JSON.parse(sessionStorage.getItem(TABKEY)); sessionStorage.removeItem(TABKEY); } catch (e) {}
+  if (tab && tab.view) { v = tab.view; }             // this tab's own, as it left
+  else { try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {} }
   if (!v) { return; }
   if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
 
@@ -6111,6 +6125,7 @@ function loadView() {
   if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
   syncStrategyInd(); sigHideApply();                                          // make sure the strategy's own MACD is on the chart after a restore too
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window (laid again when the slots land)
+  if (tab && tab.drafts) { draftsTake(tab.drafts); }
 }
 window.addEventListener("beforeunload", saveView);
 setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
@@ -9456,7 +9471,7 @@ function ringFrame() {
   let cursor = null; try { cursor = { map: paneT("map"), pane: paneT("pane") }; } catch (e) {}
   const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
   const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
-  return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
+  return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, release: pageRelease(), href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
     selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes, perf: { frames: PERF.frames.splice(0), long: PERF.long.splice(0), ring: PERF.ring.splice(0) } };   // what the page cost since the frame before (core.js PERF)
 }
 function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.text.chips, f.text.panes, f.selected, f.view, f.dock, f.cursor]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }

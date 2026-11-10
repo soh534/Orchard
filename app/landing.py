@@ -351,6 +351,123 @@ def _class_of(pid):
         k.CloseHandle(h)
 
 
+def _page_half(chk, until, folder, serve, set_releases, lives_of, free_ports, front, port_b, page_b, code_b, srv_b):
+    """THE PAGE'S HALF (2026-11-10; core.js): real pages in a real browser, served by release B through the port a person
+    uses, while B leaves the port for C (another version of the page). Each page names its version on its asks and its life; told to move,
+    it opens its next life before it lets the first go (B never counts fewer than its pages); a page of the old version stays while a person can
+    see it - its reads answered by B, its ring frames taken by C - and moves to C the moment its tab is hidden; a write from it is refused
+    and it reloads at its first rest; a page whose release died reloads at its first rest. Hidden is told as the browser tells it (a
+    headless tab is never hidden): the document's visibility and its visibilitychange."""
+    import threading
+    from playwright.sync_api import sync_playwright
+    c_dir = folder("c")
+    with open(c_dir / "app" / "index.html", "ab") as f_:
+        f_.write(b"\n<!-- a third version of the page -->\n")
+    os.utime(c_dir / "library" / "paths.py", (1_600_000_000, 1_600_000_000))       # and of the code
+    port_c = free_ports(1)[0]
+    srv_c = serve(c_dir, port_c)
+    code_c, page_c = ask(port_c, "/ping")[2], _landing(port_c, "do=page")["page"]
+    both = {port_b: ("b", page_b), port_c: ("c", page_c)}
+    set_releases(port_b, both)
+
+    def rel(p):                                        # the page's release as it says it (None while it reloads)
+        try:
+            return p.evaluate("typeof pageRelease === 'function' ? pageRelease() : null")
+        except Exception:
+            return None
+
+    def hide(p):
+        p.evaluate("() => { for (const [k, v] of [['visibilityState', 'hidden'], ['hidden', true]]) { Object.defineProperty(document, k, { configurable: true, get: () => v }); } document.dispatchEvent(new Event('visibilitychange')); }")
+
+    def marked(p):                                     # the document the rig marked is still the page's (no reload)
+        try:
+            return p.evaluate("window.__rigMark === 1")
+        except Exception:
+            return False
+
+    def ev(p, js):                                     # what the page answers, or None when it reloaded under the ask
+        try:
+            return p.evaluate(js)
+        except Exception:
+            return None
+
+    def watch_lives(p, log):                           # the page's lives as the browser's network sees them: a life's reply (open) and its end, in the order they happened
+        p.on("response", lambda r: log.append(("open", r.request)) if "/life?" in r.url else None)
+        p.on("requestfailed", lambda q: log.append(("end", q)) if "/life?" in q.url else None)
+        p.on("requestfinished", lambda q: log.append(("end", q)) if "/life?" in q.url else None)
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(headless=True)
+        try:
+            ctx = br.new_context()
+            pages, logs = [], []
+            for _ in range(3):
+                p = ctx.new_page()
+                logs.append([])
+                watch_lives(p, logs[-1])
+                p.goto("http://127.0.0.1:%d/index.html?v=1" % front, wait_until="load", timeout=60000)
+                until(lambda: (rel(p) or {}).get("life") == 1 and (rel(p) or {}).get("current") == page_b, 20)
+                p.evaluate("window.__rigMark = 1")
+                pages.append(p)
+            p1, p2, p3 = pages
+            said = [rel(p) for p in pages]
+            chk("THE PAGE'S HALF (2026-11-10, item 11): each page names the version it was served (its stamp), knows the current one from the replies, and holds one life, counted by its release",
+                all(s and s["page"] == page_b and s["current"] == page_b and s["life"] == 1 and s["opened"] == 1 for s in said) and lives_of(port_b) == 3 and lives_of(port_c) == 0, (said, lives_of(port_b)))
+            hide(p1)
+            time.sleep(1.5)
+            chk("...a hidden page of the current version stays", marked(p1) and (rel(p1) or {}).get("page") == page_b, rel(p1))
+            p1.evaluate("() => { delete document.visibilityState; delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); }")
+            low, stop = [99], threading.Event()
+
+            def sample():
+                while not stop.is_set():
+                    try:
+                        low[0] = min(low[0], lives_of(port_b))
+                    except OSError:
+                        low[0] = -1
+                    time.sleep(0.01)
+            th = threading.Thread(target=sample, daemon=True)
+            th.start()
+            hand_over(port_b, port_c, front)
+            set_releases(port_c, both)
+            leave(port_b)
+            moved = until(lambda: all((rel(p) or {}).get("opened") == 2 and (rel(p) or {}).get("life") == 1 for p in pages), 20)
+            time.sleep(0.5)
+            stop.set()
+            th.join(5)
+
+            def order(log):                            # the first life's end came after the second's reply
+                firsts = [q for k, q in log if k == "open"]
+                if len(firsts) != 2:
+                    return "%d lives opened" % len(firsts)
+                at = {(k, id(q)): i for i, (k, q) in enumerate(log)}
+                end1, open2 = at.get(("end", id(firsts[0]))), at.get(("open", id(firsts[1])))
+                return "ok" if end1 is not None and open2 is not None and open2 < end1 else "the first life ended at %s, the next opened at %s" % (end1, open2)
+            orders = [order(g) for g in logs]
+            chk("TOLD TO MOVE, A PAGE OPENS ITS NEXT LIFE THROUGH THE PORT A PERSON USES BEFORE IT LETS THE FIRST GO (the browser's own record: the next life's reply, then the first's end): the old release never counts fewer lives than its open pages, and stays",
+                moved and orders == ["ok"] * 3 and low[0] >= 3 and lives_of(port_b) == 3 and srv_b.poll() is None, (orders, [rel(p) for p in pages], low[0], lives_of(port_b), srv_b.poll()))
+            st_, code_, cur_ = ev(p1, "() => fetch('/nosuch-page').then(r => [r.status, r.headers.get('X-Orchard-Code'), r.headers.get('X-Orchard-Page-Current')])") or (None, None, None)
+            chk("A PAGE STAYS ON THE RELEASE THAT SERVED IT while a person can see it: its read is answered by the old code through the port a person uses (its version rides on the ask), the reply names the current page, the page stays",
+                code_ == code_b and cur_ == page_c and marked(p1) and (rel(p1) or {}).get("current") == page_c, (st_, code_, cur_, rel(p1)))
+            ring_ = ev(p1, "async () => { const gz = await new Response(new Blob(['{}']).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(); const r = await fetch('/ring?browser=rig&page=p1', { method: 'POST', body: gz }); return [r.status, r.headers.get('X-Orchard-Code')]; }")
+            time.sleep(1.0)
+            chk("...what it says of itself (a ring frame) is taken by the release answering a person, and the page stays", ring_ == [200, code_c] and marked(p1), (ring_, rel(p1)))
+            hide(p1)
+            went = until(lambda: (rel(p1) or {}).get("page") == page_c and (rel(p1) or {}).get("life") == 1, 20)
+            chk("THE MOVE: its tab hidden, the old version's page reloads into the current one and lives there; the old release counts the two pages left",
+                went and not marked(p1) and until(lambda: lives_of(port_c) == 1 and lives_of(port_b) == 2, 10), (rel(p1), lives_of(port_c), lives_of(port_b)))
+            p2.evaluate("() => { window.__wrote = fetch('/saved?do=list', { method: 'POST' }).then(r => r.status); return 1; }")
+            went2 = until(lambda: (rel(p2) or {}).get("page") == page_c and (rel(p2) or {}).get("life") == 1, 20)
+            chk("A WRITE FROM A PAGE THAT IS NOT THE CURRENT ONE is refused: the page reloads at its first rest, into the current one",
+                went2 and not marked(p2) and until(lambda: lives_of(port_c) == 2 and lives_of(port_b) == 1, 10), (rel(p2), lives_of(port_c), lives_of(port_b)))
+            srv_b.kill()
+            went3 = until(lambda: (rel(p3) or {}).get("page") == page_c and (rel(p3) or {}).get("life") == 1, 30)
+            chk("A PAGE WHOSE RELEASE DIED: its life refused, it reloads at its first rest into the current one, which counts every page",
+                went3 and not marked(p3) and until(lambda: lives_of(port_c) == 3, 10), (rel(p3), lives_of(port_c)))
+        finally:
+            br.close()
+
+
 def _selftest():
     import http.client
     import shutil
@@ -480,10 +597,11 @@ def _selftest():
         chk("the port a person uses is the first one's", ask(front, "/ping")[2] == code_a)
         rel_file = td / "local" / "supervisor" / "releases.json"
 
-        def set_releases(current):                     # the supervisor's set, as it writes it (whole, replaced)
+        def set_releases(current, listed=None):        # the supervisor's set, as it writes it (whole, replaced): {port: (sha, page)}, oldest first
+            listed = listed or {port_a: ("a", page_a), port_b: ("b", page_b)}
             rel_file.parent.mkdir(parents=True, exist_ok=True)
             tmp_ = rel_file.with_suffix(".tmp")
-            tmp_.write_text(json.dumps({"current": current, "releases": {str(port_a): {"sha": "a", "page": page_a, "at": "1"}, str(port_b): {"sha": "b", "page": page_b, "at": "2"}}}), encoding="utf-8")
+            tmp_.write_text(json.dumps({"current": current, "releases": {str(p): {"sha": s, "page": g, "at": str(i + 1)} for i, (p, (s, g)) in enumerate(listed.items())}}), encoding="utf-8")
             os.replace(tmp_, rel_file)
 
         def life(page):
@@ -608,6 +726,7 @@ def _selftest():
         got.read()
         chk("a page's kept connection was closed by the old server, and its next ask reaches the new code", kept_was == code_a and got.getheader("X-Orchard-Code") == code_b, (kept_was, got.getheader("X-Orchard-Code")))
         kept.close()
+        _page_half(chk, until, folder, serve, set_releases, lives_of, free_ports, front, port_b, page_b, code_b, srv_b)
     finally:
         for p in procs_:
             if p.poll() is None:

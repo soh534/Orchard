@@ -3270,6 +3270,53 @@
     log(ok, "the add row reopens as left: indicator, unit, k, stop and side ride with the saved layout and re-conjure on load; the unit comes before the number", note);
   });
 
+  // work. A second window of the page (a tab of its own) is driven on its own controls and reloads hidden while this page - another tab -
+  // has saved its own view since (the saved view is every tab's, the newest written): it comes back as itself. Its life is counted by the
+  // server before and after.
+  await step("a tab that reloads comes back as it left - hidden, while another tab saved its own view since: its view, the strategy editor open with the name typed in its box, a mix's unsaved draft - and one life on the server before and after (the move to the current release is such a reload)", async () => {
+    const NAME = "suite · a name typed, not saved", MIX = "suite · a mix not saved";
+    let ok = false, note = "", P = null;
+    const lives = () => fetch("/landing?do=page", { method: "POST" }).then(r => r.json()).then(j => j.lives);
+    try {
+      const l0 = await lives();
+      P = window.open("/index.html?v=" + Date.now(), "orchard_tab_rig");
+      const booted = () => { try { return P.document.readyState === "complete" && !!P._life && P.viewStood() && !Object.keys(P.eval("taskLayer()").tasks).length; } catch (e) { return false; } };
+      if (!await until(booted, 120000)) { throw new Error("the second window did not boot"); }
+      const l1 = await lives();
+      const $P = id => P.document.getElementById(id), fire = (el, type) => { el.dispatchEvent(new P.Event(type, { bubbles: true })); P.flush(); };
+      $P("chartLog").click(); P.flush();
+      $P("indType").value = "rule"; fire($P("indType"), "change"); $P("indAdd").click(); P.flush();
+      const d = P.activeInds[P.activeInds.length - 1];
+      if (!d || d.key !== "rule") { throw new Error("no strategy chip was added: " + (d && d.key)); }
+      P._ruleEdId = d.id; P.flush();                                    // its editor open (as the editor steps open it)
+      if (!await until(() => !!$P("ruleEd").querySelector('[data-f="savename"]'), 10000)) { throw new Error("the editor did not open"); }
+      const box = $P("ruleEd").querySelector('[data-f="savename"]'); box.value = NAME; fire(box, "input");
+      $P("strategy").value = "mix:"; fire($P("strategy"), "change");     // a new mix, named and not saved
+      if (!await until(() => { P.flush(); return !!$P("mixEd").querySelector('[data-mf="name"]'); }, 10000)) { throw new Error("the mix editor did not open"); }
+      const mn = $P("mixEd").querySelector('[data-mf="name"]'); mn.value = MIX; fire(mn, "change");
+      const read = () => { const r = JSON.parse(JSON.stringify({ view: P.viewOf(), drafts: P.draftsOf() })); r.view.activeInds = (r.view.activeInds || []).map(c => c.auto ? { ...c, id: "(made at each load)" } : c); return r; };   // the strategy's own chips are made again at every load (syncStrategyInd): new ids, nothing else
+      let last = "", since = Date.now();
+      if (!await until(() => { const j = JSON.stringify(read()); if (j !== last) { last = j; since = Date.now(); } return booted() && Date.now() - since > 1500; }, 60000)) { throw new Error("the window's view did not settle"); }
+      const before = read();
+      for (const [k, v] of [["visibilityState", "hidden"], ["hidden", true]]) { Object.defineProperty(P.document, k, { configurable: true, get: () => v }); }   // its tab hidden, as the move finds it (a headless tab is never hidden)
+      saveView();
+      const doc0 = P.document;
+      P.location.reload();
+      if (!await until(() => P.document !== doc0 && booted(), 120000)) { throw new Error("the window did not come back"); }
+      const shows = () => { const b2 = $P("ruleEd").querySelector('[data-f="savename"]'), m2 = $P("mixEd").querySelector('[data-mf="name"]'); return !!b2 && b2.value === NAME && $P("ruleEd").style.display !== "none" && !!m2 && m2.value === MIX && $P("chartLog").checked === before.view.chartLog; };
+      const differ = () => { const a = read(); return Object.keys(before.view).filter(k => JSON.stringify(before.view[k]) !== JSON.stringify(a.view[k])).concat(JSON.stringify(before.drafts) === JSON.stringify(a.drafts) ? [] : ["(the drafts)"]); };
+      const same = await until(() => { P.flush(); return shows() && !differ().length; }, 30000);
+      const l2 = await lives(), diff = differ(), seen = shows(), af = read();
+      P.close(); P = null;
+      let l3 = await lives();
+      for (let i = 0; i < 50 && l3 !== l0; i++) { await new Promise(r => setTimeout(r, 100)); l3 = await lives(); }   // its life ends with the window
+      ok = same && l1 === l0 + 1 && l2 === l0 + 1 && l3 === l0 && before.drafts.ruleEd === d.id && before.drafts.saveName[d.id] === NAME && before.drafts.mixEd && before.drafts.mixEd.name === MIX;
+      note = "the same after the reload=" + same + (same ? "" : " (differs: " + diff.map(k => k + " " + JSON.stringify(before.view[k] === undefined ? before.drafts : before.view[k]).slice(0, 160) + " -> " + JSON.stringify(af.view[k] === undefined ? af.drafts : af.view[k]).slice(0, 160)).join("; ") + "; a person sees the name and the mix " + seen + ")") + " · lives " + [l0, l1, l2, l3].join(" -> ") + " · before: editor " + before.drafts.ruleEd + "/" + d.id + ", typed " + JSON.stringify(before.drafts.saveName[d.id]) + ", mix " + JSON.stringify(before.drafts.mixEd && before.drafts.mixEd.name);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { if (P) { try { P.close(); } catch (e) {} } }
+    log(ok, "a tab that reloads comes back as it left - hidden, while another tab saved its own view since: its view, the strategy editor open with the name typed in its box, a mix's unsaved draft - and one life on the server before and after (the move to the current release is such a reload)", note);
+  });
+
   await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
     const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
     let ok = false, note = "";
