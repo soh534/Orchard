@@ -648,7 +648,7 @@ class Door:
         if not len(i):
             return None
         c = _dict(got, int(i[0]), self._cal, XT.days_of(self._cal, got["start"]), XT.days_of(self._cal, got["end"] - 1))
-        c["date"] = self._cal.dates[int(XT.days_of(self._cal, [now - 1])[0])]
+        c["date"] = self._cal.session_of(now - 1)[0]
         c["t_end"] = now
         c["t_close"] = XT.price_end(self._cal, sp[1])
         return c

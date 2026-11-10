@@ -666,7 +666,7 @@ class Rule(CS.CandleStrategy):
         self._ev = ev
         self._t_step = now
         self._t_last = now
-        return {"i": self._i, "date": XT.wall(now - 1)[:10], "t": now, "t_end": now, "t_close": XT.price_end(self._cal, now)}
+        return {"i": self._i, "date": self._cal.session_of(now - 1)[0], "t": now, "t_end": now, "t_close": XT.price_end(self._cal, now)}
 
     def _advance_sources(self, t, t_end, ev=None):
         """Every indicator on another source fed what ended by t_end: a value line's value at each candle it fed kept at its own candles;

@@ -199,7 +199,7 @@ class Sim(Broker):
             self.filled.add(coid)
             if coid in self.quiet:
                 continue                                          # the ledger has it already (a rebuild carried past it)
-            fill = Fill(t=XT.wall(f["session"])[:10], ticker=tk, side=f["side"], price=px, qty=q, why=f["why"], coid=coid, fee=fee, at=XT.stamp(XT.moment(f["t"])))
+            fill = Fill(t=self.cal.session_of(f["session"])[0], ticker=tk, side=f["side"], price=px, qty=q, why=f["why"], coid=coid, fee=fee, at=XT.stamp(XT.moment(f["t"])))
             self.by_t.setdefault(fill.t, []).append(fill)
             out.append(fill)
         return out

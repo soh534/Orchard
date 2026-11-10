@@ -130,18 +130,15 @@ class Calendar:
             self._part_arrays = tuple(np.array(x, dtype=np.int64) for x in zip(*[self.parts(d) for d in self.dates]))
         return self._part_arrays
 
-    def last_opened(self, t):
-        """The index of the last session whose open is before t (the session under way at t, or the last one if none is), else None."""
-        k = bisect.bisect_left(self.opens, t) - 1
-        return k if k >= 0 else None
-
     def session_of(self, t):
-        """THE TRADING DAY A MOMENT LIES IN (2026-10-30, the refresh's tail; 2026-10-31 with its label and the next one's start): the
-        session under way at t, or the last opened before t, as (its label - the archive's and a person's name for it -, its start - the
-        pre-market's -, the next session's start, or this one's end past the calendar); None before the first session. The calendar's own
-        fact: a day becomes a moment here and nowhere else."""
-        k = self.last_opened(t)
-        if k is None:
+        """THE TRADING DAY A MOMENT LIES IN (2026-10-30, the refresh's tail; 2026-10-31 with its label and the next one's start; 2026-11-11 by
+        the one rule, _begun - a trading day is its whole date in New York time, 00:00 to the next 00:00: the last
+        OPENED had put a moment between a day's 00:00 and its open in the day before, and the market's reach in a session's first half hour
+        named two days): the day whose whole date holds t, or on a date that is none the last begun before it, as (its label - the archive's
+        and a person's name for it -, its start, the next one's start, or this one's end past the calendar); None before the first. The
+        calendar's own fact: a day becomes a moment here and nowhere else."""
+        k = int(_begun(self, t))
+        if k < 0:
             return None
         day = self.dates[k]
         return day, self.parts(day)[0], (self.parts(self.dates[k + 1])[0] if k + 1 < len(self.dates) else self.parts(day)[3])
@@ -213,14 +210,21 @@ def words(size):
     return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
-def days_of(cal, t):
-    """The calendar index of the trading day (a session's whole date in New York time) holding each moment of `t` (nanoseconds), -1 for none - numpy."""
+def _begun(cal, t):
+    """THE ONE RULE FOR WHICH TRADING DAY A MOMENT FALLS IN (a trading day is its whole date in New York time, 00:00 to
+    the next 00:00): the calendar index of the last trading day begun by each moment of `t` (nanoseconds) - the day holding it, or on a
+    date that is none the last before it - -1 before the first; numpy. Every answer of which day a moment falls in is this one search
+    (days_of, parts_at, closes_at, Calendar.session_of, reached_by); a reader outside the calendar asks one of those."""
     import numpy as np
-    pre, _op, _cl, post = _day_arrays(cal)
-    t = np.asarray(t, dtype=np.int64)
-    k = np.searchsorted(pre, t, side="right") - 1
-    kk = np.clip(k, 0, None)
-    return np.where((k >= 0) & (t < post[kk]), k, -1)
+    return np.searchsorted(_day_arrays(cal)[0], np.asarray(t, dtype=np.int64), side="right") - 1
+
+
+def days_of(cal, t):
+    """The calendar index of the trading day (a session's whole date in New York time) holding each moment of `t` (nanoseconds), -1 for none - numpy (_begun, the day's end past it)."""
+    import numpy as np
+    post = _day_arrays(cal)[3]
+    k = _begun(cal, t)
+    return np.where((k >= 0) & (np.asarray(t, dtype=np.int64) < post[np.clip(k, 0, None)]), k, -1)
 
 
 def size_of(size):
@@ -257,11 +261,11 @@ def day_parts(cal):
 
 def closes_at(cal, ts):
     """THE MOMENT THE SESSION HOLDING EACH MOMENT CLOSES (2026-10-26): for moments `ts` (nanoseconds, an array), the close of the trading
-    day each lies in - the moment that day's facts are known. The world as of a moment holds the sessions closed by it (dataset_query)."""
+    day each lies in (days_of, the one rule) - the moment that day's facts are known; -1 where a moment lies in none. The world as of a
+    moment holds the sessions closed by it (dataset_query)."""
     import numpy as _np
-    _pre, _op, cl, post = _day_arrays(cal)
-    k = _np.searchsorted(post, _np.asarray(ts, dtype=_np.int64), side="right")   # the first day whose end is after the moment: the day holding it
-    return _np.asarray(cl, dtype=_np.int64)[_np.minimum(k, len(cl) - 1)]
+    k = days_of(cal, ts)
+    return _np.where(k >= 0, _day_arrays(cal)[2][_np.clip(k, 0, None)], -1)
 
 
 def stretch(cal, first=None, last=None):
@@ -581,13 +585,16 @@ def reached_by(cal, seen, replies, t):
     it) seen through t - or through its end, t past it - and every day before it through its end; a day seen short of its end holds the
     reach at what it saw, back to the latest day seen whole (the walk goes back no further, asking `seen` of each day it passes); the day
     holding t never asked, at its start; a day never asked behind it holds nothing back. -> (the reach, the ask of the reply the day it lies
-    in was seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else."""
+    in was seen by, else None). The calendar's own walk: a day's start and end are read here and nowhere else. ITS REACH IS A FIXED POINT
+    (2026-11-11, the tree's 114 s at the open): asked at the reach it answered, it answers the same reach and the same reply - the day holding
+    a moment is the one rule's (_begun), so a reply asked in a session's first half hour, reaching back before the open, is still that
+    day's (the last OPENED had put its reach in the day before, seen whole by the archive: no reply, nothing kept, the set's matrix read
+    once per territory)."""
     import numpy as np
     t = int(t)
-    got = cal.session_of(t)
-    if got is None:
+    k = int(_begun(cal, t))
+    if k < 0:
         return t, None
-    k = cal.index(got[0])
     start, _op, _cl, end = _day_arrays(cal)
     low = np.iinfo(np.int64).min // 2
     store = (lambda j: low) if seen is None else (lambda j: max(int(seen(j)), low))
@@ -774,11 +781,10 @@ def session_for_close(cal, t):
 
 
 def parts_at(cal, t):
-    """The parts of the trading day holding t: (the pre-market's start, the open, the close, the after-hours' end), else None."""
-    import numpy as np
+    """The parts of the trading day holding t (days_of, the one rule): (the pre-market's start, the open, the close, the after-hours' end), else None."""
     pre, op, cl, post = _day_arrays(cal)
-    k = int(np.searchsorted(pre, int(t), side="right")) - 1
-    return (int(pre[k]), int(op[k]), int(cl[k]), int(post[k])) if k >= 0 and int(t) < post[k] else None
+    k = int(days_of(cal, [int(t)])[0])
+    return (int(pre[k]), int(op[k]), int(cl[k]), int(post[k])) if k >= 0 else None
 
 
 def horizon(cal):
@@ -921,9 +927,21 @@ def _selftest():
     chk("a Polygon timestamp in exchange time, daylight saving by the zone's rules: 10:00 EST before 2026-03-08, 10:00 EDT after it, 10:00 EST again after 2026-11-01",
         a1.strftime("%Y-%m-%d %H:%M") == "2026-03-06 10:00" and a2.strftime("%Y-%m-%d %H:%M") == "2026-03-09 10:00" and a3.strftime("%Y-%m-%d %H:%M") == "2026-11-02 10:00",
         str((a1, a2, a3)))
-    chk("the last session opened before an instant: at 11:00 on 2025-11-28 that day; at 09:30 sharp the day before (not yet opened); on Thanksgiving the 26th",
-        cal.dates[cal.last_opened(et("2025-11-28", "11:00"))] == "2025-11-28" and cal.dates[cal.last_opened(et("2025-11-28", "09:30"))] == "2025-11-26"
-        and cal.dates[cal.last_opened(et("2025-11-27", "12:00"))] == "2025-11-26")
+    d28, thx = "2025-11-28", et("2025-11-27", "12:00")
+    on28 = [et(d28, "00:00"), et(d28, "05:00"), et(d28, "09:30"), et(d28, "11:00")]
+    chk("ONE RULE FOR THE DAY A MOMENT FALLS IN (its whole date in New York time): from its 00:00, before the open and after it, 2025-11-28 for session_of, days_of, parts_at and closes_at alike; on Thanksgiving the last begun (the 26th) for session_of, none for the others",
+        all(cal.session_of(x)[0] == d28 for x in on28) and list(days_of(cal, on28)) == [cal.index(d28)] * 4 and all(parts_at(cal, x) == parts_ns(cal, d28) for x in on28)
+        and list(closes_at(cal, on28)) == [cal.close(d28)] * 4 and cal.session_of(thx)[0] == "2025-11-26" and int(days_of(cal, [thx])[0]) == -1
+        and parts_at(cal, thx) is None and int(closes_at(cal, [thx])[0]) == -1, [cal.session_of(x)[0] for x in on28])
+    d1 = "2025-12-01"
+    k1, (pre1, _o1, _c1, post1) = cal.index(d1), _day_arrays(cal)
+    asked1 = et(d1, "09:35")
+    reach1 = asked1 - 1_800 * NS                                                # the feed trails the market: its reach lies before the open
+    seen1 = lambda j: int(post1[j]) if j < k1 else int(pre1[j]) - 1             # every day before seen whole by the store, the session under way never asked
+    rep1 = lambda: [(d1, reach1, asked1)]
+    r_t = reached_by(cal, seen1, rep1, asked1 + 30 * NS)
+    chk("THE REACH IS A FIXED POINT (2026-11-11, the tree's 114 s at the open): a reply asked in a session's first half hour reaches back before the open; asked at that reach, reached_by says the same reach and the same reply - the moment is its own day's, never the day before's, seen whole with no reply",
+        r_t == (reach1, asked1) and reached_by(cal, seen1, rep1, reach1) == r_t, (r_t, reached_by(cal, seen1, rep1, reach1)))
     k = cal.last_closed(et("2025-11-28", "13:00"))
     k2 = cal.last_closed(et("2025-11-28", "12:59"))
     chk("the last session closed by an instant: at 13:00 on the day after Thanksgiving it is that day (an early close); a minute earlier, the day before Thanksgiving",
@@ -1102,8 +1120,8 @@ def _selftest():
     cal_o = Calendar.xnys()
     fri, mon = "2025-01-10", "2025-01-13"
     in_fri, sat = cal_o.open(fri) + 3_600 * NS, cal_o.parts(fri)[3] + 12 * 3_600 * NS
-    chk("THE TRADING DAY A MOMENT LIES IN (session_of): inside Friday's session and on the Saturday after it, Friday - its label, its start, Monday's start; before the first session, none",
-        cal_o.session_of(in_fri) == cal_o.session_of(sat) == (fri, cal_o.parts(fri)[0], cal_o.parts(mon)[0]) and cal_o.session_of(cal_o.opens[0] - 1) is None,
+    chk("THE TRADING DAY A MOMENT LIES IN (session_of): inside Friday's session and on the Saturday after it, Friday - its label, its start, Monday's start; before the first day's start, none",
+        cal_o.session_of(in_fri) == cal_o.session_of(sat) == (fri, cal_o.parts(fri)[0], cal_o.parts(mon)[0]) and cal_o.session_of(cal_o.parts(cal_o.dates[0])[0] - 1) is None,
         (cal_o.session_of(in_fri), cal_o.session_of(sat)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
