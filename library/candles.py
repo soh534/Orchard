@@ -1063,14 +1063,16 @@ def label_stretches(sid, start, end, ds=None):
     """A security (its permanent id) + a date range -> [(the ticker Polygon knows it by, from, to)], in time order: the record's
     `labels` (build_dataset: the ticker the security carried, and when) clipped to the range. A security's candles begin on its first day
     in the data (2026-10-11: nothing before it exists in our world - a read with no start asked Polygon for every day back to 2000); the
-    last label of a security that HOLDS its ticker runs on past the dataset's last session (today's candles are its own); one whose
-    ticker another took does not. An id the dataset lacks is refused - a ticker is never read in its place (2026-10-08)."""
+    last label of a LIVING security that HOLDS its ticker runs on past the dataset's last session (today's candles are its own); one whose
+    ticker another took does not, and neither does one whose life ended (2026-11-10: 10,343 securities delisted long ago still hold their
+    tickers - AABA since 2019 - and read as alive today, so the days after their lives held the 1h and 4h reach at Friday 16:00 all Monday,
+    their minutes of Monday never asked). An id the dataset lacks is refused - a ticker is never read in its place (2026-10-08)."""
     ds = ds or dq._load()
     m = ds["by_t"].get(sid)
     if m is None:
         raise dq.NoSuchSecurity(sid, ds)
     out = []
-    labels = m["labels"]; holds = bool(m.get("holder"))
+    labels = m["labels"]; holds = bool(m.get("holder")) and m["life"][1] is None   # the holder's last label is open to the right while it lives
     for k, (lab, a, b) in enumerate(labels):
         hi = None if (holds and k == len(labels) - 1) else b     # the holder's last label is open to the right
         s_ = start if (start is not None and start > a) else a
@@ -1461,7 +1463,7 @@ def _accessor_selftest(chk):
         for i, d in enumerate(week[:4]):
             arc.add(rep("1day", pf.MARKET, d, d, [official("T", d, i), official("CPN", d, 100 + i), official("CpN", d, 200 + i), official("F", d, 300 + i)]))
         __import__("candle_store").refresh_market(XT.size_named(1, "day"))
-        recs["F"] = {"t": "F", "label": "F", "holder": True, "labels": [["F", week[0], week[3]]], "first": 0, "last": 3, "splits": []}
+        recs["F"] = {"t": "F", "label": "F", "holder": True, "labels": [["F", week[0], week[3]]], "first": 0, "last": 3, "splits": [], "life": [0, None]}   # a living holder: today's candle its own
         XT.today = lambda: week[4]
         XT.now = lambda: XT.moment(XT.et(week[4], "11:00"))
         asked = []
@@ -1578,8 +1580,9 @@ def _reach_selftest(chk):
         globals()["_held"] = lambda *a, **k: asks.append(("the archive",) + a)
         globals()["_live"] = lambda *a, **k: asks.append(("the feed",) + a)
         XT.frozen = lambda: False
-        life = lambda t, a, b: {"t": t, "label": t, "holder": False, "labels": [[t, a, b]], "first": 0, "last": 4, "splits": []}
-        recs = {"A": life("A", week[0], week[4]), "B": life("B", week[0], week[0]), "C": life("C", week[0], week[4])}
+        life = lambda t, a, b, holds=False, ended=None: {"t": t, "label": t, "holder": holds, "labels": [[t, a, b]], "first": 0, "last": 4, "splits": [], "life": [int(XT.parts_ns(cal, a)[0]), ended]}
+        recs = {"A": life("A", week[0], week[4]), "B": life("B", week[0], week[0], ended=end_of(week[0])), "C": life("C", week[0], week[4]),
+                "D": life("D", week[0], week[0], holds=True, ended=end_of(week[0]))}           # D still holds its ticker; its life ended Monday
         dq._load = lambda: {"dates": week, "by_t": recs, "recs": list(recs.values())}
         for d in week[:2]:                                                                  # Monday's and Tuesday's day records, asked Wednesday 01:00
             arc.add(rep("1day", pf.MARKET, d, d, [rec_day("A", d), rec_day("C", d)] + ([rec_day("B", d)] if d == week[0] else []), et(week[2], "01:00")))
@@ -1602,11 +1605,14 @@ def _reach_selftest(chk):
         said = {w_: words(wed_end, kb_[0], SESSION) for w_, kb_ in kbs.items()}
         got["day_again"] = reached_through("1D", ["A", "B", "C"])
         got["day_b"] = reached_through("1D", ["B"])
+        got["hour_d"] = reached_through("1h", ["A", "D"])
     finally:
         _p.ARCHIVE, _p.DERIVED, dq._load, XT.now_ns, XT.frozen, globals()["_held"], globals()["_live"] = real
     chk("THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07): at Thursday 05:00 Wednesday's day candle - its records asked 23:36, seen to 23:06 - is short of its end at "
-        "Thursday 00:00, so the day candles reach Tuesday's end; once Wednesday is asked again at 00:45 they reach its end; a name whose life ended Monday holds nothing back",
-        got.get("day") == end_of(week[1]) and got.get("day_again") == end_of(week[2]) and got.get("day_b") == end_of(week[2]), {k: XT.wall(v) for k, v in got.items()})
+        "Thursday 00:00, so the day candles reach Tuesday's end; once Wednesday is asked again at 00:45 they reach its end; a name whose life ended Monday holds nothing back - "
+        "one that still holds its ticker neither (2026-11-10: the hour candles of a living name beside one whose life ended Monday reach as far as the living one's alone)",
+        got.get("day") == end_of(week[1]) and got.get("day_again") == end_of(week[2]) and got.get("day_b") == end_of(week[2])
+        and got.get("hour_d") is not None and got.get("hour_d") == got.get("hour"), {k: XT.wall(v) for k, v in got.items()})
     chk("THE TWO WORDS, FROM THE ONE FACT (2026-11-09): Wednesday's day candle in the session - at 14:00 forming, not whole; at 20:30, "
         "past its last trade and seen past it (asked 23:36), neither; at Thursday 00:10, its end passed but its records seen only to 23:06, neither - what the "
         "market's data reaches is held there, not the day begun since; once asked again at 00:45, seen past its end: whole; on Friday at 10:00, Friday nothing asked and "
@@ -1633,8 +1639,9 @@ def _selftest():
         fails.append(name) if not cond else None
         print(("PASS " if cond else "FAIL "), name, "" if cond else "  -- %s" % (note,))
     # LABEL STRETCHES (2026-09-22): a joined record asks each stretch under the label it carried; an ended one stops at its end
-    fake = {"by_t": {"AA": {"t": "AA", "label": "AA", "holder": True, "labels": [["AX0", "2019-01-02", "2021-01-25"], ["AA", "2021-01-26", "2026-09-18"]]},
-                     "GP~2020": {"t": "GP~2020", "label": "GP", "holder": False, "labels": [["GP", "2018-01-02", "2020-11-25"]]}}}
+    fake = {"by_t": {"AA": {"t": "AA", "label": "AA", "holder": True, "labels": [["AX0", "2019-01-02", "2021-01-25"], ["AA", "2021-01-26", "2026-09-18"]], "life": [1, None]},
+                     "GP~2020": {"t": "GP~2020", "label": "GP", "holder": False, "labels": [["GP", "2018-01-02", "2020-11-25"]], "life": [1, 2]},
+                     "DD": {"t": "DD", "label": "DD", "holder": True, "labels": [["DD", "2018-01-02", "2019-10-02"]], "life": [1, 2]}}}
     chk("label stretches: a range across a rename is asked in two parts, each under its own label", label_stretches("AA", "2021-01-20", "2021-02-01", fake) == [("AX0", "2021-01-20", "2021-01-25"), ("AA", "2021-01-26", "2021-02-01")])
     # THE CLOCK OF A SERIES (2026-10-13): the wall clock for a living security and for a series that is no security; the end of its life for an ended one
     world = {"by_t": {"LIVE": {"t": "LIVE", "life": [1_000_000_000_000_000_000, None]}, "GONE": {"t": "GONE", "life": [1_000_000_000_000_000_000, 1_700_000_000_000_000_000]}}}
@@ -1650,6 +1657,10 @@ def _selftest():
         label_stretches("AA", "2018-06-01", "2019-03-01", fake) == [("AX0", "2019-01-02", "2019-03-01")] and label_stretches("AA", None, "2019-03-01", fake) == [("AX0", "2019-01-02", "2019-03-01")]
         and label_stretches("AA", "2018-06-01", "2018-12-31", fake) == [])
     chk("label stretches: the last label of a security that holds its ticker runs past the dataset's last session (today's bars are its own)", label_stretches("AA", "2026-09-01", "2026-12-31", fake) == [("AA", "2026-09-01", "2026-12-31")])
+    chk("label stretches: A LIFE THAT ENDED ENDS ITS LABELS (2026-11-10, AABA delisted in 2019 still holding its ticker, read as alive on Monday): a security that holds its ticker "
+        "but whose life ended is asked under its label up to its end, never past it; a range after its end asks nothing",
+        label_stretches("DD", "2019-09-01", "2026-12-31", fake) == [("DD", "2019-09-01", "2019-10-02")] and label_stretches("DD", "2026-11-05", "2026-11-09", fake) == [],
+        (label_stretches("DD", "2019-09-01", "2026-12-31", fake), label_stretches("DD", "2026-11-05", "2026-11-09", fake)))
     chk("label stretches: a security whose ticker another took is asked under its old label and never past its end; a range after its end asks nothing", label_stretches("GP~2020", "2020-11-01", "2021-06-01", fake) == [("GP", "2020-11-01", "2020-11-25")] and label_stretches("GP~2020", "2021-01-01", "2021-06-01", fake) == [])
     _accessor_selftest(chk)                                 # THE ONE ACCESSOR (2026-10-11): candles of every size, one path
     try:
