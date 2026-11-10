@@ -271,9 +271,9 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
     held = cstore.market_state("1D", store)["held"]
     newest, cal = max(held, default=None), XT.Calendar.xnys()
 
-    def trades_now(t):                                                # its newest candle is in the store's newest session
+    def trades_now(t):                                                # its newest candle is in the store's newest session: the day its start falls in (the one rule - its end is the next day's 00:00)
         rows = cstore.read_ints("1D", t.replace("-", "."), store)
-        return len(rows) > 0 and cal.session_of(int(rows[-1, cstore.FIELDS.index("end")]))[0] == newest
+        return len(rows) > 0 and cal.session_of(int(rows[-1, cstore.FIELDS.index("start")]))[0] == newest
     present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json") and not f.startswith("_")} if ref.exists() else set()   # the index is bookkeeping, not a record
     replies = arc.market_replies(places(root)[0], cal)                # THE MARKET'S WHOLE REPLY OF THE NEWEST SESSION THE ARCHIVE HOLDS: the securities it lists traded in it
     traded = arc.market_entries(max(replies), places(root)[0], cal) if replies else set()

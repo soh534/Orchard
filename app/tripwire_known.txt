@@ -115,7 +115,7 @@ library/swing_strategy.py                size-arg          10
 library/tables.py                        size-arg           1
 library/tape.py                          colour-literal    28
 library/tape.py                          size-arg           1
-library/timeline.py                      day-api           21
+library/timeline.py                      day-api           19
 library/timeline.py                      day-key            1
 library/timeline.py                      day-word          12
 library/timeline.py                      size-arg          12

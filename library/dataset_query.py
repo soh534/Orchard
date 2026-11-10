@@ -301,7 +301,7 @@ def _cut_as_before(full, t):
     H = int(np.searchsorted(_slot_closes(full), t, side="right")) - 1   # THE SESSIONS CLOSED BY t (2026-10-26): a trading day's facts are known at its close, not at its slot's end (midnight) - as of a session's close the world held everything but that session
     if H < 0:
         raise ValueError("no session closed by %s: the world holds nothing as of then" % XT.wall(t))
-    t_lab = XT.wall(t - 1)[:10]                              # the day an open stretch is cut at, as a label - once per cut, not once per record (2026-10-29)
+    t_lab = XT.Calendar.xnys().session_of(t - 1)[0]          # the day an open stretch is cut at, as a label - once per cut, not once per record (2026-10-29); the calendar's one rule (2026-11-11)
     es = _cache(full, "earn_sorted")                         # whether a record's releases are in order (checked once per record per world): cut by bisection then
     recs = []
     for m in full["recs"]:

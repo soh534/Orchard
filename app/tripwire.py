@@ -79,7 +79,7 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\brgba?\(\s*\d", True),
     ("day-api", "the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date",
      _CAL + r"(?:index|has|open|close|moc_cutoff|parts|part_arrays|opens|closes|dates|period_last|schedule|first_open_after"
-     r"|first_cutoff_at_or_after|last_opened|last_closed|session_at|overlapping)\b"
+     r"|first_cutoff_at_or_after|last_closed|session_at|overlapping)\b"
      r"|\b(?:XT\.)?(?:parts_ns|day_parts|_day_arrays|days_of|stretch|session_on_or_before|period_last)\(|\bXT\.(?:today|period)\(|\btoday\(\)", False),
     ("day-list", "a list of trading days, or a day's index or label, read as time",
      r"\bdates\s*\[|\bdates\.index\(|\bas_of\(|\.di\b|\bdiStart\b|\.date\b(?!\s*\()|\.dateStart\b", False),

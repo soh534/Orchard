@@ -425,6 +425,7 @@ class Struct:
             self.closes = np.concatenate([np.full((c0.shape[0], 1), np.nan), c0], axis=1)
         self._facts = facts
         self._key = None
+        self._reads = {}                                              # the measure stretches this structure has read: (am, bm, res, ids) -> the matrix (_over)
 
     @property
     def key(self):
@@ -452,9 +453,20 @@ class Struct:
 
     def _over(self, am, bm, res, ids=None):
         """The matrix of this set (or of the named ids, their own cells) over the measure stretch [am, bm) at `res` with the candle
-        before it; a rig's own matrix."""
+        before it; a rig's own matrix. A STRUCTURE READS A MEASURE STRETCH ONCE (2026-11-11, the tree's 114 s at the open: group_scores
+        measured each of 105 territories through here and each read the whole set's matrix again - a candle under way kept by no reply was
+        read 105 times in one ask, 55,335 store reads, and could have been 105 versions of the newest candle): the first read is kept on
+        the structure, and every territory, root or leaf, takes its rows from that one matrix. A structure lives as long as the ask that
+        made it, so the next ask reads the session under way afresh."""
         if self.hand:
             return self.M
+        key = (int(am), int(bm), res, tuple(ids) if ids is not None else None)
+        got = self._reads.get(key)
+        if got is None:
+            got = self._reads[key] = self._read(am, bm, res, ids)
+        return got
+
+    def _read(self, am, bm, res, ids):
         import exchange_time as XT
         import world as _world
         cal = XT.Calendar.xnys()
@@ -1048,6 +1060,56 @@ def _selftest():
         abs(gs[abc[0]["id"]] - _composite_ret(CL3)) < 1e-12 and abs(gs[abc[0]["id"]] - (by_hand - 1.0)) < 1e-9 and gs.get(root["id"]) is not None and CL3.shape == (3, 11))
     chk("a metric with no territory meaning -> _undef (honest, never a member-sum pretend)", group_scores(S0, "tree", "price", am10, bm10).get("_undef") is True)
     chk("A TERRITORY TAKES A SAVED LINE AS THE LINE SAYS: a CMF box is a mean over its members, as every rate is; net flow a sum; a measure with code of its own has no meaning by this rule", (_take_of("cmf"), _take_of("netflow"), _take_of("price")) == ("mean", "sum", None) and _take_of("dollarvol") == "sum", str((_take_of("cmf"), _take_of("netflow"), _take_of("price"))))
+    # the groups read ended candles), AND A STRUCTURE READS A MEASURE STRETCH ONCE AN ASK (2026-11-11, the tree's 114 s at the open: each
+    # of 105 territories read the whole set's matrix again). The rig's last trading day is the session under way; the world is read
+    # through the one accessor (world.matrix - here the rig's prices, the newest candle's close moving with the moment), every read counted.
+    import world as _wd
+    import exchange_time as _XTl
+    calL = _XTl.Calendar.xnys()
+    s_live, e_live = int(RM.starts[N - 1]), int(RM.ends[N - 1])
+    move = lambda t: 1.0 + 0.1 * (t - s_live) / (e_live - s_live)        # the candle under way, as it stands at the moment t
+    namesL, pxL = [s["t"] for s in U["stocks"]], [list(s["px"]) for s in U["stocks"]]
+    readsL = []
+
+    def matL(ds, kind, floor, res, a, b, parts, ids=None, flow=False):
+        readsL.append((int(a), int(b)))
+        j0, j1 = int(np.searchsorted(RM.starts, a, side="left")), int(np.searchsorted(RM.starts, b, side="left"))
+        px = [p[j0:j1] for p in pxL]
+        if j1 == N and b < e_live:
+            px = [p[:-1] + [None if p[-1] is None else p[-1] * move(b)] for p in px]
+        return _rig_matrix(namesL, px, U["dates"][j0:j1])
+    worldL = {"by_t": {s["t"]: {"sector": s.get("sector"), "shares": s.get("shares")} for s in U["stocks"]}}
+    was = (_wd.matrix, _c.known_by, dq.world_at)
+    _wd.matrix, _c.known_by, dq.world_at = matL, (lambda t: (int(t), None)), (lambda t: worldL)
+    try:
+        t1, t2 = s_live + (e_live - s_live) * 3 // 10, s_live + (e_live - s_live) * 7 // 10   # two moments of the session under way
+        S1, S2 = Struct("rig", 0.0, S0.res, 60, t1), Struct("rig", 0.0, S0.res, 60, t2)
+        ended = int(_XTl.ended_by(calL, t1, S0.res, S1.parts)[1])
+        terrL = _territories(S1, "tree")
+        groups_still = S1.key == S2.key and terrL == _territories(S2, "tree") and S1.end == S2.end == ended == int(RM.ends[N - 2])
+        rootL = world_tree(S1)["root"]["id"]
+        _GS.clear()
+        del readsL[:]
+        g1 = group_scores(S1, "tree", "return", s_live, t1)
+        reads1 = list(readsL)
+        g2 = group_scores(S2, "tree", "return", s_live, t2)
+        e_am = int(RM.starts[N - 2])
+        del readsL[:]
+        z1 = group_scores(S1, "tree", "return", e_am, ended)
+        _GS.clear()
+        z2 = group_scores(S2, "tree", "return", e_am, ended)
+        size_reads = list(readsL)
+    finally:
+        _wd.matrix, _c.known_by, dq.world_at = was
+    pxRoot = [pxL[namesL.index(t)] for t in terrL[rootL]]                  # the root's members: every name the structure measures
+    by_hand = lambda t: float(np.mean([p[N - 1] * move(t) / p[N - 2] - 1.0 for p in pxRoot if p[N - 1] is not None and p[N - 2] is not None]))
+    chk("ONLY THE COLOUR FOLLOWS THE SESSION UNDER WAY: at two moments of one session under way the groups are one (the structure's key, its territories, its last candle - the one ended before the session), the colour moves with the moment (every territory's return over the candle under way as it stands; the root's the composite by hand at each)",
+        groups_still and g1.get(rootL) is not None and g1[rootL] != g2[rootL] and abs(g1[rootL] - by_hand(t1)) < 1e-12 and abs(g2[rootL] - by_hand(t2)) < 1e-12,
+        str((groups_still, g1.get(rootL), g2.get(rootL), by_hand(t1), by_hand(t2))))
+    chk("...AND THE SIZE DOES NOT: a measure asked as of the end of the last candle ended by the moment (the page's endedBy, the calendar's ended_by) reads nothing past that end, and says the same at both moments",
+        z1 == z2 and len(size_reads) > 0 and all(b_ == ended for _a, b_ in size_reads), str((size_reads, ended)))
+    chk("A STRUCTURE READS A MEASURE STRETCH ONCE AN ASK (2026-11-11, the tree's 114 s at the open: 105 territories, 105 reads of the set): every territory's colour, root to leaf, from one read of the set over the candle under way",
+        len(terrL) > 2 and len(reads1) == 1 and reads1[0][1] == t1, str((len(terrL), reads1)))
     # (1c) the medoid rule by construction: 3 names where X correlates 0.9 with both others and they 0.5 with each other
     Cx = np.array([[1, .9, .9], [.9, 1, .5], [.9, .5, 1]])
     chk("medoid = the member with the highest mean corr (X), avg 0.9", _medoid([1, 0, 2], Cx) == (0, 0.9))

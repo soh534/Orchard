@@ -246,7 +246,7 @@ class Basket(S.Strategy):
             tr["cash"] += q * px
             if tr["owned"][n] <= 1e-15:
                 del tr["owned"][n]
-        tr["moved"] = (XT.wall(f["session"])[:10], int(f["t"]))      # the session its fills came in, and their moment
+        tr["moved"] = (XT.Calendar.xnys().session_of(f["session"])[0], int(f["t"]))   # the session its fills came in (the calendar's one rule), and their moment
 
     def _last_close(self, door, n):
         """A MEMBER'S PRICE AT THE DECISION (2026-11-04): a decision stands at the moment a candle ends, so its price is the close of its candle of that size ending at or before now; None before its first."""
