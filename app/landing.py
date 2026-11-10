@@ -691,6 +691,31 @@ def _selftest():
             "text/event-stream" in said2 and until(lambda: lives_of(port_a) == 2), (said2[:200], lives_of(port_a)))
         life1.close()
         chk("...and then lets the first go: the old release counts one and stays, though it has left the port", until(lambda: lives_of(port_a) == 1) and srv_a.poll() is None, lives_of(port_a))
+        import serve as _sv                                                    # the leaving server's wait for a connection's first ask
+        time.sleep(max(0.0, t_left + _sv.FRESH_S - time.time()))               # the old release has left the port for longer than that wait
+
+        def reply_of(sock):
+            sock.settimeout(_sv.FRESH_S + 5)
+            got_ = b""
+            try:
+                while True:
+                    more_ = sock.recv(4096)
+                    if not more_:
+                        break
+                    got_ += more_
+            except OSError as ex:
+                got_ += repr(ex).encode()
+            sock.close()
+            return got_
+        silent = socket.create_connection(("127.0.0.1", port_a), timeout=10)   # a connection that never asks (a browser's spare)
+        t_silent = time.time()
+        late = socket.create_connection(("127.0.0.1", port_a), timeout=10)     # a relayed read's own connection, its ask sent a few of the sweep's turns after its accept
+        time.sleep(0.5)
+        late.sendall(b"GET /ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        got_late = reply_of(late)
+        got_silent, silent_s = reply_of(silent), time.time() - t_silent
+        chk("A RELEASE THAT HAS LEFT THE PORT WAITS FOR A CONNECTION'S FIRST ASK FROM THAT CONNECTION'S OWN ACCEPT: one accepted long after the leave and asked half a second later is answered, never closed with no reply (the release holding the port relayed that as 502 'compute child unreachable'); one that never asks is closed once that wait has passed",
+            got_late.startswith(b"HTTP/1.1 ") and got_silent == b"" and _sv.FRESH_S - 0.5 <= silent_s <= _sv.FRESH_S + 2, (got_late[:120], got_silent[:120], round(silent_s, 2)))
         s_a, s_b = page_ask("/nosuch-a", page_a), page_ask("/nosuch-b")
         s_x, s_w = page_ask("/nosuch-x", "a-page-no-release-serves"), page_ask("/saved", page_a, "POST")
         chk("THE DOOR: a read from the old release's page is answered by the old code, through the port a person uses; an ask no page made by the code answering a person; every reply names the page it should be on",

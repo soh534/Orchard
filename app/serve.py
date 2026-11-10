@@ -4214,11 +4214,11 @@ class _Server(http.server.ThreadingHTTPServer):
     request_queue_size = socket.SOMAXCONN
 
     def __init__(self, *a, **k):
-        self.conns = {}                                # connection -> None accepted and not yet asked, True an ask in flight, False kept idle (Handler): what a server leaving the port closes at once, and what it waits for
+        self.conns = {}                                # connection -> the moment it was accepted (monotonic) while its first ask is on its way, True an ask in flight, False kept idle (Handler): what a server leaving the port closes, and what it waits for
         super().__init__(*a, **k)
 
     def process_request(self, request, client_address):
-        self.conns[request] = None                     # accepted, its first ask on its way
+        self.conns[request] = time.monotonic()         # accepted, its first ask on its way: the wait for it is counted from here
         super().process_request(request, client_address)
 
     def shutdown_request(self, request):
@@ -4238,7 +4238,7 @@ _FRONT = {}
 _LEAVING = threading.Event()                   # this server has handed the port over
 _OWN = {}                                      # "server": this process's listener on its own port
 DRAIN_S = 600                                  # how long a server that has left the port waits for the asks in flight: a page's cancel ends its ask at once, so this bounds only what nobody cancels
-FRESH_S = 5.0                                  # how long it waits for the first ask on a connection it had accepted: closing one is a refusal the browser does not ask again, one kept idle it does
+FRESH_S = 5.0                                  # how long a server that has left the port waits for the first ask on a connection, from that connection's own accept: closing one is a refusal the browser does not ask again, one kept idle it does
 
 
 def _slo_note(wall, path, code=None):
@@ -4295,8 +4295,11 @@ def _front_open(port, shared=None):
 def _leave_port():
     """Another version holds the port now: stop accepting, tell each page's life held here to move, close the kept connections with no ask on them (a
     page's next ask opens one to the version that holds it), finish the asks in flight; and once no page of this release's own version lives (a life
-    reaching here, held or relayed) and it holds no page's stream, exit - with none, at once. Its pages' reads come relayed from the release answering
-    a person meanwhile; it writes nothing of the machine's (no page's write reaches it, a relayed ask is recorded where the page asked it)."""
+    reaching here, held or relayed) and it holds no page's stream, exit - with none, at once. Its pages' reads come relayed from the release holding
+    the port meanwhile; it writes nothing of the machine's (no page's write reaches it, a relayed ask is recorded where the page asked it). A CONNECTION
+    WAITS FOR ITS FIRST ASK FROM ITS OWN ACCEPT: every relayed read comes on a connection of its own, accepted after the leave, and is read a moment
+    after it is accepted - a wait counted from the leave's start closed each one caught between the two once FRESH_S had passed, and the release
+    holding the port relayed that as 502 'compute child unreachable'."""
     _LEAVING.set()
     front = _FRONT.pop("server", None)
     if front is not None:
@@ -4311,10 +4314,12 @@ def _leave_port():
     while True:
         fresh = False
         for srv in (front, _OWN.get("server")):
-            for conn, busy in list(srv.conns.items()) if srv is not None else ():
-                if busy is None and time.time() - t0 < FRESH_S:
-                    fresh = True
-                elif not busy:
+            for conn, state in list(srv.conns.items()) if srv is not None else ():
+                if state is True:
+                    continue                                                # an ask in flight: waited for
+                if state is not False and time.monotonic() - state < FRESH_S:
+                    fresh = True                                            # accepted, its first ask on its way
+                else:                                                       # kept idle, or accepted and silent for FRESH_S since its accept
                     try:
                         conn.shutdown(socket.SHUT_RDWR)
                     except OSError:
