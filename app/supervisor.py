@@ -66,7 +66,6 @@ PORT = 8700                                           # the status page (8771-87
 SERVER_PORT = 8770
 QUEUE = "queue/"                                      # THE MERGE QUEUE: origin's queue/<name> branches, landed one at a time, the oldest first (Code._from_queue)
 JUDGE_PORT = 8760
-SERVER_FAMILIES = (8750, 8755)                        # a version's own port and its compute children's after it: the one answering on one, the next beside it on the other
 DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
 CRASH_WAIT = 5.0
@@ -76,7 +75,7 @@ RELOAD_EXIT = 3                                       # a child's "code changed 
 ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
-             "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
+             "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
@@ -153,6 +152,15 @@ def kept_write(path, obj):
 
 def logs_dir():
     return LOCAL / "logs"
+
+
+def a_port():
+    """A port the system gives: a release's own (2026-11-10, item 11: as many releases run at once as pages need, so no pair of ports is theirs)."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
 
 
 def now_s():
@@ -734,21 +742,41 @@ SLO_OVER = 0.01
 SLO_MIN_ASKS = 20                                     # an hour with fewer asks says nothing of a percentage
 
 
+def disk_line():
+    """THE DISK LINE (2026-11-10, the third thing to make impossible: a release left alive while a page it served is open must not
+    pin old world files unseen): the free bytes of the machine's data disk, and the world files on it no release reads - a cube its json no longer names, a
+    membership no listed release's code reads - each held by some process's map (Windows refuses to remove a mapped file) or the next sweep's to take
+    (world.held_files). Measured that day: a process lets go of a map only when an ask makes it read the world again, or when it exits."""
+    try:
+        import world as _wd
+        held = _wd.held_files()
+        return {"free": shutil.disk_usage(str(paths.LOCAL)).free, "held": sum(b for _p, b in held), "files": [p.name for p, _b in sorted(held, key=lambda x: -x[1])[:6]]}
+    except Exception as ex:
+        return {"error": "the disk could not be read: %s: %s" % (type(ex).__name__, str(ex)[:200])}
+
+
 class Versions:
     """THE VERSION THAT ANSWERS A PERSON (2026-11-05, a landing a person never notices; app/landing.py says what it is). A version is a commit in a folder of its own that no pull ever moves, its server on its own ports,
     reading the machine's data and kept files. A green commit gets one beside the version answering; it is warmed; when it stands it takes the port a person uses and the one before it leaves. One that does not stand stays
-    out, and the alert says why. The server is kept across this supervisor's own restart (serving.json; it writes its own log and reads whose pid stands in supervisor.pid): its own file changing is no landing."""
+    out, and the alert says why. The server is kept across this supervisor's own restart (releases.json; it writes its own log and reads whose pid stands in supervisor.pid): its own file changing is no landing.
+    THE RELEASES ARE A SET (2026-11-10; library/releases.py): each on a port the system gives - the one answering a person, one warming
+    beside it, and each that has left the port while a page it served is open (it exits when the last such page goes, serve.py's _leave_port). This
+    supervisor is the set's one writer: a release is listed from its start with what it says it is (its page's version, its codes), the current one named,
+    and an exited one dropped with its folder. The judge of a warm stays on its own port (JUDGE_PORT)."""
 
     def __init__(self, live, log, sup_pid, front=SERVER_PORT, warm=None):
         self.live, self.log, self.sup_pid, self.front = Path(live), log, sup_pid, front
-        self.kept = sup_dir() / "serving.json"
+        self.kept = sup_dir() / "releases.json"
         self.held_kept = sup_dir() / "held.json"
         self.held = kept_read(self.held_kept, {}, log)  # sha -> {at, why}: a version that did not stand is not warmed again until /retry-landing or a new commit
         self.slower_kept = sup_dir() / "slower.json"
         self.slower = kept_read(self.slower_kept, {}, log)  # sha -> {at, asks}: what the version answering did with more of its own work than the one before it - an alert while it answers, never a hold
         self.children = []
         self.current, self.sha, self.port = None, None, None
-        self.retired = []                             # (the child, its folder): gone from the port, its folder removed once it has exited
+        self.retired = []                             # (the child, its folder, its port): gone from the port, its entry and its folder gone once it has exited
+        self.listed = {}                              # port -> {sha, page, pid, codes, at}: every release running, as releases.json holds them
+        self.folder_of = {}                           # port -> the folder that release runs from
+        self.set_lock = threading.Lock()
         self.warm_fn = warm if warm is not None else self._warm
         self.tail_at = None
 
@@ -791,30 +819,81 @@ class Versions:
         if child is self.current:
             self._serving()
 
+    def _write(self):
+        with self.set_lock:
+            kept_write(self.kept, {"current": self.port, "releases": {str(p): dict(r) for p, r in sorted(self.listed.items())}})
+
+    def _said(self, port):
+        """What a release says it is, at its start (serve.py's /landing?do=page): the version of the page it serves and the codes its kept files are made by."""
+        return landing._landing(port, "do=page")
+
+    def _list(self, child, sha, port, said=None):
+        said = self._said(port) if said is None else said
+        with self.set_lock:
+            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "codes": said["codes"], "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
+            self.folder_of[port] = Path(child.cwd).parent
+        self._write()
+
+    def _unlist(self, port):
+        with self.set_lock:
+            gone = self.listed.pop(port, None)
+            self.folder_of.pop(port, None)
+        if gone is not None:
+            self._write()
+
     def _serving(self):
-        kept_write(self.kept, {"sha": self.sha, "port": self.port, "pid": self.current.pid})
+        """The release answering a person has started (a machine's first start, or again after a crash): listed once it answers, as it says it is."""
+        ch, sha, port = self.current, self.sha, self.port
+
+        def listed_once_up():
+            try:
+                self._wait_up(port)
+                self._list(ch, sha, port)
+            except Exception as ex:
+                self.log.write("the release answering could not be listed: %s: %s" % (type(ex).__name__, str(ex)[:200]))
+        threading.Thread(target=listed_once_up, name="the release listed", daemon=True).start()
 
     def first(self, head):
-        """The server at this supervisor's start: the one still answering, whichever version it is (the code duty brings it up to the checkout); else started from the commit's own folder."""
-        was = kept_read(self.kept, {}, self.log)
-        if was.get("pid") and pid_alive(was["pid"]) and port_answers(was["port"]):
-            self.sha, self.port = was["sha"], was["port"]
+        """The server at this supervisor's start: the release holding the port a person uses, whichever version it is - asked there what it is (its own port, its commit,
+        its process), so nothing kept is trusted for it; the code duty brings it up to the checkout. Else the head started from its own folder. Every other release
+        of the set still running (it had left the port while a page it served stayed open) is found too, and goes when it exits."""
+        try:
+            who = landing._landing(self.front, "do=page")
+        except (OSError, ValueError, KeyError):
+            who = None                                  # nobody holds the port, or no release does
+        if who is not None:
+            self.sha, self.port = who["commit"], who["port"]
             self.current = self.child(self.sha, self.port, True)
-            self.current.found(was["pid"])
+            self.current.found(who["pid"])
+            self._list(self.current, self.sha, self.port, said=who)
             try:
                 landing._landing(self.port, "do=foreground")
             except OSError as ex:
                 self.log.write("the release found could not be told it answers a person: %s" % ex)
         else:
-            self.sha, self.port = head, SERVER_FAMILIES[0]
+            self.sha, self.port = head, a_port()
             self.current = self.child(head, self.port, True)
+        was = kept_read(self.kept, {}, self.log)
+        for p, r in (was.get("releases") or {}).items():
+            p = int(p)
+            if p != self.port and r.get("pid") and pid_alive(r["pid"]) and port_answers(p):
+                ch = self.child(r["sha"], p, False)
+                ch.found(r["pid"])
+                self.retired.append((ch, Path(ch.cwd).parent, p))
+                with self.set_lock:
+                    self.listed[p] = r
+                    self.folder_of[p] = Path(ch.cwd).parent
+        self._write()
         self._sweep_folders()
         threading.Thread(target=self._tail, name="the server's log, narrated", daemon=True).start()
         return self.current
 
     def _sweep_folders(self):
+        """Every version folder no running release reads goes (one that has left the port reads its own while a page it served is open)."""
+        with self.set_lock:
+            keep = {Path(self.current.cwd).parent} | set(self.folder_of.values()) | {Path(d) for _c, d, _p in self.retired}
         for d in (sup_dir() / "versions").glob("*"):
-            if d != Path(self.current.cwd).parent:
+            if d not in keep:
                 self._remove_folder(d)
 
     def _tail(self):
@@ -876,16 +955,17 @@ class Versions:
         glog = Log("gate")
         t0 = time.time()
         glog.write("%s: a version beside the one answering (%s)" % (sha[:7], (self.sha or "none")[:7]))
-        nxt, d, judge = None, None, None
+        nxt, d, judge, port = None, None, None, None
         try:
             d = self.folder(sha)
             self._provision(d)
-            port = SERVER_FAMILIES[1] if self.port == SERVER_FAMILIES[0] else SERVER_FAMILIES[0]
+            port = a_port()
             nxt = self.child(sha, port, False)
             nxt.start()
             judge = self.child(self.sha, JUDGE_PORT, False)
             judge.start()
             self._wait_up(port)
+            self._list(nxt, sha, port)                       # listed from its start: no sweep takes what it makes while it warms
             self._wait_up(JUDGE_PORT)
             verdict = self.warm_fn(d, port, JUDGE_PORT, glog)
             if verdict["ready"]:
@@ -898,12 +978,14 @@ class Versions:
         if not verdict["ready"]:
             if nxt is not None:
                 nxt.stop()
+            if port is not None:
+                self._unlist(port)
             self.held[sha] = {"at": now_s(), "why": verdict["why"]}
             kept_write(self.held_kept, self.held)
             glog.write("%s STAYS OUT, the version answering stays: %s" % (sha[:7], verdict["why"]))
             self.log.write("landing held %s: %s" % (sha[:7], verdict["why"]))
             if d is not None:
-                self.retired.append((nxt, d))
+                self.retired.append((nxt, d, port))
             return False
         old, old_port, old_sha = self.current, self.port, self.sha
         nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself, in the foreground
@@ -911,9 +993,9 @@ class Versions:
         nxt.blocked = old.blocked
         self.children[self.children.index(old)] = nxt
         self.current, self.sha, self.port = nxt, sha, port
-        self._serving()
-        landing.leave(old_port)
-        self.retired.append((old, Path(old.cwd).parent))
+        self._write()
+        landing.leave(old_port)                        # the old one leaves the port and lives while a page it served is open
+        self.retired.append((old, Path(old.cwd).parent, old_port))
         self.slower = {sha: {"at": now_s(), "asks": verdict["slower"]}} if verdict.get("slower") else {}
         kept_write(self.slower_kept, self.slower)
         self._release_notes(sha, old_sha, time.time() - t0, verdict)
@@ -933,18 +1015,26 @@ class Versions:
             self.log.write("release notes not written: %s" % ex)
 
     def tick(self):
-        """A version that has left: its folder goes once it has exited."""
-        for ch, d in list(self.retired):
-            if ch is None or not ch.alive():
-                if self._remove_folder(d):
-                    self.retired.remove((ch, d))
+        """A release that has left: once it has exited, its entry goes from the set and its folder with it - a folder another running release reads stays."""
+        for ent in list(self.retired):
+            ch, d, port = ent
+            if ch is not None and ch.alive():
+                continue
+            if port is not None:
+                self._unlist(port)
+            with self.set_lock:
+                read = Path(d) in set(self.folder_of.values()) or Path(d) == Path(self.current.cwd).parent
+            if read or self._remove_folder(d):
+                self.retired.remove(ent)
 
     def status(self):
         try:
             notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()[-5:]]
         except (OSError, ValueError):
             notes = []
-        return {"sha": self.sha, "port": self.port, "held": self.held, "leaving": len(self.retired), "releases": notes}
+        with self.set_lock:
+            running = {str(p): {"sha": r["sha"][:12], "page": r.get("page")} for p, r in sorted(self.listed.items())}
+        return {"sha": self.sha, "port": self.port, "held": self.held, "leaving": len(self.retired), "running": running, "releases": notes}
 
 
 # ---- the code duty --------------------------------------------------------------------------------------------------------------
@@ -1416,6 +1506,7 @@ class Supervisor:
         self.gw_last = 0.0
         self.gateway = None
         self.books = []
+        self.disk = {}
         self.own_hash = self._own_hash()
         self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its own file changed after a landed pull; a /restart asked)
         self.probe_busy = False
@@ -1478,6 +1569,7 @@ class Supervisor:
                 except Exception as ex:
                     books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
         self.books = books
+        self.disk = disk_line()
 
     @staticmethod
     def what_next(key, text):
@@ -1487,7 +1579,7 @@ class Supervisor:
         if key.startswith("queue ") and key.endswith(" does not apply"):
             return "Rebase that work on origin/main, resolve the files named, prove it again and push it to the same queue branch; the queue takes it once its tip moves."
         if key == "probe failing":
-            return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and serving.json; the release before it is in .local/supervisor/versions while it soaks."
+            return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and releases.json; the release before it is in .local/supervisor/versions while it soaks."
         if key == "service level missed":
             return "The asks are slow: read the [ask] lines over 3 s in server.log for what they spent (cpu, blocked, rest, beside) and what ran beside them; the slowest is named above."
         if key.startswith("landed slower "):
@@ -1610,7 +1702,9 @@ class Supervisor:
         gate = ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else ("gate running" if c.get("origin") and c.get("origin") != c.get("head") else "no gate pending")
         kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
         gw = st.get("gateway") or {}
-        return trader_phrase(st.get("trader")) + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
+        dk = st.get("disk") or {}
+        disk = ("disk %.0f GB free, %.1f GB of world files no release reads" % (dk["free"] / 1e9, dk["held"] / 1e9)) if "free" in dk else ("disk: %s" % dk.get("error", "not read yet"))
+        return trader_phrase(st.get("trader")) + " · " + disk + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
                                                                           gw.get("word") or "?", ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
 
     def build_status(self, active):
@@ -1619,7 +1713,7 @@ class Supervisor:
                              "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
-              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
+              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
         with self.lock:
             self.status = st
         try:
@@ -1761,6 +1855,7 @@ function render(d) {
     `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
   const gw = d.gateway;
   document.getElementById("side").innerHTML =
+    `<div><span class="k">disk</span> ${d.disk && d.disk.free != null ? (d.disk.free / 1e9).toFixed(0) + ' GB free · ' + (d.disk.held / 1e9).toFixed(1) + ' GB of world files no release reads' + (d.disk.files && d.disk.files.length ? ' <small>' + esc(d.disk.files.join(", ")) + '</small>' : '') : esc((d.disk || {}).error || 'not read yet')}</div>` +
     `<div><span class="k">IBKR session</span> ${gw ? '<span class="' + (gw.authenticated ? 'ok' : (gw.up ? 'warn' : 'bad')) + '">' + esc(gw.word || '?') + '</span>' + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
     `<div><span class="k">trader</span> ${d.trader ? ((d.trader.stale ? '<span class="bad">SILENT - last round ' : '<span class="ok">round ') + esc(d.trader.phase) + ' ' + ago(d.trader.age_s) + ' ago</span> · ' + esc(d.trader.t || '-') + ' · ' + esc(Object.entries(d.trader.books || {}).filter(([k, v]) => !k.endsWith(':sync') || v).map(([k, v]) => k + ' ' + v).join(', ') || 'nothing to say')) : '<span class="warn">no round yet</span>'}</div>` +
     (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");
@@ -1944,7 +2039,7 @@ def _probe_rig(check, tmp):
 
 def _versions_rig(check, tmp, py):
     """A LANDING A PERSON NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
-    said = []
+    said, made = [], {}
     was_hand, was_leave = landing.hand_over, landing.leave
     landing.hand_over = lambda old, new, front: said.append(("hand", old, new, front))
     landing.leave = lambda old: said.append(("leave", old))
@@ -1954,9 +2049,6 @@ def _versions_rig(check, tmp, py):
             d = tmp / "hand" / sha
             (d / "app").mkdir(parents=True, exist_ok=True)
             return d
-
-        def child(self, sha, port, front):
-            return Child("server", [py, "-c", "import time; time.sleep(120)"], cwd=self.folder(sha) / "app", own_log=True, on_start=self._started)
 
         def _provision(self, d):
             said.append(("provision", Path(d).name))
@@ -1968,6 +2060,14 @@ def _versions_rig(check, tmp, py):
             said.append(("removed", Path(d).name))
             return True
 
+        def child(self, sha, port, front):
+            ch = Child("server", [py, "-c", "import time; time.sleep(120)"], cwd=self.folder(sha) / "app", own_log=True, on_start=self._started)
+            made[port] = ch
+            return ch
+
+        def _said(self, port):
+            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid}
+
     def warm(d, port, old_port, glog):
         said.append(("warm", Path(d).name, port, old_port))
         return verdicts[Path(d).name]
@@ -1975,32 +2075,51 @@ def _versions_rig(check, tmp, py):
     verdicts = {"bbb": {"ready": True, "passes": 1}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"},
                 "ddd": {"ready": True, "passes": 1, "slower": ["mix 'the frontier': 3.2 s, the old one 2.6 s; its own work 2.59 s at the least, the old one's 2.44 s at the most"]}}
     v = Hand(tmp, Log("rig"), 1, warm=warm)
-    old = v.child("aaa", SERVER_FAMILIES[0], True)
-    v.current, v.sha, v.port = old, "aaa", SERVER_FAMILIES[0]
+    port_a = a_port()
+    old = v.child("aaa", port_a, True)
     old.start()
+    v.current, v.sha, v.port = old, "aaa", port_a
+    v._list(old, "aaa", port_a)
     v.children = [old]
     try:
         check("a commit already answering asks nothing", v.stand("aaa") and not said)
         stood = v.stand("bbb")
         names = [s[0] for s in said]
         new = v.children[0]
-        check("A GREEN COMMIT: its folder, its server beside the one answering, the warm, the port handed, the old one told to leave, in that order; the new one is the child now and a crash of it binds the port",
-              stood and names == ["provision", "up", "up", "warm", "hand", "leave"] and said[1:3] == [("up", SERVER_FAMILIES[1]), ("up", JUDGE_PORT)] and said[3] == ("warm", "bbb", SERVER_FAMILIES[1], JUDGE_PORT) and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)]
-              and v.sha == "bbb" and v.port == SERVER_FAMILIES[1], said)
-        check("the version answering is kept on disk, so the next supervisor finds it", fileio.read_json(v.kept) == {"sha": "bbb", "port": SERVER_FAMILIES[1], "pid": new.pid})
+        port_b = v.port
+        check("A GREEN COMMIT: its folder, its server beside the one answering on a port the system gave, the warm, the port handed, the old one told to leave, in that order; the new one is the child now and a crash of it binds the port",
+              stood and names == ["provision", "up", "up", "warm", "hand", "leave"] and said[1:3] == [("up", port_b), ("up", JUDGE_PORT)] and said[3] == ("warm", "bbb", port_b, JUDGE_PORT) and port_b not in (port_a, JUDGE_PORT)
+              and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)] and v.sha == "bbb", said)
+        rel_ = fileio.read_json(v.kept)
+        rb_ = rel_["releases"].get(str(port_b)) or {}
+        check("THE RELEASES ARE A SET, KEPT ON DISK so the next supervisor finds them (2026-11-10): the new one answering, listed with what it said it is "
+              "(its page's version, its codes) and the process; the old one still listed while it runs",
+              rel_["current"] == port_b and rb_.get("sha") == "bbb" and rb_.get("pid") == new.pid and rb_.get("page") == "page-%d" % port_b and rb_.get("codes") == {"members": "code-%d" % port_b}
+              and (rel_["releases"].get(str(port_a)) or {}).get("sha") == "aaa", rel_)
         notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
         check("THE OLD CODE'S JUDGE: the version answering started again on its own port for the comparison, and stopped after it; and THE RELEASE NOTES: what landed, from what, its warm",
               ("up", JUDGE_PORT) in said and notes[-1]["sha"] == "bbb" and notes[-1]["from"] == "aaa" and notes[-1]["warm"]["passes"] == 1 and v.status()["releases"][-1]["sha"] == "bbb", notes)
         v.tick()
-        check("the folder of the version that left stays while it runs", old.alive() and ("removed", "aaa") not in said)
+        check("the folder of the version that left stays while it runs, and its entry in the set", old.alive() and ("removed", "aaa") not in said and str(port_a) in fileio.read_json(v.kept)["releases"])
         old.stop()
         v.tick()
-        check("and goes once it has exited", ("removed", "aaa") in said and not v.retired)
+        check("and both go once it has exited", ("removed", "aaa") in said and not v.retired and str(port_a) not in fileio.read_json(v.kept)["releases"])
+        vers_ = sup_dir() / "versions"
+        for n_ in ("x", "y", "z"):
+            (vers_ / n_).mkdir(parents=True, exist_ok=True)
+        v.folder_of[1] = vers_ / "x"
+        v.retired.append((None, vers_ / "y", None))
+        said.clear()
+        v._sweep_folders()
+        v.folder_of.pop(1)
+        v.retired.pop()
+        check("THE FOLDER SWEEP KEEPS EVERY RUNNING RELEASE'S FOLDER (2026-11-10, item 11): a listed release's and one leaving stand, a folder no release reads goes",
+              said == [("removed", "z")], said)
         said.clear()
         stood = v.stand("ccc")
         nxt_stopped = v.retired and v.retired[-1][0] is not None and not v.retired[-1][0].alive()
-        check("A VERSION THAT DOES NOT STAND STAYS OUT: its server stopped, the port not asked of anyone, the one answering still the child", not stood and nxt_stopped and v.children[0] is new and new.alive() and v.sha == "bbb"
-              and [s[0] for s in said] == ["provision", "up", "up", "warm"], said)
+        check("A VERSION THAT DOES NOT STAND STAYS OUT: its server stopped, the port not asked of anyone, the one answering still the child, the set holding it alone", not stood and nxt_stopped and v.children[0] is new and new.alive() and v.sha == "bbb"
+              and [s[0] for s in said] == ["provision", "up", "up", "warm"] and set(fileio.read_json(v.kept)["releases"]) == {str(port_b)}, said)
         said.clear()
         check("...and is not warmed again each minute", not v.stand("ccc") and not said and fileio.read_json(v.held_kept)["ccc"]["why"].startswith("mix 'a'"))
         waiter = subprocess.Popen([py, str(Path(__file__).resolve()), "--wait-alert"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
@@ -2067,15 +2186,12 @@ def _versions_rig(check, tmp, py):
             ch.stop()
     # a real server, started by a process that then exits
     pidf = tmp / "supervisor.pid"
-    s_ = socket.socket()
-    s_.bind(("127.0.0.1", 0))
-    port_ = s_.getsockname()[1]
-    s_.close()
+    port_, front_ = a_port(), a_port()
     starter = ("import os, subprocess, sys\n"
                "open(%r, 'w').write(str(os.getpid()))\n"
-               "p = subprocess.Popen([sys.executable, %r, '%d', '--worker', '--compute-off'], cwd=%r, env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_SUP_FILE=%r, ORCHARD_LOG=%r, ORCHARD_LOCAL=%r), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
+               "p = subprocess.Popen([sys.executable, %r, '%d', '--worker', '--compute-off', '--front', '%d'], cwd=%r, env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_SUP_FILE=%r, ORCHARD_LOG=%r, ORCHARD_LOCAL=%r), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
                "creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)\n"
-               "print(p.pid)\n") % (str(pidf), str(HERE / "serve.py"), port_, str(HERE), str(pidf), str(tmp / "kept_server.log"), str(tmp / "kept_local"))
+               "print(p.pid)\n") % (str(pidf), str(HERE / "serve.py"), port_, front_, str(HERE), str(pidf), str(tmp / "kept_server.log"), str(tmp / "kept_local"))
     pid_ = int(subprocess.run([py, "-c", starter], capture_output=True, text=True, timeout=60).stdout.strip())
     t0 = time.time()
     while time.time() - t0 < 60 and not port_answers(port_):
@@ -2086,6 +2202,16 @@ def _versions_rig(check, tmp, py):
     found = Child("server", [py], cwd=tmp, own_log=True)
     found.found(pid_)
     check("the next supervisor finds it: alive under its pid", found.alive() and found.pid == pid_)
+
+    class Found(Versions):
+        def folder(self, sha):
+            return HERE.parent
+    v2 = Found(tmp, Log("rig"), 1, front=front_)
+    cur_ = v2.first("not-the-one-answering")
+    said_ = landing._landing(port_, "do=page")
+    check("THE NEXT SUPERVISOR ASKS THE PORT A PERSON USES WHICH RELEASE HOLDS IT (2026-11-10): its own port, its commit and its process as it says them, nothing kept trusted and nothing started; the set written",
+          v2.port == port_ and v2.sha == said_["commit"] and cur_.alive() and cur_.pid == said_["pid"] and fileio.read_json(v2.kept)["current"] == port_
+          and fileio.read_json(v2.kept)["releases"][str(port_)]["page"] == said_["page"], (v2.port, port_, v2.sha, said_))
     found.stop()
     t0 = time.time()
     while time.time() - t0 < 15 and port_answers(port_):

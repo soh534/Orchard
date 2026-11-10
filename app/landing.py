@@ -447,12 +447,14 @@ def _selftest():
             (d / sub).mkdir(parents=True)
             for f in (HERE.parent / sub).glob("*.py"):
                 shutil.copy2(f, d / sub / f.name)
-        for f in HERE.glob("*.html"):
+        for f in list(HERE.glob("*.html")) + list(HERE.glob("*.js")):
             shutil.copy2(f, d / "app" / f.name)
         shutil.copytree(HERE.parent / "library" / "data", d / "library" / "data", dirs_exist_ok=True)
         return d
 
     a_dir, b_dir = folder("a"), folder("b")
+    with open(b_dir / "app" / "index.html", "ab") as f_:
+        f_.write(b"\n<!-- another version of the page -->\n")                   # the new release serves another version of the page
     os.utime(b_dir / "library" / "paths.py", (1_700_000_000, 1_700_000_000))      # another version's code, by what the reply names
     front, port_a, port_b = free_ports(3)
     env = dict(os.environ, ORCHARD_LOCAL=str(td / "local"), PYTHONIOENCODING="utf-8")
@@ -476,6 +478,50 @@ def _selftest():
         code_a, code_b = ask(port_a, "/ping")[2], ask(port_b, "/ping")[2]
         chk("two versions, each reply naming its own", code_a and code_b and code_a != code_b, (code_a, code_b))
         chk("the port a person uses is the first one's", ask(front, "/ping")[2] == code_a)
+        rel_file = td / "local" / "supervisor" / "releases.json"
+
+        def set_releases(current):                     # the supervisor's set, as it writes it (whole, replaced)
+            rel_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_ = rel_file.with_suffix(".tmp")
+            tmp_.write_text(json.dumps({"current": current, "releases": {str(port_a): {"sha": "a", "page": page_a, "at": "1"}, str(port_b): {"sha": "b", "page": page_b, "at": "2"}}}), encoding="utf-8")
+            os.replace(tmp_, rel_file)
+
+        def life(page):
+            s_ = socket.create_connection(("127.0.0.1", front), timeout=10)
+            s_.sendall(("GET /life?orchard_page=%s HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n" % page).encode("ascii"))
+            got_ = b""
+            while b"retry:" not in got_:
+                more_ = s_.recv(4096)
+                if not more_:
+                    break
+                got_ += more_
+            return s_, got_.decode("latin-1")
+
+        def lives_of(port):
+            return _landing(port, "do=page")["lives"]
+
+        def until(cond, secs=10.0):
+            t_ = time.time()
+            while time.time() - t_ < secs:
+                if cond():
+                    return True
+                time.sleep(0.1)
+            return cond()
+
+        def page_ask(path, page=None, method="GET"):    # an ask as the page makes it: its version on it
+            c_ = http.client.HTTPConnection("127.0.0.1", front, timeout=30)
+            c_.request(method, path, body=b"{}" if method == "POST" else None, headers={"X-Orchard-Page": page} if page else {})
+            r_ = c_.getresponse()
+            body_ = r_.read()
+            c_.close()
+            return r_.status, r_.getheader("X-Orchard-Code"), r_.getheader("X-Orchard-Page-Current"), body_
+        page_a, page_b = _landing(port_a, "do=page")["page"], _landing(port_b, "do=page")["page"]
+        set_releases(port_a)
+        st_, _c, cur_, body_ = page_ask("/index.html?v=1")              # the page as it loads (the bare address is sent there)
+        chk("THE PAGE CARRIES ITS VERSION (2026-11-10): the hash of its files, stamped in the page and on its own scripts' addresses; every reply names the current one; another version's files another hash",
+            st_ == 200 and ('<meta name="orchard-page" content="%s">' % page_a) in body_.decode("utf-8") and ("core.js?orchard_page=%s" % page_a) in body_.decode("utf-8") and cur_ == page_a and page_a != page_b, (st_, cur_, page_a, page_b))
+        life1, said1 = life(page_a)
+        chk("A PAGE'S LIFE: one stream while it is open, counted by its release", said1.startswith("HTTP/1.1 200") and "text/event-stream" in said1 and until(lambda: lives_of(port_a) == 1), (said1[:200], lives_of(port_a)))
         replies, stop = [], threading.Event()
 
         def hammer():                                  # a new connection after another, as a page's asks: none may be refused, whatever the moment
@@ -498,10 +544,19 @@ def _selftest():
         time.sleep(0.5)
         chk("A RELEASE WAITS IN THE BACKGROUND AND TAKES THE FOREGROUND WITH THE PORT: below normal while it warmed, normal once it answers a person", class_was == 0x4000 and _class_of(pid_b) == 0x20, (hex(class_was), hex(_class_of(pid_b))))
         chk("both hold the port now: neither has gone", srv_a.poll() is None and srv_b.poll() is None)
+        set_releases(port_b)
         leave(port_a)
         t_left = time.time() + 0.5
         time.sleep(2.0)
         chk("the old server waits for the ask in flight", srv_a.poll() is None)
+        life1.settimeout(10)
+        moved = b""
+        while b"event: move" not in moved:
+            more = life1.recv(4096)
+            if not more:
+                break
+            moved += more
+        chk("A SERVER LEAVING THE PORT TELLS EACH PAGE'S LIFE IT HOLDS TO MOVE", b"event: move" in moved, moved[-200:])
         flying.sendall(b"hello")
         flying.settimeout(10)
         answer = b""
@@ -513,11 +568,29 @@ def _selftest():
         flying.close()
         head = answer.decode("latin-1").lower()
         chk("the ask in flight at the switch is answered by the code that took it, and says its connection ends", code_a.lower() in head and "connection: close" in head, head[:300])
+        life2, said2 = life(page_a)
+        chk("...the page opens its next life through the port a person uses: the release answering a person relays it to the one the page lives on, which counts both",
+            "text/event-stream" in said2 and until(lambda: lives_of(port_a) == 2), (said2[:200], lives_of(port_a)))
+        life1.close()
+        chk("...and then lets the first go: the old release counts one and stays, though it has left the port", until(lambda: lives_of(port_a) == 1) and srv_a.poll() is None, lives_of(port_a))
+        s_a, s_b = page_ask("/nosuch-a", page_a), page_ask("/nosuch-b")
+        s_x, s_w = page_ask("/nosuch-x", "a-page-no-release-serves"), page_ask("/saved", page_a, "POST")
+        chk("THE DOOR: a read from the old release's page is answered by the old code, through the port a person uses; an ask no page made by the code answering a person; every reply names the page it should be on",
+            s_a[1] == code_a and s_b[1] == code_b and s_a[2] == page_b and s_b[2] == page_b, (s_a[:3], s_b[:3]))
+        chk("...a page no release serves is told to reload (409), and so is a write from the old release's page: a release that has left the port makes no write",
+            s_x[0] == 409 and json.loads(s_x[3])["reload"] and s_w[0] == 409 and json.loads(s_w[3])["reload"], (s_x, s_w))
+        asks_log = td / "local" / "logs" / "asks.jsonl"
+        recs = [json.loads(x) for x in asks_log.read_text(encoding="utf-8").splitlines()] if asks_log.exists() else []
+        mine = [r for r in recs if r["path"].startswith("/nosuch-a")]
+        chk("ONE WRITER: the routed read is recorded once, where the page asked it, under the release that answered it - the old release wrote no line", len(mine) == 1 and mine[0]["code"] == "a", mine)
+        life2.close()
         for _ in range(100):
             if srv_a.poll() is not None:
                 break
             time.sleep(0.1)
-        chk("and then the old server exits, on its own, with nothing wrong", srv_a.poll() == 0, srv_a.poll())
+        chk("and then, its last page's life ended, the old server exits on its own with nothing wrong", srv_a.poll() == 0, srv_a.poll())
+        s_g = page_ask("/nosuch-a", page_a)
+        chk("A RELEASE THAT HAS GONE: a read from its page is told to reload (409), though the set still lists it", s_g[0] == 409 and json.loads(s_g[3])["reload"], s_g)
         time.sleep(0.5)
         stop.set()
         th.join(10)

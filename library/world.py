@@ -61,6 +61,7 @@ import paths
 import exchange_time as XT
 from paths import WORLD, fact_file
 import reference
+import releases
 
 SET = "@world"                                           # the world set: every security the store holds
 FIELDS = ("o", "h", "l", "c", "v", "vw", "n")            # the matrix's fields: the one accessor's columns (v in shares; n a count)
@@ -963,8 +964,9 @@ _MEMBERS_CODE = {}
 MEMBERS_READ = ("t", "holder", "label", "labels", "kind", "type", "sp", "first", "last", "row")   # what the membership rule reads of a record
 
 
-def _members_code():
-    """The code a membership is made by: the rule's functions, never the rest of the dataset's module (a function added to it made them all again, 27 s at the first menu ask, 2026-11-05)."""
+def members_code():
+    """The code a membership is made by: the rule's functions, never the rest of the dataset's module (a function added to it made them all again, 27 s at the first menu ask, 2026-11-05).
+    A release says it at its start (serve.py's /landing?do=page), so a sweep keeps the files of every release that runs (releases.codes)."""
     if "code" not in _MEMBERS_CODE:
         import kept
         _MEMBERS_CODE["code"] = kept.code_id(_members_made, follow=True, also=("world", "dataset_query"))
@@ -973,9 +975,9 @@ def _members_code():
 
 def _members_kept(ds, kind, floor):
     """A SET'S MEMBERSHIP, ONE FILE ON THE MACHINE (2026-11-04: 53 MB in every process per set, the world set 4.9 s and 666 MB of the cube's pages in each): uint8, records x kept days, mapped,
-    in KEPT/members under the hash of what it read - the cube's cells (its file, and what each row's digests hold at the last slot: a row laid again in place leaves the file's name as it was; a cube with no
+    in KEPT/members as kind~<its code>~<the hash of what it read> - the cube's cells (its file, and what each row's digests hold at the last slot: a row laid again in place leaves the file's name as it was; a cube with no
     digests is never written in place), what the rule reads of each record, the rule's code. A rebuild that moved none of them reads the same file; one
-    that did writes a new file beside it and the old one is swept once nothing maps it. A hand world (no cube file) works it out and keeps it in its own cache."""
+    that did writes a new file beside it, and the sweep keeps what every living code reads (_members_unread). A hand world (no cube file) works it out and keeps it in its own cache."""
     import dataset_query as dq
     import kept
     mx = ds["matrix"]
@@ -989,9 +991,10 @@ def _members_kept(ds, kind, floor):
         if mx.get("digests") is not None:
             h_read.update(np.asarray(mx["digests"][[m["row"] for m in ds["recs"] if m.get("row") is not None], len(mx["starts"]) - 1]).tobytes())
         read = cached["hash"] = h_read.hexdigest()
-    h = hashlib.blake2b((file_ + "|" + read + "|" + repr((kind, float(floor))) + "|" + _members_code()).encode("utf-8"), digest_size=8).hexdigest()
+    code = members_code()
+    h = hashlib.blake2b((file_ + "|" + read + "|" + repr((kind, float(floor))) + "|" + code).encode("utf-8"), digest_size=8).hexdigest()
     folder = paths.KEPT / "members"
-    p = folder / ("%s~%s.bin" % (str(kind), h))
+    p = folder / ("%s~%s~%s.bin" % (str(kind), code[:CODE_IN_NAME], h))
     shape = (len(ds["recs"]), len(mx["starts"]))
     if not p.exists():
         made = _members_made(ds, kind, floor)
@@ -1004,12 +1007,112 @@ def _members_kept(ds, kind, floor):
             if not p.exists():
                 raise
             tmp.unlink()
-        for old in sorted(folder.glob("%s~*.bin" % str(kind)), key=lambda f: f.stat().st_mtime)[:-2]:   # the newest two stand: two versions answer at once while one warms, neither deletes what the other reads
+        for old in _members_unread(folder, str(kind), releases.codes("members") | {code}):
             try:
                 old.unlink()
             except OSError:
-                pass
+                pass                                                             # a process maps it: Windows refuses, and the next sweep tries again
     return np.memmap(p, dtype=bool, mode="r", shape=shape)
+
+
+CODE_IN_NAME = 16                                                                # the characters of its code a membership's file name holds
+
+
+def _members_unread(folder, kind, living):
+    """THE MEMBERSHIP FILES NO LIVING CODE READS (2026-11-10: 'the newest two stand' took a file from a third release that still read
+    it - a release now lives while a page it served is open): of `kind`, each whose code is none of `living` (every listed release's, and the maker's own), and each
+    but the newest of a living code's (a world that code no longer reads). A name of the old form holds no code. -> [path]."""
+    mine = {c[:CODE_IN_NAME] for c in living}
+    out, by_code = [], {}
+    for f in folder.glob("%s~*.bin" % kind):
+        parts = f.name[:-len(".bin")].split("~")
+        if len(parts) != 3 or parts[1] not in mine:
+            out.append(f)
+            continue
+        try:
+            by_code.setdefault(parts[1], []).append((f.stat().st_mtime, f))
+        except FileNotFoundError:
+            pass
+    for files in by_code.values():
+        out += [f for _m, f in sorted(files)[:-1]]
+    return out
+
+
+_NAMED = Memo(cap=64)                                                            # (a matrix json, its time) -> the stem of the cube it names
+
+
+def held_files():
+    """WHAT THE DISK HOLDS THAT NO VERSION READS (2026-11-10: a release left alive while a page it served is open keeps the maps it made, and
+    Windows refuses to remove a mapped file however it is swept): the cube files beside each matrix json that it no longer names, and the membership files no listed
+    release's code reads - each held by a process's map, or the next sweep's to take. Measured that day: a process lets go of a map only when an ask makes it read the
+    world again, or when it exits; an idle one keeps what it mapped. -> [(path, bytes)]."""
+    out = []
+    for j in WORLD.glob("*/*.json"):
+        try:
+            key = (str(j), j.stat().st_mtime_ns)
+            keep = _NAMED.get(key)
+            if keep is None:
+                named = fileio.read_json(j).get("file")
+                keep = _NAMED.put(key, Path(named).stem if named else "")   # a json is read again only when it moves (the disk line asks every 15 s)
+        except (OSError, ValueError):
+            continue
+        out += [p for p in j.parent.glob(j.stem + "~*") if p.suffix in (".bin", ".cells") and p.stem != keep]
+    folder = paths.KEPT / "members"
+    if folder.exists():
+        living = releases.codes("members")
+        for kind in sorted({f.name.split("~")[0] for f in folder.glob("*~*.bin")}):
+            out += _members_unread(folder, kind, living)
+    sized = []
+    for p in out:
+        try:
+            sized.append((p, p.stat().st_size))
+        except FileNotFoundError:
+            pass
+    return sized
+
+
+def _members_sweep_selftest(chk):
+    """THE MEMBERSHIP SWEEP KEEPS EVERY LIVING CODE'S FILE: three releases' codes and a dead one, each with files of two worlds."""
+    import tempfile
+    td = Path(tempfile.mkdtemp(prefix="orchard-members-sweep-"))
+    try:
+        names = {}
+        for i, (code, h) in enumerate([("k1", "w1"), ("k1", "w2"), ("k2", "w2"), ("k3", "w1"), ("k3", "w2"), ("dead", "w2")]):
+            p = td / ("sp500~%s~%s.bin" % ((code * 20)[:CODE_IN_NAME], h))
+            p.write_bytes(b"x")
+            os.utime(p, (1_700_000_000 + i, 1_700_000_000 + i))
+            names[(code, h)] = p.name
+        (td / "sp500~0123456789abcdef.bin").write_bytes(b"x")                        # the old form, no code in its name
+        (td / ("sp500macro~%s~w2.bin" % ("k1" * 20)[:CODE_IN_NAME])).write_bytes(b"x")  # another kind is no file of this one
+        living = {"k1" * 20, "k2" * 20, "k3" * 20}
+        gone = sorted(f.name for f in _members_unread(td, "sp500", living))
+        want = sorted([names[("k1", "w1")], names[("k3", "w1")], names[("dead", "w2")], "sp500~0123456789abcdef.bin"])
+        chk("THE MEMBERSHIP SWEEP KEEPS WHAT EVERY LIVING CODE READS (2026-11-10, item 11): three releases' codes each keep their newest, a third release's file the old 'newest two' "
+            "took stands; a dead code's, an older world's and an old-form name go; another kind is not this kind's", gone == want, (gone, want))
+        old_rule = sorted(f.name for f in sorted(td.glob("sp500~*.bin"), key=lambda f: f.stat().st_mtime)[:-2])
+        chk("...and the old rule did take it (the rig's own check: newest two by time)", names[("k2", "w2")] in old_rule, old_rule)
+        g, kept_was, codes_was = globals(), paths.KEPT, releases.codes
+        world_was = g["WORLD"]
+        try:                                                                   # THE DISK LINE'S FILES: a world folder and a kept root by hand, the set's codes by hand
+            g["WORLD"], paths.KEPT = td / "world", td / "kept"
+            (td / "world" / "1-day").mkdir(parents=True)
+            (td / "kept" / "members").mkdir(parents=True)
+            fileio.write_json(td / "world" / "1-day" / "@universes.json", {"file": "@universes~new.bin"})
+            for n_ in ("@universes~new.bin", "@universes~new.cells", "@universes~old.bin", "@universes~old.cells", "@universes.lock"):
+                (td / "world" / "1-day" / n_).write_bytes(b"x" * 10)
+            for n_ in ("sp500~%s~w1.bin" % ("k1" * 20)[:CODE_IN_NAME], "sp500~%s~w2.bin" % ("k1" * 20)[:CODE_IN_NAME], "sp500~%s~w2.bin" % ("gone" * 10)[:CODE_IN_NAME]):
+                (td / "kept" / "members" / n_).write_bytes(b"y" * 7)
+            os.utime(td / "kept" / "members" / ("sp500~%s~w1.bin" % ("k1" * 20)[:CODE_IN_NAME]), (1_700_000_000, 1_700_000_000))
+            releases.codes = lambda name, at=None: {"k1" * 20} if name == "members" else set()
+            held = sorted((p_.name, n_) for p_, n_ in held_files())
+        finally:
+            g["WORLD"], paths.KEPT, releases.codes = world_was, kept_was, codes_was
+        want = sorted([("@universes~old.bin", 10), ("@universes~old.cells", 10), ("sp500~%s~w1.bin" % ("k1" * 20)[:CODE_IN_NAME], 7), ("sp500~%s~w2.bin" % ("gone" * 10)[:CODE_IN_NAME], 7)])
+        chk("WHAT THE DISK HOLDS THAT NO RELEASE READS (2026-11-10, item 11's third: the supervisor's disk line): a cube its json no longer names, an older world's membership of a "
+            "listed code and a membership of a code no release runs, each with its bytes; the cube named, the newest of a listed code and the lock are not", held == want, (held, want))
+    finally:
+        import shutil as _sh
+        _sh.rmtree(td, ignore_errors=True)
 
 
 def keep_members(log=print):
@@ -2452,14 +2555,19 @@ def _rig_selftest():
         finally:
             fileio.replace = replace_was
         chk("...TWO MAKERS OF ONE FILE: the loser's replace refused because the winner's file is mapped reads the winner's file, its name says what it read, and leaves no tmp behind; refused with no file there, the error travels", np.asarray(m_race).tolist() == [[True, True, True, False], [False, True, True, False]] and not race_left and race_raised, (np.asarray(m_race).tolist(), race_left, race_raised))
-        other_version = member_root / "members" / "sp500~the_other_version.bin"
-        other_version.write_bytes(b"x")
-        members_of(world_m(file_="@world~beside1.bin"), "sp500", 50e6)
-        stood = other_version.exists()
-        for k_ in range(2, 7):                                                 # a file just written can be refused for a moment on this machine (the gate met it): the next sweep takes it
-            if other_version.exists():
+        listed_ = member_root / "members" / ("sp500~%s~w0.bin" % ("k9" * 20)[:CODE_IN_NAME])
+        gone_ = member_root / "members" / ("sp500~%s~w0.bin" % ("zz" * 20)[:CODE_IN_NAME])
+        listed_.write_bytes(b"x")
+        gone_.write_bytes(b"x")
+        codes_was = releases.codes
+        releases.codes = lambda name, at=None: {"k9" * 20} if name == "members" else set()
+        try:
+            for k_ in range(1, 7):                                             # six new memberships; a file just written can be refused for a moment on this machine (the gate met it): the next sweep takes it
                 members_of(world_m(file_="@world~beside%d.bin" % k_), "sp500", 50e6)
-        chk("TWO VERSIONS ANSWER AT ONCE WHILE ONE WARMS: a new membership leaves the newest other standing, the next ones let it go", stood and not other_version.exists(), stood)
+        finally:
+            releases.codes = codes_was
+        chk("EVERY RELEASE THAT RUNS KEEPS ITS MEMBERSHIP (2026-11-10; it was 'two versions answer at once while one warms', and a third version's file went): "
+            "another listed release's file stands through six new memberships, a code no release runs goes", listed_.exists() and not gone_.exists(), (listed_.exists(), gone_.exists()))
     finally:
         paths.KEPT, g2["_members_made"] = kept_was, made_was
         del _dq3
@@ -2916,6 +3024,7 @@ def _rig_selftest():
         "and the loaded world - the same labels, the ended one's none past its end", via == as_loaded and as_loaded["GONE"][1] == [] and as_loaded["LIVE"][1] != [], (via, as_loaded))
     _one_version_selftest(chk)
     _cube_order_selftest(chk)
+    _members_sweep_selftest(chk)
     return not fails
 
 

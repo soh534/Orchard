@@ -321,7 +321,7 @@ def _life_named(browser, life):
 
 
 _RECENT = collections.deque(maxlen=4000)       # (when, the path) of what the page asked here: what a new version reads before it takes the port (landing.replay)
-_RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye")
+_RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye", "/life")
 
 
 def _client_gone(sock):
@@ -1187,6 +1187,149 @@ def _group_avg(q):
     return _gl_.check_avg((q.get("avg") or ["rebal"])[0])
 
 
+# A page is the version of the page files it was loaded with (page_id), and it names that version on each ask (PAGE_HEADER, or PAGE_QUERY where
+# and each that has left it lives while a page it served is open. THE DOOR (Handler._door): this release's own page or no page (a machine's ask,
+# a probe's, a warm's) is served here; a read from a page another release serves is answered by that release, forwarded verbatim; a write from
+# another page, or a page no release serves any more, is 409 and the page reloads at its first rest. Every reply names the version of the page
+PAGE_HEADER = "X-Orchard-Page"
+PAGE_QUERY = "orchard_page"                    # the page's version where no header can ride: its life's stream (an EventSource) and its own scripts' addresses
+LIFE_BEAT_S = 15.0                             # a life's stream says it stands this often: a page that closed is seen at once (its connection ends), one that vanished (a machine asleep) at the next write
+_OWN_SCRIPT = re.compile(r'(<script\s+src=")([^":/?#]+\.js)(")')   # a script of the page's own: a file beside it, no scheme, no folder
+_PAGE_SEEN = Memo(cap=8)
+_RELEASES_SEEN = Memo(cap=2)
+
+
+def _page_files():
+    """The page's files: index.html and each script of its own it loads, in that order (read again when index.html moves)."""
+    index = HERE / "index.html"
+    st = index.stat()
+    key = ("files", st.st_mtime_ns, st.st_size)
+    files = _PAGE_SEEN.get(key)
+    if files is None:
+        names = [m.group(2) for m in _OWN_SCRIPT.finditer(index.read_text(encoding="utf-8"))]
+        files = _PAGE_SEEN.put(key, [index] + [HERE / n for n in dict.fromkeys(names)])
+    return files
+
+
+def _page_hash(index_bytes, files):
+    """The version of a page: its index's bytes and each of its own scripts' (a script it names that is not there is part of what it is)."""
+    import hashlib
+    h = hashlib.blake2b(digest_size=8)
+    h.update(b"index.html\0" + index_bytes + b"\0")
+    for f in files[1:]:
+        try:
+            data = f.read_bytes()
+        except FileNotFoundError:
+            data = None
+        h.update(f.name.encode("utf-8") + b"\0" + (b"\1absent" if data is None else data) + b"\0")
+    return h.hexdigest()
+
+
+def page_id():
+    """THE PAGE'S VERSION: the hash of the page files' bytes as they stand - derived from the files, named by nothing else. Two releases whose page
+    files are the same bytes serve one version of the page. Hashed again only when a file's time or size moves."""
+    files = _page_files()
+    seen = []
+    for f in files:
+        try:
+            st = f.stat()
+            seen.append((f.name, st.st_mtime_ns, st.st_size))
+        except FileNotFoundError:
+            seen.append((f.name, None, None))
+    key = ("id",) + tuple(seen)
+    hit = _PAGE_SEEN.get(key)
+    if hit is None:
+        hit = _PAGE_SEEN.put(key, _page_hash(files[0].read_bytes(), files))
+    return hit
+
+
+def _stamped_page():
+    """index.html as a page loads it: its version in a meta tag (orchard-page) and on each of its own scripts' addresses, so the scripts come from
+    the release that served the page whatever lands between the two. The version is hashed from the very bytes served."""
+    raw = (HERE / "index.html").read_bytes()
+    pid = _page_hash(raw, _page_files())
+    html = _OWN_SCRIPT.sub(lambda m: "%s%s?%s=%s%s" % (m.group(1), m.group(2), PAGE_QUERY, pid, m.group(3)), raw.decode("utf-8"))
+    low = html.lower()
+    at = low.find(">", low.find("<meta charset")) + 1 if "<meta charset" in low else 0
+    return (html[:at] + '<meta name="orchard-page" content="%s">' % pid + html[at:]).encode("utf-8")
+
+
+def _releases():
+    """The machine's releases (library/releases.py), read again when the file moves; {} when no supervisor wrote one."""
+    import releases as _rl
+    p = _rl.path()
+    try:
+        mt = fileio.stat(p).st_mtime_ns
+    except FileNotFoundError:
+        return {}
+    hit = _RELEASES_SEEN.get(mt)
+    if hit is None:
+        hit = _RELEASES_SEEN.put(mt, _rl.read(p))
+    return hit
+
+
+def _listed():
+    """The releases, while this server is one of them (its port listed); {} for a server that is none: a dev or proving instance, a lone one."""
+    rel = _releases().get("releases") or {}
+    return rel if str(PORT) in rel else {}
+
+
+def _current_page():
+    """The version of the page the release answering a person serves: the current release's, or this server's own when it is no release of the machine's."""
+    r = _releases()
+    cur = _listed().get(str(r.get("current")))
+    return cur["page"] if cur and cur.get("page") else page_id()
+
+
+def _release_of(page):
+    """The port of the release that serves pages of version `page`: the current one when it does, else the newest listed that does; None when none does."""
+    rel = _listed()
+    cur = _releases().get("current")
+    if (rel.get(str(cur)) or {}).get("page") == page:
+        return int(cur)
+    found = sorted((v.get("at") or "", k) for k, v in rel.items() if v.get("page") == page)
+    return int(found[-1][1]) if found else None
+
+
+_LIVES_HERE = [0]
+_LIVES_LOCK = Lock()
+_HELD = {}                                     # the life streams this process holds on a page's own connection (its own lives or relayed ones): what a server leaving the port tells to move
+_HELD_LOCK = Lock()
+
+
+class _Held:
+    """A life's stream on a page's own connection, written by its thread and by a server leaving the port (move)."""
+
+    def __init__(self, wfile):
+        self.wfile, self.lock, self.moved = wfile, Lock(), False
+        with _HELD_LOCK:
+            _HELD[id(self)] = self
+        if _LEAVING.is_set():
+            self.move()
+
+    def write(self, data):
+        with self.lock:
+            self.wfile.write(data)
+            self.wfile.flush()
+
+    def move(self):
+        """THE PAGE MOVES ITS LIFE: this server has left the port, so the page opens its next life through the release answering a person (which relays it
+        to the release the page lives on) and then lets this one go - the page's release never sees its lives at none between the two."""
+        with self.lock:
+            if self.moved:
+                return
+            self.moved = True
+            try:
+                self.wfile.write(b"event: move\ndata: {}\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+
+    def drop(self):
+        with _HELD_LOCK:
+            _HELD.pop(id(self), None)
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"   # KEPT CONNECTIONS (2026-10-02): the browser reuses a few connections; under HTTP/1.0 it opened one per request (~2,350 a suite run) and Windows refuses some of Chrome's new connections (10055 / 10061) - the request on it was a "Failed to fetch"
 
@@ -1211,8 +1354,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_cancelled_at = None
         self._ask_child = None
         self._ask_code = None
+        self._answered_by = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Machine") and not self.path.startswith(_RECENT_NOT):
+        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Machine") and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
             if self.headers.get("X-Page-Open"):
                 from urllib.parse import urlparse as _upo, parse_qs as _pqo
@@ -1249,8 +1393,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         machine = bool(self.headers.get("X-Orchard-Machine"))
         waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
-            _slo_note(waited, path)
-            _ask_record({"at": round(self._ask_at, 3), "path": path[:200], "code": _CODE_COMMIT[:12], "wall": round(wall, 3), "waited": round(waited, 3),
+            code = self._answered_by or _CODE_COMMIT                  # the release that answered it: this one, or the one a page of another version was routed to (its minutes are its own)
+            _slo_note(waited, path, code)
+            _ask_record({"at": round(self._ask_at, 3), "path": path[:200], "code": code[:12], "wall": round(wall, 3), "waited": round(waited, 3),
                          "queued": round(self._ask_queued, 3), "cpu": round(cpu, 3), "blocked": {k: round(v, 3) for k, v in self._ask_waits.items()},
                          "beside": round(beside_s, 3), "beside_of": beside_of, "child": self._ask_split, "stopped_ms": self._ask_stopped})
         if wall < SLOW_ASK_S:
@@ -1350,25 +1495,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         finally:
             _POOL.give(port, family, work, job)
 
-    def _proxied(self, path, port, job):
+    def _proxied(self, path, port, job, headers=None, gone=None):
         import urllib.request
         _ASKS.get(threading.get_ident(), {})["fwd"] = True   # from here it waits on the child and holds nothing of this process (_beside)
-        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **({"X-Orchard-Machine": "1"} if self.headers.get("X-Orchard-Machine") else {})))   # the machine's ask is the machine's in the child's line too
+        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **(headers or {}), **({"X-Orchard-Machine": "1"} if self.headers.get("X-Orchard-Machine") else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
         _DROPS.watch(self.connection, port, job)
         try:
-            self._forwarded(url, port, job)
+            self._forwarded(url, port, job, gone)
         finally:
             _DROPS.forget(self.connection)
             self._ask_waits["the child"] = time.perf_counter() - t0
 
-    def _forwarded(self, url, port, job):
+    def _forwarded(self, url, port, job, gone=None):
         """The ask's trip to the child and its reply's back (_proxy). AN ASK GIVEN UP IS CANCELLED (2026-11-06, the sector map: the wait on the child ended at 600 s with
         'asked again', and the child worked on for an hour beside each new ask - four or five copies of one pass at once): the answer said unreachable, its job is stopped at the child."""
         import urllib.request
         import urllib.error
         last = None
-        for _ in range(20):
+        for _ in range(20 if gone is None else 1):                    # a child binds within a second of its start; a release refusing has gone
             try:
                 with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
                     self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
@@ -1402,10 +1547,153 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ConnectionError, TimeoutError) as e:
                 last = e
                 break
+        if gone is not None and isinstance(getattr(last, "reason", None), ConnectionRefusedError):
+            gone()                                         # the release that served the page has gone: the page reloads at its first rest
+            return
         _Drops._cancel(port, job)
         self._reply(json.dumps({"error": f"compute child unreachable: {last}", "transient": True}).encode(), code=502)
 
+    def _asked_page(self):
+        """The version of the page that asked: its header, or the query where no header can ride; None for an ask no page made."""
+        got = self.headers.get(PAGE_HEADER)
+        if got:
+            return got
+        from urllib.parse import urlparse as _up, parse_qs as _pq
+        return (_pq(_up(self.path).query).get(PAGE_QUERY) or [None])[0]
+
+    def _foreign(self):
+        """The version of a page this release does not serve, or None: its own page, or no page."""
+        page = self._asked_page()
+        return page if page and page != page_id() else None
+
+    def _door(self):
+        """THE DOOR: a page's ask is answered by the release that served the page (see the section above). -> True when the door answered it."""
+        page = self._foreign()
+        if page is None:
+            return False
+        port = None if self.command != "GET" or self.headers.get("X-Ask-Sent") else _release_of(page)   # no write from another version's page, and never a second hop
+        if port is None or port == PORT:
+            self._reload(page)
+        else:
+            self._routed(port, page)
+        return True
+
+    def _reload(self, page):
+        self._reply(json.dumps({"reload": True, "page": page, "current": _current_page()}).encode(), code=409)
+
+    def _routed(self, port, page):
+        """A read from a page another release serves: forwarded to it verbatim, as a pool's ask is (its job given, a page that drops it cancels it
+        there), its reply relayed naming its code; a release that has gone is the page's reload."""
+        from urllib.parse import urlparse as _up, parse_qs as _pq
+        path = self.path
+        job = (_pq(_up(path).query).get("job") or [None])[0]
+        if not job:
+            job = "ask-%d-%d" % (os.getpid(), next(_ASK_SEQ))
+            path += ("&" if "?" in path else "?") + "job=" + job
+        self._answered_by = (_listed().get(str(port)) or {}).get("sha")
+        self._proxied(path, port, job, headers={PAGE_HEADER: page}, gone=lambda: self._reload(page))
+
+    def _stream_head(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.flush()
+
+    def _life_door(self):
+        """A PAGE'S LIFE (/life?orchard_page=<its version>): no ask - nothing timed, recorded or drained for it; its stream ends with its connection."""
+        self._ask0 = None
+        _ASKS.pop(threading.get_ident(), None)
+        self.close_connection = True
+        page = self._foreign()
+        try:
+            if page is None:
+                self._life()
+                return
+            port = None if self.headers.get("X-Ask-Sent") else _release_of(page)
+            if port is None or port == PORT:
+                self._reload(page)
+            else:
+                self._relay_life(port, page)
+        except (OSError, _ClientGone):
+            pass                                                   # the page went: its life ends here
+
+    def _life(self):
+        """A LIFE OF A PAGE OF THIS RELEASE'S OWN VERSION (2026-11-10): one stream (an EventSource) while the page is open,
+        counted here wherever its connection came (here, or the release answering a person relaying it). Once this release has left the port it exits when
+        the last ends - with none, at once (_leave_port). The stream says it stands every LIFE_BEAT_S, so a page that went is found at the next write."""
+        self._stream_head()
+        held = None if self.headers.get("X-Ask-Sent") else _Held(self.wfile)
+        write = held.write if held is not None else (lambda b: (self.wfile.write(b), self.wfile.flush()))
+        with _LIVES_LOCK:
+            _LIVES_HERE[0] += 1
+        try:
+            write(b"retry: 1000\n\n")
+            while True:
+                ready, _w, _x = select.select([self.connection], [], [], LIFE_BEAT_S)   # an EventSource sends nothing after its ask: its connection readable is its end (or a misuse, which ends it too)
+                if ready:
+                    break
+                write(b": stands\n\n")
+        finally:
+            with _LIVES_LOCK:
+                _LIVES_HERE[0] -= 1
+            if held is not None:
+                held.drop()
+
+    def _relay_life(self, port, page):
+        """The life of a page another release serves: its connection came here, so it is held here (told to move if this server leaves the port) and
+        relayed from that release, which counts it. Either end closing ends both."""
+        import http.client
+        try:
+            up_sock = socket.create_connection(("127.0.0.1", port))   # its own socket, not a client's: a stream's reply has no length, and the client lets go of a socket whose reply ends with it
+        except OSError:
+            self._reload(page)                                     # the release has gone
+            return
+        try:
+            try:
+                up_sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Ask-Sent: %r\r\n%s: %s\r\n\r\n" % (self.path, port, time.time(), PAGE_HEADER, page)).encode("latin-1"))
+                r = http.client.HTTPResponse(up_sock)
+                r.begin()
+            except (OSError, http.client.HTTPException):
+                self._reload(page)
+                return
+            if r.status != 200:
+                body = r.read()
+                self.send_response(r.status)
+                self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self._stream_head()
+            held = _Held(self.wfile)
+            page_conn = self.connection
+
+            def page_gone():                                       # the page's end ends the relay at once, and so the life where it is counted
+                try:
+                    select.select([page_conn], [], [])
+                except (OSError, ValueError):
+                    pass
+                try:
+                    up_sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            Thread(target=page_gone, name="a relayed life's page", daemon=True).start()
+            try:
+                while True:
+                    line = r.readline()
+                    if not line:
+                        break
+                    held.write(line)
+            finally:
+                held.drop()
+                r.close()
+        finally:
+            up_sock.close()
+
     def do_GET(self):
+        if _family(self.path, "/life"):                    # a page's life is a stream, not an ask: apart from the heartbeat's count, the timing and the drain
+            self._life_door()
+            return
         # Any request means the browser is alive: refresh the heartbeat, cancel a
         # pending /bye fuse, and track in-flight work so the watchdog never exits
         # mid-refresh or mid-fetch (a killed store/dataset write must never be cut).
@@ -1417,6 +1705,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_response(204)
                 self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
                 self.end_headers()
+                return
+            if self._door():
                 return
             self._get()
         except _ClientGone as gone:
@@ -1438,6 +1728,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._replied = False
             n = int(self.headers.get("Content-Length") or 0)
             self._body = self.rfile.read(n) if n else b""   # a kept connection: the request's body is read before the reply, or it would be taken for the next request; a saved strategy's recipe rides in it
+            if self._door():                               # a write from a page of another version is never made: that page reloads and writes from the current one
+                return
             self._post()
         except _ClientGone as gone:
             self._why_close = "the browser went away mid-request: %s" % gone
@@ -1471,6 +1763,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._reply(json.dumps({"priority": env.priority_class()}).encode(), code=200)
         elif do == "pid":
             self._reply(json.dumps({"pid": os.getpid()}).encode(), code=200)
+        elif do == "page":                                               # what this release is, as it says it at its start: the version of the page it serves, and the codes its kept files are made by (a sweep keeps every release's)
+            import world as _wd
+            with _LIVES_LOCK:
+                lives = _LIVES_HERE[0]
+            self._reply(json.dumps({"page": page_id(), "pid": os.getpid(), "port": PORT, "commit": _CODE_COMMIT, "codes": {"members": _wd.members_code()}, "lives": lives}).encode(), code=200)
         elif do == "share":
             self._reply(json.dumps({"socket": _FRONT["server"].socket.share(int(q["pid"][0])).hex()}).encode(), code=200)
         elif do == "take":
@@ -1480,7 +1777,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._reply(b"{}", code=200)
             Thread(target=_leave_port, name="leaving the port", daemon=True).start()
         else:
-            self._reply(json.dumps({"error": "do=recent, pid, share, take or leave"}).encode(), code=400)
+            self._reply(json.dumps({"error": "do=recent, foreground, pid, page, share, take or leave"}).encode(), code=400)
 
     def _post(self):
         if self.path.startswith("/landing"):
@@ -2941,6 +3238,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     (None if _VERIFY else refresh.main())                            # non-blocking: starts the data worker if none runs, writes the derived status
                 except Exception as e:
                     refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
+            body = _stamped_page()                                     # the page, stamped with its version
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         super().do_GET()
 
     def end_headers(self):
@@ -2954,6 +3258,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         code, made = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made())
         self.send_header("X-Orchard-Code", code)
         self.send_header("X-Orchard-Made", str(made))
+        self.send_header("X-Orchard-Page-Current", _current_page())
         if getattr(self, "_ask0", None) is not None:     # THE SERVER'S OWN TIME ON EVERY REPLY (2026-11-04): X-Ask-Work, what the ask cost its thread (ms, the child's when it was forwarded), and X-Ask-Ended, the moment it was ready to go: what the suite's waits spend and a cancel is judged by
             work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())
             self.send_header("X-Ask-Work", "%.1f" % float(work))
@@ -3654,6 +3959,7 @@ def _selftest():
             self.path, self.command, self.headers, self._replied = path, "GET", {}, False
             self._ask0, self._ask_queued, self._ask_waits, self._ask_stopped, self._ask_cancelled_at = (time.perf_counter(), time.thread_time()), 0.0, {}, None, None
             self._ask_at, self._ask_split = time.time(), None
+            self._answered_by = None                                       # as parse_request leaves it: no page of another version routed
 
         def _get1(self):
             t_end = time.perf_counter() + 0.6
@@ -3851,11 +4157,11 @@ DRAIN_S = 600                                  # how long a server that has left
 FRESH_S = 5.0                                  # how long it waits for the first ask on a connection it had accepted: closing one is a refusal the browser does not ask again, one kept idle it does
 
 
-def _slo_note(wall, path):
+def _slo_note(wall, path, code=None):
     m = int(time.time() // 60)
     over = wall > ASK_STANDARD_S
     with _SLO_LOCK:
-        r = _SLO.setdefault(m, [0, 0, 0.0, "", {}])
+        r = _SLO.setdefault((m, code or _CODE_COMMIT), [0, 0, 0.0, "", {}])   # each minute's line names the release that answered (a page of another version's asks are that release's)
         r[0] += 1
         r[1] += over
         if wall > r[2]:
@@ -3881,10 +4187,10 @@ def _slo_flush(path, now=None):
     """Every minute that has ended, a line."""
     now = int((time.time() if now is None else now) // 60)
     with _SLO_LOCK:
-        done = [(m, _SLO.pop(m)) for m in sorted(_SLO) if m < now]
-    for m, r in done:
+        done = [(k, _SLO.pop(k)) for k in sorted(_SLO) if k[0] < now]
+    for (m, code), r in done:
         try:
-            fileio.append_line(path, json.dumps({"minute": m * 60, "pid": os.getpid(), "code": _CODE_COMMIT, "asks": r[0], "over": r[1], "slowest": round(r[2], 2), "path": r[3],
+            fileio.append_line(path, json.dumps({"minute": m * 60, "pid": os.getpid(), "code": code, "asks": r[0], "over": r[1], "slowest": round(r[2], 2), "path": r[3],
                                                  "routes": {k: [a, o, round(s, 2)] for k, (a, o, s) in sorted(r[4].items())}}))
         except OSError:
             pass
@@ -3903,14 +4209,22 @@ def _front_open(port, shared=None):
 
 
 def _leave_port():
-    """Another version holds the port now: stop accepting, close the kept connections with no ask on them (a page's next ask opens one to the version that holds it), finish the asks in flight, exit."""
+    """Another version holds the port now: stop accepting, tell each page's life held here to move, close the kept connections with no ask on them (a
+    page's next ask opens one to the version that holds it), finish the asks in flight; and once no page of this release's own version lives (a life
+    reaching here, held or relayed) and it holds no page's stream, exit - with none, at once. Its pages' reads come relayed from the release answering
+    a person meanwhile; it writes nothing of the machine's (no page's write reaches it, a relayed ask is recorded where the page asked it)."""
     _LEAVING.set()
     front = _FRONT.pop("server", None)
     if front is not None:
         front.shutdown()
         front.socket.close()
+    with _HELD_LOCK:
+        held = list(_HELD.values())
+    for h in held:
+        h.move()
     t0 = time.time()
-    while time.time() - t0 < DRAIN_S:
+    free_at = None
+    while True:
         fresh = False
         for srv in (front, _OWN.get("server")):
             for conn, busy in list(srv.conns.items()) if srv is not None else ():
@@ -3921,10 +4235,18 @@ def _leave_port():
                         conn.shutdown(socket.SHUT_RDWR)
                     except OSError:
                         pass
-        if not fresh and not _ASKS and not _writes_in_flight():
+        with _LIVES_LOCK:
+            lives = _LIVES_HERE[0]
+        with _HELD_LOCK:
+            holding = len(_HELD)
+        if lives or holding:
+            free_at = None
+        elif free_at is None:
+            free_at = time.time()
+        if free_at is not None and ((not fresh and not _ASKS and not _writes_in_flight()) or time.time() - free_at >= DRAIN_S):
             break
         time.sleep(0.1)
-    print("left the port: the asks in flight have ended, %.1f s" % (time.time() - t0), flush=True)
+    print("left the port: no page of its own lives, the asks in flight have ended, %.1f s" % (time.time() - t0), flush=True)
     os._exit(0)
 
 
