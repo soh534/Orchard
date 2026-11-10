@@ -1824,22 +1824,29 @@
   // with NO end (it answers through the newest candle it has, the session under way included), draws that candle at the window's right
   // edge and SAYS the window is live; the candle belongs to no settled day (day-indexed overlays never borrow the last settled day's facts);
   // a window in the past asks with an end and never sees it. Rigged: the live ask's reply gets a candle of the session under way appended,
-  // so the check is market-state-independent.
+  // so the check is market-state-independent. THE CANDLE UNDER WAY IS BUILT FROM THE WORLD THE STEP RUNS ON: its slot is the first slot of
+  // the drawn size's cut beginning at or after the world's moment (the life's end) and the newest candle drawn, laid by the server's own
+  // cut; the page's edge stands inside it while the step runs (its slots laid again to it, as the edge's own move lays them), and the old
+  // edge and slot list come back after. No real candle can begin there, so the candle under way never takes a real candle's slot or day.
   await step("the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it", async () => {
     const wasTk = selectedTicker, realFetch = window.fetch, urls = [];
     const fresh = INSTR[ID.ADBE] ? ID.ADBE : ID.SPY;
-    let L = null, rangeL = "", P2 = null;
+    let L = null, rangeL = "", P2 = null, slot = null, from = null, realLast = null, sk = null, wasS = null;
+    const wasEdge = _edge;
     const t0w = performance.now(), waits = [];                                   // WHAT IT WAITED ON (2026-11-10, red once in a family run, 22.5 s against 0.6): each wait's outcome and its second, the asks as the first ended
     const waited = (what, ok) => { const T = taskLayer(); waits.push(what + " " + ok + " @" + ((performance.now() - t0w) / 1000).toFixed(1) + "s (heavy " + T.heavy + ", queued " + T.queued.length + ", asks " + Object.keys(T.tasks).length + ")"); };
     const purge = () => { for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === fresh) { delete _candleS.map[k]; } } for (const k in _candleS.last) { if (k.indexOf(fresh + "|") === 0) { delete _candleS.last[k]; } } };   // its held stretch too (the store's last landed reply)
     try {
       purge();
       window.fetch = function (u) {
+        if (typeof u === "string" && slot && u.indexOf("/edge") === 0) {                // while the step stands the page's edge, the edge loop hears it back
+          return Promise.resolve({ ok: true, json: async () => ({ t: _edge, again: _edgeAgain }) });
+        }
         if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0) {
           urls.push(u);
-          if (u.indexOf("t1=") < 0) {
+          if (slot && u.indexOf("t1=") < 0) {
             return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
-              if (d && d.candles && d.candles.length) { const last = d.candles[d.candles.length - 1], len = last.tEnd - last.t; d.candles.push({ t: last.tEnd, tEnd: last.tEnd + len, key: last.tEnd, date: "2099-01-02", dateStart: "2099-01-02", di: null, diStart: null, o: last.c, h: last.c * 1.02, l: last.c * 0.99, c: last.c * 1.01, v: 1.5, vw: last.c, n: 1, label: "2099-01-02", forming: true }); }
+              if (d && d.candles && d.candles.length) { realLast = d.candles[d.candles.length - 1]; const c0 = realLast.c; d.candles.push({ t: slot[0], tEnd: slot[1], key: slot[0], date: "2099-01-02", dateStart: "2099-01-02", di: null, diStart: null, o: c0, h: c0 * 1.02, l: c0 * 0.99, c: c0 * 1.01, v: 1.5, vw: c0, n: 1, label: "2099-01-02", forming: true }); }
               return { json: async () => d };
             });
           }
@@ -1848,27 +1855,47 @@
       };
       exitStack(); selectedTicker = fresh; _dockOpen.chart = true; 
       click(periodBtn("6M")); paint(); waited("the 6M window", await until(() => lenIs("6M"), 15000));
-      waited("its live candle", await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!(W.bv.candles[W.bv.n - 1] || {}).forming; }, 20000));
-      L = drawn(); rangeL = $("stockRange").textContent;
+      waited("its newest candle", await until(() => { const W = drawn(); return !!W && !W.pending && W.bv.n > 10 && W.bv.lastCandle() >= 0; }, 20000));
+      const W0 = drawn(), S0 = W0.bv.S;
+      from = Math.max(_life[1], W0.bv.ends[W0.bv.lastCandle()]);                      // the world's moment, or past it the newest candle drawn
+      const ses = (_sched || []).find(s => s.post > from);                             // the calendar's next session past it
+      if (ses) {
+        const all = new Float64Array(await realFetch("/slots?res=" + encodeURIComponent(S0.res) + "&a=" + from + "&b=" + ses.post + "&eth=" + (S0.eth || "0")).then(r => r.arrayBuffer()));
+        if (all.length) { slot = [all[0], all[all.length / 2]]; }                       // the first slot the cut lays from there: [start, end)
+      }
+      if (slot) {
+        sk = slotKey(S0.res, S0.eth); wasS = _slots[sk];
+        _edge = slot[0] + 1;                                                           // the page's edge inside that slot: the size's slots laid again to it
+        slotsRelay(S0.res, S0.eth);
+        waited("its slot laid", await until(() => { const S = _slots[sk]; return !!S && S !== wasS && S.starts[S.n - 1] === slot[0]; }, 15000));
+        purge(); paint();                                                              // asked again: the live reply carries the candle under way in its own slot
+        waited("its live candle", await until(() => { const W = drawn(); return !!W && W.bv.n > 10 && !!(W.bv.candles[W.bv.n - 1] || {}).forming; }, 20000));
+        L = drawn(); rangeL = $("stockRange").textContent;
+      }
       setView(days(dates.length - 463, dates.length - 337)); paint();                // a window in the past, its stretch ending long before today
       waited("the past window", await until(() => { const W = drawn(); return !!W && !W.pending && !!W.bv.src && W.bv.src._args[3] != null; }, 20000));
       P2 = drawn();
     } finally {
       window.fetch = realFetch;
+      if (wasS) { _slots[sk] = wasS; }
+      _edge = wasEdge;
       purge();
       selectedTicker = wasTk; setView(days(dates.length - 126, dates.length - 1, "1D"), true);
     }
     const liveAsk = urls.some(u => u.indexOf("t1=") < 0);
     const shown = !!L && L.b === L.bv.n - 1 && !!(L.bv.candles[L.bv.n - 1] || {}).forming;
     const lastSettled = L ? (() => { for (let k = L.bv.n - 2; k >= 0; k--) { if (L.bv.candles[k] && L.bv.candles[k].date <= dates[dates.length - 1]) { return k; } } return -1; })() : -1;   // the newest candle of a settled day (the day under way may hold several candles already)
-    const fakeT = L ? (L.bv.candles[L.bv.n - 1] || {}).t : null;
-    const dayBlind = !!L && L.bv.dateIndexOf(L.bv.n - 1) === (fakeT >= _life[1] ? null : dayOf(fakeT)) && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;   // the candle under way takes its day from its own moment (none past the kept life) - never the last settled day by a clamp; between a close and the next open the fake candle begins inside the last kept day and reads that day
+    const own = !!L && !!slot && L.bv.starts[L.bv.n - 1] === slot[0] && (L.bv.candles[L.bv.n - 1] || {}).date === "2099-01-02" && L.bv.misplaced === 0
+      && !!realLast && L.bv.candles.some(c => c && c.t === realLast.t && c.date !== "2099-01-02");   // the candle under way in its own slot, the newest real candle in its own, no candle filed in a slot it did not begin in
+    const dayBlind = own && slot[0] >= _life[1] && L.bv.dateIndexOf(L.bv.n - 1) === null && lastSettled >= 0 && L.bv.dateIndexOf(lastSettled) != null;   // the candle under way belongs to no kept day - never the last settled day by a clamp
     const said = /last candle under way \(the feed runs 15 minutes behind\)/.test(rangeL);   // the header's note on a candle under way (its end ahead of the clock)
     const pastBlind = !!P2 && !P2.bv.candles.slice(Math.max(0, P2.a), P2.b + 1).some(c => c && c.forming) && !P2.bv.candles.some(c => c && c.forming);
     log(liveAsk && shown && dayBlind && said && pastBlind, "the session under way: a live window asks with no end, draws it and says so; a window in the past never sees it",
         (liveAsk ? "asked with no end" : "EVERY ASK BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
         + (shown ? " · drawn at the right edge" : " · NOT DRAWN at the live edge")
-        + (dayBlind ? " · it belongs to no settled day" : " · IT CARRIES A SETTLED DAY'S INDEX (n-1 di " + (L && L.bv.dateIndexOf(L.bv.n - 1)) + ", fakeT " + (fakeT && nyLabel(fakeT)) + ", life end " + nyLabel(_life[1]) + ", lastSettled " + lastSettled + " di " + (L && lastSettled >= 0 ? L.bv.dateIndexOf(lastSettled) : "-") + ", last two " + (L ? L.bv.candles.slice(-3).map(c => c.date + "/" + c.di + (c.forming ? "F" : "")).join(" ") : "-") + ")")
+        + (dayBlind ? " · it stands in its own slot, past the world's moment, and belongs to no settled day" : " · " + (!slot ? "NO SLOT LAID PAST THE WORLD'S MOMENT (from " + (from && nyLabel(from)) + ")" : !own ? "NOT IN ITS OWN SLOT" : "IT CARRIES A SETTLED DAY'S INDEX")
+          + " (slot " + (slot ? nyLabel(slot[0]) + " - " + nyLabel(slot[1]) : "-") + ", life end " + nyLabel(_life[1]) + ", n-1 starts " + (L ? nyLabel(L.bv.starts[L.bv.n - 1]) : "-") + " di " + (L && L.bv.dateIndexOf(L.bv.n - 1)) + ", misplaced " + (L && L.bv.misplaced)
+          + ", the newest real candle " + (realLast ? nyLabel(realLast.t) : "-") + ", lastSettled " + lastSettled + " di " + (L && lastSettled >= 0 ? L.bv.dateIndexOf(lastSettled) : "-") + ", last three " + (L ? L.bv.candles.slice(-3).map(c => c ? c.date + "/" + c.di + (c.forming ? "F" : "") : "none").join(" ") : "-") + ")")
         + (said ? " · the range says the last candle is under way" : " · the range is SILENT: \"" + rangeL.slice(-60) + "\"")
         + (liveAsk && shown && dayBlind && said && pastBlind ? "" : " · waits: " + waits.join(" ; ") + (P2 ? " · the past window drawn: pending " + P2.pending + ", its candles' stretch t1 " + (P2.bv.src && P2.bv.src._args ? P2.bv.src._args[3] : "-") + ", " + P2.bv.candles.filter(c => c && c.forming).length + " forming of " + P2.bv.candles.length + ", the last " + (P2.bv.candles.length ? nyLabel(P2.bv.candles[P2.bv.candles.length - 1].t) : "-") : " · no past window drawn"))
         + (pastBlind ? " · a window in the past never sees it" : " · A WINDOW IN THE PAST SHOWED IT"));
