@@ -351,7 +351,7 @@ def failing(path=None):
 
 def check_newest(path=None):
     """THE NEWEST CANDLES AGAINST THE VENDOR'S, after every build of the world (world.newest_differs: an adjustment found on a living
-    security's newest candle is one applied where none can apply). Writes what differed, or why the check could not be made - a check
+    security's newest candle of the sessions its facts were built from is one applied where none can apply). Writes what differed, or why the check could not be made - a check
     that cannot run is no check, and says so - with the world it read, for the supervisor's alert (newest_wrong)."""
     import dataset_query as dq
     import world
