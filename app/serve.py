@@ -2217,7 +2217,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/datastatus"):
             try:
-                body = json.dumps(dict(refresh.status() if _VERIFY else refresh.served(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03); the refresh's process derives and writes it (a verify instance has none: it derives it here)
+                import candles_archive as _arc
+                body = json.dumps(dict(refresh.status() if _VERIFY else refresh.served(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status (a verify instance has none: it derives it here)
             except Exception as e:
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": _said_of(e)}}).encode()
             self._reply(body, code=200)
@@ -3065,7 +3066,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        # Whole-market live snapshot (15-min delayed on Starter): ONE Polygon call for all
+        # Whole-market live snapshot (as delayed as the feed, candles_archive.FEED_BEHIND): ONE Polygon call for all
         # ~13k names -> slim rows for the treemap's "today · LIVE" window. In-memory cache
         # 55s so the browser can poll every minute without burning API calls.
         if self.path.startswith("/events"):

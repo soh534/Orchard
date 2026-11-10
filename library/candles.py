@@ -319,7 +319,7 @@ class StoreRecord(Record):
         for lab, scope, lo, hi in self._labels(k0, k1):
             have = self._days(scope)
             if not cs.market(self.size) and not self.kept:                 # a size asked of the archive on demand; a kept record holds what its source holds settled - what is missing is the source record's to ask (it follows in the cover)
-                done = min(hi, bisect.bisect_right(self.cal.closes, XT.inst(XT.now()) - arc.FEED_DELAY) - 1)   # the last session settled by now
+                done = min(hi, bisect.bisect_right(self.cal.closes, XT.inst(XT.now()) - arc.SETTLED_AFTER) - 1)   # the last session settled by now (candles_archive.settled_at's rule)
                 need = [k for k in range(lo, done + 1) if k not in have and (want is None or k in want)]
                 if need:
                     _held(cs.archive_size(self.size), scope, self.cal.dates[need[0]], self.cal.dates[need[-1]], self.progress)   # ask only what the archive lacks, of the days wanted
@@ -345,7 +345,7 @@ class StoreRecord(Record):
             k = None if self.kept else self._under_way(lab)
             if k is not None and lo <= k <= hi and k not in out and (want is None or k in want):
                 tl = cs.tail_of(self.size, scope, at=at)
-                if tl is not None and tl[0] == XT.wall(XT.now_ns() - arc.FEED_DELAY)[:10]:   # the tail is the trading day under way's (_live's day)
+                if tl is not None and tl[0] == self.cal.session_of(XT.now_ns() - arc.FEED_DELAY)[0]:   # the tail is the trading day under way's (_live's day: the day the feed's reach falls in, by the calendar's one rule)
                     out.add(k)
         return out
 
@@ -1152,7 +1152,7 @@ def _live(size, scope):
     was (the reader reads what the store holds). A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. Returns the trading day under way as the store labels it."""
     import candle_store as cs
     import ingest
-    ny = XT.wall(XT.now_ns() - arc.FEED_DELAY)[:10]                  # the trading day the feed's reach lies in
+    ny = _cal().session_of(XT.now_ns() - arc.FEED_DELAY)[0]         # the trading day the feed's reach falls in (the calendar's one rule)
     if XT.frozen() or cs.market(size):
         return ny                                           # THE FROZEN WORLD: nothing is asked of the feed; the market's reply: nothing is asked by a reader
     fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))

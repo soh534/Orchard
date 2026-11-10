@@ -770,7 +770,7 @@
     <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select><span id="sizeParam" style="display:none"><span class="glbl" id="sizeParamLbl">period</span><input id="sizeParamN" type="number" min="1" step="1" value="50" style="width:52px" title="the measure's own number (the SMA's period), as the chart's add row asks it"></span>
     <span id="tileWinGrp">
     <label id="tileWinLbl">tiling window</label>
-    <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed)."></select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (as delayed as the feed)."></select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="tileCrowdLbl" style="display:none">crowd window</label>
     <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Conjured only while the tiling metric consumes a crowd (no fixed 6-month definition — 126 is only this dropdown's default). The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie."></select><select id="tileCrowdRes" title="the candles the tiling crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     </span>
@@ -4479,14 +4479,14 @@ function ethOn() { return $("ethMode").value !== "off"; }   // extended-hours ca
 // --- new bars while the market trades: NOT a mode. The server's /candles already returns every bar
 // that exists (today's not-yet-settled ones included); the client just re-asks periodically while the
 // clock says new bars can be forming. One refresh rule for the chart and its SPY header companion. ---
-const FEED_LAG = 15 * 60e3, FEED_TAIL = 35 * 60e3;   // the minute feed trails the market ~15 min; its last bars of a part of the day arrive up to ~35 min after it ends
-function _liveHours() {                            // can new bars exist right now? today's session (or its extended hours when eth is on) by the exchange's calendar, plus the feed's lag
-  if (!_sched) { return false; }
+function _liveHours() {                            // can new candles exist right now? today's session (or its extended hours when eth is on) by the exchange's calendar, from a part's start plus the feed's delay to its end plus the time its candles keep arriving - both the server's facts (the data status), none known before it answers
+  const lag = _dsSeen && _dsSeen.feed_delay_ms, tail = _dsSeen && _dsSeen.settle_ms;
+  if (!_sched || lag == null || tail == null) { return false; }
   const now = Date.now();
   let s = null;
   for (const x of _sched) { if (x.pre <= now) { s = x; } }   // the last trading day begun by now - on a weekend or a holiday long over, so nothing new can trade
   if (!s) { return false; }
-  return ethOn() ? (now >= s.pre + FEED_LAG && now <= s.post + FEED_TAIL) : (now >= s.open + FEED_LAG && now <= s.close + FEED_TAIL);
+  return ethOn() ? (now >= s.pre + lag && now <= s.post + tail) : (now >= s.open + lag && now <= s.close + tail);
 }
 function candleTick() {                            // re-ask the candles drawn while new ones can exist: a window that reaches the newest candle, tab visible, market hours - the same series addresses the panes drew (a stretch reaching the newest session has no end, so the server answers through the newest candle); the window follows it (barsInWindow). A lensed series has no live meaning
   if ((_quiz && !_quiz.revealed) || document.hidden || !_liveHours() || view.b !== "live") { return; }
@@ -5003,11 +5003,11 @@ function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's
   const inView = ordered.filter(r => r.seen), stillN = inView.filter(r => !r.bv || r.pending).length, laterN = ordered.filter(r => !r.seen && !r.bv).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading; one not asked yet loads as it comes into view (2026-11-10)
   const lin = L.linNote ? ` <span style="color:var(--yellow)">${L.linNote}</span>` : "";
   if (!(R0 && R0.bv && R0.bv.n && R0.b >= R0.a)) { return (sub ? sub + " · " : "") + ((R0 && (R0.wait || R0.pending)) ? "loading…" : "") + lin; }
-  const bv = R0.bv, fig = R0.fig, lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && R0.b === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
+  const bv = R0.bv, fig = R0.fig, lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && R0.b === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (how far behind the market: the data status's feed_behind, the server's one fact)
   return bv.labelAt(Math.max(0, R0.a)) + " → " + bv.labelAt(R0.b) + " · " + (R0.b - Math.max(0, R0.a) + 1) + " candles" + (L.stack ? " · " + L.interval : "")
     + _gainHtml(tickerOf(L.lead), fig && fig.gain) + (L.lead === held("SPY") ? "" : _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex))   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29)
     + (sub ? " · " + sub : "")
-    + (liveTail ? ' <span style="color:var(--amber)">· last candle under way (the feed runs 15 minutes behind)</span>' : "")
+    + (liveTail ? ' <span style="color:var(--amber)">· last candle under way' + (_dsSeen && _dsSeen.feed_behind ? " (the feed runs " + _dsSeen.feed_behind + " behind)" : "") + '</span>' : "")
     + (stillN && L.stack ? ` <span style="color:var(--yellow)">· ${stillN} of the ${inView.length} lines in view still loading over this window… (each series fetched once)</span>` : "")
     + (laterN && L.stack ? ` <span style="color:var(--ink-5)">· ${laterN} more as they come into view</span>` : "")
     + (!G && L.stack ? ' <span style="color:var(--yellow)">· ranking…</span>' : "") + lin;

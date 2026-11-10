@@ -6,9 +6,10 @@ security's 1-minute candles over a stretch (scope = the ticker as Polygon names 
 makes later is a newer frame beside the old one, and a reader takes the newest frame that held the session settled. Every derived form
 (the dataset, the fast form the app reads) is rebuilt from here, on this machine.
 
-WHEN A FACT IS KNOWN: a frame records the stretch asked for and when it was asked. A session is HELD by a frame asked after its regular
-trading ended (the calendar's close, an early one included) plus the feed's delay (FEED_DELAY) - one rule at every size: the day's open,
-high, low and close are final then, as are the session's minutes. What comes after - the after-hours candles, the day's growing volume,
+WHEN A FACT IS KNOWN: a frame records the stretch asked for and when it was asked. A session is HELD by a frame asked SETTLE_AFTER past its
+regular trading's end (the calendar's close, an early one included) - one rule at every size: the day's open, high, low and close are
+final then, as are the session's minutes. That is a fact of its own beside the feed's delay (FEED_BEHIND): the closing prints are
+reported after the close (the exchanges' closing auctions up to about five minutes later) and reach the feed FEED_BEHIND after that. What comes after - the after-hours candles, the day's growing volume,
 late prints - reaches the archive through the hourly re-check of the newest sessions (ingest.candle_work's RECENT kind), as the day
 store's hourly re-settle did. A session the frame's stretch covers with no candles in it (the name did not trade) is held with none.
 
@@ -67,7 +68,10 @@ import paths
 
 MAGIC = b"OCA1"
 WHOLE_MARKET = ("1day",)   # the sizes Polygon serves for the whole market in one reply (grouped daily): the archive keeps them so, every security's taken from there
-FEED_DELAY = 1800 * XT.NS  # thirty minutes: Polygon's feed trails the market (~15 min); a candle exists in the feed this long after its stretch ended
+FEED_BEHIND = "15m"        # HOW FAR POLYGON'S FEED TRAILS THE MARKET, as a count and a unit - one fact, measured from the market's own replies: a session's first trades appear in the reply asked this long after its open and in none before, the bulk of its closing prints this long after its close
+FEED_DELAY = XT.size_of(FEED_BEHIND)[0] * XT.size_of(FEED_BEHIND)[1].length   # the same fact in nanoseconds: a reply asked at a moment reaches that moment less this; the page says it in words (served with the data status)
+SETTLE_AFTER = "30m"       # HOW LONG AFTER ITS CLOSE A SESSION IS HELD (the module's doc): its closing prints reach the feed up to about twenty minutes after the close, measured in the market's replies; later changes come by the re-check of the newest sessions
+SETTLED_AFTER = XT.size_of(SETTLE_AFTER)[0] * XT.size_of(SETTLE_AFTER)[1].length   # the same in nanoseconds: a session is settled at its close plus this (settled_at)
 _HEAD = struct.Struct("<4sII")
 _LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
 INDEX_BUDGET = 512 * 1024 ** 2                   # bytes of the packs' indexes kept in memory - every pack's at once (and as much again for the sessions they hold)
@@ -294,7 +298,7 @@ def _sessions(cal):
     if hit is None or hit[0] is not cal:
         names = list(cal.dates)
         hit = _CAL[id(cal)] = (cal, names, np.array([_dt.date.fromisoformat(d).toordinal() for d in names], dtype=np.int32),
-                               np.array(cal.closes, dtype=np.int64) + FEED_DELAY)
+                               np.array(cal.closes, dtype=np.int64) + SETTLED_AFTER)
     return hit[1], hit[2], hit[3]
 
 
@@ -388,10 +392,10 @@ def _same_as_held(size, scope, root, cal, reply, new_results, days):
 
 
 def settled_at(session, cal=None):
-    """The moment (nanoseconds, XT.inst) from which a reply holds a session: its regular trading's end plus the feed's delay (what
+    """The moment (nanoseconds, XT.inst) from which a reply holds a session: its regular trading's end plus SETTLED_AFTER (what
     comes later arrives through the re-check of the newest sessions)."""
     cal = cal or XT.Calendar.xnys()
-    return cal.close(session) + FEED_DELAY
+    return cal.close(session) + SETTLED_AFTER
 
 
 _INDEX = Memo(budget=INDEX_BUDGET, weigh=lambda v: v[3].nbytes + v[4].nbytes)   # pack path -> (its frame count, the calendar, k0, held, asked): a pure function of an append-only file and the calendar
@@ -647,6 +651,17 @@ def _selftest():
     add({"size": "1minute", "scope": "FRAC", "url": "u", "asked": {"from": d1, "to": d1}, "asked_at": frac, "got_at": frac, "pages": [page([bar(d1, "09:30", 1.0)])]}, root)
     chk("...the moment a session was asked kept exactly as the reply says it, its fraction of a second too", asked("1minute", "FRAC", root) == {d1: frac}
         and frames("1minute", "FRAC", root)[0][0]["asked_at"] == frac, asked("1minute", "FRAC", root))
+    import re as _re
+    page_txt = (Path(__file__).resolve().parent.parent / "app" / "index.html").read_text(encoding="utf-8")
+    serve_txt = (Path(__file__).resolve().parent.parent / "app" / "serve.py").read_text(encoding="utf-8")
+    _n, _k = _sessions(cal)[1:], cal.index(d3)
+    own = _re.findall(r".{30}(?:\d+\s*minutes? behind|\d+-min delayed|FEED_LAG|FEED_TAIL).{10}", page_txt)   # any number of minutes the page would keep for the feed
+    chk("THE FEED'S DELAY IS ONE FACT, SAID WHERE IT IS DEFINED: FEED_DELAY is FEED_BEHIND's length, the data status serves it in words and in milliseconds with the settling, the page's words and clock read them, and the page keeps no delay of its own",
+        FEED_DELAY == XT.size_of(FEED_BEHIND)[0] * XT.size_of(FEED_BEHIND)[1].length and "feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000" in serve_txt
+        and "_dsSeen.feed_behind" in page_txt and "_dsSeen.feed_delay_ms" in page_txt and "_dsSeen.settle_ms" in page_txt and not own, own[:3])
+    chk("...AND A SESSION'S SETTLING IS A FACT OF ITS OWN: settled_at and the sessions' moments both its close plus SETTLED_AFTER, SETTLE_AFTER's length",
+        settled_at(d3, cal) == cal.close(d3) + SETTLED_AFTER and int(_n[1][_k]) == settled_at(d3, cal) and SETTLED_AFTER == XT.size_of(SETTLE_AFTER)[0] * XT.size_of(SETTLE_AFTER)[1].length,
+        (settled_at(d3, cal), int(_n[1][_k])))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
