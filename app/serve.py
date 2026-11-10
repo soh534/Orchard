@@ -2134,6 +2134,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     sh = int(g1("shift", "0"))
                     if sh and anchor.get("end") is not None:                # A STRIDE MOVES THE END MOMENT by |shift| slots of shift_size, keeping its place inside its slot (exchange_time.stride): a stride back and the same one forward return to it (laid as a window edge it lost the place, and a stride back from a live window took two forward while the market traded)
                         anchor["end"] = _XT.stride(cal, anchor["end"], sh, g1("shift_size", res), parts, pool)
+                    tk_w = g1("ticker")
+                    if anchor.get("end") is not None and tk_w and tk_w in _candles.dq._load()["by_t"]:   # THE START IS A WALL (2026-11-10, the suite's 'start is a wall' honest at last: a step back at the wall laid the window 21 days before the first candle, and the step had read before the reply came): a window asked by its end never ends before the security's first slot - it is laid at the wall, the window ending with that slot (as `first` asks it); the left mirror of a live window holding the slots that exist
+                        f_w = _candles.first_moment(tk_w, res, parts, pool)   # the security's first candle of the size (the drag's left wall: one fact)
+                        s_w = _XT.slot_at(cal, ms(f_w), res, parts, pool) if f_w is not None else None
+                        if s_w is not None and anchor["end"] < s_w[1]:
+                            anchor["end"] = s_w[1]
                     if anchor.get("end", 0) is not None:
                         a, b = _XT.window(cal, res, n, parts, pool, **anchor)
                     b_out = anchor["end"] if anchor.get("end") is not None else b   # AN ASK THAT NAMES ITS END KEEPS IT AS THE WINDOW'S END (the slots drawn are those begun in it, the one holding the end as it stands there); one laid from its start or its middle ends with its last slot

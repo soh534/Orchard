@@ -568,7 +568,10 @@
           background: var(--bar); padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
-  #sideHead { min-height: 132px; }                 /* THE PANEL'S SKELETON IS FIXED (2026-08-20): the readout block reserves the tallest settled HUD, so a strategy with a 3-line readout, a 5-line one, and the blank states all leave the equity chart, drawdowns and trades at the same pixel — switching strategies must not move the panel. THE CONSTANT IS A MEASUREMENT AND GOES STALE (2026-08-27: topcap's data-dependent share-count note wrapped past the 2026-08-20 value of 110 — re-measured 124, reserved 132): selftest check 14b7 is the tripwire; when it reports MOVED, re-measure the tallest settled HUD and update this number */
+  #sideHead > .hslot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE HEAD IS SIX ONE-LINE SLOTS (2026-11-10): the strategy's line, its gain, gross, what it is valued at, the self-audit, the notes - each one line, cut with an ellipsis and whole in its title, there or empty (an empty slot stands as tall as a full one: its font is its id's). So the head's height is what it holds, the same for every strategy, every state and every width, and switching strategies moves nothing below it (THE PANEL'S SKELETON IS FIXED, 2026-08-20) - by construction, where a measured reserve went stale three times (110, 132, and at the 18 % pane a Signal test's line wrapped and the head stood 142) */
+  #sideGross, #sideValued, #stratCheck, #sideNotes { font-size: 11px; }
+  #stratCheck { margin-top: 2px; }
+  #sideNotes { margin-top: 1px; color: var(--amber-2); }
   #side #tradesHdr { min-height: 40px; }           /* same skeleton rule, one level down (the doubled selector outranks #side h4's own 18px jolt-guard): the trades/ledger/holdings header wraps 1-2 lines depending on the strategy's name and counts (2 lines = 39px measured 2026-08-27 at the default panel width), and an unreserved header moved the trades list 14px on a strategy switch — because #sideDD is flex 1 1 0, every pixel the header frees redistributes and shifts BOTH lists. Same tripwire (14b7), same remedy when it fires */
   #chartLegend { min-height: 15px; }              /* the legend line is reserved too: blank states empty it, they must not collapse it */
   #sideBusy { height: 15px; line-height: 15px; font-size: 11px; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
@@ -651,7 +654,7 @@
   #stockHead .chip.off { opacity: .38; }   /* hidden indicator: chip stays (click to unhide), its drawings are off the panes */
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
-  #stockBody { height: 100cqh; display: flex; flex-direction: column; overflow-y: auto; container-type: size; }   /* the panes keep a readable height (2026-10-07): when they outgrow a short chart the body scrolls */
+  #stockBody { min-height: 100cqh; display: flex; flex-direction: column; }   /* ONE SCROLL FOR THE PANE (2026-11-10): the chart area is as tall as its charts need (a pane the larger of its minimum and its weight's share of the room - 100cqh is the room's), never shorter than the room, the height it has with no editor; the room alone scrolls, the editor and then every chart (the panes keep a readable height, 2026-10-07: what outgrows the room scrolls past in it) */
   .cpane { display: flex; flex-direction: column; flex: 0 0 auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT, 2026-10-31): header, price, volume, subpanes, grip; a stacked block has its own height (the grip), the panes share it by their weights */
   .cpane.shared { flex: 0 0 auto; height: auto !important; }   /* A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE (2026-11-07): a shared block is as tall as its panes need and the chart area scrolls past it - each pane's height its own (below), never squeezed by the others' minimums */
   .cpane:not(.shared) { contain: strict; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (2026-11-03, the flight recorder: a frame that drew one chart of the stack spent 500-700 ms in layout, the whole stack laid out again): its height is its own (the grip's), nothing in it changes anything outside it, so the browser lays out the block that changed and no other */
@@ -1744,6 +1747,7 @@ function warmupOf(sk, W) {                        // the metadata carries the wa
   return k >= 0 ? st.warmup[k] : st.warmup[2];
 }
 
+function headTitles() { for (const sl of $("sideHead").children) { sl.title = sl.textContent.trim(); } }   // each slot's whole text in its title: a line cut by the pane's width is read whole by the pointer
 function drawHud(V) {                             // THE HEAD, from its view-model alone (V.E = the served run {bt, ledger, check}, V.i = the window's end)
   const E = V.E, i = V.i;                        // E = the served backtest {bt, ledger, check}
   const bt = E.bt, h = bt.held[i];
@@ -1757,38 +1761,39 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-candle` : ``;
   const _open = (bt.legs || []).filter(L => L.why === "open").length;
   const _badge = (_c.has
-    ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? tone("up") : tone("amber-2")}">`
+    ? `<div id="stratCheck" class="hslot" style="color:${_ok ? tone("up") : tone("amber-2")}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket && !_sk.startsWith("mix:") ? "turnover days" + (V.st.cadence ? " · " + V.st.cadence : (V.st.reb ? " · rebalanced " + V.st.reb : "")) + (V.st.volTarget && V.momVol ? ", vol-targeted 12%" : "") : "trades closed" + (_open ? " · " + _open + " open" : "") + _oneDay)}</div>`);
-  const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:var(--amber-2)">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
+    : `<div id="stratCheck" class="hslot muted">${_c.trades + " " + (_basket && !_sk.startsWith("mix:") ? "turnover days" + (V.st.cadence ? " · " + V.st.cadence : (V.st.reb ? " · rebalanced " + V.st.reb : "")) + (V.st.volTarget && V.momVol ? ", vol-targeted 12%" : "") : "trades closed" + (_open ? " · " + _open + " open" : "") + _oneDay)}</div>`);
+  const _notes = (bt.notes && bt.notes.length) ? `<div id="sideNotes" class="hslot">⚠ ${bt.notes.join(" · ")}</div>` : `<div id="sideNotes" class="hslot">&nbsp;</div>`;   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   let _line1;
   if (_sk === "signal" && V.sigOver) {         // THE STRATEGY ITSELF (2026-11-04, R2): its name, what it trades, what it holds at the window's end
     const nH = (typeof h === "object" && h) ? Object.keys(h).length : 0;
-    _line1 = `<div><span class="muted">strategy</span> &middot; <b>${V.sigName || V.sigLabel}</b> &middot; <span class="muted">on ${V.sigStock}</span> &middot; ${nH ? `<b>${nH}</b> <span class="muted">held</span>` : '<span class="muted">flat</span>'}</div>`;
+    _line1 = `<div class="hslot"><span class="muted">strategy</span> &middot; <b>${V.sigName || V.sigLabel}</b> &middot; <span class="muted">on ${V.sigStock}</span> &middot; ${nH ? `<b>${nH}</b> <span class="muted">held</span>` : '<span class="muted">flat</span>'}</div>`;
   } else if (_sk === "signal") {               // self-label: "Signal test · <stock> · <signal> · long/flat"
-    _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${V.sigStock || "(click a stock)"}</b> &middot; ` +   // the test's own stock (setSigStock); without one the line says what to do
+    _line1 = `<div class="hslot"><span class="muted">Signal test</span> &middot; <b>${V.sigStock || "(click a stock)"}</b> &middot; ` +   // the test's own stock (setSigStock); without one the line says what to do
       `<span class="muted">${V.sigLabel || "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:var(--down)">short</span>' : '<span style="color:var(--up)">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
       ` <span class="muted">${V.sigReader ? "@ its own fills" : "@" + (V.exec === "close" ? "close" : "open") + " &middot; " + (V.side === "both" ? "bidirectional" : V.side + " only")}</span></div>`;
   } else if (_sk.startsWith("mix:")) {         // self-label: "mix · <name> · N names · M% invested · interest paid" (2026-10-24)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + Math.abs(w), 0) : 0, nS = (bt.sleeves || []).length;
-    _line1 = `<div><span class="muted">mix</span> &middot; <b>${_sk.slice(4)}</b> &middot; <span class="muted">${nS} sleeve${nS === 1 ? "" : "s"}</span> &middot; ` +
+    _line1 = `<div class="hslot"><span class="muted">mix</span> &middot; <b>${_sk.slice(4)}</b> &middot; <span class="muted">${nS} sleeve${nS === 1 ? "" : "s"}</span> &middot; ` +
       ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') +
       (bt.interest ? ` <span class="muted">· interest paid ${(bt.interest * 100).toFixed(2)}% of the start</span>` : "") + `</div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
-    _line1 = `<div><span class="muted">${V.st.label}</span> &middot; ` +
+    _line1 = `<div class="hslot"><span class="muted">${V.st.label}</span> &middot; ` +
       ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') + `</div>`;
   } else {
-    _line1 = `<div><span class="muted">${V.st.label}</span> &middot; ` +
+    _line1 = `<div class="hslot"><span class="muted">${V.st.label}</span> &middot; ` +
       (h === CASH ? '<span class="muted">CASH</span>' : `<b>${V.held}</b>`) + `</div>`;
   }
   $("sideHead").innerHTML = _line1 +
-    `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
-    `<div id="sideGross" class="muted" style="font-size:11px">gross: before costs and slip</div>` +
-    `<div id="sideValued" class="muted" style="font-size:11px">valued at its own closes, from ${nyLabel(E.t0)} to ${nyLabel(E.t1)} (${sizeWords(bt.bookRes)} candles); a chart's boxes follow that chart's own candles</div>` +
+    `<div id="sidePnl" class="hslot" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
+    `<div id="sideGross" class="hslot muted">gross: before costs and slip</div>` +
+    `<div id="sideValued" class="hslot muted">valued at its own closes, from ${nyLabel(E.t0)} to ${nyLabel(E.t1)} (${sizeWords(bt.bookRes)} candles); a chart's boxes follow that chart's own candles</div>` +
     _badge + _notes;
+  headTitles();
   $("monthGrid").innerHTML = monthGridHtml(bt.months);
   const _bench = bt.ddBench;
   const _hdr = $("ddHdr");
@@ -1961,6 +1966,7 @@ function boxesTake() {                             // EVERY BOX THAT IS STATE, A
   for (const ch of _charts.values()) {
     if (!ch.box.isConnected) { continue; }
     if (chartBoxTake(ch)) { ch.rx.ver++; _sizeRedraws++; }
+    chartPlace(ch);                                 // and where it lies (THE STACK ASKS WHAT IS IN VIEW)
   }
 }
 _sizeObs.observe(svg.node());
@@ -4443,8 +4449,8 @@ function startPaneDrag(e, ch, a, b) {
   const W0 = untracked(() => ({ ...paneWeights })), y0 = e.clientY, wA0 = _paneWeightOf(a, ch, W0), wB0 = _paneWeightOf(b, ch, W0);
   let to;
   if (ch.shared) {                                 // THE STACK GROWS DOWNWARD: down, the pane above takes the pointer's movement and the one below gives it until its minimum, the stack growing past that; up, the pane above gives until its minimum and the one below takes what it gave
-    const unit = Math.max(1e-6, (parseFloat(getComputedStyle($("stockBody")).height) - _paneRoom.fixed) / _paneRoom.wdef), base = p => (p.el === ch.price ? (ch.stripH || 0) : 0), floor = p => parseFloat(getComputedStyle(p.el).getPropertyValue("--floor")) || 0;
-    // the unit the CSS lays the panes by: 100cqh, the area's content height, unrounded
+    const unit = Math.max(1e-6, (parseFloat(getComputedStyle($("stockRoom")).height) - _paneRoom.fixed) / _paneRoom.wdef), base = p => (p.el === ch.price ? (ch.stripH || 0) : 0), floor = p => parseFloat(getComputedStyle(p.el).getPropertyValue("--floor")) || 0;
+    // the unit the CSS lays the panes by: 100cqh, the room's content height (the size container the chart area lies in), unrounded
     const sA = Math.max(wA0, (_hOf(a.el) - base(a)) / unit), sB = Math.max(wB0, (_hOf(b.el) - base(b)) / unit), minA = Math.max(0.3, floor(a) / unit);   // each pane taken from the height it stands at: one held at its minimum moves from there
     to = dy => { const d = dy / unit; if (d >= 0) { return [sA + d, Math.max(0.3, sB - d)]; } const g = Math.min(-d, Math.max(0, sA - minA)); return [sA - g, sB + g]; };
   } else {                                         // a stacked block's height is its own: the two panes trade it
@@ -4569,6 +4575,14 @@ stateNames({ stackMode: "" });                                // THE STACK IS ON
 // a chart = a subject (a name, or a group's recipe: a sector ETF's security, a circle, a lineage) drawn over the one window at the one size, under the page's chips and the strategy's one run. It owns its block - a header, its price pane, its volume pane where the series has volume, the subpanes the chips ask, a grip - its drawn bars and its panes' scales. The page shows a LIST of charts: the single chart with QQQ / SPY above it behind their boxes, or a stack (SPY first, then the sector ETFs / the circles / the lineages in the window's served order). One drawing path for every one of them; the stack's own reduced drawer and the companion panes' own loop are gone.
 const _chartBox = shallowReactive({});            // subject -> its chart's box record (its panes' sizes as the observer reports them): STATE, born and gone with its chart - what asks by a chart's size (the profile column's pixel step) follows it
 memory({ _charts: new Map() });   // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
+function chartInReach(box) {
+  const r = box.getBoundingClientRect(), A = $("stockRoom").getBoundingClientRect(), B = $("stockBody").getBoundingClientRect();   // the room under the controls (the pane's one scroll, its view) and the chart list in it
+  const lo = Math.min(Math.max(A.top, B.top), B.bottom), hi = Math.max(Math.min(A.bottom, B.bottom), lo);
+  return A.height > 0 && (r.width > 0 || r.height > 0) && r.bottom >= lo - A.height && r.top <= hi + A.height;
+}
+function chartPlace(ch) { const on = chartInReach(ch.box); if (ch.rx.seen !== on) { ch.rx.seen = on; } }   // A CHART'S PLACE AS STATE: at every frame's start and when a box changes size (boxesTake), in the frame that lays it out (chartMeasure), and as the area scrolls
+$("stockRoom").addEventListener("scroll", () => { for (const ch of _charts.values()) { if (ch.box.isConnected) { chartPlace(ch); } } }, { passive: true });   // scrolling moves every block: their places taken as it moves
+function chartSeen(tk) { const bx = _chartBox[tk]; return !!(bx && bx.seen); }   // A CHART IS ASKED WHILE IT LIES IN VIEW OR WITHIN A SCREEN OF IT: its candles and its layers; one scrolled beyond is asked no more, what landed of it kept
 stateNames({ _chartH: {} });                                  // a stacked block's height by subject (the grip under it), persisted with the view
 const COMPANIONS = [["showNdq", "QQQ", "NASDAQ 100"], ["showSpy", "SPY", "S&P 500"]];
 function lensOf(t) { return chartOwn(t) || groupLens(t) || null; }   // the lens a subject's series address carries: the own-moves pick, or a group's averaging
@@ -4698,7 +4712,7 @@ function chartAsks(tk) {                           // WHAT ONE CHART'S PICTURE R
 need("the charts' layers", () => {                 // EVERY CHART'S LAYERS ASKED: what each picture reads beside its candles (a chart that left is asked no more: its layers in flight stop at once)
   const M = chartListModel.value;
   if (!M) { return; }
-  for (const tk of Object.keys(M.rows)) { for (const [st, args] of chartAsks(tk)) { st.ensure(...args); } }
+  for (const tk of Object.keys(M.rows)) { if (chartSeen(tk)) { for (const [st, args] of chartAsks(tk)) { st.ensure(...args); } } }   // the charts in view and a screen beyond
 });
 function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DATA: its header, its height, and what its panes draw - each pane's plot - or the one message it says instead; read from the list's model and the stores, never from the page
   const M = chartListModel.value, r = M && M.rows[tk], bx = _chartBox[tk];   // the chart's box (state, born and gone with its chart)
@@ -4706,7 +4720,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   const L = M.L, t = tk, lead = L.lead === tk, shared = !L.stack, inst = INSTR[t], own = r.own;
   const P = { t, lead, shared, sizeVer: bx.ver, theme: _themeVer,
               hdr: (lead && shared) ? "" : `<b data-tk="${t}" title="${inst && inst.synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
-                + (r.wait ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null))) };   // the window's gain and the gap vs SPY from the one /gains reply
+                + _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null)) + (r.wait && r.seen ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : "") };   // the window's gain and the gap vs SPY from the one /gains reply, the window's own figures whatever its candles do; what is on its way beside them (a chart not asked yet: its block says it loads as it comes into view)
   const say = msg => { const frames = paneFrames(t); return Object.assign(P, { kind: "message", msg, frames, height: shared ? "" : ((_chartH[t] || (110 + 60 * frames.length)) + "px") }); };
   const says = rowSays(r);
   if (says === "wait") { return say(r.wait); }
@@ -4797,7 +4811,7 @@ function chartObj(t) {                             // THE CHART OF A SUBJECT: ma
   const price = document.createElementNS("http://www.w3.org/2000/svg", "svg"), vol = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   box.className = "cpane"; hdr.className = "chdr"; grip.className = "cgrip"; price.setAttribute("class", "cprice"); vol.setAttribute("class", "cvol");
   box.appendChild(hdr); box.appendChild(price); box.appendChild(vol); box.appendChild(grip);
-  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, px: null, vx: null, subxs: [], hdrHtml: "", rx: reactive({ w: 0, h: 0, ver: 0 }) };   // rx: its panes' sizes as the observer reports them (THE PASS READS NO LAYOUT)
+  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, px: null, vx: null, subxs: [], hdrHtml: "", rx: reactive({ w: 0, h: 0, ver: 0, seen: false }) };   // rx: its panes' sizes as the observer reports them, and whether it lies in view or within a screen of it (THE PASS READS NO LAYOUT)
   price._ch = ch; vol._ch = ch; box._ch = ch;
   grip.addEventListener("mousedown", e => {        // a stacked block's height, mouse-adjustable; persists with the view
     e.preventDefault();
@@ -4864,6 +4878,7 @@ function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PIC
 }
 function chartMeasure(ch) {                         // A CHART'S PANES AT THEIR SIZES, read together with every other chart waiting (one layout): what they are drawn at, so the frame's reading of the boxes finds nothing to draw again; -> on screen
   chartBoxTake(ch);                                 // no new version: it is about to be drawn at these sizes
+  chartPlace(ch);                                   // and where it lies: a chart born in this frame is asked in this frame (the frame runs what its measure moved)
   const r = ch.box.getBoundingClientRect();
   return r.bottom > 0 && r.top < innerHeight;
 }
@@ -4918,7 +4933,7 @@ need("the chart list", () => {
   const L = _chartWantT ? chartSubjects(_chartWantT) : null, was = untracked(() => _chartList);
   if (!untracked(() => same(L, toRaw(was)))) { _chartList = L; }
   if (!L) { return; }
-  for (const [, , tk] of L.subjects) { seriesNeed(tk, L.interval, lensOf(tk)); }
+  for (const [, , tk] of L.subjects) { if (chartSeen(tk)) { seriesNeed(tk, L.interval, lensOf(tk)); } }   // the charts in view and a screen beyond (chartSeen); the window's gains over the whole list, its order
   gainsNeed(listGainSeries(L));
 });
 need("the charted name", () => {                   // WHAT CHARTING ANOTHER NAME ENDS: a quiz on another name (charting a different name ends it), a y-range frozen for another name (it only makes sense on the stock it was frozen for)
@@ -4933,9 +4948,9 @@ const chartListModel = derive(() => {              // THE LIST'S MODEL: each sub
   const L = _chartList;
   if (!L) { return null; }
   const interval = L.interval, rows = L.subjects.map(([shown, name, tk]) => {
-    const r = { tk, shown, name, bv: null, a: 0, b: -1, pending: false, fig: null, wait: null, err: false, st: null, own: chartOwn(tk) };
+    const r = { tk, shown, name, bv: null, a: 0, b: -1, pending: false, fig: null, wait: null, err: false, st: null, own: chartOwn(tk), seen: chartSeen(tk) };
     const q = seriesAt(tk, interval, lensOf(tk));
-    if (q.wait) { r.wait = q.wait; r.err = !!q.err; return r; }
+    if (q.wait) { r.wait = r.seen ? q.wait : "loads as it comes into view"; r.err = r.seen && !!q.err; return r; }   // a chart not asked is on no one's way: said so
     r.st = q.src; r.bv = q.bv; r.a = q.va; r.b = q.vb; r.pending = !!q.pending;   // pending: a held stretch drawn while this window's own loads (seriesAt)
     return r;
   });
@@ -4968,7 +4983,7 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
 }
 function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's window and gain; the words of the chart's subject (sub: what the name's slot cannot hold); what is still on its way
-  const stillN = ordered.filter(r => !r.bv || r.pending).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading
+  const inView = ordered.filter(r => r.seen), stillN = inView.filter(r => !r.bv || r.pending).length, laterN = ordered.filter(r => !r.seen && !r.bv).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading; one not asked yet loads as it comes into view (2026-11-10)
   const lin = L.linNote ? ` <span style="color:var(--yellow)">${L.linNote}</span>` : "";
   if (!(R0 && R0.bv && R0.bv.n && R0.b >= R0.a)) { return (sub ? sub + " · " : "") + ((R0 && (R0.wait || R0.pending)) ? "loading…" : "") + lin; }
   const bv = R0.bv, fig = R0.fig, lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && R0.b === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (15 minutes behind)
@@ -4976,7 +4991,8 @@ function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's
     + _gainHtml(tickerOf(L.lead), fig && fig.gain) + (L.lead === held("SPY") ? "" : _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex))   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29)
     + (sub ? " · " + sub : "")
     + (liveTail ? ' <span style="color:var(--amber)">· last candle under way (the feed runs 15 minutes behind)</span>' : "")
-    + (stillN && L.stack ? ` <span style="color:var(--yellow)">· ${stillN} of ${ordered.length} lines still loading over this window… (each series fetched once)</span>` : "")
+    + (stillN && L.stack ? ` <span style="color:var(--yellow)">· ${stillN} of the ${inView.length} lines in view still loading over this window… (each series fetched once)</span>` : "")
+    + (laterN && L.stack ? ` <span style="color:var(--ink-5)">· ${laterN} more as they come into view</span>` : "")
     + (!G && L.stack ? ' <span style="color:var(--yellow)">· ranking…</span>' : "") + lin;
 }
 const _leadRow = derive(() => { const M = chartListModel.value; return M ? M.rows[M.L.lead] || null : null; });
@@ -8766,7 +8782,7 @@ uiView("the strategy panel's head", () => {        // THE HEAD: the run's self-l
            sigStock: sigSubject(sd), held: (typeof h === "string" && h !== CASH) ? tickerOf(h) : null, bench: _benchLabel, theme: _themeVer };
 }, V => {
   if (!V) { return; }
-  if (V.blank) { $("sideHead").innerHTML = `<div style="font-size:12px;padding:2px 0">${V.blank}</div>`; $("ddHdr").textContent = ""; $("ddBody").innerHTML = ""; $("monthGrid").innerHTML = ""; return; }   // the head's blank clears everything the head draws: a run's figures stay under no other run's name
+  if (V.blank) { $("sideHead").innerHTML = `<div class="hslot">${V.blank}</div>` + ["sidePnl", "sideGross", "sideValued", "stratCheck", "sideNotes"].map(id => `<div id="${id}" class="hslot">&nbsp;</div>`).join(""); headTitles(); $("ddHdr").textContent = ""; $("ddBody").innerHTML = ""; $("monthGrid").innerHTML = ""; return; }   // the head's blank clears everything the head draws: a run's figures stay under no other run's name
   drawHud(V);
 });
 uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdings at the window's end or its ledger; a single name's trades

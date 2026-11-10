@@ -13,7 +13,7 @@
   // here, by the server (the page's own HELD, and the rest asked the same way)
   const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
-  const settled = ms => until(() => { const W = drawn(); return !!W && !W.pending && W.b >= 0; }, ms || 30000);   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
+  const settled = ms => until(() => { const W = drawn(); return !taskLayer().tasks.window && !!W && !W.pending && W.b >= 0; }, ms || 30000);   /* the window asked of the server has landed (2026-11-10: under load the step read the window before its click's ask landed) */   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidMs = () => {                        // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN - read off the drawn slots, not the view's own numbers
     const W = drawn(); if (!W || !W.bv.n || W.b < 0) { return null; }
     const a = Math.max(0, W.a), b = Math.min(W.bv.n - 1, W.b);
@@ -64,7 +64,20 @@
   const paneText = id => { const p = paneOf(id); return p ? p.textContent : ""; };
   const fitShown = () => { const v = paneVis.value; return v ? v.base : null; };   // THE CLUSTERING PANE'S FIT as its picture was cut with it (the walk's output; its held fit is the walk's own)
   const leadCh = () => { const p = $("priceChart"); return p && p._ch ? p._ch : null; };   // the lead chart (the single chart's; a stack's SPY)
-  const stackClear = () => { if (typeof _charts !== "undefined") { for (const c of _charts.values()) { c.box.remove(); } _charts.clear(); } };   // a known-empty chart area: no prior frame can satisfy a count
+  const stackClear = () => { if (typeof _charts !== "undefined") { for (const c of [..._charts.values()]) { chartGone(c); } } };
+  let seeSaid = "";                               // what seeEach found that did not land or did not agree (a step says it)
+  const inReach = b => { const r = $("stockRoom").getBoundingClientRect(), L = $("stockBody").getBoundingClientRect(), q = b.getBoundingClientRect(), lo = Math.min(Math.max(r.top, L.top), L.bottom), hi = Math.max(Math.min(r.bottom, L.bottom), lo); return q.bottom >= lo - r.height && q.top <= hi + r.height; };   // a block in view or within a screen of it, by its own place (the room under the controls: the pane's one scroll)
+  const seeEach = async (landed, ms, only) => {
+    const body = $("stockBody"), blocks = only || [...body.querySelectorAll(".cpane")], tkOf = b => (b._ch ? tickerOf(b._ch.t) : "?");
+    let all = blocks.length > 0;
+    seeSaid = blocks.length ? "" : "no block";
+    for (const b of blocks) { b.scrollIntoView({ block: "nearest" }); paint(); const got = await until(() => { paint(); return landed(b); }, ms || 60000); if (!got) { seeSaid += " " + tkOf(b) + " never landed;"; } all = got && all; }
+    $("stockRoom").scrollTop = 0; paint();
+    const agree = () => [...body.querySelectorAll(".cpane")].filter(b => b._ch && b._ch.rx.seen !== inReach(b));
+    const placed = await until(() => { paint(); return !agree().length; }, 10000);   // back at its top as the page says it: what follows asks what lies in view there
+    if (!placed) { const A = body.getBoundingClientRect(); seeSaid += " at the top the page's place differs from the block's: " + agree().slice(0, 4).map(b => { const q = b.getBoundingClientRect(); return tkOf(b) + " seen=" + b._ch.rx.seen + " top " + Math.round(q.top - A.top) + " bottom " + Math.round(q.bottom - A.top) + " of " + Math.round(A.height); }).join(", "); }
+    return placed && all;
+  };   // a known-empty chart area: no prior frame can satisfy a count
   const sgm = key => (servedGroup(key) || {});   // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a group's members / birth / purchase from the landed entry of its recipe; {} until one lands
   const groupLanded = async (key, ms) => (await until(() => !!sgm(key).members, ms || 60000)) ? sgm(key).members : null;   // a group's members, once the server's reply carried them (the entry's, never the record's)
   // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
@@ -517,8 +530,9 @@
       const atWall = range();
       const first = chartFloor(selectedTicker);
       const rightAnchored = atWall.includes("→ " + nyDate(first));   // the wall view = first candle at the RIGHT edge — no exceptions
+      const stepWas = "step " + $("stepAmt").value;
       click($("stepBack")); paint(); await settled();
-      const stepHeld = range() === atWall;
+      const afterStep = range(), stepHeld = afterStep === atWall;
       const pc = $("priceChart"), r = pc.getBoundingClientRect();
       pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: r.left + 200, clientY: r.top + 60 }));
       window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + 500, clientY: r.top + 60 }));
@@ -528,7 +542,7 @@
       key("End"); paint(); await settled();            // leave the chart at the live edge for the remaining checks
       log(rightAnchored && stepHeld && dragHeld, "start is a wall: ◀ and drag can't pass it",
           !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ") · " + layerState() + " · view " + JSON.stringify(view) + " · tk " + selectedTicker
-          : !stepHeld ? "◀ stepped past the first bar" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
+          : !stepHeld ? "◀ stepped past the first bar: " + atWall.split(" ·")[0] + " -> " + afterStep.split(" ·")[0] + " (first bar " + dates[first] + ", " + stepWas + ")" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
     } finally { back(); }
   });
 
@@ -809,17 +823,18 @@
     const figs = h => (h.textContent.match(/[+-][0-9.]+%/g) || []);
     const order = () => hdrs().map(h => h.querySelector("b").dataset.tk);
     const range = () => $("stockRange").textContent;
+    const win = () => { const m = /^(.*?) · \d+ candles/.exec(range()); return m ? m[1] : range(); };   // THE WINDOW'S OWN WORDS (its moments): the range line's counts of what is on its way move without the window (2026-11-10, the stack asks what is in view)
     const full = () => hdrs().length >= 12 && hdrs().every(h => figs(h).length >= 1) && !/ranking/.test(range());
     let ok = false, note = "";
     try {
       await until(full, 90000); paint();
-      const before = order(), rangeBefore = range();
+      const before = order(), winBefore = win();
       click($("stepBack")); paint();                 // the window steps back by the chosen amount - laid by the server (askWindow): the page draws it when that reply lands
       let frames = 0, stale = 0, moved = 0, atOnce = null;
       const t0 = performance.now();
       while (performance.now() - t0 < 30000) {       // a tight poll: the first frame drawn with the new window, then every frame until the window's ranking lands
         await new Promise(r => setTimeout(r, 0));
-        if (range() === rangeBefore) { continue; }  // the window has not moved yet: the frame before the click stands
+        if (win() === winBefore) { continue; }  // the window has not moved yet: the frame before the click stands
         if (!atOnce) { atOnce = { blank: hdrs().every(h => figs(h).length === 0), held: order().join() === before.join(), noted: /ranking/.test(range()) }; }   // THE FIRST FRAME WITH THE NEW WINDOW: no figure of the previous window, the rows where they were, the range line says ranking
         if (full()) { break; }
         frames++;
@@ -828,13 +843,13 @@
       }
       paint();
       atOnce = atOnce || { blank: false, held: false, noted: false, never: true };
-      const landed = full() && range() !== rangeBefore, after = order();
+      const landed = full() && win() !== winBefore, after = order();
       const ex = h => { const m = /([+-][0-9.]+)% vs SPY/.exec(h.textContent); return m ? +m[1] : null; };   // THE GAP VS SPY READS AS A GAP (2026-10-30): the number, then what it is against
       const exs = hdrs().slice(1).map(ex);
       const orderOk = after.length === 12 && after[0] === held("SPY") && exs.every((v, k) => v != null && (k === 0 || exs[k - 1] >= v));
       const iv = $("stockInterval").value;
       const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null, k1 = -1; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; k1 = k; break; } } const lc = k1 >= 0 ? bv.candles[k1] : null; return (p0 != null && p1 != null && p0 > 0) ? { g: (p1 / p0 - 1) * 100, forming: !!(lc && lc.forming), from: bv.labelAt(q.va), to: bv.labelAt(q.vb) } : null; };
-      await until(() => hdrs().every(h => truth(h.querySelector("b").dataset.tk) != null), 60000); paint();
+      await seeEach(b => truth(b.querySelector(".chdr b").dataset.tk) != null); paint();
       const off = hdrs().map(h => { const b = h.querySelector("b"), m = new RegExp(b.textContent + " ([+-]?[0-9.]+)%").exec(h.textContent), w = truth(b.dataset.tk); return { tk: b.textContent, shown: m ? +m[1] : null, want: w ? +w.g.toFixed(3) : null, forming: !!(w && w.forming), from: w && w.from, to: w && w.to }; })
         .filter(r => r.shown == null || r.want == null || Math.abs(r.shown - r.want) > (r.forming ? 0.5 : 0.051));   // a pane whose last drawn candle is under way: the header and the candles are two reads of a moving edge (a wider tolerance there); settled candles: the rounding alone
       const gainOk = off.length === 0;
@@ -844,8 +859,8 @@
         + " · landed=" + landed + ": " + after.length + " rows, SPY first then by excess=" + orderOk + ", each gain = its own candles' first open -> last close (" + iv + ")=" + gainOk + (gainOk ? "" : " " + JSON.stringify(off));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
-      const r0 = range(); click($("stepFwd")); paint();                                   // back where the window was - laid by the server: the step ends only once it has landed and the ranking with it
-      await until(() => range() !== r0, 10000); await until(() => !/ranking|loading/.test(range()), 30000);
+      const r0 = win(); click($("stepFwd")); paint();                                   // back where the window was - laid by the server: the step ends only once it has landed and the ranking with it
+      await until(() => win() !== r0, 10000); await until(() => !/ranking|loading/.test(range()), 30000);
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); paint(); } selectedTicker = tkWas; paint();
     }
     log(ok, "sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", note);
@@ -868,6 +883,7 @@
     const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // the pane's own candles over the window, read through the one loader
     const forming = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || !q.bv.n) { return false; } for (let k = q.vb; k >= q.va; k--) { if (q.bv.c[k] != null) { const lc = q.bv.candles[k]; return !!(lc && lc.forming); } } return false; };   // the pane's last drawn candle under way: the header and the candles are two reads of a moving edge (2026-10-29)
     const gap = txt => { const m = /([+-]?[0-9.]+)% vs SPY/.exec(txt); return m ? +m[1] : null; };   // the gap: the number, then "vs SPY" (2026-10-30)
+    await seeEach(b => truth(b.querySelector(".chdr b").dataset.tk) != null);
     const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: gap(h.textContent), want: truth(tk), forming: forming(tk) }; });
     const spyRow = rowsG.find(r2 => r2.shown === "SPY"), etfs = rowsG.filter(r2 => r2.shown !== "SPY");
     const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= (r2.forming ? 0.5 : 0.051));
@@ -880,6 +896,43 @@
       + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.shown !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
   });
 
+  // time asked at once): the charts in view and a screen beyond are asked - their candles and their layers - and no other; scrolled, the
+  // charts it reaches are asked and those it left behind are asked no more. The reach is read from the blocks' own places.
+  await step("a stack asks the charts in view and a screen beyond it, nothing more: scrolled to its end, the charts it reaches are asked and those it left behind are asked no more", async () => {
+    const tkWas = selectedTicker, hWas = { ..._chartH }, keep = activeInds.slice(), viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      if (!selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }
+      setView({ res: "1D" }, true);
+      activeInds.push(chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 }));
+      stackClear();
+      if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
+      const body = $("stockBody"), room = $("stockRoom");
+      await until(() => { paint(); return body.querySelectorAll(".cpane").length >= 12; }, 60000);
+      const H = room.clientHeight, each = Math.ceil(H * 0.45) + 3, tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t);
+      for (const t of tks) { _chartH[t] = each; } paint();                 // each block near half the area: the stack some six areas tall, so some lie beyond a screen
+      const N = nm => [...NEEDS].find(n => n.name === nm), need = N("the chart list"), layers = N("the charts' layers");
+      const asked = (n, path, t) => [...n.asks.keys()].some(ch => ch.startsWith("store:/" + path + "?ticker=" + encodeURIComponent(t) + "&"));
+      const reach = () => new Set([...body.querySelectorAll(".cpane")].filter(inReach).map(b => b._ch.t));   // in view or within a screen of it, by the blocks' own places
+      const agrees = () => { paint(); const R = reach(); return tks.every(t => asked(need, "candles", t) === R.has(t) && asked(layers, "indicators", t) === R.has(t)); };
+      const top = await until(agrees, 15000), R0 = reach(), beyond = tks.filter(t => !R0.has(t));
+      const later = beyond.filter(t => !seriesAt(t, _chartList.interval, null).bv).length, saysLater = later ? $("stockRange").textContent.includes(later + " more as they come into view") : !/more as they come into view/.test($("stockRange").textContent);   // those beyond reach holding no candles yet - an earlier look may have landed them all
+      room.scrollTop = room.scrollHeight; paint();
+      const end = await until(agrees, 15000), R1 = reach(), left = tks.filter(t => R0.has(t) && !R1.has(t)), reached = tks.filter(t => !R0.has(t) && R1.has(t));
+      ok = top && end && beyond.length > 0 && left.length > 0 && reached.length > 0 && saysLater;
+      note = tks.length + " charts, each " + each + " px in an area of " + H + " px · at the top: the asked are the ones in reach " + top + " (" + R0.size + " in reach, " + beyond.length + " beyond and unasked, " + later + " of them holding no candles), the range line says so " + saysLater
+        + " · scrolled to its end: the asked are the ones in reach " + end + " (" + left.length + " left behind, asked no more; " + reached.length + " reached, asked)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      $("stockRoom").scrollTop = 0;
+      for (const k of Object.keys(_chartH)) { if (!(k in hWas)) { delete _chartH[k]; } }
+      Object.assign(_chartH, hWas); activeInds = keep.slice();
+      if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
+      setView(viewWas, true); selectedTicker = tkWas; paint();
+    }
+    log(ok, "a stack asks the charts in view and a screen beyond it, nothing more: scrolled to its end, the charts it reaches are asked and those it left behind are asked no more", note);
+  });
+
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
   // rules operate on them, and we are able to see the green and red boxes and any indicators. I believe that shouldn't change whether we are showing
   // single charts or multiple charts"): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
@@ -890,7 +943,7 @@
     try {
       activeInds = []; _dockOpen.chart = true; paint();
       if (stackMode !== "sectors") { click($("sectorsBtn")); paint(); }
-      const landed = await until(() => { paint(); const B = [...$("stockBody").querySelectorAll(".cpane")]; return B.length >= 12 && B.every(b => b.querySelector("svg.cprice path")); }, 150000);
+      const landed = await until(() => { paint(); return $("stockBody").querySelectorAll(".cpane").length >= 12; }, 150000) && await seeEach(b => !!b.querySelector("svg.cprice path"), 150000);
       await new Promise(r => setTimeout(r, 400)); paint();                     // the boxes settled
       const views = [..._charts.values()].filter(c => c.box.isConnected), before = views.map(c => c.view.draws), sizes0 = _sizeRedraws;
       PERF.frames.length = 0; PERF.long.length = 0;
@@ -929,7 +982,7 @@
       const onSingle = await until(() => { paint(); return !stackMode && !!single() && whole(single()); }, 90000);
       click($("sectorsBtn")); paint();
       const blocks = () => [...$("stockBody").querySelectorAll(".cpane")];
-      const all = await until(() => { paint(); const B = blocks(); return B.length >= 12 && B.every(whole); }, 150000);
+      const all = await until(() => { paint(); return blocks().length >= 12; }, 150000) && await seeEach(whole, 150000);
       const B = blocks(), nWhole = B.filter(whole).length, solo = B.filter(b => b.classList.contains("shared")).length;   // a stack's blocks are not the single chart's shared list
       const named = B.every(b => getComputedStyle(b.querySelector(".chdr")).display !== "none" && !!b.querySelector(".chdr b[data-tk]"));   // every stacked block names its subject
       const oneLead = B.filter(b => b.querySelector("svg#priceChart")).length === 1 && !!B[0].querySelector("svg#priceChart");   // the lead's panes carry the page's names: SPY's, first
@@ -967,6 +1020,7 @@
       const truth = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || q.pending || !q.bv.n || q.vb < q.va) { return null; } const bv = q.bv; let p0 = null, p1 = null; for (let k = q.va; k <= q.vb; k++) { if (bv.c[k] != null) { p0 = bv.o[k] != null ? bv.o[k] : bv.c[k]; break; } } for (let k = q.vb; k >= q.va; k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };   // THE WINDOW'S GAIN OF A LINE: the first candle's open, or its level when it has none, to the last close
       const forming = tk => { const q = seriesAt(tk, iv, null); if (!q.bv || !q.bv.n) { return false; } for (let k = q.vb; k >= q.va; k--) { if (q.bv.c[k] != null) { const lc = q.bv.candles[k]; return !!(lc && lc.forming); } } return false; };
       const gap = txt => { const m = /([+-]?[0-9.]+)% vs SPY/.exec(txt); return m ? +m[1] : null; };   // the gap: the number, then "vs SPY" (2026-10-30)
+      await seeEach(b => truth(b.querySelector(".chdr b").dataset.tk) != null, 120000);
       const rowsG = hdrs().map(h => { const b = h.querySelector("b"), tk = b.dataset.tk; return { tk, shown: b.textContent, g: shown(h.textContent, b.textContent), ex: gap(h.textContent), want: truth(tk), forming: forming(tk), synth: !!(INSTR[tk] && INSTR[tk].synth), vols: [...h.parentElement.querySelectorAll("svg.cvol")].filter(s2 => s2.style.display !== "none").length, svgs: [...h.parentElement.querySelectorAll("svg")].filter(s2 => s2.style.display !== "none").length }; });   // the panes shown: a block always holds its volume pane, hidden where the series has no volume (THE CHART IS AN OBJECT)
       const spyRow = rowsG[0], cRows = rowsG.slice(1);
       const spyFirst = !!spyRow && spyRow.shown === "SPY" && !spyRow.synth && spyRow.vols === 1;
@@ -1157,13 +1211,14 @@
       const namesApart = new Set(L.lineages.map(x => x.name)).size === L.lineages.length && new Set(shownNames).size === shownNames.length && shownNames.every(x => !x.includes("\u00b7") && !/\br\.\d/.test(x));
       const W1 = await slotsLoad(cad, ethSrv(), null), wk = slotEndedBy(cad, mT.b - 1), prevBirth = W1.ends[Math.max(0, wk - 1)];   // the birth before the one in force
       const want = Math.min(10, tks.length);                                        // continuity is a fact of each line: ten landed lines prove the construction, the rest are the suite's clock (a lifelong half's line lands in seconds on a quiet worker, in a hundred on the suite's busy server)
+      await seeEach(b => !!b.querySelector("svg.cprice path"), 600000, [...$("stockBody").querySelectorAll(".cpane")].slice(0, want + 1));
       const someLanded = await until(() => { paint(); const es = Object.values((chartListModel.value || { rows: {} }).rows).map(r => r.st).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null); return es.length >= want; }, 600000);
       const es = Object.values((chartListModel.value || { rows: {} }).rows).map(r => r.st).filter(e => e && e._args && String(e._args[0]).startsWith("\u2300") && e.candles && e.candles.length && e.first != null);
       const continuous = someLanded && es.length >= want && es.every(e => e.first < prevBirth);
       const ddShown = $("groupAvg").style.display !== "none", memOn = !$("groupAvg").querySelector('option[value="members"]').disabled;   // THE AVERAGING (2026-11-02): one dropdown for the stack, its middle choice offered where members change
-      const tk1 = tks[0];
+      const tk1 = tks.find(t => chartSeen(t));                                    // a lineage whose chart is asked (THE STACK ASKS WHAT IS IN VIEW, 2026-11-10): the change alone re-asks every chart in reach at once; one beyond it is asked as it comes into view
       $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); flush();   // ONE FRAME, IN THIS TURN: no landing can come between - the change alone must re-ask
-      const memLanded = Object.keys(_candleS.map).some(k => k.includes("group=" + encodeURIComponent(tk1) + "&") && k.includes("&avg=members"));   // the pane ASKS with it at once - its address in the candle store (its line lands behind the stack's other lines: their landing is the stack's own step)
+      const memLanded = Object.keys(_candleS.map).some(k => k.includes("group=" + encodeURIComponent(tk1) + "&") && k.includes("&avg=members"));
       const q1 = seriesQuery(tk1, mT.res), rb = await (await fetch("/candles?" + q1)).json(), mb = await (await fetch("/candles?" + q1 + "&avg=members")).json();
       const lastOf = d => (d.candles || []).filter(c => !c.forming).slice(-1)[0], lr = lastOf(rb), lm = lastOf(mb);
       const differs = !!(lr && lm && lr.t === lm.t && Math.abs(lr.c - lm.c) > 1e-9);
@@ -1225,7 +1280,8 @@
       const entryOf = frag => Object.entries(_indS.map).filter(([k, e]) => k.includes(frag) && e && !e.loading && e.rects && (spec in e.rects)).map(([k, e]) => e)[0] || null;
       const fragOf = tk => tk === spyTk ? "ticker=" + encodeURIComponent(tk) + "&" : "group=" + encodeURIComponent(tk) + "&";
       const want = Math.min(8, lins.length);                                         // the book is one run: eight panes landed prove every pane reads it (the rest are the suite's clock)
-      const landed = await until(() => { paint(); return lins.filter(tk => entryOf(fragOf(tk))).length >= want && !!entryOf(fragOf(spyTk)); }, 1200000);
+      const seen9 = await seeEach(b => !!entryOf(fragOf(b._ch.t)), 1200000, [...$("stockBody").querySelectorAll(".cpane")].slice(0, want + 1)), seenSaid = seeSaid;
+      const landed = seen9 && await until(() => { paint(); return lins.filter(tk => entryOf(fragOf(tk))).length >= want && !!entryOf(fragOf(spyTk)); }, 60000);
       const spy = await (await fetch("/candles?ticker=" + encodeURIComponent(spyTk) + "&res=" + mT.res + "&eth=0")).json(), lastC = spy.candles[spy.candles.length - 1], t1 = lastC.tEnd || lastC.t + 1;   // through the END of the last candle: the panes draw through it (a window ending at its start left the last day's fills out of the run)
       const R = await (await fetch("/backtest?strategy=signal&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&ticker=" + encodeURIComponent(spyTk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open")).json();
       if (R.error) { throw new Error("the Strategy run: " + R.error); }
@@ -1265,7 +1321,7 @@
       if (someName) { const cq = await fetch("/candles?group=" + encodeURIComponent(someName.t) + "&recipe=" + b64url(JSON.stringify({ kind: "lineage", set: R.clustering.set, window: R.clustering.window, res: R.clustering.res, cadence: R.clustering.cadence, id: someName.t.slice(1), as_of: R.t1 })) + "&res=" + R.clustering.res + "&avg=rebal").then(x => x.json()); opensCluster = !cq.error && (cq.candles || []).length > 0; }
       ok = built && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk && testOk && onChart && mixOk && opensCluster;
       note = heldNames.length + " names held, one's recipe opens its candles " + opensCluster + " · its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + (chartErr ? " (" + chartErr + ")" : "") + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
-      note += "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
+      note += (landed ? "" : "NOT LANDED: read as they came into view " + seen9 + (seenSaid ? " (" + seenSaid + ")" : "") + " · ") + "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
@@ -1619,9 +1675,11 @@
   // rows keep their space when a strategy ignores them), so the equity chart / drawdowns / trades sit at the
   // same pixel before, during and after the switch, whatever each strategy's readout looks like.
   await step("strategy switch: the panel keeps its result and its pixels", async () => {
-    const wasSk = $("strategy").value, wasRight = dockActiveWith("strategy"), viewL = { ...view };
+    const wasSk = $("strategy").value, wasRight = dockActiveWith("strategy"), viewL = { ...view }, treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, panelWas = panelOpen;
     setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
-    if (!panelOpen) { click($("dockStrat")); }
+    const S_ = (...p) => ({ t: "stack", active: 0, panels: p });  // THE NARROW PANE IS THE STEP'S OWN (2026-11-10, the nightly's one red: at the 18 % Strategy pane a Signal test's line wrapped, the head stood 142 against a reserve of 132, the chart 534 -> 544): the layout the whole suite leaves, set here
+    _dockTree = { t: "row", sizes: [0.57, 0.18, 0.25], kids: [{ t: "col", sizes: [0.5, 0.5], kids: [S_("map"), S_("chart")] }, S_("strategy"), S_("rank", "events", "portfolio", "books")] };
+    Object.assign(_dockOpen, { map: true, chart: true, rank: true }); panelOpen = true; _dockVer++; paint();
     _dockFocusPanel = "strategy"; paint();
     const top = id => $(id).getBoundingClientRect().top;
     const pos = () => [top("chart"), top("sideDD"), top("sideTrades")];
@@ -1631,7 +1689,7 @@
     const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const ok0 = await until(settled, 90000);
-    const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape();
+    const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape(), sideW = Math.round($("side").getBoundingClientRect().width);
     const hs = () => ["sideHead", "sideBusy", "benchHead", "chartLegend", "ddHdr"].map(id => id + " " + ($(id) ? Math.round($(id).getBoundingClientRect().height) + ":" + ($(id).textContent || "").slice(0, 40) : "-")).join(" | "), hs0 = hs();
     const md = chipOf({ key: "macd", id: _indSeq++, color: pickIndColor() });                // the panel's other strategy: a Signal test of MACD against zero on the charted stock (the two the panel keeps, 2026-10-02)
     activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = ID.AAPL; }
@@ -1645,10 +1703,11 @@
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
     activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas;
     if (wasRight) { _dockFocusPanel = wasRight; }
+    _dockTree = treeWas; Object.assign(_dockOpen, openWas); panelOpen = panelWas; _dockVer++;
     view = viewL; _applyView(); paint();
     const still = same(p0, p1) && same(p1, p2);
     log(ok0 && ok1 && still && (inflight ? (kept && named) : true), "strategy switch: the panel keeps its result and its pixels",
-        (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)} · dock ${dock0} -> ${dock2} · heights before ${hs0} · after ${hs2}`)
+        `the pane ${sideW} px wide · ` + (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)} · dock ${dock0} -> ${dock2} · heights before ${hs0} · after ${hs2}`)
         + (inflight ? (kept ? " · previous result kept" : " · previous result WIPED") + (named ? ` · named: "${busy.slice(0, 60)}…"` : ` · NOT named: "${busy.slice(0, 60)}"`) : " · (landed from cache: no in-flight state to read)"));
   });
 
@@ -4280,7 +4339,8 @@
       if (stackMode !== "sectors") { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } click($("sectorsBtn")); }
       paint();
       const views = () => [..._charts.values()].map(c => c.view);
-      await until(() => { paint(); return _charts.size >= 12 && views().every(v => v.draws > 0 && v.drawn && v.drawn.kind === "candles"); }, 150000);
+      await until(() => { paint(); return _charts.size >= 12; }, 150000);
+      await seeEach(b => !!(b._ch.view.drawn && b._ch.view.drawn.kind === "candles"), 150000);
       await new Promise(r => setTimeout(r, 3000)); paint();
       const d = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [{ chip: null, what: null, obj: null, not: false }], exec: "" }], sell: [] } }), "next_open", "next_open");
       activeInds.push(d); flush(); _ruleEdId = d.id; paint();
@@ -4297,7 +4357,8 @@
       // the rule finished: the candle's close crossing above SMA... a row every chart's run can read - its run is asked of the server, every chart's picture changes
       const c = d.rule.buy[0].while[0]; c.chip = "candle"; c.part = "close"; c.what = "above"; c.obj = { num: 0 };
       d.rule.sell = [{ when: null, while: [{ chip: "candle", part: "close", what: "below", obj: { num: 0 }, not: false }], exec: "next_open" }]; paint();   // a buy line and a sell line: a rule the engine runs
-      const drewRun = await until(() => { paint(); return views().every((v, i) => v.draws > after[i]); }, 60000);
+      const afterOf = new Map([..._charts.values()].map((c2, i) => [c2, after[i]]));
+      const drewRun = await seeEach(b => b._ch.view.draws > afterOf.get(b._ch), 60000);   // each chart as it comes into view: a chart beyond reach asks nothing (THE STACK ASKS WHAT IS IN VIEW)
       ok = redrawn === 0 && leaks.length === 0 && drewRun;   // THE STRUCTURE IS THE PROOF (2026-11-01, the gate red at a 50 ms bound: 32-51 ms a pick in the full run's loaded page) - no chart redrawn, nothing read besides a picture; the time is reported, a bound on a loaded headless browser judges the machine
       note = _charts.size + " charts · five picks: " + redrawn + " charts redrawn, each pick " + ms.map(x => x.toFixed(0)).join("/") + " ms (the change handler + the frame) · draws reading the page besides their picture: " + (leaks.length ? leaks.slice(0, 6).join(" | ") : "none")
         + " · the finished rule redrew every chart=" + drewRun;
@@ -4386,7 +4447,7 @@
   });
 
   // lack of scrolling" - a tall editor pressed the chart area to nothing and its own last rows ran past the pane, where nothing scrolled)
-  await step("the editor takes nothing of the chart: a strategy's editor taller than the room below the controls - the room scrolls, the editor's last row scrolled into view is the row under the pointer there, the chart area keeps the height it has with the editor closed and is all in view scrolled to the bottom; closed, nothing scrolls", async () => {
+  await step("the editor takes nothing of the chart: a strategy's editor taller than the room below the controls - the room scrolls, the editor's last row scrolled into view is the row under the pointer there, the chart area keeps the height it has with the editor closed and its bottom is reached scrolled to the end; closed, the room scrolls by what the chart needs alone", async () => {
     const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, foldWas = !!_paneFold.chart;
     let ok = false, note = "";
     try {
@@ -4397,23 +4458,54 @@
       const W = (chip, what) => ({ chip, what, obj: null, not: false }), P = (chip, what) => ({ chip: "candle", part: "close", what, obj: { chip }, not: false });
       const big = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [0, 1, 2].map(() => ({ when: W(mc.id, "cross_up_signal"), while: [P(s20.id, "above"), P(s50.id, "above")] })), sell: [0, 1, 2].map(() => ({ when: W(mc.id, "cross_down_signal"), while: [P(s20.id, "below")] })) } }), "next_open", "next_open");
       activeInds.push(mc, s20, s50, big); flush();   // the chips first: they stand in the controls, and the room is what is below them
-      const closed0 = { body: hOf(body), room: hOf(room), scrolls: room.scrollHeight > room.clientHeight + 1 };
+      const range = () => room.scrollHeight - room.clientHeight, closed0 = { body: hOf(body), room: room.clientHeight, range: range() };   // ONE SCROLL FOR THE PANE (2026-11-10): the chart area as tall as its charts need, never shorter than the room; the room scrolls by what it needs beyond the room
       _ruleEdId = big.id; flush();
       const rows = ed.querySelectorAll(".rline"), last = rows[rows.length - 1], edH = hOf(ed);
-      const taller = edH > hOf(room), keeps = Math.abs(hOf(body) - closed0.body) < 0.5 && Math.abs(hOf(body) - hOf(room)) < 0.5, scrolls = room.scrollHeight > room.clientHeight + 1;
+      const taller = edH > hOf(room), keeps = Math.abs(hOf(body) - closed0.body) < 0.5, scrolls = range() > closed0.range + 1;
       last.scrollIntoView({ block: "end" }); flush();
       const rr = room.getBoundingClientRect(), lr = last.getBoundingClientRect(), hit = document.elementFromPoint(lr.left + 4, lr.top + lr.height / 2);
       const reached = lr.top >= rr.top - 0.5 && lr.bottom <= rr.bottom + 0.5 && !!hit && last.contains(hit);
       room.scrollTop = room.scrollHeight; flush();
-      const br = body.getBoundingClientRect(), rr2 = room.getBoundingClientRect(), chartInView = Math.abs(br.top - rr2.top) < 1 && Math.abs(br.bottom - rr2.bottom) < 1;   // within the pixel a scroll offset is whole in
+      const br = body.getBoundingClientRect(), rr2 = room.getBoundingClientRect(), chartInView = Math.abs(br.bottom - (rr2.top + room.clientHeight)) < 1;   // at the room's end the chart area's last pixel stands at the room's bottom: all of it reached (within the pixel a scroll offset is whole in)
       _ruleEdId = null; flush();
-      const closed1 = { body: hOf(body), scrolls: room.scrollHeight > room.clientHeight + 1, top: room.scrollTop };
-      const back = Math.abs(closed1.body - closed0.body) < 0.5 && !closed1.scrolls && closed1.top === 0;
-      ok = !closed0.scrolls && Math.abs(closed0.body - closed0.room) < 0.5 && taller && scrolls && keeps && reached && chartInView && back;
-      note = "closed: the chart area " + closed0.body.toFixed(1) + " px in a room of " + closed0.room.toFixed(1) + ", scrolls " + closed0.scrolls + " | the editor " + edH.toFixed(0) + " px (" + rows.length + " rows), taller than the room " + taller + "; the room scrolls " + scrolls + "; the chart area keeps its height " + keeps + " | the last row scrolled into view is the one under the pointer " + reached + " | scrolled to the bottom the chart area is all in view " + chartInView + " | closed again: " + closed1.body.toFixed(1) + " px, scrolls " + closed1.scrolls + ", at the top " + (closed1.top === 0);
+      const closed1 = { body: hOf(body), range: range() };
+      const back = Math.abs(closed1.body - closed0.body) < 0.5 && Math.abs(closed1.range - closed0.range) <= 1;
+      const closedOk = closed0.body >= closed0.room - 0.5 && Math.abs(closed0.range - Math.max(0, closed0.body - closed0.room)) <= 1;
+      ok = closedOk && taller && scrolls && keeps && reached && chartInView && back;
+      note = "closed: the chart area " + closed0.body.toFixed(1) + " px in a room of " + closed0.room.toFixed(1) + ", the room's scroll " + closed0.range.toFixed(0) + " px (what the chart needs beyond it: " + closedOk + ") | the editor " + edH.toFixed(0) + " px (" + rows.length + " rows), taller than the room " + taller + "; the room scrolls further " + scrolls + "; the chart area keeps its height " + keeps + " | the last row scrolled into view is the one under the pointer " + reached + " | at the room's end the chart area's bottom at its bottom " + chartInView + " | closed again: " + closed1.body.toFixed(1) + " px, the room's scroll " + closed1.range.toFixed(0) + " px, as closed before " + back;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); _ruleEdId = edWas; _paneFold.chart = foldWas; applyFolds(); flush(); selectedTicker = tkWas; flush(); }
-    log(ok, "the editor takes nothing of the chart: the room scrolls, the editor's last row is reached, the chart keeps its closed height and is all in view at the bottom; closed, nothing scrolls", note);
+    log(ok, "the editor takes nothing of the chart: the room scrolls, the editor's last row is reached, the chart keeps its closed height and its bottom is reached; closed, the room scrolls by what the chart needs alone", note);
+  });
+
+  // here... one to the right seems it would suffice for the chart pane"): the room under the controls scrolls the editor and every chart; the
+  // chart area is as tall as its charts need, never shorter than the room, and scrolls nothing itself.
+  await step("the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", async () => {
+    const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, foldWas = _paneFold.chart;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; if (!selectedTicker) { selectedTicker = ID.AAPL; } _ruleEdId = null; _paneFold.chart = false; applyFolds();
+      stackClear();
+      if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
+      const room = $("stockRoom"), body = $("stockBody"), pane = $("stockpane"), hOf = e => e.getBoundingClientRect().height;
+      const laid = await until(() => { paint(); return body.querySelectorAll(".cpane").length >= 12; }, 60000) && await seeEach(b => !!b.querySelector("svg.cprice path"), 120000);
+      const rule = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [{ chip: null, what: null, obj: null, not: false }], exec: "" }], sell: [] } }), "next_open", "next_open");
+      activeInds.push(rule); flush(); await new Promise(r => setTimeout(r, 300)); paint();   // the chip stands on every chart first (its pane is theirs): what follows is the editor alone
+      const closedH = hOf(body), closedRoom = hOf(room);
+      _ruleEdId = rule.id; flush();
+      const edOpen = hOf($("ruleEd")) > 0;
+      const scrollers = [pane, ...pane.querySelectorAll("*")].filter(e => { const o = getComputedStyle(e).overflowY; return (o === "auto" || o === "scroll") && e.scrollHeight > e.clientHeight + 1; });
+      const one = scrollers.length === 1 && scrollers[0] === room;
+      const keeps = Math.abs(hOf(body) - closedH) < 0.5 && closedH >= closedRoom - 0.5;
+      room.scrollTop = room.scrollHeight; paint();
+      const blocks = [...body.querySelectorAll(".cpane")], lastB = blocks[blocks.length - 1], rr = room.getBoundingClientRect(), lb = lastB.getBoundingClientRect();
+      const reached = lb.bottom <= rr.bottom + 0.5 && lb.bottom > rr.top;
+      ok = laid && edOpen && one && keeps && reached;
+      note = "the stack laid " + laid + " · the editor open " + edOpen + " · scrolling elements in the pane: " + scrollers.length + " (" + scrollers.map(e => e.id || e.className).join(", ") + "), the room alone " + one
+        + " · the chart area " + hOf(body).toFixed(0) + " px open, " + closedH.toFixed(0) + " closed, in a room of " + closedRoom.toFixed(0) + ": keeps its height " + keeps + " · at the room's end the last chart (" + tickerOf(lastB._ch.t) + ") in view " + reached;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { $("stockRoom").scrollTop = 0; activeInds = keep.slice(); _ruleEdId = edWas; _paneFold.chart = foldWas; applyFolds(); if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } selectedTicker = tkWas; paint(); }
+    log(ok, "the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", note);
   });
 
   // landed says "working..." on its row, then its total once it lands
@@ -6330,7 +6422,8 @@
       const held = new Set(legs.map(L => L.ticker));
       const rowOf = h => h.parentElement.querySelector('text.tstripTot[data-src="strategy"]');
       const funds = () => hdrs().filter(h => held.has(h.querySelector("b").dataset.tk));
-      const drawn = await until(() => { paint(); return hdrs().length >= 12 && funds().length === held.size && funds().every(h => rowOf(h) && rowOf(h).textContent.includes("points")); }, 120000);
+      const drawn = await until(() => { paint(); return hdrs().length >= 12 && funds().length === held.size; }, 120000)
+        && await seeEach(b => { const h = b.querySelector(".chdr"); return !held.has(h.querySelector("b").dataset.tk) || (!!rowOf(h) && rowOf(h).textContent.includes("points")); }, 120000);
       const W0 = _drawnWin, onScreen = L => L.outT >= W0.bv.starts[W0.a] && L.inT < W0.bv.ends[W0.b];   // the pane's window may be wider than the chart's: a row sums the trades on screen
       const chartLegs = ((_btChartS.at(...E._args) || {}).bt || {}).legs || [];   // THE ROWS ARE THE CHART'S TRADES (2026-11-07): each row checked against its own source, the chart's trades reply at the same address
       const rowsSay = funds().map(h => { const tk = h.querySelector("b").dataset.tk, mine = chartLegs.filter(L => L.ticker === tk && onScreen(L)).reduce((m, L) => m + L.added, 0); return [tk, parseFloat(rowOf(h).textContent), mine]; });

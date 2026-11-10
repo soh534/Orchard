@@ -216,23 +216,26 @@ function flush(budget) {                             // THE FRAME: the page's bo
   const tr = performance.now();
   for (const f of FRAME_READS) { go(f); }
   perfPart("reads", performance.now() - tr);
-  const tPass = performance.now();
-  for (let guard = 0; ((_viewStands && _needPending.size) || _pending.size) && guard < 100; guard++) {
-    if (_viewStands) {                               // the needs first - once the page's view stands (viewStands)
-      const needs = [..._needPending]; _needPending.clear();
-      const tn = performance.now();
-      for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
-      tNeeds += performance.now() - tn;
-      if (_needPending.size) { continue; }
+  for (let round = 0; round < 4; round++) {          // WHAT THE MEASURE MOVED RUNS IN ITS FRAME (2026-11-10, THE STACK ASKS WHAT IS IN VIEW): the layout's facts the measure takes as state (a chart's place, its panes' sizes) move needs and views - they run before any paint, so a frame that ends with nothing in flight has nothing more to ask
+    const tPass = performance.now();
+    for (let guard = 0; ((_viewStands && _needPending.size) || _pending.size) && guard < 100; guard++) {
+      if (_viewStands) {                               // the needs first - once the page's view stands (viewStands)
+        const needs = [..._needPending]; _needPending.clear();
+        const tn = performance.now();
+        for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
+        tNeeds += performance.now() - tn;
+        if (_needPending.size) { continue; }
+      }
+      const list = [..._pending].sort((p, q) => p.seq - q.seq); _pending.clear();
+      for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
     }
-    const list = [..._pending].sort((p, q) => p.seq - q.seq); _pending.clear();
-    for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
-  }
-  perfPart("pass", performance.now() - tPass);          // the needs and the views, the reads their view-models make included: what the families' own times leave out
-  if (_paints.size) {
+    perfPart("pass", performance.now() - tPass);          // the needs and the views, the reads their view-models make included: what the families' own times leave out
     const tm = performance.now();
     for (const it of _paints.values()) { if (it.on === null) { go(() => { it.on = !!it.measure(); }); } }   // one layout: nothing is written between these reads
     perfPart("measure", performance.now() - tm);
+    if (!((_viewStands && _needPending.size) || _pending.size)) { break; }
+  }
+  if (_paints.size) {
     const tp = performance.now(), stop = typeof budget === "number" ? tp + budget : Infinity;
     const order = [..._paints.entries()].sort((p, q) => (q[1].on ? 1 : 0) - (p[1].on ? 1 : 0));   // those on screen first, in the order asked (a chart before its cursor)
     for (const [k, it] of order) {
