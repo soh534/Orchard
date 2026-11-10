@@ -376,7 +376,7 @@ def open_for(decided, cal=None):
     next-open orders are over."""
     cal = cal or _calendar()
     import exchange_time as XT
-    return XT.wall(XT.next_session(cal, decided)[0])[:10]
+    return cal.session_of(XT.next_session(cal, decided)[0])[0]
 
 
 def window(decided, at, cal=None):
