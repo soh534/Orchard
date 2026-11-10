@@ -163,8 +163,9 @@ const NEEDS = new Set();
 // THE PAGE'S VIEW STANDS BEFORE ANYTHING IS ASKED (2026-11-07, talk: every reload booted into the default view, asked the map for it,
 // was kept): until then no need runs - each stays pending and runs at the first frame after viewStands(), on the view as restored.
 // The views draw meanwhile (the menus the restore lands its picks in); they ask nothing.
-let _viewStands = false;
-function viewStands() { _viewStands = true; _schedule(); }
+const _stood = shallowReactive({ on: false });      // the page's view stands: read by the needs' pass, and by what may write the view (a page that has none writes none)
+function viewStands() { _stood.on = true; _schedule(); }
+function viewStood() { return _stood.on; }
 // A NEED OWNS ITS ASKS (2026-11-02, the page's rebuild, its eighth step): each run of a need records the channels it asked (or found
 // answered); an ask lives while some need asks it - a channel the last of its needs no longer asks is the page's to stop at once
 // (onUnasked), when that need runs, not at the end of a pass. Who asks what is state (ASKED: a channel -> the labels of its needs, the
@@ -218,8 +219,8 @@ function flush(budget) {                             // THE FRAME: the page's bo
   perfPart("reads", performance.now() - tr);
   for (let round = 0; round < 4; round++) {          // WHAT THE MEASURE MOVED RUNS IN ITS FRAME (2026-11-10, THE STACK ASKS WHAT IS IN VIEW): the layout's facts the measure takes as state (a chart's place, its panes' sizes) move needs and views - they run before any paint, so a frame that ends with nothing in flight has nothing more to ask
     const tPass = performance.now();
-    for (let guard = 0; ((_viewStands && _needPending.size) || _pending.size) && guard < 100; guard++) {
-      if (_viewStands) {                               // the needs first - once the page's view stands (viewStands)
+    for (let guard = 0; ((_stood.on && _needPending.size) || _pending.size) && guard < 100; guard++) {
+      if (_stood.on) {                               // the needs first - once the page's view stands (viewStands)
         const needs = [..._needPending]; _needPending.clear();
         const tn = performance.now();
         for (const n of needs) { if (!n.dead && (n.runs === 0 || n.effect.dirty)) { go(() => n.effect.run()); } }
@@ -233,7 +234,7 @@ function flush(budget) {                             // THE FRAME: the page's bo
     const tm = performance.now();
     for (const it of _paints.values()) { if (it.on === null) { go(() => { it.on = !!it.measure(); }); } }   // one layout: nothing is written between these reads
     perfPart("measure", performance.now() - tm);
-    if (!((_viewStands && _needPending.size) || _pending.size)) { break; }
+    if (!((_stood.on && _needPending.size) || _pending.size)) { break; }
   }
   if (_paints.size) {
     const tp = performance.now(), stop = typeof budget === "number" ? tp + budget : Infinity;
@@ -269,3 +270,63 @@ function staleViews() {                             // A VIEW-MODEL IS NEVER STA
   return out;
 }
 function untracked(fn) { pauseTracking(); try { return fn(); } finally { resetTracking(); } }   // a read that is not a dependency (a handler's look at the state it is about to change)
+
+// releases and its lives). The page is the version of the page files it was loaded with: PAGE, the meta the server stamps it with
+// (orchard-page). It names that version on every ask - window.fetch itself is the one way an ask leaves, so none can leave without it; a
+// beacon and its life's stream name it in their address - and the release that served it answers its reads wherever the port has moved.
+// reloads comes back as it left). A 409 {reload} - a write from a page that is not the current one, a page whose release has gone - is
+// never handed to the ask that met it: nothing lands from it, and the page reloads at its first rest, a frame that ends with no ask of
+// its in flight. THE PAGE'S LIFE is one stream while it is open (/life, an EventSource), counted by its release; told to move (the server
+// its release never counts none between the two; a life refused is a release gone, and the page reloads at its first rest. The life
+// holds one of the browser's six connections to the host (the task layer's heavy asks leave room for it).
+const PAGE = (() => {
+  const m = document.querySelector('meta[name="orchard-page"]');
+  if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
+  return m.content;
+})();
+const pageRelease = (() => {                         // -> the page's release as it stands: {page, current, out, leaving, life, opened} (the ring's frame, the rigs)
+  const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
+  let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
+  const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
+  const named = u => { const a = new URL(u, location.href); a.searchParams.set("orchard_page", PAGE); return a.href; };
+  function reload() { if (!gone) { gone = true; location.reload(); } }
+  function moveIfHidden() { if (document.visibilityState === "hidden" && current !== null && current !== PAGE) { reload(); } }
+  function leaveAtRest(why) { if (!leaving) { leaving = why; } _schedule(); }
+  frameEnd(() => { if (leaving && !out) { reload(); } });   // the first rest after a refusal: a frame that ends with no ask of the page's in flight
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!ours(url)) { return net(input, init); }
+    const headers = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
+    headers.set("X-Orchard-Page", PAGE);
+    out++;
+    let open = true;
+    const answered = () => { if (open) { open = false; out--; if (leaving) { _schedule(); } } };
+    return net(input, Object.assign({}, init, { headers })).then(async r => {
+      const cur = r.headers.get("X-Orchard-Page-Current");
+      if (cur && cur !== current) { current = cur; moveIfHidden(); }
+      if (r.status === 409) {
+        let said = null;
+        try { said = await r.clone().json(); } catch (e) {}
+        if (said && said.reload) { answered(); leaveAtRest("409 for " + url.split("?")[0] + ": " + (said.current && said.current !== PAGE ? "the current page is " + said.current : "its release has gone")); return new Promise(() => {}); }
+      }
+      answered();
+      return r;
+    }, e => { answered(); throw e; });
+  };
+  navigator.sendBeacon = (u, data) => beacon(ours(u) ? named(u) : u, data);
+  function lifeOpen() {
+    const es = new EventSource(named("/life"));
+    opened++;
+    es.addEventListener("move", () => {
+      if (es !== life) { return; }
+      const next = lifeOpen();
+      next.addEventListener("open", () => es.close(), { once: true });
+    });
+    es.addEventListener("error", () => { if (es === life && es.readyState === EventSource.CLOSED) { leaveAtRest("its life was refused: the release that served it has gone"); } });   // a dropped connection is retried by the stream itself; a refusal closes it
+    life = es;
+    return es;
+  }
+  lifeOpen();
+  document.addEventListener("visibilitychange", moveIfHidden);
+  return () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened });
+})();
