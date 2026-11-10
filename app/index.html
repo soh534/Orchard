@@ -1467,18 +1467,26 @@ function deriveRefusalsDrop() { for (const k of Object.keys(_deriveRefused)) { d
 // (the derive channels' flight tracking and settle hold are gone
 function uniLabel(set) { return _universeWords[set] || ""; }   // the universe's short name for every wait label
 function curKey(i) { return String(i); }   // a cursor as a store's key: its moment
-function deriveKey(name, set, i, w, cw, res, cwres) { return name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : ""); }   // a served measure's address: of what, as of when, over which window
-function deriveAt(name, set, i, w, cw, res, cwres) { const v = _deriveCache[deriveKey(name, set, i, w, cw, res, cwres)]; return v === undefined ? null : v; }   // the landed values, or null - a read, never an ask (the view-models read through it)
+function readThrough(i, w, res) {                  // HOW FAR A FORWARD WINDOW IS READ: [i, the end of the n-th candle of res begun at or after i - exchange_time.forward's rule, on the server's slots) - read whole once it ended by the live edge (""), else through the edge, the candle under way so far (the moment); null while the slots of res land (the stretch unknown: nothing is asked). A trailing window ends at its cursor ("")
+  const ws = String(w); if (ws[0] !== "+") { return ""; }
+  if (!res) { throw new Error("a forward window is laid at a candle size"); }
+  const S = slotsOf(res); if (!S) { return null; }
+  const last = d3.bisectLeft(S.starts, i) + (+ws.slice(1)) - 1;
+  return last < S.n && S.ends[last] <= lifeEnd() ? "" : lifeEnd();
+}
+function deriveKey(name, set, i, w, cw, res, cwres) { const thr = readThrough(i, w, res); return thr == null ? null : name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "") + (thr === "" ? "" : "|through" + thr); }   // a served measure's address: of what, as of when, over which window, read through which moment (null: not yet nameable)   // a served measure's address: of what, as of when, over which window
+function deriveAt(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres), v = k == null ? undefined : _deriveCache[k]; return v === undefined ? null : v; }   // the landed values, or null - a read, never an ask (the view-models read through it)
 function measureWords(name) { return (METRICS[name] || {}).label || specWords(name) || name; }
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -> {ticker: value|{v,c}} once landed, else null with the ask made (a need's, the suite's). chan = the consumer it serves (size | color | price ...): the task layer holds one ask on it and cancels the one in flight the instant a new key comes. cw = a crowd measure's own window
-  const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set);
+  const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set), thr = k == null ? null : readThrough(i, w, res);
+  if (k == null) { return null; }                 // its stretch not known yet: asked once the size's slots land
   if (k in _deriveCache) { taskTouch(ch, true, k); return _deriveCache[k]; }
   if (k in _deriveRefused) { taskTouch(ch, false, k); if (_chanErr[ch] !== _deriveRefused[k]) { _chanErr[ch] = _deriveRefused[k]; } return null; }
   taskTouch(ch);   // answered: its words stand on the pane's line while this address is the one asked
   if (_deriveBusy[k] || _deriveErr[k]) { return null; }   // in flight; or a failure standing at this address - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
   const jb = paneJob("map", (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + measureWords(name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""), k);
-  task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
+  task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}${thr === "" ? "" : "&through=" + thr}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
       if (d && d.aborted) { return; }              // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
@@ -1546,8 +1554,8 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
     .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
 }
-function deriveSpy(name, set, i, w, res) { const v = _deriveSpy[name + "|" + set + "|" + curKey(i) + "|" + w + "|r" + (res || "")]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
-function deriveLaid(name, set, i, w, cw, res, cwres) { return _deriveLaid[name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "")] || null; }   // the stretch the server laid for a served measure: {a, b (epoch ms), slots, from, to} once its reply landed
+function deriveSpy(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres), v = k == null ? null : _deriveSpy[k]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
+function deriveLaid(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres); return (k != null && _deriveLaid[k]) || null; }   // the stretch the server laid for a served measure: {a, b (epoch ms), slots, from, to} once its reply landed
 const _fit = shallowReactive({});                                   // what the server says a (measure, set, cursor, window) needs at each size (/fit): {size: {ok, why, slots, bytes}} once landed, null while it lands
 function fitKey(selId, name, set, b, win, cw) { const sizes = [...$(selId).options].map(o => o.value); return [name, set, b, win, cw || "", sizes.join(",")].join("|"); }
 function fitAsk(selId, name, set, b, win, cw) {    // what the server says a (measure, set, moment, window) needs at each size (/fit) - asked once a window
@@ -7337,27 +7345,27 @@ function cursorRange(kind) {
   const S = paneSlots(kind), res = paneRes(kind);
   if (!S) { return { lo: 0, hi: 0, text: "the slots of " + sizeWords(res) + " candles are on their way" }; }
   const last = S.n - 1, back = [], fwd = [];       // the bounds as MOMENTS: back = the earliest a cursor may stand (a trailing window laid from the life's first moment ends there), fwd = the latest (a forward window laid to the life's end starts there)
-  const fit = (w, what, r) => { const f = winFit(w, r); if (f) { if (f.lo != null) { back.push([f.lo, what]); } if (f.hi != null) { fwd.push([f.hi, what]); } } };   // a window's reach as the server laid it, at the window's own size (nothing until it lands)
+  const fit = (w, what, r, reads) => { const f = winFit(w, r, reads); if (f) { if (f.lo != null) { back.push([f.lo, what]); } if (f.hi != null) { fwd.push([f.hi, what]); } } };   // a window's reach as the server laid it, at the window's own size (nothing until it lands)
   const sinceEnd = fzb => S.ends[Math.min(S.n - 1, slotEndingFrom(res, fzb + 1))];   // SINCE A FREEZE the cursor stands at the end of a candle ended after the freeze - the first such end is its bound (a moment inside the next candle would show it as it stands there: empty just past the freeze)
   if (kind === "map") {
     const sizeM = METRICS[$("sizeMetric").value] || {}, colorM = METRICS[$("colorMetric").value] || {}, g = mapKind();
-    if (sizeM.param) { fit(metricWin("sizeMetric"), "the tiling measure's period", $("tileRes").value || "1D"); }   // a measure with a number: its period at the size beside it
-    else if (!sizeM.winFree) { fit(mapWin(), "the tiling window", $("tileRes").value || "1D"); }
+    if (sizeM.param) { fit(metricWin("sizeMetric"), "the tiling measure's period", $("tileRes").value || "1D", "ended"); }   // a measure with a number: its period at the size beside it
+    else if (!sizeM.winFree) { fit(mapWin(), "the tiling window", $("tileRes").value || "1D", "ended"); }
     const fz = (g === "tree" || g === "flat") ? mapFrozen() : null, sinceF = !!(fz && $("colorOffset").value === "freeze"), co = sinceF ? "" : ($("colorOffset").value || "-21");
     if (sinceF) { back.push([sinceEnd(fz.b), "since freeze"]); }   // after the freeze moment (the pane's law: the colour needs a candle ended since it)
-    else if (colorM.param) { fit(metricWin("colorMetric"), "the colour measure's period", $("colRes").value || "1D"); }
-    else if (!(colorM.winFree && co[0] !== "+")) { fit(co, "the colour window", $("colRes").value || "1D"); }
-    if ((g === "tree" || g === "flat") && !fz && !mapLife()) { fit($("cmWindow").value || "-126", "the clustering window", $("cmWinRes").value || "1D"); }   // the lifelong window needs no fit: it is whatever is known   // frozen: the structure's window ends at the freeze, so it no longer bounds the cursor
-    if (g === "ego") { fit($("egoWin").value || "-126", "the ego crowd window", $("egoRes").value || "1D"); }
-    if ($("sizeMetric").value === "rscrowd") { fit($("tileCrowdWin").value || "-126", "the tiling crowd window", $("tileCrowdRes").value || "1D"); }
-    if ($("colorMetric").value === "rscrowd") { fit($("colCrowdWin").value || "-126", "the colour crowd window", $("colCrowdRes").value || "1D"); }
+    else if (colorM.param) { fit(metricWin("colorMetric"), "the colour measure's period", $("colRes").value || "1D", "edge"); }
+    else if (!(colorM.winFree && co[0] !== "+")) { fit(co, "the colour window", $("colRes").value || "1D", "edge"); }
+    if ((g === "tree" || g === "flat") && !fz && !mapLife()) { fit($("cmWindow").value || "-126", "the clustering window", $("cmWinRes").value || "1D", "ended"); }   // the lifelong window needs no fit: it is whatever is known   // frozen: the structure's window ends at the freeze, so it no longer bounds the cursor
+    if (g === "ego") { fit($("egoWin").value || "-126", "the ego crowd window", $("egoRes").value || "1D", "ended"); }
+    if ($("sizeMetric").value === "rscrowd") { fit($("tileCrowdWin").value || "-126", "the tiling crowd window", $("tileCrowdRes").value || "1D", "ended"); }
+    if ($("colorMetric").value === "rscrowd") { fit($("colCrowdWin").value || "-126", "the colour crowd window", $("colCrowdRes").value || "1D", "ended"); }
   } else if (kind === "rank") {
-    fit(rankWin(), "the List window", $("rankRes").value || "1D");
+    fit(rankWin(), "the List window", $("rankRes").value || "1D", "edge");   // the List's cursor is bounded by the List's own window, never the treemap's
   } else {
     const fz = cmFrozen(), cw = $("cmColorWin").value;
-    if (!fz) { fit($("cmPeriod").value || "-126", "the clustering window", $("cmRes").value || "1D"); }
+    if (!fz) { fit($("cmPeriod").value || "-126", "the clustering window", $("cmRes").value || "1D", "ended"); }
     if (fz && cw === "freeze") { back.push([sinceEnd(fz.b), "since freeze"]); }
-    else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D"); }
+    else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D", "edge"); }
   }
   const newest = Math.max(lifeEnd(), S.ends[slotEndedBy(res, Date.now())]);
   const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), newest);
@@ -7373,14 +7381,16 @@ function mapWin() { return $("tileWindow").value || "-21"; }   // the TILING win
 function rankWin() { return $("rankWindow").value || "-21"; }   // the List's OWN trailing window (window-ownership design) — never the map's
 function winWords(w) { if (!w) { return ""; } if (w[0] === "@") { return "since " + nyDate(+w.slice(1)); } return w[0] === "+" ? w.slice(1) + " candles forward" : "over " + w.slice(1) + " candles"; }
 function nyDate(ms) { return new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" }); }   // a moment's trading day as a person reads it (the platform's New York date; en-CA writes YYYY-MM-DD)
-function winFit(w, res) {                          // -> the moments a cursor must stay between for a window of w candles of `res`, read off the server's slots of that size (2026-10-15: the page lays nothing, and asks nothing twice): lo = the end of the n-th slot from the life's start (a trailing window needs n candles before the cursor), hi = the start of the first of the last n whole slots (a forward window needs n whole candles after the cursor; whole = ended by the live edge); null while the slots land
+function winFit(w, res, reads) {                          // -> the moments a cursor must stay between for a window of w candles of `res`, read off the server's slots of that size (the page lays no slot of its own): lo = the end of the n-th slot from the life's start (a trailing window needs n candles before the cursor), hi = the start of the n-th slot back from the newest its consumer reads (reads: "edge" - every candle begun by the live edge; "ended" - those ended by it); null while the slots land
   if (!w || w[0] === "@") { return { lo: null, hi: null }; }
   const m = /^([+-])(\d+)$/.exec(w);
   if (!m) { throw new Error("a window is a count of candles: " + w); }
   const S = slotsOf(res || "1D"); if (!S || !S.n) { return null; }
   const n = +m[2];
   if (m[1] === "-") { return { lo: S.ends[Math.min(S.n - 1, n - 1)], hi: null }; }
-  let W = S.n; while (W > 0 && S.ends[W - 1] > lifeEnd()) { W--; }
+  if (reads !== "edge" && reads !== "ended") { throw new Error("a window's consumer reads to the live edge or the ended candles: " + reads); }
+  const t = lifeEnd(); let W = S.n;
+  while (W > 0 && (reads === "edge" ? S.starts[W - 1] >= t : S.ends[W - 1] > t)) { W--; }   // A FORWARD WINDOW REACHES WHAT ITS CONSUMER READS: the colour shows how the market moved after the cursor, so it follows the live edge - every candle begun by the edge, the one under way read so far (readThrough); the size and the groups are facts born of ended candles - the candles ended by it
   return { lo: null, hi: S.starts[Math.max(0, W - n)] };
 }
 // One universe of atoms (liquid stocks + ADRs + single-asset wrappers + the rates ladder — atoms by
@@ -7449,7 +7459,7 @@ function _cmvMirror() {
   const hd = el2.querySelector("text.cmvhdr"); if (hd) { hd.textContent = (ch.loading ? "\u23f3 " : "") + ch.label; hd.setAttribute("fill", tone("amber")); }
   const texts = el2.querySelectorAll("text"); if (texts.length > 1 && /^colour:/.test(texts[1].textContent)) { texts[1].textContent = "colour: " + ch.label; }
 }
-const _cmwV = lazyStore((win, res, b, mb, co, cres, ids, set, lens) => "/wderive?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&mb=" + mb + "&" + (String(co)[0] === "@" ? "ma=" + String(co).slice(1) : "mwin=" + encodeURIComponent(co)) + "&mres=" + encodeURIComponent(cres) + "&ids=" + encodeURIComponent(ids) + "&lens=" + (lens || "raw"), d => d, null);   // the structure {win, res, b}, the measure window (mb + a signed size, or from a moment) and its size
+const _cmwV = lazyStore((win, res, b, mb, co, cres, ids, set, lens, thr) => "/wderive?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&mb=" + mb + "&" + (String(co)[0] === "@" ? "ma=" + String(co).slice(1) : "mwin=" + encodeURIComponent(co)) + "&mres=" + encodeURIComponent(cres) + "&ids=" + encodeURIComponent(ids) + "&lens=" + (lens || "raw") + (thr ? "&through=" + thr : ""), d => d, null);   // the structure {win, res, b}, the measure window (mb + a signed size, or from a moment) and its size
 function _cmwCnt(nd) {                             // measured members under a node (atoms + children, recursive). Gated members are NOT here — they are in ngate, printed loudly, never glued in silently
   if (nd.__cnt == null) { nd.__cnt = (nd.atoms || []).length + (nd.children || []).reduce((s, c) => s + _cmwCnt(c), 0); }
   return nd.__cnt;
@@ -7794,18 +7804,20 @@ function _cmwColor(ids) {                          // A READ                    
   if (!ids || !ids.length) { return { vals: {}, band: null, sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "" }; }
   const pm = $("cmPredict") ? $("cmPredict").value : "off";
   if (pm === "predicted" || pm === "surprise") { return _predRead(_cmw, co, _cmw.uni, pm); }   // THE NET'S ANSWERS as the picture's colour (split keeps the actual here and mirrors the answer)
-  const e2 = _cmwV.at(..._cmwColorArgs(ids)) || { loading: true };   // a read: the colours' need asks
+  const A2 = _cmwColorArgs(ids), e2 = (A2 && _cmwV.at(...A2)) || { loading: true };   // a read: the colours' need asks
   if (e2.loading) { return { loading: true, sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "computing returns for " + ids.length + " objects" + lensLbl + "…" }; }
   if (e2.err) { return { sig: wb2 + "|" + co + "|" + cres + "|" + lens, label: "object returns: " + e2.err, vals: {}, band: null }; }
   const vals = e2.values || {};
-  return { vals, band: spreadBand(vals), sig: wb2 + "|" + co + "|" + cres + "|" + lens,
-           label: (sinceF ? "object return since " + fz.date + " (" + ((e2.laid && e2.laid.slots) || "?") + " candles)" : "object return " + winWords(co)) + " \u00b7 " + sizeWords(cres) + " candles" + (fz ? " · at " + paneLabel("pane", cur) : "") + lensLbl };
+  return { vals, band: spreadBand(vals), sig: wb2 + "|" + co + "|" + cres + "|" + lens + "|" + (A2[9] || ""),
+           label: (sinceF ? "object return since " + fz.date + " (" + ((e2.laid && e2.laid.slots) || "?") + " candles)" : "object return " + winWords(co) + (A2 && A2[9] ? " (under way: so far)" : "")) + " \u00b7 " + sizeWords(cres) + " candles" + (fz ? " · at " + paneLabel("pane", cur) : "") + lensLbl };
 }
 function _cmwColorArgs(ids) {                      // what the colour channel asks for an id set (null: nothing to ask - no candle since the freeze yet, no ids, or the net answers instead)
   const fz = cmFrozen(), cur = paneT("pane"), sinceF = fz && $("cmColorWin").value === "freeze", wb2 = fz ? cur : (_cmw.b != null ? _cmw.b : cur);
   const pm = $("cmPredict") ? $("cmPredict").value : "off";
   if ((sinceF && cur <= fz.b) || !ids || !ids.length || pm === "predicted" || pm === "surprise") { return null; }
-  return [_cmw.win, _cmw.res, _cmw.b, wb2, _cmwCo(), $("cmColorRes").value || "1D", ids.join(","), _cmw.uni, "raw"];
+  const co = _cmwCo(), cres = $("cmColorRes").value || "1D", thr = readThrough(wb2, co, cres);
+  if (thr == null) { return null; }                // its stretch not known yet: asked once the size's slots land
+  return [_cmw.win, _cmw.res, _cmw.b, wb2, co, cres, ids.join(","), _cmw.uni, "raw", thr];
 }
 function drawWorld(V) {                            // THE CLUSTERING PANE, from its view-model alone (its camera's pan, its tweens, the frame it painted last and its hit list are the picture's own memory)
   if (!V) { return; }
@@ -8175,8 +8187,8 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   }
   const laidC = deriveLaid(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes), candles = F.sinceF ? Math.max(0, paneCur("map") - F.mfz.k) : null;   // LEAD-LAG legend: WHEN the colour is from - loud, never silent
   legend.at = F.sinceF ? "color ← since " + F.mfz.date + (candles ? " (" + candles + " candle" + (candles === 1 ? "" : "s") + ")" : " (0 candles: nothing has happened yet, every return 0%)")
-    : String(F.coW)[0] === "+" ? "color " + winWords(F.coW) + (laidC ? " → " + laidC.to : "") : "color ← its own window " + winWords(F.coW);
-  const spyRet = (colorKey === "return" && !F.since0) ? deriveSpy("return", set, i, F.coW, F.colRes) : null;   // the whole-market anchor: SPY over the colour's window, served beside the return values
+    : String(F.coW)[0] === "+" ? "color " + winWords(F.coW) + (laidC ? " → " + laidC.to : "") + (readThrough(i, F.coW, F.colRes) ? " (under way: so far)" : "") : "color ← its own window " + winWords(F.coW);
+  const spyRet = (colorKey === "return" && !F.since0) ? deriveSpy("return", set, i, F.coW, F.colCw, F.colRes, F.colCwRes) : null;   // the whole-market anchor: SPY over the colour's window, served beside the return values
   legend.spy = spyRet == null ? null : { text: "SPY " + (spyRet >= 0 ? "+" : "") + (spyRet * 100).toFixed(1) + "%", up: spyRet >= 0 };
   legend.bands = null;
   { const N = rows.length, bd = k => Math.round(k * N / 5);

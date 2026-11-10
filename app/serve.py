@@ -1131,6 +1131,9 @@ def _stretch(q, res, eth):
         raise ValueError("a measure is asked as of a moment: b=<epoch ms>")
     cal = _XT.Calendar.xnys()
     parts, pool = _candles.parts_of_eth(eth)
+    thr = g1("through")
+    if thr not in (None, "") and (g1("a") not in (None, "") or not (g1("win") or "").startswith("+")):
+        raise ValueError("through=<epoch ms> is a forward window's (win=+n): the moment its stretch is read through")
     b = _candles.known_by(int(g1("b")) * 1_000_000)[0]
     if g1("a") not in (None, ""):
         return int(g1("a")) * 1_000_000, b
@@ -1145,7 +1148,12 @@ def _stretch(q, res, eth):
     n = int(win[1:])
     if win[0] == "-":
         return _XT.back(cal, b, n, res, parts, pool), b
-    return b, _XT.forward(cal, b, n, res, parts, pool)
+    e = _XT.forward(cal, b, n, res, parts, pool)
+    if thr not in (None, ""):                                           # A FORWARD WINDOW READ THROUGH A MOMENT: what the data reaches by that moment ends it - the candle under way read so far; the ask names the moment, so a reply read through another moment is another reply
+        e = min(e, _candles.known_by(int(thr) * 1_000_000)[0])
+        if e <= b:
+            raise ValueError("the window after %s begins where the data does not reach by the moment it is read through" % _XT.wall(b))
+    return b, e
 
 
 def _window(q):
@@ -2988,7 +2996,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 eth = g1("eth") or "0"
                 S = _struct(q, g1("set") or "world", eth, "res", "win", "b")
                 mres = g1("mres") or S.res
-                am, bm = _stretch({"b": [g1("mb")], "win": [g1("mwin")], "a": [g1("ma")]}, mres, eth)
+                am, bm = _stretch({"b": [g1("mb")], "win": [g1("mwin")], "a": [g1("ma")], "through": [g1("through")]}, mres, eth)
                 ids = [s for s in (g1("ids") or "").split(",") if s]
                 out = _cmv.world_node_values(S, ids, am, bm, mres, lens=g1("lens") or "raw")   # raw | world | parent: what the return is measured against
                 self._reply(json.dumps({"values": out, **_laid(mres, am, bm, eth)}).encode(), code=200)
@@ -3489,6 +3497,44 @@ def _adopt_running():
     return True
 
 
+def _rig_stretch(chk):
+    """A forward window read through a moment, by hand, at the size the dataset is served at (the rule is one at every size: each
+    expectation is read off that size's own candles): '+1' from a candle's start is that candle; read through a moment inside it (the data
+    reaching halfway to that moment, a stub) it ends where the data reaches; read through a moment past its end it is whole; a
+    trailing window or two moments with through are refused; a window beginning past the reach is refused."""
+    import datetime
+    import candles as _candles
+    import dataset_query as _dq
+    import exchange_time as _XT
+    cal, (parts, pool), res = _XT.Calendar.xnys(), _candles.parts_of_eth("0"), _dq.SIZE
+    b = _XT.forward(cal, int(datetime.datetime(2026, 11, 9, tzinfo=datetime.timezone.utc).timestamp()) * 10**9, 1, res, parts, pool)   # a candle's end: the next one's start
+    e = _XT.forward(cal, b, 1, res, parts, pool)                       # that next candle's end
+    through = (b + e) // 2 // 10**6 * 10**6
+    reach = (b + through) // 2 // 10**6 * 10**6
+    was = _candles.known_by
+    _candles.known_by = lambda t: ((min(t, reach) if t < e else t), None)   # the data reaches halfway to the moment inside the candle, every candle before it whole
+    said = lambda q: (lambda: _stretch({k: [v] for k, v in q.items()}, res, "0"))
+    ms = lambda t: str(t // 10**6)
+    def out(f):
+        try:
+            return f()
+        except ValueError as ex:
+            return "refused: " + str(ex)[:40]
+    try:
+        whole = out(said({"b": ms(b), "win": "+1"}))
+        so_far = out(said({"b": ms(b), "win": "+1", "through": ms(through)}))
+        past = out(said({"b": ms(b), "win": "+1", "through": ms(e + 86400 * 10**9)}))
+        back = out(said({"b": ms(e), "win": "-1", "through": ms(e + 86400 * 10**9)}))
+        two = out(said({"a": ms(b), "b": ms(e), "through": ms(e + 86400 * 10**9)}))
+        _candles.known_by = lambda t: (min(t, b - 10**9), None)              # the data reaching only the moment before the candle
+        before = out(said({"b": ms(b), "win": "+1", "through": ms(through)}))
+    finally:
+        _candles.known_by = was
+    chk("A FORWARD WINDOW READ THROUGH A MOMENT: the candle whole without it, so far through a moment inside it (to where the data reaches then), whole through a moment past its end; refused on a trailing window, on two moments, and when the window begins past the reach",
+        whole == (b, e) and so_far == (b, reach) and past == (b, e) and str(back).startswith("refused") and str(two).startswith("refused") and str(before).startswith("refused"),
+        (res, whole, so_far, past, back, two, before))
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -3501,6 +3547,8 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note)
+
+    _rig_stretch(chk)
 
     class _Counted(_Server):
         accepted = 0

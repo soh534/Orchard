@@ -2254,14 +2254,14 @@
     const was = { comove: _dockOpen.comove, cmPeriod: $("cmPeriod").value, cmColorWin: $("cmColorWin").value, cmSlider: $("cmSlider").value, slider: $("slider").value, tileWindow: $("tileWindow").value, colorOffset: $("colorOffset").value, mapGroup: $("mapGroup").value, sizeMetric: $("sizeMetric").value, freeze: $("cmFreeze").checked, freezeAt: $("cmFreezeAt").value };
     let notes = [], okP = false, okF = false, okM = false;
     const t0b = Date.now(), last = dates.length - 1;
-    const lastWhole = () => { const S = paneSlots("pane"); let w = S.n; while (w > 0 && S.ends[w - 1] > _edge) { w--; } return w - 1; };   // the last slot whole by the live edge (one rule: a candle is known at its end) - a forward window's room is counted back from it, never from the kept data's last day
+    const lastBegun = () => { const S = paneSlots("pane"); let w = S.n; while (w > 0 && S.starts[w - 1] >= _edge) { w--; } return w - 1; };   // the newest slot begun by the live edge - a forward colour window's room is counted back from it (the colour follows the live edge, the candle under way read so far); never from the kept data's last day
     try {
       if (!was.comove) { click($("dockComove")); paint(); }
       if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); flush(); }
       $("cmPeriod").value = "-252"; $("cmPeriod").dispatchEvent(new Event("input")); flush();
       $("cmColorWin").value = "+21"; $("cmColorWin").dispatchEvent(new Event("input")); flush();
       flush();
-      const laid1 = () => { const f1 = winFit("-252", $("cmRes").value || "1D"), f2 = winFit("+21", $("cmColorRes").value || "1D"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
+      const laid1 = () => { const f1 = winFit("-252", $("cmRes").value || "1D", "ended"), f2 = winFit("+21", $("cmColorRes").value || "1D", "edge"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
       await until(laid1, 15000); flush();   // the windows laid by the server (the fits land asynchronously): the range reads them once they are here
       const cs = $("cmSlider"), pr = cursorRange("pane");
       cs.value = 0; cs.dispatchEvent(new Event("input")); flush();
@@ -2269,8 +2269,8 @@
       cs.value = last; cs.dispatchEvent(new Event("input")); flush();
       const hi1 = +cs.value;
       cmStepBy(1); const hi2 = +cs.value;          // a step past the end stays
-      const LW = lastWhole(); okP = +cs.min === 251 && +cs.max === LW - 21 && pr.lo === 251 && pr.hi === LW - 21 && lo1 === 251 && hi1 === LW - 21 && hi2 === LW - 21 && cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0;   // the tooltip names the range's two moments
-      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (lastWhole() - 21) + "; pr " + pr.lo + ".." + pr.hi + ", last " + last + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0 ? "names both moments" : "MISSING"));
+      const LW = lastBegun(); okP = +cs.min === 251 && +cs.max === LW - 21 && pr.lo === 251 && pr.hi === LW - 21 && lo1 === 251 && hi1 === LW - 21 && hi2 === LW - 21 && cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0;   // the tooltip names the range's two moments
+      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (lastBegun() - 21) + "; pr " + pr.lo + ".." + pr.hi + ", last " + last + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(nyLabel(pr.loT)) >= 0 && cs.title.indexOf(nyLabel(pr.hiT)) >= 0 ? "names both moments" : "MISSING"));
       // frozen + since freeze: the structure no longer binds (min = the session after the freeze date), the return window is the freeze one (max = last)
       const c0 = +cs.value;
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input")); flush();
@@ -2284,14 +2284,14 @@
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); flush();
       $("sizeMetric").value = "return";        // a WINDOWED tiling metric: a point-in-time one (market cap, the default) consumes no tiling window, so that window cannot bind - the conjuring law, and the range law agrees
       $("tileWindow").value = "-252"; $("colorOffset").value = "+63"; paint();
-      const laid2 = () => { const f1 = winFit("-252", $("tileRes").value || "1D"), f2 = winFit("+63", $("colRes").value || "1D"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
+      const laid2 = () => { const f1 = winFit("-252", $("tileRes").value || "1D", "ended"), f2 = winFit("+63", $("colRes").value || "1D", "edge"); return !!(f1 && f1.lo != null && f2 && f2.hi != null); };
       await until(laid2, 15000); paint();   // the map's windows laid too, at their sizes
       const sl = $("slider"), mr = cursorRange("map");
       sl.value = 0; sl.dispatchEvent(new Event("input", { bubbles: true })); flush(); const mlo = +sl.value;
       sl.value = last; sl.dispatchEvent(new Event("input", { bubbles: true })); flush(); const mhi = +sl.value;
       $("fwd").click(); const mhi2 = +sl.value;   // the map's own step button (the suite's step() is the step RUNNER)
-      const LW2 = lastWhole(); okM = mr.lo >= 251 && mr.hi === LW2 - 63 && +sl.max === LW2 - 63 && mlo === +sl.min && mhi === LW2 - 63 && mhi2 === LW2 - 63;
-      notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (lastWhole() - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
+      const LW2 = lastBegun(); okM = mr.lo >= 251 && mr.hi === LW2 - 63 && +sl.max === LW2 - 63 && mlo === +sl.min && mhi === LW2 - 63 && mhi2 === LW2 - 63;
+      notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (lastBegun() - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
       $("cmFreeze").checked = was.freeze; $("cmFreezeAt").value = was.freezeAt; cmFreezeOption(was.freeze, was.freeze ? nyDate(+was.freezeAt - 1) : "");
@@ -2565,7 +2565,7 @@
     const contOk = notHeld.length && boxOn ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
     const agree = !!ent && !ent.loading && !!ent.root && _mapTree.key === wm.key + "|" + uSet2;
     const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
-    const fW = winFit($("cmWindow").value || "-126", $("cmWinRes").value || "1D"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
+    const fW = winFit($("cmWindow").value || "-126", $("cmWinRes").value || "1D", "ended"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
     const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === notHeld.length;
     // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
@@ -3383,7 +3383,13 @@
       }
       if (at !== "before") { throw new Error("the window's store could not be watched before its life was written (" + at + ")"); }
       P.eval("window.__edgeRec = { life: undefined, first: {} }; VueReactivity.effect(() => { const L = S._life, E = S._edge, pa = S._passAt, R = window.__edgeRec; if (L != null && R.life === undefined) { R.life = { edge: E }; } for (const k of ['map', 'pane', 'rank']) { const p = pa[k]; if (p != null && !(k in R.first)) { let hi = null; try { hi = paneRangeT(k).hi; } catch (e) {} R.first[k] = { pass: p, edge: E, hi: hi, cur: S._cur[k] }; } } });");
-      const booted = () => { try { return P.document.readyState === "complete" && !!P._life && P.viewStood() && !Object.values(P.eval("taskLayer()").tasks).some(t => ["map", "comove", "rank"].includes(t.pane)); } catch (e) { return false; } };
+      const booted = () => {                       // at rest: its pending work run (a window in the background draws no frame of its own), no pane's ask in flight, every cursor with a range at its pass or pinned
+        try {
+          if (P.document.readyState !== "complete" || !P._life || !P.viewStood()) { return false; }
+          P.flush();
+          return !Object.values(P.eval("taskLayer()").tasks).some(t => ["map", "comove", "rank"].includes(t.pane)) && kinds.every(k => !P.paneRangeT(k) || P._cur[k] != null || P._passAt[k] != null);
+        } catch (e) { return false; }
+      };
       if (!await by(booted, 120000)) { throw new Error("the window did not boot and rest"); }
       const rec = JSON.parse(JSON.stringify(P.__edgeRec)), now = {};
       for (const k of kinds) { const R = P.paneRangeT(k); now[k] = { cur: P._cur[k], t: P.paneT(k), hi: R ? R.hi : null }; }
@@ -3443,6 +3449,36 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + JSON.stringify(res); }
     finally { if (rig) { rig.dispose(); } flush(); }
     log(ok, "a pane's asks in flight are state: whether a cursor's pass is still on its way is known as its pane's ask goes out and the moment it lands, nothing else changing, and the landing runs no need again - the treemap, the clustering pane (its asks are comove's), the List", note);
+  });
+  // A FORWARD COLOUR WINDOW REACHES THE CANDLE UNDER WAY: the colour follows the live edge, the size and the groups read ended candles.
+  // Known by construction on the frozen world: the edge is the last moment traded, inside the newest candle begun by it (a candle ends at
+  // its calendar end); '+1' reaches that candle.
+  await step("a forward colour window reaches the candle under way: with '+1' the treemap's cursor and the clustering pane's stand at the start of the newest candle begun by the live edge, its colour asked through the edge and said under way; the size and the groups ask nothing through it", async () => {
+    const was = { co: $("colorOffset").value, cw: $("cmColorWin").value, comove: _dockOpen.comove, map: _dockOpen.map, cur: { ..._cur } };
+    let note = "", ok = false;
+    const pick = (id, v) => { const el = $(id); el.value = v; if (el.value !== v) { throw new Error(id + " offers no " + v); } el.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+    const newestBegun = res => { const S = slotsOf(res); let k = S.n - 1; while (k > 0 && S.starts[k] >= lifeEnd()) { k--; } return S.starts[k]; };   // the newest candle begun by the edge: its start
+    try {
+      _dockOpen.map = true; _dockOpen.comove = true; flush();
+      paneSet("map", null); paneSet("pane", null);                          // both following the edge
+      pick("colorOffset", "+1"); pick("cmColorWin", "+1");
+      const mapAt = () => newestBegun($("colRes").value), paneAt = () => newestBegun($("cmColorRes").value);
+      const mapLanded = await until(() => { paint(); const M = treemapModel.value; return paneT("map") === mapAt() && !!M && !M.wait && /under way/.test(M.legend.at || ""); }, 120000);
+      const paneLanded = await until(() => { paint(); const M = paneModel.value; return paneT("pane") === paneAt() && !!M && !!M.c && !M.c.loading && /under way/.test(M.c.label || ""); }, 180000);
+      const edge = lifeEnd(), keys = Object.keys(_deriveCache).filter(k => k.includes("|through"));
+      const throughColour = keys.length > 0 && keys.every(k => k.endsWith("|through" + edge) && k.startsWith(treemapModel.value.F.colorKey + "|"));   // only the colour reads through the edge: the size's and the groups' asks name none
+      const paneThrough = (() => { const A = _cmwColorArgs(paneVis.value.ids); return !!A && A[9] === edge; })();
+      ok = mapLanded && paneLanded && throughColour && paneThrough;
+      note = "the edge " + nyLabel(edge) + " · the treemap at " + nyLabel(paneT("map")) + " (the newest candle begun by the edge starts " + nyLabel(mapAt()) + ", landed " + mapLanded + ", legend '" + (treemapModel.value ? treemapModel.value.legend.at : "") + "')"
+        + " · the clustering pane at " + nyLabel(paneT("pane")) + " (" + nyLabel(paneAt()) + ", landed " + paneLanded + ", '" + (paneModel.value && paneModel.value.c ? paneModel.value.c.label : "") + "', through the edge " + paneThrough + ")"
+        + " · asked through the edge: " + keys.length + " (" + keys.map(k => k.split("|")[0]).join(", ") + "), only the colour's " + throughColour;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      $("colorOffset").value = was.co; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
+      $("cmColorWin").value = was.cw; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true }));
+      _dockOpen.comove = was.comove; _dockOpen.map = was.map; for (const k of ["map", "pane", "rank"]) { paneSet(k, was.cur[k]); } flush(); paint();
+    }
+    log(ok, "a forward colour window reaches the candle under way: with '+1' the treemap's cursor and the clustering pane's stand at the start of the newest candle begun by the live edge, its colour asked through the edge and said under way; the size and the groups ask nothing through it", note);
   });
 
   await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
