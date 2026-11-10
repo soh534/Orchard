@@ -874,14 +874,7 @@ def backtest(G, cfg, books, a, b, bench=None):
     held = [_held_of(acct["held"][i]) for i in range(b + 1)] + [None] * (N - b - 1)
     for i in range(b + 1, N):
         held[i] = held[b]
-    benchEq = [None] * N
-    # listed after the window's first candle has no price at `a`; the line is normalised at the first priced candle in the window instead
-    # of being dropped whole, and its drawdown runs from there
-    ser = G["px"].get(bench) if bench else None
-    a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
-    if a0 is not None:
-        for i in range(a0, b + 1):
-            benchEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
+    benchEq, a0 = held_outright(G, bench, a, b) if bench else ([None] * N, None)
     legs = [_leg(G, x["trade"], a) for x in T.in_window(acct["trades"], acct["closes"], val, a, b)]
     if _shares_of(cfg) == "chosen":
         for leg, x in zip(legs, T.in_window(acct["trades"], acct["closes"], val, a, b)):
@@ -1028,7 +1021,7 @@ def run(cfg):
         elif cfg["ticker"] not in ds["by_t"]:
             raise dq.NoSuchSecurity(cfg["ticker"])
     books, halted, own = _engine_run(cfg)
-    bench_id = dq.holder_of(cfg.get("bench") or "SPY", ds)                # THE BENCHMARK (2026-10-25): the security holding the chosen ticker today (SPY, QQQ), as SPY was resolved before
+    bench_id = bench_of(cfg, ds)
     bench = cfg["ticker"] if cfg["strategy"] == "signal" and cfg["ticker"] else bench_id
     beside = ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"] if cfg["view"] == "chart" else own)   # the candle before the window's first: the position held there is priced from it - the pane's at its own candles, so no candle of its own is cut where the history meets the span
@@ -1073,7 +1066,7 @@ def run(cfg):
              "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
     reply["instruments"] = by_instrument(out["legs"], led["pnl"])
     lifelong = _lineage_lines(cfg) is not None
-    reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None)
+    reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())
     if lifelong:
         reply["clustering"] = _lineage_clustering(cfg)
     return reply
@@ -1109,9 +1102,60 @@ def _lineage_clustering(cfg):
     return {k: g[k] for k in ("set", "window", "res", "cadence")}
 
 
-def run_names(legs, words=None):
-    """WHAT A RUN'S NAMES ARE SHOWN BY, served with the run (2026-11-05: a mix's holdings read 'XLP@2018-01-02'; the page holds records only of the names it charted): the ticker of every security its trades hold; an instrument that is no security by the words the run has for it."""
-    shown = dq.tickers_of({L["ticker"] for L in legs})
+def bench_of(cfg, ds):
+    """THE BENCHMARK IS A SECURITY, BY ITS ID (2026-10-25: SPY or QQQ; 2026-11-10): the security the ask names (benchmark=<its id>), held outright over the run's window (held_outright); an ask naming
+    none has no benchmark line. A ticker names whoever holds it today - the frontier held APC, whose ticker is another security's since
+    2026-02-12, and VIAC, whose ticker nobody holds - so the ask carries the id the run's own names are; the page names SPY and QQQ through
+    the ids holding them, as every chart. A FIELD NEVER CHANGES WHAT IT MEANS: the id is a field of its own, and the old one (bench=<a
+    ticker>) is read by no release from this one on - an ask an older page made is answered without the line, never read as another."""
+    b = cfg.get("benchmark")
+    if b is None:
+        return None
+    if b not in ds["by_t"]:
+        raise dq.NoSuchSecurity(b, ds)
+    return b
+
+
+def held_outright(G, name, a, b):
+    """THE BENCHMARK, A SECURITY HELD OUTRIGHT OVER THE WINDOW (2026-10-25; one line for every run, 2026-11-10): its value per candle of G
+    from the first candle in a..b with its price (a name listed after the window began starts there), each candle's close over that one; a candle beginning once its life has ended stands at its last
+    close (cash at the last close: the closing auction the matcher closes a position at, matcher.last_close); a candle
+    of its life with no close is not known. -> (the values, the first candle) - (all None, None) when no candle of the window has its price."""
+    eq = [None] * len(G["starts"])
+    ser = G["px"].get(name)
+    a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
+    if a0 is None:
+        return eq, None
+    ended = None                                   # (its life's end, its last close): asked at the first candle with no price - only there is it a question whether its life had ended
+    for i in range(a0, b + 1):
+        if ser[i] is not None:
+            eq[i] = ser[i] / ser[a0]
+            continue
+        if ended is None:
+            ended = _ended(name, int(G["starts"][b]))
+        e, last = ended
+        if last is not None and int(G["starts"][i]) >= e:
+            eq[i] = last / ser[a0]
+    return eq, a0
+
+
+def _ended(name, t):
+    """(the end of `name`'s life, its last close) when its life ended by t - the close read where the matcher closes a position held at a
+    life's end (matcher.last_close); (its end or None, None) when its life goes on past t."""
+    import matcher as M_
+    import timeline as TL
+    e = _c.life_end(name)
+    if e is None or t < e:
+        return e, None
+    got = M_.last_close(TL.StoreSource(), name, e, XT.Calendar.xnys())
+    if got is None:
+        raise ValueError("%s: its life ended at %s, and no session of it has a close" % (name, XT.wall(e)))
+    return e, got[0]
+
+
+def run_names(legs, words=None, beside=()):
+    """WHAT A RUN'S NAMES ARE SHOWN BY, served with the run (2026-11-05: a mix's holdings read 'XLP@2018-01-02'; the page holds records only of the names it charted): the ticker of every security its trades hold and of its benchmark beside them (2026-11-10: the menu offers it by its ticker whatever run is shown); an instrument that is no security by the words the run has for it."""
+    shown = dq.tickers_of({L["ticker"] for L in legs} | set(beside))
     return {**{t: w for t, w in shown.items() if w}, **(words or {})}
 
 
@@ -1135,6 +1179,45 @@ def _rig_run_names(chk):
     finally:
         dq.tickers_of = was
     chk("A RUN'S NAMES ARE SERVED WITH IT: a security by its record's label, which need not be the ticker in its id; an instrument that is none by its words", got == {"A@1": "B", "~7": "its cluster"}, got)
+
+
+def _rig_held_outright(chk):
+    """The benchmark held outright, by hand: A listed at candle 1 of a 0..7 window, no close at candle 3 (inside its life), its life ended at
+    candle 6's start, its last close 65 (the session's auction, not the last candle's 66); B lives on (its last close never read); C never
+    priced; a window ending before A's life ended reads no last close. And the ask's benchmark: an id stands, a ticker or nothing is refused."""
+    import matcher as M_
+    st = np.arange(8, dtype=np.int64) * 10 ** 9
+    G = {"starts": st, "ends": st + 10 ** 9, "o": {}, "px": {"A": [None, 50.0, 55.0, None, 60.0, 66.0, None, None], "B": [20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0], "C": [None] * 8}}
+    was = (_c.life_end, M_.last_close)
+    asked, lived = [], []
+    try:
+        _c.life_end = lambda n, ds=None: (lived.append(n), {"A": int(st[6])}.get(n))[1]
+        M_.last_close = lambda src, n, e, cal: (asked.append((n, e)), (65.0, int(st[5]), int(st[6])))[1]
+        A, aA = held_outright(G, "A", 0, 7)
+        B, aB = held_outright(G, "B", 0, 7)
+        C, aC = held_outright(G, "C", 0, 7)
+        A5, a5 = held_outright(G, "A", 0, 5)
+    finally:
+        _c.life_end, M_.last_close = was
+    chk("THE BENCHMARK HELD OUTRIGHT: A from its first price (candle 1), each close over it, not known at candle 3 inside its life, and from candle 6 - its life ended - at its last close 65 / 50; B over its own first close, its whole priced line never asking whether its life ended; C never priced: no line; a window ending before A's life ended reads no last close",
+        aA == 1 and A == [None, 1.0, 55.0 / 50.0, None, 60.0 / 50.0, 66.0 / 50.0, 65.0 / 50.0, 65.0 / 50.0] and aB == 0 and B[-1] == 27.0 / 20.0 and aC is None and C == [None] * 8
+        and asked == [("A", int(st[6]))] and "B" not in lived and a5 == 1 and A5[:6] == A[:6] and A5[6] is None, (A, B, aC, asked, lived, A5))
+    ds = {"by_t": {"S@1": {}}}
+    def said(cfg):
+        try:
+            return bench_of(cfg, ds)
+        except LookupError:
+            return "no such security"
+        except ValueError:
+            return "named none"
+    was_m = dq.moved_to
+    dq.moved_to = lambda sid, ds_=None: None
+    try:
+        got = (said({"benchmark": "S@1"}), said({"benchmark": "S"}), said({}), said({"bench": "S@1"}))
+    finally:
+        dq.moved_to = was_m
+    chk("THE BENCHMARK IS A SECURITY BY ITS ID, IN A FIELD OF ITS OWN: an id stands; a ticker is refused (it names whoever holds it today); an ask naming none has no line, and the old field (bench) is read by nothing",
+        got == ("S@1", "no such security", None, None), got)
 
 
 def _rig_by_instrument(chk):
@@ -1182,6 +1265,7 @@ def _selftest():
             fails.append(name + (": " + str(detail) if detail else ""))
     _rig_year_months(chk)
     _rig_by_instrument(chk)
+    _rig_held_outright(chk)
     _rig_run_names(chk)
     px = [100, 100, 100, 110, 120, 100, 104, 108, 100, 100, 100, 100]
     N = len(px)
@@ -1464,7 +1548,7 @@ def _selftest():
             paths.KEPT = _td / "by_code"
             globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made_c.append(KP_.run_code()), ([("X", [{"t": 1, "by": KP_.run_code()}])], None, "1D"))[1]
             try:
-                cfg_c = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "bench": "SPY"})
+                cfg_c = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "benchmark": "X"})
                 KP_._RUN_CODE["code"] = "code A"
                 _RUNS.clear()
                 a1 = _engine_run(cfg_c)

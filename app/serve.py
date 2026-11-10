@@ -2711,7 +2711,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                        "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "res": g1("res"),                                                   # the chart's candle size
                        "own": g1("own") or None, "name": g1("name", "") or "",            # name: a saved mix's (strategy=mix, 2026-10-24)
-                       "bench": g1("bench", "SPY") or "SPY",
+                       "benchmark": g1("benchmark") or None,                               # THE BENCHMARK: a security by its id, named when a line is wanted (strategy.bench_of)
                        "view": g1("view", "pane")}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])

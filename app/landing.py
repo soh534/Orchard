@@ -68,7 +68,7 @@ def what_can_load():
     first = int(ds["matrix"]["starts"][0]) // 1_000_000
     now = XT.now_ns() // 1_000_000
     any_chart = dq.holder_of("SPY", ds)
-    window = "&W=126&t0=%d&t1=%d&bench=SPY" % (first, now)
+    window = "&W=126&t0=%d&t1=%d&benchmark=%s" % (first, now, urllib.parse.quote(any_chart))
     out = [("menu", "what each subject takes", "/vocab?subjects=1"), ("menu", "the saved strategies", "/saved"), ("menu", "the saved mixes", "/mixes")]
     for name, recipe in SS.every().items():
         spec = _spec_of(recipe)

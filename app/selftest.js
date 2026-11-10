@@ -343,7 +343,7 @@
     try {
       const r0 = await (await fetch("/members?find=" + encodeURIComponent(GONE))).json();
       const c0 = await (await fetch("/candles?ticker=" + encodeURIComponent(GONE) + "&res=1D&eth=0")).json();
-      const b0 = await (await fetch("/backtest?strategy=signal&W=21&t0=1514869200000&t1=" + _life[1] + "&res=1D&bench=SPY&spec=sma:50&ticker=" + encodeURIComponent(GONE))).json();
+      const b0 = await (await fetch("/backtest?strategy=signal&W=21&t0=1514869200000&t1=" + _life[1] + "&res=1D&benchmark=" + encodeURIComponent(held("SPY")) + "&spec=sma:50&ticker=" + encodeURIComponent(GONE))).json();
       const words = GONE + " is not in the world", served = r0.said === words && r0.now == null && c0.error === words && b0.error === words;
       stackMode = false; _dockOpen.chart = true; selectedTicker = GONE; paint();
       const saidGone = await until(() => { paint(); return place().includes(words); }, 30000);
@@ -1354,7 +1354,7 @@
       const sleeve = "the suite's leader sleeve", post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
       const savedS = await post("/saved?do=save&name=" + encodeURIComponent(sleeve), { rule: rs, spec, key: "rule" });
       const savedM = await post("/mixes?do=save&name=" + encodeURIComponent(sleeve), { sleeves: [{ name: sleeve, allocation: 1 }], reset: "never", borrowing: 0 });
-      const mixR = await fetch("/backtest?strategy=mix&name=" + encodeURIComponent(sleeve) + "&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&bench=SPY").then(r2 => r2.json());
+      const mixR = await fetch("/backtest?strategy=mix&name=" + encodeURIComponent(sleeve) + "&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&benchmark=" + encodeURIComponent(held("SPY"))).then(r2 => r2.json());
       await post("/mixes?do=delete&name=" + encodeURIComponent(sleeve), {}); await post("/saved?do=delete&name=" + encodeURIComponent(sleeve), {});
       const mixOk = !savedS.error && !savedM.error && !mixR.error && !!mixR.bt && mixR.bt.legs.length > 0 && !!mixR.names && mixR.bt.legs.every(x => !!mixR.names[x.ticker]);
       const heldNames = R.instruments || [], someName = heldNames.find(r => String(r.t).startsWith("\u2300"));
@@ -4923,7 +4923,7 @@
     let ok = false, note = "";
     try {
       const sp = "rule:" + b64url(JSON.stringify({ buy: [{ while: [{ src: "close~s/1D", what: "above", obj: { src: "sma:50~s/1D" } }], exec: "next_open" }], sell: [{ while: [{ src: "close~s/1D", what: "below", obj: { src: "sma:50~s/1D" } }], exec: "next_open" }] }));
-      const ask = async res => (await fetch("/backtest?" + new URLSearchParams({ strategy: "signal", W: "21", t0: String(Date.UTC(2021, 0, 1)), t1: String(Date.UTC(2023, 0, 1)), res, bench: "SPY", ticker: ID.AAPL, spec: sp }).toString())).json();
+      const ask = async res => (await fetch("/backtest?" + new URLSearchParams({ strategy: "signal", W: "21", t0: String(Date.UTC(2021, 0, 1)), t1: String(Date.UTC(2023, 0, 1)), res, benchmark: held("SPY"), ticker: ID.AAPL, spec: sp }).toString())).json();
       const d = await ask("1D"), w = await ask("1W");
       if (d.error) { throw new Error(d.error); }
       const G = d.bt.months, eq = d.bt.eq.filter(v => v != null), whole = eq[eq.length - 1] / eq[0] - 1;
@@ -6719,7 +6719,7 @@
       const M = btModel.value, ready = ran && M.state === "ready";
       paint();
       const head = $("side").textContent, subject = /strategy/.test(head) && /a list:/.test(head) && !/no record/.test(head);
-      const benchOk = $("benchPick").style.visibility !== "hidden" && $("chartLegend").textContent.includes($("benchPick").value);
+      const benchOk = $("benchPick").style.visibility !== "hidden" && $("chartLegend").textContent.includes(benchWord($("benchPick").value));
       const noNotOffered = ready && M.E.bt.legs.length > 0;
       const whole = ready && "the whole run" in M.E.bt.dd && /the whole run maxDD/.test($("ddBody").textContent) && /gross/.test($("sideGross").textContent) && /trades closed/.test($("stratCheck").textContent);   // the deepest fall of the run, its figures said gross, its count said closed
       ok = plainGone && said && words && noStock && ready && noNotOffered && subject && benchOk && whole;
@@ -7396,7 +7396,7 @@
     log(ok, "a need owns its asks: the server's refusal of a need's ask is on its pane's error line while the need asks it and gone when it stops; an ask in flight that the need no longer asks is stopped at its next run", note);
   });
   await step("the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", async () => {
-    const skWas = $("strategy").value, pickWas = $("benchPick").value, viewWas = { ...view };
+    const skWas = $("strategy").value, pickWas = benchSid, viewWas = { ...view };
     let note = "", ok = false;
     try {
       setView({ res: "1D" }, true); paint();
@@ -7404,25 +7404,56 @@
       _dockFocusPanel = "strategy"; paint();
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
       const D = _slots[slotKey("1D")], a = D.starts[D.n - 400], b = D.ends[D.n - 1];                  // the window: the last 400 one-day slots, two moments
-      const read = async pick => {
+      const read = async word => {
+        const pick = held(word);
         $("benchPick").value = pick; $("benchPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
         const A = btArgs("netflow", 21, a, b, "1D"), url = _btS.url(...A);
         const d = await fetch(url).then(r => r.json());
         if (d.error) { throw new Error(d.error); }
         const eq = d.bt.benchEq, k1 = eq.length - 1;
-        const tk = Object.keys(INSTR).find(k => k.startsWith(pick + "@"));
-        const cs = await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=1D&t1=" + d.t1).then(r => r.json());   // through the window's end: its start's close is the candle ending at t0 (2026-11-07: the pane's window begins at its own close at t0)
+        const cs = await fetch("/candles?ticker=" + encodeURIComponent(pick) + "&res=1D&t1=" + d.t1).then(r => r.json());   // through the window's end: its start's close is the candle ending at t0 (2026-11-07: the pane's window begins at its own close at t0)
         const C = cs.candles, c0 = [...C].reverse().find(c => c.c != null && c.tEnd <= d.t0), cN = [...C].reverse().find(c => c.c != null);   // the close ending at the reply's t0, and the last by its t1
-        const said = await until(() => _benchLabel === pick && $("chartLegend").textContent.includes("— " + pick), 15000);
-        return { pick, served: eq[k1], own: cN.c / c0.c, label: _benchLabel, legend: said, head: $("benchHead").textContent, url: url.includes("bench=" + pick) };
+        const said = await until(() => _benchLabel === word && $("chartLegend").textContent.includes("— " + word), 15000);
+        return { pick: word, served: eq[k1], own: cN.c / c0.c, label: _benchLabel, legend: said, head: $("benchHead").textContent, url: url.includes("&benchmark=" + encodeURIComponent(pick)) };
       };
       const q = await read("QQQ"), sp = await read("SPY");
       const near = (x, y) => Math.abs(x - y) < 1e-9;
       ok = q.url && sp.url && near(q.served, q.own) && near(sp.served, sp.own) && q.legend && sp.legend && q.label === "QQQ" && sp.label === "SPY" && q.head === "equity vs" && !near(q.served, sp.served);
-      note = "QQQ: served end " + q.served.toFixed(6) + " vs its closes " + q.own.toFixed(6) + " (asked with bench=QQQ " + q.url + ", legend names it " + q.legend + ", head '" + q.head + "') · SPY: " + sp.served.toFixed(6) + " vs " + sp.own.toFixed(6) + " (" + sp.legend + ") · the two differ " + !near(q.served, sp.served);
+      note = "QQQ: served end " + q.served.toFixed(6) + " vs its closes " + q.own.toFixed(6) + " (asked with benchmark=<QQQ's id> " + q.url + ", legend names it " + q.legend + ", head '" + q.head + "') · SPY: " + sp.served.toFixed(6) + " vs " + sp.own.toFixed(6) + " (" + sp.legend + ") · the two differ " + !near(q.served, sp.served);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("benchPick").value = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); setView(viewWas, true); paint(); }
+    finally { benchSid = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); setView(viewWas, true); paint(); }
     log(ok, "the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", note);
+  });
+  await step("the benchmark menu offers SPY, QQQ, then every name the run held by what each added: one of them picked is held outright over the window, named by its ticker", async () => {
+    const skWas = $("strategy").value, pickWas = benchSid, viewWas = { ...view };
+    let note = "", ok = false;
+    try {
+      setView({ res: "1D" }, true); paint();
+      if (!panelOpen) { click($("dockStrat")); }
+      _dockFocusPanel = "strategy"; paint();
+      benchSid = null; flush();
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const landed = await until(() => { paint(); const K = btShown.value, M = btModel.value; return M.state === "ready" && !!(K && K.E && K.E.instruments && K.E.instruments.length); }, 600000);
+      const E = btShown.value.E, fixed = [held("SPY"), held("QQQ")], want = fixed.concat(E.instruments.map(r => r.t).filter(t => !fixed.includes(t)));
+      const opts = [...$("benchPick").options], offered = opts.map(o => o.value), words = opts.map(o => o.textContent);
+      const inOrder = JSON.stringify(offered) === JSON.stringify(want), byTicker = opts.every(o => o.textContent === (E.names[o.value] || tickerOf(o.value)) && !o.textContent.includes("@"));
+      const grouped = opts.slice(2).every(o => o.parentElement.tagName === "OPTGROUP");
+      const top = want[2], word = words[2];
+      $("benchPick").value = top; $("benchPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const A = E._args.slice(0, 11).concat([top]), url = _btS.url(...A);   // the shown run's own ask, the benchmark the one thing changed
+      const d = await fetch(url).then(r => r.json());
+      if (d.error) { throw new Error(d.error); }
+      const eq = d.bt.benchEq, kN = eq.length - 1, k0 = d.bt.benchStart;
+      const cs = await fetch("/candles?ticker=" + encodeURIComponent(top) + "&res=1D&t1=" + d.t1).then(r => r.json());
+      const C = cs.candles.filter(c => c.c != null), cN = C[C.length - 1], c0 = k0 === 0 ? [...C].reverse().find(c => c.tEnd <= d.t0) : C.find(c => c.tEnd > d.t0);   // its first close: the one ending at t0, or its first inside the window when it began later
+      const served = eq[kN], own = cN.c / c0.c, near = Math.abs(served - own) < 1e-9;
+      const said = await until(() => _benchLabel === word && $("chartLegend").textContent.includes("— " + word), 60000);
+      ok = landed && inOrder && byTicker && grouped && opts.length > 3 && url.includes("&benchmark=" + encodeURIComponent(top)) && near && said;
+      note = "landed " + landed + " · offered " + opts.length + " (SPY, QQQ, then " + (opts.length - 2) + " held) in the served order " + inOrder + " · by ticker " + byTicker + " ('" + words.slice(0, 5).join("', '") + "') · the held ones grouped " + grouped
+        + " · " + word + " picked: served end " + (served == null ? "none" : served.toFixed(6)) + " vs its closes " + own.toFixed(6) + " (" + near + "), the legend names it " + said;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { benchSid = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); setView(viewWas, true); paint(); }
+    log(ok, "the benchmark menu offers SPY, QQQ, then every name the run held by what each added: one of them picked is held outright over the window, named by its ticker", note);
   });
   await step("the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the system's scene returns when it is removed; the stylesheet holds no colour literal outside its token blocks", async () => {
     let note = "", ok = false;

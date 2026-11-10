@@ -499,23 +499,31 @@ def life_end(book, name, e, src, cal):
     b.orders = []
     if abs(b.pos) <= 1e-12:
         return b
+    got = last_close(src, name, e, cal)
+    if got is None:
+        raise Halt("%s: its life ended at %s holding a position, and no session of it has a close" % (name, XT.wall(int(e))))
+    px, op, cl = got
+    b.seq += 1
+    t = int(cl)
+    od = Order("SELL" if b.pos > 0 else "BUY", "END", None, abs(b.pos), "ended", "DAY", None, (), int(op), b.seq, t)
+    _apply(b, od, px, {"t": t, "t_end": t, "t_open": t, "session": int(op), "res": "close", "coarse": False, "first_of_session": False}, at_open=False)
+    return b
+
+
+def last_close(src, name, e, cal):
+    """THE CLOSE A LIFE ENDED AT (cash at the last close): the closing auction of the last session at or before e that
+    `name` traded in, read as a session's close is read (the close of the stored candle holding the whole session) -> (the price, the
+    session's open, its close), None when no session of it has a close. What a position held at its life's end is closed at (life_end), and
+    what a security held outright stands at after it (strategy.held_outright, the benchmark)."""
     recs = src.records(name)
-    px = None
     for k, op, cl in XT.sessions_closed_by(cal, e):
         lv = _Levels(recs, k).get(0)
         if lv is not None:
             top = _day_cols(lv, k, op, cl)
             whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
             if len(whole):
-                px = float(top["c"][whole[0]])
-                break
-    if px is None:
-        raise Halt("%s: its life ended at %s holding a position, and no session of it has a close" % (name, XT.wall(int(e))))
-    b.seq += 1
-    t = int(cl)
-    od = Order("SELL" if b.pos > 0 else "BUY", "END", None, abs(b.pos), "ended", "DAY", None, (), int(op), b.seq, t)
-    _apply(b, od, px, {"t": t, "t_end": t, "t_open": t, "session": int(op), "res": "close", "coarse": False, "first_of_session": False}, at_open=False)
-    return b
+                return float(top["c"][whole[0]]), int(op), int(cl)
+    return None
 
 
 UNCLEAR = ("stopped", "held", "halt")

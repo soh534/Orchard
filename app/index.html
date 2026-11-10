@@ -1037,7 +1037,7 @@
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
   </div>
-  <div id="chartHead"><span><span id="benchHead">equity vs</span> <select id="benchPick" title="THE BENCHMARK LINE (2026-10-25): the security held outright over the same candles - SPY or QQQ; a Signal test's benchmark is its own stock"><option value="SPY">SPY</option><option value="QQQ">QQQ</option></select></span><label><input type="checkbox" id="chartLog" checked> log</label></div>
+  <div id="chartHead"><span><span id="benchHead">equity vs</span> <select id="benchPick" title="THE BENCHMARK LINE (2026-10-25; 2026-11-10): a security held outright over the same candles - SPY, QQQ, then every name the run held, by what each added; a Signal test's benchmark is its own stock"></select></span><label><input type="checkbox" id="chartLog" checked> log</label></div>
   <svg id="chart"></svg>
   <div id="chartLegend"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
   <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
@@ -1707,7 +1707,7 @@ stateNames({ _mixEd: null, _mixSay: "" });      // the mix editor's draft (for t
 function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); fillSaved(); } }).catch(() => {}); }
 function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; } let h = 0; for (const ch of canon(M)) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; } return h.toString(36); }   // the saved mix's content in the request: a replaced mix is a new run
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
-  (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + "&bench=" + encodeURIComponent(bench || "SPY")
+  (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + (bench ? "&benchmark=" + encodeURIComponent(bench) : "")
     + (spec ? (tk ? "&ticker=" + encodeURIComponent(tk) : "") + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null, instruments: d.instruments || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
@@ -1739,7 +1739,7 @@ function signalCfg() {                              // the Signal test's subject
 }
 function btArgs(sk, W, t0, t1, res) {               // the request = every knob the strategy consumes (the server ignores what it does not); the window two moments at the chart's candle size
   const sc = sk === "signal" ? signalCfg() : null;
-  return [sk, W, t0, t1, res, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.own : null, sc ? sc.side : "", _benchPick];   // the benchmark's ticker (2026-10-25): part of the ask
+  return [sk, W, t0, t1, res, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.own : null, sc ? sc.side : "", _benchPick];   // the benchmark's id (2026-10-25; by its id, 2026-11-10): part of the ask
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
   const st = stratOf(sk); if (!st || !st.warmup) { return 0; }
@@ -6021,7 +6021,7 @@ $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; 
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["benchPick", "sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 memory({ _viewStamp: 0 });   // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function viewOf() {                                // THE SAVED VIEW: every fact the layout carries across a refresh (the layout's versions read with it: a change made in place is a change)
@@ -6029,6 +6029,7 @@ function viewOf() {                                // THE SAVED VIEW: every fact
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
   v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.stackMode = stackMode; v._chartH = _chartH;
   v.hdrCompact = _hdrCompact;     // compact header survives the refresh
+  v.benchSid = benchSid;          // the benchmark chosen, by its id
   v._paneFold = _paneFold;                                     // and each pane's fold
   v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
   v.bkt = { t0: _bkt.t0, t1: _bkt.t1 };                                     // the pane's window as moments (t1 null = through the newest candle: a new candle never strands it)
@@ -6141,7 +6142,8 @@ function loadView() {
   if (typeof v._stripMerge === "boolean") { _stripMerge = v._stripMerge; }
   if (typeof v._impactLog === "boolean") { _impactLog = v._impactLog; }
   if (v._paneFold && typeof v._paneFold === "object") { for (const pid in FOLDS) { _paneFold[pid] = v._paneFold[pid] === true; } applyFolds(); }
-  if (v.hdrCompact === true) { _hdrCompact = true; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
+  if (v.hdrCompact === true) { _hdrCompact = true; }
+  if (typeof v.benchSid === "string") { benchSid = v.benchSid; }   // the benchmark chosen: the menu is a view of it   // restore the compact header (every persisted view key must be restored — the fund lesson)
   if (typeof v.stackMode === "string") { stackMode = v.stackMode; }   // the buttons' lit state is a view of it
   if (v._chartH && typeof v._chartH === "object") { _chartH = v._chartH; }
   if (v.lastSet && typeof v.lastSet.t === "number") { _lastSet = { src: String(v.lastSet.src || "slider"), t: v.lastSet.t }; }
@@ -8802,9 +8804,19 @@ derivedNames({                                     // THE RUN'S FACTS OTHERS REA
     const M = btModel.value, h = M.state === "ready" ? M.E.bt.held[M.E.bt.b] : CASH;
     return (typeof h === "string" && h !== CASH) ? h : null;   // baskets hold many names: no auto-pin
   },
-  _benchPick: () => $("benchPick").value || "SPY",  // THE BENCHMARK CHOSEN (2026-10-25): the select's own field
-  _benchLabel: () => sigHoldsStock($("strategy").value, signalIndId) ? "buy & hold" : _benchPick,   // the benchmark line's name: the chosen security, or the test's own stock held
+  _benchPick: () => benchSid || held("SPY"),       // THE BENCHMARK CHOSEN (2026-10-25; by its id, 2026-11-10): the security, SPY's until another is chosen
+  _benchLabel: () => sigHoldsStock($("strategy").value, signalIndId) ? "buy & hold" : benchWord(_benchPick),   // the benchmark line's name: the chosen security's ticker, or the test's own stock held
 });
+stateNames({ benchSid: null });                    // THE BENCHMARK CHOSEN (2026-11-10): a security by its id (null: SPY's), persisted with the view; the menu is a view of it
+function benchWord(t) { const K = btShown.value, nm = K && K.E && K.E.names; return (nm && nm[t]) || tickerOf(t); }   // the benchmark's words: its ticker as the run serves it (strategy.run_names, the benchmark's own among them)
+$("benchPick").addEventListener("change", () => { benchSid = $("benchPick").value || null; });
+uiView("the benchmark menu", () => {
+  const K = btShown.value, E = K ? K.E : null, fixed = [held("SPY"), held("QQQ")].filter(Boolean), pick = _benchPick;
+  const ran = E && E.instruments ? E.instruments.map(r => r.t).filter(t => !fixed.includes(t)) : [];
+  const kept = pick && !fixed.includes(pick) && !ran.includes(pick) ? [pick] : [];
+  const item = t => ({ key: t, words: benchWord(t) });
+  return { items: fixed.concat(kept).map(item).concat(ran.length ? [{ label: "held by the run, by what each added", items: ran.map(item) }] : []), pick };
+}, V => { $("benchPick").innerHTML = menu(V.items, V.pick); });
 function mixWord(sk) { return (_savedMixes[sk.slice(4)] || {}).pairs ? "pairs" : "sleeves"; }   // what a mix's accounts are called: a pair of a set, else a sleeve
 function btCount(M) { const P = M.prog; return P ? (P.total > 1 ? " · " + P.done + " of " + P.total + " names" : "") + (P.said ? " · " + P.said : "") : ""; }
 const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead - and what is on its way
@@ -8813,7 +8825,7 @@ const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run
   if (M.state === "ready" || (M.state === "loading" && K)) {
     const busy = M.state === "ready" ? "" : K.sk === M.sk ? `recomputing ${M.la} → ${M.lb}${btCount(M)} — the numbers below are still the previous window`
       : `computing ${st ? st.label : sk} on the server${btCount(M)} — the numbers below are still ${stratOf(K.sk) ? stratOf(K.sk).label : K.sk}'s`;
-    return { R: K, busy, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : _benchPick };   // the legend and the title name the SHOWN run's benchmark until the next run lands
+    return { R: K, busy, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : benchWord(_benchPick) };   // the legend and the title name the SHOWN run's benchmark until the next run lands
   }
   const blank = M.state === "failed" ? `<span style="color:var(--down)">backtest failed: ${M.err}</span>`
     : M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — an indicator trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
