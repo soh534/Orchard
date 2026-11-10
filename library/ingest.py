@@ -538,8 +538,8 @@ def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, ki
     k_last = bisect.bisect_right([arc.settled_at(d, cal) for d in cal.dates[-400:]], now_t) - 1 + len(cal.dates) - 400
     recent_from = cal.dates[max(0, k_last - RECHECK_RECENT + 1)] if k_last >= 0 else None
     missing, recent, old = [], [], []
-    for scope, a, b in stretches:
-        days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):bisect.bisect_right(cal.dates, b)] if arc.settled_at(d, cal) <= now_t]
+    for scope, a, b in stretches:                                   # b None: an open stretch, through the newest session whose data has ended
+        days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):(None if b is None else bisect.bisect_right(cal.dates, b))] if arc.settled_at(d, cal) <= now_t]
         if not days:
             continue
         held = arc.held(size, scope, arch, cal)
@@ -733,6 +733,7 @@ class _Fake:
         self.post_split = {}                                          # ticker -> {"from", "factor"}: the bars from the split day on trade at the new scale (RAW, as a real split looks in the store)
         self.n_grouped = 0
         self.asked_at = None                                          # candle asks: when the fake says it was asked (None = now)
+        self.quiet = set()                                            # (scope, session): a session the security traded nothing in - its candle ask answers no candle of it
         self.bump_candles = 0.0                                       # candle asks: a revision - every price this much higher
 
     def bar(self, t, d, raw=False):
@@ -769,6 +770,8 @@ class _Fake:
         import bisect
         bars = []
         for d in cal.dates[bisect.bisect_left(cal.dates, frm):bisect.bisect_right(cal.dates, to)]:
+            if (scope, d) in self.quiet:
+                continue
             for m, px in ((cal.open(d), 10.0 + self.bump_candles), (XT.span(cal, cal.close(d) - 1, "1m")[0], 10.5 + self.bump_candles)):   # the session's first and last 1-minute candles
                 bars.append({"t": m // 1_000_000, "o": px, "h": px, "l": px, "c": px, "v": 100.25, "vw": px, "n": 3})
         t = time.time() if self.asked_at is None else self.asked_at
@@ -1018,6 +1021,20 @@ def _selftest():
         rep = sync_candles("1minute", many, arch=arch2, fetch=fk, budget=0)
         if rep["asked"] != CANDLE_PARALLEL or rep["left"] != 40 - CANDLE_PARALLEL or not rep["budget_spent"] or len(candle_work("1minute", many, arch2)) != 40 - CANDLE_PARALLEL:
             fails.append(f"a spent budget: asked {rep['asked']}, left {rep['left']}")
+        # A LIVING SECURITY'S SESSIONS WITHOUT A TRADE ARE ASKED TOO (2026-11-10: ROKU and TCBI traded nothing on Monday; their stretches ended at
+        # their last candle, so Monday was never asked, never seen, and held the universes' hour candles): an open stretch is asked through the
+        # newest session whose data has ended - a session it traded nothing in answered empty, held settled, never asked again as missing
+        arch3 = td / "candles_archive_open"
+        end_t = arc.settled_at(S[-1], calx) + 1                       # a moment just after the newest session's data ended
+        fk.quiet = {("OPN", S[-1])}
+        open_work = candle_work("1minute", [("OPN", S[-3], None)], arch3, now_t=end_t)
+        shut_work = candle_work("1minute", [("OPN", S[-3], S[-2])], arch3, now_t=end_t)
+        sync_candles("1minute", [("OPN", S[-3], None)], arch=arch3, fetch=fk, now_t=end_t)
+        left_work = candle_work("1minute", [("OPN", S[-3], None)], arch3, now_t=end_t, kinds=("missing",))
+        fk.quiet = set()
+        if open_work != [("OPN", S[-3], S[-1])] or shut_work != [("OPN", S[-3], S[-2])] or S[-1] not in arc.held("1minute", "OPN", arch3, calx) or left_work:
+            fails.append(f"A LIVING SECURITY'S SESSIONS WITHOUT A TRADE ARE ASKED TOO: an open stretch asked {open_work} (a closed one {shut_work}); the untraded session held "
+                         f"{S[-1] in arc.held('1minute', 'OPN', arch3, calx)}; asked again as missing {left_work}")
 
         # ---- THE FACTS (the reference store under the same contract) — a fresh root, sessions first
         td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td's reference store

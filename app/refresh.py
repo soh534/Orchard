@@ -104,12 +104,16 @@ CANDLE_SET = "world"
 
 def candle_stretches():
     """[(the name Polygon knows a security by, from, to)] for EVERY security in the world, each by the names it carried (its label
-    stretches), its whole life: the stretches whose 1-minute candles the archive keeps (the whole market)."""
+    stretches, candles.label_stretches - the one reading of them), its whole life: the stretches whose 1-minute candles the archive keeps
+    (the whole market). A living security's last stretch is open (`to` None: through the newest session whose data
+    has ended) - ITS SESSIONS WITHOUT A TRADE ARE ASKED TOO (2026-11-10: ROKU and TCBI traded nothing on Monday 11-09, their stored labels
+    ended at their last candle, Friday, so their Monday was never asked, never seen, and held the universes' hour candles at Friday)."""
+    import candles
     import dataset_query as dq
     ds = dq._load()
     out = []
     for m in ds["recs"]:
-        for lab, a, b in m["labels"]:
+        for lab, a, b in candles.label_stretches(m["t"], None, None, ds):
             out.append((lab.replace("-", "."), a, b))
     return out
 
