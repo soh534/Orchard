@@ -26,12 +26,12 @@ MACRO = DATA / "macro.json"        # the macro lines' series
 CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)
 SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
 MACHINE_DATA = (LOCAL.parent.parent / "OrchardData").resolve()
-DATA_HOME = Path(os.environ.get("ORCHARD_DATA") or MACHINE_DATA).resolve()   # this instance's: the machine's, or a dev server's own copy (serve.py) so the two never write each other's
+DATA_HOME = Path(os.environ.get("ORCHARD_DATA") or MACHINE_DATA).resolve()
 WATCHLIST = Path(os.environ.get("ORCHARD_WATCHLIST") or (DATA_HOME / "watchlist.txt")).resolve()   # every watched name (watchlist.py): a live version's folder is its code alone, so the supervisor names the live checkout's file
 STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (DATA_HOME / "saved_strategies_5.json")).resolve()
 LINES = Path(os.environ.get("ORCHARD_LINES") or (DATA_HOME / "saved_lines_own.json")).resolve()
 LINES_SEED = DATA / "saved_lines_seed.json"   # the definitions the program ships, in git, read from the code's own checkout
-BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (DATA_HOME / "books")).resolve()   # THE BOOKS' DEFINITIONS (2026-10-25, one home): books/*.json in git - the trader reads them every round, the server lists them and writes a new one from the pane; a test server is given a throwaway copy (ORCHARD_BOOKS, set by the suite)
+BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (DATA_HOME / "books")).resolve()
 RING = Path(os.environ.get("ORCHARD_RING") or (LOCAL / "ring")).resolve()   # THE MACHINE'S RING (2026-10-28, ring.py): the video segments of its Orchard windows (video/<machine>) - the machine's, whichever server received them (the dev server shares LOCAL); a test server is given its own (ORCHARD_RING, set by the suite). A server's own frame ring (the pages' frames) is under its STATE
 MIXES = Path(os.environ.get("ORCHARD_MIXES") or (DATA_HOME / "saved_mixes.json")).resolve()
 

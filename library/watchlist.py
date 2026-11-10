@@ -37,18 +37,20 @@ def add(tk, path=None):
     tk = norm(tk)
     if not TICKER.match(tk):
         raise ValueError("not a ticker: %r" % tk)
-    lines = _lines(path)
-    if tk not in {norm(ln) for ln in lines}:
-        fileio.write_text(Path(path or PATH), "\n".join(lines + [tk]) + "\n")
+    with fileio.folder_lock(Path(path or PATH)):              # ONE WRITER AT A TIME (2026-11-10): live and the dev server change the one list
+        lines = _lines(path)
+        if tk not in {norm(ln) for ln in lines}:
+            fileio.write_text(Path(path or PATH), "\n".join(lines + [tk]) + "\n")
     return names(path)
 
 
 def remove(tk, path=None):
     tk = norm(tk)
-    lines = _lines(path)
-    kept = [ln for ln in lines if norm(ln) != tk]
-    if len(kept) != len(lines):
-        fileio.write_text(Path(path or PATH), "\n".join(kept) + ("\n" if kept else ""))
+    with fileio.folder_lock(Path(path or PATH)):
+        lines = _lines(path)
+        kept = [ln for ln in lines if norm(ln) != tk]
+        if len(kept) != len(lines):
+            fileio.write_text(Path(path or PATH), "\n".join(kept) + ("\n" if kept else ""))
     return names(path)
 
 

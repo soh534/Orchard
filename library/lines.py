@@ -381,10 +381,6 @@ def _write(p, store):
     fileio.write_json(p, store, indent=1)
 
 
-def _lock(p):
-    return fileio.FileLock(p.with_name(p.name + ".lock"))
-
-
 def _measure_with_code(key):
     import derivations as D
     return key in D._METRICS or key in D._WHOLE
@@ -398,7 +394,7 @@ def save(key, record, path=None, seed=None):
     p = _path(path)
     rec = _checked(key, record)
     sd = _seed(seed)
-    with _lock(p):
+    with fileio.folder_lock(p):
         store = _store(p, seed)
         lines = store["lines"]
         new = key not in lines
@@ -425,7 +421,7 @@ def delete(key, path=None, seed=None):
     so it stays out. -> every()."""
     p = _path(path)
     sd = _seed(seed)
-    with _lock(p):
+    with fileio.folder_lock(p):
         store = _store(p, seed)
         lines = store["lines"]
         if key not in lines:
