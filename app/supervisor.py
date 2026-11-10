@@ -1522,6 +1522,9 @@ class Supervisor:
                     "these are the morning's first work; the next run is at the next frozen moment.")
         if key == "fetch failing":
             return "Nothing new lands while GitHub cannot be reached; the running code is unaffected - check the network."
+        if key == "refresh build failing":
+            return ("The world is not rebuilt: the version answering a person reads the facts and the matrix from before the failure. Read refresh.log's "
+                    "'refresh build FAILED' lines for the error; a build that ends well clears this.")
         if key == "pull not fast-forward":
             return "The live checkout has local changes: they are never made by hand - restore the files (git checkout) and the pull lands."
         return "The status page has the details."
@@ -1563,6 +1566,10 @@ class Supervisor:
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
                 ev["book %s %s" % (b["name"], b.get("status"))] = b.get("reason", "")
+        import refresh
+        why = refresh.failing()
+        if why:
+            ev["refresh build failing"] = why
         if any(ch.name == "backup" for ch in self.children):
             import backup
             why = backup.failing()
@@ -2007,6 +2014,27 @@ def _versions_rig(check, tmp, py):
         code_.versions, code_.candidate, code_.head, code_.origin = v, "ccc", "bbb", "bbb"
         sup_ = Supervisor(live=tmp, children=[], code=code_, notifier=Notifier(Log("rig"), send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
         ev_ = sup_.active_events()
+        import refresh as _rf
+        st_was = _rf.STATUS
+        try:
+            _rf.STATUS = Path(tmp) / "refresh_status_rig.json"
+            fileio.write_json(_rf.STATUS, {"error": {"where": "build", "msg": "KeyError: 'life'", "when": "2026-11-10T10:04:08"}})
+            ev_build = sup_.active_events()
+            fileio.write_json(_rf.STATUS, {"error": {"where": "sync", "msg": "a network blip", "when": "2026-11-10T10:05:00"}})
+            ev_sync = sup_.active_events()
+            fileio.write_json(_rf.STATUS, {"error": None, "last_ok": "2026-11-10T12:45:05"})
+            ev_ok = sup_.active_events()
+            _rf.STATUS.unlink()
+            ev_none = sup_.active_events()
+            _rf.STATUS.write_text("{not json", encoding="utf-8")
+            ev_bent = sup_.active_events()
+        finally:
+            _rf.STATUS = st_was
+        check("A FAILED REFRESH BUILD IS AN ALERT (2026-11-10: 28 builds failed over two hours and nothing said so): while the refresh's status holds the world build's "
+              "error, in its words, saying what resumes it; a sync's error, a clean status and no status yet are none; a status that cannot be read is one, saying so",
+              "refresh build failing" in ev_build and "life" in ev_build["refresh build failing"] and "WHAT RESUMES IT" in ev_build["refresh build failing"]
+              and "refresh build failing" not in ev_sync and "refresh build failing" not in ev_ok and "refresh build failing" not in ev_none
+              and "could not be read" in ev_bent.get("refresh build failing", ""), (ev_build.get("refresh build failing"), sorted(ev_sync), ev_bent.get("refresh build failing")))
         check("a held version is an alert, in the words that held it, saying what resumes it", "landing held ccc" in ev_ and "the new code answers 500" in ev_["landing held ccc"] and "WHAT RESUMES IT" in ev_["landing held ccc"], ev_)
         sup_.notifier.sync(ev_)
         out_, _e = waiter.communicate(timeout=30)
