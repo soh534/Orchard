@@ -10,6 +10,7 @@ seconds; after that it is a real failure and raises. The temp name carries the p
   write_json(path, obj, **kw)   JSON (json.dumps keywords pass through)
   write_bytes(path, data)
   FileLock(path)                one writer across processes: a lock file held for a block (the candle archive's appends, the minute store's)
+  folder_lock(path)             one writer at a time for every store in path's folder, held over a whole read, change and write (saved work)
 
 Run: python fileio.py"""
 import json
@@ -169,6 +170,14 @@ class FileLock:
         return False
 
 
+def folder_lock(path, wait=60.0):
+    """ONE WRITER AT A TIME FOR A FOLDER OF STORES (2026-11-10: live and the dev server write the one saved work - its strategies,
+    mixes, lines and watchlist - and two saves at once must lose neither): the lock of the folder holding `path`, held over a whole read, change and
+    write. One lock for every store in the folder, so a save that checks another store (a mix's sleeves among the saved strategies, a line nothing
+    names) checks it as it stands."""
+    return FileLock(Path(path).parent / "writing.lock", wait=wait)
+
+
 ROLL_AT = 5_000_000                                           # bytes: a rolling log keeps one previous file of about this size
 
 
@@ -292,6 +301,27 @@ def _selftest():
             break
     w.wait()
     print("  race: plain reads refused %d times beside the writer; the read side 0" % plain)
+    # ONE WRITER FOR A FOLDER OF STORES (2026-11-10): six processes each change one store of a folder fifteen times at once - under the folder's
+    # lock every change is kept; the same without it loses some (the rig's own check: the race is real)
+    def changers(locked):
+        st = d / ("stores-%s" % locked)
+        st.mkdir()
+        write_json(st / "count.json", {})
+        code = ("import sys; sys.path.insert(0, %r); import fileio, contextlib\n"
+                "p = %r\n"
+                "for k in range(15):\n"
+                "    with (fileio.folder_lock(p) if %r else contextlib.nullcontext()):\n"
+                "        got = fileio.read_json(p); got['%%s-%%d' %% (sys.argv[1], k)] = 1; fileio.write_json(p, got)\n") % (str(Path(__file__).resolve().parent), str(st / "count.json"), locked)
+        ps = [subprocess.Popen([sys.executable, "-c", code, "w%d" % n]) for n in range(6)]
+        for p_ in ps:
+            p_.wait()
+        return len(read_json(st / "count.json"))
+    kept_locked, kept_bare = changers(True), changers(False)
+    if kept_locked != 90:
+        fails.append("ONE WRITER FOR A FOLDER OF STORES: six processes changing one store at once under the folder's lock keep all 90 changes (kept %d)" % kept_locked)
+    if kept_bare >= 90:
+        fails.append("...the rig's own check: without the lock some change is lost (kept %d of 90 - the race was not met)" % kept_bare)
+    print("  one writer for a folder: %d of 90 kept under the lock, %d without it" % (kept_locked, kept_bare))
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 

@@ -25,8 +25,8 @@ from functools import partial
 from pathlib import Path
 from threading import Lock, Thread, Timer, active_count
 
-if "--verify" in sys.argv and not os.environ.get("ORCHARD_STRATEGIES"):
-    os.environ.setdefault("ORCHARD_DATA", str(Path(os.environ.get("ORCHARD_STATE") or (Path(__file__).resolve().parent.parent / ".local" / "verify")) / "data"))
+if "--verify" in sys.argv and not os.environ.get("ORCHARD_BOOKS"):
+    os.environ["ORCHARD_BOOKS"] = str(Path(os.environ.get("ORCHARD_STATE") or (Path(__file__).resolve().parent.parent / ".local" / "verify")) / "books_defs")
 
 
 import refresh   # same directory
@@ -49,14 +49,6 @@ import exchange_time as XT                         # every exchange-time fact
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
-    if os.environ.get("ORCHARD_DATA") and not os.environ.get("ORCHARD_STRATEGIES"):   # a dev server's copy, afresh
-        import shutil as _sh
-        import paths as _pd
-        if _pd.DATA_HOME == _pd.MACHINE_DATA or _pd.DATA_HOME == Path(os.environ["ORCHARD_STATE"]).parent:
-            raise RuntimeError("a dev server's copy of the saved work is the machine's own: %s" % _pd.DATA_HOME)
-        _sh.rmtree(_pd.DATA_HOME, ignore_errors=True)
-        if _pd.MACHINE_DATA.exists():
-            _sh.copytree(_pd.MACHINE_DATA, _pd.DATA_HOME, ignore=_sh.ignore_patterns(".git", "copied", "old", "*.lock"))
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and
@@ -4029,8 +4021,92 @@ def _selftest():
         bool(said.get("cancelled")) and all(x["stopped"] for x in said["cancelled"]) and said.get("third_answered") is True
         and said.get("calendar_by_start") == 1 and said.get("calendar_by_asks") == 0, (said, got.stderr[-400:]))
     print("  the cold rig measured: %s" % json.dumps(said))
+    _one_saved_work_rig(chk)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
+
+
+def _one_saved_work_rig(chk):
+    """THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10: a dev server worked on its own copy of it, taken afresh at each start, so a
+    restart put live's list back over whatever dev had saved): two real servers on one machine's data - live's and a dev server (--verify) - each saving
+    strategies, mixes and watched names at the same moments; then the dev server restarted."""
+    import shutil as _sho
+    import subprocess as _spo
+    import tempfile as _tfo
+    import urllib.request as _uro
+    one = Path(_tfo.mkdtemp(prefix="orchard-one-"))
+    local = one / "machine" / "x" / ".local"
+    own = one / "machine" / "OrchardData"
+    (own / "books").mkdir(parents=True)
+    local.mkdir(parents=True)
+    fileio.write_json(own / "saved_strategies_5.json", {"base": {"rule": {"buy": [], "sell": []}}})
+    procs_, ports = {}, []
+    for _ in range(2):
+        s_ = socket.socket()
+        s_.bind(("127.0.0.1", 0))
+        ports.append(s_.getsockname()[1])
+        s_.close()
+    live_port, dev_port = ports
+    base_env = {k: v for k, v in os.environ.items() if not k.startswith("ORCHARD_")}
+
+    def up(name, port, more, env_more):
+        log = open(one / ("%s.log" % name), "ab")
+        procs_[name] = _spo.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--worker", "--compute-off", *more], cwd=str(HERE),
+                                  env=dict(base_env, ORCHARD_LOCAL=str(local), **env_more), stdout=log, stderr=_spo.STDOUT)
+        t0 = time.time()
+        while time.time() - t0 < 90:
+            try:
+                _uro.urlopen("http://127.0.0.1:%d/ping" % port, timeout=2).read()
+                return
+            except OSError:
+                time.sleep(0.2)
+        raise RuntimeError("the %s server did not answer: %s" % (name, (one / ("%s.log" % name)).read_text(encoding="utf-8", errors="replace")[-400:]))
+
+    def ask(port, path, body=None):
+        req = _uro.Request("http://127.0.0.1:%d%s" % (port, path), data=None if body is None else json.dumps(body).encode("utf-8"), method="GET" if body is None else "POST")
+        with _uro.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def lists(port):
+        return set(ask(port, "/saved")["strategies"]), set(ask(port, "/mixes")["mixes"]), set(ask(port, "/watchlist")["names"])
+
+    def saver(port, who):
+        for k in range(6):
+            ask(port, "/saved?do=save&name=%s%d" % (who, k), {"rule": {"buy": [], "sell": []}})
+            ask(port, "/mixes?do=save&name=%s%d" % (who, k), {"sleeves": [{"name": "base", "allocation": 1}], "reset": "never", "borrowing": 0})
+            ask(port, "/watchlist?add=%s%d" % (who.upper(), k), {})
+    try:
+        up("live", live_port, [], {})
+        up("dev", dev_port, ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})
+        ths = [threading.Thread(target=saver, args=(live_port, "live")), threading.Thread(target=saver, args=(dev_port, "dev"))]
+        for th in ths:
+            th.start()
+        for th in ths:
+            th.join(120)
+        want_s = {"base"} | {"%s%d" % (w, k) for w in ("live", "dev") for k in range(6)}
+        want_m = {"%s%d" % (w, k) for w in ("live", "dev") for k in range(6)}
+        want_w = {"%s%d" % (w, k) for w in ("LIVE", "DEV") for k in range(6)}
+        on_live, on_dev = lists(live_port), lists(dev_port)
+        chk("THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10): live and a dev server each saving strategies, mixes and watched names at the "
+            "same moments - each one's saves are on the other's lists at its next read, and none is lost", on_live == on_dev == (want_s, want_m, want_w),
+            ([sorted(x ^ y) for x, y in zip(on_live, (want_s, want_m, want_w))], [sorted(x ^ y) for x, y in zip(on_dev, (want_s, want_m, want_w))]))
+        procs.kill_tree(procs_["dev"].pid)
+        procs_["dev"].wait(30)
+        up("dev", dev_port, ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})
+        chk("...A DEV SERVER'S RESTART KEEPS WHAT IT SAVED: no copy is taken over it", lists(dev_port) == (want_s, want_m, want_w), lists(dev_port))
+        books = {}
+        for name, more, env_more in (("live", [], {}), ("dev", ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})):
+            got = _spo.run([sys.executable, "-c", "import sys; sys.argv = ['serve.py'] + %r; sys.path.insert(0, %r); import serve, paths; print(paths.BOOKS)" % (more, str(HERE))],
+                           capture_output=True, text=True, timeout=120, cwd=str(HERE), env=dict(base_env, ORCHARD_LOCAL=str(local), **env_more))
+            books[name] = Path(got.stdout.strip().splitlines()[-1]) if got.stdout.strip() else got.stderr[-300:]
+        chk("...AND ITS BOOKS ARE ITS OWN: live reads the books' definitions, a dev server its state's (the books run on live alone)",
+            books["live"] == (own / "books").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
+    finally:
+        for p_ in procs_.values():
+            if p_.poll() is None:
+                procs.kill_tree(p_.pid)
+                p_.wait(30)
+        _sho.rmtree(one, ignore_errors=True)
 
 
 def _cold_cancel_rig(slots_file):

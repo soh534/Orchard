@@ -51,23 +51,25 @@ def save(name, recipe, path=None):
     rule = recipe.get("rule") if isinstance(recipe, dict) else None
     if not isinstance(rule, dict) or not isinstance(rule.get("buy"), list) or not isinstance(rule.get("sell"), list):
         raise ValueError("a saved strategy is a recipe with buy and sell lines: %r" % (recipe,))
-    gone = lines.unknown_names(recipe)
-    if gone:
-        raise ValueError("%s names a saved line that does not exist: %s" % (n, ", ".join(gone)))   # the construction holds no name that resolves to nothing
-    got = every(path)
-    got[n] = recipe
-    fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
+    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list
+        gone = lines.unknown_names(recipe)
+        if gone:
+            raise ValueError("%s names a saved line that does not exist: %s" % (n, ", ".join(gone)))   # the construction holds no name that resolves to nothing
+        got = every(path)
+        got[n] = recipe
+        fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
     return every(path)
 
 
 def delete(name, path=None):
     n = _name(name)
-    got = every(path)
-    if n not in got:
-        raise ValueError("no saved strategy named %r" % n)
-    lines.refuse_if_named("strategy", n, "the saved strategy %r" % n)
-    del got[n]
-    fileio.write_json(_path(path), got, indent=1)
+    with fileio.folder_lock(_path(path)):
+        got = every(path)
+        if n not in got:
+            raise ValueError("no saved strategy named %r" % n)
+        lines.refuse_if_named("strategy", n, "the saved strategy %r" % n)
+        del got[n]
+        fileio.write_json(_path(path), got, indent=1)
     return every(path)
 
 

@@ -119,21 +119,23 @@ def _sleeves_saved(m):
 def save(name, m, path=None):
     n = _name(name)
     check(m)
-    _sleeves_saved(m)
-    got = every(path)
-    got[n] = m
-    fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
+    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list
+        _sleeves_saved(m)
+        got = every(path)
+        got[n] = m
+        fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
     return every(path)
 
 
 def delete(name, path=None):
     n = _name(name)
-    got = every(path)
-    if n not in got:
-        raise ValueError("no saved mix named %r" % n)
-    lines.refuse_if_named("mix", n, "the mix %r" % n)
-    del got[n]
-    fileio.write_json(_path(path), got, indent=1)
+    with fileio.folder_lock(_path(path)):
+        got = every(path)
+        if n not in got:
+            raise ValueError("no saved mix named %r" % n)
+        lines.refuse_if_named("mix", n, "the mix %r" % n)
+        del got[n]
+        fileio.write_json(_path(path), got, indent=1)
     return every(path)
 
 
@@ -142,17 +144,18 @@ def rename(old, new, m, path=None):
     under the new name, the old name gone, one write; a new name already taken, or an old name not saved, refused by name."""
     o, n = _name(old), _name(new)
     check(m)
-    _sleeves_saved(m)
-    got = every(path)
-    if o not in got:
-        raise ValueError("no saved mix named %r to rename" % o)
-    if n != o and n in got:
-        raise ValueError("a mix named %r exists already: delete it first, or choose another name" % n)
-    if n != o:
-        lines.refuse_if_named("mix", o, "the mix %r" % o)
-    del got[o]
-    got[n] = m
-    fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
+    with fileio.folder_lock(_path(path)):
+        _sleeves_saved(m)
+        got = every(path)
+        if o not in got:
+            raise ValueError("no saved mix named %r to rename" % o)
+        if n != o and n in got:
+            raise ValueError("a mix named %r exists already: delete it first, or choose another name" % n)
+        if n != o:
+            lines.refuse_if_named("mix", o, "the mix %r" % o)
+        del got[o]
+        got[n] = m
+        fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
     return every(path)
 
 
