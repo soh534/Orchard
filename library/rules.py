@@ -707,7 +707,9 @@ def reads(rule):
     """WHAT A RULE READS, ONE COMPARISON A UNIT (2026-11-06: a strategy shows what it read): every row of every line as the comparison it makes - its line
     and the line or number it is compared with - rows comparing the same two things one unit, in the order first read: [{"lines": [the specs a
     chart draws, the row's line first], "words": [each line in words], "short": [each in the fewest words its pane needs (_short)], "refs": [the numbers it is compared with, in the line's own units],
-    "price": every line is the traded security's own price (it belongs on its price), "rows": [{"side": "buy" | "sell", "said": the row in
+    "price": every line is the traded security's own price (it belongs on its price), "own": a line of it is the traded name's - its own
+    series, its rank, its group's, its position (indicators.reads_the_name; 2026-11-10, THE STACK: drawn on each name traded, a unit of no
+    one name once), "rows": [{"side": "buy" | "sell", "said": the row in
     words, "rel": the word against the unit's first line ('is below': the first line is below the second), "obj": its number in words or ""}]}]. A line of the book (the position's, a trade's) has no line on a chart: its row is said, nothing drawn; a rule's own facts (a
     swing event's delay) compare nothing. Derived from the rule alone, so what a strategy shows cannot be other than what it reads."""
     import exchange_time as XT
@@ -725,7 +727,8 @@ def reads(rule):
                 u = at.get(key)
                 if u is None:
                     drawn = [x for x in (a, b) if x is not None and book_line(x) is None]
-                    u = at[key] = {"lines": drawn, "words": [_ind.spoken(x) for x in drawn], "short": [_short(x, drawn[0]) for x in drawn], "refs": [], "price": bool(drawn) and all(_ind.securities(x) == {None} and comparable(x, "close") for x in drawn), "rows": []}
+                    u = at[key] = {"lines": drawn, "words": [_ind.spoken(x) for x in drawn], "short": [_short(x, drawn[0]) for x in drawn], "refs": [], "price": bool(drawn) and all(_ind.securities(x) == {None} and comparable(x, "close") for x in drawn),
+                                   "own": any(book_line(x) is not None or _ind.reads_the_name(x) for x in (a, b) if x is not None), "rows": []}
                     units.append(u)
                 if n is not None and "per" not in o and n not in u["refs"]:
                     u["refs"].append(n)                                   # a number per a candle size is in other units than the line's: said, not drawn
@@ -1044,6 +1047,14 @@ def _selftest():
         and by[("sum:21(flow)",)]["refs"] == [0] and len(by[("sum:21(flow)",)]["rows"]) == 2 and by[("close", "sma:50")]["price"] is True
         and by[("volume",)]["refs"] == [] and "5 per 1 day candle" in by[("volume",)]["rows"][0]["said"] and U[-1]["lines"] == [] and U[-1]["refs"] == [5] and "SPDN" in by[(RA, RS)]["words"][0],
         [(u["lines"], u["refs"], u["price"], [r["said"] for r in u["rows"]]) for u in U])
+    chk("...EACH UNIT SAYS WHETHER IT IS THE TRADED NAME'S (2026-11-10, THE STACK): the SPDN/SPY ratio and its SMA 50 are no one name's; its net flow, its close against its SMA 50, its volume, "
+        "its position held are its own; the lifelong rank of its own ratio is its own",
+        [u["own"] for u in U] == [False, True, True, True, True] and UK[0]["own"] is True, [(u["lines"], u["own"]) for u in U])
+    QC, QS, BR = "close~sQQQ@x/1D", "sma:50~sQQQ@x/1D", "breadth:50~usp500~s/1D"
+    UQ = reads({"buy": [{"while": [{"src": QC, "what": "below", "obj": {"src": QS}}, {"src": BR, "what": "below", "obj": {"num": 0.2}}, {"src": "ibs~s/1D", "what": "below", "obj": {"num": 0.2}}], "exec": "next_open"}],
+                "sell": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": QC}}], "exec": "next_open"}]})
+    chk("...QQQ's close against its SMA 50 and the S&P 500's breadth are no one name's; the traded name's IBS is its own; its close against QQQ's close is its own (one side is the name's)",
+        [(tuple(u["lines"]), u["own"]) for u in UQ] == [((QC, QS), False), ((BR,), False), (("ibs~s/1D",), True), (("close~s/1D", QC), True)], [(u["lines"], u["own"]) for u in UQ])
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
