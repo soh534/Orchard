@@ -1088,7 +1088,7 @@ stateNames({ _permWatch: new Set() });               // THE WATCHLIST (state: th
 stateShallow({ INSTR: {} });                         // THE INSTRUMENTS THE PAGE KNOWS (a registry: an entry added or replaced is a tracked write, its record read as it is)
 stateNames({ _life: null });                       // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end
 stateNames({ _edge: null });
-function lifeEnd() { return _edge || (_life ? _life[1] : Date.now()); }   // the newest moment a cursor can stand at: the live edge (the kept data's end until it lands)
+function lifeEnd() { return _edge; }               // THE NEWEST MOMENT A CURSOR CAN STAND AT: the live edge, known before the page's life (boot) - every reader reads it after the life, so none reads a stand-in (2026-11-11: the kept data's end stood in until /edge landed, and a following pane's first pass was laid at the last ended candle)
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
 // not posted by Polygon yet (a refresh keeps retrying), red = the last Polygon check errored.
@@ -1360,6 +1360,7 @@ document.getElementById("colorMetric").value = "return";
 // server owns and caches the computation; latency is a data-availability problem, never a
 // reason to compute in the client.
 const _pageId = Math.random().toString(36).slice(2, 8);
+const _paneAsks = shallowReactive({});              // pane -> its asks on their channels, queued or in flight: written by the transport where a task is put on or taken off its channel, read by what waits on a pane's pass (paneBusy) - the transport's own record is its memory, which no need can follow (2026-11-11: a pane following the edge held at an old pass after its last ask ended, until the next minute's edge)
 const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
 // immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
 // feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
@@ -1377,6 +1378,9 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   const queue = [];                                // heavy tasks waiting for a connection, in the order asked
   let opening = false;                             // THE PAGE'S OPENING (2026-11-07, world's warm asks each browser's newest opening of both versions): from its view standing until it first rests - no ask in flight as a frame ends; every ask begun in it says so (X-Page-Open: 1)
   function pageOpens() { opening = true; }
+  function count(pane, d) { untracked(() => { _paneAsks[pane] = (_paneAsks[pane] || 0) + d; }); }   // the pane's count moved: a write - the need asking (a task is put on inside its run) never reads it, or every landing of its pane would run it again
+  function put(channel, t) { tasks[channel] = t; if (t.pane) { count(t.pane, 1); } }   // a task on its channel, counted for its pane (state)
+  function drop(channel) { const t = tasks[channel]; delete tasks[channel]; if (t && t.pane) { count(t.pane, -1); } }   // and taken off
   frameEnd(() => { if (opening && !Object.keys(tasks).length && !queue.length) { opening = false; } });
   const errOf = {};                                // channel -> the ask its error line answers: another ask on the channel takes the line down
   function newJob(prefix) { return prefix + _pageId + "-" + (++jobN); }   // a job id of this page life (the server binds it for the request's life)
@@ -1402,7 +1406,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   }
   function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
     const t = tasks[channel]; if (!t) { return; }
-    delete tasks[channel];
+    drop(channel);
     if (t.queued) { t.queued = false; t.settle({ aborted: true }); return; }
     try { t.ctrl.abort(); } catch (x) {}
     fetch("/cancel?job=" + t.job).catch(() => {});
@@ -1424,14 +1428,14 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
       fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
         .then(d => {
           if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
-          delete tasks[channel];
+          drop(channel);
           if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
           settle((d && d.aborted) ? { aborted: true } : d);
         })
-        .catch(e => { if (tasks[channel] === me) { delete tasks[channel]; } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
+        .catch(e => { if (tasks[channel] === me) { drop(channel); } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
         .finally(() => { if (heavy) { heavyN--; next(); } if (opening) { _schedule(); } });   // an ask of the opening ended: a frame, at whose end the page may rest (what its reply moved asks in it)
     };
-    tasks[channel] = me;
+    put(channel, me);
     if (heavy && heavyN >= HEAVY) { me.queued = true; queue.push(me); }   // a connection for it later; a cancel meanwhile means it never goes out
     else { me.start(); }
     return me;
@@ -2120,7 +2124,7 @@ function slotEndingFrom(res, ms) {                 // the first slot of a size e
 }
 const _nyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short", hourCycle: "h23" });   // the platform's own 'YYYY-MM-DD, HH:MM' in New York time
 function nyLabel(ms) { return _nyFmt.format(new Date(ms)).replace(", ", " "); }   // a moment as the chart labels a candle: 'YYYY-MM-DD HH:MM' in New York time
-const PANES = { map: { slider: "slider", res: "mapCurRes" }, pane: { slider: "cmSlider", res: "cmCurRes" }, rank: { slider: "rankSlider", res: "rankCurRes" } };   // each pane's cursor: its slider and its "move by" menu
+const PANES = { map: { slider: "slider", res: "mapCurRes", of: "map" }, pane: { slider: "cmSlider", res: "cmCurRes", of: "comove" }, rank: { slider: "rankSlider", res: "rankCurRes", of: "rank" } };   // each pane's cursor: its slider, its "move by" menu, and the pane it is of (whose asks and jobs are its passes - asking)
 stateNames({ _passAt: { map: null, pane: null, rank: null } });
 stateNames({ _cur: { map: null, pane: null, rank: null } });
 function paneKindOf(sliderId) { return sliderId === "cmSlider" ? "pane" : sliderId === "rankSlider" ? "rank" : "map"; }
@@ -8304,9 +8308,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   return M;
 }
 const treemapModel = derive(treemapModelOf);
-function paneBusy(kind) {                           // a pane's pass still on its way: its asks in flight, its jobs, the treemap's frame still waiting for one of its replies
-  const L = taskLayer();
-  if (Object.values(L.tasks).some(t => t.pane === kind) || L.queued.some(t => t.pane === kind) || Object.values(_jobs).some(j => j.pane === kind)) { return true; }
+function paneBusy(kind) {                           // a cursor's pass still on its way: its pane's asks queued or in flight (the transport's count, state), its jobs, the treemap's frame still waiting for one of its replies
+  const of = PANES[kind].of;                       // (2026-11-11: the clustering pane's asks are its pane's, comove - read by the cursor's kind, they were never seen and its pass was never held)
+  if (_paneAsks[of] > 0 || Object.values(_jobs).some(j => j.pane === of)) { return true; }
   if (kind === "map") { return mapWaiting(treemapModel.value); }
   return false;
 }
@@ -9408,13 +9412,14 @@ async function boot() {
     return null;
   };
   _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
-  const [uni, held0, dd, subs, stratMeta] = await Promise.all([
+  const [uni, held0, dd, subs, stratMeta, , edge0] = await Promise.all([
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
     _bf("/members?held=" + ["SPY", "QQQ", "RSP"].join(",")),   // the tickers THIS PAGE names (its benchmarks) -> the ids of the securities holding them today
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
     fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
     fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
     subjectsAsk(),                                                // every menu's set: the add row's picks are restored into it
+    _bf("/edge?eth=0"),                                           // THE LIVE EDGE, asked with the life: the page knows it before anything reads the newest moment
   ]);
   HELD = (held0 && held0.held) || {};
   for (const f of _subjects.sector_funds) { HELD[f.shown] = f.key; }
@@ -9435,8 +9440,10 @@ async function boot() {
     tick(); setInterval(tick, 5000);
     throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
   }
+  if (!edge0 || !(edge0.t > 0)) { throw new Error("boot: /edge did not answer - the page stands no pane at the live edge without it"); }
+  if (edge0.again > 0) { _edgeAgain = edge0.again; }
+  _edge = edge0.t;                                                // THE PAGE KNOWS ITS EDGE BEFORE ITS LIFE (2026-11-11): what reads the newest moment reads it after the life (the loop follows the edge at the feed's cadence)
   _life = uni.life;                                               // THE KEPT DATA'S LIFE [a, b) in ms
-  edgeTick();                                                     // and the live edge now (the loop follows it at the feed's cadence)
   stocks = uni.members;
   extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked
   _permWatch = new Set();
