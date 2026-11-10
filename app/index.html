@@ -4967,7 +4967,7 @@ const chartListModel = derive(() => {              // THE LIST'S MODEL: each sub
   const ordered = rows.slice(0, nH).concat(order.map(k => byTk[k]).filter(Boolean), tailRows.filter(r => !order.includes(r.tk)));   // a tail row the kept order does not name yet takes its place at the end until the ranking lands
   const R0 = ordered.find(r => r.tk === L.lead) || ordered[0];
   const head = chartHeadModel(L, R0);
-  return { L, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head, range: chartRangeHtml(L, R0, ordered, G, head.sub) };
+  return { L, ranked: !L.stack || !!G, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head, range: chartRangeHtml(L, R0, ordered, G, head.sub) };
 });
 function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the single chart's name, badges and watchlist button; a stack's title
   if (L.stack) {
@@ -5481,11 +5481,19 @@ function syncAddRow() {
 }
 $("indType").addEventListener("change", syncAddRow);   // the row follows the one picker: its settings right after it, then on / candles, then + add
 $("indMode").addEventListener("change", () => { $("indType").dispatchEvent(new Event("change")); });   // ratio hides the roll-bars box, roll shows it — one source of truth for that logic
-function syncStrategyInd() {                                // ensure the chart shows the strategy's OWN MACD (auto-added — so you never have to guess which to add)
-  activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
-  const strat = stratOf($("strategy").value);
-  if (strat && strat.ind) { activeInds.unshift(chipOf({ key: strat.ind.key, mode: strat.ind.mode, auto: true, id: _indSeq++, color: tone("ink") })); }   // the strategy's OWN signal (server metadata) — the chart shows what it trades on
-  if (strat && $("strategy").value !== "none") { activeInds.unshift(chipOf({ key: "trades", auto: true, id: _indSeq++, color: tone("long") })); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
+function strategyChipsMade() {                             // THE STRATEGY'S OWN CHIPS, as the pick makes them: its own signal (server metadata - the chart shows what it trades on), then its trades
+  const strat = stratOf($("strategy").value), out = [];
+  if (strat && strat.ind) { out.push({ key: strat.ind.key, mode: strat.ind.mode }); }
+  if (strat && $("strategy").value !== "none") { out.push({ key: "trades" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
+  return out;
+}
+function syncStrategyInd() {                                // THE PICK: the previous strategy's own chips go, this one's come (auto-added - so you never have to guess which to add)
+  activeInds = activeInds.filter(d => !d.auto);
+  for (const m of strategyChipsMade()) { activeInds.unshift(chipOf(Object.assign({ auto: true, id: _indSeq++, color: m.key === "trades" ? tone("long") : tone("ink") }, m))); }
+}
+function strategyChipsKept() {
+  const made = strategyChipsMade();
+  activeInds = activeInds.filter(d => !d.auto || made.some(m => m.key === d.key && (m.mode || null) === (d.mode || null)));
 }
 function setSignalInd(id) {
   const prev = activeInds.find(x => x.id === signalIndId);
@@ -6051,8 +6059,8 @@ uiView("the saved view", () => viewStood() ? JSON.stringify(viewOf()) : null, J 
   if (!_saveT) { _saveT = setTimeout(() => { _saveT = null; writeView(_saveJ); }, 500); }
 });
 window.addEventListener("pagehide", () => { try { saveView(); } catch (e) {} });   // flush the debounce on refresh/close — otherwise the last ~500ms of view changes restore stale
-// goes hidden, and reloads at its first rest when told to): the tab keeps its own view and its unsaved work as it leaves - the editor open,
-// the name typed in its box, a mix's draft - and the page it reloads into takes them first (read once: a tab duplicated later opens from the
+// goes hidden, and reloads at its first rest when told to): the tab keeps its own view, its place in the chart room and its unsaved work as it
+// leaves - the editor open, the name typed in its box, a mix's draft - and the page it reloads into takes them first (read once: a tab duplicated later opens from the
 // saved view, as a new tab does). The saved view is every tab's (the newest written); a tab's own is its own, so a hidden tab moving while
 const TABKEY = "orchard.tab";
 function draftsOf() { return { ruleEd: _ruleEdId, saveName: { ..._saveName }, mixEd: _mixEd ? JSON.parse(JSON.stringify(_mixEd)) : null }; }   // the page's unsaved work: the strategy editor open, the name typed in its box, the mix editor's draft
@@ -6061,7 +6069,27 @@ function draftsTake(d) {
   for (const k of Object.keys(d.saveName || {})) { _saveName[k] = d.saveName[k]; }
   if (d.mixEd && d.mixEd.for === $("strategy").value) { _mixEd = d.mixEd; }   // the draft of the mix picked (the need keeps a draft for its pick)
 }
-window.addEventListener("pagehide", () => { try { if (viewStood()) { sessionStorage.setItem(TABKEY, JSON.stringify({ view: viewOf(), drafts: draftsOf() })); } } catch (e) {} });
+function roomPlace() {
+  const room = $("stockRoom");
+  if (!room || !room.scrollTop) { return null; }
+  const top = room.getBoundingClientRect().top;
+  for (const ch of _charts.values()) { if (!ch.box.isConnected) { continue; } const r = ch.box.getBoundingClientRect(); if (r.top <= top && r.bottom > top) { return { t: ch.t, off: Math.round(top - r.top) }; } }
+  return { t: null, off: room.scrollTop };
+}
+memory({ _placeWant: null });
+frameEnd(() => {
+  const w = _placeWant; if (!w) { return; }
+  const room = $("stockRoom"), M = chartListModel.value;
+  if (w.t == null) { if (room.scrollHeight - room.clientHeight >= w.off && room.scrollTop !== w.off) { room.scrollTop = w.off; } return; }
+  if (!M || !M.ranked) { return; }
+  if (!M.ordered.includes(w.t)) { _placeWant = null; return; }
+  const ch = _charts.get(w.t); if (!ch || !ch.box.isConnected) { return; }
+  const by = ch.box.getBoundingClientRect().top - room.getBoundingClientRect().top + w.off;
+  if (Math.abs(by) >= 1) { room.scrollTop += by; }
+});
+for (const ev of ["pointerdown", "keydown", "touchstart"]) { document.addEventListener(ev, () => { _placeWant = null; }, { passive: true, capture: true }); }
+$("stockRoom").addEventListener("wheel", () => { _placeWant = null; }, { passive: true });
+window.addEventListener("pagehide", () => { try { if (viewStood()) { sessionStorage.setItem(TABKEY, JSON.stringify({ view: viewOf(), drafts: draftsOf(), place: roomPlace() })); } } catch (e) {} });
 function loadView() {
   let v = null, tab = null;
   try { tab = JSON.parse(sessionStorage.getItem(TABKEY)); sessionStorage.removeItem(TABKEY); } catch (e) {}
@@ -6128,9 +6156,10 @@ function loadView() {
   }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
-  syncStrategyInd(); sigHideApply();                                          // make sure the strategy's own MACD is on the chart after a restore too
+  strategyChipsKept(); sigHideApply();
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window (laid again when the slots land)
   if (tab && tab.drafts) { draftsTake(tab.drafts); }
+  if (tab && tab.place) { _placeWant = tab.place; }
 }
 window.addEventListener("beforeunload", saveView);
 setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
