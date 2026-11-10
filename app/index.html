@@ -4576,9 +4576,14 @@ stateNames({ stackMode: "" });                                // THE STACK IS ON
 const _chartBox = shallowReactive({});            // subject -> its chart's box record (its panes' sizes as the observer reports them): STATE, born and gone with its chart - what asks by a chart's size (the profile column's pixel step) follows it
 memory({ _charts: new Map() });   // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
 function chartInReach(box) {
-  const r = box.getBoundingClientRect(), A = $("stockRoom").getBoundingClientRect(), B = $("stockBody").getBoundingClientRect();   // the room under the controls (the pane's one scroll, its view) and the chart list in it
-  const lo = Math.min(Math.max(A.top, B.top), B.bottom), hi = Math.max(Math.min(A.bottom, B.bottom), lo);
-  return A.height > 0 && (r.width > 0 || r.height > 0) && r.bottom >= lo - A.height && r.top <= hi + A.height;
+  // IN THE LIST'S OWN PLACES, A SCREEN THE PANE'S HEIGHT (2026-11-10, the lineage stack asked and cancelled one chart 8-23 times a second): the
+  // head above the room said how many charts in reach were loading; asking the one at the reach's edge wrapped those words, the room lost 39 px,
+  // the chart left the reach and was cancelled, the words unwrapped, the room grew back and it was asked again - forever. A head taking more or
+  // less room moves the room's top, the list and every block alike and leaves the pane's height as it is: measured from the room's top in the
+  // list, with the pane's height for a screen, nothing the head says (its words, an error line, a chip) can put a chart in or out of reach.
+  const r = box.getBoundingClientRect(), A = $("stockRoom").getBoundingClientRect(), B = $("stockBody").getBoundingClientRect(), P = $("stockpane").getBoundingClientRect().height;   // the room under the controls (the pane's one scroll), the chart list in it, the pane
+  const lo = Math.min(Math.max(A.top - B.top, 0), B.height), hi = Math.max(Math.min(A.top - B.top + P, B.height), lo);
+  return A.height > 0 && (r.width > 0 || r.height > 0) && r.bottom - B.top >= lo - P && r.top - B.top <= hi + P;
 }
 function chartPlace(ch) { const on = chartInReach(ch.box); if (ch.rx.seen !== on) { ch.rx.seen = on; } }   // A CHART'S PLACE AS STATE: at every frame's start and when a box changes size (boxesTake), in the frame that lays it out (chartMeasure), and as the area scrolls
 $("stockRoom").addEventListener("scroll", () => { for (const ch of _charts.values()) { if (ch.box.isConnected) { chartPlace(ch); } } }, { passive: true });   // scrolling moves every block: their places taken as it moves
