@@ -437,7 +437,7 @@ def run(cfg):
             books, halted, own = S._engine_run(cfg_s)
             runs.append((sl, cfg_s, books, halted, own))
     ds = dq._load()
-    spy = dq.holder_of(cfg.get("bench") or "SPY", ds)                       # THE BENCHMARK (2026-10-25): the security holding the chosen ticker (SPY, QQQ)
+    spy = S.bench_of(cfg, ds)                                                # THE BENCHMARK (2026-10-25; by its id, 2026-11-10): a security held outright, none when the ask names none
     g0 = XT.back(cal, t0, 2, res if cfg["view"] == "chart" else S.own_res(cal, [o_ for _s, _c, _b, _h, o_ in runs]))   # the pane's at its own candles: none of them cut where the history meets the span
     whole, inside = S.names_read([bk for _sl, _c, books, _h, _o in runs for bk in books], [spy] if spy else [], g0)
     owns = [own for _sl, _c, _b, _h, own in runs]
@@ -472,12 +472,7 @@ def run(cfg):
             notes.append("%s: %d signals not taken: no free slot (up to %d names, 1/%d each)" % (sl["name"], acct["skipped"], acct["slots"], acct["slots"]))
     bt, ledger, extra = combine(Gb, sleeves, ab, bb, M["reset"], float(M["borrowing"]))
     Nb = len(Gb["starts"])
-    benchEq = [None] * Nb
-    ser = Gb["px"].get(spy) if spy else None
-    a0 = next((i for i in range(ab, bb + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
-    if a0 is not None:
-        for i in range(a0, bb + 1):
-            benchEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
+    benchEq, a0 = S.held_outright(Gb, spy, ab, bb) if spy else ([None] * Nb, None)
     bt["benchEq"] = benchEq
     bt["PF"] = "px"
     bt["dd"] = S.drawdown_tracks(Gb, bt["eq"], ab, bb)
@@ -501,7 +496,7 @@ def run(cfg):
         if S._lineage_lines(c_) is not None:
             words.update(S.instrument_words(c_, books))
     return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
-            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words),
+            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else []),
             "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"], "trades": trades_words(sl)} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"], "pairs": "pairs" in M},
             "reads": reads_of(M, of_mix)}
 
