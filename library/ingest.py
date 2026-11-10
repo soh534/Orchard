@@ -275,12 +275,9 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
         rows = cstore.read_ints("1D", t.replace("-", "."), store)
         return len(rows) > 0 and cal.session_of(int(rows[-1, cstore.FIELDS.index("end")]))[0] == newest
     present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json") and not f.startswith("_")} if ref.exists() else set()   # the index is bookkeeping, not a record
-    t_now = reference.moment_of(now)
-    closed_end = max(e for _s, e in XT.slots(cal, XT.back(cal, t_now, 2, "1D"), t_now, "1D") if e <= t_now)   # the end of the newest day candle ended by now (the one cut): a listing with no candle there has stopped
-
-    def stopped(t):                                                   # its newest day candle ended before that one
-        rows = cstore.read_ints("1D", t.replace("-", "."), store)
-        return len(rows) == 0 or int(rows[-1, cstore.FIELDS.index("end")]) < closed_end
+    replies = arc.market_replies(places(root)[0], cal)                # THE MARKET'S WHOLE REPLY OF THE NEWEST SESSION THE ARCHIVE HOLDS: the securities it lists traded in it
+    traded = arc.market_entries(max(replies), places(root)[0], cal) if replies else set()
+    reply_at = int(max(replies.items())[1] * 1_000_000_000) if replies else None   # the moment that reply was asked
     missing = [t for t in tickers if t not in present]
     stale = []
     for t in tickers:                                                 # once per pass: every stamp (the status never does this)
@@ -291,7 +288,7 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
                 continue
             if not any(r[f] for f in reference.FACTS) and trades_now(t):   # AN EMPTY ANSWER IS NOT A FACT (2026-11-04: VMRK and SKYD were asked on their first day, before Polygon had them, and kept no name): one still trading has a statement to come, and a repeat writes nothing; ANTM, gone from the source and the market, waits for the cadence below like any other
                 stale.append(t)
-            elif reference.listed(r) and _checked_before(fs.checked_at(ref, t), closed_end) and stopped(t):   # A LISTING THAT STOPPED TRADING IS ASKED AGAIN (2026-11-10: CBZ, INDV, KVUE, LXP and RAMP, delisted 11-03, were asked 11-04 while the detail still answered and then waited 30 days - their lives open, the 1h and 4h reach held at their last candles): once a session after its last check
+            elif reply_at is not None and reference.listed(r) and t.replace("-", ".") not in traded and _checked_before(fs.checked_at(ref, t), reply_at):   # A LISTING THAT STOPPED TRADING IS ASKED AGAIN (2026-11-10: CBZ, INDV, KVUE, LXP and RAMP, delisted 11-03, were asked 11-04 while the detail still answered and then waited 30 days - their lives open, the 1h and 4h reach held at their last candles): once a session after its last check
                 stale.append(t)
             elif _due(fs.checked_at(ref, t), now, FACTS_REFRESH_DAYS * 86400):   # WHEN it was last checked lives beside the facts (2026-09-08), never in the record. A ticker not live today can be a new listing's tomorrow (AT, AZR, CHIP: a stranger's old name kept for months)
                 stale.append(t)
@@ -1115,29 +1112,30 @@ def _selftest():
             fails.append("...and one that has stopped trading waits for the cadence: the source will not name it at the next pass")
         fact_file(ref2, "BBB").write_text(said_bbb)
         # (f4b) A LISTING THAT STOPPED TRADING IS ASKED AGAIN (2026-11-10: five names delisted 11-03 were asked 11-04 while the detail still answered,
-        #       then waited 30 days, their lives open): a live listing last checked before the newest day candle ended by now ended, with no candle
-        #       there, is asked at the next pass; once checked after that end, it waits for the next day candle's
-        end_ = XT.span(XT.Calendar.xnys(), XT.et(str(tgt), "12:00"), "1D")[1]   # the end of the newest session's day candle: the passes below come after it
-        later = dt.datetime.fromtimestamp(end_ / 1e9 + 4 * 3600)
-        before_, after_ = dt.datetime.fromtimestamp(end_ / 1e9 - 3600), dt.datetime.fromtimestamp(end_ / 1e9 + 3600)
+        #       then waited 30 days, their lives open): a live listing the market's whole reply of the newest session does not list, checked before
+        #       that reply was asked, is asked at the next pass; checked after it, it waits for the next session's reply
+        replies_ = arc.market_replies(places(root2)[0])
+        reply_s = max(replies_.items())[1]                                # when the newest session's whole reply was asked
+        before_, after_ = dt.datetime.fromtimestamp(reply_s - 3600), dt.datetime.fromtimestamp(reply_s + 3600)
         live_aaa = reference.listed(reference.record("AAA", ref2))
-        cstore.read_ints = lambda size, scope, root_=None: last_of(size, scope, root_)[:-1] if scope == "AAA" else last_of(size, scope, root_)   # AAA with no candle in the newest session
+        listed_ = arc.market_entries
+        arc.market_entries = lambda session, root_=None, cal_=None: listed_(session, root_, cal_) - {"AAA"}   # AAA traded nothing in the newest session
         try:
             _fsm.note_checked(ref2, "AAA", before_)
             _fsm.flush_checked(ref2)
             fk.calls.clear()
-            sync(root=root2, fetch=fk, now=later, target=tgt)
+            sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=7 * UNPOSTED_COOLDOWN), target=tgt)
             asked_once = "AAA" in [c[1] for c in fk.calls if c[0] == "ref"]
             _fsm.note_checked(ref2, "AAA", after_)
             _fsm.flush_checked(ref2)
             fk.calls.clear()
-            sync(root=root2, fetch=fk, now=later + dt.timedelta(seconds=UNPOSTED_COOLDOWN), target=tgt)
+            sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=8 * UNPOSTED_COOLDOWN), target=tgt)
             asked_again = "AAA" in [c[1] for c in fk.calls if c[0] == "ref"]
         finally:
-            cstore.read_ints = last_of
+            arc.market_entries = listed_
         if not (live_aaa and asked_once and not asked_again):
-            fails.append("A LISTING THAT STOPPED TRADING IS ASKED AGAIN: a live listing checked before the newest day candle ended by now ended, with no candle there, is asked at the next pass "
-                         "(live %s, asked %s); checked after that session, it waits (asked again %s)" % (live_aaa, asked_once, asked_again))
+            fails.append("A LISTING THAT STOPPED TRADING IS ASKED AGAIN: a live listing the newest session's whole reply does not list, checked before that reply, is asked at the next pass "
+                         "(live %s, asked %s); checked after it, it waits (asked again %s)" % (live_aaa, asked_once, asked_again))
         # (f5) the shape: the file keeps statements (each its moments, the detail endpoint's answer and exactly the one-source facts - no
         #      mcap, no sic_desc); the record derived from them is those facts and whether the listing is live
         st_ = json.loads(fact_file(ref2, "AAA").read_text())["said"][-1]

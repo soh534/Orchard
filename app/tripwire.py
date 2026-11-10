@@ -65,6 +65,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("size-compare", "a candle size compared with, or looked up by, a named size",
      r"(?:===?|!==?|\bin\b|\bnot in\b)\s*\(?\s*([\"'])" + _SIZE + r"\1|([\"'])" + _SIZE + r"\2\s*(?:===?|!==?|:)"
      r"|\.endswith\(\s*[\"'][mhsDWM][\"']\s*\)", True),
+    ("size-arg", "a candle size named as an argument: a reader, a cut or a store asked for one size by name (2026-11-10: a rule over listings that stopped trading read the store and the cut at a named size, and no rule saw it)",
+     r"([\"'])" + _SIZE + r"\1\s*(?=[,)])", True),
     ("size-helper", "a helper that turns a size into minutes or days, or serves one size family",
      r"\b(?:res_minutes|_res_minutes|engine_res|nmin|n_min|day_rows|intraday_candles|period_candles|minute_candles|is_intraday"
      r"|isIntraday|_intra\w*|intradayBars|_daily_of)\b", False),
@@ -98,6 +100,20 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
 _MEMO_MADE = re.compile(r"^\s*(\w+)\s*=\s*Memo\(", re.M)
+def _in_call(line, at):
+    """Is the text at `at` inside a call's parentheses: the innermost bracket open before it a '(' that follows a name, a ')' or a ']'?"""
+    depth = 0
+    for k in range(at - 1, -1, -1):
+        ch = line[k]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                return ch == "(" and k > 0 and (line[k - 1].isalnum() or line[k - 1] in "_)]")
+            depth -= 1
+    return False
+
+
 _LOOP = re.compile(r"\bfor\s+[\w\s,()\[\]]*$")             # the text before `in (...)` names a loop's target: iteration, not a comparison
 
 
@@ -296,6 +312,8 @@ def marks(name, text):
                     continue
                 if rule == "size-compare" and _LOOP.search(line[:m.start()]):
                     continue                                 # `for size in ("15m", "1D")`: the same thing done at every size - the opposite of a split
+                if rule == "size-arg" and not _in_call(line, m.start()):
+                    continue                                 # a size held in a tuple, a list or a membership test is not an argument
                 if rule == "raw-option" and name == PAGE and MENU_ITEM.match(src[ln - 1]):
                     continue                                 # the one builder's own line
                 if rule == "built-in-unit" and name == DEFINITION[0] and DEFINITION[1].match(src[ln - 1]):
@@ -381,6 +399,9 @@ print(f"daily {res_minutes}")
     check("Python: the size list, the size word in a name, two comparisons and an endswith, the helper (twice), the minute conversion",
           by.get("size-list") == [3] and by.get("size-word") == [4] and by.get("size-compare") == [7, 7, 7] and by.get("size-helper") == [8, 12]
           and by.get("built-in-unit") == [9], by)
+    argd = marks("x.py", 'rows = read_ints("1D", t)\nw = slots(cal, a, b, size="1h")\nx = "1D"\ny = f(res == "1D")\nfor s in ("15m", "1D"):\nz = g(h(x), "4h")\n')
+    check("A SIZE NAMED AS AN ARGUMENT (2026-11-10): a reader asked for one size by name, a cut at a keyword's size - marks; a size only held, or compared, is not this rule's",
+          sorted(ln for r, ln, _ in argd if r == "size-arg") == [1, 2, 6], argd)
     check("Python: comments, docstrings, a timeout of 60000 ms and the text of an error message are never marks",
           not any(ln in (1, 2, 5, 10, 11) for _r, ln, _ in got), got)
     js = '''// isIntraday in a comment
@@ -474,7 +495,7 @@ def _store_selftest():
 if __name__ == "__main__":
     print(XT.today())
 '''
-    got = sorted((r, ln) for r, ln, _ in marks("x.py", day))
+    got = sorted((r, ln) for r, ln, _ in marks("x.py", day) if r in DAY)   # the day rules alone (its line 7, the one cut at a named size, is a size-arg mark)
     check("a day where a moment belongs: a date's close picked as a birth, a date stretched into time, the dataset's days indexed, a name built on a day, a date parsed - each a mark; the one cut at a size, a docstring and an error's text are not",
           got == [("day-api", 2), ("day-api", 3), ("day-key", 4), ("day-list", 8), ("day-word", 5)], got)
     check("...a file's rigs and its command-line block write their worlds by date: never read for days", not any(ln >= 10 for _r, ln in got), got)

@@ -447,6 +447,20 @@ def asked(size, scope, root=None, cal=None):
     return {names[k0 + j]: float(ask[j]) for j in np.flatnonzero(ask > 0).tolist()}
 
 
+def market_replies(root=None, cal=None):
+    """THE MARKET'S WHOLE REPLIES (2026-11-10: a reader of them names no size - Polygon's whole-market reply is one of its two shapes, its
+    grouped session reply, kept here as sent): {session: the epoch second its reply was last asked and held settled}."""
+    import polygon_fetch as pf
+    return asked("1day", pf.MARKET, root, cal)
+
+
+def market_entries(session, root=None, cal=None):
+    """The tickers the market's whole reply of a session lists - the securities that traded in it, as Polygon names them (a dot, not a dash);
+    none when the archive holds no reply of that session."""
+    import polygon_fetch as pf
+    return {c["T"] for c in read("1day", pf.MARKET, session, session, root, cal)}
+
+
 def read(size, scope, start, end, root=None, cal=None):
     """The candles of the sessions start..end (ISO dates), chronological - each session's from the newest frame that holds it settled.
     A session no frame holds settled gives nothing (the caller asks for it: held() says what is missing)."""
