@@ -1617,6 +1617,10 @@ class Supervisor:
         if key == "refresh build failing":
             return ("The world is not rebuilt: the version answering a person reads the facts and the matrix from before the failure. Read refresh.log's "
                     "'refresh build FAILED' lines for the error; a build that ends well clears this.")
+        if key == "a served candle is not the vendor's":
+            return ("An adjustment stands on a candle it cannot apply to - every chart, map and engine read of the names above is off by the factor "
+                    "shown. Read each name's splits in the world's facts (split_moments) against the split feed and the store's closes, and fix where "
+                    "the facts are built; the check runs again after every build of the world and clears this when every newest candle is the vendor's.")
         if key == "pull not fast-forward":
             return "The live checkout has local changes: they are never made by hand - restore the files (git checkout) and the pull lands."
         return "The status page has the details."
@@ -1662,6 +1666,9 @@ class Supervisor:
         why = refresh.failing()
         if why:
             ev["refresh build failing"] = why
+        why = refresh.newest_wrong()
+        if why:
+            ev["a served candle is not the vendor's"] = why
         if any(ch.name == "backup" for ch in self.children):
             import backup
             why = backup.failing()
@@ -2154,6 +2161,30 @@ def _versions_rig(check, tmp, py):
               "refresh build failing" in ev_build and "life" in ev_build["refresh build failing"] and "WHAT RESUMES IT" in ev_build["refresh build failing"]
               and "refresh build failing" not in ev_sync and "refresh build failing" not in ev_ok and "refresh build failing" not in ev_none
               and "could not be read" in ev_bent.get("refresh build failing", ""), (ev_build.get("refresh build failing"), sorted(ev_sync), ev_bent.get("refresh build failing")))
+        nw_was = _rf.NEWEST
+        try:
+            _rf.NEWEST = Path(tmp) / "newest_rig.json"
+            sndk_ = {"t": "SNDK@2025-02-24", "ticker": "SNDK", "start": 1794200400000, "served": 886.51 / 72, "vendor": 886.51, "factor": 1 / 72}
+            fileio.write_json(_rf.NEWEST, {"differs": [sndk_], "at": "2026-11-11T02:30:00"})
+            ev_red = sup_.active_events()
+            fileio.write_json(_rf.NEWEST, {"differs": [], "at": "2026-11-11T03:30:00"})
+            ev_green = sup_.active_events()
+            fileio.write_json(_rf.NEWEST, {"error": "RuntimeError: the world matrix is not built yet", "at": "2026-11-11T03:31:00"})
+            ev_err = sup_.active_events()
+            _rf.NEWEST.unlink()
+            ev_never = sup_.active_events()
+            _rf.NEWEST.write_text("{not json", encoding="utf-8")
+            ev_bent_n = sup_.active_events()
+            fileio.write_json(_rf.NEWEST, {"differs": [dict(sndk_, t="N%02d" % i_) for i_ in range(12)], "at": "2026-11-11T03:32:00"})
+            ev_many = sup_.active_events()
+        finally:
+            _rf.NEWEST = nw_was
+        k_n = "a served candle is not the vendor's"
+        check("A SERVED CANDLE THAT IS NOT THE VENDOR'S IS AN ALERT: the last check's differences, each security named with the factor between the two, saying what resumes it; "
+              "none when every newest candle was the vendor's or before a first check; a check that could not be made, or whose word cannot be read, is one; ten named, the rest counted",
+              k_n in ev_red and "SNDK@2025-02-24 (SNDK) x0.0138889: $12.3126 served, the vendor's $886.51" in ev_red[k_n] and "WHAT RESUMES IT" in ev_red[k_n]
+              and k_n not in ev_green and k_n not in ev_never and "could not be made" in ev_err.get(k_n, "") and "could not be read" in ev_bent_n.get(k_n, "")
+              and "and 2 more" in ev_many.get(k_n, "") and "N09" in ev_many.get(k_n, "") and "N10" not in ev_many.get(k_n, ""), (ev_red.get(k_n), ev_err.get(k_n), ev_many.get(k_n)))
         check("a held version is an alert, in the words that held it, saying what resumes it", "landing held ccc" in ev_ and "the new code answers 500" in ev_["landing held ccc"] and "WHAT RESUMES IT" in ev_["landing held ccc"], ev_)
         sup_.notifier.sync(ev_)
         out_, _e = waiter.communicate(timeout=30)

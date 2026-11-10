@@ -41,6 +41,7 @@ import fileio  # noqa: E402
 import paths  # noqa: E402
 STATUS = paths.STATE / "data_status.json"      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
 AUDIT = paths.STATE / "data_audit.json"        # the data audit's verdict (audit_data.run)
+NEWEST = paths.STATE / "newest_check.json"     # the newest candles against the vendor's (world.newest_differs), as last checked after a build: the supervisor's alert reads it
 ASKED = paths.STATE / "refresh_asked"          # a page load's ask for a pass: this file's moment moving (main)
 import exchange_time as XT                         # noqa: E402
 
@@ -171,6 +172,7 @@ def _worker():
         r = world.build(progress=lambda done, total: prog(done, total, "securities identified"))
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
         print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
+        check_newest()
         _world_stands()
         _w["error"] = None if not rep.get("errors") else _w["error"]
         _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
@@ -345,6 +347,51 @@ def failing(path=None):
     if e.get("where") == "build":
         return "the world's build failed at %s: %s" % (e.get("when"), e.get("msg"))
     return None
+
+
+def check_newest(path=None):
+    """THE NEWEST CANDLES AGAINST THE VENDOR'S, after every build of the world (world.newest_differs: an adjustment found on a living
+    security's newest candle is one applied where none can apply). Writes what differed, or why the check could not be made - a check
+    that cannot run is no check, and says so - with the world it read, for the supervisor's alert (newest_wrong)."""
+    import dataset_query as dq
+    import world
+    t0 = _time.time()
+    try:
+        ds = dq._load()
+        out = {"facts_built": ds["matrix"]["facts_built"], "matrix": ds["matrix"]["file"], "differs": world.newest_differs(ds)}
+    except Exception as e:
+        out = {"error": f"{type(e).__name__}: {str(e)[:280]}"}
+    out.update(at=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0, 1))
+    fileio.write_json(NEWEST if path is None else path, out)
+    print("the newest candles against the vendor's: " + (f"could not be checked: {out['error']}" if "error" in out else f"{len(out['differs'])} differ") + f" ({out['secs']} s)", flush=True)
+    return out
+
+
+def newest_wrong(path=None):
+    """THE ALERT'S SENTENCE while the last check found a living security whose newest candle as served is not the vendor's - each named
+    with the factor between the two, the furthest first - or could not be made; None while every newest candle was the vendor's, or before
+    a first check. ABSENT AND UNREADABLE ARE TWO FACTS: no check yet says nothing; one that cannot be read says so."""
+    try:
+        d = fileio.read_json(NEWEST if path is None else path)
+    except FileNotFoundError:
+        return None
+    except Exception as ex:
+        return "the check of the newest candles against the vendor's could not be read: %s: %s" % (type(ex).__name__, str(ex)[:300])
+    if d.get("error"):
+        return "the check of the newest candles against the vendor's could not be made at %s: %s" % (d.get("at"), d["error"])
+    diff = d.get("differs") or []
+    if not diff:
+        return None
+
+    def one(x):
+        if x["vendor"] is None:
+            return "%s (%s): the vendor holds no such candle" % (x["t"], x["ticker"])
+        if x["served"] is None:
+            return "%s (%s): no close served, the vendor's $%.6g" % (x["t"], x["ticker"], x["vendor"])
+        return "%s (%s) x%.6g: $%.6g served, the vendor's $%.6g" % (x["t"], x["ticker"], x["factor"], x["served"], x["vendor"])
+    named = diff[:10]
+    return ("%d living securit%s serve a newest candle that is not the vendor's (checked %s): " % (len(diff), "y" if len(diff) == 1 else "ies", d.get("at"))
+            + "; ".join(one(x) for x in named) + ("; and %d more in %s" % (len(diff) - len(named), NEWEST.name) if len(diff) > len(named) else ""))
 
 
 def served():
@@ -756,6 +803,32 @@ def _selftest():
         except OSError:
             pass
         STATUS = real_status
+    # THE NEWEST CANDLES AGAINST THE VENDOR'S: the check writes what differed and the world it read; a check that cannot run says why, and the alert's sentence reads it
+    import dataset_query as _dqn
+    import world as _wn
+    import tempfile as _tfn
+    load_was, diff_was = _dqn._load, _wn.newest_differs
+
+    def no_world():
+        raise RuntimeError("the world matrix is not built yet")
+    with _tfn.TemporaryDirectory() as tdn:
+        pn = Path(tdn) / "newest.json"
+        try:
+            _dqn._load = lambda: {"matrix": {"facts_built": "F", "file": "M.bin"}}
+            _wn.newest_differs = lambda ds_: [{"t": "S@1", "ticker": "S", "start": 1, "served": 1.0, "vendor": 72.0, "factor": 1 / 72}]
+            red = check_newest(pn)
+            said_red = newest_wrong(pn)
+            _wn.newest_differs = lambda ds_: []
+            green = check_newest(pn)
+            said_green = newest_wrong(pn)
+            _dqn._load = no_world
+            gone = check_newest(pn)
+            said_gone = newest_wrong(pn)
+        finally:
+            _dqn._load, _wn.newest_differs = load_was, diff_was
+    if not (red["differs"][0]["t"] == "S@1" and red["facts_built"] == "F" and red["matrix"] == "M.bin" and "S@1 (S) x0.0138889: $1 served, the vendor's $72" in (said_red or "")
+            and green["differs"] == [] and said_green is None and "not built yet" in gone.get("error", "") and "could not be made" in (said_gone or "")):
+        fails.append(f"the newest check: {red} {said_red} {green} {said_green} {gone} {said_gone}")
     # THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: every saved strategy over a universe whose words name their own candles is asked of
     # the engine with that size, in this process; a list is no book, a strategy reading the chart's candles is the chart's to ask; an error is a line
     import rules as RL
