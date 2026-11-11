@@ -716,9 +716,9 @@
       setView(days(dates.length - 165, dates.length - 40, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
-      await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 120000);   // rows STAMPED for the scrubbed slot (a date no one asked yet is computed: 12.7 s on the frozen world, 2026-11-03; this step is about the chart it opens, not how long the List takes)
+      const ranked = await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iPast) && $("rankBody").querySelector(".rrow"), 120000);   // rows STAMPED for the scrubbed slot (a date no one asked yet is computed: 12.7 s on the frozen world, 2026-11-03; this step is about the chart it opens, not how long the List takes)
       const row = $("rankBody").querySelector(".rrow");
-      if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed) · " + layerState() + " · rankBusy [" + Object.keys(_rankSrvBusy).map(k => k.slice(0, 50)).join("|") + "] · rankInfo '" + $("rankInfo").textContent.slice(0, 80) + "'"); }
+      if (!ranked || !row) { throw new Error("the List's rows are not of its own date " + slotLabel("rank", iPast) + " (its rows stand as of " + rankStamp("asof") + ", " + $("rankBody").querySelectorAll(".rrow").length + " rows) · " + layerState() + " · rankBusy [" + Object.keys(_rankSrvBusy).map(k => k.slice(0, 50)).join("|") + "] · rankInfo '" + $("rankInfo").textContent.slice(0, 80) + "'"); }   // the row it charts is one of the List's own date, or the step stands on nothing
       const tkc = row.dataset.tk;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
       const kept = !INSTR[tkc] || (JSON.stringify(view) === v0 && selectedTicker === tkc);   // a market-universe row fetches its record first
@@ -2905,7 +2905,7 @@
   // followed chain is outlined or reported lost.
   await step("cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", async () => {
     const wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasCm = _dockOpen.comove, wasCU = $("cmUniverse").value, wasRes = $("mapCurRes").value;
-    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen, followWas = _follow;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; 
     let notes = [], okFlat = false, okTree = false, okPane = false, okHover = false, okLeg = false, okStep = false, okCont2 = false;
@@ -2918,8 +2918,8 @@
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 120000); paint();
       const topOf = () => { const lv = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = lv.length ? lv[0].ancestors().pop() : null; return rootD ? rootD.children : []; };
       const idsOf = e0 => { const s0 = new Set(); const w0 = nd => { s0.add(nd.id); for (const c2 of (nd.children || [])) { w0(c2); } }; if (e0 && e0.root) { w0(e0.root); } return s0; };
-      const drawnIs = e0 => { const ids = idsOf(e0), tb = topOf(); return !!e0 && tb.length > 10 && tb.every(c => ids.has(c.data.id)); };   // THE DRAWN BOXES ARE THE ADOPTED TREE'S (2026-10-27): the paint coalesces, so right after a land the DOM can still show the frame before while mapTree() already answers the new one - read together, a box was judged against a registry it was not drawn from (84 boxes named...=false once; a TypeError once)
-      await until(() => { paint(); const mt0 = mapTree(); return !!mt0 && drawnIs(mt0.tree); }, 60000);
+      const drawnIs = e0 => { const ids = idsOf(e0), tb = topOf().filter(c => !c.data.container); return !!e0 && tb.length > 10 && tb.every(c => ids.has(c.data.id)); };   // a container (the names in no cluster, 'other') is no cluster and no node of the tree   // THE DRAWN BOXES ARE THE ADOPTED TREE'S (2026-10-27): the paint coalesces, so right after a land the DOM can still show the frame before while mapTree() already answers the new one - read together, a box was judged against a registry it was not drawn from (84 boxes named...=false once; a TypeError once)
+      if (!(await until(() => { paint(); const mt0 = mapTree(); return !!mt0 && drawnIs(mt0.tree); }, 60000))) { throw new Error("the frame eight weeks back never drew its adopted tree's clusters"); }
       const wm = comoveWindow("map"), ent = mapTree().tree;   // the map's own adopted entry (it carries the prev it was matched against)
       const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = nd.atoms || []; } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
       const boxes = topOf().filter(c => c.data.own);
@@ -2941,7 +2941,7 @@
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
       click($("fwd")); paint();                     // one week on
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").b > wm.b && /^\d+ stocks/.test($("status").textContent), 120000); paint();
-      await until(() => { paint(); const mt1 = mapTree(); return !!mt1 && mt1.b > wm.b && drawnIs(mt1.tree); }, 60000);   // the next frame's boxes drawn from the next frame's tree (the same race, one week on)
+      if (!(await until(() => { paint(); const mt1 = mapTree(); return !!mt1 && mt1.b > wm.b && drawnIs(mt1.tree); }, 60000))) { throw new Error("the frame a week on never drew its adopted tree's clusters"); }   // the next frame's boxes drawn from the next frame's tree (the same race, one week on)
       const ent2 = mapTree().tree, boxes2 = topOf().filter(c => c.data.own);
       const kept = boxes2.filter(c => chains0.has(c.data.chain));
       const stayed = c => _cmwMembers(c.data.nd).includes(chains0.get(c.data.chain)) && !Object.values(ent2.names).some(r => r.name === chains0.get(c.data.chain) && r.chain !== c.data.chain);   // the old bearer is still a member in THIS frame and no other circle bears it
@@ -2974,7 +2974,7 @@
       $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); flush();
       $("mapCurRes").value = wasRes; $("mapCurRes").dispatchEvent(new Event("input", { bubbles: true })); flush();
-      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; paint();
+      _follow = followWas; Object.assign(_dockOpen, dockWas); panelOpen = panelWas; paint();
     }
     log(okFlat && okTree && okPane && okHover && okLeg && okStep && okCont2, "cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", notes.join(" · ") + " · legend=" + okLeg);
   });

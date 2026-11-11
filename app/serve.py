@@ -1407,9 +1407,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         names = ", ".join("%s %.1f" % (k, v) for k, v in sorted(self._ask_waits.items(), key=lambda kv: -kv[1]))
         rest = max(0.0, wall - self._ask_queued - blocked - cpu)
         beside = [a["path"][:50] for a in list(_ASKS.values())][:4] if rest >= SLOW_ASK_S else []
-        sys.stderr.write("%s [ask] pid %d %s %s wall %.1f s cpu %.1f s queued %.1f s blocked %.1f s%s rest %.1f s%s%s%s\n" % (
+        sys.stderr.write("%s [ask] pid %d %s %s wall %.1f s cpu %.1f s queued %.1f s blocked %.1f s%s rest %.1f s%s%s%s%s\n" % (
             time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), self.command, path[:160], wall, cpu, self._ask_queued, blocked, " (%s)" % names if names else "", rest,
-            " beside %s" % beside if beside else "", " stopped %s ms after its cancel" % self._ask_stopped if self._ask_stopped is not None else "", " by the machine" if machine else "") + (" OVER %.0f s" % ASK_STANDARD_S if wall > ASK_STANDARD_S else ""))
+            " beside %s" % beside if beside else "", " stopped %s ms after its cancel" % self._ask_stopped if self._ask_stopped is not None else "", " by the machine" if machine else "",
+            " OVER %.0f s" % ASK_STANDARD_S if wall > ASK_STANDARD_S else ""))   # the line whole: its OVER ends it, before its newline
         sys.stderr.flush()
 
     def _one_request(self):
@@ -3644,6 +3645,31 @@ def _selftest():
     m4 = re.search(r"-> 204 \d+B (\d+)ms after ([\d.]+) s idle", second[0]) if second else None
     chk("A REQUEST'S TIME BEGINS AT ITS ARRIVAL: on a kept connection idle 1.5 s, the next request's wire line says its own time and the idle wait before it apart",
         m4 is not None and int(m4.group(1)) < 500 and float(m4.group(2)) >= 1.4 and srv4.accepted == 1, (second, srv4.accepted))
+    # AN ASK'S LINE IS ONE LINE: an ask past the standard says OVER at its own line's end, and the line after it begins as a line does
+    class _SlowAsk(Handler):
+        def _get(self):
+            if self.path.startswith("/rig-slow"):
+                time.sleep(ASK_STANDARD_S + 0.2)
+                self._reply(b"{}", code=200)
+                return
+            return super()._get()
+    srv5 = _Counted(("127.0.0.1", 0), partial(_SlowAsk, directory=str(HERE)))
+    Thread(target=srv5.serve_forever, daemon=True).start()
+    c5 = http.client.HTTPConnection("127.0.0.1", srv5.server_address[1], timeout=10)
+    sys.stderr = cap5 = io.StringIO()
+    try:
+        for path5 in ("/rig-slow", "/ping"):
+            c5.request("GET", path5, headers={"X-Orchard-Machine": "1"})
+            r = c5.getresponse(); r.read()
+        time.sleep(0.2)
+        sys.stderr.write("the line after\n")
+    finally:
+        sys.stderr = err_was
+    c5.close(); srv5.shutdown(); srv5.server_close()
+    lines5 = cap5.getvalue().splitlines()
+    slow5 = [ln for ln in lines5 if "[ask]" in ln and "/rig-slow" in ln]
+    chk("AN ASK'S LINE IS ONE LINE: an ask past the standard ends its own line with OVER, and no line begins with it",
+        len(slow5) == 1 and slow5[0].endswith(" OVER %.0f s" % ASK_STANDARD_S) and not any(ln.startswith(" OVER") for ln in lines5) and "the line after" in lines5, lines5[-4:])
     # the browser leaving is named at its own connection - _ClientGone - and only that is swallowed
     class _Broken:
         closed = False
