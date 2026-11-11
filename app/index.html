@@ -952,11 +952,11 @@
     <span id="stockTk" class="tkn"></span>
     <span id="quizBar" style="display:none;align-items:center;gap:5px;font-size:12px"></span>
     <span id="stockPeriod" title="the window: the calendar's own units counted back from the newest candle (1W = the last week the market traded, 1Y = the last twelve months); the candle size is picked for it - the smallest that puts at most 300 candles on screen - unless the size is locked. Drag the chart to move the window (the candles under your hand stay there), scroll on it to zoom around the cursor, shift-drag to select a stretch">period <button data-back="2h">2h</button><button data-back="1D">1D</button><button data-back="2D">2D</button><button data-back="1W">1W</button><button data-back="1M">1M</button><button data-back="3M">3M</button><button data-back="6M">6M</button><button data-back="12M">1Y</button><button data-back="24M">2Y</button><button data-back="60M">5Y</button><button data-back="max">Max</button></span>
-    <span id="stockStep" title="step the visible window back / forward in time by the chosen amount (also ← / → keys); start = jump to the stock's FIRST bar (Home key) — your period and candle size stay put: daily views place the first candle at the RIGHT edge (the ledger-at-birth view; step ▶ to watch history build), intraday views anchor the same window at the birth date (the IPO day's tape — eras older than the minute-data horizon say so instead of switching bars). now = jump back to the latest session (End key). In intraday, stepping/panning past the loaded bars fetches more history."><button id="stepStart">start</button><button id="stepBack">◀</button><select id="stepAmt"><option value="1D">1D</option><option value="5D">1W</option><option value="21D" selected>1M</option><option value="63D">3M</option><option value="126D">6M</option><option value="252D">1Y</option><option value="page">page</option></select><button id="stepFwd">▶</button><button id="stepNow">now</button></span>
+    <span id="stockStep" title="step the visible window back / forward in time by the chosen amount (also ← / → keys); start = jump to the stock's FIRST bar (Home key) — your period and candle size stay put: daily views place the first candle at the RIGHT edge (the ledger-at-birth view; step ▶ to watch history build), intraday views anchor the same window at the birth date (the IPO day's tape — eras older than the minute-data horizon say so instead of switching bars). now = jump back to the latest session (End key). Stepping or panning past the candles on hand asks for the ones beyond them."><button id="stepStart">start</button><button id="stepBack">◀</button><select id="stepAmt"><option value="1D">1D</option><option value="5D">1W</option><option value="21D" selected>1M</option><option value="63D">3M</option><option value="126D">6M</option><option value="252D">1Y</option><option value="page">page</option></select><button id="stepFwd">▶</button><button id="stepNow">now</button></span>
     <span title="view history — ⟨ restores what you were looking at before the last jump (period click, area-select zoom, bar-size change, now, quiz); ⟩ re-applies it. Also Alt+← / Alt+→. Smooth pan/zoom isn't recorded — it's already reversible."><button id="navBackBtn" disabled>⟨</button><button id="navFwdBtn" disabled>⟩</button></span>
-    <select id="stockInterval" style="font-size:11px" title="candle size — 1D/1W/1M aggregate daily bars (day/week/month candles); 1h/15m/5m aggregate intraday minute bars over a recent window. The period buttons auto-pick this."><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option><option value="4h">4h</option><option value="2h">2h</option><option value="1h">1h</option><option value="15m">15m</option><option value="5m">5m</option><option value="1m">1m</option></select>
+    <select id="stockInterval" style="font-size:11px" title="candle size — each candle the stretch of trading its size names (a month, a week, a trading day, an hour, minutes), made from the finest candles stored under it. The period buttons auto-pick this."><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option><option value="4h">4h</option><option value="2h">2h</option><option value="1h">1h</option><option value="15m">15m</option><option value="5m">5m</option><option value="1m">1m</option></select>
     <button id="yLockBtn" title="freeze the vertical price range — scrub / pan / step left-right without the y-axis rescaling. Click again to release; auto-clears when you switch stocks. Price outside the frozen range clips at the pane edge.">y-lock</button>
-    <button id="barLockBtn" title="freeze the candle SIZE (bar duration) — zooming in/out only changes the visible span; the auto-granularity ladder (1m↔4h↔1D↔1W↔1M) stays put. The period buttons then change only the span; the bar-size dropdown is the one way to change the bar. In intraday, zooming out past the loaded bars fetches older history. Click again to release.">bar-lock</button>
+    <button id="barLockBtn" title="freeze the candle SIZE (bar duration) — zooming in/out only changes the visible span; the auto-granularity ladder (1m↔4h↔1D↔1W↔1M) stays put. The period buttons then change only the span; the bar-size dropdown is the one way to change the bar. Zooming out past the candles on hand asks for the ones before them. Click again to release.">bar-lock</button>
     <select id="ethMode" style="font-size:11px" title="extended hours on intraday charts — off: regular session only · bars: pre-market (04:00–09:30 ET) and after-hours (16:00–20:00 ET) candles at the chart's bar size, lightly shaded · 1-candle: each pre-market / after-hours session COLLAPSED into a single candle (its full OHLCV), so the off-session reads as one bar of structure instead of dozens of thin noisy ones. Live mode follows either."><option value="off">ext off</option><option value="bars">ext bars</option><option value="collapse">ext 1-candle</option></select>
     <span id="stockRange" style="font-size:11px;color:var(--ink-5)" title="the visible window: dates · span · candles · gains · what the chart shows"></span>
     <span id="stockClose" class="x" title="close">✕</span>
@@ -1769,6 +1769,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-candle` : ``;
+  const _at = nyLabel(bt.ends[bt.ends.length - 1]);   // A COUNT SAYS WHAT IT COUNTS: what the run holds is held at its last candle's end - said with that moment, never read as a count of the window
   const _open = (bt.legs || []).filter(L => L.why === "open").length;
   const _badge = (_c.has
     ? `<div id="stratCheck" class="hslot" style="color:${_ok ? tone("up") : tone("amber-2")}">`
@@ -1779,21 +1780,21 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   let _line1;
   if (_sk === "signal" && V.sigOver) {         // THE STRATEGY ITSELF (2026-11-04, R2): its name, what it trades, what it holds at the window's end
     const nH = (typeof h === "object" && h) ? Object.keys(h).length : 0;
-    _line1 = `<div class="hslot"><span class="muted">strategy</span> &middot; <b>${V.sigName || V.sigLabel}</b> &middot; <span class="muted">on ${V.sigStock}</span> &middot; ${nH ? `<b>${nH}</b> <span class="muted">held</span>` : '<span class="muted">flat</span>'}</div>`;
+    _line1 = `<div class="hslot"><span class="muted">strategy</span> &middot; <b>${V.sigName || V.sigLabel}</b> &middot; <span class="muted">on ${V.sigStock}</span> &middot; ${nH ? `<b>${nH}</b> <span class="muted">held at ${_at}</span>` : `<span class="muted">flat at ${_at}</span>`}</div>`;
   } else if (_sk === "signal") {               // self-label: "Signal test · <stock> · <signal> · long/flat"
     _line1 = `<div class="hslot"><span class="muted">Signal test</span> &middot; <b>${V.sigStock || "(click a stock)"}</b> &middot; ` +   // the test's own stock (setSigStock); without one the line says what to do
       `<span class="muted">${V.sigLabel || "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:var(--down)">short</span>' : '<span style="color:var(--up)">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
       ` <span class="muted">${V.sigReader ? "@ its own fills" : "@" + (V.exec === "close" ? "close" : "open") + " &middot; " + (V.side === "both" ? "bidirectional" : V.side + " only")}</span></div>`;
-  } else if (_sk.startsWith("mix:")) {         // self-label: "mix · <name> · N names · M% invested · interest paid" (2026-10-24)
+  } else if (_sk.startsWith("mix:")) {         // self-label: "mix · <name> · N names held at <its last candle's end> · M% invested · interest paid"
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + Math.abs(w), 0) : 0, nS = (bt.sleeves || []).length;
     _line1 = `<div class="hslot"><span class="muted">mix</span> &middot; <b>${_sk.slice(4)}</b> &middot; <span class="muted">${nS} sleeve${nS === 1 ? "" : "s"}</span> &middot; ` +
-      ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') +
+      ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names held at ${_at} <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : `<span class="muted">CASH at ${_at}</span>`) +
       (bt.interest ? ` <span class="muted">· interest paid ${(bt.interest * 100).toFixed(2)}% of the start</span>` : "") + `</div>`;
-  } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
+  } else if (_basket) {                        // self-label: "12-1 momentum basket · N names held at <its last candle's end> · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
     _line1 = `<div class="hslot"><span class="muted">${V.st.label}</span> &middot; ` +
-      ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') + `</div>`;
+      ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names held at ${_at} <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : `<span class="muted">CASH at ${_at}</span>`) + `</div>`;
   } else {
     _line1 = `<div class="hslot"><span class="muted">${V.st.label}</span> &middot; ` +
       (h === CASH ? '<span class="muted">CASH</span>' : `<b>${V.held}</b>`) + `</div>`;
@@ -5004,7 +5005,7 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   if (L.stack) {
     const html = L.stack === "sectors" ? "SECTOR ROTATION" : L.stack === "traded" ? "THE NAMES IT TRADED" : L.linOn ? "LIFELONG CLUSTERS" : "CLUSTERS";   // A NAME IN ITS SLOT, ITS WORDS ON THE WINDOW'S LINE: the slot is fixed in width, so it holds the name alone; the words saying what orders the panes go on the range line beside the window (chartRangeHtml), never cut by the slot
     const sub = L.stack === "sectors" ? "11 SPDR ETFs · ranked by the gap vs SPY · best → worst"
-      : L.stack === "traded" ? `${L.subjects.length} names held in the window · in the order first entered`
+      : L.stack === "traded" ? `${L.subjects.length} names traded in this window · in the order first entered`
       : L.linOn ? `${L.nLin} lineages alive at ${nyLabel(L.mT.b)} · re-formed every ${sizeWords(L.mT.cad)} · ranked by the gap vs SPY · best → worst`
       : `${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst`;
     return { html, sub, title: html + " · " + sub, watch: null };
@@ -5728,10 +5729,13 @@ uiView("the period buttons", () => {               // THE PERIOD PRESSED LAST IS
 $("stockPeriod").addEventListener("click", e => {
   const btn = e.target.closest("button"); if (!btn) { return; }
   navPush();                                                                  // period jump -> remember where we were
-  const key = btn.dataset.back, bk = parseBack(key);
-  if (!bk) { setView({ a: null, b: "live", period: "max" }); if (chartFloor(selectedTicker) != null) { askWindow({ a: chartFloor(selectedTicker), b: "live" }, { period: "max", max: true }); } return; }
-  askWindow({ end: (_quiz && !_quiz.revealed) ? _quiz.cut : "live", n: bk.n, res: bk.res, whole: 1 }, { period: key });
+  pressPeriod(btn.dataset.back);
 });
+function pressPeriod(key) {                        // A PERIOD PRESSED - by its button or as the page's default window, one path: the calendar's own units counted back from the newest candle (in a quiz round from its cut), the slot under way plus n whole units before it (1W on a Monday morning is last week and this morning); Max the whole history. The period lit is the window it laid
+  const bk = parseBack(key);
+  if (!bk) { setView({ a: null, b: "live", period: "max" }); return chartFloor(selectedTicker) != null ? askWindow({ a: chartFloor(selectedTicker), b: "live" }, { period: "max", max: true }) : null; }
+  return askWindow({ end: (_quiz && !_quiz.revealed) ? _quiz.cut : "live", n: bk.n, res: bk.res, whole: 1 }, { period: key });
+}
 // ---- OWN-MOVES: the ÷ lenses live on the SERVER (viz/comove.py — ÷SPY, ÷all(β) hierarchical factor stack, ÷cluster
 // point-in-time peer vintages, ÷pairwise per-bar neighbourhood; every free parameter under its JS name there, "no
 // magic numbers"). The browser puts the lens on the series ADDRESS (seriesQuery ... &own=) and draws what comes
@@ -9511,7 +9515,7 @@ async function boot() {
   flush();                                                        // the menus drawn from the set, for the view's picks to land in (no need runs yet: the page's view does not stand)
   loadView();
   pageOpens();                                                    // its opening begins: every ask that shows the view, until the page first rests (X-Page-Open)
-  if (view.boot) { delete view.boot; const bk = parseBack(DEFAULT_PERIOD); window.__bootWindow = askWindow({ end: "live", n: bk.n, res: bk.res }, { period: DEFAULT_PERIOD }); }   // the default window, when the view kept none: the last six months the market traded, ending now (the suite waits for it)
+  if (view.boot) { delete view.boot; window.__bootWindow = pressPeriod(DEFAULT_PERIOD); }   // the default window, when the view kept none: its period pressed, as its button presses it (the suite waits for it)
   viewStands();                                                   // the page's view stands: the needs ask what it requires
                                                       // treemap + chart up NOW — they don't need the watchlist extras
   // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
