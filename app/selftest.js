@@ -91,6 +91,7 @@
   // A WAIT SPENDS THE SERVER'S OWN TIME (2026-11-04, world's finding: every wait that ended a step was a wall-clock assertion while an ask of the page was still working, so a loaded machine reddened correctness steps; 9 of the gate's red lines were one such clock): a wait's budget counts each reply's work on the server (X-Ask-Work, its thread's CPU) and the wall only while the page has no ask in flight. A slow server cannot fail a correctness step; a page that never asks still fails; a page looping asks still ends; an ask that never answers is the suite's cap to say. How slow is the slow-ask log's and the machine's map's to show, never the suite's to redden.
   const __ask = window.__ask = window.__ask || { flying: 0, work: 0, idle: 0, last: Date.now(), credited: 0 };
   const spent = () => { const now = Date.now(); if (__ask.flying === 0) { __ask.idle += now - __ask.last; } __ask.last = now; return __ask.idle + __ask.work; };
+  const membersOf = (set, at) => { const r = setMembers(set, at); return r && r.members ? r.members : null; };   // a set's members as of a moment once landed, else null (asked: setMembers) - a failed ask is no member list
   const until = async (f, ms) => {
     const s = spent(); let quiet = 0;
     for (;;) {
@@ -977,6 +978,52 @@
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
   // rules operate on them, and we are able to see the green and red boxes and any indicators. I believe that shouldn't change whether we are showing
   // single charts or multiple charts"): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
+  // THE EQUITY CHART COMPARES THE RESULT WITH ITS COMPARISON: a mix's sleeves are drawn beside the two as context - faint, their widths,
+  // colours and order as they were.
+  await step("the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", async () => {
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
+    const MIX = "research · spy/spdn leader", pickWas = $("strategy").value;
+    let ok = false, note = "";
+    try {
+      _dockFocusPanel = "strategy"; paint();
+      if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
+      $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const drawn = await until(() => { paint(); return btModel.value.state === "ready" && document.querySelectorAll("#chart path.eqctx").length >= 2 && !!document.querySelector("#chart path.eqmain") && !!document.querySelector("#chart path.eqbench"); }, 180000);
+      const op = el => el.getAttribute("opacity") == null ? 1 : +el.getAttribute("opacity"), wd = el => +el.getAttribute("stroke-width");
+      const main = document.querySelector("#chart path.eqmain"), bench = document.querySelector("#chart path.eqbench"), ctx = [...document.querySelectorAll("#chart path.eqctx")], faint = +tone("context-line-opacity");
+      const whole = op(main) === 1 && op(bench) === 1, faintOk = ctx.every(c => op(c) === faint) && faint < 1, widths = wd(main) === 1.5 && wd(bench) === 1 && ctx.every(c => wd(c) === 0.8);
+      const order = [...document.querySelectorAll("#chart path")].map(p2 => p2.getAttribute("class")).filter(Boolean).join(" ");
+      ok = drawn && whole && faintOk && widths && order === ["eqbench"].concat(ctx.map(() => "eqctx"), ["eqmain"]).join(" ");
+      note = "drawn " + drawn + " · the strategy's opacity " + op(main) + ", the comparison's " + op(bench) + " · the sleeves' " + ctx.map(op).join(", ") + " (the context's " + faint + ") · widths " + [main, bench].concat(ctx).map(wd).join(", ") + " · order " + order;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back(); }
+    log(ok, "the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", note);
+  });
+  // A FAILED SET ASK IS SAID, NEVER AN EMPTY SET: rigged, the S&P 500 + macro membership at a fresh cursor answered once with a server's
+  // failure (a 502 with its words, as the compute child's unreachability came back live) - the treemap waits with the failure said and
+  // draws no tiles of no stocks; the failure, a transient one, is asked again and its names are drawn (a set holding no sector fund: a later step needs a fund the page holds no record of).
+  await step("a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure leaves the treemap waiting, the failure said and never '0 stocks'; asked again, its names are drawn", async () => {
+    const fetch0 = window.fetch, uniWas = $("mapUniverse").value, curWas = _cur.map, mapWas = _dockOpen.map, said = new Set();
+    let ok = false, note = "", failed = 0;
+    try {
+      _dockOpen.map = true; flush();
+      const S2 = paneSlots("map"), t = S2.ends[S2.n - 333];
+      window.fetch = (u, o) => {
+        if (!failed && /\/members\?set=sp500macro&at=/.test(String(u))) { failed += 1; return Promise.resolve(new Response(JSON.stringify({ error: "compute child unreachable (the rig)" }), { status: 502, headers: { "Content-Type": "application/json" } })); }
+        return fetch0(u, o);
+      };
+      $("mapUniverse").value = "sp500macro"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+      paneSet("map", t); flush();
+      const look = () => { paint(); said.add($("status").textContent.slice(0, 60)); return treemapModel.value; };
+      const waited = await until(() => { const M = look(); return failed > 0 && !!M && !!M.wait && M.wait.err === "failed"; }, 30000);
+      const drawn = await until(() => { const M = look(); return !!M && !M.wait && M.rows.length > 0; }, 90000);
+      const zero = [...said].some(x => /^0 stocks/.test(x)), M = treemapModel.value;
+      ok = failed === 1 && waited && drawn && !zero;
+      note = "the membership failed once " + (failed === 1) + " · the treemap waited with the failure said " + waited + " · asked again and drawn " + drawn + " (" + (M && M.rows ? M.rows.length : 0) + " tiles) · '0 stocks' never said " + !zero + " · the status said: " + [...said].filter(Boolean).slice(0, 4).join(" | ");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = fetch0; $("mapUniverse").value = uniWas; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paneSet("map", curWas); _dockOpen.map = mapWas; flush(); }
+    log(ok, "a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure leaves the treemap waiting, the failure said and never '0 stocks'; asked again, its names are drawn", note);
+  });
   // A CANDLE TAKES ONLY ITS OWN SLOT, by construction: the bars laid over a slot list the rig makes, with a candle in a gap between two
   // slots and one begun past the last - each takes none, and every slot keeps the candle its moment holds.
   await step("a candle takes only its own slot: one begun past the last slot the page holds, or in a gap between slots, takes none, and every slot keeps the candle begun in it", async () => {
@@ -7738,10 +7785,10 @@
     $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const curWasW = _cur.map; paneSet("map", _calT.post[_KD - 1]); paint();                                                                // the cursor on the last KEPT day: at the live edge during a session the day under way is not yet a kept day (found 2026-10-22 00:11 JST, the US session open)
     const i2 = +$("slider").value;
-    await until(() => setMembers("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 400000);   // the heavy steps' budget (2026-10-27): the world universe's frame is 1,400 names tiled by their masses; cold it ran 170-181 s in the gates and fell over the old 180 s   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
-    const stillOn = [!setMembers("world", _calT.post[i2]) ? "the members" : "", mapCluGate() !== "ready" ? "the clustering (" + mapCluGate() + ")" : "", !/^clusters · /.test($("legClu").textContent) ? "the legend (" + $("legClu").textContent.slice(0, 60) + ")" : "", !(+mapStamp("rows") > 600) ? "the rows (" + mapStamp("rows") + ")" : "", !($("map").querySelectorAll("g.leaf").length > 600) ? "the tiles" : ""].filter(Boolean).join(", ");
+    await until(() => membersOf("world", _calT.post[i2]) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 400000);   // the heavy steps' budget (2026-10-27): the world universe's frame is 1,400 names tiled by their masses; cold it ran 170-181 s in the gates and fell over the old 180 s   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
+    const stillOn = [!membersOf("world", _calT.post[i2]) ? "the members" : "", mapCluGate() !== "ready" ? "the clustering (" + mapCluGate() + ")" : "", !/^clusters · /.test($("legClu").textContent) ? "the legend (" + $("legClu").textContent.slice(0, 60) + ")" : "", !(+mapStamp("rows") > 600) ? "the rows (" + mapStamp("rows") + ")" : "", !($("map").querySelectorAll("g.leaf").length > 600) ? "the tiles" : ""].filter(Boolean).join(", ");
     paint();
-    const served = (setMembers("world", _calT.post[i2]) || []).map(r => r.t), rowsN = +mapStamp("rows");
+    const served = (membersOf("world", _calT.post[i2]) || []).map(r => r.t), rowsN = +mapStamp("rows");
     const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
     const on = new Set(); let twice = 0;
     for (const d of leaves) { if (d.data.row) { if (on.has(d.data.row.s.t)) { twice++; } on.add(d.data.row.s.t); } else { for (const L of d.leaves()) { if (L.data.row) { if (on.has(L.data.row.s.t)) { twice++; } on.add(L.data.row.s.t); } } } }
@@ -7788,8 +7835,8 @@
       // whole dataset - for a measure not in price units (beta) both must order the day's names the same, value for value
       const iC = dates.length - 60, wC = mapWin();   // the tiling window as the page names it (a signed size the server lays)
       await until(() => !!deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), 60000);   // the derive as of the moment the day ends
-      await until(() => !!setMembers("sp500", _calT.post[iC]), 60000);   // THE SET AT THE MOMENT, LANDED (2026-10-29): never the boot list in its place - a name in the set during the window but gone at its end (EA: last traded 2026-08-04, out of the S&P at that close) has a beta over the window and no place in the ranking as of the close
-      const dv = deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), byDerive = setMembers("sp500", _calT.post[iC]).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
+      await until(() => !!membersOf("sp500", _calT.post[iC]), 60000);   // THE SET AT THE MOMENT, LANDED (2026-10-29): never the boot list in its place - a name in the set during the window but gone at its end (EA: last traded 2026-08-04, out of the S&P at that close) has a beta over the window and no place in the ranking as of the close
+      const dv = deriveGet("beta", "sp500", _calT.post[iC], wC, "suite-seam"), byDerive = membersOf("sp500", _calT.post[iC]).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
       const flat = B.flatMap(b => b.rows), seamOk = byDerive.length === flat.length && flat.every((r, k) => r.s.t === byDerive[k] || dv[r.s.t] === dv[byDerive[k]]) && flat.every(r => Math.abs(r.sz - dv[r.s.t]) < 1e-9);
       const ranked = vals.every((v, k) => k === 0 || Math.min(...vals[k - 1]) >= Math.max(...v));
       const named = B[0].name.startsWith("#1\u201320 ") && B[1].name.startsWith("#21\u201340 ");
@@ -7875,7 +7922,7 @@
       const names = [...$("stockRange").querySelectorAll("span[data-mem]")].map(sp => sp.style.color);
       const wheel = strokes.length === (mem || []).length && new Set(strokes).size === strokes.length && names.length === strokes.length && new Set(names).size === names.length;   // A MEMBER'S COLOUR IS ITS PLACE ON THE WHEEL (2026-10-28): every member its own hue, in the pane and in the title
       const paths = [...$("priceChart").querySelectorAll("path")], memIx = paths.map((p, i) => (p.getAttribute("stroke") || "").startsWith("oklch(") ? i : -1).filter(i => i >= 0);   // THE MEMBERS ARE THE CONTEXT (2026-10-28): every member's line at the token's opacity, every one drawn before the group's own line
-      const veiled = memIx.length > 0 && memIx.every(i => paths[i].getAttribute("stroke-opacity") === tone("member-line-opacity"));
+      const veiled = memIx.length > 0 && memIx.every(i => paths[i].getAttribute("stroke-opacity") === tone("context-line-opacity"));
       const lineIx = paths.map((p, i) => p.getAttribute("stroke") === tone("ink-2") ? i : -1).filter(i => i >= 0), beneath = lineIx.length > 0 && Math.max(...memIx) < Math.max(...lineIx);
       ok = !!mem && mem.length >= 2 && first && again && wheel && veiled && beneath;
       note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: the line says names and the averaging=" + /\d+ names, /.test($("stockRange").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockRange").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel + " · every member's line at the token's opacity=" + veiled + ", drawn beneath the group's line=" + beneath;
@@ -8201,7 +8248,7 @@
     try {
       $("sizeMetric").value = "align"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); flush(); setRank(true); paint();
       await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10, 60000); paint();
-      const i = paneT("map"), mem = (setMembers($("mapUniverse").value, i) || stocks).map(s => s.t);   // the cursor's moment
+      const i = paneT("map"), mem = (membersOf($("mapUniverse").value, i) || stocks).map(s => s.t);   // the cursor's moment
       const uniK = $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, pick = pre => { const key = Object.keys(_deriveCache).find(k2 => k2.startsWith(pre)); return key ? (_deriveCache[key] || {}) : {}; };   // the map's OWN served values for this cursor (its windows are the metric's business - a winFree metric like alignment carries its own): read the store by prefix, never re-derive the key
       const preS = "align|" + uniK + "|" + curKey(i) + "|", colW = $("colorOffset").value || "-21", colR = $("colRes").value;   // the store is keyed by the cursor's moment; the colour read through the page's own accessor with the control's window and size (a prefix pick took the freeze step's since-freeze map at the same moment, two names short)
       await until(() => Object.keys(_deriveCache).some(k2 => k2.startsWith(preS)) && !!deriveGet($("colorMetric").value, uniK, i, colW, "color", "", colR), 60000); paint();   // the STORE says the values landed (the landing itself renders): the status text and the leaf count above were the previous measure's frame, kept while the alignment fetch was in flight - read that way the step saw an empty store ("valued 0", 2026-09-08)

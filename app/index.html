@@ -115,7 +115,7 @@
   --ind-indigo: #93a7ff;
   --member-wheel: 0.80 0.13;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
   --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
-  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
+  --context-line-opacity: 0.4;   /* A LINE OF CONTEXT IS FAINT: a group member's line beneath the group's line, a sleeve's equity beside the strategy's and its comparison - drawn at this opacity, so the line the eye reads is the one that stands out */
   --sleeve-violet: #b07cff;
   --sleeve-pink: #ff8fab;
   --sleeve-cyan: #4cc9f0;
@@ -235,7 +235,7 @@
   --ind-indigo: #3f55c9;
   --member-wheel: 0.50 0.16;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
   --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
-  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
+  --context-line-opacity: 0.4;   /* A LINE OF CONTEXT IS FAINT: a group member's line beneath the group's line, a sleeve's equity beside the strategy's and its comparison - drawn at this opacity, so the line the eye reads is the one that stands out */
   --sleeve-violet: #6b3fd6;
   --sleeve-pink: #c93a62;
   --sleeve-cyan: #0f7fa8;
@@ -355,7 +355,7 @@
   --ind-indigo: #3f55c9;
   --member-wheel: 0.50 0.16;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
   --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
-  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
+  --context-line-opacity: 0.4;   /* A LINE OF CONTEXT IS FAINT: a group member's line beneath the group's line, a sleeve's equity beside the strategy's and its comparison - drawn at this opacity, so the line the eye reads is the one that stands out */
   --sleeve-violet: #6b3fd6;
   --sleeve-pink: #c93a62;
   --sleeve-cyan: #0f7fa8;
@@ -475,7 +475,7 @@
   --ind-indigo: #93a7ff;
   --member-wheel: 0.80 0.13;   /* a group member's line: OKLCH lightness and chroma; its hue is its place among the members (memberColors) */
   --waiting-opacity: 0.35;      /* A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): the tiles under the one waiting container, until the boxes land */
-  --member-line-opacity: 0.4;   /* THE MEMBERS ARE THE CONTEXT (2026-10-28): a group member's line is drawn at this opacity beneath the group's line, so the group's line is what the eye sees; the title's names keep the full colour */
+  --context-line-opacity: 0.4;   /* A LINE OF CONTEXT IS FAINT: a group member's line beneath the group's line, a sleeve's equity beside the strategy's and its comparison - drawn at this opacity, so the line the eye reads is the one that stands out */
   --sleeve-violet: #b07cff;
   --sleeve-pink: #ff8fab;
   --sleeve-cyan: #4cc9f0;
@@ -1238,33 +1238,23 @@ try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired s
 // records once (/members?set=world, folded into INSTR — never into stocks). No price arrays: the
 // treemap's rows are the served /derive values over these members, exactly like the S&P path. The old
 // ~100 MB /universe?set=world stream + its decode are gone.
-const _setMeta = shallowReactive({}), _setMetaBusy = shallowReactive({}), _setDay = shallowReactive({}), _setDayBusy = {};   // reactive: the treemap's model reads a membership by its address; a failure's expiry re-asks   // per non-S&P set (world): its member records once, its per-day membership per cursor
-function setMembersAt(set, at) {                   // the set's members AS OF a moment, as metadata records - once both pieces landed, else null; a read
-  if (!_setMeta[set]) { return null; }
-  const ats = _setDay[set];
-  if (!ats || !(at in ats)) { return null; }
-  return ats[at].map(t => INSTR[t]).filter(Boolean);   // (a name in the day list but not yet in INSTR can only be a dataset rebuild landing between the two fetches - the freshness chip's reload picks it up)
+const _setMetaS = lazyStore(                          // A UNIVERSE'S MEMBER RECORDS, once (beyond the S&P 500 the boot holds): into INSTR, the rest entering as chartable names. The reply or its error is the entry - a failure is said where it was asked and asked again, never read as no members
+  set => "/members?set=" + encodeURIComponent(set),
+  d => { for (const rec of d.members) { if (!INSTR[rec.t]) { INSTR[rec.t] = rec; } } return { n: d.members.length }; },
+  null);
+const _setDayS = lazyStore(                           // A UNIVERSE'S MEMBERSHIP AS OF A MOMENT (dataset_query.umask on the trading day begun before it - the same membership every server derivation uses at that cursor): the reply or its error
+  (set, at) => "/members?set=" + encodeURIComponent(set) + "&at=" + at,
+  d => ({ names: markRaw(d.names) }),
+  null);
+function setMembersAt(set, at) {                   // the set's members AS OF a moment, as metadata records - a read: {members} once both entries landed, {err, transient} while either failed (the server's words on the treemap's line; a failure is asked again), null on their way - an unknown is never an empty set
+  const m = _setMetaS.at(set), d = _setDayS.at(set, at);
+  for (const e of [m, d]) { if (e && e.err) { return { err: e.err, transient: !!e.transient }; } }
+  if (!m || m.loading || !d || d.loading) { return null; }
+  return { members: d.names.map(t => INSTR[t]).filter(Boolean) };   // (a name in the day list but not yet in INSTR can only be a dataset rebuild landing between the two asks - the freshness chip's reload picks it up)
 }
-function setMembers(set, at) {                     // ASK AND READ the metadata records of the set's members AS OF a moment (ms: the cursor slot's end) - one mechanism for every universe the treemap can draw beyond the S&P 500
-  if (!_setMeta[set]) {
-    if (!_setMetaBusy[set]) {
-      _setMetaBusy[set] = true;
-      fetch("/members?set=" + set).then(r => r.json()).then(d => {
-        for (const rec of (d.members || [])) { if (!INSTR[rec.t]) { INSTR[rec.t] = rec; } }   // an S&P member keeps its boot record (the same dataset record); the rest enter as chartable names
-        _setMeta[set] = true; _setMetaBusy[set] = false;
-                                         // the panes not yet views follow the new records
-      }).catch(() => { setTimeout(() => { _setMetaBusy[set] = false; }, 4000); });
-    }
-    return null;
-  }
-  const ats = _setDay[set] || (_setDay[set] = shallowReactive({})), busy = _setDayBusy[set] || (_setDayBusy[set] = shallowReactive({}));
-  if (!(at in ats)) {
-    if (!busy[at]) {
-      busy[at] = true;
-      fetch("/members?set=" + set + "&at=" + at).then(r => r.json()).then(d => { ats[at] = markRaw(d.names || []); delete busy[at]; }).catch(() => { setTimeout(() => { delete busy[at]; }, 4000); });
-    }
-    return null;
-  }
+function setMembers(set, at) {                     // ASK AND READ the set's members AS OF a moment (ms: the cursor slot's end): its records once, then its membership at the moment - one mechanism for every universe the treemap can draw beyond the S&P 500
+  const m = _setMetaS.ensure(set);
+  if (m && !m.loading && !m.err) { _setDayS.ensure(set, at); }
   return setMembersAt(set, at);
 }
 const FUND_METRICS = new Set(["marketcap", "pe", "composite", "leadage"]);
@@ -2009,9 +1999,9 @@ function drawEquity(V) {                          // THE EQUITY CHART, from its 
       svg.append("line").attr("x1", pad).attr("x2", W0 - pad).attr("y1", y(1)).attr("y2", y(1))
          .attr("stroke", tone("border-2")).attr("stroke-dasharray", "2,2");
     }
-    svg.append("path").attr("d", pathOf(bt.benchEq)).attr("fill", "none").attr("stroke", tone("ink-4")).attr("stroke-width", 1);
-    (bt.sleeves || []).forEach((sl, j) => { svg.append("path").attr("d", pathOf(sl.eq)).attr("fill", "none").attr("stroke", sleevePalette()[j % sleevePalette().length]).attr("stroke-width", 0.8).attr("opacity", 0.85); });   // each sleeve's own path beside the mix (2026-10-24)
-    svg.append("path").attr("d", pathOf(bt.eq)).attr("fill", "none").attr("stroke", tone("blue")).attr("stroke-width", 1.5);
+    svg.append("path").attr("class", "eqbench").attr("d", pathOf(bt.benchEq)).attr("fill", "none").attr("stroke", tone("ink-4")).attr("stroke-width", 1);
+    (bt.sleeves || []).forEach((sl, j) => { svg.append("path").attr("class", "eqctx").attr("d", pathOf(sl.eq)).attr("fill", "none").attr("stroke", sleevePalette()[j % sleevePalette().length]).attr("stroke-width", 0.8).attr("opacity", +tone("context-line-opacity")); });   // THE CHART COMPARES THE RESULT WITH ITS COMPARISON: each sleeve's own path beside them is context, faint   // each sleeve's own path beside the mix (2026-10-24)
+    svg.append("path").attr("class", "eqmain").attr("d", pathOf(bt.eq)).attr("fill", "none").attr("stroke", tone("blue")).attr("stroke-width", 1.5);
     svg.append("line").attr("id", "chartCursor").attr("y1", pad).attr("y2", H0 - pad)
        .attr("stroke", tone("ink")).attr("stroke-width", 1).attr("opacity", .55);
   }
@@ -4779,7 +4769,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
     const A = bv.src && bv.src._args, me = A ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;   // read (asked by the charts' need)
     const ML = (me && !me.loading && !me.err && me.cols) ? onSlots(me, bv) : null, ids = ML ? (ML.members || []) : [];
     members = ids.length;
-    if (ids.length) { const cols = memberColors(ids.length), op = +tone("member-line-opacity"); ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: ML.cols["members:" + id] || [], color: cols[j], w: 1, op, under: true })); }
+    if (ids.length) { const cols = memberColors(ids.length), op = +tone("context-line-opacity"); ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: ML.cols["members:" + id] || [], color: cols[j], w: 1, op, under: true })); }
   }
   const price = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" } : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   price.log = !!inst.synth;                        // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
@@ -8051,7 +8041,7 @@ need("the treemap", () => {                        // THE TREEMAP'S NEED: every 
   asking("map");
   try {
     const { i, set } = F;
-    if (set !== "sp500" && !setMembers(set, i)) { return; }   // the universe's membership first: no values are asked for the wrong set
+    if (set !== "sp500") { const sm = setMembers(set, i); if (!sm || sm.err) { return; } }   // the universe's membership first: no values are asked for the wrong set, nor for a membership that failed
     for (const f of mapFits(F)) { fitAsk(...f); }
     if (F.gmode === "super") { superGet(set, F.superB, F.superWin, F.superRes); }
     if (F.rankMode) { rankingGet(set, F.si, F.sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes); }
@@ -8133,9 +8123,10 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   const at = paneLabel("map", i) || "?", whys = [];
   let uni = stocks;
   if (set !== "sp500") {
-    const em = setMembersAt(set, i);
-    if (!em) { return { wait: { whys: ["the " + set + " universe's membership @ " + at], err: false } }; }
-    uni = em;
+    const em = setMembersAt(set, i), what = "the " + set + " universe's membership @ " + at;
+    if (em && em.err && !em.transient) { return { wait: { whys: [what], err: false, refused: [what] } }; }   // refused: the server's words on the line above the map
+    if (!em || em.err) { return { wait: { whys: [what], err: em ? "failed" : false } }; }   // on its way, or failed and asked again - never drawn as no stocks
+    uni = em.members;
   }
   const rankR = F.rankMode ? rankingAt(set, F.si, sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes) : null;
   const superR = gmode === "super" ? superAt(set, F.superB, F.superWin, F.superRes) : null;
