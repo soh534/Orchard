@@ -1068,7 +1068,9 @@ class _ClientIO:
 def _wire(msg):
     """THE WIRE LOG (2026-10-02, the verify instance only - the gate's suite target): one line per request and per connection's end,
     so an intermittent \"Failed to fetch\" in the suite names its mechanism - did the request arrive, how long did it take, who
-    closed the connection."""
+    closed the connection. A REQUEST'S TIME BEGINS AT ITS ARRIVAL: on a kept connection the wait for the next request is the page's
+    silence, not the request's work - read as one number, a page that asked nothing for a minute read as a request that took a minute
+    and a server that answered nothing; the line says the request's own time and, apart, the idle wait before it."""
     sys.stderr.write("%s.%03d [wire] %s\n" % (time.strftime("%H:%M:%S"), int(time.time() * 1000) % 1000, msg))
     sys.stderr.flush()
 
@@ -1347,6 +1349,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
               "the browser closed it (end of file)" if self._eof else "closed after the last request - its line says why"))
 
     def parse_request(self):
+        self._arrived = time.perf_counter()                            # the request line is in: its arrival (the wire log's time begins here)
         ok = super().parse_request()
         self._ask0 = (time.perf_counter(), time.thread_time())        # the ask begins here: a kept connection's wait for its next request is no ask's
         self._ask_waits = {}
@@ -1412,14 +1415,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _one_request(self):
         if not _VERIFY:
             return super().handle_one_request()
-        self._code = None; self._why_close = None; self._said = None; t0 = time.perf_counter(); sent0 = self.wfile.sent
+        self._code = None; self._why_close = None; self._said = None; self._arrived = None; t0 = time.perf_counter(); sent0 = self.wfile.sent
         super().handle_one_request()
         if not self.raw_requestline:
             self._eof = True
             return
         self._nreq += 1
-        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s%s" % (self.client_address[1], self._nreq, self.command, self.path[:140], self._code,
-              self.wfile.sent - sent0, (time.perf_counter() - t0) * 1000,
+        came = self._arrived if self._arrived is not None else t0          # a request refused before it was parsed (a line too long) is timed from the wait's start
+        idle = came - t0                                                 # the connection kept idle before this request arrived: the page's silence, said apart
+        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s%s%s" % (self.client_address[1], self._nreq, self.command, self.path[:140], self._code,
+              self.wfile.sent - sent0, (time.perf_counter() - came) * 1000, (" after %.1f s idle" % idle) if idle >= 1.0 else "",
               (" SAID %s" % self._said) if self._said else "",                 # a refusal's own words (a 400 or a 500): the log is where a red gate is read
               (" CLOSE (%s)" % (self._why_close or "asked by the request: Connection: %s" % (self.headers.get("Connection") if self.headers else "?"))) if self.close_connection else ""))
 
@@ -3617,6 +3622,28 @@ def _selftest():
         code == 500 and "ConnectionResetError" in body and "own call dropped" in body and "Traceback" in cap.getvalue() and after == 204 and srv2.accepted == 1,
         str((code, body[:120], after, srv2.accepted, cap.getvalue()[-160:])))
     c2.close(); srv2.shutdown(); srv2.server_close()
+    # A REQUEST'S TIME BEGINS AT ITS ARRIVAL: on a kept connection idle 1.5 s between two pings, the second's wire line says its own time
+    # (a ping's few milliseconds) and the idle wait before it apart - never the wait as the request's time
+    was_v4 = globals()["_VERIFY"]
+    globals()["_VERIFY"] = True
+    srv4 = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=srv4.serve_forever, daemon=True).start()
+    c4 = http.client.HTTPConnection("127.0.0.1", srv4.server_address[1], timeout=10)
+    sys.stderr = cap4 = io.StringIO()
+    try:
+        c4.request("GET", "/ping")
+        r = c4.getresponse(); r.read()
+        time.sleep(1.5)
+        c4.request("GET", "/ping")
+        r = c4.getresponse(); r.read()
+    finally:
+        sys.stderr = err_was
+        globals()["_VERIFY"] = was_v4
+    c4.close(); srv4.shutdown(); srv4.server_close()
+    second = [ln for ln in cap4.getvalue().splitlines() if "#2 GET /ping" in ln]
+    m4 = re.search(r"-> 204 \d+B (\d+)ms after ([\d.]+) s idle", second[0]) if second else None
+    chk("A REQUEST'S TIME BEGINS AT ITS ARRIVAL: on a kept connection idle 1.5 s, the next request's wire line says its own time and the idle wait before it apart",
+        m4 is not None and int(m4.group(1)) < 500 and float(m4.group(2)) >= 1.4 and srv4.accepted == 1, (second, srv4.accepted))
     # the browser leaving is named at its own connection - _ClientGone - and only that is swallowed
     class _Broken:
         closed = False
