@@ -505,7 +505,9 @@
   .grp { display: flex; gap: 6px; align-items: center; }
   .grp label { color: var(--ink-3); }
   .grp.sep { border-left: 1px solid var(--border-2); padding-left: 16px; }
-  #status { margin-left: auto; min-width: 72px; flex: 1 1 0; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* ONE LINE, ALWAYS (a search's note wrapped the header bar, the treemap's canvas shrank a row, the next full render re-laid the tiles into it and the note's expiry moved them back): the frame's words never resize the stage - the progress bar's own law, now the whole line's; the full line rides the title on hover */
+  #status, #dataStatus { height: 1lh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE FRAME'S WORDS NEVER RESIZE THE STAGE: a slot of the header that says something passing - words, a job's bar, the data's freshness - is one line tall whatever it holds, so the header, and every pane under it, keeps its height while asks come and go; the full line rides the title on hover */
+  #status { margin-left: auto; min-width: 72px; flex: 1 1 0; display: block; }
+  #dataStatus { display: inline-block; vertical-align: middle; }
   select, button { background: var(--control); color: var(--ink); border: 1px solid var(--control-line);
                    border-radius: 5px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
@@ -2248,6 +2250,10 @@ function _slotsShown() {                           // how many slots the window 
   return AUTO_CANDLES;
 }
 function _liveEnded(bv, nb) { return nb >= bv.n - 1 && !!bv.newest; }   // the newest candle on screen (the reply says its last candle is the newest): the window is live
+function candleSlot(S, t) {                        // A CANDLE'S PLACE IS ITS OWN MOMENT'S: the slot that holds its start - begun at or before it, ended after it - or none (-1). A candle the page's slots hold no place for (past the last, in a gap) takes no other candle's slot: it waits for the edge, which lays the slot it falls in
+  const k = slotIx(S, t);
+  return S.n && S.starts[k] <= t && t < S.ends[k] ? k : -1;
+}
 function slotIx(S, ms) {                           // the slot of a size holding a moment: the last slot starting at or before it (the first slot before the first)
   let lo = 0, hi = S.n - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (S.starts[m] <= ms) { lo = m; } else { hi = m - 1; } }
@@ -3586,8 +3592,8 @@ function barsOver(cd, S, k0, k1) {
   const candles = new Array(n).fill(null), ci = new Int32Array(n).fill(-1), sk = new Int32Array(cs.length).fill(-1);
   let misplaced = 0;
   for (let j = 0; j < cs.length; j++) {
-    const kk = cs[j], k = slotIx(S, kk.t) - k0;
-    if (k < 0 || k >= n || kk.t < S.starts[0]) { continue; }     // begun outside this span
+    const kk = cs[j], own = candleSlot(S, kk.t), k = own - k0;
+    if (own < 0 || k < 0 || k >= n) { continue; }                // in no slot the page holds, or begun outside this span
     if (starts[k] !== kk.t) { misplaced++; }                     // a candle begun inside a slot, not at its start: the cut and the candle disagree (the suite counts these; the slot holding it draws it)
     candles[k] = kk; ci[k] = j; sk[j] = k;
     o[k] = kk.o; h[k] = kk.h; l[k] = kk.l; c[k] = kk.c; v[k] = kk.v; vw[k] = kk.vw;
