@@ -562,10 +562,9 @@ def cmf_of(h, l, c, v):
 
 class CMFFINE:
     """CMF over N candles with the money flow attributed at 1-MINUTE resolution: each candle brings its
-    (mfv, lit) minute sums (candles.py attaches them: intraday from the bucket's minutes, daily family
-    from session_flow); the window rolls over the last N CANDLES (a candle without minutes counts as
-    0 flow, like the browser's cmfFineSeries/cmfFineFromFlow); defined once N candles are in, CMF's rule,
-    and Σ lit > 0."""
+    (mfv, lit) minute sums (the accessor's flow columns: its own minutes, at any size); the window rolls
+    over the last N CANDLES (a candle without minutes counts as 0 flow); defined once N candles are in,
+    CMF's rule, and Σ lit > 0."""
     def __init__(self, n):
         self.n, self.q = n, []
 
@@ -1943,7 +1942,7 @@ def basket_rects(rects, cands, members):
 
 
 # ---------------------------------------------------------------- the service ---------------------
-NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sums (mfv, lit): intraday candles carry them; daily-family candles get them from session_flow for the requested day range only (a cold multi-month fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
+NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sums (mfv, lit): each candle's own minutes (the accessor's flow columns, at any size; cold minute months a long fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
 
 
