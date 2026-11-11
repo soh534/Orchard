@@ -1109,6 +1109,24 @@
     }
     log(ok, NAME, note);
   });
+  // A PERIOD IS ONE PRESS: the window the page opens on is its default period pressed as its button presses it, so the period lit is the
+  // window shown - read from the page's own opening window (the suite's page opens with no view kept) against a press of the same button.
+  await step("a period lit at the page's opening is the window its button lays: the default period is the slot under way and its whole units before it, as a press of that button", async () => {
+    const viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      const B0 = window.__bootWindow ? await window.__bootWindow : null;
+      if (!B0 || B0.a == null) { throw new Error("the page opened on a view it kept: no default window to read"); }
+      _dockOpen.chart = true; paint();
+      click(periodBtn(DEFAULT_PERIOD)); paint();
+      const pressed = await until(() => lenIs(DEFAULT_PERIOD), 20000);
+      const lit = [...$("stockPeriod").querySelectorAll("button.on")].map(b => b.dataset.back).join(",");
+      ok = pressed && view.a === B0.a && view.res === B0.res && view.period === DEFAULT_PERIOD && lit === DEFAULT_PERIOD;
+      note = "the opening window " + nyLabel(B0.a) + " at " + B0.res + " (" + B0.n + " slots) · " + DEFAULT_PERIOD + " pressed: " + (view.a != null ? nyLabel(view.a) : "none") + " at " + view.res + " · lit " + lit;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { setView(viewWas, true); paint(); }
+    log(ok, "a period lit at the page's opening is the window its button lays: the default period is the slot under way and its whole units before it, as a press of that button", note);
+  });
   // ONE SIZING RULE FOR EVERY CHART BLOCK: a stacked name's block is the single chart's construction - the chart area's own height shared
   // among its panes by the same weights and floors, the same border between every pane, its weights keyed by its layout as the single
   // chart keys them. Known by construction: AAPL's single chart alone with an RSI pane is the layout of every sector row with the same
@@ -6761,7 +6779,7 @@
   // rows are the rules that made its legs, each caption the name and its rules' side. Nothing stands above the first row. A pair of a set
   // reads one line and one average, drawn under both its names, each saying its own side. Known by construction from the runs
   // themselves - their legs, their reads - and the window the step lays.
-  await step("the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; a click on a name leaves the stack", async () => {
+  await step("the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; each count says what it counts; a click on a name leaves the stack", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
     const FRONT = "research · the frontier, exit on qqq sleeves, no ibs", PAIR = "researcher: spy/spdn pair, sma 50", pickWas = $("strategy").value, mergeWas = _stripMerge;
     let ok = false, note = "";
@@ -6833,9 +6851,14 @@
       }
       const lanesOk = rows.every(r => r.lanes === r.want), boxesOk = rows.every(r => r.boxes > 0 && r.matched === r.boxes), holdsOk = rows.every(r => r.holds === 0), readsOk = rows.every(r => r.saidOk) && rows.some(r => r.wids);
       const aboveOk = nothingAbove(order);
+      // A COUNT SAYS WHAT IT COUNTS: the stack's, the names traded in this window; the Strategy pane's, the names its run holds at its last candle's end, with that moment
+      const EP = btModel.value.E, hEnd = EP.bt.held[EP.bt.b], nEnd = hEnd && typeof hEnd === "object" ? Object.keys(hEnd).length : 0, atEnd = nyLabel(EP.bt.ends[EP.bt.ends.length - 1]);
+      const wantPane = nEnd ? nEnd + " names held at " + atEnd : "CASH at " + atEnd, wantStack = order.length + " names traded in this window";
+      const countsOk = $("sideHead").textContent.includes(wantPane) && $("stockRange").textContent.includes(wantStack);
       note = "stacked by the pick " + stacked + " · " + FRONT + ": rows " + order.map(tickerOf).join(", ") + " (held in the window, first entered: " + want.map(tickerOf).join(", ") + "; held only outside it: " + gone.map(tickerOf).join(", ") + ": " + rowsOk + ") · drawn " + seen + (seen ? "" : seeSaid)
         + " · " + rows.map(r => r.tk + ": lanes " + r.lanes + " (the sleeves that held it there " + r.want + "), " + r.matched + "/" + r.boxes + " boxes' bands their gain, holds " + r.holds + ", reads " + r.ids + " (its rules' " + r.wids + ") saying " + r.said + (r.saidOk ? "" : " (want " + r.wsaid + ")")).join(" · ")
-        + (bad.length ? " · WRONG " + bad.slice(0, 4).join("; ") : "") + " · nothing above a row's header " + aboveOk;
+        + (bad.length ? " · WRONG " + bad.slice(0, 4).join("; ") : "") + " · nothing above a row's header " + aboveOk
+        + " · the counts say '" + wantPane + "' and '" + wantStack + "' " + countsOk + (countsOk ? "" : " (the pane's head: " + $("sideHead").textContent.slice(0, 120) + " · the range line: " + $("stockRange").textContent.slice(0, 140) + ")");
       // EVERY PAIR OF A SET: one line and one average, under both its names
       const CP = await pick(PAIR), byP = heldIn(CP), orderP = chartListModel.value.ordered, WP = Object.fromEntries(orderP.map(tk => [tk, wantReads(CP, tk, byP.get(tk) || [])]));
       const landedP = b => { const tk = b._ch && b._ch.t, D = readsDrawn(tk); return !!tk && Object.keys(WP[tk] || {}).length > 0 && Object.keys(WP[tk]).every(id => D[id] && D[id].data.length === WP[tk][id].lines); };
@@ -6851,11 +6874,11 @@
       await until(() => { paint(); hdr2 = orderP[1] ? chartObj(orderP[1]).hdr.querySelector("b[data-tk]") : null; return !!hdr2; }, 15000);
       if (hdr2) { hdr2.click(); flush(); }
       const left = !!hdr2 && stackMode === "" && selectedTicker === orderP[1];
-      ok = stacked && rowsOk && seen && lanesOk && boxesOk && holdsOk && readsOk && aboveOk && seenP && pairOk && aboveP && left;
+      ok = stacked && rowsOk && seen && lanesOk && boxesOk && holdsOk && readsOk && aboveOk && countsOk && seenP && pairOk && aboveP && left;
       note += " · a click on " + (orderP[1] ? tickerOf(orderP[1]) : "a second row (none)") + " left the stack " + left;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await back(); }
-    log(ok, "the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; a click on a name leaves the stack", note);
+    log(ok, "the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; each count says what it counts; a click on a name leaves the stack", note);
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
