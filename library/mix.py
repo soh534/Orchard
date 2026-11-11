@@ -188,6 +188,22 @@ def _weights(h):
     return {k: float(x) for k, x in h.items()}
 
 
+def sleeve_legs(G, sleeves, a, b):
+    """THE MIX'S LEGS inside the grid's candles a..b: every sleeve's trades held in the window (trades.in_window over its account), each
+    naming its sleeve and the rule whose reads decided it (reads_of's rows say the same place), in the order they were entered, the
+    sleeves' order breaking a tie. `sleeves` = [{name, acct, rules}] - what the pane's run and a chart's trades both list."""
+    import strategy as S
+    legs = []
+    for sl in sleeves:
+        acct = sl["acct"]
+        for x in T.in_window(acct["trades"], acct["closes"], acct["value"], a, b):
+            L = S._leg(G, x["trade"], a)
+            L["sleeve"] = sl["name"]
+            L["rule"] = sl["rules"][L["ticker"]]
+            legs.append(L)
+    return [legs[i] for i in sorted(range(len(legs)), key=lambda i: (legs[i]["inIdx"], i))]
+
+
 def combine(G, sleeves, a, b, reset, borrowing):
     """THE MIX OVER ITS SLEEVES' BOOKS on the grid's candles a..b: `sleeves` = [{name, allocation, acct (strategy.account's reply through
     b), rules (each name the sleeve held -> the place among its rules of the rule that held it)}]. -> (bt (held / eq / legs / a / b /
@@ -248,18 +264,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
             own[k] = (V[s][k] / v_a) if (v_a and V[s][k] is not None) else None
         paths_.append({"name": sleeves[s]["name"], "allocation": allocs[s], "eq": own, "money": [None if eq[k] is None else (vals[s][k] / eq[k] if vals[s][k] is not None else None) for k in range(N)]})
     # the legs: every sleeve's trades inside the window, each with its sleeve
-    legs, win_by = [], []
-    for s in range(n_s):
-        acct = sleeves[s]["acct"]
-        win = T.in_window(acct["trades"], acct["closes"], acct["value"], a, b)
-        win_by.append(win)
-        for x in win:
-            L = S._leg(G, x["trade"], a)
-            L["sleeve"] = sleeves[s]["name"]
-            L["rule"] = sleeves[s]["rules"][L["ticker"]]          # the rule whose reads decided it (reads_of's rows say the same place)
-            legs.append(L)
-    order = sorted(range(len(legs)), key=lambda i: (legs[i]["inIdx"], i))
-    legs = [legs[i] for i in order]
+    legs = sleeve_legs(G, sleeves, a, b)
     leg_at = {}                                                   # (sleeve, ticker, entry candle, entry price) -> the first leg with that key (one lookup per trade, never a search over every leg)
     for i, L in enumerate(legs):
         leg_at.setdefault((L["sleeve"], L["ticker"], L["inIdx"], L["inPrice"]), i)
@@ -464,6 +469,12 @@ def run(cfg):
         raise ValueError("the window holds no whole candle of %s" % XT.words(res))
     ab, bb = S.window_on(Gb, int(starts[a]), int(ends[b])) if cfg["view"] == "chart" else (int(np.searchsorted(Gb["ends"], t0, side="left")), int(np.searchsorted(Gb["ends"], t1, side="right")) - 1)   # the pane's window: from its own close at t0 to its own close at t1 (2026-11-07)
     cut = t1
+    words = {}                                                               # what the run calls an instrument that is not a security (a lifelong cluster by its cluster)
+    for _sl, c_, books, _h, _o in runs:
+        if S._lineage_lines(c_) is not None:
+            words.update(S.instrument_words(c_, books))
+    head = {"mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"]} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"], "pairs": "pairs" in M},
+            "reads": reads_of(M, of_mix)}
     notes = []
     sleeves = []
     for sl in of_mix:
@@ -471,11 +482,16 @@ def run(cfg):
         books = [(tk, [f for f in fills if f["t_end"] <= cut]) for _s, _c, bks, _h, _o in mine for tk, fills in bks]
         acct = S.account(Gb, books, bb, sl["shares"] or S._shares_of(mine[0][1]))
         sleeves.append({"name": sl["name"], "allocation": float(sl["allocation"]), "acct": acct, "rules": rules_holding(sl["name"], [bks for _s, _c, bks, _h, _o in mine])})
+        if cfg["view"] == "chart":
+            continue                                                         # a chart's trades: the sleeve's account, nothing of the pane's record
         for _s, _c, _b, halted, _o in mine:
             if halted and halted["at"] <= cut:
                 notes.append("%s: the engine stopped at %s: %s" % (sl["name"], XT.wall(halted["at"]), halted["why"]))
         if acct.get("skipped"):
             notes.append("%s: %d signals not taken: no free slot (up to %d names, 1/%d each)" % (sl["name"], acct["skipped"], acct["slots"], acct["slots"]))
+    if cfg["view"] == "chart":                                               # A CHART'S RUN CARRIES WHAT A CHART DRAWS: every sleeve's trades inside the window by their moments, the record per candle the pane's
+        legs = S.by_moments(sleeve_legs(Gb, sleeves, ab, bb))
+        return dict(head, bt={"legs": legs}, res=res, t0=t0 // 1_000_000, t1=t1 // 1_000_000, names=S.run_names(legs, words, [spy] if spy else []))
     bt, ledger, extra = combine(Gb, sleeves, ab, bb, M["reset"], float(M["borrowing"]))
     Nb = len(Gb["starts"])
     benchEq, a0 = S.held_outright(Gb, spy, ab, bb) if spy else ([None] * Nb, None)
@@ -497,14 +513,8 @@ def run(cfg):
     out["interest"] = bt["interest"]
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
-    words = {}                                                               # what the run calls an instrument that is not a security (a lifelong cluster by its cluster)
-    for _sl, c_, books, _h, _o in runs:
-        if S._lineage_lines(c_) is not None:
-            words.update(S.instrument_words(c_, books))
-    return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
-            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else []),
-            "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"]} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"], "pairs": "pairs" in M},
-            "reads": reads_of(M, of_mix)}
+    return {**head, "bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
+            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else [])}
 
 
 # ---------------------------------------------------------------- rigs
@@ -541,6 +551,10 @@ def _selftest():
     chk("THE LEDGER WITH NO INTEREST: X's sale +0.2 (its whole allocation's move), Y open +0.12, realized + open = the curve, residual 0; every event and leg names its sleeve",
         abs(led0["realized"] - 0.2) < 1e-12 and abs(led0["openPnl"] - 0.12) < 1e-12 and abs(led0["resid"]) < 1e-12 and led0["interest"] == 0.0
         and all(e.get("sleeve") in ("A", "B") for e in led0["ev"]) and [L["sleeve"] for L in bt0["legs"]] == ["A", "B"] and [L["rule"] for L in bt0["legs"]] == [0, 0], (led0["realized"], led0["openPnl"], led0["resid"]))
+    legs_c = S.by_moments(sleeve_legs(G, sleeves, 0, 6))
+    chk("A CHART'S RUN CARRIES WHAT A CHART DRAWS: a mix's chart is answered with the legs the pane's run lists - each naming its sleeve and its rule, in the order they were entered - by their moments, no index into the book's candles",
+        legs_c == S.by_moments(bt0["legs"]) and [(L["sleeve"], L["ticker"], L["inT"]) for L in legs_c] == [("A", "X", int(starts[1]) // 1_000_000), ("B", "Y", int(starts[2]) // 1_000_000)]
+        and not any("inIdx" in L or "outIdx" in L for L in legs_c), legs_c)
     # borrowing 50 % a year, never reset: at candle 2 the positions are 1.1 + 1.0 = 2.1 against an equity of 1.0 at candle 1 -> interest 0.5 x dt x 1.1
     bt1, led1, _x = combine(G, sleeves, 0, 6, NEVER, 0.5)
     yr = 365.25 * 86400 * 1e9

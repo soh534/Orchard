@@ -875,13 +875,28 @@ def backtest(G, cfg, books, a, b, bench=None):
     for i in range(b + 1, N):
         held[i] = held[b]
     benchEq, a0 = held_outright(G, bench, a, b) if bench else ([None] * N, None)
-    legs = [_leg(G, x["trade"], a) for x in T.in_window(acct["trades"], acct["closes"], val, a, b)]
-    if _shares_of(cfg) == "chosen":
-        for leg, x in zip(legs, T.in_window(acct["trades"], acct["closes"], val, a, b)):
-            leg.update(share=x["trade"]["share"], added=100 * (sum(r_ for _p, r_ in x["parts"]) + (x["open"] or 0.0)))
+    legs = book_legs(G, acct, a, b, _shares_of(cfg))
     bt = {"held": held, "eq": eq, "benchEq": benchEq, "PF": "px", "dd": drawdown_tracks(G, eq, a, b), "ddBench": drawdown_tracks(G, benchEq, a0, b) if a0 is not None else None,
           "legs": legs, "basket": bool(strat.get("basket")), "a": a, "b": b, "benchStart": a0}
     return bt, acct
+
+
+def book_legs(G, acct, a, b, shares):
+    """A BOOK'S LEGS inside the grid's candles a..b (trades.in_window over the book's account), each as the pane and a chart list it
+    (_leg); a book at chosen shares adds each row's number (2026-11-05): what the trade added to the whole, in points of the
+    book's gain over the window (the ledger's own reckoning), and the share it held."""
+    win = T.in_window(acct["trades"], acct["closes"], acct["value"], a, b)
+    legs = [_leg(G, x["trade"], a) for x in win]
+    if shares == "chosen":
+        for leg, x in zip(legs, win):
+            leg.update(share=x["trade"]["share"], added=100 * (sum(r_ for _p, r_ in x["parts"]) + (x["open"] or 0.0)))
+    return legs
+
+
+def by_moments(legs):
+    """A CHART'S LEGS ARE THEIR MOMENTS: a leg as a chart draws it - its fills' moments and prices, never an index into the book's candles,
+    which no chart holds."""
+    return [{k: (v if k != "parts" else [{kk: vv for kk, vv in p.items() if kk != "outIdx"} for p in v]) for k, v in L.items() if k not in ("inIdx", "outIdx")} for L in legs]
 
 
 def ledger(G, bt, acct):
@@ -1043,6 +1058,11 @@ def run(cfg):
         ab, bb = int(np.searchsorted(Gb["ends"], cfg["t0"], side="left")), int(np.searchsorted(Gb["ends"], cfg["t1"], side="right")) - 1
     cut = int(cfg["t1"])
     books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
+    lifelong = _lineage_lines(cfg) is not None
+    if cfg["view"] == "chart":                                     # A CHART'S RUN CARRIES WHAT A CHART DRAWS: its trades by their moments and what names them - the record per candle is the pane's
+        legs = by_moments(book_legs(Gb, account(Gb, books, bb, _shares_of(cfg)), ab, bb, _shares_of(cfg)))
+        return {"bt": {"legs": legs}, "res": cfg["res"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000,
+                "names": run_names(legs, instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())}
     notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
     bt, acct = backtest(Gb, cfg, books, ab, bb, bench=bench)
     if acct.get("skipped"):
@@ -1065,7 +1085,6 @@ def run(cfg):
     reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "res": cfg["res"],
              "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
     reply["instruments"] = by_instrument(out["legs"], led["pnl"])
-    lifelong = _lineage_lines(cfg) is not None
     reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())
     if lifelong:
         reply["clustering"] = _lineage_clustering(cfg)
@@ -1366,6 +1385,13 @@ def _selftest():
             rk(spec_d, DAY_) == rk(spec_d, MO_) and rk(spec_u, DAY_) != rk(spec_u, MO_) and reads_key({"strategy": "netflow", "res": MO_}) == MO_, (rk(spec_d, DAY_), rk(spec_d, MO_), rk(spec_u, DAY_), rk(spec_u, MO_)))
         btI, _l = view(btB, G, G, None)
         chk("the same candles over the same span: the view is the record itself", btI["eq"] == btB["eq"] and btI["legs"] == btB["legs"] and (btI["a"], btI["b"]) == (btB["a"], btB["b"]))
+        books_c = [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])]
+        chart_l = {sh_: by_moments(book_legs(G, account(G, books_c, N - 1, sh_), 0, N - 1, sh_)) for sh_ in ("one", ("slots", 2))}
+        pane_l = {sh_: by_moments(view(backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": "r" if sh_ != "one" else ""}, books_c, 0, N - 1, bench="X")[0], G, Gv_, None)[0]["legs"]) for sh_ in ("one",)}
+        chk("A CHART'S RUN CARRIES WHAT A CHART DRAWS: the legs a chart is answered with are the pane's record's legs read at the chart's candles, by their moments - fills, prices, gains, why - "
+            "and carry no index into the book's candles, which no chart holds; one book and a book of slots alike",
+            chart_l["one"] == pane_l["one"] and len(chart_l["one"]) == 2 and chart_l[("slots", 2)] == chart_l["one"]
+            and not any(k_ in L_ for L_ in chart_l["one"] for k_ in ("inIdx", "outIdx")), (chart_l["one"], pane_l["one"]))
         st2 = np.arange(6, N, 3, dtype=np.int64) * 10 ** 9
         Gv2 = {"starts": st2, "ends": st2 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(6, N, 3)]}, "o": {"X": [px[k] for k in range(6, N, 3)]}}   # a chart of two candles over the book's last six
         btH, acH = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(4, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 6, N - 1, bench="X")
