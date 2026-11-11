@@ -2229,30 +2229,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": _said_of(e)}}).encode()
             self._reply(body, code=200)
             return
-        # A consistent universe SLICE from the ONE dataset. The dataset stores facts
-        # (raw prices + in_sp); the FILTER (sp500 | expanded | full, at any dollar-volume
-        # floor) is computed + cached HERE, invalidated when the dataset file changes.
-        if self.path.startswith("/universe"):
-            from urllib.parse import urlparse, parse_qs
-            import dataset_query, derivations
-            q = parse_qs(urlparse(self.path).query)
-            kind = (q.get("set") or ["sp500"])[0]
-            floor = float((q.get("floor") or ["50000000"])[0])
-            job = (q.get("job") or [None])[0]                          # client job id: report the cold slice's mask-build to /progress so the download bar fills during time-to-first-byte
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
-            try:
-                body = dataset_query.slice_universe(kind, floor, progress=prog)
-            except Exception as e:
-                self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
-                return
-            finally:
-                derivations._progdone(job)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
         # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
         # shows is served: /candles, /derive, /backtest, ...). /members?set=sp500|expanded[&floor=] -> the
         # kept data's life + every record in the universe on at least one trading day (identity facts: t, name, sector +
@@ -2299,26 +2275,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
                 return
             self._reply(body, code=200)
-            return
-        # RAW named series (benchmarks SPY/RSP, on-demand names) — raw facts straight from the
-        # dataset, unmasked, NOT part of any universe. Same compact wire as /universe. The browser
-        # no longer decodes this (it holds no price arrays); it feeds the parity harness's JS oracles.
-        # /series?tickers=SPY,RSP
-        if self.path.startswith("/series"):
-            from urllib.parse import urlparse, parse_qs
-            import dataset_query
-            q = parse_qs(urlparse(self.path).query)
-            tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
-            try:
-                body = dataset_query.slice_names(tickers)
-            except Exception as e:
-                self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
             return
         # THE candle service: OHLCV+vw at ANY resolution, from the ONE binary source (dataset.bin daily,
         # unmasked full history; the minute store intraday) via one bucketer. The browser asks for a res and

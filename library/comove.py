@@ -1,7 +1,7 @@
 """The CO-MOVE STRUCTURE and the OWN-MOVES lenses, server-side ([[server-computes-client-renders]]).
 
 Ported, line for line and bit-exact, from the browser's JS (deleted from viz/index.html 2026-08-18 after the
-in-page parity harness matched every value; the recorded fixture in viz/parity.js "comove/own" pins them now):
+in-page parity harness matched every value):
   (2026-09-04: the residual-correlation structure, its broad/tight/community cuts, the vintage grid and the
   lenses built on them were RETIRED - one clustering algorithm remains, the world tree below. The lines that
   follow describe the retired parts' history and stay as the record of what the ports were checked against.)
