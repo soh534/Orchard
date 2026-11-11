@@ -3839,7 +3839,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     }
     for (const tr of opts.trades) {                  // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);   // flip closes — the rect IS the P&L as a shape. Fill UNDER the candles (they stay readable);
-    if (a2 > b2 || tr.p0 == null || tr.p1 == null || tr.stripOnly) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
+    if (a2 > b2 || tr.p0 == null || tr.p1 == null) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
     const known = tr.pct != null, gain = known && tr.pct >= 0, tc = !known ? tone("ink-5") : gain ? tone("up") : tone("down"), isShort = tr.side === "short" || tr.short === true;   // fill color follows the served gain (a short's pct is its gain); an unknown gain is grey; a short box is hatched
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
@@ -3870,12 +3870,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         const bx = x(st.a2) - _slot / 2, bw = Math.max(1, x(st.b2) - x(st.a2) + _slot), by = top0 + pitch * rowOf.get(key);
         svg.append("rect").attr("class", "tstrip").attr("data-src", key).attr("data-pct", st.pct).attr("data-n", st.n).attr("x", bx).attr("width", bw).attr("y", by).attr("height", 4)
           .attr("fill", st.pct >= 0 ? tone("up") : tone("down")).attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).attr("data-tip", key);   // its source named when hovered (sourceLabel)
-        const held = [...new Set(opts.trades.filter(tr => (tr.row || "") === key && tr.a <= st.b2 && tr.b >= st.a2).map(tr => tr.who || ""))];   // what this band of the row held: another name's, said
-        _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw, who: held.length === 1 && held[0] ? held[0] : null });   // drawn on the top layer below, where the band is wide enough for the text
+        _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
       if (R || list0.state !== "ok") {
         const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? (R.added != null ? R.added : R.total) : null, none = known && !onWay && tot == null;
-        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : R && R.atOnce > 1 ? "held by " + R.atOnce + " " + (key === "strategy" ? opts.stripWord + " at once; the whole is in the Strategy pane" : "trades at once") : list0.ofBoard ? "its part of the whole is in the Strategy pane" : none ? "no trades here" : R && R.added != null ? (tot >= 0 ? "+" : "") + tot.toFixed(1) + " points" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
+        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : R && R.atOnce > 1 ? "held by " + R.atOnce + " trades at once" : list0.ofBoard ? "its part of the whole is in the Strategy pane" : none ? "no trades here" : R && R.added != null ? (tot >= 0 ? "+" : "") + tot.toFixed(1) + " points" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
         _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: top0 + pitch * rowOf.get(key) - 2 });
       }
     }
@@ -3997,7 +3996,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   } }
   if (opts.trades) { for (const tr of opts.trades) {   // the trade's % — TOP layer so candles can never hide the outcome; the rect itself was drawn under them
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
-    if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null || tr.stripOnly) { continue; }   // a trade with no known gain carries no number; another name's leg has its number in the strip
+    if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null) { continue; }   // a trade with no known gain carries no number
     if (x(b2) - x(a2) < 26) { continue; }              // a trade too narrow on screen: the rect still shows, the number waits for zoom
     const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
     const parts = [tr.share != null ? shareWords(tr.share) : (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
@@ -4041,7 +4040,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         .text(lb.txt);
     }
     for (const lb of _stripLbls.filter(l2 => !l2.total).sort((p2, q2) => p2.key < q2.key ? -1 : p2.key > q2.key ? 1 : p2.cx - q2.cx)) {
-      const txt = (lb.who ? "holds " + lb.who + " " : "") + (lb.pct >= 0 ? "+" : "") + lb.pct.toFixed(1) + "%", tw = txt.length * 5.4, rightLim = (totLeft.has(lb.key) ? totLeft.get(lb.key) - 4 : W0 - pr), cx = Math.min(Math.max(lb.cx, pl + tw / 2), rightLim - tw / 2);   // kept inside the pane at its edges, and short of the row's total
+      const txt = (lb.pct >= 0 ? "+" : "") + lb.pct.toFixed(1) + "%", tw = txt.length * 5.4, rightLim = (totLeft.has(lb.key) ? totLeft.get(lb.key) - 4 : W0 - pr), cx = Math.min(Math.max(lb.cx, pl + tw / 2), rightLim - tw / 2);   // kept inside the pane at its edges, and short of the row's total
       if (cx - tw / 2 < (lastRight.has(lb.key) ? lastRight.get(lb.key) : -Infinity) + 2) { continue; }
       lastRight.set(lb.key, cx + tw / 2);
       svg.append("text").attr("class", "tstripLbl").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", cx).attr("y", lb.y).attr("text-anchor", "middle")
@@ -4284,7 +4283,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
         if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null || tr.pct == null) { continue; }
         const tp = tr.pct;
-        html += `<br><span style="color:${tp >= 0 ? tone("up") : tone("down")}">${tr.who ? tr.sleeve + " holds " + tr.who + ": " : tr.sleeve ? tr.sleeve + ": " : ""}${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : tr.memo ? "entered at the memo level " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
+        html += `<br><span style="color:${tp >= 0 ? tone("up") : tone("down")}">${tr.sleeve ? tr.sleeve + ": " : ""}${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : tr.memo ? "entered at the memo level " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
           + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
           + (tr.cl != null && tr.cl >= 0.05 ? ` · against entry −${tr.cl.toFixed(1)}%` : "")
           + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? ` · ${tr.members} names at the close` : "") + `</span>`;
@@ -4620,9 +4619,9 @@ uiView("the stack buttons", () => ({ clu: mapKind() === "flat" || mapLife() || s
 // derivations move server-side — and is CLEARED here so nothing stale shows.
 function shareWords(x) { return +(x * 100).toFixed(x < 0.1 ? 1 : 0) + " %"; }   // a board's share as a person reads it, on its box and in the list (2026-11-05)
 function barHolding(bv, ms) { const k = _slotBegunBy(bv, ms); return (k >= 0 && ms < bv.ends[k]) ? k : -1; }   // the slot whose stretch [start, end) holds a moment (a leg's candle start): -1 before the first slot or past the last
-function tradesLayer(bv, legs, adds, others = [], mixS = []) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs carry their candles' moments (inT / outT); each lands on the bar whose stretch holds it (one rule at every size) -> ▲/▼ marks, outcome rects
+function tradesLayer(bv, legs, adds, mixS = []) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs carry their candles' moments (inT / outT); each lands on the bar whose stretch holds it (one rule at every size) -> ▲/▼ marks, outcome rects
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
-  if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length) && !others.length)) { return null; }
+  if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
   const at = ms => { const k = barHolding(bv, ms), g = _slotBegunBy(bv, ms); return k >= 0 || g < 0 || g + 1 >= bv.n ? k : g + 1; }, markers = [], vlines = [], trades = [];   // A MOMENT BETWEEN CANDLES LIES ON THE CANDLE AFTER IT (trades.candle_of's law; 2026-11-05, the board's rows short by each first trade: a carried leg's moment is its candle's on the book's own grid, which a chart of finer candles has between two of its own)
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
@@ -4635,11 +4634,6 @@ function tradesLayer(bv, legs, adds, others = [], mixS = []) {                //
     if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, tIn: L.inT, tOut: L.outT, p0: ownS && ai < 0 ? L.inPrice : lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.pct, why: L.why, short: !!L.short, sleeve: L.sleeve, share: L.share, added: L.added, ...(mixS.length ? { row: "sleeve" + mixS.indexOf(L.sleeve), sleeveCol: sleeveCol(mixS.indexOf(L.sleeve)) } : {}) }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: tone("long") }); } }
-  for (const L of others) {                        // A GAP IS NEVER SILENT (2026-11-06): while a mix holds another name, that leg lies in its sleeve's strip row on this chart, named and with its gain - never a box on this name's prices
-    const ai = at(L.inT), bi = at(L.outT), a0 = ai < 0 && _slotBegunBy(bv, L.inT) < 0 ? 0 : ai;
-    if (a0 < 0 || bi < 0 || L.inPrice == null || L.outPrice == null) { continue; }
-    trades.push({ a: a0, b: bi, p0: L.inPrice, p1: L.outPrice, pct: L.pct, why: L.why, short: !!L.short, sleeve: L.sleeve, row: "sleeve" + mixS.indexOf(L.sleeve), who: (_btMix.names || {})[L.ticker] || tickerOf(L.ticker), stripOnly: true });   // the name as the run's own reply calls it (strategy.run_names)
-  }
   return { markers, vlines, trades };
 }
 document.addEventListener("mouseover", e => {      // A STRIP SOURCE NAMED WHEN HOVERED (2026-11-01): its name read from the chips as they stand (sourceLabel), so a rule's words are no part of any drawing
@@ -4654,7 +4648,7 @@ function chartGone(ch) {                           // a chart no longer listed: 
   ch.view.dispose(); ch.cursor.dispose(); ch.box.remove(); _charts.delete(ch.t); delete _chartBox[ch.t];
 }
 function sourceLabel(key) {
-  if (/^sleeve\d+$/.test(key)) { return "sleeve \u00b7 " + ((_btMix && _btMix.sleeves[+key.slice(6)]) || ""); }   // a mix's sleeve row (2026-11-06)                        // A TRADE SOURCE'S NAME, READ WHEN IT IS SHOWN (2026-11-01): the strip's hover names its source from the chips as they stand - never baked into a drawing, so editing a rule's words redraws no chart
+  if (/^sleeve\d+$/.test(key)) { return (_btMix ? _btMix.word : "sleeve") + " \u00b7 " + ((_btMix && _btMix.sleeves[+key.slice(6)]) || ""); }   // a mix's account's lane: a sleeve, or a pair of a set                        // A TRADE SOURCE'S NAME, READ WHEN IT IS SHOWN (2026-11-01): the strip's hover names its source from the chips as they stand - never baked into a drawing, so editing a rule's words redraws no chart
   if (key === "strategy") { const sk = $("strategy").value, sd = activeInds.find(x => x.id === signalIndId); return "trades · " + (sk === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (stratOf(sk) || {}).label || sk); }
   const d = activeInds.find(x => "chip" + x.id === key);
   return d ? indLabel(d) : key;
@@ -4745,9 +4739,9 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
     P.ended = lead && before ? { tk: t, t: endMs } : null;
     return P;
   }
-  const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [], others = mixS.length && L.stack !== "traded" ? _btMix.all.filter(L => L.ticker !== runT) : [];   // another name's legs lie in a single chart's lanes (a gap is never silent); in the stack every traded name has its own row
+  const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [];
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
-    r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, others, mixS), bx));
+    r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, mixS), bx));
   return P;
 }
 function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {   // WHAT A CHART'S PANES PLOT (pure data, plotPane's options): the price pane's lines, candles, marks, trades, strip and profile; the volume pane's bars; each subpane's
@@ -4776,14 +4770,14 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   for (const d of activeInds) {
     if (d.hide) { continue; }
     if (d.key === "trades" && d.auto && panelOpen) {
-      const mS = _btMix ? _btMix.sleeves : [], by = btLegsShown.value, held = stack === "traded" ? new Set(((by && by.get(runKeyOf(t))) || []).map(L2 => L2.sleeve)) : null;   // in the stack of the names traded, a row's lanes are the sleeves that held its name in the window
-      if (mS.length) { mS.forEach((nm, i) => { if (!held || held.has(nm)) { rowsOf.push({ key: "sleeve" + i, col: sleeveCol(i) }); } }); } else { rowsOf.push({ key: "strategy", col: d.color }); }
-    }   // A MIX'S STRIP: a row a sleeve, in its colour - on a single chart every trade of the sleeve, this name's or another's
+      const mS = _btMix ? _btMix.sleeves : [], by = btLegsShown.value, held = new Set(((by && by.get(runKeyOf(t))) || []).map(L2 => L2.sleeve));   // A NAME'S CHART IS ITS ROW, on a single chart and in a stack alike: its lanes are the accounts that held this name in the window
+      if (mS.length) { mS.forEach((nm, i) => { if (held.has(nm)) { rowsOf.push({ key: "sleeve" + i, col: sleeveCol(i) }); } }); } else { rowsOf.push({ key: "strategy", col: d.color }); }
+    }   // A MIX'S STRIP: a lane an account (a sleeve, a pair of a set) that held this name in the window, in its colour and its panes' order, carrying this name's legs alone
     else if ((d.key === "swbreak" || d.key === "swturn" || d.key === "rule") && !d.on) { rowsOf.push({ key: "chip" + d.id, col: d.color, state: (!ind || ind.pending || !ind.landed) ? "working" : (ind.landed.get(d.id) || "working") }); }   // UNKNOWN IS NOT ZERO (2026-10-07): a run not landed yet is "working", never "no trades here"
   }
   if (trs.length || rowsOf.length) {
     const merge = _stripMerge !== false;
-    Object.assign(price, { trades: trs, stripMerge: merge, tradeRows: rowsOf, stripServed: stripFigs(stripGroups(trs, rowsOf, a, b), merge, t), stripWord: $("strategy").value.startsWith("mix:") ? mixWord($("strategy").value) : "trades" });   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the figures of what is on screen, the chart's held ones while they come
+    Object.assign(price, { trades: trs, stripMerge: merge, tradeRows: rowsOf, stripServed: stripFigs(stripGroups(trs, rowsOf, a, b), merge, t) });   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the figures of what is on screen, the chart's held ones while they come
   }
   if (ind && ind.bands && ind.bands.length) { price.bands = ind.bands; }   // a filled band between two served lines (Bollinger)
   if (ind && ind.shades && ind.shades.length) { price.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
@@ -8825,8 +8819,8 @@ const btLegs = (() => { let memoFor = null, memo = null; return derive(() => {  
   const bt = E.bt, legsBy = new Map(), addsBy = new Map();
   for (const L of bt.legs) { if (!legsBy.has(L.ticker)) { legsBy.set(L.ticker, []); } legsBy.get(L.ticker).push(L); }
   if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.price != null) { if (!addsBy.has(a2.tk)) { addsBy.set(a2.tk, []); } addsBy.get(a2.tk).push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
-  const sleeves = E.mix && !E.mix.pairs ? E.mix.sleeves.map(x => x.name) : [];   // a mix of saved strategies: its sleeves in order, a lane each (every pair of a set: the strategy's one lane)
-  memoFor = E; memo = markRaw({ sk: R.sk, legsBy, addsBy, all: bt.legs, sleeves, names: E.names || {}, readDs: readChipsOf(E.reads, E.mix ? E.mix.sleeves.map(x => x.name) : []) });
+  const sleeves = E.mix ? E.mix.sleeves.map(x => x.name) : [];   // a mix's accounts in order - its sleeves, or every pair of a set's pairs: a lane each, on a chart of a name it held in the window
+  memoFor = E; memo = markRaw({ sk: R.sk, legsBy, addsBy, all: bt.legs, sleeves, word: E.mix && E.mix.pairs ? "pair" : "sleeve", names: E.names || {}, readDs: readChipsOf(E.reads, E.mix ? E.mix.sleeves.map(x => x.name) : []) });
   return memo;
 }); })();
 const btLegsShown = derive(() => {                 // THE LEGS HELD IN THE SHOWN WINDOW, by name: a leg whose held span - its buy to its last sell, an open one to where it is marked - meets the window [a, b) (one carried in from before the window counts); the stack of the names traded is made of them: its rows, each row's lanes and the reads under it
@@ -8838,7 +8832,7 @@ const btLegsShown = derive(() => {                 // THE LEGS HELD IN THE SHOWN
 });
 derivedNames({                                     // THE RUN'S FACTS OTHERS READ, derived (were written by the pass): the charts' trades, the name the chart shows, the benchmark's name
   _btLegsBy: () => { const L = btLegs.value; return L ? L.legsBy : null; },
-  _btMix: () => { const L = btLegs.value; return L && L.sleeves.length ? { all: L.all, sleeves: L.sleeves, names: L.names } : null; },   // a mix's run: every leg and its sleeves in order (2026-11-06)
+  _btMix: () => { const L = btLegs.value; return L && L.sleeves.length ? { all: L.all, sleeves: L.sleeves, word: L.word } : null; },   // a mix's run: every leg and its accounts in order, and what an account is called
   _btReads: () => { const L = btLegs.value; return L ? L.readDs : null; },   // what the run read, as the chart's layers (readChipsOf)
   _btAddsBy: () => { const L = btLegs.value; return L ? L.addsBy : null; },
   _shownStock: () => {                             // THE NAME THE CHART SHOWS: the picked one; else the Signal test's own stock; else the one another strategy holds at its window's end
