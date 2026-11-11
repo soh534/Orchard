@@ -576,18 +576,18 @@ def _supervisor_status():
 
 
 def _alerts():
-    """THE ALERT BAR'S LINES (2026-10-03: an alert in the app, beside the desktop's pop-up): the supervisor's active alerts,
-    each with its latest text (what happened, WHAT RESUMES IT). An unreadable status is itself an alert, never silence."""
+    """THE ALERT BAR'S LINES: the alerts for a person as the supervisor's status names them (notify.own: a book halted or in trouble, each in
+    its words as they stand, saying what resumes it) - who acts on an alert is stated where it is born, never chosen here; every other
+    alert is the sessions'. A status that cannot be read is a line of its own: whether a book waits for a word is then unknown, and
+    unknown is not none. A status the supervisor wrote before it named a person's (the seconds between a landing's switch and the
+    supervisor's restart on the new code) has none for a person."""
     try:
         sv, _age = _supervisor_status()
     except Exception as ex:
         return [{"key": "the supervisor's status cannot be read", "text": "%s: %s" % (type(ex).__name__, str(ex)[:160])}]
     if sv is None:
         return []
-    texts = {}
-    for e in sv.get("events") or []:
-        texts[e.get("key")] = e.get("text", "")
-    return [{"key": k, "text": texts.get(k, "")} for k in ((sv.get("notify") or {}).get("active") or [])]
+    return [{"key": a["key"], "text": a["text"]} for a in (sv.get("notify") or {}).get("own", [])]
 
 
 def _pct(x, base):
@@ -3687,13 +3687,12 @@ def _selftest():
     verify_view = sees({"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(own)})
     chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
         live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
-    # THE ALERT BAR (2026-10-03): /datastatus carries the supervisor's active alerts, each with its latest text; none where there is no
-    # supervisor (a verify instance's own state); an unreadable status is itself an alert
+    # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
     st_on, st_none, st_bad = (Path(_tf.mkdtemp(prefix="orchard-alerts-")) for _ in range(3))
     (st_on / "supervisor").mkdir(); (st_bad / "supervisor").mkdir()
-    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book weekly_paper halted"]}, "events": [
-        {"at": "01:00", "key": "book weekly_paper halted", "text": "old"}, {"at": "02:00", "key": "gate red abc", "text": "gone"},
-        {"at": "03:00", "key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}), encoding="utf-8")
+    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book weekly_paper halted", "service level missed"], "own": [
+        {"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}, "events": [
+        {"at": "01:00", "key": "book weekly_paper halted", "text": "old"}, {"at": "02:00", "key": "service level missed", "text": "25.1 s"}]}), encoding="utf-8")
     (st_bad / "supervisor" / "status.json").write_text("{half", encoding="utf-8")
     probe_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(HERE)
 
@@ -3703,7 +3702,7 @@ def _selftest():
         r = _sp.run([sys.executable, "-c", probe_a], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
         return _json.loads((r.stdout.strip().splitlines() or ["null"])[-1])
     a_on, a_none, a_bad = alerts_in(st_on), alerts_in(st_none), alerts_in(st_bad)
-    chk("the alert bar's lines: the supervisor's active alerts with their LATEST text (a cleared one not shown); none without a supervisor; an unreadable status is an alert",
+    chk("the alert bar's lines: the alerts the status names a person's, in their words as they stand (the sessions' alert beside it and an event's older words not shown); none without a supervisor; an unreadable status is a line",
         a_on == [{"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}] and a_none == []
         and len(a_bad) == 1 and a_bad[0]["key"] == "the supervisor's status cannot be read", str((a_on, a_none, a_bad)))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
