@@ -1112,19 +1112,21 @@
   // A PERIOD IS ONE PRESS: the window the page opens on is its default period pressed as its button presses it, so the period lit is the
   // window shown - read from the page's own opening window (the suite's page opens with no view kept) against a press of the same button.
   await step("a period lit at the page's opening is the window its button lays: the default period is the slot under way and its whole units before it, as a press of that button", async () => {
-    const viewWas = { ...view };
+    const viewWas = { ...view }, tkWas = selectedTicker, dockWas = _dockOpen.chart;
     let ok = false, note = "";
     try {
       const B0 = window.__bootWindow ? await window.__bootWindow : null;
       if (!B0 || B0.a == null) { throw new Error("the page opened on a view it kept: no default window to read"); }
-      _dockOpen.chart = true; paint();
+      _dockOpen.chart = true; if (!selectedTicker) { selectedTicker = ID.AAPL; } paint();   // a chart of its own: the press draws candles the readout counts, whatever the steps before it left
       click(periodBtn(DEFAULT_PERIOD)); paint();
       const pressed = await until(() => lenIs(DEFAULT_PERIOD), 20000);
       const lit = [...$("stockPeriod").querySelectorAll("button.on")].map(b => b.dataset.back).join(",");
       ok = pressed && view.a === B0.a && view.res === B0.res && view.period === DEFAULT_PERIOD && lit === DEFAULT_PERIOD;
-      note = "the opening window " + nyLabel(B0.a) + " at " + B0.res + " (" + B0.n + " slots) · " + DEFAULT_PERIOD + " pressed: " + (view.a != null ? nyLabel(view.a) : "none") + " at " + view.res + " · lit " + lit;
+      const tw = taskLayer().tasks.window;
+      note = "the opening window " + nyLabel(B0.a) + " at " + B0.res + " (" + B0.n + " slots) · " + DEFAULT_PERIOD + " pressed: " + (view.a != null ? nyLabel(view.a) : "none") + " at " + view.res + " · lit " + lit
+        + (pressed ? "" : " · the press never stood: a window ask in flight " + (tw ? JSON.stringify(tw).slice(0, 160) : "none") + ", the view's period " + view.period + ", the readout '" + range().slice(0, 120) + "'");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { setView(viewWas, true); paint(); }
+    finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
     log(ok, "a period lit at the page's opening is the window its button lays: the default period is the slot under way and its whole units before it, as a press of that button", note);
   });
   // ONE SIZING RULE FOR EVERY CHART BLOCK: a stacked name's block is the single chart's construction - the chart area's own height shared
