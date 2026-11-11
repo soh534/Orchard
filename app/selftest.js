@@ -8564,8 +8564,8 @@
         "follows chart=" + follows + " (MSFT " + msft.length + " tiles, AMAT " + amat.length + ") · per-bar crowd=" + perBar + " (" + past.length + " at an earlier cursor) · " + note2);
   });
 
-  // 15m — relative-strength colour metrics are SERVED (/derive rsrsp / rscrowd — bit-exact vs the legacy JS in
-  // /?parity=1). Here: the controls offer them, the format is a percent, and the served rscrowd frame is HONEST at
+  // 15m — relative-strength colour metrics are SERVED (/derive rsrsp / rscrowd — bit-exact vs the legacy JS they
+  // replaced). Here: the controls offer them, the format is a percent, and the served rscrowd frame is HONEST at
   // its edge — a name with no crowd ≥ PAIR_CUT is NULL in the frame (the tile drops, per the null-colour
   // convention), never a fake average; and every served value is a finite ratio.
   await step("RS metrics: served, offered, honest nulls", async () => {

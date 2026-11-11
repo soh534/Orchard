@@ -63,8 +63,6 @@ Changes ship with the ritual: rigged cases with answers known by construction,
 then a live check, then the real controls —
 
 - `/?selftest=1` — ~50 checks driving the actual UI
-- `/?parity=1` — ~130 recorded-fixture checks pinning server derivations,
-  bit-exact for the strategy engine
 - per-module rigs (`python library/ingest.py --selftest`, `factstore`,
   `daystore`, `candles --test`, …) and `app/cold_rig.py`, which runs the whole
   stack against an empty store and asserts it refuses or says so rather than

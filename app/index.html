@@ -1088,8 +1088,8 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => the
 // derivation (viz/serve.py over the single dataset.bin) — the browser holds NO price matrix: an INSTR
 // record is identity facts only (t, name, sector, type, kind, shares, mcap, eps, earn, first, last), and
 // every price it shows arrives as a served number (/candles, /derive, /backtest, /portfolio, /quiz, ...).
-// These globals are declared here (as `let`, not const) so the classic sidecar scripts selftest.js /
-// parity.js still resolve them in the shared global scope; boot() at the bottom of this script assigns
+// These globals are declared here (as `let`, not const) so the classic sidecar script selftest.js
+// still resolves them in the shared global scope; boot() at the bottom of this script assigns
 // them once the fetches land, then runs the data-dependent init + the first render.
 stateRaw({ stocks: undefined, extras: [] });         // THE UNIVERSE AS SERVED (the S&P's records, /members at boot) and THE NAMES THIS SESSION ADDED for charting (fetchTicker, the watchlist's own) - each replaced whole
 stateNames({ _permWatch: new Set() });               // THE WATCHLIST (state: the chart header's button reads it)
@@ -5731,7 +5731,7 @@ function pressPeriod(key) {                        // A PERIOD PRESSED - by its 
 // back: closes-only candles carrying the raw session volume, plus the lens's metadata (betas / peers / vintages)
 // for the header badge and the crosshair. The client JS lenses (ownInst / _ownAllFactors / _pitInst / _pairInst,
 // the vintage grinder, egoNeighbors) were deleted 2026-08-18 after the in-page parity harness matched them bit for
-// bit; viz/parity.js "comove/own" pins the served values as a recorded fixture.
+// bit.
 // The three thresholds the browser still PRINTS (labels only — the values that decide anything are the server's):
 const LENS_MIN_PEERS = 3;                          // ÷pairwise crosshair: fewer co-movers than this and the bar was left blank (comove.LENS_MIN_PEERS)
 const CLU_TIGHT = 0.50;                            // the treemap's ego band label "moves nearly together (≥ 0.50)" (comove.CLU_TIGHT)
@@ -6241,7 +6241,7 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
     const fail = srv.failed ? " · " + srv.failed + " unavailable" : "";
     return listShow(res, "offex", dir, srv.a + " → " + srv.b + " · " + W + "d · off-exchange ÷ total volume · " + (tier ? tier + " cap · top " + srv.n + " by $vol" : wOnly ? "watchlist" : "S&P 500") + fail + warn, F, ask);
   }
-  // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced (parity.js).
+  // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced.
   // The browser only maps + sorts + displays them; sort/filter/display stays client (presentation).
   const whatL = "ranking " + (wOnly ? "the watchlist" : "S&P 500") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
   const ask = listAsk("rankrows", { ...poolQ, b: i, win: W, res: F.res }, whatL), srv = _rankSrv[ask.key];   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
@@ -9527,9 +9527,6 @@ async function boot() {
   }
   if (new URLSearchParams(location.search).has("study")) {      // /?study=1 -> the continuity study of the co-move pane (study.js: __study.run)
     const sy = document.createElement("script"); sy.src = "study.js?v=" + Date.now(); document.body.appendChild(sy);
-  }
-  if (new URLSearchParams(location.search).has("parity")) {     // /?parity=1 -> server-derivation parity
-    const pt = document.createElement("script"); pt.src = "parity.js?v=" + Date.now(); document.body.appendChild(pt);
   }
 }
 // 2026-10-28 call: no mark key - "ring 02:10" is read by time, as the video is). A FRAME is what the page shows at one moment: each

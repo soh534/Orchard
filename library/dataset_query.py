@@ -23,7 +23,6 @@ import bisect
 from collections.abc import Mapping
 import fileio
 import json
-import struct
 import sys
 import threading
 import time
@@ -553,65 +552,6 @@ def umask(ds, m, kind, floor):
     return mask
 
 
-def _build_wire(ds, items):
-    """Encode (record, per-window boolean mask) pairs into the compact wire the browser decodes:
-    [uint32 manifest-length][manifest JSON][concatenated float64 bins: series' values, real units, the splits applied]. A day where
-    mask is False reads NaN, as does a day with no value. The ONE encoder — shared by universe slices and named-series requests."""
-    FIELDS = ds["fields"]
-    blob = bytearray()
-    members = []
-    for m, mask in items:
-        rec = _meta(m)
-        rec["off"] = {}
-        for fld in FIELDS:
-            a = np.where(mask, series(ds, m, fld), np.nan)
-            rec["off"][fld] = [len(blob), len(a)]
-            blob += a.tobytes()
-        members.append(rec)
-    man = {"dates": ds["dates"], "fields": FIELDS, "cell": "<f8", "members": members}
-    mj = json.dumps(man).encode("utf-8")
-    mj += b" " * ((-(4 + len(mj))) % 8)                                 # pad the manifest so the float64 bins start 8-aligned for the browser's Float64Array views (JSON ignores trailing spaces)
-    return struct.pack("<I", len(mj)) + mj + bytes(blob)
-
-
-def slice_universe(kind="sp500", floor=FLOOR, progress=None):
-    """Return the compact wire blob for a universe. kind: sp500 | expanded | full.
-    `progress(done, total)` (optional) is called through the membership loop so a cold slice — whose
-    expanded umask cost (~4.4s) is paid BEFORE the first response byte — can report a real bar over
-    that time-to-first-byte, instead of the download bytes-bar sitting frozen at 0. Kept as a callback
-    so this module stays pure slicing; serve.py binds it to the /progress registry."""
-    ds = _load()
-    ckey = (kind, float(floor))
-    _slice_cache = _cache(ds, "slices")
-    if ckey in _slice_cache:
-        return _slice_cache[ckey]
-    items = []
-    recs = ds["recs"]
-    N = len(recs)
-    for k, m in enumerate(recs):
-        if progress is not None and (k & 255) == 0:
-            progress(k, N)
-        mask = umask(ds, m, kind, floor)
-        if mask.any():                                                 # in this universe on at least one day
-            items.append((m, mask))
-    resp = _build_wire(ds, items)
-    _slice_cache[ckey] = resp
-    return resp
-
-
-def slice_names(tickers):
-    """Compact wire for specific tickers, UNMASKED (raw full-window series) — benchmarks (SPY, RSP)
-    and on-demand names. Raw facts, served straight from the dataset; NOT part of any universe."""
-    ds = _load()
-    want = set(tickers)
-    items = []
-    for m in ds["recs"]:
-        if m["t"] in want:
-            w = m["last"] - m["first"] + 1
-            items.append((m, np.ones(w, dtype=bool)))
-    return _build_wire(ds, items)
-
-
 def _meta(m):
     """One record's metadata (identity facts only — never a price array): the browser's INSTR shape. The sector is
     the one derived at load (dataset_meta.display_sector), the same label the slice and the server's derivations hold; the earnings
@@ -929,13 +869,6 @@ def _selftest():
             fails.append(f"member_closes: record order, the universe mask per day: {mc}")
         if member_closes(ds, ["b", "a"], "sp500", 0):
             fails.append("member_closes: a ticker is exact - b is not B")
-        w = _build_wire(ds, [(recs[0], np.array([True, True, True, True, False]))])
-        ml = struct.unpack("<I", w[:4])[0]
-        man = json.loads(w[4:4 + ml])
-        o, n = man["members"][0]["off"]["px"]
-        got = np.frombuffer(w[4 + ml + o:4 + ml + o + 8 * n], dtype="<f8")
-        if man["cell"] != "<f8" or (4 + ml) % 8 or not (np.allclose(got[[0, 1, 3]], a[[0, 1, 3]], rtol=0, atol=0) and np.isnan(got[2]) and np.isnan(got[4])):
-            fails.append(f"the wire carries series' values, masked days NaN, 8-aligned: {man.get('cell')} {got}")
     finally:
         umask = real_umask
     # THE WORLD AS OF A CLOSE (2026-10-08): A cut at d2 - its calendar d0..d2, A's cells end at d2, the split of d3 not yet known (only
@@ -1057,24 +990,17 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
     fails = []
     for kind in ("sp500", "expanded", "full"):
         t0 = time.time()
-        b = slice_universe(kind)
-        n = json.loads(b[4:4 + struct.unpack("<I", b[:4])[0]])
-        print(f"{kind:9} {len(n['members'])} names, {len(b)/1e6:.1f} MB, {time.time()-t0:.2f}s")
-        t0 = time.time()
         mem = json.loads(members(kind))
         print(f"{kind:9} members: {len(mem['members'])} records, {len(members(kind))/1e3:.0f} KB, {time.time()-t0:.2f}s")
         mx_ = _load()["matrix"]
-        if [m["t"] for m in mem["members"]] != [m["t"] for m in n["members"]] or mem["life"] != [int(mx_["starts"][0]) // 1_000_000, int(mx_["ends"][-1]) // 1_000_000]:
-            fails.append(f"{kind}: /members records or the kept data's life differ from the slice")
-        if any((a.get("first") is None) != (b_["last"] < b_["first"]) for a, b_ in zip(mem["members"], n["members"])) or any(a["first"] >= a["last"] for a in mem["members"] if a.get("first") is not None):
-            fails.append(f"{kind}: a record's life (first, last as moments) does not match its cells")
-        for k in [k for k in META_KEYS if k not in ("earn", "first", "last")]:
-            if any(a.get(k) != b_.get(k) for a, b_ in zip(mem["members"], n["members"])):
-                fails.append(f"{kind}: metadata field {k} differs from the slice")
-        for a in n["members"]:                                       # two producers reading one field agree by construction, so the label itself is checked
+        if mem["life"] != [int(mx_["starts"][0]) // 1_000_000, int(mx_["ends"][-1]) // 1_000_000]:
+            fails.append(f"{kind}: /members' life differs from the kept data's")
+        if any(a["first"] >= a["last"] for a in mem["members"] if a.get("first") is not None):
+            fails.append(f"{kind}: a record's life (first, last as moments) is no stretch")
+        for a in mem["members"]:                                     # two producers reading one field agree by construction, so the label itself is checked
             fam = macro_family(a)
-            if fam and (a["sector"], a["sector_src"]) != ("macro · " + fam, "macro"):
-                fails.append(f"{kind}: {a['t']} serves sector {a['sector']!r} / {a['sector_src']!r}, not its macro family")
+            if fam and (a.get("sector"), a.get("sector_src")) != ("macro · " + fam, "macro"):
+                fails.append(f"{kind}: {a['t']} serves sector {a.get('sector')!r} / {a.get('sector_src')!r}, not its macro family")
     ds = _load()
     N = len(ds["dates"])
     at_ = lambda i_: int(ds["matrix"]["ends"][i_])                      # the moment a kept trading day ends: the members as of it are that day's
