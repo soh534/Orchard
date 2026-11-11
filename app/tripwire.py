@@ -18,6 +18,11 @@ a list of trading days or a day's index or label read as time, a name that makes
 today). Rigs are not read for these (a test world is written by its dates: the functions named _selftest / selftest / _rig* / test* / *_selftest,
 the command-line block, the rig files), nor is the calendar itself.
 
+THE WORDS ON THE SCREEN: a size class named in words a person reads - a title, a label or the text of the page, a string its script shows, a
+message the server says - divides the candles as surely as code does, and the code rules never read words. One rule reads them, in a view
+of its own that keeps them and cuts every comment and docstring: the page's HTML, the strings of its script and the server's strings outside
+its rigs. The suite's words are its own (a step's name, its note) and are not read.
+
 A VALUE KEPT BY HAND (2026-10-31, the treemap one day back on live: "RuntimeError: OrderedDict mutated during iteration"): the server
 answers each request on its own thread, so what a module keeps between requests is shared by them all; it is kept in the one locked
 memory (library/memo.py, the only file exempt). An OrderedDict or an eviction of the oldest by hand (next(iter(...)), .popitem())
@@ -96,7 +101,10 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r'<option\b|createElement\(\s*"option"\s*\)', True),
     ("plain-name", "a top-level let or var of the page - a name that is none of state, a derivation, a store, a constant or the page's declared memory (memory({...}), app/core.js)",
      r"^(?:let|var)\s", False),   # the page alone (marks): its every top-level name declares its kind
+    ("size-said", "a word on the screen that names a size class - daily or intraday in a title, a label, the page's text, a string its script shows or a message the server says",
+     r"(?i)\b(?:daily|intra-?day)\b", "said"),   # read in the said view: the words kept, every comment and docstring cut
 )
+SAID_EXEMPT = {"app/selftest.js": "the UI suite: a step's name and note are the suite's own words, not the page's"}
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
 _MEMO_MADE = re.compile(r"^\s*(\w+)\s*=\s*Memo\(", re.M)
@@ -254,6 +262,25 @@ def _js_views(text):
     return "".join(code), "".join(bare)
 
 
+def _said_view(name, text):
+    """THE WORDS A PERSON READS, the same lines and columns: a Python file's code with its strings (comments and docstrings cut); a page with its
+    HTML kept - its titles, labels and text - its <!-- --> and stylesheet comments cut and each script read with its strings kept and its
+    comments cut; a script the same."""
+    if name.endswith(".py"):
+        return _py_views(text)[0]
+    if not name.endswith(".html"):
+        return _js_views(text)[0]
+    out = list(text)
+    for m in re.finditer(r"<!--.*?-->", text, re.S):
+        _blank(out, m.start(), m.end())
+    for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.S):
+        for c in re.finditer(r"/\*.*?\*/", m.group(1), re.S):
+            _blank(out, m.start(1) + c.start(), m.start(1) + c.end())
+    for m in re.finditer(r"<script\b[^>]*>(.*?)</script>", text, re.S):
+        out[m.start(1):m.end(1)] = list(_js_views(m.group(1))[0])
+    return "".join(out)
+
+
 def _scripts_only(text):
     """A page with everything outside its <script> blocks blanked (the same lines): its HTML is words on the screen, not code."""
     out = list(text)
@@ -294,7 +321,7 @@ def marks(name, text):
     (in RULES' order) that finds it."""
     code, bare = _py_views(text) if name.endswith(".py") else _js_views(_scripts_only(text) if name.endswith(".html") else text)
     src = text.splitlines()
-    views = {True: code.splitlines(), False: bare.splitlines()}
+    views = {True: code.splitlines(), False: bare.splitlines(), "said": _said_view(name, text).splitlines()}
     rigs = _rig_lines(text) if name.endswith(".py") else set()
     found = []
     for ln in range(1, len(views[True]) + 1):
@@ -306,6 +333,8 @@ def marks(name, text):
                 continue                                     # the one locked memory keeps its values in an OrderedDict, under its lock
             if rule == "plain-name" and name != PAGE:
                 continue                                     # THE PAGE'S MEMORY IS DECLARED (2026-11-02): the page's top-level names; a rig's locals are its own
+            if rule == "size-said" and (name in SAID_EXEMPT or ln in rigs):
+                continue                                     # the suite's words and a file's own rigs (their descriptions) are not the words on the screen
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -402,8 +431,10 @@ print(f"daily {res_minutes}")
     argd = marks("x.py", 'rows = read_ints("1D", t)\nw = slots(cal, a, b, size="1h")\nx = "1D"\ny = f(res == "1D")\nfor s in ("15m", "1D"):\nz = g(h(x), "4h")\n')
     check("A SIZE NAMED AS AN ARGUMENT (2026-11-10): a reader asked for one size by name, a cut at a keyword's size - marks; a size only held, or compared, is not this rule's",
           sorted(ln for r, ln, _ in argd if r == "size-arg") == [1, 2, 6], argd)
-    check("Python: comments, docstrings, a timeout of 60000 ms and the text of an error message are never marks",
-          not any(ln in (1, 2, 5, 10, 11) for _r, ln, _ in got), got)
+    check("Python: comments, docstrings, a timeout of 60000 ms and the text of an error message are never marks of the code rules",
+          not any(ln in (1, 2, 5, 10, 11) for r, ln, _ in got if r != "size-said"), got)
+    check("THE WORDS ON THE SCREEN: an error message and a printed line that say daily or intraday are marks, one a word; a docstring and a comment never are",
+          sorted(ln for r, ln, _ in got if r == "size-said") == [11, 11, 12], got)
     js = '''// isIntraday in a comment
 /* DAILY_RES
    intraday */
@@ -413,9 +444,13 @@ const h = `<b>${isIntraday() ? "1h" : "daily"}</b>`;
 <!-- intraday -->
 '''
     got = marks("x.js", js)
+    said = sorted(ln for r, ln, _ in got if r == "size-said")
+    got = [g for g in got if g[0] != "size-said"]
     lines = sorted((r, ln) for r, ln, _ in got)
     check("the page: the branch, the size comparison and the minute conversion on one line; inside a template literal the branch and the size it picks",
           lines == [("built-in-unit", 4), ("size-compare", 4), ("size-compare", 6), ("size-helper", 4), ("size-helper", 6)], lines)
+    check("a script's words: a string and a template literal that say daily or intraday are marks; a name (isIntraday) and every comment are not",
+          said == [5, 5, 6], said)
     html = '''<div title="rebalanced daily, intraday too">1D</div>
 <script>
 if (isIntraday()) { }
@@ -423,7 +458,23 @@ if (isIntraday()) { }
 <p>isIntraday</p>
 '''
     got = marks("x.html", html)
-    check("a page: its HTML is words on the screen - only the script inside it is read", [(r, ln) for r, ln, _ in got] == [("size-helper", 3)], got)
+    check("a page: its HTML is words on the screen - only the script inside it is read for code", [(r, ln) for r, ln, _ in got if r != "size-said"] == [("size-helper", 3)], got)
+    check("a page's words: a title that says daily and intraday is two marks; a name in its text is none",
+          [(r, ln) for r, ln, _ in got if r == "size-said"] == [("size-said", 1), ("size-said", 1)], got)
+    words = '''<style>
+  .a { color: red; }   /* a daily comment */
+</style>
+<!-- an intraday comment -->
+<label title="each candle from its end">x</label>
+<script>
+// daily in a comment
+const w = "the day's candle";
+</script>
+'''
+    check("a page's comments are not on the screen - a stylesheet's, the HTML's and a script's; words with no size class are none",
+          not [g for g in marks("x.html", words) if g[0] == "size-said"], marks("x.html", words))
+    check("the suite's words are its own: a step's note that says daily is no mark there",
+          not [g for g in marks("app/selftest.js", 'log(ok, "the daily candles");\n') if g[0] == "size-said"])
     rx = '''const t = `<b title="${s.replace(/"/g, "&quot;")}">x</b>`;
 if (isIntraday()) { }
 const r = a / b / c, q = s.split(/[/'`]/), u = isIntraday();
