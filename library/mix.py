@@ -190,7 +190,8 @@ def _weights(h):
 
 def combine(G, sleeves, a, b, reset, borrowing):
     """THE MIX OVER ITS SLEEVES' BOOKS on the grid's candles a..b: `sleeves` = [{name, allocation, acct (strategy.account's reply through
-    b)}]. -> (bt (held / eq / legs / a / b / sleeves / interest), ledger, {skipped}) - the pane's shapes."""
+    b), rules (each name the sleeve held -> the place among its rules of the rule that held it)}]. -> (bt (held / eq / legs / a / b /
+    sleeves / interest), ledger, {skipped}) - the pane's shapes; a leg names its sleeve and the rule that made it."""
     import strategy as S
     starts, ends = G["starts"], G["ends"]
     N = len(starts)
@@ -255,6 +256,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
         for x in win:
             L = S._leg(G, x["trade"], a)
             L["sleeve"] = sleeves[s]["name"]
+            L["rule"] = sleeves[s]["rules"][L["ticker"]]          # the rule whose reads decided it (reads_of's rows say the same place)
             legs.append(L)
     order = sorted(range(len(legs)), key=lambda i: (legs[i]["inIdx"], i))
     legs = [legs[i] for i in order]
@@ -374,16 +376,30 @@ def sleeves_of(M):
     return out
 
 
+def rules_holding(name, books_by_rule):
+    """WHICH RULE OF A SLEEVE HOLDS EACH NAME: {name -> the rule's place among the sleeve's rules} from each rule's books (the names it filled).
+    A name two rules of one sleeve both fill has no one rule that held it: refused, never guessed."""
+    out = {}
+    for k, books in enumerate(books_by_rule):
+        for tk, fills in books:
+            if not fills:
+                continue
+            if out.get(tk, k) != k:
+                raise ValueError("two rules of the sleeve %r both hold %s: a leg would have no one rule that made it" % (name, tk))
+            out[tk] = k
+    return out
+
+
 def reads_of(M, of_mix):
-    """WHAT A MIX READS (2026-11-06: a strategy shows what it read): each sleeve's rows as rules.reads says them, a comparison two sleeves
-    make one unit whose rows say their sleeve (its place among the mix's sleeves) - the SPDN/SPY ratio against its SMA 50 that one sleeve buys
-    below and the other above is one unit. [unit + rows [{"sleeve", "side", "said"}]]. A mix of every pair: None - its picture is a person's to choose."""
+    """WHAT A MIX READS: a strategy shows what it read. Each rule's rows as rules.reads says them, a comparison two rules make one unit whose
+    rows say their sleeve (its place among the mix's sleeves) and their rule (its place among the sleeve's rules - a leg names the same):
+    the SPDN/SPY ratio against its SMA 50 that one sleeve buys below and the other above is one unit; a pair of a set is one sleeve of two
+    rules reading one line and one average, so one unit whose rows say which rule holds which side. [unit + rows [{"sleeve", "rule", "side",
+    "said"}]]."""
     import indicators as I
-    if "pairs" in M:
-        return None
     units, at = [], {}
     for i, sl in enumerate(of_mix):
-        for spec in sl["specs"]:
+        for k, spec in enumerate(sl["specs"]):
             for u in RL.reads(RL.decode(I.split_costs(spec)[0])):
                 key = frozenset(u["lines"]) if len(u["lines"]) > 1 else tuple(u["lines"]) or ("said", u["rows"][0]["said"])
                 v = at.get(key)
@@ -391,18 +407,8 @@ def reads_of(M, of_mix):
                     v = at[key] = dict(u, refs=list(u["refs"]), rows=[])
                     units.append(v)
                 v["refs"] += [x for x in u["refs"] if x not in v["refs"]]
-                v["rows"] += [dict(r, sleeve=i) for r in u["rows"]]
+                v["rows"] += [dict(r, sleeve=i, rule=k) for r in u["rows"]]
     return units
-
-
-def trades_words(sl):
-    """What a sleeve trades, in a few words: its names' tickers when three or fewer, else how many (a mix of every pair: the pair's own name)."""
-    import indicators as I
-    import selection as SEL
-    if sl.get("shares") == "one":
-        return sl["name"]
-    names = sorted({t for spec in sl["specs"] for t in SEL.universe_names(RL.decode(I.split_costs(spec)[0])["universe"])})
-    return ", ".join(dq.tickers_of(names, dq._load())[t] for t in names) if len(names) <= 3 else "%d names" % len(names)
 
 
 def own_size(cfg):
@@ -464,7 +470,7 @@ def run(cfg):
         mine = [r for r in runs if r[0] is sl]
         books = [(tk, [f for f in fills if f["t_end"] <= cut]) for _s, _c, bks, _h, _o in mine for tk, fills in bks]
         acct = S.account(Gb, books, bb, sl["shares"] or S._shares_of(mine[0][1]))
-        sleeves.append({"name": sl["name"], "allocation": float(sl["allocation"]), "acct": acct})
+        sleeves.append({"name": sl["name"], "allocation": float(sl["allocation"]), "acct": acct, "rules": rules_holding(sl["name"], [bks for _s, _c, bks, _h, _o in mine])})
         for _s, _c, _b, halted, _o in mine:
             if halted and halted["at"] <= cut:
                 notes.append("%s: the engine stopped at %s: %s" % (sl["name"], XT.wall(halted["at"]), halted["why"]))
@@ -497,7 +503,7 @@ def run(cfg):
             words.update(S.instrument_words(c_, books))
     return {"bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
             "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else []),
-            "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"], "trades": trades_words(sl)} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"], "pairs": "pairs" in M},
+            "mix": {"name": name, "sleeves": [{"name": sl["name"], "allocation": sl["allocation"]} for sl in of_mix], "reset": M["reset"], "borrowing": M["borrowing"], "pairs": "pairs" in M},
             "reads": reads_of(M, of_mix)}
 
 
@@ -525,7 +531,7 @@ def _selftest():
     F = lambda k, side, p, why="": {"t": int(starts[k]), "t_end": int(starts[k]), "side": side, "qty": 1.0, "price": float(p), "why": why, "res": None}
     acctA = S.account(G, [("X", [F(1, "BUY", 100, "turn"), F(4, "SELL", 120, "turn-exit")])], 6, ("slots", 1))
     acctB = S.account(G, [("Y", [F(2, "BUY", 50, "turn")])], 6, ("slots", 1))
-    sleeves = [{"name": "A", "allocation": 1.0, "acct": acctA}, {"name": "B", "allocation": 1.0, "acct": acctB}]
+    sleeves = [{"name": "A", "allocation": 1.0, "acct": acctA, "rules": {"X": 0}}, {"name": "B", "allocation": 1.0, "acct": acctB, "rules": {"Y": 0}}]
     # no borrowing, never reset: the mix = 1 + (A - 1) + (B - 1) with A = X / 100 while held then 1.2, B = Y / 50 from candle 2
     bt0, led0, _x = combine(G, sleeves, 0, 6, NEVER, 0.0)
     want0 = [1.0, 1.0, 1.1, 1.15 + 0.04, 1.2 + 0.08, 1.2 + 0.10, 1.2 + 0.12]
@@ -534,7 +540,7 @@ def _selftest():
         and bt0["held"][4] == {"Y": 1.08 / want0[4]} and bt0["held"][0] == S.CASH, (bt0["eq"], bt0["held"][3]))
     chk("THE LEDGER WITH NO INTEREST: X's sale +0.2 (its whole allocation's move), Y open +0.12, realized + open = the curve, residual 0; every event and leg names its sleeve",
         abs(led0["realized"] - 0.2) < 1e-12 and abs(led0["openPnl"] - 0.12) < 1e-12 and abs(led0["resid"]) < 1e-12 and led0["interest"] == 0.0
-        and all(e.get("sleeve") in ("A", "B") for e in led0["ev"]) and [L["sleeve"] for L in bt0["legs"]] == ["A", "B"], (led0["realized"], led0["openPnl"], led0["resid"]))
+        and all(e.get("sleeve") in ("A", "B") for e in led0["ev"]) and [L["sleeve"] for L in bt0["legs"]] == ["A", "B"] and [L["rule"] for L in bt0["legs"]] == [0, 0], (led0["realized"], led0["openPnl"], led0["resid"]))
     # borrowing 50 % a year, never reset: at candle 2 the positions are 1.1 + 1.0 = 2.1 against an equity of 1.0 at candle 1 -> interest 0.5 x dt x 1.1
     bt1, led1, _x = combine(G, sleeves, 0, 6, NEVER, 0.5)
     yr = 365.25 * 86400 * 1e9
@@ -587,8 +593,16 @@ def _selftest():
     one = S.account(G2, [("X", [F(1, "BUY", 100, "turn"), F(4, "SELL", 120, "turn-exit")]), ("Y", [F(4, "BUY", 54, "turn")])], 6, "one")
     chk("ONE ACCOUNT, THE MONEY MOVING INSIDE THE PAIR: what X made is what Y is bought with: 1.2 at the switch, then 1.2 x Y / 54",
         abs(one["value"][4] - 1.2) < 1e-12 and abs(one["value"][6] - 1.2 * 56 / 54) < 1e-12, one["value"])
-    bp, _lp, _xp = combine(G2, [{"name": "X / Y", "allocation": 0.5, "acct": one}, {"name": "X / Z", "allocation": 0.5, "acct": S.account(G2, [("X", [F(1, "BUY", 100, "turn")])], 6, "one")}], 0, 6, NEVER, 0.0)
+    rXY = rules_holding("X / Y", [[("X", [F(1, "BUY", 100, "turn"), F(4, "SELL", 120, "turn-exit")])], [("Y", [F(4, "BUY", 54, "turn")]), ("X", [])]])
+    bp, _lp, _xp = combine(G2, [{"name": "X / Y", "allocation": 0.5, "acct": one, "rules": rXY}, {"name": "X / Z", "allocation": 0.5, "acct": S.account(G2, [("X", [F(1, "BUY", 100, "turn")])], 6, "one"), "rules": {"X": 0}}], 0, 6, NEVER, 0.0)
     chk("...each pair an equal part of the equity: the whole is the two accounts' mean, with no reset", abs(bp["eq"][6] - (0.5 * 1.2 * 56 / 54 + 0.5 * 1.2)) < 1e-12, bp["eq"])
+    try:
+        rules_holding("X / X", [[("X", [F(1, "BUY", 100, "turn")])], [("X", [F(2, "BUY", 110, "turn")])]])
+        both = None
+    except ValueError as e_:
+        both = str(e_)
+    chk("A LEG NAMES THE RULE THAT MADE IT: in a pair's one account X's legs are the first rule's, Y's the second's (a rule's book of a name it never filled holds nothing); a name two rules of one sleeve both fill is refused, never guessed",
+        rXY == {"X": 0, "Y": 1} and sorted((L["ticker"], L["sleeve"], L["rule"]) for L in bp["legs"]) == [("X", "X / Y", 0), ("X", "X / Z", 0), ("Y", "X / Y", 1)] and both is not None and "both hold X" in both, (rXY, [(L["ticker"], L["rule"]) for L in bp["legs"]], both))
     was_names, was_load = None, dq._load
     import selection as SEL_
     was_names = SEL_.universe_names
@@ -660,9 +674,13 @@ def _selftest():
     sp_a = RL.encode({"buy": [{"while": [{"src": RA, "what": "below", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}], "sell": [{"while": [{"src": RA, "what": "above", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}]})
     sp_b = RL.encode({"buy": [{"while": [{"src": RA, "what": "above", "obj": {"src": "sma:50(" + RA + ")"}}, {"src": "sum:21(flow)", "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": RA, "what": "below", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}]})
     R_ = reads_of({"sleeves": []}, [{"name": "a", "specs": [sp_a]}, {"name": "b", "specs": [sp_b]}])
-    chk("WHAT A MIX READS (2026-11-06): the ratio against its SMA 50 that one sleeve buys below and the other above is one unit, its four rows each saying its sleeve; the other sleeve's net flow its own unit; a mix of every pair: none",
-        len(R_) == 2 and [(r["sleeve"], r["side"]) for r in R_[0]["rows"]] == [(0, "buy"), (0, "sell"), (1, "buy"), (1, "sell")] and R_[1]["lines"] == ["sum:21(flow)"] and [r["sleeve"] for r in R_[1]["rows"]] == [1]
-        and reads_of({"pairs": {}}, []) is None, R_)
+    chk("WHAT A MIX READS: the ratio against its SMA 50 that one sleeve buys below and the other above is one unit, its four rows each saying its sleeve and its rule; the other sleeve's net flow its own unit",
+        len(R_) == 2 and [(r["sleeve"], r["rule"], r["side"]) for r in R_[0]["rows"]] == [(0, 0, "buy"), (0, 0, "sell"), (1, 0, "buy"), (1, 0, "sell")] and R_[1]["lines"] == ["sum:21(flow)"] and [r["sleeve"] for r in R_[1]["rows"]] == [1], R_)
+    RP = reads_of({"pairs": {}}, [{"name": "A / B", "specs": [RL.encode(d1), RL.encode(d2)]}])           # the pair A / B built above: its two rules
+    lnAB = "ln(close~sA@1/1D~/~close~sB@1/1D)"
+    chk("WHAT EVERY PAIR OF A SET READS: one unit a pair - its one line and its one average, never the mirrored line with an average of its own - its rows the two rules': the first name's in while above, the second's in while below; in the fewest words",
+        len(RP) == 1 and RP[0]["lines"] == [lnAB, "sma:50(%s)" % lnAB] and RP[0]["short"] == ["ln(A \u00f7 B)", "its SMA 50"]
+        and [(r["sleeve"], r["rule"], r["side"], r["rel"]) for r in RP[0]["rows"]] == [(0, 0, "buy", "above"), (0, 0, "sell", "below"), (0, 1, "buy", "below"), (0, 1, "sell", "above")], [(u["lines"], u["short"], [(r["sleeve"], r["rule"], r["side"], r["rel"]) for r in u["rows"]]) for u in RP])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
