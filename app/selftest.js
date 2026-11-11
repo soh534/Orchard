@@ -6483,6 +6483,7 @@
       try {
         if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
         $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the Strategy pane's own pick
+        exitStack(); flush();                          // read on SPY's chart alone: the pick stacks the names traded, a single chart shows another name's legs in its lanes
         await until(() => { flush(); return btModel.value.state === "ready" && !!_btMix && (_btReads || []).length === 2; }, 180000);
         const textsOf = () => [...document.querySelectorAll("#stockBody svg text")].map(x => x.textContent);
         const landed = () => { const P0 = chartPicture(ID.SPY), s0 = P0 && (P0.subs || []).find(x => x.id === (_btReads || [{}])[0].id); return !!s0 && s0.opts.lines.filter(l => (l.arr || []).some(v => v != null)).length === 2; };   // the pane's two lines landed, never its waiting frame
@@ -6539,6 +6540,63 @@
       finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
       log(ok, NAME, note);
     } finally { back(); }
+  });
+  // THE NAMES A STRATEGY TRADED, STACKED BY ITS PICK: each name a row - its candles with its own trade boxes, a lane for each sleeve that
+  // held it, the lane's numbers its boxes' gains - and what the names share drawn once above the first row. Known by construction from
+  // the run itself: its legs say which names, in which order first entered, which sleeve held each, and each leg's gain.
+  await step("the names a strategy traded, stacked by its pick: a row a name in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it, each band's number its box's gain, no name of another; what the names share drawn once above the first row; a click on a name leaves the stack", async () => {
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
+    const MIX = "research · spy/spdn leader", pickWas = $("strategy").value, mergeWas = _stripMerge;
+    let ok = false, note = "";
+    try {
+      _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 253), dates.length - 1, $("stockInterval").value), true); paint();   // the last 253 trading days at the chart's own candles
+      if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
+      _stripMerge = false;                         // a band a trade: its number the trade's own
+      $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const stacked = stackMode === "traded";
+      const ready = () => { flush(); const M = chartListModel.value, B = btLegs.value; return btModel.value.state === "ready" && !!B && !!M && M.L.stack === "traded" && M.ordered.length >= 2; };
+      if (!await until(ready, 180000)) { throw new Error("the stack of the names traded did not stand (stack " + stackMode + ", run " + btModel.value.state + ")"); }
+      const ranNow = () => { flush(); const R = btModel.value, C = R.state === "ready" && R.E && R.E._args ? _btChartS.at(...R.E._args) : null; return !!C && !C.loading && !C.err; };   // this window's own chart run: until it lands the charts show the last run of the same strategy
+      if (!await until(ranNow, 180000)) { throw new Error("the chart's own run of this window did not land"); }
+      const M = chartListModel.value, B = btLegs.value, order = M.ordered, mS = B.sleeves;
+      const first = new Map();
+      for (const L of B.all) { if (!first.has(L.ticker) || L.inT < first.get(L.ticker)) { first.set(L.ticker, L.inT); } }
+      const want = [...first].sort((p, q) => (p[1] - q[1]) || (p[0] < q[0] ? -1 : 1)).map(x => x[0]);
+      const orderOk = JSON.stringify(order) === JSON.stringify(want);
+      const svgOf = tk => chartObj(tk).price;
+      const drawn = b => { const tk = b._ch && b._ch.t, legs = (B.legsBy.get(tk) || []); return !!tk && (legs.length === 0 || b.querySelectorAll("rect.tstrip").length > 0) && b.querySelectorAll("text.tstripTot").length > 0; };
+      const seen = await seeEach(drawn, 90000);
+      const rows = [], bad = [];
+      for (const tk of order) {
+        const svg = svgOf(tk), legs = (B.legsBy.get(tk) || []);
+        const lanes = [...svg.querySelectorAll("text.tstripTot")].map(e => e.dataset.src).sort();
+        const wantLanes = mS.map((nm, i) => legs.some(L => L.sleeve === nm) ? "sleeve" + i : null).filter(Boolean).sort();
+        const boxes = [...svg.querySelectorAll("rect.tbox")], bands = [...svg.querySelectorAll("rect.tstrip")];
+        let matched = 0;
+        for (const bx of boxes) {                  // the band under each box carries the box's own leg's gain
+          const [tIn, tOut] = String(bx.dataset.t || "").split(" ").map(Number), leg = legs.find(L => L.inT === tIn && L.outT === tOut);
+          const cx = +bx.getAttribute("x") + +bx.getAttribute("width") / 2;
+          const band = bands.find(r2 => +r2.getAttribute("x") <= cx && cx <= +r2.getAttribute("x") + +r2.getAttribute("width") && r2.dataset.src === bx.dataset.row);
+          if (leg && band && Math.abs(+band.dataset.pct - leg.pct) < 1e-9) { matched += 1; } else { bad.push(tickerOf(tk) + " box " + bx.dataset.t + " leg " + !!leg + " band " + (band ? band.dataset.pct : "none") + " vs " + (leg ? leg.pct : "?")); }
+        }
+        const holds = [...svg.querySelectorAll("text.tstripLbl")].filter(e => /^holds /.test(e.textContent)).length;
+        rows.push({ tk: tickerOf(tk), lanes: lanes.join(","), want: wantLanes.join(","), boxes: boxes.length, matched, holds });
+      }
+      const lanesOk = rows.every(r => r.lanes === r.want), boxesOk = rows.every(r => r.boxes > 0 && r.matched === r.boxes), holdsOk = rows.every(r => r.holds === 0);
+      const sharedU = (_btReads || []).filter(d => !d.own && d.home === d.id), blocks = order.map(tk => chartObj(tk).box);
+      const sharedFirst = [...blocks[0].children].filter(e => e.matches && e.matches("svg.subpane.shared"));
+      const aboveHdr = sharedFirst.length > 0 && sharedFirst.every(s2 => s2.compareDocumentPosition(chartObj(order[0]).hdr) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const sharedOnce = sharedFirst.length === sharedU.length && blocks.slice(1).every(bk => !bk.querySelector("svg.subpane.shared"));
+      const hdr2 = chartObj(order[1]).hdr.querySelector("b[data-tk]");
+      hdr2.click(); flush();
+      const left = stackMode === "" && selectedTicker === order[1];
+      ok = stacked && orderOk && seen && lanesOk && boxesOk && holdsOk && aboveHdr && sharedOnce && left;
+      note = "stacked by the pick " + stacked + " · rows " + order.map(tickerOf).join(", ") + " (first entered " + want.map(tickerOf).join(", ") + ": " + orderOk + ") · drawn " + seen + (seen ? "" : seeSaid)
+        + " · " + rows.map(r => r.tk + ": lanes " + r.lanes + " (the sleeves that held it " + r.want + "), " + r.matched + "/" + r.boxes + " boxes' bands their gain, holds " + r.holds).join(" · ")
+        + (bad.length ? " · WRONG " + bad.slice(0, 4).join("; ") : "") + " · shared panes above the first row " + sharedFirst.length + " of " + sharedU.length + " (above its header " + aboveHdr + ", once " + sharedOnce + ") · a click on " + tickerOf(order[1]) + " left the stack " + left;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await back(); }
+    log(ok, "the names a strategy traded, stacked by its pick: a row a name in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it, each band's number its box's gain, no name of another; what the names share drawn once above the first row; a click on a name leaves the stack", note);
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
@@ -7293,7 +7351,7 @@
       _panelList = "trades"; _dockFocusPanel = "strategy"; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-t0]")], row = rows[rows.length - 1];
-      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = slots(), navTop0 = _navBack[_navBack.length - 1], vBefore = JSON.stringify(view);
+      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = _slotsShown(), navTop0 = _navBack[_navBack.length - 1], vBefore = JSON.stringify(view);
       sc.scrollTop = 200; const sc0 = sc.scrollTop;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       await until(() => JSON.stringify(view) !== vBefore, 15000); await settled();

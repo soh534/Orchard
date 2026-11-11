@@ -3302,6 +3302,10 @@ function indSpecOwn(d, a, b) {
   return d.key + ":" + d.period;
 }
 const RSPEC_HS = [5, 10, 21, 42, 63, 126, 252];      // the spectrum's horizons: a week to a year, log-spaced, in bars of THIS view
+function readDrawnOn(d, forT) {                    // WHERE A UNIT OF WHAT THE STRATEGY READ IS DRAWN: on a single chart every unit; in the stack of the names it traded, a unit of the traded name's own on every row, and a unit of no one name once, above the first row
+  const L = _chartList;
+  return !L || L.stack !== "traded" || d.own || forT === L.lead;
+}
 function indRequests(a, b, forT) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
   const out = [];
   for (const d of activeInds) {
@@ -3318,7 +3322,7 @@ function indRequests(a, b, forT) {                          // the visible chips
     out.push({ d, spec: indSpec(d, a, b), kind: d.grp || (IND_SERVER[d.key] === "overlay" && homeOf(d) === d.id) ? "pane" : IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });   // an overlay of a line with no pane of its own (the money flow) draws in one of its own
   }
   const tcR = activeInds.find(d => d.key === "trades" && d.auto);
-  if (tcR && !tcR.hide && panelOpen) { for (const d of (_btReads || [])) { out.push({ d, spec: d.spec, kind: d.home === d.id ? "pane" : "overlay", windowed: false }); } }   // WHAT THE STRATEGY READ (2026-11-06): drawn while its trades are, gone with the next pick
+  if (tcR && !tcR.hide && panelOpen) { for (const d of (_btReads || [])) { if (readDrawnOn(d, forT)) { out.push({ d, spec: d.spec, kind: d.home === d.id ? "pane" : "overlay", windowed: false }); } } }   // WHAT THE STRATEGY READ: drawn while its trades are, gone with the next pick - where each unit stands, readDrawnOn
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
   const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (daily family: the minute months for the visible days, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
   if ($("volEffort").checked) {
@@ -4583,7 +4587,7 @@ const _gainHtml = (lbl, g) => g == null ? "" : ` <span style="color:var(--ink-5)
 const _gapHtml = ex => ex == null ? "" : ` <span style="color:${ex >= 0 ? tone("up") : tone("down")}">${ex >= 0 ? "+" : ""}${(ex * 100).toFixed(1)}%</span> <span style="color:var(--ink-5)">vs SPY</span>`;
 
 // ===== SECTOR ROTATION view: SPY + the 11 SPDR sector ETFs, stacked (price + volume each) =====
-stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS (2026-10-30): "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the treemap's all-clusters tree. Persisted with the view; the buttons' lit state is a view of it
+stateNames({ stackMode: "" });                                // THE STACK IS ONE VIEW OF A LIST OF SUBJECTS: "" = the single chart; "sectors" = SPY + the 11 SPDR ETFs; "clusters" = SPY + every circle of the tree; "traded" = the names the strategy on the chart traded (set by its pick)map's all-clusters tree. Persisted with the view; the buttons' lit state is a view of it
 // a chart = a subject (a name, or a group's recipe: a sector ETF's security, a circle, a lineage) drawn over the one window at the one size, under the page's chips and the strategy's one run. It owns its block - a header, its price pane, its volume pane where the series has volume, the subpanes the chips ask, a grip - its drawn bars and its panes' scales. The page shows a LIST of charts: the single chart with QQQ / SPY above it behind their boxes, or a stack (SPY first, then the sector ETFs / the circles / the lineages in the window's served order). One drawing path for every one of them; the stack's own reduced drawer and the companion panes' own loop are gone.
 const _chartBox = shallowReactive({});            // subject -> its chart's box record (its panes' sizes as the observer reports them): STATE, born and gone with its chart - what asks by a chart's size (the profile column's pixel step) follows it
 memory({ _charts: new Map() });   // subject -> its chart object, kept across frames (THE PANES PERSIST, 2026-10-30): a block is drawn again only when something of its own changed
@@ -4751,7 +4755,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
     P.ended = lead && before ? { tk: t, t: endMs } : null;
     return P;
   }
-  const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [], others = mixS.length ? _btMix.all.filter(L => L.ticker !== runT) : [];
+  const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [], others = mixS.length && L.stack !== "traded" ? _btMix.all.filter(L => L.ticker !== runT) : [];   // another name's legs lie in a single chart's lanes (a gap is never silent); in the stack every traded name has its own row
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
     r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, others, mixS), bx));
   P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? STACK_VOL : 0) + 60 * P.subs.length)) + (P.stripH || 0) + "px");   // a stacked block's height: its own (the grip), else room for its panes - and its strip, which takes nothing of them
@@ -4782,7 +4786,10 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   const rowsOf = [];
   for (const d of activeInds) {
     if (d.hide) { continue; }
-    if (d.key === "trades" && d.auto && panelOpen) { const mS = _btMix ? _btMix.sleeves : []; if (mS.length) { mS.forEach((nm, i) => rowsOf.push({ key: "sleeve" + i, col: sleeveCol(i) })); } else { rowsOf.push({ key: "strategy", col: d.color }); } }   // A MIX'S STRIP: a row a sleeve, in its colour (2026-11-06) - every trade of the sleeve, this name's or another's
+    if (d.key === "trades" && d.auto && panelOpen) {
+      const mS = _btMix ? _btMix.sleeves : [], held = stack === "traded" ? new Set(((_btLegsBy && _btLegsBy.get(runKeyOf(t))) || []).map(L2 => L2.sleeve)) : null;   // in the stack of the names traded, a row's lanes are the sleeves that held its name
+      if (mS.length) { mS.forEach((nm, i) => { if (!held || held.has(nm)) { rowsOf.push({ key: "sleeve" + i, col: sleeveCol(i) }); } }); } else { rowsOf.push({ key: "strategy", col: d.color }); }
+    }   // A MIX'S STRIP: a row a sleeve, in its colour - on a single chart every trade of the sleeve, this name's or another's
     else if ((d.key === "swbreak" || d.key === "swturn" || d.key === "rule") && !d.on) { rowsOf.push({ key: "chip" + d.id, col: d.color, state: (!ind || ind.pending || !ind.landed) ? "working" : (ind.landed.get(d.id) || "working") }); }   // UNKNOWN IS NOT ZERO (2026-10-07): a run not landed yet is "working", never "no trades here"
   }
   if (trs.length || rowsOf.length) {
@@ -4817,7 +4824,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   const onExch = V.offexFrac ? va.map((v, i) => (v != null && V.offexFrac[i] != null) ? v * (1 - V.offexFrac[i]) : null) : null;   // on-exchange (lit) portion; the amber cap is the rest
   const vol = hasVol ? { lines: (ind && ind.volLines) || [], bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: tone("hover"), oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null },
                          yfmt: { vol: page.volDollar }, xlabels: labelArr, yLock: volLock(), pinSpan, offexNote: V.offexNote || null, offexProg: V.offexProg || null, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page } : null;   // THE GUTTER IS THE FRAME'S (2026-09-16): every pane under the price pane keeps the profile column
-  const subs = (ind ? ind.panes : []).map(p => ({ id: p.d.id, wkey: "ind" + p.d.id, cls: (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : ""), floor: p.floor || null,
+  const subs = (ind ? ind.panes : []).map(p => ({ id: p.d.id, wkey: "ind" + p.d.id, cls: (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : "") + (stack === "traded" && p.d.key === "read" && !p.d.own ? " shared" : ""), floor: p.floor || null, top: stack === "traded" && p.d.key === "read" && !p.d.own,
                                                   opts: Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page }) }));   // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space
   return { price, vol, subs, members, stripH: stripHeight(price.tradeRows), dataPrice: useCandle ? vm : useCurves ? "curves" : vm === "vwap" ? "vwap" : "closes" };
 }
@@ -4872,7 +4879,7 @@ function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PIC
   for (const s of ch.subs) { s.remove(); } ch.subs = [];
   const subs = P.subs.map(p => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", p.cls); svg.dataset.wkey = p.wkey; svg._ch = ch; ch.box.insertBefore(svg, ch.grip); ch.subs.push(svg);
+    svg.setAttribute("class", p.cls); svg.dataset.wkey = p.wkey; svg._ch = ch; ch.box.insertBefore(svg, p.top ? ch.hdr : ch.grip); ch.subs.push(svg);   // what the names share stands above the first row's own header
     if (p.floor) { svg.dataset.wfloor = p.floor[0]; svg.dataset.wdef = p.floor[1]; }   // a pane that needs real height (seven rows): a weight below its floor reads as its own default
     return svg;
   });
@@ -4912,13 +4919,33 @@ function drawCursor(ch, C) {                       // THE CURSOR AT ITS MOMENT: 
 // chart is DRAWN from its picture alone, again only when its picture changed (app/core.js). No memo key, no forced redraw, no landing that
 // dirties a chart by hand: what a picture is drawn from is what it read.
 stateNames({ _chartList: null, _chartFallT: null });   // _chartFallT: the subject the chart area falls through to (the stack pressed off with nothing charted)   // the chart area wants a list led by this subject (render decides: docked, laid out, something to chart); the subjects its need decided
+const _recordsS = lazyStore(                          // THE RECORDS OF THE NAMES A RUN TRADED that the page holds none of (it holds the universe's members and its benchmarks from the boot): the server's metadata into INSTR - a name is charted once its record is held
+  ids => "/members?names=" + encodeURIComponent(ids),
+  d => { for (const rec of (d.members || [])) { if (rec && rec.t && !INSTR[rec.t]) { INSTR[rec.t] = rec; } } return {}; },
+  null);
+need("the records of the names traded", () => {        // the stack of the names the strategy traded charts each: their records asked where the page holds none
+  if (stackMode !== "traded" || !panelOpen) { return; }
+  const B = btLegs.value;
+  if (!B) { return; }
+  const ids = [...new Set(B.all.map(L => L.ticker))].filter(id => id && !INSTR[id] && id[0] !== "⌀").sort();
+  if (ids.length) { _recordsS.ensure(ids.join(",")); }
+});
+function tradedSubjects() {                       // THE NAMES THE SHOWN RUN TRADED, in the order it first entered each (a leg carried in from before the window by its own entry): each a row of the stack; none while the run is on its way
+  const B = btLegs.value;
+  if (!B) { return []; }
+  const first = new Map();
+  for (const L of B.all) { if (!first.has(L.ticker) || L.inT < first.get(L.ticker)) { first.set(L.ticker, L.inT); } }
+  return [...first].filter(([tk]) => chartable(tk)).sort((p, q) => (p[1] - q[1]) || (p[0] < q[0] ? -1 : 1)).map(([tk]) => [B.names[tk] || tickerOf(tk), (INSTR[tk] && INSTR[tk].name) || "", tk]);
+}
 function chartSubjects(t) {                        // THE SUBJECTS (the need's): a fixed head (the single chart's companions above it; a stack's SPY, then QQQ behind its box) and a tail (the single chart; the sector ETFs; the circles; the lineages) in the window's served order
-  const masked = !!(_quiz && !_quiz.revealed), stack = masked ? "" : stackMode;   // a masked quiz is the single chart alone: its fence beats the mode
+  const masked = !!(_quiz && !_quiz.revealed), stack = masked || (stackMode === "traded" && !panelOpen) ? "" : stackMode;   // a masked quiz is the single chart alone: its fence beats the mode; a closed Strategy pane puts no strategy on the chart
   const comp = masked ? [] : COMPANIONS.filter(([box]) => $(box).checked).map(([, tk, nm]) => [tk, nm, held(tk)]).filter(x => x[2]);
   let head = [], tail = [], mT = null, lin = null, circles = [];
   if (!stack) {
     if (!t || !chartable(t)) { return null; }      // nothing to chart: no block stays
     head = comp.filter(x => x[2] !== t); tail = [[tickerOf(t), (INSTR[t] && INSTR[t].name) || "", t]];
+  } else if (stack === "traded") {
+    tail = tradedSubjects();                        // no head: what the names share is drawn once above the first row (readDrawnOn)
   } else {
     const spy = ["SPY", "S&P 500", held("SPY")];
     head = [spy, ...comp.filter(x => x[2] !== spy[2])];
@@ -4976,15 +5003,16 @@ const chartListModel = derive(() => {              // THE LIST'S MODEL: each sub
   const nH = L.nH, tailRows = rows.slice(nH);
   const Gk = G || _gainsS.last[addr.join(";")], order = Gk ? Gk.order.filter(k => k >= nH && rows[k]).map(k => rows[k].tk) : [];   // the served order of the ranked tail - the list's last ranking (the store's fact) while the next window's is on its way
   const byTk = Object.fromEntries(tailRows.map(r => [r.tk, r]));
-  const ordered = rows.slice(0, nH).concat(order.map(k => byTk[k]).filter(Boolean), tailRows.filter(r => !order.includes(r.tk)));   // a tail row the kept order does not name yet takes its place at the end until the ranking lands
+  const ordered = L.stack === "traded" ? rows : rows.slice(0, nH).concat(order.map(k => byTk[k]).filter(Boolean), tailRows.filter(r => !order.includes(r.tk)));   // the names traded keep the order first entered   // a tail row the kept order does not name yet takes its place at the end until the ranking lands
   const R0 = ordered.find(r => r.tk === L.lead) || ordered[0];
   const head = chartHeadModel(L, R0);
-  return { L, ranked: !L.stack || !!G, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head, range: chartRangeHtml(L, R0, ordered, G, head.sub) };
+  return { L, ranked: !L.stack || L.stack === "traded" || !!G, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head, range: chartRangeHtml(L, R0, ordered, G, head.sub) };
 });
 function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the single chart's name, badges and watchlist button; a stack's title
   if (L.stack) {
-    const html = L.stack === "sectors" ? "SECTOR ROTATION" : L.linOn ? "LIFELONG CLUSTERS" : "CLUSTERS";
+    const html = L.stack === "sectors" ? "SECTOR ROTATION" : L.stack === "traded" ? "THE NAMES IT TRADED" : L.linOn ? "LIFELONG CLUSTERS" : "CLUSTERS";   // A NAME IN ITS SLOT, ITS WORDS ON THE WINDOW'S LINE: the slot is fixed in width, so it holds the name alone; the words saying what orders the panes go on the range line beside the window (chartRangeHtml), never cut by the slot
     const sub = L.stack === "sectors" ? "11 SPDR ETFs · ranked by the gap vs SPY · best → worst"
+      : L.stack === "traded" ? `${L.subjects.length} names in the window · in the order first entered · what they share above the first`
       : L.linOn ? `${L.nLin} lineages alive at ${nyLabel(L.mT.b)} · re-formed every ${sizeWords(L.mT.cad)} · ranked by the gap vs SPY · best → worst`
       : `${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst`;
     return { html, sub, title: html + " · " + sub, watch: null };
@@ -5524,6 +5552,7 @@ function setStrategy(v) {
   if (v === "signal") { setSigStock(_shownStock); }   // THE TEST'S STOCK (2026-09-14): what the chart shows at this moment - pinned or followed - becomes the test's own; a later pin moves it, the chart follows it when unpinned
   else { setSignalInd(null); setSigStock(null); }   // leaving the Signal test drops its chosen signal (the chip it hid comes back) and its stock
   syncStrategyInd();                               // the previous strategy auto chips go, this one come: the trades chip whenever a strategy is on - a chip removed with x returns on the next pick, whatever picked it
+  stackMode = (v !== "none" && !sigHoldsStock(v, signalIndId)) ? "traded" : stackMode === "traded" ? "" : stackMode;   // A STRATEGY ON THE CHART SHOWS THE NAMES IT TRADED: its pick stacks them, as every stack, left by a click on any name; a test of one stock is that stock's chart; a pick of none takes the stack away
                          // keep the current period/zoom - never auto-reset it
 }
 $("strategy").addEventListener("change", () => {
@@ -8790,7 +8819,7 @@ function readChipsOf(R, trading) {
     const id0 = "read" + j, by = new Map();
     for (const rw of u.rows) { if (!by.has(rw.sleeve)) { by.set(rw.sleeve, []); } by.get(rw.sleeve).push((rw.side === "buy" ? "in" : "out") + " while " + rw.rel + (rw.obj ? " " + rw.obj : "")); }
     const rows = [...by].map(([i, said]) => ({ said: (trading[i] || "") + ": " + said.join(" \u00b7 "), col: sleeveCol(i) }));   // ONE CAPTION A SLEEVE, in its colour: what it trades, and when it is in and out against this pane's lines - 'SPY: in while below \u00b7 out while above'
-    u.lines.forEach((sp, k) => out.push({ key: "read", id: k ? id0 + "." + k : id0, spec: sp, words: u.short[k], long: u.words[k], color: k ? tone("amber") : tone("ink-2"), home: u.price ? "price" : id0, refs: k ? [] : u.refs, rows: k ? [] : rows }));
+    u.lines.forEach((sp, k) => out.push({ key: "read", id: k ? id0 + "." + k : id0, spec: sp, words: u.short[k], long: u.words[k], color: k ? tone("amber") : tone("ink-2"), home: u.price ? "price" : id0, refs: k ? [] : u.refs, rows: k ? [] : rows, own: !!u.own }));   // own: the unit reads the traded name itself (rules.reads)
   });
   return out;
 }
