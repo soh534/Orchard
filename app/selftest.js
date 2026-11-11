@@ -915,7 +915,7 @@
   // time asked at once): the charts in view and a screen beyond are asked - their candles and their layers - and no other; scrolled, the
   // charts it reaches are asked and those it left behind are asked no more. The reach is read from the blocks' own places.
   await step("a stack asks the charts in view and a screen beyond it, nothing more: scrolled to its end, the charts it reaches are asked and those it left behind are asked no more", async () => {
-    const tkWas = selectedTicker, hWas = { ..._chartH }, keep = activeInds.slice(), viewWas = { ...view };
+    const tkWas = selectedTicker, keep = activeInds.slice(), viewWas = { ...view };
     let ok = false, note = "";
     try {
       if (!selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }
@@ -925,8 +925,7 @@
       if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
       const body = $("stockBody"), room = $("stockRoom");
       await until(() => { paint(); return body.querySelectorAll(".cpane").length >= 12; }, 60000);
-      const H = room.clientHeight, each = Math.ceil(H * 0.45) + 3, tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t);
-      for (const t of tks) { _chartH[t] = each; } paint();                 // each block near half the area: the stack some six areas tall, so some lie beyond a screen
+      const H = room.clientHeight, tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t), each = Math.round(_hOf(body.querySelector(".cpane")));   // every row an area tall (the one sizing rule): the stack some twelve areas tall, so some lie beyond a screen
       const N = nm => [...NEEDS].find(n => n.name === nm), need = N("the chart list"), layers = N("the charts' layers");
       const asked = (n, path, t) => [...n.asks.keys()].some(ch => ch.startsWith("store:/" + path + "?ticker=" + encodeURIComponent(t) + "&"));
       const reach = () => new Set([...body.querySelectorAll(".cpane")].filter(inReach).map(b => b._ch.t));   // in view or within a screen of it, by the blocks' own places
@@ -941,21 +940,19 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       $("stockRoom").scrollTop = 0;
-      for (const k of Object.keys(_chartH)) { if (!(k in hWas)) { delete _chartH[k]; } }
-      Object.assign(_chartH, hWas); activeInds = keep.slice();
+      activeInds = keep.slice();
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
       setView(viewWas, true); selectedTicker = tkWas; paint();
     }
     log(ok, "a stack asks the charts in view and a screen beyond it, nothing more: scrolled to its end, the charts it reaches are asked and those it left behind are asked no more", note);
   });
 
-  // THE REACH DOES NOT MOVE WITH THE HEAD (2026-11-10, the lineage stack asked and cancelled one chart 8-23 times a second: the range line's
-  // words for what is loading wrapped as the chart at the reach's edge was asked, the room shrank, the chart left the reach and was cancelled,
-  // the words unwrapped, again). The head taking a third of the room more - as words wrapping or an error line do - and giving it back: no chart
-  // goes in or out of reach and no ask is cancelled. The blocks are shorter than twice that growth, so under a reach measured in the room's
-  // box (the growth moved its edge twice over against the blocks) one of them crosses.
-  await step("the reach does not move with the head: the pane's head taking a third of the room more, and giving it back, puts no chart in or out of reach and cancels no ask", async () => {
-    const tkWas = selectedTicker, hWas = { ..._chartH }, viewWas = { ...view }, un = onUnasked, pad = document.createElement("div");
+  // THE REACH DOES NOT MOVE WITH THE HEAD - THE FRAME'S WORDS NEVER RESIZE THE STAGE, the chart pane's head too. Every row of a stack is the
+  // area's own height, so a head grown by its words would shrink every row, move charts in or out of reach and change the words that say
+  // how many are in reach (the lineage stack once asked and cancelled one chart 8-23 times a second). The head's words at their longest -
+  // the range line's and the follow line's - leave the head's height, the area's and every chart's reach as they were, and cancel no ask.
+  await step("the reach does not move with the head: the head's words at their longest leave the chart area's height unchanged, so no chart goes in or out of reach and no ask is cancelled", async () => {
+    const tkWas = selectedTicker, viewWas = { ...view }, un = onUnasked, rg = $("stockRange"), fl = $("stockFollow"), rgWas = rg.innerHTML, flWas = fl.innerHTML;
     let ok = false, note = "", cut = [];
     try {
       if (!selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }
@@ -964,28 +961,26 @@
       if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
       const body = $("stockBody"), room = $("stockRoom");
       await until(() => { paint(); return body.querySelectorAll(".cpane").length >= 12; }, 60000);
-      const H = room.clientHeight, grow = Math.max(24, Math.floor(H / 3)), each = 2 * grow - 8, tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t);
-      for (const t of tks) { _chartH[t] = each; } paint();
+      const tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t), each = Math.round(_hOf(body.querySelector(".cpane")));
       const places = () => tks.map(t => (_charts.get(t) && _charts.get(t).rx.seen ? "+" : "-")).join("");
       await until(() => { paint(); return !Object.keys(taskLayer().tasks).some(k => k.includes("/candles?") || k.includes("/indicators?")); }, 30000);
-      const s0 = places();
+      const s0 = places(), H0 = room.clientHeight, hd0 = Math.round(_hOf($("stockHead")));
       onUnasked = ch => { if (/\/candles\?|\/indicators\?/.test(ch)) { cut.push(ch.slice(0, 60)); } return un(ch); };
-      pad.style.height = grow + "px"; $("stockHead").appendChild(pad); paint(); paint();
-      const H1 = room.clientHeight, s1 = places();
-      pad.remove(); paint(); paint();
-      const s2 = places();
-      ok = H1 > 0 && H1 <= H - grow + 2 && s0.includes("+") && s0.includes("-") && s1 === s0 && s2 === s0 && !cut.length;
-      note = tks.length + " charts of " + each + " px, the room " + H + " px then " + H1 + " px with the head " + grow + " px taller · in reach " + s0 + " -> " + s1 + " -> " + s2 + " · asks cancelled: " + cut.length + (cut.length ? " (" + cut.slice(0, 3).join(" ") + ")" : "");
+      const longest = " · " + "the longest words a line of the head could say ".repeat(12);
+      rg.innerHTML = rgWas + longest; fl.innerHTML = "following" + longest; paint(); paint();   // the head's lines of words at their longest
+      const H1 = room.clientHeight, hd1 = Math.round(_hOf($("stockHead"))), s1 = places(), cutRg = rg.scrollWidth > rg.clientWidth;   // the range line cut to its room
+      rg.innerHTML = rgWas; fl.innerHTML = flWas; paint(); paint();
+      const H2 = room.clientHeight, s2 = places();
+      ok = H1 === H0 && H2 === H0 && hd1 === hd0 && s0.includes("+") && s0.includes("-") && s1 === s0 && s2 === s0 && !cut.length && cutRg;
+      note = tks.length + " charts of " + each + " px · the head " + hd0 + " px, " + hd1 + " px with its words at their longest (cut " + cutRg + ") · the area " + H0 + " / " + H1 + " / " + H2 + " px · in reach " + s0 + " -> " + s1 + " -> " + s2 + " · asks cancelled: " + cut.length + (cut.length ? " (" + cut.slice(0, 3).join(" ") + ")" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
-      onUnasked = un; pad.remove();
+      onUnasked = un; rg.innerHTML = rgWas; fl.innerHTML = flWas;
       $("stockRoom").scrollTop = 0;
-      for (const k of Object.keys(_chartH)) { if (!(k in hWas)) { delete _chartH[k]; } }
-      Object.assign(_chartH, hWas);
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
       setView(viewWas, true); selectedTicker = tkWas; paint();
     }
-    log(ok, "the reach does not move with the head: the pane's head taking a third of the room more, and giving it back, puts no chart in or out of reach and cancels no ask", note);
+    log(ok, "the reach does not move with the head: the head's words at their longest leave the chart area's height unchanged, so no chart goes in or out of reach and no ask is cancelled", note);
   });
 
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
@@ -1111,6 +1106,62 @@
     }
     log(ok, NAME, note);
   });
+  // ONE SIZING RULE FOR EVERY CHART BLOCK: a stacked name's block is the single chart's construction - the chart area's own height shared
+  // among its panes by the same weights and floors, the same border between every pane, its weights keyed by its layout as the single
+  // chart keys them. Known by construction: AAPL's single chart alone with an RSI pane is the layout of every sector row with the same
+  // panes; an RSI on XLE alone gives XLE's row a layout of its own.
+  await step("one sizing rule for every chart block: at the same area height a stacked name's price, volume and subpane stand at the single chart's heights with the same panes; a border dragged in a row moves that pane in every row of its layout and in the single chart, and in no other layout", async () => {
+    const keep = activeInds.slice(), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, stackWas = stackMode, compWas = COMPANIONS.map(([box]) => $(box).checked), wWas = JSON.parse(JSON.stringify(paneWeights));
+    let ok = false, note = "";
+    const hs = ch => ({ price: Math.round(_hOf(ch.price) - (ch.stripH || 0)), vol: Math.round(_hOf(ch.vol)), subs: ch.subs.map(e => Math.round(_hOf(e))) });   // a block's panes as laid out, the strip's rows aside
+    const near = (p, q) => Math.abs(p.price - q.price) <= 1 && Math.abs(p.vol - q.vol) <= 1 && p.subs.length === q.subs.length && p.subs.every((v, k) => Math.abs(v - q.subs[k]) <= 1);
+    const say = h => h.price + "/" + h.vol + "/" + h.subs.join("+");
+    const roomOf = ch => { const panes = [ch.price, ch.vol].concat(ch.subs).filter(e => getComputedStyle(e).display !== "none"); return "room " + (ch.room ? ch.room.fixed.toFixed(1) + "/" + ch.room.wdef : "none") + " --fixed " + ch.box.style.getPropertyValue("--fixed") + " box " + Math.round(_hOf(ch.box)) + " panes " + Math.round(panes.reduce((a2, e) => a2 + _hOf(e), 0)) + " header " + Math.round(_hOf(ch.hdr)); };   // what a block's area is laid by: the room shareTheArea measured, the block, its panes, its name line
+    const single = () => $("stockBody").querySelector(".cpane.lead.shared");
+    const leave = () => { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } paint(); };
+    try {
+      _dockOpen.chart = true; selectedTicker = ID.AAPL; leave();
+      COMPANIONS.forEach(([box]) => { $(box).checked = false; $(box).dispatchEvent(new Event("change", { bubbles: true })); });   // the single chart alone: its layout its own panes
+      const rsi = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }), onXle = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 28, on: ID.XLE });
+      activeInds.push(rsi, onXle); paint();
+      const room = $("stockRoom"), drawn = b => !!b && !!b._ch && b._ch.price.childElementCount > 0 && b._ch.subs.length > 0;
+      if (!await until(() => { paint(); const s0 = single(); return drawn(s0) && s0._ch.subs.length === 1; }, 60000)) { throw new Error("AAPL's single chart with its RSI pane did not stand"); }
+      await until(() => false, 300); paint();
+      const S = hs(single()._ch), L0 = _layoutOf(single()._ch), H0 = room.clientHeight;
+      click($("sectorsBtn")); paint();
+      const blocks = () => [...$("stockBody").querySelectorAll(".cpane")];
+      if (!await until(() => { paint(); return blocks().length >= 12; }, 120000)) { throw new Error("the sectors stack did not stand"); }
+      const seen = await seeEach(b => drawn(b), 120000); paint();
+      const H1 = room.clientHeight, B = blocks().map(b => b._ch), xle = B.find(c => c.t === ID.XLE), same = B.filter(c => c !== xle);
+      const before = new Map(B.map(c => [c.t, hs(c)])), roomsBefore = [roomOf(same[1]), roomOf(xle)];
+      const sameOk = same.length >= 10 && same.every(c => _layoutOf(c) === L0 && near(before.get(c.t), S)) && !!xle && _layoutOf(xle) !== L0 && xle.subs.length === 2;
+      // a border dragged in a row: the one between the price and the volume of the second row, the pointer 60 px down
+      const R = same[1], sp = R.box.querySelector(".hsplit"), y0 = sp.getBoundingClientRect().top + 2, DY = 60;
+      sp.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: y0, view: window }));
+      document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientY: y0 + DY, view: window }));
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientY: y0 + DY, view: window })); flush(); paint();
+      await until(() => false, 300); paint();
+      const roomsAfter = [roomOf(same[1]), roomOf(xle)], roomSingle = () => roomOf(single()._ch), Hd = room.clientHeight;
+      const after = new Map(B.map(c => [c.t, hs(c)])), dP = c => after.get(c.t).price - before.get(c.t).price;
+      const movedOk = same.every(c => Math.abs(dP(c) - DY) <= 2 && near(after.get(c.t), after.get(R.t))) && near(after.get(xle.t), before.get(xle.t));
+      leave(); selectedTicker = ID.AAPL; paint();
+      await until(() => { paint(); return drawn(single()); }, 60000); await until(() => false, 300); paint();   // (the single chart's figures below are read here)
+      const S2 = hs(single()._ch), H2 = room.clientHeight, singleOk = _layoutOf(single()._ch) === L0 && near(S2, after.get(R.t));
+      const areaOk = Math.abs(H0 - H1) <= 1 && Math.abs(H1 - Hd) <= 1 && Math.abs(H1 - H2) <= 1;   // the same area throughout: the head's words never resize it
+      ok = seen && areaOk && sameOk && movedOk && singleOk;
+      note = "the area " + H0 + " / " + H1 + " / " + H2 + " px (single, stack, single again) · AAPL alone (" + L0 + "): " + say(S) + " · the rows of its layout " + same.length + ": " + [...new Set(same.map(c => say(before.get(c.t))))].join(", ") + " · XLE's own layout (" + (xle ? _layoutOf(xle) : "none") + "): " + (xle ? say(before.get(xle.t)) : "-") + " · same heights " + sameOk
+        + " · a border dragged " + DY + " px in " + tickerOf(R.t) + ": its layout's rows " + [...new Set(same.map(c => say(after.get(c.t))))].join(", ") + " (price " + [...new Set(same.map(dP))].join(", ") + " px), XLE's " + (xle ? say(after.get(xle.t)) : "-") + " · moved in its layout alone " + movedOk + " · the single chart after: " + say(S2) + " " + singleOk + " · the area after the drag " + Hd + " px" + " · the rooms: the row before " + roomsBefore[0] + ", after " + roomsAfter[0] + "; XLE before " + roomsBefore[1] + ", after " + roomsAfter[1] + "; the single chart " + roomSingle() + (seen ? "" : " · " + seeSaid);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds = keep.slice(); leave();
+      COMPANIONS.forEach(([box], k) => { if ($(box).checked !== compWas[k]) { $(box).checked = compWas[k]; $(box).dispatchEvent(new Event("change", { bubbles: true })); } });
+      for (const k of Object.keys(paneWeights)) { if (!(k in wWas)) { delete paneWeights[k]; } }
+      Object.assign(paneWeights, wWas);
+      if (stackWas) { click($(stackWas === "clusters" ? "clustersBtn" : "sectorsBtn")); }
+      selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint();
+    }
+    log(ok, "one sizing rule for every chart block: at the same area height a stacked name's price, volume and subpane stand at the single chart's heights with the same panes; a border dragged in a row moves that pane in every row of its layout and in the single chart, and in no other layout", note);
+  });
   await step("every chart of a stack is the whole chart: an SMA chip, the macro lines, a swing turn's trade boxes and the volume pane draw on every block of the sectors stack, as on the single chart", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, macWas = $("showMacro").checked, stackWas = stackMode;
     let ok = false, note = "";
@@ -1132,7 +1183,7 @@
       const B = blocks(), nWhole = B.filter(whole).length, solo = B.filter(b => b.classList.contains("shared")).length;   // a stack's blocks are not the single chart's shared list
       const named = B.every(b => getComputedStyle(b.querySelector(".chdr")).display !== "none" && !!b.querySelector(".chdr b[data-tk]"));   // every stacked block names its subject
       const oneLead = B.filter(b => b.querySelector("svg#priceChart")).length === 1 && !!B[0].querySelector("svg#priceChart");   // the lead's panes carry the page's names: SPY's, first
-      const volRoom = B.every(b => { const v = b.querySelector("svg.cvol"), bars = [...v.querySelectorAll("rect")].filter(r => +r.getAttribute("height") > 1); return v.getBoundingClientRect().height >= STACK_VOL - 1 && bars.length > 0; });
+      const volRoom = B.every(b => { const v = b.querySelector("svg.cvol"), bars = [...v.querySelectorAll("rect")].filter(r => +r.getAttribute("height") > 1); return bars.length > 0; });   // A STACKED BLOCK'S VOLUME ROW HAS ROOM: bars standing in it (its height the single chart's share by the one sizing rule)
       ok = onSingle && all && solo === 0 && named && oneLead && volRoom;
       note = "the single chart drew the chip, a trade box and the macro lines=" + onSingle + " | " + B.length + " blocks, " + nWhole + " whole (chip + trade boxes + macro lines + volume pane) | none solo=" + (solo === 0) + " | every volume row has room and bars=" + volRoom + " | every block named=" + named + " | one lead, SPY first=" + oneLead;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
