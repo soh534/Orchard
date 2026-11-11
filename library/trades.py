@@ -21,6 +21,8 @@ import env                                               # before any native lib
 import bisect
 import sys
 
+import numpy as np
+
 WHY = {"turn": "entry", "re-entry": "re-entry", "break": "break", "memo": "memo",    # an order's why -> the trade's words (what opened it, what ended it)
        "trail": "stop", "fixed": "stop", "swing": "stop", "time": "time", "turn-exit": "signal", "swing-end": "turn", "event": "signal",
        "ended": "life ended"}                                   # what it held stopped trading: cash at its last close (matcher.life_end)
@@ -140,20 +142,74 @@ def candle_of(m, starts, ends):
     return bisect.bisect_right(ends, m)
 
 
+class Closes:
+    """A SERIES' CLOSES ON A GRID, READ AS ARRAYS: the closes (NaN where the series has none) and, at each candle, the index of the last
+    candle at or before it that has one (-1 before any) - what a held share is marked at (mark), for every candle of a stretch at once."""
+
+    def __init__(self, cl, n):
+        c = np.full(n, np.nan)
+        m = min(len(cl), n)
+        if m:
+            c[:m] = np.asarray(cl[:m], dtype=float)                       # a list (None where none) or an array (NaN where none)
+        self.c = c
+        self.last = np.maximum.accumulate(np.where(np.isnan(c), -1, np.arange(n))) if n else np.zeros(0, dtype=np.int64)
+
+    def marks(self, t_, k0, k1):
+        """mark(t_, cl, k) for every k in k0..k1-1: the close there, else the last since the trade opened, else its entry."""
+        j = self.last[k0:k1]
+        return np.where(j >= max(t_["a"], 0), self.c[np.maximum(j, 0)], t_["p0"])
+
+
+def closes_of(closes, n):
+    """Each series' Closes over the grid's n candles: {key: Closes} from {key: its closes} - Closes as they are (made once by the reader
+    that holds the grid), an array or a list (None where none) read as one, no series none."""
+    return {key: cl if isinstance(cl, Closes) else Closes(cl if cl is not None else [], n) for key, cl in closes.items()}
+
+
+class Held:
+    """WHAT A BOOK HOLDS AT EACH CLOSE, MADE WHERE IT IS READ: a sequence over the grid's candles whose item k is what the book holds at
+    k's close, in the valuation's own words, made whole in one pass on its first read - the Strategy pane reads it at every one of its
+    own candles, a chart's run reads none of it, so a book valued over every candle of a long history makes no dictionary per candle."""
+
+    def __init__(self, n, made):
+        self._n, self._made, self._list = n, made, None              # `made()`: every item, in order
+
+    def _all(self):
+        if self._list is None:
+            self._list = self._made()
+        return self._list
+
+    def __len__(self):
+        return self._n
+
+    def __getitem__(self, k):
+        return self._all()[k]
+
+    def __iter__(self):
+        return iter(self._all())
+
+    def __eq__(self, other):
+        return self._all() == list(other)
+
+    def __repr__(self):
+        return repr(self._all())
+
+
 def on_candles(books, starts, ends, closes):
     """THE TRADES ON A GRID OF CANDLES, for every pane: `books` [(key, fills)] - the engine's books, each a security's (the key names
     it); `starts` / `ends` the candles' stretches (nanoseconds); `closes` {key: [close or None per candle]} the prices a held position is
-    marked at. -> {"trades": every trade with a candle on the grid, in the order they opened - {key, side (+1 | -1), a (its opening
-    candle, -1 before the grid), t0 (its opening moment), p0 (its entry), parts [{b, t, p, share, why, fill}] (given back on the grid),
-    held (the share still held at the grid's end), end (its last candle: its closing part's, or the grid's last for one still open), p1
-    (its closing price, or its mark there), why (what ended it, "open" while held), why0 (what opened it), fill0 (its opening fill),
-    gain, dd, cl (fractions)}, "pos": the side held at each candle's close (0 flat)}."""
-    starts = [int(x) for x in starts]
-    ends = [int(x) for x in ends]
+    marked at (a list or an array each, or their Closes). -> {"trades": every trade with a candle on the grid, in the order they
+    opened - {key, side (+1 | -1), a (its opening candle, -1 before the grid), t0 (its opening moment), p0 (its entry), parts [{b, t, p,
+    share, why, fill}] (given back on the grid), held (the share still held at the grid's end), end (its last candle: its closing part's,
+    or the grid's last for one still open), p1 (its closing price, or its mark there), why (what ended it, "open" while held), why0 (what
+    opened it), fill0 (its opening fill), gain, dd, cl (fractions)}, "pos": the side held at each candle's close (0 flat)}."""
+    starts = np.asarray(starts, dtype=np.int64)
+    ends = np.asarray(ends, dtype=np.int64)
     n = len(starts)
+    arrs = closes_of({key: closes.get(key) for key, _f in books}, n)
     out = []
     for key, fills in books:
-        cl = closes.get(key) or [None] * n
+        c = arrs[key].c
         for tr in of_fills(list(fills)):
             a = candle_of(moment(tr["open"]), starts, ends)
             if a >= n:
@@ -171,95 +227,173 @@ def on_candles(books, starts, ends, closes):
                   "why0": words(tr["open"]["why"]), "fill0": tr["open"]}
             if held > 0:
                 e = n - 1
-                while e > max(a, 0) and cl[e] is None:
+                while e > max(a, 0) and np.isnan(c[e]):
                     e -= 1                                    # still held: marked at its series' last real close on the grid
-                t_.update(end=e, p1=cl[e] if e >= 0 else None, why="open")
+                t_.update(end=e, p1=float(c[e]) if (e >= 0 and not np.isnan(c[e])) else None, why="open")
             else:
                 t_.update(end=parts[-1]["b"], p1=parts[-1]["p"], why=parts[-1]["why"])
             t_["gain"] = gain({"side": tr["side"], "entry": tr["entry"], "parts": [{"price": p["p"], "share": p["share"]} for p in parts], "held": held}, t_["p1"])
-            t_["dd"], t_["cl"] = _path_numbers(t_, cl)
+            t_["dd"], t_["cl"] = _path_numbers(t_, c)
             out.append(t_)
     out.sort(key=lambda x: x["t0"])
-    pos = [0] * n
+    pos = np.zeros(n, dtype=np.int64)
     for t_ in out:
-        last = n if t_["held"] > 0 else t_["end"]
-        for k in range(max(t_["a"], 0), last):
-            pos[k] = t_["side"]                               # held at each close from its opening candle's until the candle it ended in - one still open through the grid's last
-    return {"trades": out, "pos": pos}
+        pos[max(t_["a"], 0):(n if t_["held"] > 0 else t_["end"])] = t_["side"]   # held at each close from its opening candle's until the candle it ended in - one still open through the grid's last
+    return {"trades": out, "pos": pos.tolist()}
 
 
-def _path_numbers(t_, cl):
+def _path_numbers(t_, c):
     """The deepest give-back from the trade's best close and the worst cost against its entry (fractions): over its entry, its candles'
-    closes between, its exit - the entry and exit candles counting at their fills (a short's adverse move is up)."""
-    short = t_["side"] < 0
-    path = [t_["p0"]] + [cl[k] for k in range(t_["a"] + 1, t_["end"])] + [t_["p1"]]
-    best, dd, cost, ep = None, 0.0, 0.0, t_["p0"]
-    for v in path:
-        if v is None:
-            continue
-        if not short:
-            if best is None or v > best:
-                best = v
-            elif best > 0:
-                dd = max(dd, 1 - v / best)
-            if ep and ep > 0:
-                cost = max(cost, 1 - v / ep)
-        else:
-            if best is None or v < best:
-                best = v
-            elif best > 0:
-                dd = max(dd, v / best - 1)
-            if ep and ep > 0:
-                cost = max(cost, v / ep - 1)
-    return dd, cost
+    closes between, its exit - the entry and exit candles counting at their fills (a short's adverse move is up). `c` the series' closes
+    (Closes.c: NaN where none)."""
+    mid = c[t_["a"] + 1:t_["end"]] if t_["end"] > t_["a"] + 1 else c[:0]
+    mid = mid[~np.isnan(mid)]
+    path = np.concatenate(([t_["p0"]] if t_["p0"] is not None else [], mid, [t_["p1"]] if t_["p1"] is not None else []))
+    if not len(path):
+        return 0.0, 0.0
+    ep = t_["p0"]
+    if t_["side"] >= 0:
+        best = np.maximum.accumulate(path)[:-1]                       # the best close before each one: a new best gives nothing back
+        give = 1 - path[1:] / best
+        cost = 1 - path / ep if (ep and ep > 0) else None
+    else:
+        best = np.minimum.accumulate(path)[:-1]
+        give = path[1:] / best - 1
+        cost = path / ep - 1 if (ep and ep > 0) else None
+    give = give[best > 0]
+    dd = max(0.0, float(give.max())) if len(give) else 0.0
+    return dd, (max(0.0, float(cost.max())) if cost is not None else 0.0)
 
 
-def mark(t_, cl, k):
+def mark(t_, C, k):
     """The price a trade's held share stands at at candle k's close: its series' close there, else the last one since it opened, else its
-    entry."""
-    j = k
-    while j >= max(t_["a"], 0) and (j >= len(cl) or cl[j] is None):
-        j -= 1
-    return cl[j] if j >= max(t_["a"], 0) else t_["p0"]
+    entry. `C` the series' Closes."""
+    kk = min(k, len(C.last) - 1)
+    j = int(C.last[kk]) if kk >= 0 else -1
+    return float(C.c[j]) if j >= max(t_["a"], 0) else t_["p0"]
+
+
+def _as_list(val):
+    """A book's value per candle as the readers take it: floats, None where no candle was valued."""
+    out = val.tolist()
+    for k in np.flatnonzero(np.isnan(val)).tolist():
+        out[k] = None
+    return out
 
 
 def value(placed, closes, n):
     """THE BOOK'S VALUE AT EACH CANDLE'S CLOSE over a grid's `n` candles, from on_candles' trades: 1 before the first trade, every trade
     made with all it is worth when it opens (its "e0", set on it here), worth that times the trade's value at each close it is held through
     (marked at its series' close there, the last known one where there is none, its entry before any) and that times (1 + its gain) once
-    it ends -> (value per candle, what is held at each close: None flat, else {key, side, held (the share of the trade still held), w (the
-    stock's share of the value, signed)})."""
-    val, held = [None] * n, [None] * n
+    it ends -> (value per candle, what is held at each close (Held): None flat, else {key, side, held (the share of the trade still held),
+    w (the stock's share of the value, signed)}). Each trade's candles are valued at once, over arrays, by the same arithmetic."""
+    arrs = closes_of({t_["key"]: closes.get(t_["key"]) for t_ in placed}, n)
+    val = np.full(n, np.nan)
+    segs = []                                                           # (first candle, past the last, the trade, the share held, its marks, its value) per trade valued
     E, fill_from, prev = 1.0, 0, None
     for t_ in placed:
         if prev is not None and (prev["held"] > 0 or prev["parts"][-1]["t"] > t_["t0"]):
             raise ValueError("two positions held at once (%s and %s): the book's value counts one position at a time" % (prev["key"], t_["key"]))
         a = max(t_["a"], 0)
-        for k in range(fill_from, min(a, n)):
-            val[k] = E
+        if fill_from < min(a, n):
+            val[fill_from:min(a, n)] = E
         t_["e0"] = E
-        cl = closes.get(t_["key"]) or [None] * n
-        stop = n if t_["held"] > 0 else t_["end"]
-        j, sold, side, p0 = 0, 0.0, t_["side"], t_["p0"]
-        for k in range(a, min(stop, n)):
-            while j < len(t_["parts"]) and t_["parts"][j]["b"] <= k:
-                sold += t_["parts"][j]["share"] * (t_["parts"][j]["p"] / p0 - 1)
-                j += 1
-            m = mark(t_, cl, k)
-            h = 1.0 - sum(p["share"] for p in t_["parts"][:j])
-            h = 0.0 if h <= FLAT else h
-            v = 1 + side * (sold + h * (m / p0 - 1))
-            val[k] = E * v
-            held[k] = {"key": t_["key"], "side": side, "held": h, "w": side * h * (m / p0) / v} if h > 0 else None
+        k1 = min(n if t_["held"] > 0 else t_["end"], n)
+        if a < k1:
+            side, p0, parts = t_["side"], t_["p0"], t_["parts"]
+            sold, gone, solds, hs = 0.0, 0, [0.0], []                    # after each part: what was sold (its moves summed in turn) and the share still held
+            for p in parts:
+                sold += p["share"] * (p["p"] / p0 - 1)
+                solds.append(sold)
+            for j in range(len(parts) + 1):
+                gone = 0
+                for p in parts[:j]:
+                    gone = gone + p["share"]
+                h = 1.0 - gone
+                hs.append(0.0 if h <= FLAT else h)
+            ks = np.arange(a, k1)
+            J = np.searchsorted(np.maximum.accumulate(np.array([p["b"] for p in parts], dtype=np.int64)), ks, side="right") if parts else np.zeros(len(ks), dtype=np.int64)
+            H = np.asarray(hs)[J]
+            m = arrs[t_["key"]].marks(t_, a, k1)
+            v = 1 + side * (np.asarray(solds)[J] + H * (m / p0 - 1))
+            val[a:k1] = E * v
+            segs.append((a, k1, t_, H, m, v))
         if t_["held"] > 0:
             fill_from = n
         else:
             E = E * (1 + t_["gain"])
             fill_from = max(t_["end"], 0)
         prev = t_
-    for k in range(fill_from, n):
-        val[k] = E
-    return val, held
+    if fill_from < n:
+        val[fill_from:n] = E
+    def made():
+        out = [None] * n
+        for a, k1, t_, H, m, v in segs:
+            key, side, p0 = t_["key"], t_["side"], t_["p0"]
+            for i, (h, mk, vk) in enumerate(zip(H.tolist(), m.tolist(), v.tolist())):
+                out[a + i] = {"key": key, "side": side, "held": h, "w": side * h * (mk / p0) / vk} if h > 0 else None
+        return out
+    return _as_list(val), Held(n, made)
+
+
+def _worth_now(cash, held, arrs, k):
+    """The book's value at candle k's close, as the per-candle reckoning has it: the cash and each position's worth there (`held`
+    [(trade, its worth as now held)] in the order the book took them), summed in that order."""
+    pos = 0.0
+    for t_, worth in held:
+        pos += worth * (1 + t_["side"] * (mark(t_, arrs[t_["key"]], k) / t_["p0"] - 1))
+    return cash + pos
+
+
+def _valued(n, stretches, positions, arrs):
+    """THE BOOK'S VALUE OVER ARRAYS: `stretches` [(first candle, its cash)] in time order - the cash from each to the next; `positions`
+    [(trade, first candle, past the last, its worth there)] in the order the book took them - each position's worth times its value at
+    each close (marked at its series' close), added in that order, so every candle sums what it held in the order the book holds it."""
+    pos = np.zeros(n)
+    for t_, k0, k1, worth in positions:
+        if k1 > k0:
+            pos[k0:k1] += worth * (1 + t_["side"] * (arrs[t_["key"]].marks(t_, k0, k1) / t_["p0"] - 1))
+    cash = np.empty(n)
+    for i, (k0, c) in enumerate(stretches):
+        cash[k0:stretches[i + 1][0] if i + 1 < len(stretches) else n] = c
+    return cash + pos
+
+
+def _held_at(snaps, val, arrs, n):
+    """What a book of several positions holds at each close: {key: its share of the value, signed} or None (Held's items); `snaps`
+    [(first candle, [(trade, its worth)] held from it)] in time order."""
+    def made():
+        out = [None] * n
+        for i, (k0, held) in enumerate(snaps):
+            k1 = snaps[i + 1][0] if i + 1 < len(snaps) else n
+            if k1 <= k0 or not held:
+                continue
+            marks = [arrs[t_["key"]].marks(t_, k0, k1).tolist() for t_, _w in held]
+            for j, k in enumerate(range(k0, k1)):
+                w = {}
+                for (t_, worth), m in zip(held, marks):
+                    w[t_["key"]] = w.get(t_["key"], 0.0) + t_["side"] * worth * (m[j] / t_["p0"])
+                vk = val[k]
+                out[k] = {key: x / vk for key, x in w.items()} if (w and vk > 0) else None
+        return out
+    return made
+
+
+def _spans(snaps, n):
+    """Each position's stretches of one worth, in the order the book took them, from the book's states (_held_at's snaps)."""
+    order, spans = [], {}
+    for i, (k0, held) in enumerate(snaps):
+        k1 = snaps[i + 1][0] if i + 1 < len(snaps) else n
+        for t_, worth in held:
+            if id(t_) not in spans:
+                order.append(t_)
+                spans[id(t_)] = []
+            s_ = spans[id(t_)]
+            if s_ and s_[-1][1] == k0 and s_[-1][2] == worth:
+                s_[-1][1] = k1                                         # the same worth on: one stretch
+            else:
+                s_.append([k0, k1, worth])
+    return [(t_, a, b, w) for t_ in order for a, b, w in spans[id(t_)]]
 
 
 def value_slots(placed, closes, n, slots):
@@ -269,27 +403,35 @@ def value_slots(placed, closes, n, slots):
     once, and a signal with no free slot is NOT TAKEN (it leaves the book - the slots go to the first to open, ties in the dataset's
     record order); each position is marked at its series' close (mark), a part given back at its price frees its share of the slot; the
     whole = the cash + the positions; idle cash earns nothing. -> (value per candle, what is held at each close {key: its
-    share of the value, signed} or None, the trades taken (each with "e0" = its slot in the book's units), the trades not taken)."""
+    share of the value, signed} or None (Held), the trades taken (each with "e0" = its slot in the book's units), the trades not taken).
+    The book changes only at a candle where a trade opens or gives a part back: there it is decided in turn; its value at every close is
+    then reckoned over arrays, each position added in the order the book took it - the per-candle arithmetic, at once."""
     N = int(slots) if isinstance(slots, (int, float)) and not isinstance(slots, bool) else 0
     if N < 1:
         raise ValueError("a book's slots are a count of positions, 1 or more: %r" % (slots,))
+    arrs = closes_of({t_["key"]: closes.get(t_["key"]) for t_ in placed}, n)
     by_open = {}
     for t_ in placed:
         by_open.setdefault(max(t_["a"], 0), []).append(t_)
+    events = sorted(k for k in set(by_open) | {p["b"] for t_ in placed for p in t_["parts"]} if 0 <= k < n)
     cash, open_, taken, skipped = 1.0, [], [], []
-    val, held = [None] * n, [None] * n
     h_at = lambda t_, k: max(0.0, 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= k))
-    for k in range(n):
+    held_at = lambda k: [(t_, t_["e0"] * h_at(t_, k)) for t_ in open_ if h_at(t_, k) > FLAT]
+    stretches, snaps = [(0, cash)], [(0, [])]
+    for k in events:
+        prev_held = snaps[-1][1]                                          # what the book held through the candle before this one
         for t_ in open_:                                                  # the parts given back at this candle: the cash gets each part's worth at its price
             for p in t_["parts"]:
                 if p["b"] == k:
                     cash += t_["e0"] * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
         open_ = [t_ for t_ in open_ if h_at(t_, k) > FLAT]
-        prev = val[k - 1] if k > 0 else 1.0
+        prev = None
         for t_ in by_open.get(k, []):
             if len(open_) >= N:
                 skipped.append(t_)
                 continue
+            if prev is None:
+                prev = _worth_now(stretches[-1][1], prev_held, arrs, k - 1) if k > 0 else 1.0   # the value at the close before, as that candle reckoned it
             size = min(prev / N, cash)
             if size <= FLAT:
                 skipped.append(t_)
@@ -302,24 +444,19 @@ def value_slots(placed, closes, n, slots):
             if h_at(t_, k) > FLAT:
                 open_.append(t_)
             taken.append(t_)
-        pos, w = 0.0, {}
-        for t_ in open_:
-            h = h_at(t_, k)
-            if h <= FLAT:
-                continue
-            m = mark(t_, closes.get(t_["key"]) or [None] * n, k)
-            pos += t_["e0"] * h * (1 + t_["side"] * (m / t_["p0"] - 1))
-            w[t_["key"]] = w.get(t_["key"], 0.0) + t_["side"] * t_["e0"] * h * (m / t_["p0"])
-        val[k] = cash + pos
-        held[k] = {key: x / val[k] for key, x in w.items()} if (w and val[k] > 0) else None
-    return val, held, taken, skipped
+        stretches.append((k, cash))
+        snaps.append((k, held_at(k)))
+    val = _as_list(_valued(n, stretches, _spans(snaps, n), arrs))
+    return val, Held(n, _held_at(snaps, val, arrs, n)), taken, skipped
 
 
 def value_shares(placed, closes, n):
     """THE BOOK AT CHOSEN SHARES (2026-11-05, the board): ONE book holding several names at once, each trade the share its opening fill bought - a value order's money, its quantity at its price - of what
     the book is worth at that moment, never more than the cash it has; marked at each close as a slot's position is. In the order things happened inside a candle, so at one open the sales come first and the
     buys share what they gave. A name that could not sell keeps its money in it, marked at its last close, and the others take the cash there is; idle cash earns nothing. -> (value per candle, what is held at
-    each close {key: its share of the value, signed} or None); each trade gets "share" and "e0" (its worth when it opened, in the book's units)."""
+    each close {key: its share of the value, signed} or None (Held)); each trade gets "share" and "e0" (its worth when it opened, in the book's units). Decided in turn at the candles where something happens;
+    its value at every close then reckoned over arrays, each position added in the order the book took it."""
+    arrs = closes_of({t_["key"]: closes.get(t_["key"]) for t_ in placed}, n)
     events = {}
     for t_ in placed:
         events.setdefault(max(t_["a"], 0), []).append((moment(t_["fill0"]), 1, t_, None))
@@ -327,10 +464,10 @@ def value_shares(placed, closes, n):
         for p in t_["parts"]:
             events.setdefault(max(p["b"], 0), []).append((moment(p["fill"]), 0, t_, p))
     cash, open_, left = 1.0, [], {}
-    val, held = [None] * n, [None] * n
-    at = lambda t_, k: mark(t_, closes.get(t_["key"]) or [None] * n, k)
-    for k in range(n):
-        for _m, opens, t_, p in sorted(events.get(k, []), key=lambda x: x[:2]):
+    at = lambda t_, k: mark(t_, arrs[t_["key"]], k)
+    stretches, snaps = [(0, cash)], [(0, [])]
+    for k in sorted(k for k in events if k < n):
+        for _m, opens, t_, p in sorted(events[k], key=lambda x: x[:2]):
             if not opens:
                 cash += t_["e0"] * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
                 left[id(t_)] -= p["share"]
@@ -342,15 +479,10 @@ def value_shares(placed, closes, n):
             cash -= t_["e0"]
             left[id(t_)] = 1.0
             open_.append(t_)
-        pos, w = 0.0, {}
-        for t_ in open_:
-            worth = t_["e0"] * left[id(t_)]
-            m = at(t_, k)
-            pos += worth * (1 + t_["side"] * (m / t_["p0"] - 1))
-            w[t_["key"]] = w.get(t_["key"], 0.0) + t_["side"] * worth * (m / t_["p0"])
-        val[k] = cash + pos
-        held[k] = {key: x / val[k] for key, x in w.items()} if (w and val[k] > 0) else None
-    return val, held
+        stretches.append((k, cash))
+        snaps.append((k, [(t_, t_["e0"] * left[id(t_)]) for t_ in open_]))
+    val = _as_list(_valued(n, stretches, _spans(snaps, n), arrs))
+    return val, Held(n, _held_at(snaps, val, arrs, n))
 
 
 def in_window(placed, closes, val, a, b):
@@ -359,11 +491,13 @@ def in_window(placed, closes, val, a, b):
     found it (its entry when it opened after a's close, else its mark there), what is still held at b's close the same to its mark there
     -> [{trade, e0 (its worth when it opened, in those units), parts [(part, result)], open: result or None}] for every trade held inside
     the window. Their sum is the value's move over the window, (value[b] - value[a]) / value[a]."""
-    out = []
+    out, read = [], {}
     for t_ in placed:
         if t_["a"] > b or (t_["held"] == 0 and t_["end"] <= a):
             continue                                          # opened after the window, or ended by its start
-        cl = closes.get(t_["key"]) or []
+        if t_["key"] not in read:
+            read.update(closes_of({t_["key"]: closes.get(t_["key"])}, len(val)))   # its series' Closes, as given (the account's) or read once
+        cl = read[t_["key"]]
         e0 = t_["e0"] / val[a]
         ref = t_["p0"] if t_["a"] > a else mark(t_, cl, a)
         move = lambda share, px: e0 * share * t_["side"] * (px - ref) / t_["p0"]
@@ -495,6 +629,75 @@ def _selftest():
     v1, h1, taken1, skipped1 = value_slots(ocw1["trades"], clw, 6, 1)
     chk("ONE SLOT: X takes the whole book at candle 1, Y's signal at candle 2 finds no free slot and is NOT TAKEN - the book 1.1 at candle 2, 1.2 from the sale on; Y alone among the trades not taken",
         all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(v1, [1.0, 1.0, 1.1, 1.2, 1.2, 1.2])) and [t_["key"] for t_ in taken1] == ["X"] and [t_["key"] for t_ in skipped1] == ["Y"] and h1[4] is None, (v1, [t_["key"] for t_ in skipped1]))
+    # THE BOOK IS VALUED OVER ARRAYS: a seeded book of four slots over five names - closes with gaps, parts given back, a trade from before
+    # the grid, signals with no free slot - valued at once, and by the per-candle reckoning that defines it: the cash and each position held
+    # marked at its last close, in the order the book took them, at every close; the value and what is held the same to the last bit
+    import random as _rnd
+    rg = _rnd.Random(7)
+    n5 = 60
+    keys5 = ["A", "B", "C", "D", "E"]
+    cl5 = {k_: [None if rg.random() < 0.15 else round(50 + 30 * rg.random(), 2) for _ in range(n5)] for k_ in keys5}
+    placed5 = []
+    for i_ in range(40):
+        a_ = rg.randrange(-1, n5 - 2)
+        parts_ = []
+        b_ = a_
+        left_ = 1.0
+        while left_ > 0 and rg.random() < 0.8:
+            b_ = min(n5 - 1, max(b_, 0) + rg.randrange(0, 6))
+            sh_ = left_ if rg.random() < 0.6 else round(left_ / 2, 6)
+            parts_.append({"b": b_, "p": round(50 + 30 * rg.random(), 2), "share": sh_})
+            left_ = left_ - sh_
+        held_ = 0.0 if left_ <= FLAT else left_
+        placed5.append({"key": rg.choice(keys5), "side": rg.choice((1, -1)), "a": a_, "t0": i_, "p0": round(50 + 30 * rg.random(), 2), "parts": parts_, "held": held_,
+                        "end": (n5 - 1) if held_ > 0 else parts_[-1]["b"]})
+    placed5[0]["a"] = -1                                           # one entered before the grid's first candle
+    placed5.sort(key=lambda t_: (max(t_["a"], 0), t_["t0"]))
+    covers5 = (any(t_["a"] < 0 for t_ in placed5), any(t_["parts"] and t_["parts"][0]["b"] == max(t_["a"], 0) for t_ in placed5), any(t_["held"] > 0 for t_ in placed5))
+    got5 = value_slots([dict(t_) for t_ in placed5], cl5, n5, 4)
+
+    def by_candle(placed, closes, n, N):                            # the book, candle by candle
+        by_open = {}
+        for t_ in placed:
+            by_open.setdefault(max(t_["a"], 0), []).append(t_)
+        cash, open_, val, held, taken = 1.0, [], [None] * n, [None] * n, []
+        h_at = lambda t_, k: max(0.0, 1.0 - sum(p_["share"] for p_ in t_["parts"] if p_["b"] <= k))
+        C = closes_of(closes, n)
+        for k in range(n):
+            for t_ in open_:
+                for p_ in t_["parts"]:
+                    if p_["b"] == k:
+                        cash += t_["e0"] * p_["share"] * (1 + t_["side"] * (p_["p"] / t_["p0"] - 1))
+            open_ = [t_ for t_ in open_ if h_at(t_, k) > FLAT]
+            prev = val[k - 1] if k > 0 else 1.0
+            for t_ in by_open.get(k, []):
+                if len(open_) >= N:
+                    continue
+                size = min(prev / N, cash)
+                if size <= FLAT:
+                    continue
+                t_["e0"] = size
+                cash -= size
+                for p_ in t_["parts"]:
+                    if p_["b"] <= k:
+                        cash += size * p_["share"] * (1 + t_["side"] * (p_["p"] / t_["p0"] - 1))
+                if h_at(t_, k) > FLAT:
+                    open_.append(t_)
+                taken.append(t_)
+            pos, w = 0.0, {}
+            for t_ in open_:
+                h = h_at(t_, k)
+                m = mark(t_, C[t_["key"]], k)
+                pos += t_["e0"] * h * (1 + t_["side"] * (m / t_["p0"] - 1))
+                w[t_["key"]] = w.get(t_["key"], 0.0) + t_["side"] * t_["e0"] * h * (m / t_["p0"])
+            val[k] = cash + pos
+            held[k] = {key: x / val[k] for key, x in w.items()} if (w and val[k] > 0) else None
+        return val, held, taken
+    want5 = by_candle([dict(t_) for t_ in placed5], cl5, n5, 4)
+    chk("THE BOOK IS VALUED OVER ARRAYS: a seeded book of four slots over five names with gaps in their closes, parts given back, a trade from before the grid and signals with no free slot - "
+        "its value and what it holds at every close, valued at once, are the per-candle reckoning's to the last bit, and the same trades taken",
+        got5[0] == want5[0] and list(got5[1]) == want5[1] and [t_["t0"] for t_ in got5[2]] == [t_["t0"] for t_ in want5[2]] and len(got5[3]) > 0 and all(covers5),
+        (covers5, len(got5[3]), [(k_, x, y) for k_, (x, y) in enumerate(zip(got5[0], want5[0])) if x != y][:3]))
     chk("THE SLOTS ARE A COUNT, 1 OR MORE: 0 and 'many' refused by name", raises(lambda: value_slots([], clw, 6, 0)) and raises(lambda: value_slots([], clw, 6, "many")))
     # A TRADE INSIDE ONE CANDLE OF THE GRID (2026-10-24, found at month candles): bought at 100 and sold at 110 on candle 2 - its slot (1/2 of the book)
     # comes back with its gain on that candle; the book 1.05 from candle 2, a second slot free for Y at candle 3
