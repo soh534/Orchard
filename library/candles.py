@@ -832,17 +832,6 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
     return out
 
 
-def session_flow(ticker, start, end, rth=True, progress=None):
-    """A SECURITY's money flow per trading day over the dates [start, end]: [{d, mfv, vol}] - each day's candle's flow (rows() with flow:
-    the money-flow volume and the volume of its own minutes), the security's splits applied. Dates come in (the treemap's measures)."""
-    t0, t1 = XT.stretch(_cal(), start, end)
-    out = []
-    for c in candles(ticker, "1D", t0, t1, "0" if rth else "1", True, progress, forming=False):
-        if c.get("lit") is not None:
-            out.append({"d": c["date"], "mfv": c["mfv"] * 1e6, "vol": c["lit"] * 1e6})
-    return out
-
-
 def _split_marks(sid, ds=None):
     """The security's splits as [(the moment its first session's trading day begins - nanoseconds, factor)] - from its dataset record
     (build_dataset). An id the dataset lacks is refused (label_stretches)."""

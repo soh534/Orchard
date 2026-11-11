@@ -5208,6 +5208,41 @@
     } finally { back(); }
   });
 
+  // THE OFF-EXCHANGE SHARE IS ONE FACT (a rig at the seam of its readers): the volume pane's split - each candle's share (offex's frac) -
+  // and the List's share over a window (offexrows) both read the one accessor's flow columns of the chart's own candles. Over the same
+  // candles, asked at their own edges, the List's share is the pane's split weighted by volume, by hand: the sum of v x max(0, frac) over
+  // the sum of v, over the traded candles (a candle with no minutes counts in the sum of v alone). Read over a year, whose candles hold more
+  // than their minutes (a candle made of its minutes alone has its minutes' volume as its whole volume: a share of nothing, which would
+  // compare 0 with 0) - the share compared must be above nothing.
+  await step("the off-exchange share is one fact: over a year of AAPL's candles on the chart, the List's share is the volume pane's split of the same candles weighted by their volume, by hand - a share above nothing, so the two could differ", async () => {
+    const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
+    try {
+      let ok = false, note = "";
+      try {
+        _dockOpen.chart = true; selectedTicker = ID.AAPL; exitStack(); paint();
+        click(periodBtn("1Y")); paint();
+        if (!await until(() => lenIs("1Y"), 20000)) { throw new Error("the 1Y window did not stand"); }
+        const res = view.res, [wa, wb] = winMs();
+        const shown = (await fetch("/candles?" + seriesQuery(ID.AAPL, res, wa, wb, "0", null)).then(x => x.json())).candles.filter(c => !c.forming);
+        if (shown.length < 20) { throw new Error("fewer than 20 candles in the window: " + shown.length); }
+        const a = shown[0].t, b = shown[shown.length - 1].tEnd, addr = seriesQuery(ID.AAPL, res, a, b, "0", null);   // the stretch at the candles' own edges: every reader reads exactly these candles
+        const [cj, ij, dj] = await Promise.all([
+          fetch("/candles?" + addr).then(x => x.json()),
+          fetch("/indicators?" + addr + "&ind=offex:20&i0=0&i1=" + (shown.length - 1)).then(x => x.json()),
+          fetch("/derive?name=offexrows&names=" + encodeURIComponent(ID.AAPL) + "&res=" + encodeURIComponent(res) + "&a=" + a + "&b=" + b + "&eth=0").then(x => x.json())]);
+        if (ij.error || dj.error) { throw new Error(ij.error || dj.error); }
+        const cs = cj.candles, frac = (ij.cols || {})["offex:20:frac"] || [], row = (dj.rows || []).find(r2 => r2.t === ID.AAPL);
+        let tot = 0, off = 0, withFlow = 0;
+        cs.forEach((c, k) => { if (c.v > 0 && c.c != null) { tot += c.v; if (frac[k] != null) { off += c.v * Math.max(0, frac[k]); withFlow++; } } });
+        const hand = tot > 0 ? off / tot : null, served = row ? row.offex : null;
+        const aligned = cs.length === shown.length && frac.length === cs.length;
+        ok = aligned && withFlow > 0 && hand != null && hand > 0 && served != null && Math.abs(hand - served) <= 1e-9 * Math.max(1, Math.abs(hand));
+        note = cs.length + " candles of " + res + " from " + nyLabel(a) + " · the pane's split on " + withFlow + " of them (their minutes held) · by hand " + (hand == null ? "none" : (hand * 100).toFixed(4) + "%") + " · the List's " + (served == null ? "none" : (served * 100).toFixed(4) + "%") + (aligned ? "" : " · NOT ALIGNED: " + cs.length + " candles, " + frac.length + " splits, " + shown.length + " shown");
+      } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+      log(ok, "the off-exchange share is one fact: over a year of AAPL's candles on the chart, the List's share is the volume pane's split of the same candles weighted by their volume, by hand - a share above nothing, so the two could differ", note);
+    } finally { back(); }
+  });
+
   // pane, SMA 20 of dollar volume on the volume pane - and the served values those of the source's own column, by hand
   await step("an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand", async () => {
     const NAME = "an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand";

@@ -3206,26 +3206,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=500)
             return
-        if self.path.startswith("/cmfflow"):
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0]
-            a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
-            eth = (q.get("eth") or ["0"])[0] == "1"
-            job = (q.get("job") or [None])[0]                          # client job id: report the cold multi-month minute fetch to /progress so the off-exchange bar fills
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
-            try:
-                import candles as _cndl
-                rows = _cndl.session_flow(tk, a, b, rth=not eth, progress=prog)   # THE SECURITY's flow (labels, splits) - the candle layer's one door
-                body = json.dumps({"ticker": tk, "flow": rows}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            finally:
-                derivations._progdone(job)
-            return
         # Redirect the bare entry URL to a uniquely-versioned one so the browser can
         # NEVER serve a cached index.html (earlier preview-server loads cached it
         # without no-store, and no-store alone wasn't dislodging it). The unique ?v=
@@ -3344,7 +3324,7 @@ SUP_GRACE_S = 120.0  # s a kept server waits for the next supervisor: the keeper
 
 def _writes_in_flight():
     """Work a reload must NEVER cut: file writes — a refresh (data files), a saved-list POST, a
-    minute-cache append (a per-ticker minute lock is held exactly while /candles, /cmfflow or
+    minute-cache append (a per-ticker minute lock is held exactly while /candles or
     /derive?name=offexrows may be writing the minute store). Reads are not here: a GET that is computing or
     streaming is idempotent — the browser simply asks again — so reads only DELAY a reload
     (READ_GRACE), never veto it. The old gate waited for `active == 0`, i.e. for reads too, and a
