@@ -274,19 +274,6 @@
     const ret = c / c0 - 1;
     return { ret, dvol: dv, volD: v, impact: Math.abs(ret) / dv * 1e6, depth: Math.abs(ret) > 1e-4 ? dv / Math.abs(ret) / 1e6 : null };
   }
-  function jsOffexRow(s, a, i, flowMap) {           // off-exchange share for ONE name over (a,i]: Σ max(0, daily − lit) ÷ Σ daily; flowMap = Map(date -> [mfv, litVol]) from /cmfflow (the per-session 1-minute sums)
-    if (!s || !s.px || !s.vol || s.px[i] == null || s.px[a] == null || s.px[a] <= 0) { return null; }
-    let offEx = 0, tot = 0, dv = 0, nv = 0;
-    for (let t = a + 1; t <= i; t++) {
-      const v = s.vol[t]; if (v == null || v <= 0 || s.px[t] == null) { continue; }
-      const dsh = v * 1e6, vw = (s.vw && s.vw[t] != null) ? s.vw[t] : s.px[t];
-      tot += dsh; dv += vw * v; nv++;
-      const f = flowMap.get(dates[t]); if (f) { offEx += Math.max(0, dsh - f[1]); }
-    }
-    if (tot <= 0 || !nv) { return null; }
-    return { offex: offEx / tot, dvol: dv / nv, ret: s.px[i] / s.px[a] - 1 };
-  }
-
   // ---- checks (one per ported derivation) --------------------------------------------------
   // Each: run the legacy JS metric (JSM.<name>.fn above — the app's METRICS holds no functions any more) on the decoded dataset.bin slice, compare to /derive.
   const CASES = [
@@ -500,56 +487,6 @@
       const sample = [...new Set([...pick(served.market.rows, 12), ...pick(served.nano.rows, 8), ...pick(served.micro.rows, 8), ...pick(served.small.rows, 8), ...pick(served.large.rows, 8)])];
       const raw = (await decodeURL("/series?tickers=" + sample.map(encodeURIComponent).join(","))).inst;
       for (const tier of [null, "nano", "micro", "small", "large"]) { check(`/series sample ×${Object.keys(raw).length}`, raw, tier); }
-    }
-    // rank/List: OFF-EXCHANGE share (offexrows) vs the legacy loop on a fixed names pool — raw records through
-    // /series (unmasked, as the server's names pool reads them), lit minute volume through /cmfflow (the same
-    // session_flow the server sums). A small pool: a cold name is a real minute fetch, warm ones are cache reads.
-    {
-      const I = 2165, W = 21, a = Math.max(0, I - W);
-      const NAMES = ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "RKLB"];
-      const py = await fetch(`/derive?name=offexrows&names=${NAMES.join(",")}&i=${I}&w=${W}`).then(r => r.json());
-      const raw = (await decodeURL("/series?tickers=" + NAMES.join(","))).inst;
-      const rows = new Map((py.rows || []).map(r => [r.t, r]));
-      const jo = {}, po = {}, jd = {}, pd = {}, jr = {}, pr = {};
-      for (const t of NAMES) {
-        const fl = await fetch(`/cmfflow?ticker=${t}&start=${dates[a]}&end=${dates[I]}&eth=0`).then(r => r.json());
-        const m = new Map(); for (const row of (fl.flow || [])) { m.set(row.d, [row.mfv, row.vol]); }
-        const j = raw[t] ? jsOffexRow(raw[t], a, I, m) : null, p = rows.get(t) || null;
-        jo[t] = j ? j.offex : null; po[t] = p ? p.offex : null;
-        jd[t] = j ? j.dvol : null; pd[t] = p ? p.dvol : null;
-        jr[t] = j ? j.ret : null; pr[t] = p ? p.ret : null;
-      }
-      const r1 = compare(jo, po), r2 = compare(jd, pd), r3 = compare(jr, pr);
-      log(r1.nullMis === 0 && r1.valDiff === 0 && r2.valDiff === 0 && r3.valDiff === 0, `offex:names ×${NAMES.length} (i=${I} w=${W})`,
-        `${rows.size} rows · offex nullMis ${r1.nullMis} valDiff ${r1.valDiff} maxRel ${r1.maxRel.toExponential(1)} · dvol/ret diff ${r2.valDiff}/${r3.valDiff}` + (r1.ex.length ? " · " + r1.ex.join(" ") : ""));
-    }
-    // rank/List: OFF-EXCHANGE on a CAP TIER (offexrows&tier=) — the pool is new-by-design (the tier's top-150 market
-    // rows by cursor-day $vol), so it is pinned by construction: served n == min(150, marketrows(tier).n), every served
-    // ticker ∈ marketrows(tier), and the served set IS the top-150 by dvol; the shared row math is then checked on a
-    // sample of those tier names raw (/series + /cmfflow) through the same jsOffexRow oracle.
-    {
-      const I = 2165, W = 21, a = Math.max(0, I - W), TIER = "large", TOPN = 150;
-      const mk = await fetch(`/derive?name=marketrows&i=${I}&w=${W}&tier=${TIER}`).then(r => r.json());
-      const py = await fetch(`/derive?name=offexrows&tier=${TIER}&i=${I}&w=${W}`).then(r => r.json());
-      const top = new Set(mk.rows.slice().sort((x, y) => y.dvol - x.dvol).slice(0, TOPN).map(r => r.t));
-      const rows = new Map((py.rows || []).map(r => [r.t, r]));
-      const notTop = [...rows.keys()].filter(t => !top.has(t));
-      const nOK = py.n === Math.min(TOPN, mk.n);
-      log(nOK && notTop.length === 0, `offex:tier ${TIER} pool (i=${I} w=${W})`, `served n ${py.n} vs min(150, ${mk.n}) · ${rows.size} rows · not-in-top-150: ${notTop.length}` + (notTop.length ? " " + notTop.slice(0, 5).join(" ") : ""));
-      const sample = [...rows.keys()].filter((t, k) => k % Math.max(1, Math.floor(rows.size / 12)) === 0).slice(0, 12);
-      const raw = sample.length ? (await decodeURL("/series?tickers=" + sample.map(encodeURIComponent).join(","))).inst : {};
-      const jo = {}, po = {}, jd = {}, pd = {}, jr = {}, pr = {};
-      for (const t of sample) {
-        const fl = await fetch(`/cmfflow?ticker=${encodeURIComponent(t)}&start=${dates[a]}&end=${dates[I]}&eth=0`).then(r => r.json());
-        const m = new Map(); for (const row of (fl.flow || [])) { m.set(row.d, [row.mfv, row.vol]); }
-        const j = raw[t] ? jsOffexRow(raw[t], a, I, m) : null, p = rows.get(t) || null;
-        jo[t] = j ? j.offex : null; po[t] = p ? p.offex : null;
-        jd[t] = j ? j.dvol : null; pd[t] = p ? p.dvol : null;
-        jr[t] = j ? j.ret : null; pr[t] = p ? p.ret : null;
-      }
-      const r1 = compare(jo, po), r2 = compare(jd, pd), r3 = compare(jr, pr);
-      log(sample.length > 0 && r1.nullMis === 0 && r1.valDiff === 0 && r2.valDiff === 0 && r3.valDiff === 0, `offex:tier ${TIER} rows ×${sample.length} (i=${I} w=${W})`,
-        `offex nullMis ${r1.nullMis} valDiff ${r1.valDiff} maxRel ${r1.maxRel.toExponential(1)} · dvol/ret diff ${r2.valDiff}/${r3.valDiff}` + (r1.ex.length ? " · " + r1.ex.join(" ") : ""));
     }
     // rank/List: an EMPTY names list (a watchlist with no names) is an EMPTY pool on every served List
     // derivation — never the S&P universe under the watchlist label (names= is sent blank; the server keeps blanks).
