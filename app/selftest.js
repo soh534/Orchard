@@ -6576,14 +6576,17 @@
       log(ok, NAME, note);
     } finally { back(); }
   });
-  // sleeves read, each sleeve's caption in its colour, a strip row a sleeve with SPDN's stretches named in its row - and THE SEAM: the picture agrees with
-  // the run, every leg of each sleeve beginning and ending at the next open after its side of the two served lines turned, no turn without its leg
-  await step("a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws one pane of SPDN ÷ SPY and its SMA 50 with each sleeve's caption in its colour, a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg", async () => {
+  // A MIX SHOWS WHAT IT READ: a strategy shows what it read, a complicated one broken down into the simpler comparisons it is made of. A name's
+  // chart is its row wherever it stands: the spy/spdn leader picked in the Strategy pane on SPY's chart draws exactly the units of the rules that held
+  // SPY in the window - the one comparison both sleeves read, saying SPY's side in its sleeve's colour - a strip row a sleeve with SPDN's stretches named
+  // in its row - and THE SEAM: the picture agrees with the run, every leg of each sleeve beginning and ending at the next open after its side of the two
+  // served lines turned, no turn without its leg
+  await step("a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws exactly the units of the rules that held SPY in the window - one pane of SPDN ÷ SPY and its SMA 50 saying SPY's side in its sleeve's colour - a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });   // the step's own stage (self-contained)
     try {
       _dockFocusPanel = "strategy"; click(periodBtn("1Y")); paint();   // a year, as the page's own period lays it (its candles the period's): the run's legs and the lines' turns read at the same candles
       await until(() => lenIs("1Y"), 15000);
-      const NAME = "a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws one pane of SPDN ÷ SPY and its SMA 50 with each sleeve's caption in its colour, a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg";
+      const NAME = "a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws exactly the units of the rules that held SPY in the window - one pane of SPDN ÷ SPY and its SMA 50 saying SPY's side in its sleeve's colour - a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg";
       const MIX = "research · spy/spdn leader", pickWas = $("strategy").value;
       let ok = false, note = "";
       try {
@@ -6594,10 +6597,15 @@
         const textsOf = () => [...document.querySelectorAll("#stockBody svg text")].map(x => x.textContent);
         const landed = () => { const P0 = chartPicture(ID.SPY), s0 = P0 && (P0.subs || []).find(x => x.id === (_btReads || [{}])[0].id); return !!s0 && s0.opts.lines.filter(l => (l.arr || []).some(v => v != null)).length === 2; };   // the pane's two lines landed, never its waiting frame
         await until(() => { paint(); return landed() && !!document.querySelector('#priceChart text.tstripTot[data-src="sleeve1"]'); }, 90000);
-        const texts = textsOf(), R = _btReads, caps = (R[0].rows || []).map(r => [r.said, r.col]);
+        const texts = textsOf(), R = _btReads;
         const P = chartPicture(ID.SPY), sub = P && (P.subs || []).find(x => x.id === R[0].id), L2 = sub ? sub.opts.lines : [], nm = L2.map(l => l.name);   // what the pane plots: the chart's picture
-        const paneOk = R.map(d => d.words).join("|") === "SPDN ÷ SPY|its SMA 50" && !!sub && nm.includes("SPDN ÷ SPY") && nm.includes("its SMA 50") && L2.filter(l => (l.arr || []).some(v => v != null)).length === 2 && P.subs.filter(x => String(x.id).startsWith("read")).length === 1;
-        const capOk = caps.length === 2 && caps[0][0] === "SPY: in while below · out while above" && caps[1][0] === "SPDN: in while above · out while below" && caps[0][1] === sleeveCol(0) && caps[1][1] === sleeveCol(1) && caps.every(c => L2.some(l => l.name === c[0] && l.color === c[1]));
+        const caps = L2.filter(l => !(l.arr || []).length).map(l => [l.name, l.color]);   // its captions: the lines with no values
+        // EXACTLY THE UNITS OF THE RULES THAT HELD SPY IN THE WINDOW, from the run itself: its reads, each row's sleeve and rule, and SPY's legs meeting the window [a, b), each naming its sleeve and rule
+        const wa = view.a, wb = view.b === "live" ? Infinity : view.b, Sl = btModel.value.E.mix.sleeves.map(x => x.name);
+        const made = new Set(_btMix.all.filter(L => L.ticker === ID.SPY && L.inT < wb && (wa == null || L.outT >= wa)).map(L => Sl.indexOf(L.sleeve) + "|" + L.rule));
+        const wantIds = (btModel.value.E.reads || []).map((u, j) => u.lines.length && !u.price && u.rows.some(rw => made.has(rw.sleeve + "|" + rw.rule)) ? "read" + j : null).filter(Boolean).join(","), drawnIds = (P ? (P.subs || []) : []).map(x => String(x.id)).filter(x => x.startsWith("read")).join(",");
+        const paneOk = R.map(d => d.words).join("|") === "SPDN ÷ SPY|its SMA 50" && !!sub && nm.includes("SPDN ÷ SPY") && nm.includes("its SMA 50") && L2.filter(l => (l.arr || []).some(v => v != null)).length === 2 && P.subs.filter(x => String(x.id).startsWith("read")).length === 1 && drawnIds === wantIds && wantIds === "read0";
+        const capOk = caps.length === 1 && caps[0][0] === "SPY: in while below · out while above" && caps[0][1] === sleeveCol(0);
         const rowsOk = ["sleeve0", "sleeve1"].every(k => !!document.querySelector('#priceChart text.tstripTot[data-src="' + k + '"]')) && !document.querySelector('#priceChart text.tstripTot[data-src="strategy"]');
         const tboxes = [...document.querySelectorAll("#priceChart rect.tbox")], swatch = row => document.querySelector('#priceChart rect.tstripSrc[data-src="' + row + '"]');
         const pcEl = document.querySelector("#priceChart"), yTop = 14, yLow = pcEl.clientHeight - 14 - (parseFloat(getComputedStyle(pcEl).getPropertyValue("--strip")) || 0);   // the candles' area: plotPane's 14 px above, its 14 px and the strip's rows below
@@ -6640,69 +6648,153 @@
         const wS = turns(true), gS = ends("SPY"), wD = turns(false), gD = ends("SPDN");
         const seamOk = wS.length > 2 && wD.length > 2 && same(wS, gS) && same(wD, gD);
         ok = paneOk && capOk && rowsOk && namedOk && seamOk && cornered && edged;
-        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk + " · " + tboxes.length + " boxes, every one explained " + cornered + " (a " + (fits.length ? (fits[0].g === yOf ? "scale fitted within " + fits[0].worst.toFixed(2) + " px" : "") : "no scale") + "; corners and sides: " + Object.entries(how).map(([k2, v]) => k2 + " " + v).join(", ") + (unexplained.length ? "; UNEXPLAINED " + unexplained.slice(0, 4).join(" | ") : "") + "), edged in their sleeves' colours " + edged
+        note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · units drawn " + drawnIds + " (the rules that held SPY: " + wantIds + ") · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · strip rows a sleeve " + rowsOk + " · SPDN's stretches named (" + named.length + ": " + named.slice(0, 2).join(", ") + ") " + namedOk + " · " + tboxes.length + " boxes, every one explained " + cornered + " (a " + (fits.length ? (fits[0].g === yOf ? "scale fitted within " + fits[0].worst.toFixed(2) + " px" : "") : "no scale") + "; corners and sides: " + Object.entries(how).map(([k2, v]) => k2 + " " + v).join(", ") + (unexplained.length ? "; UNEXPLAINED " + unexplained.slice(0, 4).join(" | ") : "") + "), edged in their sleeves' colours " + edged
           + " · THE SEAM: SPY's turns " + wS.length + " = its leg ends " + gS.length + ", SPDN's " + wD.length + " = " + gD.length + " " + seamOk + " · turns whose fill lies after the window: " + (after.length ? after.join(", ") : "none") + (seamOk ? "" : " (turns not legs: " + wS.filter(x => !gS.includes(x)).concat(wD.filter(x => !gD.includes(x))).slice(0, 3).join(", ") + "; legs not turns: " + gS.filter(x => !wS.includes(x)).concat(gD.filter(x => !wD.includes(x))).slice(0, 3).join(", ") + ")");
       } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
       finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
       log(ok, NAME, note);
     } finally { back(); }
   });
-  // THE NAMES A STRATEGY TRADED, STACKED BY ITS PICK: each name a row - its candles with its own trade boxes, a lane for each sleeve that
-  // held it, the lane's numbers its boxes' gains - and what the names share drawn once above the first row. Known by construction from
-  // the run itself: its legs say which names, in which order first entered, which sleeve held each, and each leg's gain.
-  await step("the names a strategy traded, stacked by its pick: a row a name in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it, each band's number its box's gain, no name of another; what the names share drawn once above the first row; a click on a name leaves the stack", async () => {
+  // A HELD STRIP STANDS ONLY FOR ITS OWN QUESTION: while a chart's next strip is on its way its last one is drawn, but only one asked with the
+  // same streaks setting - merged streaks are no bands of the unmerged strip. Rigged: the spy/spdn leader on SPY's chart with its streaks merged
+  // (a streak of two trades or more among them), then switched off with the unmerged figures held back until the step lets them land.
+  await step("a held strip stands only for its own streaks setting: switched off while the unmerged figures are on their way, no merged streak is drawn; landed, every band is the gain of its own box", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
-    const MIX = "research · spy/spdn leader", pickWas = $("strategy").value, mergeWas = _stripMerge;
-    let ok = false, note = "";
+    const MIX = "research · spy/spdn leader", pickWas = $("strategy").value, mergeWas = _stripMerge, fetch0 = window.fetch;
+    let ok = false, note = "", release = () => {}, asked = 0;
     try {
-      _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 253), dates.length - 1, $("stockInterval").value), true); paint();   // the last 253 trading days at the chart's own candles
+      _dockFocusPanel = "strategy"; click(periodBtn("1Y")); paint();
+      await until(() => lenIs("1Y"), 15000);
       if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
-      _stripMerge = false;                         // a band a trade: its number the trade's own
+      _stripMerge = true;
       $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      const stacked = stackMode === "traded";
-      const ready = () => { flush(); const M = chartListModel.value, B = btLegs.value; return btModel.value.state === "ready" && !!B && !!M && M.L.stack === "traded" && M.ordered.length >= 2; };
-      if (!await until(ready, 180000)) { throw new Error("the stack of the names traded did not stand (stack " + stackMode + ", run " + btModel.value.state + ")"); }
-      const ranNow = () => { flush(); const R = btModel.value, C = R.state === "ready" && R.E && R.E._args ? _btChartS.at(...R.E._args) : null; return !!C && !C.loading && !C.err; };   // this window's own chart run: until it lands the charts show the last run of the same strategy
-      if (!await until(ranNow, 180000)) { throw new Error("the chart's own run of this window did not land"); }
-      const M = chartListModel.value, B = btLegs.value, order = M.ordered, mS = B.sleeves;
-      const first = new Map();
-      for (const L of B.all) { if (!first.has(L.ticker) || L.inT < first.get(L.ticker)) { first.set(L.ticker, L.inT); } }
-      const want = [...first].sort((p, q) => (p[1] - q[1]) || (p[0] < q[0] ? -1 : 1)).map(x => x[0]);
-      const orderOk = JSON.stringify(order) === JSON.stringify(want);
-      const svgOf = tk => chartObj(tk).price;
-      const drawn = b => { const tk = b._ch && b._ch.t, legs = (B.legsBy.get(tk) || []); return !!tk && (legs.length === 0 || b.querySelectorAll("rect.tstrip").length > 0) && b.querySelectorAll("text.tstripTot").length > 0; };
-      const seen = await seeEach(drawn, 90000);
+      exitStack(); flush();                          // SPY's chart alone
+      const bands = () => [...document.querySelectorAll("#priceChart rect.tstrip")];
+      const own = () => { const T2 = [...document.querySelectorAll("#priceChart text.tstripTot")]; return T2.length > 0 && T2.every(e => !/\u2026/.test(e.textContent)); };
+      const streak = await until(() => { paint(); return own() && bands().some(r => +r.dataset.n > 1); }, 180000);
+      if (!streak) { throw new Error("no streak of two trades or more landed on SPY's merged strip"); }
+      const held = new Promise(res => { release = res; });
+      window.fetch = (u, o) => { if (/\/strip\?merge=0/.test(String(u))) { asked += 1; return held.then(() => fetch0(u, o)); } return fetch0(u, o); };
+      _stripMerge = false; flush();
+      await until(() => { paint(); return asked > 0; }, 15000);
+      await new Promise(r => setTimeout(r, 1000)); paint();   // the unmerged figures on their way, held back: what the strip draws meanwhile
+      const during = bands().map(r => +r.dataset.n), noStreak = asked > 0 && during.every(n => n <= 1);
+      release(); window.fetch = fetch0;
+      const landed = await until(() => { paint(); return own() && bands().length > 0; }, 60000);
+      const legs = (_btLegsBy && _btLegsBy.get(ID.SPY)) || [], boxes = [...document.querySelectorAll("#priceChart rect.tbox")], B2 = bands(), wrong = [];
+      for (const bx of boxes) {                      // the band under each box carries the box's own leg's gain
+        const [tIn, tOut] = String(bx.dataset.t || "").split(" ").map(Number), leg = legs.find(L => L.inT === tIn && L.outT === tOut), cx = +bx.getAttribute("x") + +bx.getAttribute("width") / 2;
+        const band = B2.find(r2 => +r2.getAttribute("x") <= cx && cx <= +r2.getAttribute("x") + +r2.getAttribute("width") && r2.dataset.src === bx.dataset.row);
+        if (!leg || !band || Math.abs(+band.dataset.pct - leg.pct) > 1e-9) { wrong.push(bx.dataset.t + ": band " + (band ? band.dataset.pct : "none") + " vs " + (leg ? leg.pct : "?")); }
+      }
+      ok = streak && noStreak && landed && boxes.length > 0 && !wrong.length;
+      note = "merged: a streak of two trades or more " + streak + " · switched off, the unmerged figures held back (asked " + asked + "): the bands drawn meanwhile hold " + (during.length ? during.join(", ") : "nothing") + " trades each - no streak " + noStreak
+        + " · landed " + landed + ": " + (boxes.length - wrong.length) + "/" + boxes.length + " boxes' bands their own gain" + (wrong.length ? " · WRONG " + wrong.slice(0, 3).join("; ") : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { release(); window.fetch = fetch0; _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await back(); }
+    log(ok, "a held strip stands only for its own streaks setting: switched off while the unmerged figures are on their way, no merged streak is drawn; landed, every band is the gain of its own box", note);
+  });
+  // A ROW IS ITS NAME'S CHART: the stack a strategy's pick makes holds a row for each name it held in the shown window (a leg carried in
+  // counts; a name held only before the window has none), in the order first entered - its candles with its own trade boxes, a lane for
+  // each sleeve that held it there, the lane's numbers its boxes' gains - and under it exactly what those trades read: the units whose
+  // rows are the rules that made its legs, each caption the name and its rules' side. Nothing stands above the first row. A pair of a set
+  // reads one line and one average, drawn under both its names, each saying its own side. Known by construction from the runs
+  // themselves - their legs, their reads - and the window the step lays.
+  await step("the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; a click on a name leaves the stack", async () => {
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
+    const FRONT = "research · the frontier, exit on qqq sleeves, no ibs", PAIR = "researcher: spy/spdn pair, sma 50", pickWas = $("strategy").value, mergeWas = _stripMerge;
+    let ok = false, note = "";
+    const thisRun = () => { flush(); const R = btModel.value, C = R.state === "ready" && R.E && R.E._args ? _btChartS.at(...R.E._args) : null; return C && !C.loading && !C.err ? C : null; };   // this window's own chart run: until it lands the charts show the last run of the same strategy
+    const pick = async mix => {                    // the mix picked in the Strategy pane: its stack standing on this window's own run
+      if (!_savedMixes[mix]) { throw new Error("the saved mix " + mix + " is not among the saved mixes"); }
+      $("strategy").value = "mix:" + mix; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const stood = await until(() => { const C = thisRun(), B = btLegs.value, M = chartListModel.value; return !!C && !!B && B.all === C.bt.legs && !!M && M.L.stack === "traded" && M.ordered.length > 0 && [...heldIn(C).keys()].every(tk => chartable(tk)); }, 180000);   // every name held in the window chartable: its record landed (the page asks those it holds none of)
+      if (!stood) { throw new Error(mix + ": the stack did not stand on this window's own run (stack " + stackMode + ", run " + btModel.value.state + ")"); }
+      return thisRun();
+    };
+    const heldIn = C => {                          // the window the step laid, [a, b): each name's legs whose held span meets it, from the run's own legs
+      const wa = view.a, wb = view.b === "live" ? Infinity : view.b, by = new Map();
+      for (const L of C.bt.legs) { if (L.inT < wb && (wa == null || L.outT >= wa)) { if (!by.has(L.ticker)) { by.set(L.ticker, []); } by.get(L.ticker).push(L); } }
+      return by;
+    };
+    const firstOrder = by => [...by].map(([tk, legs]) => [tk, Math.min(...legs.map(L => L.inT))]).sort((p, q) => (p[1] - q[1]) || (p[0] < q[0] ? -1 : 1)).map(x => x[0]);
+    const saidOf = rw => (rw.side === "buy" ? "in" : "out") + " while " + rw.rel + (rw.obj ? " " + rw.obj : "");
+    const wantReads = (C, tk, legs) => {           // under a row: the units whose rows are the rules that made its legs in the window, each caption the name and its rules' rows, one a sleeve
+      const S = C.mix.sleeves.map(x => x.name), made = new Set(legs.map(L => S.indexOf(L.sleeve) + "|" + L.rule)), nm = (C.names || {})[tk] || tickerOf(tk), out = {};
+      (C.reads || []).forEach((u, j) => {
+        const rows = u.lines.length ? u.rows.filter(rw => made.has(rw.sleeve + "|" + rw.rule)) : [];
+        if (!rows.length) { return; }
+        const bySl = new Map();
+        for (const rw of rows) { if (!bySl.has(rw.sleeve)) { bySl.set(rw.sleeve, []); } bySl.get(rw.sleeve).push(saidOf(rw)); }
+        out["read" + j] = { lines: u.lines.length, said: [...bySl].map(([, s]) => nm + ": " + s.join(" · ")) };
+      });
+      return out;
+    };
+    const readsDrawn = tk => {                    // the read panes the row's picture draws: {its unit's id -> its lines with values, its captions}
+      const P = chartPicture(tk), out = {};
+      for (const x of ((P && P.subs) || [])) {
+        if (!String(x.id).startsWith("read")) { continue; }
+        const L2 = x.opts.lines || [];
+        out[x.id] = { data: L2.filter(l => (l.arr || []).some(v => v != null)).map(l => l.name), said: L2.filter(l => !(l.arr || []).length).map(l => l.name) };
+      }
+      return out;
+    };
+    const nothingAbove = order => order.every(tk => { const ch = chartObj(tk), kids = [...ch.box.children], h = kids.indexOf(ch.hdr); return h >= 0 && kids.every((e, k) => !(e.matches && e.matches("svg.subpane")) || k > h); });   // no pane of any row stands above its own header - the first row's included
+    try {
+      _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 126), dates.length - 1, $("stockInterval").value), true); paint();   // the last 126 trading days at the chart's own candles
+      _stripMerge = false;                         // a band a trade: its number the trade's own
+      // THE FRONTIER WITHOUT ITS IBS SLEEVE: four sleeves on three names; the window holds two of them, each held by one sleeve
+      const C = await pick(FRONT), stacked = stackMode === "traded";
+      const by = heldIn(C), want = firstOrder(by), M = chartListModel.value, order = M.ordered, B = btLegs.value, mS = B.sleeves;
+      const gone = [...new Set(C.bt.legs.map(L => L.ticker))].filter(tk => !by.has(tk));   // held by the run, but only outside the window
+      const rowsOk = JSON.stringify(order) === JSON.stringify(want) && gone.length > 0 && gone.every(tk => !order.includes(tk));
+      const W = Object.fromEntries(order.map(tk => [tk, wantReads(C, tk, by.get(tk) || [])]));
+      const stripOwn = b => { const T2 = [...b.querySelectorAll("text.tstripTot")]; return b.querySelectorAll("rect.tstrip").length > 0 && T2.length > 0 && T2.every(e => !/\u2026/.test(e.textContent)); };   // the strip's own figures landed: no total on its way ('\u2026') or working - a held strip's bands are another ask's
+      const landedRow = b => { const tk = b._ch && b._ch.t, D = readsDrawn(tk), Wt = W[tk] || {}; return !!tk && stripOwn(b) && Object.keys(Wt).every(id => D[id] && D[id].data.length === Wt[id].lines); };
+      const seen = await seeEach(landedRow, 120000);
       const rows = [], bad = [];
       for (const tk of order) {
-        const svg = svgOf(tk), legs = (B.legsBy.get(tk) || []);
+        const svg = chartObj(tk).price, legs = by.get(tk) || [];
         const lanes = [...svg.querySelectorAll("text.tstripTot")].map(e => e.dataset.src).sort();
         const wantLanes = mS.map((nm, i) => legs.some(L => L.sleeve === nm) ? "sleeve" + i : null).filter(Boolean).sort();
-        const boxes = [...svg.querySelectorAll("rect.tbox")], bands = [...svg.querySelectorAll("rect.tstrip")];
+        const boxes = [...svg.querySelectorAll("rect.tbox")], bands = [...svg.querySelectorAll("rect.tstrip")], allLegs = B.legsBy.get(tk) || [];
         let matched = 0;
         for (const bx of boxes) {                  // the band under each box carries the box's own leg's gain
-          const [tIn, tOut] = String(bx.dataset.t || "").split(" ").map(Number), leg = legs.find(L => L.inT === tIn && L.outT === tOut);
+          const [tIn, tOut] = String(bx.dataset.t || "").split(" ").map(Number), leg = allLegs.find(L => L.inT === tIn && L.outT === tOut);
           const cx = +bx.getAttribute("x") + +bx.getAttribute("width") / 2;
           const band = bands.find(r2 => +r2.getAttribute("x") <= cx && cx <= +r2.getAttribute("x") + +r2.getAttribute("width") && r2.dataset.src === bx.dataset.row);
           if (leg && band && Math.abs(+band.dataset.pct - leg.pct) < 1e-9) { matched += 1; } else { bad.push(tickerOf(tk) + " box " + bx.dataset.t + " leg " + !!leg + " band " + (band ? band.dataset.pct : "none") + " vs " + (leg ? leg.pct : "?")); }
         }
         const holds = [...svg.querySelectorAll("text.tstripLbl")].filter(e => /^holds /.test(e.textContent)).length;
-        rows.push({ tk: tickerOf(tk), lanes: lanes.join(","), want: wantLanes.join(","), boxes: boxes.length, matched, holds });
+        const D = readsDrawn(tk), Wt = W[tk], ids = Object.keys(D).sort().join(","), wids = Object.keys(Wt).sort().join(",");
+        const saidOk = ids === wids && Object.keys(Wt).every(id => JSON.stringify(D[id].said) === JSON.stringify(Wt[id].said));
+        rows.push({ tk: tickerOf(tk), lanes: lanes.join(","), want: wantLanes.join(","), boxes: boxes.length, matched, holds, ids, wids, saidOk, said: Object.values(D).map(x => x.said.join(" / ")).join(" | "), wsaid: Object.values(Wt).map(x => x.said.join(" / ")).join(" | ") });
       }
-      const lanesOk = rows.every(r => r.lanes === r.want), boxesOk = rows.every(r => r.boxes > 0 && r.matched === r.boxes), holdsOk = rows.every(r => r.holds === 0);
-      const sharedU = (_btReads || []).filter(d => !d.own && d.home === d.id), blocks = order.map(tk => chartObj(tk).box);
-      const sharedFirst = [...blocks[0].children].filter(e => e.matches && e.matches("svg.subpane.shared"));
-      const aboveHdr = sharedFirst.length > 0 && sharedFirst.every(s2 => s2.compareDocumentPosition(chartObj(order[0]).hdr) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const sharedOnce = sharedFirst.length === sharedU.length && blocks.slice(1).every(bk => !bk.querySelector("svg.subpane.shared"));
-      const hdr2 = chartObj(order[1]).hdr.querySelector("b[data-tk]");
-      hdr2.click(); flush();
-      const left = stackMode === "" && selectedTicker === order[1];
-      ok = stacked && orderOk && seen && lanesOk && boxesOk && holdsOk && aboveHdr && sharedOnce && left;
-      note = "stacked by the pick " + stacked + " · rows " + order.map(tickerOf).join(", ") + " (first entered " + want.map(tickerOf).join(", ") + ": " + orderOk + ") · drawn " + seen + (seen ? "" : seeSaid)
-        + " · " + rows.map(r => r.tk + ": lanes " + r.lanes + " (the sleeves that held it " + r.want + "), " + r.matched + "/" + r.boxes + " boxes' bands their gain, holds " + r.holds).join(" · ")
-        + (bad.length ? " · WRONG " + bad.slice(0, 4).join("; ") : "") + " · shared panes above the first row " + sharedFirst.length + " of " + sharedU.length + " (above its header " + aboveHdr + ", once " + sharedOnce + ") · a click on " + tickerOf(order[1]) + " left the stack " + left;
+      const lanesOk = rows.every(r => r.lanes === r.want), boxesOk = rows.every(r => r.boxes > 0 && r.matched === r.boxes), holdsOk = rows.every(r => r.holds === 0), readsOk = rows.every(r => r.saidOk) && rows.some(r => r.wids);
+      const aboveOk = nothingAbove(order);
+      note = "stacked by the pick " + stacked + " · " + FRONT + ": rows " + order.map(tickerOf).join(", ") + " (held in the window, first entered: " + want.map(tickerOf).join(", ") + "; held only outside it: " + gone.map(tickerOf).join(", ") + ": " + rowsOk + ") · drawn " + seen + (seen ? "" : seeSaid)
+        + " · " + rows.map(r => r.tk + ": lanes " + r.lanes + " (the sleeves that held it there " + r.want + "), " + r.matched + "/" + r.boxes + " boxes' bands their gain, holds " + r.holds + ", reads " + r.ids + " (its rules' " + r.wids + ") saying " + r.said + (r.saidOk ? "" : " (want " + r.wsaid + ")")).join(" · ")
+        + (bad.length ? " · WRONG " + bad.slice(0, 4).join("; ") : "") + " · nothing above a row's header " + aboveOk;
+      // EVERY PAIR OF A SET: one line and one average, under both its names
+      const CP = await pick(PAIR), byP = heldIn(CP), orderP = chartListModel.value.ordered, WP = Object.fromEntries(orderP.map(tk => [tk, wantReads(CP, tk, byP.get(tk) || [])]));
+      const landedP = b => { const tk = b._ch && b._ch.t, D = readsDrawn(tk); return !!tk && Object.keys(WP[tk] || {}).length > 0 && Object.keys(WP[tk]).every(id => D[id] && D[id].data.length === WP[tk][id].lines); };
+      const seenP = await seeEach(landedP, 120000);
+      const unit = (CP.reads || [])[0], DP = orderP.map(tk => readsDrawn(tk)), tk0 = orderP.map(tickerOf);
+      const pairOk = (CP.reads || []).length === 1 && orderP.length === 2 && JSON.stringify(orderP.slice().sort()) === JSON.stringify([...byP.keys()].sort())
+        && DP.every(D => JSON.stringify(Object.keys(D)) === '["read0"]' && JSON.stringify(D.read0.data) === JSON.stringify(unit.short))
+        && orderP.every((tk, k) => JSON.stringify(DP[k].read0.said) === JSON.stringify(WP[tk].read0.said)) && DP[0].read0.said[0] !== DP[1].read0.said[0];
+      const aboveP = nothingAbove(orderP);
+      note += " · " + PAIR + ": rows " + tk0.join(", ") + ", drawn " + seenP + (seenP ? "" : seeSaid) + ", the run reads " + (CP.reads || []).length + " unit(s): " + DP.map((D, k) => tk0[k] + " " + Object.keys(D).join(",") + " " + Object.values(D).map(x => x.data.join(" + ") + " saying " + x.said.join(" / ")).join(" | ")).join(" · ") + " (one line under both " + pairOk + ", nothing above " + aboveP + ")"
+        ;
+      let hdr2 = null;                             // a click on the second row's name: its single chart, the stack set aside
+      await until(() => { paint(); hdr2 = orderP[1] ? chartObj(orderP[1]).hdr.querySelector("b[data-tk]") : null; return !!hdr2; }, 15000);
+      if (hdr2) { hdr2.click(); flush(); }
+      const left = !!hdr2 && stackMode === "" && selectedTicker === orderP[1];
+      ok = stacked && rowsOk && seen && lanesOk && boxesOk && holdsOk && readsOk && aboveOk && seenP && pairOk && aboveP && left;
+      note += " · a click on " + (orderP[1] ? tickerOf(orderP[1]) : "a second row (none)") + " left the stack " + left;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await back(); }
-    log(ok, "the names a strategy traded, stacked by its pick: a row a name in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it, each band's number its box's gain, no name of another; what the names share drawn once above the first row; a click on a name leaves the stack", note);
+    log(ok, "the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; a click on a name leaves the stack", note);
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
@@ -7527,7 +7619,7 @@
       const sw_ = () => document.querySelector("#priceChart text.tstripSw");
       const totsOn = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|"), nOn = document.querySelectorAll("#priceChart rect.tstrip").length, wasOn = _stripMerge === true && !!sw_() && sw_().textContent.startsWith("\u2611");
       sw_().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
-      await until(() => { const bs = [...document.querySelectorAll("#priceChart rect.tstrip")]; return bs.length > 0 && bs.every(el => +el.getAttribute("data-n") === 1); }, 20000); paint();   // the streaks are served: the switch's bands land a round trip later
+      await until(() => { const bs = [...document.querySelectorAll("#priceChart rect.tstrip")]; return bs.length > 0 && bs.every(el => +el.getAttribute("data-n") === 1) && [...document.querySelectorAll("#priceChart text.tstripTot")].every(el => !/…/.test(el.textContent)); }, 20000); paint();   // the streaks are served: the switch's own figures land a round trip later (meanwhile a strip held from an earlier ask of the same setting draws, its totals waiting)
       const offBands = [...document.querySelectorAll("#priceChart rect.tstrip")], totsOff = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|");
       const nearSum = (() => { const tt = document.querySelector("#priceChart text.tstripTot"), ss = sw_(); return !!tt && !!ss && Math.abs(+ss.getAttribute("x") - +tt.getAttribute("x")) < 1 && +ss.getAttribute("y") < +tt.getAttribute("y") && +tt.getAttribute("y") - +ss.getAttribute("y") < 60; })();
       const switchOk = nearSum && wasOn && _stripMerge === false && sw_().textContent.startsWith("\u2610") && offBands.every(el => +el.getAttribute("data-n") === 1) && offBands.length >= nOn && totsOff === totsOn;

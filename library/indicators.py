@@ -2143,23 +2143,6 @@ def securities(spec):
     return {n.tk}
 
 
-def reads_the_name(spec):
-    """IS A LINE THE TRADED NAME'S (2026-11-10, THE STACK: a strategy's comparisons drawn on each name it traded, those
-    of no one name once): whether its value depends on the security it is read on - its own series (no source), its rank among a universe's
-    names, its group's facts. A named security's line is that security's whoever is traded, and a universe's own line (breadth, a machine
-    over one) the universe's. A ratio is the name's when either side is. By its structure, as securities."""
-    import breadth as _br
-    n = _parse(_named(spec))
-    if n.sep is not None:
-        return reads_the_name(_OPERAND.match(n.a).group(1)) or reads_the_name(_OPERAND.match(n.b).group(1))
-    ul = universe_line(spec)
-    if ul is not None and _br.is_spec(ul[1]):
-        return False
-    if _over(n) and n.tk is None:
-        return reads_the_name(_OPERAND.match(n.inner).group(1))
-    return n.tk is None
-
-
 def bars_read(spec):
     """THE MACHINES IN A LINE THAT READ WHOLE CANDLES (a high, a low, a volume), anywhere in it - a side of a ratio, the line under a machine, the line itself; empty when it reads closes alone. By its
     structure: what the line under a machine reads is what the machine reads. Its source aside. A universe's or a group's fact is a line of its own: it reads no candle of the series it is read on."""
@@ -2809,12 +2792,6 @@ def _selftest():
         fails.append(name) if not cond else None
         print(("PASS " if cond else "FAIL "), name, note)
     def bars(closes): return [{"c": c, "h": c, "l": c, "o": c} for c in closes]
-    THE_NAME = {"close~s/1D": True, "sum:21(flow)": True, "sma:50(close~s/1D~/~close~sSPY@x/1D)": True, "rank~usp500(sma:50(dollars))~s/1D": True,
-                "close~sQQQ@x/1D": False, "sma:200~sQQQ@x/1D": False, "close~sXLE@x/1D~/~close~sQQQ@x/1D": False, "sma:50(close~sXLE@x/1D~/~close~sQQQ@x/1D)": False,
-                "breadth:50~usp500~s/1D": False, "sma:20(breadth:50~usp500)~s/1D": False, "rank~usp500(sma:50(dollars))~sAAPL@x/1D": False}
-    said_ = {k: reads_the_name(k) for k in THE_NAME}
-    chk("A LINE IS THE TRADED NAME'S (2026-11-10, THE STACK): its own close, its net flow, its ratio over SPY, its rank in the S&P 500 are; QQQ's close and SMA, the XLE/QQQ ratio and its SMA, "
-        "the S&P 500's breadth and an SMA of it, AAPL's rank are not - whichever name is traded they are the same line", said_ == THE_NAME, str({k: v for k, v in said_.items() if v != THE_NAME[k]}))
     v = _run("ema:3", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
     wcols = {"start": [1, 2, 3, 4], "o": [np.nan, 8.0, 9.0, 14.0], "c": [np.nan, 10.0, 12.0, 15.0]}
     chk("THE WINDOW'S GAIN FROM THE COLUMNS: the first priced candle's open 8 to the last priced close 15 (+87.5 %); the window [2, 4) cuts it to 8 -> 12 (+50 %); nothing priced = none; an open of zero = none",
