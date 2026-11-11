@@ -951,36 +951,39 @@
   // area's own height, so a head grown by its words would shrink every row, move charts in or out of reach and change the words that say
   // how many are in reach (the lineage stack once asked and cancelled one chart 8-23 times a second). The head's words at their longest -
   // the range line's and the follow line's - leave the head's height, the area's and every chart's reach as they were, and cancel no ask.
-  await step("the reach does not move with the head: the head's words at their longest leave the chart area's height unchanged, so no chart goes in or out of reach and no ask is cancelled", async () => {
-    const tkWas = selectedTicker, viewWas = { ...view }, un = onUnasked, rg = $("stockRange"), fl = $("stockFollow"), rgWas = rg.innerHTML, flWas = fl.innerHTML;
+  await step("the reach does not move with the head: the head's words at their longest - its range line, its follow line, a chip's, the add row's message, a select's options - leave the head's and the chart area's heights unchanged, so no chart goes in or out of reach and no ask is cancelled", async () => {
+    const tkWas = selectedTicker, viewWas = { ...view }, un = onUnasked, rg = $("stockRange"), fl = $("stockFollow"), rgWas = rg.innerHTML, flWas = fl.innerHTML, keep = activeInds.slice(), dc = $("indDecides"), dcWas = [dc.style.display, dc.textContent];
     let ok = false, note = "", cut = [];
     try {
       if (!selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }
       setView({ res: "1D" }, true);
       stackClear();
       if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
+      activeInds.push(chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 }), chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50 })); paint();   // two chips of short words on the head (lines on the candles: no pane) - a chip's words growing from short to long
       const body = $("stockBody"), room = $("stockRoom");
-      await until(() => { paint(); return body.querySelectorAll(".cpane").length >= 12; }, 60000);
+      await until(() => { paint(); return body.querySelectorAll(".cpane").length >= 12 && !!$("indChips").querySelector(".chip .cw"); }, 60000);
       const tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t), each = Math.round(_hOf(body.querySelector(".cpane")));
       const places = () => tks.map(t => (_charts.get(t) && _charts.get(t).rx.seen ? "+" : "-")).join("");
       await until(() => { paint(); return !Object.keys(taskLayer().tasks).some(k => k.includes("/candles?") || k.includes("/indicators?")); }, 30000);
-      const s0 = places(), H0 = room.clientHeight, hd0 = Math.round(_hOf($("stockHead")));
+      const s0 = places(), H0 = room.clientHeight, hd0 = Math.round(_hOf($("stockHead"))), rowsOf = () => [...$("stockHead").querySelectorAll(":scope > .hrow")].map(r => Math.round(_hOf(r))).join("/") + " (chips " + Math.round($("indChips").getBoundingClientRect().width) + "x" + Math.round(_hOf($("indChips"))) + ")", rows0 = rowsOf();
       onUnasked = ch => { if (/\/candles\?|\/indicators\?/.test(ch)) { cut.push(ch.slice(0, 60)); } return un(ch); };
       const longest = " · " + "the longest words a line of the head could say ".repeat(12);
-      rg.innerHTML = rgWas + longest; fl.innerHTML = "following" + longest; paint(); paint();   // the head's lines of words at their longest
-      const H1 = room.clientHeight, hd1 = Math.round(_hOf($("stockHead"))), s1 = places(), cutRg = rg.scrollWidth > rg.clientWidth;   // the range line cut to its room
-      rg.innerHTML = rgWas; fl.innerHTML = flWas; paint(); paint();
+      const cw = $("indChips").querySelector(".chip .cw"), cwWas = cw.innerHTML, opts = ["sigPick", "indType"].map(id => { $(id).insertAdjacentHTML("beforeend", menuItem({ key: "the longest option", words: "an option" + longest })); return $(id).lastElementChild; });   // a select whose options are words: as wide as its widest (an option of the one builder)
+      rg.innerHTML = rgWas + longest; fl.innerHTML = "following" + longest; cw.textContent = "SMA 20" + longest; dc.style.display = ""; dc.textContent = "the add row's message" + longest; paint(); paint();   // the head's words at their longest
+      const H1 = room.clientHeight, hd1 = Math.round(_hOf($("stockHead"))), rows1 = rowsOf(), s1 = places(), cutOf = el => el.scrollWidth > el.clientWidth, cuts = [rg, fl, cw, dc].map(cutOf).concat(["sigPick", "indType"].map(id => $(id).getBoundingClientRect().width < 1000));   // its longest option some 3,000 px of words: shown cut   // each cut to its room
+      const cutRg = cuts.every(Boolean);
+      rg.innerHTML = rgWas; fl.innerHTML = flWas; cw.innerHTML = cwWas; dc.style.display = dcWas[0]; dc.textContent = dcWas[1]; opts.forEach(o => o.remove()); paint(); paint();
       const H2 = room.clientHeight, s2 = places();
       ok = H1 === H0 && H2 === H0 && hd1 === hd0 && s0.includes("+") && s0.includes("-") && s1 === s0 && s2 === s0 && !cut.length && cutRg;
-      note = tks.length + " charts of " + each + " px · the head " + hd0 + " px, " + hd1 + " px with its words at their longest (cut " + cutRg + ") · the area " + H0 + " / " + H1 + " / " + H2 + " px · in reach " + s0 + " -> " + s1 + " -> " + s2 + " · asks cancelled: " + cut.length + (cut.length ? " (" + cut.slice(0, 3).join(" ") + ")" : "");
+      note = tks.length + " charts of " + each + " px · the head " + hd0 + " px, " + hd1 + " px with its words at their longest (its rows " + rows0 + " -> " + rows1 + "; cut: the range line, the follow line, the chip, the message, the signal test's and the add picker's selects " + cuts.join("/") + ") · the area " + H0 + " / " + H1 + " / " + H2 + " px · in reach " + s0 + " -> " + s1 + " -> " + s2 + " · asks cancelled: " + cut.length + (cut.length ? " (" + cut.slice(0, 3).join(" ") + ")" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
-      onUnasked = un; rg.innerHTML = rgWas; fl.innerHTML = flWas;
+      onUnasked = un; rg.innerHTML = rgWas; fl.innerHTML = flWas; dc.style.display = dcWas[0]; dc.textContent = dcWas[1]; activeInds = keep.slice();
       $("stockRoom").scrollTop = 0;
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
       setView(viewWas, true); selectedTicker = tkWas; paint();
     }
-    log(ok, "the reach does not move with the head: the head's words at their longest leave the chart area's height unchanged, so no chart goes in or out of reach and no ask is cancelled", note);
+    log(ok, "the reach does not move with the head: the head's words at their longest - its range line, its follow line, a chip's, the add row's message, a select's options - leave the head's and the chart area's heights unchanged, so no chart goes in or out of reach and no ask is cancelled", note);
   });
 
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
@@ -1121,6 +1124,7 @@
     const leave = () => { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } paint(); };
     try {
       _dockOpen.chart = true; selectedTicker = ID.AAPL; leave();
+      DRAW_LEAKS.length = 0;                       // from here every chart is drawn and laid out: none of their draws reads the page besides its picture
       COMPANIONS.forEach(([box]) => { $(box).checked = false; $(box).dispatchEvent(new Event("change", { bubbles: true })); });   // the single chart alone: its layout its own panes
       const rsi = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }), onXle = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 28, on: ID.XLE });
       activeInds.push(rsi, onXle); paint();
@@ -1148,8 +1152,9 @@
       await until(() => { paint(); return drawn(single()); }, 60000); await until(() => false, 300); paint();   // (the single chart's figures below are read here)
       const S2 = hs(single()._ch), H2 = room.clientHeight, singleOk = _layoutOf(single()._ch) === L0 && near(S2, after.get(R.t));
       const areaOk = Math.abs(H0 - H1) <= 1 && Math.abs(H1 - Hd) <= 1 && Math.abs(H1 - H2) <= 1;   // the same area throughout: the head's words never resize it
-      ok = seen && areaOk && sameOk && movedOk && singleOk;
-      note = "the area " + H0 + " / " + H1 + " / " + H2 + " px (single, stack, single again) · AAPL alone (" + L0 + "): " + say(S) + " · the rows of its layout " + same.length + ": " + [...new Set(same.map(c => say(before.get(c.t))))].join(", ") + " · XLE's own layout (" + (xle ? _layoutOf(xle) : "none") + "): " + (xle ? say(before.get(xle.t)) : "-") + " · same heights " + sameOk
+      const leaks = DRAW_LEAKS.filter(x => x.startsWith("chart ") || x.startsWith("the panes' heights")), drawsOk = !leaks.length;   // the area laid out by the frame, after the draws: no draw read the weights
+      ok = seen && areaOk && sameOk && movedOk && singleOk && drawsOk;
+      note = "draws reading the page besides their picture: " + (leaks.length ? leaks.slice(0, 4).join(" | ") : "none") + " · the area " + H0 + " / " + H1 + " / " + H2 + " px (single, stack, single again) · AAPL alone (" + L0 + "): " + say(S) + " · the rows of its layout " + same.length + ": " + [...new Set(same.map(c => say(before.get(c.t))))].join(", ") + " · XLE's own layout (" + (xle ? _layoutOf(xle) : "none") + "): " + (xle ? say(before.get(xle.t)) : "-") + " · same heights " + sameOk
         + " · a border dragged " + DY + " px in " + tickerOf(R.t) + ": its layout's rows " + [...new Set(same.map(c => say(after.get(c.t))))].join(", ") + " (price " + [...new Set(same.map(dP))].join(", ") + " px), XLE's " + (xle ? say(after.get(xle.t)) : "-") + " · moved in its layout alone " + movedOk + " · the single chart after: " + say(S2) + " " + singleOk + " · the area after the drag " + Hd + " px" + " · the rooms: the row before " + roomsBefore[0] + ", after " + roomsAfter[0] + "; XLE before " + roomsBefore[1] + ", after " + roomsAfter[1] + "; the single chart " + roomSingle() + (seen ? "" : " · " + seeSaid);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
@@ -4740,21 +4745,26 @@
       activeInds.push(d); flush(); _ruleEdId = d.id; paint();
       await new Promise(r => setTimeout(r, 1500)); paint();
       DRAW_LEAKS.length = 0;
-      const before = views().map(v => v.draws), ms = [];
-      for (const v of ["candle", "trade", "candle", "trade", "candle"]) {
+      const before = views().map(v => v.draws), ms = [], changed = [], frameOf = () => "the head " + $("stockHead").offsetHeight + " px, the room " + $("stockRoom").clientWidth + "x" + $("stockRoom").clientHeight, frame0 = frameOf();
+      const headBoxes = () => new Map([...$("stockHead").querySelectorAll("*")].map(el => { const r = el.getBoundingClientRect(); return [el, Math.round(r.width) + "x" + Math.round(r.height) + "@" + Math.round(r.top - $("stockHead").getBoundingClientRect().top)]; })), head0 = headBoxes();   // the head's every box: which moved, if a pick moved it
+      const fieldsOf = (p, q) => { if (!p || !q || typeof p !== "object") { return ["the whole picture"]; } return [...new Set([...Object.keys(p), ...Object.keys(q)])].filter(k => { try { return JSON.stringify(p[k]) !== JSON.stringify(q[k]); } catch (e) { return p[k] !== q[k]; } }); };   // which of a picture's fields differ
+      for (const [k, v] of ["candle", "trade", "candle", "trade", "candle"].entries()) {
         const sel = $("ruleEd").querySelector('select[data-f="chip"]');
         sel.value = v;
+        const was = views().map(w => w.drawn);
         const t0 = performance.now(); sel.dispatchEvent(new Event("change", { bubbles: true })); flush(); ms.push(performance.now() - t0);
+        views().forEach((w, i) => { if (w.drawn !== was[i]) { changed.push("pick " + (k + 1) + " " + w.name + ": " + fieldsOf(was[i], w.drawn).join(",")); } });
       }
       const after = views().map(v => v.draws), redrawn = after.filter((n, i) => n !== before[i]).length;
-      const leaks = DRAW_LEAKS.slice();
+      const leaks = DRAW_LEAKS.slice(), frame1 = frameOf(), head1 = headBoxes();
+      const headMoved = [...head1].filter(([el, b]) => head0.get(el) !== b).map(([el, b]) => (el.id || el.className && el.className.baseVal === undefined && el.className || el.tagName).toString().slice(0, 16) + " " + (head0.get(el) || "new") + "->" + b);
       // the rule finished: the candle's close crossing above SMA... a row every chart's run can read - its run is asked of the server, every chart's picture changes
       const c = d.rule.buy[0].while[0]; c.chip = "candle"; c.part = "close"; c.what = "above"; c.obj = { num: 0 };
       d.rule.sell = [{ when: null, while: [{ chip: "candle", part: "close", what: "below", obj: { num: 0 }, not: false }], exec: "next_open" }]; paint();   // a buy line and a sell line: a rule the engine runs
       const afterOf = new Map([..._charts.values()].map((c2, i) => [c2, after[i]]));
       const drewRun = await seeEach(b => b._ch.view.draws > afterOf.get(b._ch), 60000);   // each chart as it comes into view: a chart beyond reach asks nothing (THE STACK ASKS WHAT IS IN VIEW)
       ok = redrawn === 0 && leaks.length === 0 && drewRun;   // THE STRUCTURE IS THE PROOF (2026-11-01, the gate red at a 50 ms bound: 32-51 ms a pick in the full run's loaded page) - no chart redrawn, nothing read besides a picture; the time is reported, a bound on a loaded headless browser judges the machine
-      note = _charts.size + " charts · five picks: " + redrawn + " charts redrawn, each pick " + ms.map(x => x.toFixed(0)).join("/") + " ms (the change handler + the frame) · draws reading the page besides their picture: " + (leaks.length ? leaks.slice(0, 6).join(" | ") : "none")
+      note = _charts.size + " charts · five picks: " + redrawn + " charts redrawn" + (changed.length ? " (" + changed.slice(0, 4).join(" | ") + "; " + frame0 + " -> " + frame1 + "; the head's boxes that moved: " + headMoved.length + " " + headMoved.slice(0, 8).join(" | ") + ")" : "") + ", each pick " + ms.map(x => x.toFixed(0)).join("/") + " ms (the change handler + the frame) · draws reading the page besides their picture: " + (leaks.length ? leaks.slice(0, 6).join(" | ") : "none")
         + " · the finished rule redrew every chart=" + drewRun;
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
     finally { activeInds = keep.slice(); _ruleEdId = edWas; flush(); if (stackMode !== stackWas) { if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } if (stackWas) { click($(stackWas === "clusters" ? "clustersBtn" : "sectorsBtn")); } } selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
@@ -5198,14 +5208,14 @@
       paint();
       const texts = el => [...el.querySelectorAll("text")].map(x => (x.childNodes[0] && x.childNodes[0].nodeValue) || "");
       const onPane = await until(() => { paint(); return texts($("volChart")).some(x => x.startsWith(indLabel(sd))) && [...document.querySelectorAll("svg")].some(g => g.id !== "priceChart" && texts(g).some(x => x.startsWith(indLabel(sa)))); }, 30000);
-      const notOnPrice = !texts($("priceChart")).some(x => x.startsWith(indLabel(sa)) || x.startsWith(indLabel(sd)));
+      const onPrice = texts($("priceChart")).filter(x => x.startsWith(indLabel(sa)) || x.startsWith(indLabel(sd))), notOnPrice = !onPrice.length;   // what of them the price pane says, if any (the note names it)
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + [specA, atrS, specD, "dollars"].map(encodeURIComponent).join(",")).then(x => x.json());
       const mean20 = (col, i) => { const w = col.slice(i - 19, i + 1); return w.length === 20 && w.every(v => v != null) ? w.reduce((x, y) => x + y, 0) / 20 : null; };
       const N = r.cols[specA].length, i = N - 2;
       const near = (x, y) => x != null && y != null && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
       const valsOk = near(r.cols[specA][i], mean20(r.cols[atrS], i)) && near(r.cols[specD][i], mean20(r.cols["dollars"], i));
       ok = listOk && labelsOk && onPane && notOnPrice && valsOk && $("volDollar").checked;
-      note = "the source list: ATR offers no line=" + (atrLines === 0) + ", SMA offers volume, dollar volume and ATR=" + listOk + " | labels and specs=" + labelsOk + " (" + indLabel(sa) + ", " + specA + "; " + indLabel(sd) + ", " + specD + ") | drawn where their line lives=" + onPane + ", not on price=" + notOnPrice + " | values = the source's column averaged by hand=" + valsOk + " | the volume pane turned to dollars=" + $("volDollar").checked;
+      note = "the source list: ATR offers no line=" + (atrLines === 0) + ", SMA offers volume, dollar volume and ATR=" + listOk + " | labels and specs=" + labelsOk + " (" + indLabel(sa) + ", " + specA + "; " + indLabel(sd) + ", " + specD + ") | drawn where their line lives=" + onPane + ", not on price=" + notOnPrice + (notOnPrice ? "" : " (the price pane says: " + onPrice.slice(0, 3).join(" / ") + "; its every word: " + texts($("priceChart")).filter(Boolean).slice(0, 12).join(" / ") + ")") + " | values = the source's column averaged by hand=" + valsOk + " | the volume pane turned to dollars=" + $("volDollar").checked;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("volDollar").checked = dlWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, NAME, note);

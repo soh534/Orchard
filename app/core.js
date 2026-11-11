@@ -129,6 +129,11 @@ function _schedule() {                               // the next frame - or, whe
 const _paints = new Map();                            // key -> {measure, paint, on}
 const FRAME_BUDGET_MS = 40;
 function afterLayout(key, measure, paint) { _paints.delete(key); _paints.set(key, { measure, paint, on: null }); _schedule(); }
+// THE LAYOUT SEVERAL VIEWS SHARE IS WRITTEN ONCE, AFTER THEM: what lays out the structures many views wrote together (the chart area's shares
+// among its blocks) runs once in the frame, after every view has written and before the measures - never inside a draw, so a draw reads its
+// view-model alone and the layout is written once however many views asked for it.
+const _lays = new Map();                              // key -> its writer, once in this frame
+function layAfterViews(key, fn) { _lays.set(key, fn); _schedule(); }
 function perfPart(part, ms) { if (_flushCost) { _flushCost.parts[part] = (_flushCost.parts[part] || 0) + ms; } }   // a part of a draw, in the frame being measured
 function _costOf(fam, name, vm, draw) {               // a view's part of the frame being measured
   if (!_flushCost) { return; }
@@ -230,6 +235,7 @@ function flush(budget) {                             // THE FRAME: the page's bo
       const list = [..._pending].sort((p, q) => p.seq - q.seq); _pending.clear();
       for (const v of list) { if (!v.dead && (v.drawn === NONE || v.effect.dirty)) { go(() => v.effect.run()); } }
     }
+    for (const [k, f] of [..._lays]) { _lays.delete(k); go(f); }   // the layouts the views left: each once, after them all, before the measures read
     perfPart("pass", performance.now() - tPass);          // the needs and the views, the reads their view-models make included: what the families' own times leave out
     const tm = performance.now();
     for (const it of _paints.values()) { if (it.on === null) { go(() => { it.on = !!it.measure(); }); } }   // one layout: nothing is written between these reads
