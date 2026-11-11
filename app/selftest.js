@@ -977,6 +977,51 @@
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
   // rules operate on them, and we are able to see the green and red boxes and any indicators. I believe that shouldn't change whether we are showing
   // single charts or multiple charts"): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
+  // A CANDLE TAKES ONLY ITS OWN SLOT, by construction: the bars laid over a slot list the rig makes, with a candle in a gap between two
+  // slots and one begun past the last - each takes none, and every slot keeps the candle its moment holds.
+  await step("a candle takes only its own slot: one begun past the last slot the page holds, or in a gap between slots, takes none, and every slot keeps the candle begun in it", async () => {
+    let ok = false, note = "";
+    try {
+      const S = { n: 3, starts: new Float64Array([0, 10, 20]), ends: new Float64Array([10, 18, 30]) };
+      const C = (t, c) => ({ t, o: c, h: c, l: c, c, v: 1, label: "at " + t });
+      const bv = barsOver({ candles: [C(0, 1), C(10, 2), C(19, 9), C(20, 3), C(31, 4)], ticker: "rig", res: "rig" }, S, 0, 2);   // 19: in the gap after the second slot; 31: past the last
+      const got = [0, 1, 2].map(k => bv.c[k]);
+      ok = JSON.stringify(got) === "[1,2,3]" && bv.sk[2] === -1 && bv.sk[4] === -1 && bv.ci[1] === 1 && bv.ci[2] === 3;
+      note = "the slots hold " + JSON.stringify(got) + " (want [1,2,3]) · the candle in the gap at slot " + bv.sk[2] + ", the one past the last at " + bv.sk[4];
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "a candle takes only its own slot: one begun past the last slot the page holds, or in a gap between slots, takes none, and every slot keeps the candle begun in it", note);
+  });
+  // THE FRAME'S WORDS NEVER RESIZE THE STAGE: a pane's box changes only when the window or a divider moves. The treemap is made to ask a
+  // colour window it holds no reply for (its job's bar on the status line), then the one it showed; every shown pane's box is measured at
+  // every frame of both.
+  await step("the frame's words never resize the stage: the status line stands one line tall whatever it holds - words or a job's bar - and while the treemap's asks come and go every pane's box keeps its size", async () => {
+    const sel = $("colorOffset"), was = sel.value, mapWas = _dockOpen.map;
+    let ok = false, note = "";
+    try {
+      if (!_dockOpen.map) { _dockOpen.map = true; }
+      flush(); await until(() => { paint(); return !paneBusy("map"); }, 120000);
+      const boxes = () => Object.keys(DOCK_EL).filter(pid => paneShows(pid)).map(pid => { const r = DOCK_EL[pid]().getBoundingClientRect(); return pid + " " + Math.round(r.width) + "x" + Math.round(r.height); }).join(", ");
+      const box0 = boxes(), heights = new Set(), moved = [];
+      let bars = 0, asked = null;
+      const sample = () => { const b = boxes(); if (b !== box0 && moved.length < 3) { moved.push(b); } heights.add(Math.round($("status").getBoundingClientRect().height * 10) / 10); if ($("status").querySelector(".pbar")) { bars += 1; } };
+      const frame = () => new Promise(r => requestAnimationFrame(r));
+      for (const o of [...sel.options]) {             // the shortest trailing window whose colours the page holds no reply for: its ask's job shows its bar, and it costs the server least (a long forward window kept the compute children busy for the steps after)
+        if (o.value === was || o.disabled || !/^-\d+$/.test(o.value)) { continue; }
+        sel.value = o.value; sel.dispatchEvent(new Event("change", { bubbles: true })); flush(); sample();
+        if (!paneBusy("map")) { continue; }
+        asked = o.value;
+        for (const t0 = Date.now(); Date.now() - t0 < 90000 && paneBusy("map"); await frame()) { flush(); sample(); }
+        break;
+      }
+      sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
+      for (const t0 = Date.now(); Date.now() - t0 < 90000 && paneBusy("map"); await frame()) { flush(); sample(); }
+      for (let k = 0; k < 5; k++) { await frame(); flush(); sample(); }
+      ok = !!asked && bars > 0 && heights.size === 1 && moved.length === 0;
+      note = "asked the colours over " + asked + " (a job's bar shown in " + bars + " frames) · the status line's heights " + [...heights].join(", ") + " · panes " + box0 + (moved.length ? " · MOVED to " + moved.join(" | ") : " · never moved");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); _dockOpen.map = mapWas; flush(); }
+    log(ok, "the frame's words never resize the stage: the status line stands one line tall whatever it holds - words or a job's bar - and while the treemap's asks come and go every pane's box keeps its size", note);
+  });
   await step("a frame writes, reads once, then paints: a change of a stack's look draws each chart once, no second pass for its size; a frame on the clock stops at its budget and the next goes on; the page records what it cost", async () => {
     const NAME = "a frame writes, reads once, then paints: a change of a stack's look draws each chart once, no second pass for its size; a frame on the clock stops at its budget and the next goes on; the page records what it cost";
     let ok = false, note = "";
@@ -6476,7 +6521,8 @@
   await step("a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws one pane of SPDN ÷ SPY and its SMA 50 with each sleeve's caption in its colour, a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });   // the step's own stage (self-contained)
     try {
-      _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 253), dates.length - 1, "1D"), true); paint();   // a year at one-day candles
+      _dockFocusPanel = "strategy"; click(periodBtn("1Y")); paint();   // a year, as the page's own period lays it (its candles the period's): the run's legs and the lines' turns read at the same candles
+      await until(() => lenIs("1Y"), 15000);
       const NAME = "a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws one pane of SPDN ÷ SPY and its SMA 50 with each sleeve's caption in its colour, a strip row a sleeve and SPDN's stretches named in its row; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg";
       const MIX = "research · spy/spdn leader", pickWas = $("strategy").value;
       let ok = false, note = "";
