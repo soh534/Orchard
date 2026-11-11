@@ -1306,7 +1306,7 @@ const METRICS = {
   netflow:   { label: "Net flow ($, window)", signed: true },
   rsdown:    { label: "RS on red candles (vs SPY)", signed: true },     // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction
   rsup:      { label: "RS on up candles (vs SPY)", signed: true },      // rsdown's twin (mean excess on SPY-up days ≥ +0.5%) — the beta untangler: strong-red AND not-weak-up = accumulation; strong-red + weak-up = just low beta
-  beta:      { label: "Beta vs SPY (window)", signed: true },        // OLS slope of daily returns on SPY's over the window — THE control lens: where any ranking's color pattern matches the beta map's, that ranking was beta in a costume
+  beta:      { label: "Beta vs SPY (window)", signed: true },        // OLS slope of its candle returns on SPY's over the window — THE control lens: where any ranking's color pattern matches the beta map's, that ranking was beta in a costume
   ownvol:    { label: "Own-news vol (ex-market, window)", signed: false },   // the std of the beta-regression residuals, per day: the movement NOT imported from the market (total² = (beta·SPYvol)² + own²). The DIVERSIFIABLE risk — own-news averages out across a basket, the beta part never does; the high-own/low-beta corner is where the idiosyncratic edges live
   volregime: { label: "Vol regime (21d ÷ 252d vol)", signed: false, winFree: true },   // PAT-2's trigger verbatim (fixed periods, the mine's definition): ≥ 2× = the confirmed break zone — −19..−33 bp/day for weeks, then the hangover, then nothing
   mom121:    { label: "12-1 momentum (year, skip last month)", signed: true, winFree: true },   // the classic: the year's move excluding the last month, separating momentum from short-term reversal (which the plain window return mixes in)
@@ -1859,9 +1859,9 @@ function renderTradeList(V) {                    // a single name's trades, newe
 // ===== LEDGER: every buy and sell in time order, newest first, and the strategy's result
 // result of those trades" — a headline number you cannot rebuild from the trades is a number you
 // have to take on faith. The identity that makes it exact: eq[i] = eq[i-1] × Σ(w·r), so ONE name's
-// dollar contribution on day i is eq[i-1]·w·r, and summing those over every name and day gives
-// eq[b]-eq[a] with no remainder. A per-trade PERCENTAGE could never do this — a daily-rebalanced
-// basket funds each name with a share of capital that changes every session, so percentages have no
+// dollar contribution on candle i is eq[i-1]·w·r, and summing those over every name and candle gives
+// eq[b]-eq[a] with no remainder. A per-trade PERCENTAGE could never do this — a basket re-set at every
+// candle funds each name with a share of capital that changes every candle, so percentages have no
 // common denominator to add up in. The footer prints the residual against the equity curve; if the
 // ledger ever stops reconciling, that line says so instead of quietly rounding.
 stateNames({ _panelList: "holdings" });          // holdings | ledger - the panel's list for a basket
@@ -2313,11 +2313,6 @@ function pickIndColor() {                          // first color NOT worn by an
   for (const c of indColors()) { if (!used.has(c)) { return c; } }
   return indColors()[_indColorI++ % indColors().length];   // >10 live chips: palette exhausted, cycling is the only option left
 }
-// CMF (fine) for DAILY/WEEKLY/MONTHLY charts, from the server's per-SESSION 1-minute sums
-// (Σ MFM·vol, Σ vol per session). Same 1-minute attribution as the intraday path — a daily
-// candle is just its sessions' minutes aggregated — so the indicator is seamless across every
-// resolution, no "needs intraday" seam. barDays[j] = the [d0,d1) global-date-index range of
-// displayed bar j (daily: one day; weekly/monthly: the bucket's days).
 // ===== THE lazy-store factory. Five hand-rolled copies of "{} | {loading} | {err} | value, fetch
 // once, bump a seq, re-render on land" used to live in this file (fin / guidance / monthly /
 // cmf-flow / offex-flow), and the subtle parts kept drifting apart — the near-EMA re-render key,
@@ -2417,8 +2412,8 @@ function lazyStore(urlOf, land, onLand, opts) {
 // List's one query (listGet) and the browser draws the rows; the near-EMA screens were removed outright.)
 // THE client candle provider (L1 foundation): fetch /candles at a resolution, cache, and hand it to the
 // ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
-// This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
-// "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
+// One path at every size: "fetch /candles at res, draw it" - one fetch per name and size over the
+// stretch the window needs (cached).
 function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: a name and a size, the stretch of moments asked (none: from its first candle) and the parts of the trading day; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
   if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&recipe=" + s.recipe + "&res=" + res + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : "") + (own === "hold" || own === "members" ? "&avg=" + own : ""); }   // a ⌀ group is its RECIPE (library/selection.py, 2026-10-08): the server computes its members as of its close, its past and its first session - the page never hands over names
@@ -2444,7 +2439,7 @@ const _indS = lazyStore(                              // THE indicator source (L
   d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {}, members: d.members || [] }),   // members: THE MEMBERS' LINES ARE A LAYER (2026-10-30): the ids whose lines ride cols as "members:<id>"
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),
-    lastKey: (tk, res, a, b, eth, own, specs) => _indSeriesKey([tk, res, a, b, eth, own]) + "|" + specs });   // AN INDICATOR HOLDS ITS LAST REPLY ON THESE CANDLES (the store's fact): a strategy re-asked as the window moves keeps its trades on screen   // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one indicator load per name
+    lastKey: (tk, res, a, b, eth, own, specs) => _indSeriesKey([tk, res, a, b, eth, own]) + "|" + specs });   // AN INDICATOR HOLDS ITS LAST REPLY ON THESE CANDLES (the store's fact): a strategy re-asked as the window moves keeps its trades on screen   // CMF fine fetches the minute months under its candles cold — the store shows the server's real months-done bar; one indicator load per name
 const _gainsS = lazyStore(
   (series, a, b) => "/gains?series=" + encodeURIComponent(series.join(";")) + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : ""),
   d => ({ rows: d.rows || [], order: d.order || [] }),
@@ -3297,7 +3292,7 @@ function indSpecOwn(d, a, b) {
   if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.bb ? "," + d.bb.n + "," + d.bb.k : "") + (d.rng ? "," + d.rng.m + "," + d.rng.n : "") + (d.small ? "," + d.small.k : "") + execSuffix(d) + costSuffix(d); }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
   if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0); }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
   if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0); }   // return from the previous close in gapless painting, else from the open
-  if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0); }   // ratio (0) or rolling n-BAR %: bars of this view by default (the labels say bars; the ratio's level is the same either way — it telescopes); DAYS as the option = the daily relationship landed on the candles
+  if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0); }   // ratio (0) or rolling n-candle %: candles of this view (the labels say bars; the ratio's level is the same either way — it telescopes)
   if (IND_COMPOSITE.has(d.key)) { return d.key; }
   if (d.key === "deriv") {                          // a derivative CHAIN: the source chip's spec + "~d" (the server differences it); price = close:b
     const src = d.src === "price" ? null : activeInds.find(x => x.id === d.src);
@@ -3322,7 +3317,7 @@ function indRequests(a, b, forT) {                          // the visible chips
     if (d.on && d.on !== forT) { continue; }       // A CHIP ON A TICKER DRAWS ON THAT TICKER'S CHART (THE CHART IS AN OBJECT, 2026-10-31): asked by that chart alone, on its own series
     if (d.key === "rspec") {                          // the SPECTRUM = the rolling residual at every horizon at once: seven specs from one chip, one heat pane
       if (daysMade(d)) { continue; }
-      const bench = d.bench || "rsec";   // horizons are BARS OF THIS VIEW by design (5b..252b: a week to a year on daily, 5 weeks..5 years on weekly) — bar-for-bar at the shown resolution unless the chip says days
+      const bench = d.bench || "rsec";   // horizons are CANDLES OF THIS VIEW by design (5b..252b) — candle for candle at the shown size
       for (const h of RSPEC_HS) { out.push({ d, spec: bench + ":" + h, kind: "heat", windowed: false, h }); }
       continue;
     }
@@ -3332,7 +3327,7 @@ function indRequests(a, b, forT) {                          // the visible chips
   const tcR = activeInds.find(d => d.key === "trades" && d.auto);
   if (tcR && !tcR.hide && panelOpen) { for (const d of (_btReads || [])) { const said = readSaid(d, forT); if (said) { out.push({ d, spec: d.spec, kind: d.home === d.id ? "pane" : "overlay", windowed: false, said }); } } }   // WHAT THE STRATEGY READ: drawn while its trades are, gone with the next pick - where each unit stands and what it says there, readSaid
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
-  const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (daily family: the minute months for the visible days, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
+  const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (the minute months under the visible candles, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
   if ($("volEffort").checked) {
     out.push({ d: null, spec: "effort:20," + dl, kind: "vol", windowed: false });
     out.push({ d: null, spec: "effpct:250," + dl, kind: "vol", windowed: false });
@@ -4003,7 +3998,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.trades) { for (const tr of opts.trades) {   // the trade's % — TOP layer so candles can never hide the outcome; the rect itself was drawn under them
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null || tr.stripOnly) { continue; }   // a trade with no known gain carries no number; another name's leg has its number in the strip
-    if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
+    if (x(b2) - x(a2) < 26) { continue; }              // a trade too narrow on screen: the rect still shows, the number waits for zoom
     const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
     const parts = [tr.share != null ? shareWords(tr.share) : (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
@@ -6074,7 +6069,7 @@ function viewOf() {                                // THE SAVED VIEW: every fact
   v.cur = _cur;                                                 // each pane's cursor moment (null = the live edge, following new data)
   v.bkt = { t0: _bkt.t0, t1: _bkt.t1 };                                     // the pane's window as moments (t1 null = through the newest candle: a new candle never strands it)
   v.chartView = viewSnap();
-  v.lastSet = _lastSet;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
+  v.lastSet = _lastSet;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor, at any size) — a refresh must not move the view
   void _dockVer; void _dockLaid;
   return v;
 }
@@ -6241,7 +6236,7 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
     const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + srv.b + ", not the latest session" : "";
     return listShow(rows, metric, dir, srv.a + " → " + srv.b + " · " + (tier ? tier + " cap" : "whole US market") + " (" + srv.n + " names ≥$2, ≥$2M in the last candle; its $ volume and volume are the last candle's)" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M" : "") + warn, F, ask);
   }
-  if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
+  if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, a candle's volume − its minutes' volume) ÷ Σ volume, over its candles, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
     if (univ === "market") { return { info: "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)", rows: [], metric, asof: at, ask: null }; }
     const whatO = "off-exchange 1-min flow · " + (tier ? tier + " cap" : wOnly ? "the watchlist" : "S&P 500") + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
     const ask = listAsk("offexrows", tier ? { b: i, win: W, res: F.res, tier } : { ...poolQ, b: i, win: W, res: F.res }, whatO), srv = _rankSrv[ask.key];
@@ -6709,7 +6704,7 @@ setInterval(() => { if (paneShows("portfolio") && document.visibilityState === "
 
 // --- CO-MOVEMENT MAP: the residual-correlation clustering as a dock tab ---------------------------
 // The STRUCTURE is the SERVER's (viz/comove.py, /comove?wa&wb):
-// daily log returns over the window, the MARKET FACTOR removed (each day's equal-weight mean subtracted),
+// the window's candle log returns at the clustering's size, the MARKET FACTOR removed (each candle's equal-weight mean subtracted),
 // pairwise residual correlation, average-linkage clusters at two cuts (broad / tight cores) + Louvain
 // communities on the pairwise graph, medoid names, the drawing edges, the colored anchor angles. The browser
 // CHOOSES the window (comoveWindow), fetches the structure, and does only RENDERING here: the anchored force
