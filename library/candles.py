@@ -688,8 +688,11 @@ def _reaches(cov, cal, S, E):
 
 
 def days_for(cal, size, t0=None, t1=None):
-    """The trading days (k0, k1) the candles of `size` overlapping [t0, t1) are read whole from: the days of the stretch, widened to the
-    whole candles at its ends; no candle exists after today."""
+    """The trading days (k0, k1) the candles of `size` overlapping [t0, t1) are read from: the candle holding t0 whole from its start, and
+    every day begun before t1. A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT: the candle holding t1 is built as it stands there, and
+    nothing of a day whose first part begins at or after t1 has ended by t1 - such a day was read whole and dropped, and on the way the
+    session under way, which the market's reply did not reach as of t1, fell to each name's own record and was asked of the feed for
+    candles the cut then dropped (a group's line over a week cut at the world's last day: 17.4 s on the feed). No candle exists after today."""
     pre, _op, _cl, post = XT.day_parts(cal)
     t0 = 0 if t0 is None else int(t0)
     t1 = int(post[-1]) if t1 is None else int(t1)
@@ -697,12 +700,9 @@ def days_for(cal, size, t0=None, t1=None):
     k1 = int(np.searchsorted(pre, t1, side="left")) - 1
     if k1 < k0:
         return k0, k1
-    a = XT.span(cal, max(t0, int(pre[k0])), size)            # the candles overlapping the stretch, each read whole
-    z = XT.span(cal, min(t1, int(post[k1])) - 1, size)
+    a = XT.span(cal, max(t0, int(pre[k0])), size)            # the candle holding the stretch's start, read whole from its start
     if a is not None:
         k0 = min(k0, int(XT.days_of(cal, [a[0]])[0]))
-    if z is not None:
-        k1 = max(k1, int(XT.days_of(cal, [z[1] - 1])[0]))
     return k0, min(k1, bisect.bisect_right(cal.dates, XT.today()) - 1)
 
 
@@ -1650,6 +1650,83 @@ def _reach_selftest(chk):
         ({k: XT.wall(v) for k, v in got.items()}, asks))
 
 
+def _cut_selftest(chk):
+    """A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT, at every size, on a hand store: the whole market's day records of Monday and
+    Tuesday and a name's minutes of the same days, Wednesday's session under way at 14:00. Cut at Wednesday 00:00 - Tuesday's end, where a
+    world laid through Tuesday ends - the candle holding the cut is read as it stands there, from the days begun before it, the same before
+    and after Wednesday's records arrive (the market's reply, the name's own minutes), and neither the feed nor the archive is asked."""
+    import tempfile
+    import paths as _p
+    import candle_store as cs
+    import ingest
+    cal = _cal()
+    td = Path(tempfile.mkdtemp(prefix="orchard-cut-"))
+    week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]          # Monday .. Friday
+    MS = 1_000_000
+    et = XT.et
+    start_of = lambda d: int(XT.parts_ns(cal, d)[0])                                     # a trading day's first part begins
+
+    def rep(size, scope, frm, to, results, at):
+        t = at // XT.NS
+        return {"size": cs.archive_size(size), "scope": scope, "url": "rig", "asked": {"from": frm, "to": to}, "asked_at": t, "got_at": t,
+                "pages": [json.dumps({"results": results}).encode()]}
+
+    def rec_day(T, d, v):
+        return {"T": T, "t": XT.parts_ns(cal, d)[2] // MS, "o": 10.0, "h": 11.0, "l": 9.0, "c": 10.5, "v": v, "vw": 10.2, "n": 10}
+
+    def bars_at(d, *hhmms):
+        return [{"t": et(d, hm) // MS, "o": 10.0, "h": 10.5, "l": 9.5, "c": 10.0, "v": 10.0, "vw": 10.0, "n": 1} for hm in hhmms]
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, globals()["_held"], ingest.live_tail)
+    asks, got, sizes = [], {}, []
+    cut = int(XT.parts_ns(cal, week[1])[3])                                              # Wednesday 00:00: Tuesday's end, where a world laid through Tuesday ends
+    now = et(week[2], "14:00")                                                            # Wednesday 14:00: its session under way
+    reach = now - arc.FEED_DELAY
+
+    def read_all():                                                                       # at every size, the candle holding the cut as it stands there
+        n = len(asks)
+        out = {}
+        for z in sizes:
+            sp = XT.span(cal, cut - 1, z)
+            r = rows("A", z, sp[0], cut, SESSION, world=ds)
+            out[z] = (r["start"].tolist(), r["v"].tolist())
+        return out, asks[n:]
+    try:
+        _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
+        globals()["_held"] = lambda *a, **k: asks.append(("the archive",) + a)
+        ingest.live_tail = lambda size, scope, *a, **k: asks.append(("the feed", size, scope))   # the feed's ask itself: a record kept as the market's replies asks none
+        XT.frozen = lambda: False
+        recs = {"A": {"t": "A", "label": "A", "holder": True, "labels": [["A", week[0], week[4]]], "first": 0, "last": 4, "splits": [], "life": [start_of(week[0]), None]}}   # A holds its ticker: its session under way is the feed's
+        ds = {"dates": week, "by_t": recs, "recs": list(recs.values())}
+        dq._load = lambda: ds
+        for d, v in ((week[0], 1000.0), (week[1], 2000.0)):                              # Monday's and Tuesday's day records, asked Wednesday 01:00
+            arc.add(rep(DATASET_SIZE, pf.MARKET, d, d, [rec_day("A", d, v)], et(week[2], "01:00")))
+        arc.add(rep(FINEST, "A", week[0], week[1], bars_at(week[0], "09:30") + bars_at(week[1], "15:59"), et(week[2], "01:00")))
+        cs.refresh_market(DATASET_SIZE)
+        sizes[:] = [z for z in (XT.size_named(1, u.word) for u in XT.UNITS.values()) if any(XT.nests(cal, p_, z) for p_ in cs.sizes())]   # one size of every unit the calendar knows that a stored record can build
+        XT.now = lambda: XT.moment(now)
+        got["days"] = {z: days_for(cal, z, XT.span(cal, cut - 1, z)[0], cut)[1] for z in sizes}
+        got["days_reach"] = {z: days_for(cal, z, XT.span(cal, reach - 1, z)[0], reach)[1] for z in sizes}
+        got["none"] = read_all()                                                          # nothing of Wednesday stored
+        cs.put_reply(DATASET_SIZE, week[2], start_of(week[2]), now, ["A"], cs.encode([rec_day("A", week[2], 500.0)], DATASET_SIZE, "rig", cal))   # the market's reply for Wednesday, asked 14:00: its reach is past the cut
+        got["reply"] = read_all()
+        cs.tail(FINEST, "A", week[2], start_of(week[2]), cs.encode(bars_at(week[2], "09:30", "13:00"), FINEST, "rig", cal), reach, now)   # A's own minutes of Wednesday, asked 14:00
+        got["minutes"] = read_all()
+    finally:
+        _p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, globals()["_held"], ingest.live_tail = real
+    states = [got.get(k, ({}, None)) for k in ("none", "reply", "minutes")]
+    longest = max(sizes, key=lambda z: (lambda sp: sp[1] - sp[0])(XT.span(cal, cut - 1, z))) if sizes else None
+    chk("A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT, at every size: the candle holding Wednesday 00:00 is read from the days begun "
+        "before it, Monday and Tuesday, and nothing is asked of the feed or the archive - with nothing of Wednesday stored, with the market's "
+        "reply asked at 14:00 (its reach past the cut), and with the name's own minutes of Wednesday",
+        set(got.get("days", {}).values()) == {cal.index(week[1])} and all(st[1] == [] for st in states),
+        {"days": got.get("days"), "asks": [st[1] for st in states]})
+    chk("...the same candles before and after Wednesday's records arrive, the longest holding Monday's and Tuesday's day records, 3,000 shares",
+        states[0][0] == states[1][0] == states[2][0] and states[0][0].get(longest, (None, None))[1] == [3000.0],
+        {"longest": states[0][0].get(longest), "same": [st[0] == states[0][0] for st in states]})
+    chk("...a day begun before the cut is read: cut at the reply's reach, Wednesday is the last day read at every size",
+        set(got.get("days_reach", {}).values()) == {cal.index(week[2])}, got.get("days_reach"))
+
+
 def _selftest():
     """Rigged group-index construction (answers known by construction; no dataset needed): two
     members with returns mean(+10%,+30%)=+20% then mean(+20%,-20%)=0 -> the index reads 100->120->120
@@ -1734,6 +1811,7 @@ def _selftest():
     chk("THE FROZEN WORLD: pinned, a reader asks nothing - no missing session of the archive, no session under way of the feed, for one name or many - and the day under way is the pinned moment's",
         asked_ == [] and day == "2025-01-02", (asked_, day))
     _reach_selftest(chk)                                    # THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07)
+    _cut_selftest(chk)                                      # A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT
     import candle_store as _cs
     cal_s = _cal()
     dd = [d for d in cal_s.dates if d >= "2025-01-06"][:3]                          # Monday .. Wednesday
