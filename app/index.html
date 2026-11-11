@@ -624,7 +624,9 @@
   #stockHead .tkn { font-weight: 600; font-size: 14px; flex: 0 0 185px; max-width: 185px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* fixed slot: a long company name must never shove the controls around */
   #stockHead .hgrp { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--hgrp-line); border-radius: 5px; padding: 1px 7px; }
   #stockHead .glbl { color: var(--ink-6); font-size: 10px; }
-  #stockFollow { font-size: 11px; color: var(--amber-2); }
+  #stockFollow { font-size: 11px; color: var(--amber-2); flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE FRAME'S WORDS NEVER RESIZE THE STAGE, the chart pane's head too: a line of words takes the room its row's controls leave and is cut there (its words in full on hover) - a row wraps for its controls and the window, never for words, so the head's height, the area's and every chart's place stand while the words change */
+  #stockFollow:empty { display: none; }
+  #stockRange { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the range line: the same rule (its words in full on hover) */
   #stockFollow .flink { color: var(--blue-2); cursor: pointer; text-decoration: underline; }
   :is(#stockHead, #ruleEd) select, :is(#stockHead, #ruleEd) input, :is(#stockHead, #ruleEd) button { background: var(--control); color: var(--ink); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; padding: 1px 4px; }
   :is(#stockHead, #ruleEd) button:disabled { opacity: .35; cursor: default; }
@@ -657,24 +659,21 @@
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
   #stockBody { min-height: 100cqh; display: flex; flex-direction: column; }   /* ONE SCROLL FOR THE PANE (2026-11-10): the chart area is as tall as its charts need (a pane the larger of its minimum and its weight's share of the room - 100cqh is the room's), never shorter than the room, the height it has with no editor; the room alone scrolls, the editor and then every chart (the panes keep a readable height, 2026-10-07: what outgrows the room scrolls past in it) */
-  .cpane { display: flex; flex-direction: column; flex: 0 0 auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT, 2026-10-31): header, price, volume, subpanes, grip; a stacked block has its own height (the grip), the panes share it by their weights */
-  .cpane.shared { flex: 0 0 auto; height: auto !important; }   /* A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE (2026-11-07): a shared block is as tall as its panes need and the chart area scrolls past it - each pane's height its own (below), never squeezed by the others' minimums */
-  .cpane:not(.shared) { contain: strict; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (2026-11-03, the flight recorder: a frame that drew one chart of the stack spent 500-700 ms in layout, the whole stack laid out again): its height is its own (the grip's), nothing in it changes anything outside it, so the browser lays out the block that changed and no other */
+  .cpane { display: flex; flex-direction: column; flex: 0 0 auto; height: auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT): header, price, volume, subpanes - ONE SIZING RULE FOR EVERY BLOCK: wherever it stands, a single chart or a row of a stack, its panes share the chart area's own height by their weights and floors (below), so a block is as tall as its panes and the chart area scrolls past it - a stack one name below the next */
+  .cpane:not(.shared) { contain: layout paint; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (a frame that drew one chart of the stack laid the whole stack out again): what is drawn inside a row changes nothing outside it; its height is its panes' (the one rule), never its contents' */
   .cpane.lead { border-bottom: 0; }
-  .cpane.lead.shared > .chdr, .cpane.shared > .cgrip { display: none; }   /* the single chart's own header is the page's; a stack's lead (SPY) names itself like every block */   /* the single chart is named by the page header; a shared block's height is the area's share, no grip */
+  .cpane.lead.shared > .chdr { display: none; }   /* the single chart is named by the page header; a stack's row names itself */
   .chdr { font-size: 11px; color: var(--ink-3); padding: 3px 6px 1px; flex: 0 0 auto; }
   .chdr b { color: var(--ink); cursor: pointer; }
   .chdr b:hover { color: var(--blue-2); }
-  .cgrip { height: 5px; cursor: ns-resize; flex: 0 0 auto; }
-  .cgrip:hover { background: var(--rule-line); }
-  .cprice { flex: 4 1 var(--strip, 0px); min-height: var(--strip, 0px); width: 100%; display: block; cursor: grab; }   /* THE STRIP TAKES NOTHING OF THE CANDLES (2026-11-07): --strip, the height of the strategy's rows below the candles, is the pane's basis and rides on every floor */
-  .cvol { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
-  .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid var(--control); }
-  .cpane.shared > .cprice, .cpane.shared > .cvol, .cpane.shared > .subpane { flex: 0 0 auto; box-sizing: border-box; min-height: 0; --share: calc(var(--w, 0) * (100cqh - var(--fixed, 0px)) / var(--wdef, 1)); height: max(var(--floor, 0px), var(--share)); }   /* a shared pane: the larger of its minimum (--floor, a readable height) and its weight's share of the area - the chart area's own height (100cqh, #stockBody a size container) less what is not a pane, over the default weights of the panes shown (shareTheArea writes --w, --fixed, --wdef), so the panes follow the area as the browser lays it out, a drag or a dock's resize alike; the volume has no minimum, so it is never squeezed below its share */
-  .cpane.shared > .cprice { height: calc(var(--strip, 0px) + max(var(--floor, 0px), var(--share))); }   /* THE STRIP TAKES NOTHING OF THE CANDLES (2026-11-07): the price pane is its candles' height and its strip's rows below them */
-  .cpane.lead.shared > .cprice { --floor: 160px; }   /* THE FLOORS ARE THE SHARED LAYOUT'S (2026-11-03): the single chart's candles keep a readable height */
+  .cprice { width: 100%; display: block; cursor: grab; }
+  .cvol { width: 100%; display: block; border-top: 1px solid var(--control); }
+  .subpane { width: 100%; display: block; border-top: 1px solid var(--control); }
+  .cpane > .cprice, .cpane > .cvol, .cpane > .subpane { flex: 0 0 auto; box-sizing: border-box; min-height: 0; --share: calc(var(--w, 0) * (100cqh - var(--fixed, 0px)) / var(--wdef, 1)); height: max(var(--floor, 0px), var(--share)); }   /* A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE: its minimum (--floor, a readable height) or its weight's share of the area - the chart area's own height (100cqh, #stockRoom a size container) less what of its layout is not a pane, over the default weights of the layout's panes (shareTheArea writes --w on the pane, --fixed and --wdef on the block), so the panes follow the area as the browser lays it out; the volume has no minimum, so it is never squeezed below its share */
+  .cpane > .cprice { height: calc(var(--strip, 0px) + max(var(--floor, 0px), var(--share))); }   /* THE STRIP TAKES NOTHING OF THE CANDLES: the price pane is its candles' height and its strip's rows below them */
+  .cpane.lead.shared > .cprice, .cpane:not(.shared) > .cprice { --floor: 160px; }   /* THE FLOORS ARE A NAME'S CHART'S, wherever it stands: its candles keep a readable height */
   .cpane.shared:not(.lead) > .cprice { --floor: 110px; }   /* a companion keeps a readable height in a short chart */
-  .cpane.lead.shared > .subpane { --floor: 110px; }
+  .cpane.lead.shared > .subpane, .cpane:not(.shared) > .subpane { --floor: 110px; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: var(--splitter); }
   #stockPeriod, #stockStep { font-size: 11px; color: var(--ink-3); display: inline-flex; gap: 2px; align-items: center; }
   #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn, #clustersBtn { background: var(--splitter); color: var(--ink-3); border: 1px solid var(--border-2); border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
@@ -3648,7 +3647,7 @@ function chartLoading(ch, msg, frames) {           // the one loading/empty stat
     subs.push(svg);
   }
   for (const svg of ch.subs) { if (!subs.includes(svg)) { svg.remove(); } }
-  for (const svg of subs) { ch.box.insertBefore(svg, ch.grip); }   // in the chips' order, after the price and volume panes, before the grip (a node already there is moved into place)
+  for (const svg of subs) { ch.box.appendChild(svg); }   // in the chips' order, after the price and volume panes (a node already there is moved into place)
   ch.subs = subs;
   layoutChartPanes(ch);
   shareTheArea();
@@ -4435,17 +4434,16 @@ function _paneList(ch) {                          // a chart's panes top-to-bott
   for (const el of ch.subs) { list.push({ el, key: el.dataset.wkey }); }
   return list;
 }
-const STACK_VOL = 56;
 function _paneDefOf(p, ch) { return p.el.dataset.wdef ? +p.el.dataset.wdef : _paneDef(p.key, ch); }   // a pane's own default weight
-function _layoutOf(ch) {                          // THE WEIGHTS ARE THEIR LAYOUT'S (2026-11-07): the panes the chart area shows (its shared blocks') or a stacked block holds - a weight is a share of that layout's room, so a drag in one layout never sizes another's (a pane held at its minimum on the dial takes a weight of its height there, a plain chart's price pane would be some 1,800 px, six areas tall)
+function _sharedBlocks() { return [...$("stockBody").children].filter(e => e.classList.contains("cpane") && e.classList.contains("shared") && e._ch); }   // the single chart's blocks: the chart and its companions, sharing the area
+function _layoutOf(ch) {                          // THE WEIGHTS ARE THEIR LAYOUT'S: the panes that share one area - the single chart's blocks together, a stacked row alone - so a row and a single chart of the same panes are one layout, and a drag in one layout never sizes another's (a pane held at its minimum in a crowded layout takes a weight of its height there, which in a sparse one would be areas tall)
   const keys = c => _paneList(c).map(p => p.key).join(",");
-  return ch.shared ? "area " + [...$("stockBody").children].filter(e => e.classList.contains("cpane") && e.classList.contains("shared") && e._ch).map(e => keys(e._ch)).join(" | ") : "block " + keys(ch);
+  return "area " + (ch.shared ? _sharedBlocks().map(e => keys(e._ch)).join(" | ") : keys(ch));
 }
 function _paneWeightOf(p, ch, W) { const w = (W[_layoutOf(ch)] || {})[p.key], fl = +(p.el.dataset.wfloor || 0); return w != null && w >= fl && !(p.key === "price" && ch.shared && !ch.lead) ? w : _paneDefOf(p, ch); }   // a pane's weight: the page's (a weight below a pane's floor reads as its default; a companion's price pane at its own)
-function layoutChartPanes(ch) {                   // THE PANES' STRUCTURE: a drag handle between each pair of panes, inside the chart's own block; their heights from the page's weights (paneHeights) - never the picture's, so no redraw lays them out from weights a drag has moved
+function layoutChartPanes(ch) {                   // THE PANES' STRUCTURE: a drag handle between each pair of panes, inside the chart's own block; their heights from the page's weights (shareTheArea) - never the picture's, so no redraw lays them out from weights a drag has moved
   ch.box.querySelectorAll(".hsplit").forEach(el => el.remove());
   const panes = _paneList(ch);
-  ch.vol.style.minHeight = ch.shared ? "" : STACK_VOL + "px";
   for (let i = 0; i < panes.length - 1; i++) {
     const a = panes[i], b = panes[i + 1];
     const sp = document.createElement("div");
@@ -4453,27 +4451,16 @@ function layoutChartPanes(ch) {                   // THE PANES' STRUCTURE: a dra
     sp.addEventListener("mousedown", e => startPaneDrag(e, ch, a, b));
     ch.box.insertBefore(sp, b.el);
   }
-  paneHeights(ch, untracked(() => paneWeights));
-}
-function paneHeights(ch, W) {                      // a stacked block's panes share its own height by their weights; a shared block's are each the larger of its minimum and its weight's share of the area (shareTheArea)
-  for (const p of _paneList(ch)) { p.el.style.flexGrow = ch.shared ? "" : _paneWeightOf(p, ch, W); }
-  ch.box.style.flexGrow = "";
 }
 const _hOf = el => el.getBoundingClientRect().height;   // an element's height as laid out, borders in (a pane is an svg: it has no offsetHeight)
-memory({ _paneRoom: { fixed: 0, wdef: 1 } });     // what of the chart area is not a pane, and the default weights of the panes shown (shareTheArea): a weight of one is the rest of the area over them
 function startPaneDrag(e, ch, a, b) {
   e.preventDefault();
   const W0 = untracked(() => ({ ...paneWeights })), y0 = e.clientY, wA0 = _paneWeightOf(a, ch, W0), wB0 = _paneWeightOf(b, ch, W0);
-  let to;
-  if (ch.shared) {                                 // THE STACK GROWS DOWNWARD: down, the pane above takes the pointer's movement and the one below gives it until its minimum, the stack growing past that; up, the pane above gives until its minimum and the one below takes what it gave
-    const unit = Math.max(1e-6, (parseFloat(getComputedStyle($("stockRoom")).height) - _paneRoom.fixed) / _paneRoom.wdef), base = p => (p.el === ch.price ? (ch.stripH || 0) : 0), floor = p => parseFloat(getComputedStyle(p.el).getPropertyValue("--floor")) || 0;
-    // the unit the CSS lays the panes by: 100cqh, the room's content height (the size container the chart area lies in), unrounded
-    const sA = Math.max(wA0, (_hOf(a.el) - base(a)) / unit), sB = Math.max(wB0, (_hOf(b.el) - base(b)) / unit), minA = Math.max(0.3, floor(a) / unit);   // each pane taken from the height it stands at: one held at its minimum moves from there
-    to = dy => { const d = dy / unit; if (d >= 0) { return [sA + d, Math.max(0.3, sB - d)]; } const g = Math.min(-d, Math.max(0, sA - minA)); return [sA - g, sB + g]; };
-  } else {                                         // a stacked block's height is its own: the two panes trade it
-    const panes = _paneList(ch), pxPerW = (panes.reduce((t2, p) => t2 + _hOf(p.el), 0) || 1) / panes.reduce((t2, p) => t2 + _paneWeightOf(p, ch, W0), 0);
-    to = dy => { const d = Math.max(-(wA0 - 0.3), Math.min(wB0 - 0.3, dy / pxPerW)); return [wA0 + d, wB0 - d]; };
-  }
+  // THE STACK GROWS DOWNWARD: down, the pane above takes the pointer's movement and the one below gives it until its minimum, the block growing past that; up, the pane above gives until its minimum and the one below takes what it gave
+  const room = ch.room || { fixed: 0, wdef: 1 }, unit = Math.max(1e-6, (parseFloat(getComputedStyle($("stockRoom")).height) - room.fixed) / room.wdef), base = p => (p.el === ch.price ? (ch.stripH || 0) : 0), floor = p => parseFloat(getComputedStyle(p.el).getPropertyValue("--floor")) || 0;
+  // the unit the CSS lays the panes by: 100cqh, the room's content height (the size container the chart area lies in), less what of this layout is not a pane, over its default weights - unrounded
+  const sA = Math.max(wA0, (_hOf(a.el) - base(a)) / unit), sB = Math.max(wB0, (_hOf(b.el) - base(b)) / unit), minA = Math.max(0.3, floor(a) / unit);   // each pane taken from the height it stands at: one held at its minimum moves from there
+  const to = dy => { const d = dy / unit; if (d >= 0) { return [sA + d, Math.max(0.3, sB - d)]; } const g = Math.min(-d, Math.max(0, sA - minA)); return [sA - g, sB + g]; };
   _dockDragging = true;
   const L = _layoutOf(ch);
   const onMove = ev => { const [wA, wB] = to(ev.clientY - y0); paneWeights[L] = { ...(untracked(() => paneWeights[L]) || {}), [a.key]: wA, [b.key]: wB }; };
@@ -4605,7 +4592,6 @@ function chartInReach(box) {
 function chartPlace(ch) { const on = chartInReach(ch.box); if (ch.rx.seen !== on) { ch.rx.seen = on; } }   // A CHART'S PLACE AS STATE: at every frame's start and when a box changes size (boxesTake), in the frame that lays it out (chartMeasure), and as the area scrolls
 $("stockRoom").addEventListener("scroll", () => { for (const ch of _charts.values()) { if (ch.box.isConnected) { chartPlace(ch); } } }, { passive: true });   // scrolling moves every block: their places taken as it moves
 function chartSeen(tk) { const bx = _chartBox[tk]; return !!(bx && bx.seen); }   // A CHART IS ASKED WHILE IT LIES IN VIEW OR WITHIN A SCREEN OF IT: its candles and its layers; one scrolled beyond is asked no more, what landed of it kept
-stateNames({ _chartH: {} });                                  // a stacked block's height by subject (the grip under it), persisted with the view
 const COMPANIONS = [["showNdq", "QQQ", "NASDAQ 100"], ["showSpy", "SPY", "S&P 500"]];
 function lensOf(t) { return chartOwn(t) || groupLens(t) || null; }   // the lens a subject's series address carries: the own-moves pick, or a group's averaging
 function exitStack() {                             // picking a SPECIFIC stock (List row, chip, tile, trade, quiz, search…) means "show me that stock" — the stack steps aside
@@ -4743,7 +4729,7 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   const P = { t, lead, shared, sizeVer: bx.ver, theme: _themeVer,
               hdr: (lead && shared) ? "" : `<b data-tk="${t}" title="${inst && inst.synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
                 + _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null)) + (r.wait && r.seen ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : "") };   // the window's gain and the gap vs SPY from the one /gains reply, the window's own figures whatever its candles do; what is on its way beside them (a chart not asked yet: its block says it loads as it comes into view)
-  const say = msg => { const frames = paneFrames(t); return Object.assign(P, { kind: "message", msg, frames, height: shared ? "" : ((_chartH[t] || (110 + 60 * frames.length)) + "px") }); };
+  const say = msg => { const frames = paneFrames(t); return Object.assign(P, { kind: "message", msg, frames }); };
   const says = rowSays(r);
   if (says === "wait") { return say(r.wait); }
   if (says === "lens") { return say("÷ " + ownLabel(own) + " is undefined for " + t + ": " + r.st.own.none + " — pick another lens, or price"); }   // the lens has nothing to draw for this name
@@ -4759,7 +4745,6 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [], others = mixS.length && L.stack !== "traded" ? _btMix.all.filter(L => L.ticker !== runT) : [];   // another name's legs lie in a single chart's lanes (a gap is never silent); in the stack every traded name has its own row
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
     r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, others, mixS), bx));
-  P.height = shared ? "" : ((_chartH[t] || (110 + (P.vol ? STACK_VOL : 0) + 60 * P.subs.length)) + (P.stripH || 0) + "px");   // a stacked block's height: its own (the grip), else room for its panes - and its strip, which takes nothing of them
   return P;
 }
 function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {   // WHAT A CHART'S PANES PLOT (pure data, plotPane's options): the price pane's lines, candles, marks, trades, strip and profile; the volume pane's bars; each subpane's
@@ -4832,42 +4817,42 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
 function chartObj(t) {                             // THE CHART OF A SUBJECT: made once, kept while listed - its block, its picture's view, its cursor's view
   let ch = _charts.get(t);
   if (ch) { return ch; }
-  const box = document.createElement("div"), hdr = document.createElement("div"), grip = document.createElement("div");
+  const box = document.createElement("div"), hdr = document.createElement("div");
   const price = document.createElementNS("http://www.w3.org/2000/svg", "svg"), vol = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  box.className = "cpane"; hdr.className = "chdr"; grip.className = "cgrip"; price.setAttribute("class", "cprice"); vol.setAttribute("class", "cvol");
-  box.appendChild(hdr); box.appendChild(price); box.appendChild(vol); box.appendChild(grip);
-  ch = { t, box, hdr, grip, price, vol, subs: [], bv: null, a: 0, b: -1, px: null, vx: null, subxs: [], hdrHtml: "", rx: reactive({ w: 0, h: 0, ver: 0, seen: false }) };   // rx: its panes' sizes as the observer reports them, and whether it lies in view or within a screen of it (THE PASS READS NO LAYOUT)
+  box.className = "cpane"; hdr.className = "chdr"; price.setAttribute("class", "cprice"); vol.setAttribute("class", "cvol");
+  box.appendChild(hdr); box.appendChild(price); box.appendChild(vol);
+  ch = { t, box, hdr, price, vol, subs: [], room: null, bv: null, a: 0, b: -1, px: null, vx: null, subxs: [], hdrHtml: "", rx: reactive({ w: 0, h: 0, ver: 0, seen: false }) };   // rx: its panes' sizes as the observer reports them, and whether it lies in view or within a screen of it (THE PASS READS NO LAYOUT)
   price._ch = ch; vol._ch = ch; box._ch = ch;
-  grip.addEventListener("mousedown", e => {        // a stacked block's height, mouse-adjustable; persists with the view
-    e.preventDefault();
-    const y0 = e.clientY, h0 = box.getBoundingClientRect().height;
-    const mv = ev => { _chartH[t] = Math.max(80, Math.min(900, Math.round(h0 + ev.clientY - y0))); };   // the state; the chart's view draws it at the frame
-    const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); };
-    document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up);
-  });
   _charts.set(t, ch); _chartBox[t] = ch.rx;
   ch.view = uiView("chart " + t, () => chartPicture(t), P => drawChartPicture(ch, P));
   ch.cursor = uiView("cursor " + t, () => ({ cm: cursorMoment(), P: ch.view.vmc.value }), C => afterLayout("cursor " + t, () => { const r = ch.box.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }, () => drawCursor(ch, C)));   // THE CURSOR LINE (after its chart's paint): moved when the moment moves, placed again when the picture changed
   return ch;
 }
-function shareTheArea() {
-  const body = $("stockBody"), blocks = [...body.children].filter(e => e.classList.contains("cpane") && e.classList.contains("shared") && e._ch);
-  if (!blocks.length) { return; }
-  const W = untracked(() => paneWeights);
-  let fixed = 0, wdef = 0;
-  for (const e of blocks) { const panes = _paneList(e._ch); fixed += _hOf(e) - panes.reduce((t2, p) => t2 + _hOf(p.el), 0); wdef += panes.reduce((t2, p) => t2 + _paneDefOf(p, e._ch), 0); }
-  _paneRoom = { fixed, wdef: wdef || 1 };
-  body.style.setProperty("--fixed", fixed.toFixed(2) + "px"); body.style.setProperty("--wdef", String(wdef || 1));
-  for (const e of blocks) { for (const p of _paneList(e._ch)) { p.el.style.setProperty("--w", String(_paneWeightOf(p, e._ch, W))); } }
+function shareTheArea() {                          // A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE, ONE RULE FOR EVERY BLOCK: a layout - the single chart's blocks together, a stacked row alone - shares the area's own height (the CSS, so the panes follow it as the browser lays it out): a weight of one is the area less what of the layout is not a pane (headers, dividers), over the default weights of its panes, so the default weights fill the area and a pane at its minimum stands; a stack is one area a row, one name below the next
+  untracked(() => layTheArea());                   // a writer of the layout: what a draw calls it from reads nothing through it (the weights reach it through the panes' heights view)
 }
-uiView("the panes' heights", () => ({ w: { ...paneWeights } }), V => {   // THE PANES FOLLOW THE WEIGHTS: a drag's every move (the area's height they follow in the CSS)
-  for (const ch of _charts.values()) { if (ch.box.isConnected) { paneHeights(ch, V.w); } }
+function layTheArea() {
+  const blocks = [...$("stockBody").children].filter(e => e.classList.contains("cpane") && e._ch);
+  if (!blocks.length) { return; }
+  const W = paneWeights, shared = blocks.filter(e => e.classList.contains("shared")), layouts = (shared.length ? [shared] : []).concat(blocks.filter(e => !e.classList.contains("shared")).map(e => [e]));
+  const rooms = layouts.map(L => {                 // read every layout's room first (one layout pass), then write
+    let fixed = 0, wdef = 0;
+    for (const e of L) { const panes = _paneList(e._ch); fixed += _hOf(e) - panes.reduce((t2, p) => t2 + _hOf(p.el), 0) - (e.classList.contains("shared") ? 0 : _hOf(e._ch.hdr)); wdef += panes.reduce((t2, p) => t2 + _paneDefOf(p, e._ch), 0); }   // a row's name line stands above its area, as the page header stands above the single chart's
+    return { fixed, wdef: wdef || 1 };
+  });
+  layouts.forEach((L, k) => {
+    for (const e of L) {
+      e._ch.room = rooms[k]; e.style.setProperty("--fixed", rooms[k].fixed.toFixed(2) + "px"); e.style.setProperty("--wdef", String(rooms[k].wdef));
+      for (const p of _paneList(e._ch)) { p.el.style.setProperty("--w", String(_paneWeightOf(p, e._ch, W))); }
+    }
+  });
+}
+uiView("the panes' heights", () => ({ w: { ...paneWeights } }), () => {   // THE PANES FOLLOW THE WEIGHTS: a drag's every move (the area's height they follow in the CSS)
   shareTheArea();
 });
 function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PICTURE ALONE: the header, the height, the panes - plotPane per pane, the candle click and the pin bound here (a handler is the view's)
   if (!P) { return; }
   if (ch.hdrHtml !== P.hdr) { ch.hdrHtml = P.hdr; ch.hdr.innerHTML = P.hdr; }
-  ch.box.style.height = P.height;
   ch.shared = P.shared; ch.lead = P.lead;
   if (P.lead) { _endedJump = P.ended || null; }
   if (P.kind === "message") { chartLoading(ch, P.msg, P.frames); return; }
@@ -4880,7 +4865,7 @@ function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PIC
   for (const s of ch.subs) { s.remove(); } ch.subs = [];
   const subs = P.subs.map(p => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", p.cls); svg.dataset.wkey = p.wkey; svg._ch = ch; ch.box.insertBefore(svg, ch.grip); ch.subs.push(svg);
+    svg.setAttribute("class", p.cls); svg.dataset.wkey = p.wkey; svg._ch = ch; ch.box.appendChild(svg); ch.subs.push(svg);
     if (p.floor) { svg.dataset.wfloor = p.floor[0]; svg.dataset.wdef = p.floor[1]; }   // a pane that needs real height (seven rows): a weight below its floor reads as its own default
     return svg;
   });
@@ -5072,7 +5057,7 @@ uiView("the chart list", () => {                     // THE LIST'S VIEW: the hea
     if (ch.price.id !== (isLead ? "priceChart" : "")) { ch.price.id = isLead ? "priceChart" : ""; ch.vol.id = isLead ? "volChart" : ""; }   // the lead chart's panes carry the page's names: the y-lock, the ring and the suite read them there
   });
   shareTheArea();                                  // the blocks placed (one gone, one come, shared or stacked): their shares again
-  $("stockRange").innerHTML = V.range;
+  $("stockRange").innerHTML = V.range; $("stockRange").title = $("stockRange").textContent;   // cut to its row's room: its words in full on hover
 });
 uiView("the chart's wait", () => {                  // WHAT THE LEAD CHART WAITS FOR: its series' loads in flight, read from what each was asked - the bar ticks itself
   const M = chartListModel.value;
@@ -6068,7 +6053,7 @@ memory({ _viewStamp: 0 });   // the newest saved-view timestamp THIS tab has see
 function viewOf() {                                // THE SAVED VIEW: every fact the layout carries across a refresh (the layout's versions read with it: a change made in place is a change)
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.stackMode = stackMode; v._chartH = _chartH;
+  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.stackMode = stackMode;
   v.hdrCompact = _hdrCompact;     // compact header survives the refresh
   v.benchSid = benchSid;          // the benchmark chosen, by its id
   v._paneFold = _paneFold;                                     // and each pane's fold
@@ -6186,7 +6171,6 @@ function loadView() {
   if (v.hdrCompact === true) { _hdrCompact = true; }
   if (typeof v.benchSid === "string") { benchSid = v.benchSid; }   // the benchmark chosen: the menu is a view of it   // restore the compact header (every persisted view key must be restored — the fund lesson)
   if (typeof v.stackMode === "string") { stackMode = v.stackMode; }   // the buttons' lit state is a view of it
-  if (v._chartH && typeof v._chartH === "object") { _chartH = v._chartH; }
   if (v.lastSet && typeof v.lastSet.t === "number") { _lastSet = { src: String(v.lastSet.src || "slider"), t: v.lastSet.t }; }
   if (v.chartView && typeof v.chartView === "object" && v.chartView.v && "a" in v.chartView.v && v.chartView.v.res) {   // the chart's window across refreshes ("live" follows new candles); one saved before the window was two moments is not converted - the default
     const s2 = v.chartView.v;
@@ -8959,7 +8943,7 @@ uiView("the chart's follow note", () => {          // THE FOLLOW NOTE: the chart
   const M = btModel.value, h = M.state === "ready" ? M.E.bt.held[M.E.bt.b] : CASH;
   if (stackMode || !selectedTicker || typeof h !== "string" || h === CASH || selectedTicker === h) { return ""; }
   return `· pinned to <b>${tickerOf(selectedTicker)}</b>, strategy holds <span class="flink">${tickerOf(h)}</span>`;
-}, html => { $("stockFollow").innerHTML = html; });
+}, html => { $("stockFollow").innerHTML = html; $("stockFollow").title = $("stockFollow").textContent; });   // cut to its row's room: its words in full on hover
 // THE CLUSTERING PANE IS A VIEW (2026-11-01, the page's rebuild, its seventh step - THE PAGE IS STATE, VIEW-MODELS AND VIEWS). Its TREE is asked
 // and ADOPTED by a need (the layout made at adoption, positions inherited from the frame painted last); the CAMERA's zoom is state (it is the
 // level of detail: what is open at this zoom); the CUT of the adopted structure under the camera and its COLOURS are derived (the colours
