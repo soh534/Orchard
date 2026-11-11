@@ -624,15 +624,22 @@
   #stockHead .tkn { font-weight: 600; font-size: 14px; flex: 0 0 185px; max-width: 185px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* fixed slot: a long company name must never shove the controls around */
   #stockHead .hgrp { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--hgrp-line); border-radius: 5px; padding: 1px 7px; }
   #stockHead .glbl { color: var(--ink-6); font-size: 10px; }
-  #stockFollow { font-size: 11px; color: var(--amber-2); flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE FRAME'S WORDS NEVER RESIZE THE STAGE, the chart pane's head too: a line of words takes the room its row's controls leave and is cut there (its words in full on hover) - a row wraps for its controls and the window, never for words, so the head's height, the area's and every chart's place stand while the words change */
+  #stockFollow { font-size: 11px; color: var(--amber-2); }
+  #stockTools > *, #stockTools .addind > *, #addCtl > * { flex: none; }   /* THE HEAD'S WORDS NEVER WRAP ITS ROWS: the tools row's controls stand at their own width - the row wraps for them and for the window alone (a narrow pane gets a second line, never a control cut: the add row's own rule, its controls now the row's) */
+  #stockHead #stockFollow, #stockHead #indDecides { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a line of words where it stands - the follow line, the add row's message: no room of its own (it never wraps its row), the room its row's controls leave up to its words, cut there, its words in full on hover; the items after it move right as it grows, nothing resized */
   #stockFollow:empty { display: none; }
+  #stockHead :is(#stockTk, .sigsel, #indType, #indSource, #indSwSrc, #indRatA, #indRatB, #indOn) { flex: 1 1 0; max-width: max-content; min-width: 0; }   /* A CONTROL WHOSE WORDS CHANGE IS A LINE OF WORDS: a select is as wide as its widest option, so one whose options are the chips' words or saved names - and the chart's name - takes the room its row leaves where it stands up to its words, cut there; it never wraps its row */
+  #stockHead .sigsel > select, #stockHead #stockTk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stockHead #indChips { --chip-floor: 64px; flex: 1 1 calc(var(--chips, 0) * (var(--chip-floor) + 4px)); max-width: max-content; min-width: min(100%, calc(var(--chip-floor) + 4px)); display: flex; flex-wrap: wrap; align-items: center; }   /* THE CHIPS WRAP BY THEIR COUNT: the row gives them the room of their count at a chip's floor width, and any room its controls leave up to their words; they break to a new line only when their number at the floor does not fit */
+  #stockHead #indChips:empty { display: none; }
+  #stockHead #indChips > .chip { flex: 1 1 var(--chip-floor); max-width: max-content; min-width: 0; }   /* a chip: its floor, then its words up to the room it is given, cut there (its pencil and cross always there), its words in full on hover */
   #stockRange { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the range line: the same rule (its words in full on hover) */
   #stockFollow .flink { color: var(--blue-2); cursor: pointer; text-decoration: underline; }
   :is(#stockHead, #ruleEd) select, :is(#stockHead, #ruleEd) input, :is(#stockHead, #ruleEd) button { background: var(--control); color: var(--ink); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; padding: 1px 4px; }
   :is(#stockHead, #ruleEd) button:disabled { opacity: .35; cursor: default; }
   :is(#stockHead, #ruleEd) input { width: 46px; }
   :is(#stockHead, #ruleEd) input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
-  #stockHead .addind { display: flex; flex-wrap: wrap; gap: 4px; row-gap: 3px; align-items: center; min-width: 0; }   /* THE ADD ROW WRAPS (with the Books pane open the chart was narrower, the labels stacked word by word and "+ add" fell off the edge): a narrow pane gets a second line, never a cut */
+  #stockHead .addind { display: contents; }   /* the add row's controls are the tools row's own: the row wraps for them and the window (a narrow pane gets a second line, never a control cut), its message cut where it stands */
   #stockHead .addind label, #stockHead .addind > span { white-space: nowrap; }
   #stockHead .chip { display: inline-flex; align-items: baseline; max-width: 100%; box-sizing: border-box; vertical-align: top; white-space: nowrap; margin-bottom: 2px; border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }   /* a chip is one box: its words end in an ellipsis inside it, its pencil and its cross always there */
   #stockHead .chip .cw { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -954,7 +961,7 @@
     <span id="stockRange" style="font-size:11px;color:var(--ink-5)" title="the visible window: dates · span · candles · gains · what the chart shows"></span>
     <span id="stockClose" class="x" title="close">✕</span>
    </div>
-   <div class="hrow">
+   <div class="hrow" id="stockTools">
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:var(--watch-ink)" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
@@ -4829,7 +4836,7 @@ function chartObj(t) {                             // THE CHART OF A SUBJECT: ma
   return ch;
 }
 function shareTheArea() {                          // A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE, ONE RULE FOR EVERY BLOCK: a layout - the single chart's blocks together, a stacked row alone - shares the area's own height (the CSS, so the panes follow it as the browser lays it out): a weight of one is the area less what of the layout is not a pane (headers, dividers), over the default weights of its panes, so the default weights fill the area and a pane at its minimum stands; a stack is one area a row, one name below the next
-  untracked(() => layTheArea());                   // a writer of the layout: what a draw calls it from reads nothing through it (the weights reach it through the panes' heights view)
+  layAfterViews("the chart area", layTheArea);     // asked of the frame: written once after every view has drawn (a draw that asks reads nothing through it), before the panes are measured
 }
 function layTheArea() {
   const blocks = [...$("stockBody").children].filter(e => e.classList.contains("cpane") && e._ch);
@@ -5086,10 +5093,13 @@ function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
   if (conv && fine) { conv.color = tone("blue-2"); fine.color = tone("amber-2"); }   // conventional = blue, fine = amber
 }
-uiView("the chips row", () => activeInds.map((d, idx) => ({ idx, color: d.color, hide: !!d.hide, strat: STRATEGY_KEYS.includes(d.key), rule: d.key === "rule", label: d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d) })), chips => {
+uiView("the chips row", () => activeInds.map((d, idx) => ({ idx, color: d.color, hide: !!d.hide, strat: STRATEGY_KEYS.includes(d.key), rule: d.key === "rule", words: indLabel(d), label: d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d) })), chips => {
   { const b_ = $("indClear"); if (b_) { b_.style.display = chips.length ? "" : "none"; } }
   $("indChips").innerHTML = chips.map(c => `<span class="chip${c.hide ? " off" : ""}${c.strat ? " strat" : ""}" data-idx="${c.idx}" title="${c.hide ? "hidden \u2014 click to show" : "click to hide (keeps the indicator; \u2715 removes)"}" style="border-color:${c.color};color:${c.color}"><span class="cw">${c.label}</span>${c.rule ? `<span class="ce" data-idx="${c.idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${c.idx}"> \u2715</span></span>`).join("");
+  $("indChips").style.setProperty("--chips", String(chips.length));   // the chips' count: the room the row gives them at a chip's floor width
+  $("indChips").querySelectorAll(".chip").forEach((el, k) => { el.title = chips[k].words + " \u00b7 " + el.title; });   // a chip's words in full on hover
 });
+function sayDecides(words) { const el = $("indDecides"); el.textContent = words; el.title = words; }   // THE ADD ROW'S MESSAGE: cut where its row runs out, its words in full on hover
 function addType() { return $("indType").value; }
 const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as a strategy chip, added from the strategy dropdown
 const SRES_NOT = ["rule"];
@@ -5160,18 +5170,18 @@ $("indClear").addEventListener("click", () => {
 $("indAdd").addEventListener("click", async () => {
   if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
   const greyed = [$("indType"), $("indInput")].filter(el => el.style.display !== "none").map(el => el.selectedOptions[0]).find(o => o && o.disabled);
-  if (greyed) { $("indDecides").style.display = ""; $("indDecides").textContent = greyed.textContent.replace(/\s+/g, " "); $("indDecides").style.color = tone("short"); return; }
+  if (greyed) { $("indDecides").style.display = ""; sayDecides(greyed.textContent.replace(/\s+/g, " ")); $("indDecides").style.color = tone("short"); return; }
   if (addType().startsWith("mix:")) { if (!panelOpen) { $("dockStrat").click(); } $("strategy").value = addType(); setStrategy(addType()); return; }   // a saved mix: the Strategy pane runs it, and the chart draws its trades on the charted name
   if (addType().startsWith("saved:")) { const d = savedChip(addType().slice(6)); if (d.hide && !d.sigHid) { d.hide = false; } return; }   // A SAVED STRATEGY: the one on the chart, shown, else added with its indicators (reused where the chart has them) and its lines
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
-  const unknownTk = id => { $("indDecides").style.display = ""; $("indDecides").textContent = "no security holds " + ($(id).value || "").trim().toUpperCase() + " now"; $("indDecides").style.color = tone("short"); };
+  const unknownTk = id => { $("indDecides").style.display = ""; sayDecides("no security holds " + ($(id).value || "").trim().toUpperCase() + " now"); $("indDecides").style.color = tone("short"); };
   const typedBoxes = [["indOnTk", $("indOn").value === "tk:" && !SRC_NOT.includes(addType())], ["indRatATk", addType() === "ratio" && $("indRatA").value === "price"], ["indRatBTk", addType() === "ratio" && $("indRatB").value === "price"]]
     .filter(([, read]) => read).map(([id]) => id);                 // the ticker boxes the chip being added READS (by what was chosen, never by what is on screen - 2026-10-20: a hidden box was skipped and the chip landed on this chart)
   const typedTk = typedBoxes.map(id => $(id).value.trim()).filter(Boolean);
   if (typedTk.length) { await holders(typedTk); }                   // their holders, asked of the server once; nothing typed = no wait, the chip lands at once
   for (const id of typedBoxes) { if (typedSecurity(id) === false) { unknownTk(id); return; } }   // a typed ticker no security holds: said, nothing added
-  if ((addType() === "swings" || addType() === "swbreak" || addType() === "swturn") && !$("indInput").value) { $("indDecides").style.display = ""; $("indDecides").textContent = "choose what the swings read first"; $("indDecides").style.color = tone("short"); return; }
+  if ((addType() === "swings" || addType() === "swbreak" || addType() === "swturn") && !$("indInput").value) { $("indDecides").style.display = ""; sayDecides("choose what the swings read first"); $("indDecides").style.color = tone("short"); return; }
   const key = addType(), d = chipOf({ key, id: _indSeq++, color: pickIndColor() });
   if (key === "sweff") { const n = Math.round(+$("indEffBack").value) || 2; d.src = +$("indSwSrc").value; d.back = Math.max(2, n + (n % 2)); if ($("indSwGnd").value) { d.gnd = +$("indSwGnd").value; } }
   if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
@@ -5204,10 +5214,10 @@ $("indAdd").addEventListener("click", async () => {
     const st = $("indStop").value, sd = $("indSide").value;
     let P = _execPanel && _execPanel.key === execKey() ? _execPanel.p : null;
     if (!P) { const a = await execCtl(); P = a && a.key === execKey() ? a.p : null; }   // clicked while the rule's answer to the latest choice was on its way: wait for it
-    if (!P) { $("indDecides").textContent = "the choices changed while adding - add again"; $("indDecides").style.color = tone("short"); return; }
+    if (!P) { sayDecides("the choices changed while adding - add again"); $("indDecides").style.color = tone("short"); return; }
     const en = P.values.entry, ex = P.values.exit, sf = P.form ? P.values.form : "", un = P.unclear.state === "choose" ? $("indUnclear").value : "";
     const missing = [!en && "the entry", !ex && "the exits", P.form && !sf && "the trailing stop's form", P.unclear.state === "choose" && !un && "the unclear minute"].filter(Boolean);
-    if (missing.length) { $("indDecides").textContent = "choose " + missing.join(", ") + " first"; $("indDecides").style.color = tone("short"); return; }
+    if (missing.length) { sayDecides("choose " + missing.join(", ") + " first"); $("indDecides").style.color = tone("short"); return; }
     $("indDecides").style.color = tone("ink-5");
     d.exec = { entry: en, exit: ex };
     if (sf) { d.exec.stop = sf; }
@@ -5386,7 +5396,7 @@ async function execCtl() {
   if (p.unclear.state === "choose") { u.disabled = false; if (u.value === "-") { u.value = ""; } }
   else { u.querySelector('option[value="-"]').textContent = p.unclear.text; u.value = "-"; u.disabled = true; }   // it cannot happen, or waits for the choices before it: greyed, saying which
   $("indDecides").style.color = tone("ink-5");
-  $("indDecides").textContent = p.decides;
+  sayDecides(p.decides);
   _execPanel = { key: execKey(), p };
   return _execPanel;
 }
@@ -5473,7 +5483,7 @@ function addNumber(v) {                             // THE NUMBER THIS TYPE ASKS
 function boxNumber(id, words) {
   const el = $(id);
   if (el.value !== "" && el.checkValidity()) { return +el.value; }
-  $("indDecides").style.display = ""; $("indDecides").textContent = words + ": at least " + el.min + (Number.isInteger(+el.step) ? ", a whole number" : ""); $("indDecides").style.color = tone("short");
+  $("indDecides").style.display = ""; sayDecides(words + ": at least " + el.min + (Number.isInteger(+el.step) ? ", a whole number" : "")); $("indDecides").style.color = tone("short");
   return null;
 }
 function syncAddRow() {
