@@ -113,17 +113,16 @@ def _universe_build(ds, key, kind, floor):
 # ---------------------------------------------------------------- the grid: candles of the window's size -------------------------
 def grid(names, res, a, b, lines=None):
     """THE ACCOUNTING'S ROWS: the candles of `res` over the moments [a, b) (nanoseconds) for `names` (ids; a name the dataset lacks is
-    left out) - {starts, ends (nanoseconds per candle), px: {id: [close | None]}, o: {id: [open | None]}} from the world matrix over the
-    named ids (each security's own cells)."""
+    left out) - {starts, ends (nanoseconds per candle), px: {id: its closes}, o: {id: its opens}} from the world matrix over the named ids
+    (each security's own cells), each an array as the world holds it, NaN where the candle has none."""
     import world as _world
     ids = [t for t in dict.fromkeys(names) if t]
     M = _world.matrix(dq._load(), "full", dq.FLOOR, res, int(a), int(b), _c.SESSION, ids=ids) if ids else None   # the engine's candles in the world as it stands (its door says what each moment may read)
-    nn = lambda row: [None if x != x else float(x) for x in row.tolist()]
     out = {"starts": np.asarray(M.starts, dtype=np.int64), "ends": np.asarray(M.ends, dtype=np.int64), "px": {}, "o": {}} if M is not None else chart_candles(res, a, b)   # no name asked: the calendar's candles
     if M is not None and M.m:
         C, O = M.vals("c", 0, M.m), M.vals("o", 0, M.m)
         for t in M.ids:
-            out["px"][t] = nn(C[M.row[t]]); out["o"][t] = nn(O[M.row[t]])
+            out["px"][t] = np.asarray(C[M.row[t]], dtype=float); out["o"][t] = np.asarray(O[M.row[t]], dtype=float)
     named = set(names)
     for t, (st, op, cl) in (lines or {}).items():                     # A LIFELONG CLUSTER'S OWN CANDLES (2026-11-02): its open and close at the grid's candles that are its own - those the book read, not every one of the 869 (2026-11-05)
         if t not in named:
@@ -131,8 +130,8 @@ def grid(names, res, a, b, lines=None):
         k = np.searchsorted(st, out["starts"])
         hit = (k < len(st)) & (st[np.minimum(k, len(st) - 1)] == out["starts"]) if len(st) else np.zeros(len(out["starts"]), dtype=bool)
         at = np.minimum(k, len(st) - 1) if len(st) else k
-        out["px"][t] = [x if (h and x == x) else None for x, h in zip(cl[at].tolist() if len(st) else [None] * len(k), hit.tolist())]
-        out["o"][t] = [x if (h and x == x) else None for x, h in zip(op[at].tolist() if len(st) else [None] * len(k), hit.tolist())]
+        out["px"][t] = np.where(hit, np.asarray(cl, dtype=float)[at], np.nan) if len(st) else np.full(len(k), np.nan)
+        out["o"][t] = np.where(hit, np.asarray(op, dtype=float)[at], np.nan) if len(st) else np.full(len(k), np.nan)
     return out
 
 
@@ -164,7 +163,7 @@ def own_res(cal, owns):
 
 
 def concat_grids(A, B):
-    """Two grids over adjoining spans as one candle sequence (A's candles, then B's): the names the union, a name's prices None where a
+    """Two grids over adjoining spans as one candle sequence (A's candles, then B's): the names the union, a name's prices NaN where a
     part lacks it."""
     nA, nB = len(A["starts"]), len(B["starts"])
     names = list(dict.fromkeys(list(A["px"]) + list(B["px"])))
@@ -172,8 +171,20 @@ def concat_grids(A, B):
            "ends": np.concatenate([np.asarray(A["ends"], dtype=np.int64), np.asarray(B["ends"], dtype=np.int64)]), "px": {}, "o": {}}
     for key in ("px", "o"):
         for t in names:
-            out[key][t] = list(A[key].get(t) or [None] * nA) + list(B[key].get(t) or [None] * nB)
+            out[key][t] = np.concatenate([_prices(A[key].get(t), nA), _prices(B[key].get(t), nB)])
     return out
+
+
+def _prices(ser, n):
+    """A name's prices on a grid as an array, NaN where none (a grid's arrays, or a rig's list with None), n of NaN for a name it lacks."""
+    return np.full(n, np.nan) if ser is None else np.asarray([np.nan if x is None else x for x in ser] if isinstance(ser, list) else ser, dtype=float)
+
+
+def close_at(G, name, k):
+    """A name's close at the grid's candle k: a number, None where it has none."""
+    ser = G["px"].get(name)
+    x = None if ser is None else ser[k]
+    return None if (x is None or x != x) else float(x)
 
 
 def chart_candles(res, a, b):
@@ -808,7 +819,7 @@ def account(G, books, b, shares="one"):
     one position at a time (a rotation among names is one book); ("slots", N) - one book over a universe holding up to N names, 1/N of its
     value per position, a signal with no free slot not taken (trades.value_slots); "chosen" - one book holding every name at the share its order was decided at (trades.value_shares, the 2026-11-05 board)."""
     n = b + 1
-    closes = {tk: list((G["px"].get(tk) or [None] * len(G["starts"]))[:n]) for tk, _f in books}
+    closes = T.closes_of({tk: G["px"].get(tk) for tk, _f in books}, n)   # each name's closes on the grid, read once as its Closes: the trades, the valuation and the window's results read them
     oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
     if isinstance(shares, tuple) and shares[0] == "slots":
         val, held, taken, skipped = T.value_slots(oc["trades"], closes, n, shares[1])
@@ -1074,7 +1085,7 @@ def run(cfg):
     bt["months"] = year_months(Gb["ends"], bt["eq"], bt["held"], bt["legs"], ab, bb)
     hb = bt["held"][bb]                                          # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
     names_b = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
-    bt["prices"] = {tk: (Gb["px"].get(tk) or [None] * len(Gb["starts"]))[bb] for tk in names_b}
+    bt["prices"] = {tk: close_at(Gb, tk, bb) for tk in names_b}
     bt["bookRes"] = res_b
     led = ledger(Gb, bt, acct)
     chk = count(bt, Gb, own)
@@ -1142,6 +1153,7 @@ def held_outright(G, name, a, b):
     of its life with no close is not known. -> (the values, the first candle) - (all None, None) when no candle of the window has its price."""
     eq = [None] * len(G["starts"])
     ser = G["px"].get(name)
+    ser = None if ser is None else [None if (x is None or x != x) else float(x) for x in (ser.tolist() if hasattr(ser, "tolist") else ser)]
     a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
     if a0 is None:
         return eq, None
@@ -1352,9 +1364,9 @@ def _selftest():
         gA, gB = _rig_grid(px[:6]), _rig_grid(px[6:])
         gB["starts"] = gB["starts"] + 6 * 10 ** 9; gB["ends"] = gB["ends"] + 6 * 10 ** 9; gB["px"]["Y"] = [1.0] * 6; gB["o"]["Y"] = [1.0] * 6
         gC = concat_grids(gA, gB)
-        chk("TWO GRIDS AS ONE SEQUENCE: A's six candles then B's six, X's closes joined, Y (only in B) None over A's candles",
-            gC["starts"].tolist() == [k * 10 ** 9 for k in range(N)] and gC["ends"].tolist() == [(k + 1) * 10 ** 9 for k in range(N)] and gC["px"]["X"] == list(px) and gC["px"]["Y"] == [None] * 6 + [1.0] * 6,
-            (gC["starts"].tolist()[:3], gC["px"]["Y"]))
+        chk("TWO GRIDS AS ONE SEQUENCE: A's six candles then B's six, X's closes joined, Y (only in B) none (NaN) over A's candles",
+            gC["starts"].tolist() == [k * 10 ** 9 for k in range(N)] and gC["ends"].tolist() == [(k + 1) * 10 ** 9 for k in range(N)] and gC["px"]["X"].tolist() == [float(x) for x in px]
+            and np.isnan(gC["px"]["Y"][:6]).all() and gC["px"]["Y"][6:].tolist() == [1.0] * 6, (gC["starts"].tolist()[:3], gC["px"]["Y"]))
         booksR = [("X", [F(1, "BUY", 96.0, "turn"), F(3, "SELL", 99.0, "turn-exit")]), ("Y", [F(4, "BUY", 100.0, "turn"), F(8, "SELL", 104.0, "tp1", 0.5), F(9, "SELL", 105.0, "turn-exit", 0.5)]), ("Z", [F(9, "BUY", 105.0, "turn")]), ("W", [])]
         wholeR, insideR = names_read(booksR, ["B"], 6 * 10 ** 9)
         chk("WHAT A BOOK READS: over its history what it traded (not W, never traded), inside the span what it holds there (not X, wholly before it; Y, carried across it; Z, opened in it), the benchmark in both",
