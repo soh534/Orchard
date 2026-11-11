@@ -112,6 +112,21 @@
   const range = () => $("stockRange").textContent;
   // charted (its candles drawn: the head names it and the range counts its candles), panels open - never a leftover of another step; the
   // function it returns puts back what was there before (the panes, the pick, the chart's window).
+  // A PANE A STEP NAMES IS SHOWN, NOT ONLY OPEN: a pane's work runs only while it is shown (paneShows: open, and the tab its stack shows),
+  // and the narrow lists share one stack, so a pane opened by its flag behind another pane's tab asks nothing and a step waiting on its
+  // work waits out its budget. Each pane named is opened and asked to the front as the dock's own button asks it (_dockFocusPanel, which
+  // the dock's rule fronts), in the order named - of two named in one stack the later shows; a pane that never comes to the front fails
+  // the stage, naming the pane its stack shows. The function it returns puts back the open set and the layout, each stack's tab with it.
+  const showPanes = async pids => {
+    const was = { dock: { ..._dockOpen }, panel: panelOpen, tree: _dockTree ? JSON.parse(JSON.stringify(_dockTree)) : null };
+    const shows = p => { const f = _dockTree ? dockFind(_dockTree, p) : null; return f ? f.stack.panels[f.stack.active] : null; };
+    for (const p of pids) {
+      if (p === "strategy") { panelOpen = true; } else { _dockOpen[p] = true; }
+      _dockFocusPanel = p; paint();
+      if (!(await until(() => shows(p) === p, 10000))) { throw new Error("the stage: " + p + " never came to the front of its stack (it shows " + shows(p) + ")"); }
+    }
+    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; _dockTree = was.tree; _dockVer++; paint(); };
+  };
   const stage = async o => {
     const was = { dock: { ..._dockOpen }, panel: panelOpen, tk: selectedTicker, view: { ...view } };
     if (o.chart) {                                   // the name charted first (a panel sharing the chart's area - Fundamentals - would hide it)
@@ -119,9 +134,8 @@
       _dockOpen.chart = true; selectedTicker = o.chart; paint();
       if (!(await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().startsWith(tickerOf(o.chart)) && /\d+ candles/.test(range()), 30000))) { throw new Error("the stage: " + tickerOf(o.chart) + " never charted (" + range() + ")"); }
     }
-    for (const p2 of o.panels || []) { if (p2 === "strategy") { panelOpen = true; } else { _dockOpen[p2] = true; } }
-    paint();
-    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; selectedTicker = was.tk; setView(was.view, true); paint(); };   /* the one write path: a window restored by hand kept the slot count of the window before it */
+    const unshow = await showPanes(o.panels || []);
+    return () => { unshow(); Object.assign(_dockOpen, was.dock); panelOpen = was.panel; selectedTicker = was.tk; setView(was.view, true); paint(); };   /* the one write path: a window restored by hand kept the slot count of the window before it */
   };
   const liveEdgeDate = () => (_shownBv && _shownBv.n && _shownBv.t === _shownStock) ? _shownBv.candles[_shownBv.n - 1].date : dates[dates.length - 1];   // the newest candle's trading day, as the header prints it
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); flush(); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
@@ -696,10 +710,9 @@
   // presumably today"). Drag left = forward.
   await step("a List row charts its name and keeps the window; sync puts the chart at the List's date; a forward drag on a window in the past walks toward today", async () => {
     const iPast = dates.length - 200;
-    let ok = false, note = "";
-    const rankWas = _dockOpen.rank;
+    let ok = false, note = "", unshow = null;
     try {
-      _dockOpen.rank = true; paint();   // the step sets its own stage (2026-10-28): the List it reads rows from is open whether or not an earlier step opened it (run alone, none has)
+      unshow = await showPanes(["rank"]);   // the step sets its own stage: the List it reads rows from shown, whether an earlier step closed it or left another tab of its stack in front (run alone, none has)
       setView(days(dates.length - 165, dates.length - 40, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
@@ -731,7 +744,7 @@
       note = "row " + tkc + " charted, the window the same=" + kept + " | the List's slider leaves the chart=" + stayed + " | sync puts the chart's middle at " + dates[iPast] + "'s close (off by " + Math.round((drawnMidMs() - _calT.post[iPast]) / 1000) + " s) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at " + (endT == null ? "none" : new Date(endT).toISOString()) + " (" + view.b + "; " + dragAt + ") =" + fwdOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
-      _dockOpen.rank = rankWas; 
+      if (unshow) { unshow(); }
       $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true })); flush();
       setView(days(dates.length - 126, dates.length - 1, "1D"), true); paint();   // the chart back to a 6M window at the live edge for the remaining checks
     }
@@ -1847,7 +1860,7 @@
   // closed opened the chart, the dock rebuilt by parking and re-homing every panel, and the ledger jumped to the
   // top). A dock rebuild must give every scrolled box its position back.
   await step("a dock rebuild keeps every panel's scroll", async () => {
-    const back = await stage({ chart: ID.AAPL, panels: ["strategy", "events"] });   // the step's own stage (self-contained): Events placed already, so the toggle below is a rebuild with the strategy tab still in front
+    const back = await stage({ chart: ID.AAPL, panels: ["events", "strategy"] });   // the step's own stage (self-contained): Events placed already, so the toggle below is a rebuild with the strategy tab still in front
     try {
       const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), viewL = { ...view }; let before = 0, after = 0, rebuilt = false, rows = 0;
       setView(days(0, dates.length - 1, "1D"), true); paint();   // the whole history at one-day candles: a ledger long enough to scroll (its own, not an earlier step's window)                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
@@ -3809,10 +3822,10 @@
 
   // ranks as of its own cursor, shows the date, joins the sync, and the layout carries it.
   await step("the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", async () => {
-    const dockWas = { ..._dockOpen }, sWas = $("slider").value, cWas = $("cmSlider").value, rWas = $("rankSlider").value, curWas = _curTouch;
-    let ok = false, note = "";
+    const sWas = $("slider").value, cWas = $("cmSlider").value, rWas = $("rankSlider").value, curWas = _curTouch;
+    let ok = false, note = "", unshow = null;
     try {
-      _dockOpen.rank = true; paint();
+      unshow = await showPanes(["rank"]);                                 // the List shown: open, and the tab its stack shows
       const iL = dates.length - 150;
       $("rankSlider").value = iL; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
       await awaitFrame(() => rankStamp("asof") === slotLabel("rank", iL) && $("rankBody").querySelector(".rrow"), 60000);   // the rows for the scrubbed slot are served (a cold List at a new cursor on a busy server took longer than 15 s on the gate, 2026-10-13)
@@ -3826,7 +3839,7 @@
       ok = ranked && readout && mapStayed && adopted && mirrored && carried;
       note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " · sync puts the panes at the List's date=" + adopted + " · a later map scrub leaves the List=" + mirrored + " · layout carries the scrubbed cursor=" + carried;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { thumb("slider", sWas); thumb("cmSlider", cWas); thumb("rankSlider", rWas); flush(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); paint(); saveView(); }
+    finally { thumb("slider", sWas); thumb("cmSlider", cWas); thumb("rankSlider", rWas); flush(); _curTouch = curWas; if (unshow) { unshow(); } saveView(); }
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
   });
 
