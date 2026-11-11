@@ -190,16 +190,30 @@ def served(path=None):
     return out
 
 
+_PATTERNS = Memo(4096)                                            # a saved line's spec -> (its pattern written out, compiled - None: a hole twice): a fact of the spec alone, made once
+
+
+def _pattern(spec):
+    """A SAVED LINE'S SPEC AS THE PATTERN ITS LINES WRITTEN OUT MATCH: its text, each hole a number - made once a spec (every word a strategy's
+    reads speak asks it of every saved line), None for a definition this reading does not name (a hole twice)."""
+    got = _PATTERNS.get(spec)
+    if got is None:
+        rx = "".join(re.escape(p) if i % 2 == 0 else "(?P<%s>[0-9.]+)" % p for i, p in enumerate(_HOLE.split(spec)))
+        try:
+            got = (re.compile(rx),)
+        except re.error:
+            got = (None,)
+        _PATTERNS.put(spec, got)
+    return got[0]
+
+
 def _written(core, t):
     """THE SAVED LINE A LINE WRITTEN OUT IS: (its key, its record, its numbers in the holes' order), or None."""
     for k, r in t.items():
         if "$" in r["spec"]:
             continue
-        rx = "".join(re.escape(p) if i % 2 == 0 else "(?P<%s>[0-9.]+)" % p for i, p in enumerate(_HOLE.split(r["spec"])))
-        try:
-            m = re.fullmatch(rx, core)
-        except re.error:                                          # a hole twice: a definition this reading does not name
-            continue
+        pat = _pattern(r["spec"])
+        m = pat.fullmatch(core) if pat is not None else None
         if m:
             return k, r, [m.group(h["hole"]) for h in r["holes"]]
     return None
