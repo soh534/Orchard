@@ -713,7 +713,7 @@ class Probe:
     def events(self, now=None):
         ev = {}
         if self.failing >= PROBE_FAILS:
-            ev["probe failing"] = "%d probes running got no answer or a server's failure through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last))
+            ev["probe failing"] = Alert("%d probes running got no answer or a server's failure through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last)), SESSIONS)
         sl = self.service_level(now)
         st = self.standing
         if sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]:            # raised only from the answering release's own asks
@@ -725,8 +725,8 @@ class Probe:
             self.standing = st
             kept_write(self.kept, st)
         if st:
-            ev["service level missed"] = st["text"] if st["release"] == sl["release"] else "%s - held: the release answering a person now (%s) has not served %s within %.0f s in its last hour" % (
-                st["text"], (sl["release"] or "none")[:7], st["route"], landing.ASK_STANDARD_S)
+            ev["service level missed"] = Alert(st["text"] if st["release"] == sl["release"] else "%s - held: the release answering a person now (%s) has not served %s within %.0f s in its last hour" % (
+                st["text"], (sl["release"] or "none")[:7], st["route"], landing.ASK_STANDARD_S), SESSIONS)
         return ev
 
     @staticmethod
@@ -1348,10 +1348,26 @@ class Code:
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
+OWN = "own"
+SESSIONS = "the sessions"                             # the sessions do - everything the machine does by itself
+
+
+class Alert(str):
+    """AN ALERT REACHES WHO ACTS ON IT: its words, and `to` - who acts on it, OWN or SESSIONS - a fact of its kind, stated where it is
+    born (active_events, the probe's events). The notifier says none that does not carry it."""
+
+    def __new__(cls, text, to):
+        if to not in (OWN, SESSIONS):
+            raise ValueError("an alert reaches a person or the sessions, not %r" % (to,))
+        a = super().__new__(cls, text)
+        a.to = to
+        return a
+
+
 def toast(title, body):
-    """THE WINDOWS POP-UP (2026-10-03: an alert seen on the desktop, no mail account): a notification through Windows' own
-    toast API, from Windows PowerShell hidden in the background (nothing to install, no console flashes, never blocks the tick). Returns
-    whether it was handed to Windows; not on Windows, False."""
+    """THE WINDOWS POP-UP: an alert for a person on the desktop, no mail account - a notification through Windows' own toast API, from
+    Windows PowerShell hidden in the background (nothing to install, no console flashes, never blocks the tick). Returns whether it was
+    handed to Windows; not on Windows, False."""
     if os.name != "nt":
         return False
     import base64
@@ -1372,9 +1388,10 @@ def toast(title, body):
 
 
 class Notifier:
-    """One alert per event while it lasts: a key seen for the first time pops a Windows notification (toast) and, when a mail account
-    is configured, an email; a key that disappears is forgotten, so its return is said again. No mail config = no email (the status
-    says "not configured"); the pop-up needs none."""
+    """One alert per event while it lasts, said to who acts on it (Alert.to): every alert a line of alerts.jsonl (what the waiter wakes
+    on) and of supervisor.log; an alert for a person also pops a Windows notification (toast) and, when a mail account is configured, an
+    email. A key that disappears is forgotten, so its return is said again. No mail config = no email (the status says "not
+    configured"); the pop-up needs none."""
 
     def __init__(self, log, send=None, cfg_path=None, popup=None):
         self.log = log
@@ -1404,11 +1421,15 @@ class Notifier:
         for k, text in active.items():
             if k in self.notified:
                 continue
+            if not isinstance(text, Alert):
+                raise TypeError("an alert is said to who acts on it: %r was born without (Alert)" % (k,))
             self.notified[k] = time.time()
-            if self.popup_fn("Orchard: " + k, text):
-                self.popped.append(k)
-            self.send("Orchard: " + k, text)
-            fileio.append_line(alerts_file(), json.dumps({"at": now_s(), "key": k, "text": text}))
+            self.log.write("alert for %s: %s" % ("a person" if text.to == OWN else text.to, k))
+            fileio.append_line(alerts_file(), json.dumps({"at": now_s(), "key": k, "to": text.to, "text": str(text)}))
+            if text.to == OWN:
+                if self.popup_fn("Orchard: " + k, text):
+                    self.popped.append(k)
+                self.send("Orchard: " + k, text)
         if self.notified != before:
             kept_write(self.kept, self.notified)
 
@@ -1626,55 +1647,56 @@ class Supervisor:
         return "The status page has the details."
 
     def active_events(self):
-        """The conditions that are true right now, by key - the notifier sends each once while it lasts."""
+        """The conditions that are true right now, by key, each an Alert born with who acts on it - the notifier says each once while it
+        lasts, to them. A person's: a book halted or in trouble (the books resume only on a person's word); every other kind is the machine's, the sessions'."""
         ev = {}
         c = self.code
         g = c.gate.get(c.origin) if c.origin else None
         if g and not g["ok"] and c.behind_now():
-            ev["gate red " + c.origin[:7]] = "\n".join(g["tail"])
+            ev["gate red " + c.origin[:7]] = Alert("\n".join(g["tail"]), SESSIONS)
         cg = c.gate.get(c.candidate) if (c.candidate and c.candidate_ahead) else None
         if cg and not cg["ok"]:
-            ev["gate red " + c.candidate[:7]] = "\n".join(cg["tail"])
+            ev["gate red " + c.candidate[:7]] = Alert("\n".join(cg["tail"]), SESSIONS)
         for name, (tip, files) in c.queue_refused.items():
-            ev["queue %s does not apply" % name] = "%s (%s) does not apply on main %s: %s" % (name, tip[:7], (c.origin or "?")[:7], ", ".join(files) or "see supervisor.log")
+            ev["queue %s does not apply" % name] = Alert("%s (%s) does not apply on main %s: %s" % (name, tip[:7], (c.origin or "?")[:7], ", ".join(files) or "see supervisor.log"), SESSIONS)
         if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
-            ev["promotion failing"] = c.promote["text"]
+            ev["promotion failing"] = Alert(c.promote["text"], SESSIONS)
         if c.pull and not c.pull["ok"] and c.behind_now():
-            ev["pull not fast-forward"] = c.pull["text"]
+            ev["pull not fast-forward"] = Alert(c.pull["text"], SESSIONS)
         if c.versions is not None:
             for sha, h in c.versions.held.items():
                 if sha in (c.candidate, c.origin):
-                    ev["landing held " + sha[:7]] = h["why"]
+                    ev["landing held " + sha[:7]] = Alert(h["why"], SESSIONS)
             s = c.versions.slower.get(c.versions.sha) if c.versions.sha else None
             if s:
-                ev["landed slower " + c.versions.sha[:7]] = "\n".join(s["asks"])
+                ev["landed slower " + c.versions.sha[:7]] = Alert("\n".join(s["asks"]), SESSIONS)
         if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
-            ev["nightly suite red " + c.nightly["sha"][:7]] = "\n".join(c.nightly.get("tail") or [])
+            ev["nightly suite red " + c.nightly["sha"][:7]] = Alert("\n".join(c.nightly.get("tail") or []), SESSIONS)
         if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
-            ev["fetch failing"] = c.fetch_err or ""
+            ev["fetch failing"] = Alert(c.fetch_err or "", SESSIONS)
         for ch in self.children:
             if ch.paused_until > time.time():
-                ev["%s keeps dying" % ch.name] = "last exit %s" % json.dumps(ch.last)
+                ev["%s keeps dying" % ch.name] = Alert("last exit %s" % json.dumps(ch.last), SESSIONS)
             if ch.block_reason and not ch.alive():
-                ev["%s not started" % ch.name] = ch.block_reason
+                ev["%s not started" % ch.name] = Alert(ch.block_reason, SESSIONS)
         if self.probe is not None:
             ev.update(self.probe.events())
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
-                ev["book %s %s" % (b["name"], b.get("status"))] = b.get("reason", "")
+                ev["book %s %s" % (b["name"], b.get("status"))] = Alert(b.get("reason", ""), OWN)
         import refresh
         why = refresh.failing()
         if why:
-            ev["refresh build failing"] = why
+            ev["refresh build failing"] = Alert(why, SESSIONS)
         why = refresh.newest_wrong()
         if why:
-            ev["a served candle is not the vendor's"] = why
+            ev["a served candle is not the vendor's"] = Alert(why, SESSIONS)
         if any(ch.name == "backup" for ch in self.children):
             import backup
             why = backup.failing()
             if why:
-                ev["backup failing"] = why
-        return {k: "%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v)) for k, v in ev.items()}
+                ev["backup failing"] = Alert(why, SESSIONS)
+        return {k: Alert("%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v)), v.to) for k, v in ev.items()}
 
     def tick(self):
         for ch in list(self.children):
@@ -1720,7 +1742,9 @@ class Supervisor:
                              "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
-              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
+              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active),
+                         "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWN]},
+              "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
         with self.lock:
             self.status = st
         try:
@@ -2191,6 +2215,41 @@ def _versions_rig(check, tmp, py):
         check("A HELD VERSION'S ALERT REACHES WHOEVER WAITS: the waiter wakes with the alert's key and its words, and says how to wait again from there", waiter.returncode == 0 and "landing held ccc" in out_ and "the new code answers 500" in out_ and "--from %d" % alerts_file().stat().st_size in out_, out_)
         sup_.notifier.sync(ev_)
         check("said once while it lasts", alerts_file().read_text(encoding="utf-8").count("landing held ccc") == 1)
+        # AN ALERT REACHES WHO ACTS ON IT: the probe's service level and a halted book, each as active_events bears it, through the real
+        # notifier into the real waiter, the pop-up and the status this supervisor writes, read by the server's own reader of it (/datastatus)
+        popped_r = []
+        sup_r = Supervisor(live=tmp, children=[], code=code_, notifier=Notifier(Log("rig"), send=lambda s_, b_: None, popup=lambda t_, b_: popped_r.append(t_) or True), port=0)
+        slo_r = Path(tmp) / "slo_reach.jsonl"
+        t_r = time.time()
+        fileio.write_text(slo_r, "\n" + json.dumps({"minute": t_r - 600, "code": "eeeeeee", "asks": 40, "over": 3, "slowest": 25.1, "path": "/backtest?strategy=mix", "routes": {"/backtest": [40, 3, 25.1]}}) + "\n")
+        sup_r.probe = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=lambda: "eeeeeee", slo=slo_r, kept=Path(tmp) / "slo_kept_reach.json")
+        server_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(Path(__file__).resolve().parent)
+
+        def reached(ev_r):
+            wait_was = fileio.stat(sup_dir() / "alerts.wait").st_mtime_ns if (sup_dir() / "alerts.wait").exists() else None
+            w_ = subprocess.Popen([py, str(Path(__file__).resolve()), "--wait-alert"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                  env=dict(os.environ, ORCHARD_STATE=str(LOCAL), PYTHONIOENCODING="utf-8"))
+            t1_ = time.time()
+            while time.time() - t1_ < 30 and (not (sup_dir() / "alerts.wait").exists() or fileio.stat(sup_dir() / "alerts.wait").st_mtime_ns == wait_was):
+                time.sleep(0.2)                              # the waiter has taken where the file stands once it says it waits
+            popped_r.clear()
+            sup_r.notifier.sync(ev_r)
+            sup_r.build_status(ev_r)
+            out_w, _e = w_.communicate(timeout=30)
+            env_s = {k: v for k, v in os.environ.items() if k not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
+            r_ = subprocess.run([py, "-c", server_a], cwd=str(Path(__file__).resolve().parent), env=dict(env_s, ORCHARD_STATE=str(LOCAL)), capture_output=True, text=True, timeout=120)
+            return out_w, list(popped_r), json.loads((r_.stdout.strip().splitlines() or ["null"])[-1])
+        ev_slow = sup_r.active_events()
+        w_slow, pop_slow, bar_slow = reached(ev_slow)
+        sup_r.books = [{"name": "weekly_paper", "status": "halted", "reason": "IBKR refused the order"}]
+        ev_book = sup_r.active_events()
+        w_book, pop_book, bar_book = reached(ev_book)
+        check("AN ALERT REACHES WHO ACTS ON IT: a service-level alert wakes the waiter and reaches neither the pop-up nor the bar (the server's lines from the status)",
+              "service level missed" in ev_slow and ev_slow["service level missed"].to == SESSIONS and "ORCHARD ALERT" in w_slow and "service level missed" in w_slow
+              and pop_slow == [] and bar_slow == [], (w_slow, pop_slow, bar_slow))
+        check("...a halted book reaches all three: the waiter, the pop-up and the bar, in its words as they stand, saying what resumes it - and the service level, standing beside it, still not the bar",
+              ev_book["book weekly_paper halted"].to == OWN and "book weekly_paper halted" in w_book and "service level missed" not in w_book and pop_book == ["Orchard: book weekly_paper halted"]
+              and [a["key"] for a in bar_book] == ["book weekly_paper halted"] and "IBKR refused the order" in bar_book[0]["text"] and "WHAT RESUMES IT" in bar_book[0]["text"], (w_book, pop_book, bar_book))
         said.clear()
         stood = v.stand("ddd")
         notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -2547,16 +2606,28 @@ def _selftest():
     sent = []
     popped = []
     n = Notifier(slog, send=lambda s, b: sent.append(s), popup=lambda t_, b_: popped.append((t_, b_)) or True)
-    n.sync({"gate red abc1234": "boom"}); n.sync({"gate red abc1234": "boom"})
-    check("an event is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: gate red abc1234"] and popped == [("Orchard: gate red abc1234", "boom")], (sent, popped))
-    n.sync({}); n.sync({"gate red abc1234": "boom"})
-    check("an event that cleared and returned is sent again (and pops again)", len(sent) == 2 and len(popped) == 2, (sent, popped))
+    halted = {"book x halted": Alert("boom", OWN)}
+    n.sync(halted); n.sync(halted)
+    check("an alert for a person is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: book x halted"] and popped == [("Orchard: book x halted", "boom")], (sent, popped))
+    n.sync({}); n.sync(halted)
+    check("an alert that cleared and returned is sent again (and pops again)", len(sent) == 2 and len(popped) == 2, (sent, popped))
+    lines_was = len(alerts_file().read_text(encoding="utf-8").splitlines()) if alerts_file().exists() else 0
+    n.sync(dict(halted, **{"gate red abc1234": Alert("suite -> exit 1", SESSIONS)}))
+    said_ = [json.loads(x) for x in alerts_file().read_text(encoding="utf-8").splitlines()[lines_was:]]
+    check("AN ALERT REACHES WHO ACTS ON IT: a gate red is the sessions' - a line of alerts.jsonl saying so and of supervisor.log, never the pop-up or the email",
+          len(sent) == 2 and len(popped) == 2 and [(a["key"], a["to"]) for a in said_] == [("gate red abc1234", SESSIONS)] and any("alert for the sessions: gate red abc1234" in l_ for l_ in tail(slog.path, 20)), (sent, popped, said_))
+    try:
+        n.sync({"a bare word": "no one named"})
+        bare = None
+    except TypeError as ex:
+        bare = str(ex)
+    check("...an alert born without who acts on it is refused, and said to no one", bare is not None and "a bare word" in bare and "a bare word" not in alerts_file().read_text(encoding="utf-8"), bare)
     poppedB = []
     nB = Notifier(slog, send=lambda s, b: None, popup=lambda t_, b_: poppedB.append(t_) or True)   # the supervisor restarted: a fresh Notifier
-    nB.sync({"gate red abc1234": "boom"})
-    nB.sync({}); nB.sync({"gate red abc1234": "boom"})
-    check("a restarted supervisor keeps what it said: an alert still active is not popped again; once it cleared and returned it is", poppedB == ["Orchard: gate red abc1234"], poppedB)
-    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book x halted": "r"}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book x halted"])
+    nB.sync(halted)
+    nB.sync({}); nB.sync(halted)
+    check("a restarted supervisor keeps what it said: an alert still active is not popped again; once it cleared and returned it is", poppedB == ["Orchard: book x halted"], poppedB)
+    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book y halted": Alert("r", OWN)}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book y halted"])
     check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: False).configured() is False)
 
     # (d) the status server
