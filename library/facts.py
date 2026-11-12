@@ -177,8 +177,10 @@ def _by_what_it_reads(fn):
 
 
 @_by_what_it_reads
-def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None):
-    """A PAST MOMENT READS NOTHING LIVE (2026-11-04: a run standing in 2019 stood minutes on today's feed): `upto`, the moment
+def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None, ids=None):
+    """THE TABLE ANSWERS ONE NAME: `ids` a named list (world.matrix's) - those names' rows of the line's one table, the set's
+    membership no part of the ask; the names asked are made and answered, the rest are not (a row reads its own name's candles alone).
+    A PAST MOMENT READS NOTHING LIVE (2026-11-04: a run standing in 2019 stood minutes on today's feed): `upto`, the moment
     the reader reads up to - at or before the first candle the store can still write the final piece answers, no reply asked; the rest is read
     only when a moment past them is. None: all of it. THE SPEC OVER THE SET AT THE SIZE, the whole history as far as the data reaches, in two pieces (2026-11-01, live tile numbers;
     the system's cost, piece C): the candles the store can no longer write, stepped once a final moment with each member's machine kept
@@ -193,14 +195,14 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None):
     first = int(ds["matrix"]["starts"][0])
     end = XT.reach(cal, XT.now_ns(), size)                              # the end of the slot under way at the clock: the table reads to there, the world matrix as far as the data reaches
     cut = W.final_cut(ds, first, size, parts, end)                          # the first candle the store can still write
-    F = _final(spec, kind, size, parts, mk, mk(ds, kind, dq.FLOOR, size, first, cut, parts), cut)
+    F = _final(spec, kind, size, parts, mk, mk(ds, kind, dq.FLOOR, size, first, cut, parts, ids=ids), cut)
     if end <= cut or (upto is not None and int(upto) <= cut):
         return F
     tkey = F["key"] + (id(mk), end) + tuple(_c.known_by(end))
     hit = _TABLES.get(tkey)
     if hit is not None:
         return hit
-    R = mk(ds, kind, dq.FLOOR, size, cut, end, parts)                   # the candles the store can still write, as far as the data reaches
+    R = mk(ds, kind, dq.FLOOR, size, cut, end, parts, ids=ids)          # the candles the store can still write, as far as the data reaches
     if not R.m:                                                         # nothing after the final candles: the table is the final piece's
         return _TABLES.put(tkey, dict(F, key=tkey))
     kept_after = _after(F)
@@ -314,7 +316,7 @@ def _selftest():
     load_was, laid_was, known_was = dq._load, W.laid_through, _c.known_by
 
     laid = []
-    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]   # the stretch asked, laid as world.matrix lays it
+    MATRIX = lambda ds, kind, floor, size, a, b, parts, ids=None: (laid.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts, ids=ids))[1]   # the stretch asked, laid as world.matrix lays it
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     ok1 = ok2 = False
     n1 = n1b = finals = finals_after = 0
@@ -368,7 +370,7 @@ def _selftest():
     rec = lambda spec: {"spec": spec, "words": "hand", "holes": [{"hole": "n", "words": "candles", "usual": 2}]}
     hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(dollars)")}, "removed": []}), encoding="utf-8")
     path_was = _sl.PATH
-    MATRIX = lambda ds, kind, floor, size, a, b, parts: mk(ds, kind, floor, size, a, b, parts)
+    MATRIX = lambda ds, kind, floor, size, a, b, parts, ids=None: mk(ds, kind, floor, size, a, b, parts, ids=ids)
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0}
     _sl.PATH = hand
     try:
@@ -415,7 +417,7 @@ def _selftest():
     mem_r[0, 70:80] = False
     mk_r = W.hand(ids_r, st_r, en_r, Fr, mem_r)
     laid_r = []
-    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid_r.append((int(a), int(b))), mk_r(ds, kind, floor, size, a, b, parts))[1]
+    MATRIX = lambda ds, kind, floor, size, a, b, parts, ids=None: (laid_r.append((int(a), int(b))), mk_r(ds, kind, floor, size, a, b, parts, ids=ids))[1]
     dq._load = lambda: {"matrix": {"starts": st_r[:1]}, "mtime": 1}
     W.laid_through = lambda ds_, size_: int(st_r[-5])
     _c.known_by = lambda t: (min(int(t), int(en_r[-1])), "the reply")          # the market's data reaches the hand world's last candle, as it says of a day with nothing of it known
@@ -478,17 +480,17 @@ def _selftest():
             cells["c"][ids.index(t_), j_] = v_
         return W.hand(ids, st_r[:upto], en_r[:upto], cells, np.ones((len(ids), upto), dtype=bool))
 
-    def ask_t(ids, upto, spec_="sma:3", moved=None):
+    def ask_t(ids, upto, spec_="sma:3", moved=None, named=None):
         nonlocal_mk = lay_world(ids, upto, moved)
         W.laid_through = lambda ds_, size_: int(en_r[upto - 1])
         _c.known_by = lambda t: (int(t), "the reply")
         XT_now = XT.now_ns
         XT.now_ns = lambda: int(en_r[upto - 1])
-        globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_: nonlocal_mk(ds_, kind_, floor_, size_, a_, b_, parts_)
+        globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_, ids=None: nonlocal_mk(ds_, kind_, floor_, size_, a_, b_, parts_, ids=ids)
         dq._load = lambda: {"matrix": {"starts": st_r[:1]}, "mtime": ("a version", len(steps))}
         steps["n"] = 0
         try:
-            T_ = table(spec_, "sp500", "1D")
+            T_ = table(spec_, "sp500", "1D", ids=named)
         finally:
             XT.now_ns = XT_now
         whole_ = stepped_was(nonlocal_mk(None, "sp500", None, "1D", int(st_r[0]), int(en_r[upto - 1]), None), I_resolve(spec_))[0]
@@ -512,6 +514,15 @@ def _selftest():
         chk("A LINE'S TABLE IS MADE ONCE: the first making steps every candle; read back with nothing in memory it steps nothing and its values are the whole stepping's to the bit",
             n_a == 3 * 20 and n_b == 0 and np.array_equal(np.asarray(T_a["vals"]), W_a, equal_nan=True) and np.array_equal(np.asarray(T_b["vals"]), W_a, equal_nan=True), (n_a, n_b))
         _FINAL.clear()
+        forget()
+        T_one, n_one, W_one = ask_t(["A", "B", "C"], 20, spec_="ema:4", named=["B"])
+        forget()
+        T_set, n_set, _w_set = ask_t(["A", "B", "C"], 20, spec_="ema:4")
+        chk("THE TABLE ANSWERS ONE NAME: asked for B alone it makes B's row alone (20 candles stepped), its values the whole stepping's; the set asked after makes the other two "
+            "alone, and B reads the same row in both - the line's one table, the names asked made first and the rest when asked",
+            n_one == 20 and T_one["ids"] == ["B"] and np.array_equal(np.asarray(T_one["vals"])[0], W_one[1], equal_nan=True) and n_set == 2 * 20
+            and np.array_equal(np.asarray(T_set["vals"])[T_set["row"]["B"]], np.asarray(T_one["vals"])[0], equal_nan=True), (n_one, n_set, T_one["ids"]))
+        _FINAL.clear()
         T_c, n_c, _w = ask_t(["A", "B", "C"], 20)
         chk("...A NEW WORLD WITH THE SAME CANDLES costs nothing: the world's version is no part of its key", n_c == 0 and T_c["key"][:6] == T_b["key"][:6], (n_c, T_c["key"], T_b["key"]))
         T_d, n_d, W_d = ask_t(["A", "B", "C"], 24)
@@ -527,7 +538,7 @@ def _selftest():
         chk("...a 'bar' machine survives the disk the same: its first making whole, read back nothing stepped, every value the whole stepping's", n_g == 3 * 24 and n_h == 0
             and np.array_equal(np.asarray(T_g["vals"]), W_g, equal_nan=True) and np.array_equal(np.asarray(T_h["vals"]), W_h, equal_nan=True), (n_g, n_h))
         with_tail = lay_world(["A", "B"], 24)
-        globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_: with_tail(ds_, kind_, floor_, size_, a_, b_, parts_)
+        globals()["MATRIX"] = lambda ds_, kind_, floor_, size_, a_, b_, parts_, ids=None: with_tail(ds_, kind_, floor_, size_, a_, b_, parts_, ids=ids)
         W.laid_through = lambda ds_, size_: int(en_r[19])
         now_was = XT.now_ns
         XT.now_ns = lambda: int(en_r[23])
@@ -549,7 +560,7 @@ def _selftest():
     known_calls = []
     was_past = (dq._load, W.laid_through, _c.known_by)
     laid_past = []
-    MATRIX = lambda ds, kind, floor, size, a, b, parts: (laid_past.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts))[1]
+    MATRIX = lambda ds, kind, floor, size, a, b, parts, ids=None: (laid_past.append((int(a), int(b))), mk(ds, kind, floor, size, a, b, parts, ids=ids))[1]
     dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64)}, "mtime": "past"}
     W.laid_through = lambda ds_, size_: int(st_[3])
     _c.known_by = lambda t: (known_calls.append(int(t)), (int(t), "a reply"))[1]

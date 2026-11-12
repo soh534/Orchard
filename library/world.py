@@ -972,16 +972,19 @@ def hand(ids, starts, ends, cols, member, size="1D"):
     world.matrix is, (ds, kind, floor, size, a, b, parts) -> a Matrix of the slots begun in [a, b), over arrays a rig writes (cols: field
     -> name x slot; member: name x slot). The one class for the server and the rigs: a rig's world cannot lack what the server's has, nor
     answer a stretch it was not asked."""
-    ids, fields = list(ids), list(cols)
+    every, fields = list(ids), list(cols)
+    at = {t: i for i, t in enumerate(every)}
     starts, ends = np.asarray(starts, dtype=np.int64), np.asarray(ends, dtype=np.int64)
     cube = np.stack([np.asarray(cols[f], dtype=np.float64) for f in fields], axis=2)
     member = np.asarray(member, dtype=bool)
 
-    def make(ds, kind, floor, size_, a, b, parts, ids_=None, flow=False):
+    def make(ds, kind, floor, size_, a, b, parts, ids=None, flow=False):
         if size_ != size:
             raise ValueError("a hand world of %s candles asked for %s candles" % (size, size_))
         j0, j1 = int(np.searchsorted(starts, int(a), side="left")), int(np.searchsorted(starts, int(b), side="left"))
-        return Matrix(kind, floor, size, parts, int(a), int(b), list(ids), starts[j0:j1], ends[j0:j1], fields, cube, None, j0, member[:, j0:j1],
+        rows = None if ids is None else np.array([at[t] for t in ids if t in at], dtype=np.int64)   # A NAMED LIST, as world.matrix answers it: those names the world holds, in the order asked
+        names = every if rows is None else [every[int(r)] for r in rows]
+        return Matrix(kind, floor, size, parts, int(a), int(b), names, starts[j0:j1], ends[j0:j1], fields, cube, rows, j0, (member if rows is None else member[rows])[:, j0:j1],
                       np.zeros(j1 - j0, dtype=np.int64), True)
     return make
 
