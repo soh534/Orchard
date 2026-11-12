@@ -3573,6 +3573,9 @@ def _selftest():
         time.sleep(1.5)
         c4.request("GET", "/ping")
         r = c4.getresponse(); r.read()
+        t_w = time.time()
+        while "#2 GET /ping" not in cap4.getvalue() and time.time() - t_w < 10:
+            time.sleep(0.01)                    # the server writes a request's line once it has answered, on its own thread: read once written (the rig had given the output back first, and found none)
     finally:
         sys.stderr = err_was
         globals()["_VERIFY"] = was_v4
@@ -4426,13 +4429,17 @@ def _serve_compute(port):
 def _warm_world():
     """The world as every derive reads it - the exchange's calendar, the facts, the cube mapped, the S&P membership over the kept days - loaded
     once at the start of the process that will serve them, so the first ask pays nothing but its own work (2026-11-07: the calendar was not
-    among them, and a new child's first three asks built it three times over, 5.6 s, their cancels waiting on it)."""
+    among them, and a new child's first three asks built it three times over, 5.6 s, their cancels waiting on it). And the engine's code
+    identity, what every kept run is found by (kept.run_code: its modules imported and their code read - 0.56 s, which a fresh process's
+    first strategy run paid inside the ask: a pairs mix's pane 3.5 s against its own 1.5 s)."""
     try:
         import dataset_query as dq
         import world as _world
+        import kept as _kept
         XT.Calendar.xnys()
         ds = dq._load()
         _world.members_of(ds, "sp500", dq.FLOOR)
+        _kept.run_code()
     except Exception as ex:
         print("warm: %s" % str(ex)[:160])
 

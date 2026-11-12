@@ -431,6 +431,7 @@ def go(key, make, source, end=None, root=None, store=None):
                 break
             if job:
                 fl["jobs"].add(job)                            # this ask waits on the run: the run is its job too
+        t_wait = time.perf_counter()
         try:
             while not fl["done"].wait(0.25):
                 D._prog(job, 0, 1)                             # this ask's job cancelled: it stops waiting (the run goes on while another ask waits for it)
@@ -439,6 +440,8 @@ def go(key, make, source, end=None, root=None, store=None):
             with _LOCK:
                 fl["jobs"].discard(job)
             raise
+        finally:
+            D.waited("a run another ask is making", time.perf_counter() - t_wait)   # A WAIT ON ANOTHER'S MAKING IS NAMED: in the ask's line, never its unexplained rest
     D.bind(None)                                               # inside the run no loop's tick speaks for one ask: the waiters' set does, at each decision (told)
     try:
         return _go(key, make, source, end, root, store, cal, latest, fl, job)
@@ -825,10 +828,11 @@ def _selftest():
             made.append(1)
             slow.wait(5)
             return make()
-        got, errs, seen = {}, {}, {}
+        got, errs, seen, waits = {}, {}, {}, {}
 
         def ask(name, job):
             D.bind(job)
+            D.waits_into(waits.setdefault(name, {}))
             try:
                 got[name] = go("flight", mk_slow, Live(src, cal, end_of(days[299]["date"])), root=root, store=store)[0]
             except D.JobCancelled as ex:
@@ -850,6 +854,8 @@ def _selftest():
         for t_ in (a, b, c):
             t_.join(30)
         chk("two asks at once for one run: made once, both answered with the whole run's fills", len(made) == 1 and key(got.get("first")) == key(full) and key(got.get("second")) == key(full), (len(made), sorted(got)))
+        chk("...A WAIT ON ANOTHER'S MAKING IS NAMED: the second ask says in its line that it waited on a run another ask is making, as long as it waited; the first, which made it, says no such wait",
+            waits.get("second", {}).get("a run another ask is making", 0) >= 0.5 and "a run another ask is making" not in waits.get("first", {}), waits)
         chk("...an ask whose job is cancelled while it waits stops waiting (JobCancelled) - the run it waited for is made and kept all the same",
             "cancelled" in errs and "cancelled" not in got and load("flight", root) is not None, (sorted(errs), sorted(got)))
         fa = (seen.get("first") or {}).get("at")

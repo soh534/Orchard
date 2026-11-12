@@ -21,6 +21,7 @@ from each candle, the stock itself or SPY beside it.
 
 import math
 import threading
+import time
 from memo import Memo
 from pathlib import Path
 
@@ -479,7 +480,15 @@ def _netflow_runs(cfg, src, cal, end):
     return list(r.fills.items()), r.halted
 
 
-_RUNS = Memo(16)                                                 # one engine run per strategy config (its window aside) and what it read (memo.py: the request threads share it)
+RUNS_FILLS = 2_000_000                                           # the engine's runs kept in memory, by the fills they hold: about a gigabyte at most
+
+
+def _run_fills(out):
+    """A run's weight in the memory that keeps it: the fills its books hold (one for a run with none)."""
+    return 1 + sum(len(fills) for _tk, fills in out[0])
+
+
+_RUNS = Memo(budget=RUNS_FILLS, weigh=_run_fills)                # one engine run per strategy config (its window aside) and what it read (memo.py: the request threads share it). A RUN MEMO IS BOUNDED BY ITS RUNS' SIZE, NEVER THEIR COUNT: kept as 16, a pairs mix's 55 sleeves evicted their own runs at every ask and read them from disk again, 0.8 s an ask
 _BOOKS = Memo(16)                                                # THE BOOK'S FILLS per strategy and data version (book_fills): read by every chart that draws the book's trades
 _FLIGHT = {}                                                     # the books being made now: key -> an Event the other asks of it wait on (book_fills)
 _FLIGHT_LOCK = threading.Lock()
@@ -561,6 +570,7 @@ def _shared_run(key, path, make):
             m = _RUN_FLIGHT[key] = _Making("run-" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12])
             threading.Thread(target=_make_run, args=(key, m, path, make), daemon=True).start()
         m.askers += 1
+    t_wait = time.perf_counter()
     try:
         while not m.done.wait(0.25):
             p = D._PROGRESS.get(m.job)
@@ -572,6 +582,7 @@ def _shared_run(key, path, make):
                 else:
                     D._SAID.pop(job, None)
     finally:
+        D.waited("the engine's run being made", time.perf_counter() - t_wait)   # A WAIT ON ANOTHER'S MAKING IS NAMED: in the ask's line, never its unexplained rest
         with _FLIGHT_LOCK:
             m.askers -= 1
             if m.askers == 0 and not m.done.is_set():
@@ -757,8 +768,12 @@ def book_fills(spec, chart_res):
             if fl is None:
                 fl = _FLIGHT[key] = threading.Event()
                 break
-        while not fl.wait(0.25):
-            D._prog(job, 0, 1)                                       # a waiting ask's own job cancelled: it stops waiting (the making goes on under the first ask's job)
+        t_wait = time.perf_counter()
+        try:
+            while not fl.wait(0.25):
+                D._prog(job, 0, 1)                                   # a waiting ask's own job cancelled: it stops waiting (the making goes on under the first ask's job)
+        finally:
+            D.waited("a book another ask is making", time.perf_counter() - t_wait)
     try:
         return _book_make(key, spec, chart_res, cfg, own, rule, ds, cut)
     finally:
@@ -1572,14 +1587,17 @@ def _selftest():
             import time as _tm
             asked.clear(); _BOOKS.clear()
             BOOK_FROM = lambda spec, res: (asked.append((spec, res)), _tm.sleep(0.4), dict(out_, instruments=["A", "B"]))[2]
-            got3 = [None] * 3
-            ths = [threading.Thread(target=lambda i_=i_: got3.__setitem__(i_, book_fills(sp, "1D"))) for i_ in range(3)]
+            import derivations as D
+            got3, waits3 = [None] * 3, [{} for _ in range(3)]
+            ths = [threading.Thread(target=lambda i_=i_: (D.waits_into(waits3[i_]), got3.__setitem__(i_, book_fills(sp, "1D")))) for i_ in range(3)]
             for t_ in ths:
                 t_.start()
             for t_ in ths:
                 t_.join()
             chk("ONE BOOK AT A TIME PER KEY: three asks of one book at once - the hook asked once, the other two waited and read the same book",
                 len(asked) == 1 and all(g_ is got3[0] for g_ in got3) and got3[0] is not None and got3[0]["instruments"] == {"A", "B"}, (len(asked), [g_ is got3[0] for g_ in got3]))
+            chk("...and the two that waited each say so in their line - a book another ask is making - the one that made it says no such wait",
+                sorted(w_.get("a book another ask is making", 0) >= 0.2 for w_ in waits3) == [False, True, True], waits3)
             import kept as KP_                                       # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red on the real engine: a changed engine read 136 fills its own making would have had as 1,349): the same reads, the same cut, another code
             code_was, kept_was, made_c = KP_._RUN_CODE.get("code"), paths.KEPT, []
             signal_was = globals()["_signal_runs"]
@@ -1646,8 +1664,11 @@ def _selftest():
             return ([("X", _m.Fills([{"t": 1, "t_end": 1, "side": "BUY", "qty": 1.0, "price": np.float64(2.5), "why": "w", "res": None}]))], None, "1D")   # the engine's own container, and a number as numpy leaves it
         got = {}
 
+        waits_ = {}
+
         def ask_(name, job):
             D.bind(job)
+            D.waits_into(waits_.setdefault(name, {}))
             try:
                 got[name] = _shared_run(("k", 1), path_, make_)
             except D.JobCancelled:
@@ -1666,11 +1687,21 @@ def _selftest():
         th[1].join(5)
         chk("A RUN SHARED BY WHOEVER ASKS: two asks make it once, each told the making's count; one ask's cancel stops that ask alone and the other has the run",
             cancelled_alone and got.get("b") is not None and got["b"][0][0][0] == "X" and len(made) == 1 and bool(count_seen and count_seen[1] == 2000), (got, made, count_seen))
+        chk("...A WAIT ON ANOTHER'S MAKING IS NAMED: the ask that waited for the run says so in its line - the engine's run being made, as long as it waited",
+            waits_.get("b", {}).get("the engine's run being made", 0) >= 0.4, waits_)
         again = _shared_run(("k", 1), path_, make_)
         _RUNS.clear()
         fresh = _shared_run(("k", 1), path_, make_)
         RUN_READ = None
         chk("a run asked again is not made again, and with the memory gone (another process) it is read from the disk, the same", again is got["b"] and len(made) == 1 and fresh[0][0][0] == "X" and fresh[0][0][1][0]["t_end"] == 1 and fresh[0][0][1][0]["price"] == 2.5 and len(fresh[0][0][1]) == 1, (made, fresh))
+        _RUNS.clear()
+        for i_ in range(64):
+            _RUNS.put(("many", i_), ([("X", [None] * 10)], None, "1D"))
+        kept64 = sum(1 for i_ in range(64) if _RUNS.get(("many", i_)) is not None)
+        _RUNS.put(("big", 0), ([("X", [None] * (RUNS_FILLS - 64 * 11 + 1))], None, "1D"))
+        chk("A RUN MEMO IS BOUNDED BY ITS RUNS' SIZE, NEVER THEIR COUNT: sixty-four small runs - more than any count an ask might pass - all kept; one that fills the budget sends the oldest out",
+            kept64 == 64 and _RUNS.get(("many", 0)) is None and _RUNS.get(("big", 0)) is not None, (kept64, _RUNS.get(("many", 0)) is None))
+        _RUNS.clear()
         was_left = globals()["RUN_LEFT_S"]
         globals()["RUN_LEFT_S"] = 0.05
         gate.clear()
