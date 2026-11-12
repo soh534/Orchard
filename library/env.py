@@ -22,14 +22,32 @@ def _kernel():
     k.GetCurrentProcess.restype = ctypes.c_void_p                       # a handle is a pointer's width: as ctypes' default int the pseudo-handle is invalid (the refresh ran at normal priority for days, 2026-11-04)
     k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
     k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    k.SetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+    k.GetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
     return k
+
+
+EXECUTION_SPEED = 0x1                                    # PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+_POWER_THROTTLING = 4                                   # ProcessPowerThrottling
+
+
+def _throttling(control=0, state=0):
+    """The process's power-throttling record (PROCESS_POWER_THROTTLING_STATE, version 1)."""
+    import ctypes
+
+    class State(ctypes.Structure):
+        _fields_ = [("Version", ctypes.c_ulong), ("ControlMask", ctypes.c_ulong), ("StateMask", ctypes.c_ulong)]
+    return State(1, control, state)
 
 
 def stand_as(standing):
     """NOTHING THE MACHINE DOES CAN BE FELT BY A PERSON (2026-11-06: things must not interfere with each other): every Orchard process stands below normal on the processor, and every process it
     starts after it (Windows hands a below-normal class down: a gate's browser, ffmpeg, git), unless it answers a person: ORCHARD_PRIORITY=foreground, the release on its port, its children after it. A release
     beside it waits below normal until it takes the port (serve.py's /landing?do=foreground). So no job needs to wait for another and no rule says when to run. The processor alone: Windows' background
-    mode, which lowers the disk and memory too, made a lineage rig of 2 s take 144 s and the size rig 605 s on an idle machine, so the background's own work would wait on anything at all."""
+    mode, which lowers the disk and memory too, made a lineage rig of 2 s take 144 s and the size rig 605 s on an idle machine, so the background's own work would wait on anything at all.
+    NOT SLOWED FOR EFFICIENCY: Windows may run a windowless process it judges in the background as EcoQoS - on the efficiency cores, at a lower clock - whatever its class, the release on its port
+    included: a pairs mix's Strategy pane run took 3.3 s of the processor in a server's child and 1.5 s once the child said it was not to be throttled (pinned to the performance cores, 1.85 s), and
+    the warm compared a new release's work and the old one's each at whatever speed it was given. So every process says, beside its class, that it runs at full speed: who yields is the class alone."""
     if os.name != "nt":
         os.nice(0 if standing == FOREGROUND else 5)
         return
@@ -37,12 +55,25 @@ def stand_as(standing):
     k = _kernel()
     if not k.SetPriorityClass(k.GetCurrentProcess(), 0x00000020 if standing == FOREGROUND else 0x00004000):   # NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS
         raise OSError(ctypes.get_last_error(), "SetPriorityClass refused")
+    full = _throttling(EXECUTION_SPEED, 0)                              # its execution speed stated, and not throttled
+    if not k.SetProcessInformation(k.GetCurrentProcess(), _POWER_THROTTLING, ctypes.byref(full), ctypes.sizeof(full)):
+        raise OSError(ctypes.get_last_error(), "SetProcessInformation refused")
 
 
 def priority_class():
     """This process's class as the system reads it: 0x20 normal, 0x4000 below normal."""
     k = _kernel()
     return k.GetPriorityClass(k.GetCurrentProcess())
+
+
+def full_speed():
+    """Whether this process has said it runs at full speed - its execution speed stated and not throttled - as the system reads it back."""
+    import ctypes
+    k = _kernel()
+    s = _throttling()
+    if not k.GetProcessInformation(k.GetCurrentProcess(), _POWER_THROTTLING, ctypes.byref(s), ctypes.sizeof(s)):
+        raise OSError(ctypes.get_last_error(), "GetProcessInformation refused")
+    return bool(s.ControlMask & EXECUTION_SPEED) and not s.StateMask & EXECUTION_SPEED
 
 
 stand_as(os.environ.get("ORCHARD_PRIORITY") or BACKGROUND)
@@ -112,13 +143,15 @@ def _selftest():
         import subprocess
         import sys
         lib = str(root / "library")
-        read = "import sys; sys.path.insert(0, %r); import env; print(env.priority_class())" % lib
+        read = "import sys; sys.path.insert(0, %r); import env; print(env.priority_class(), env.full_speed())" % lib
         quiet = "import sys, subprocess; sys.path.insert(0, %r); import env; print(subprocess.run([sys.executable, '-c', 'import ctypes; k = ctypes.WinDLL(\"kernel32\"); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; print(k.GetPriorityClass(k.GetCurrentProcess()))'], capture_output=True, text=True).stdout.strip())" % lib
         bare = {k_: v_ for k_, v_ in os.environ.items() if k_ != "ORCHARD_PRIORITY"}
         got = lambda code, env_: subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env_, timeout=60).stdout.strip()
         back, fore, handed = got(read, bare), got(read, dict(bare, ORCHARD_PRIORITY="foreground")), got(quiet, bare)
         chk("A PROCESS STANDS IN THE BACKGROUND unless it answers a person: below normal with nothing said, normal as the release on its port, and what a background process starts is below normal though it never reads this module (a gate's browser, ffmpeg)",
-            back == str(0x4000) and fore == str(0x20) and handed == str(0x4000), (back, fore, handed))
+            back.split()[0] == str(0x4000) and fore.split()[0] == str(0x20) and handed == str(0x4000), (back, fore, handed))
+        chk("...AND EVERY ONE RUNS AT FULL SPEED: in the background and as the release on its port alike, the process has said it is not to be throttled for efficiency (EcoQoS), as the system reads it back",
+            back.split()[1:] == ["True"] and fore.split()[1:] == ["True"], (back, fore))
     if os.name == "nt":
         lib = str(root / "library")
         through = _private_mb("import sys; sys.path.insert(0, %r); import world, numpy" % lib)

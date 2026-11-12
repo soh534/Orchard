@@ -26,6 +26,7 @@ moment (born - never stamped at a close), and it is bought at the open of the fi
 
 Run: python selection.py (rigs on a constructed dataset)."""
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+import numpy as np
 import base64
 import json
 import math
@@ -192,7 +193,7 @@ def universe_names(u):
         import lineage as _ln
         return [_ln.KEY + lid for lid in _ln.table(_ln.check(u["lineages"]))["born"]]
     member = _world.members_of(ds, u["kind"], dq.FLOOR)
-    return [m["t"] for i, m in enumerate(ds["recs"]) if member[i].any()]
+    return [ds["recs"][i]["t"] for i in np.flatnonzero(np.asarray(member).any(axis=1)).tolist()]   # every record's membership read at once: a call per record was 13,000 of them, a fifth of a pairs mix's run
 
 
 def members(recipe):
@@ -351,6 +352,10 @@ def _selftest():
         ds_ = dq._load()
         now_ = _XT.now_ns()
         got_m = (member_at("sp500", "AAPL@2018-01-02", now_), member_at("sp500", "NO-SUCH@2018-01-02", now_), len(universe_names({"kind": "sp500"})), universe_names({"list": ["AAPL@2018-01-02", "NO-SUCH@2018-01-02"]}))
+        import world as _wo
+        by_hand = {k_: [m_["t"] for i_, m_ in enumerate(ds_["recs"]) if _wo.members_of(ds_, k_, dq.FLOOR)[i_].any()] for k_ in ("sp500", "sectorfunds")}
+        chk("A UNIVERSE'S NAMES IN ONE READ are the records whose membership holds any kept day, in the world's order - the S&P 500's and the sector funds', each by hand record by record",
+            all(universe_names({"kind": k_}) == v_ for k_, v_ in by_hand.items()) and all(by_hand.values()), {k_: len(v_) for k_, v_ in by_hand.items()})
         chk("MEMBERSHIP ON THE WORLD ITSELF: AAPL in the S&P 500 now, an unknown name in no universe, the S&P's names over the run in the hundreds, a list keeps the names the world knows",
             got_m[0] is True and got_m[1] is False and got_m[2] > 400 and got_m[3] == ["AAPL@2018-01-02"], got_m)
     except Exception as e_:

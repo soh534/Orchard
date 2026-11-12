@@ -1138,12 +1138,15 @@ def _held(size, scope, a, b, progress=None):
 def _live(size, scope):
     """THE SESSION UNDER WAY ASKED (2026-10-13): when the record's file has no tail of the trading day under way, or one asked longer ago
     than the feed's candle length, the feed's reply for that day's candles of the name is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. A feed error leaves the tail as it
-    was (the reader reads what the store holds). A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. Returns the trading day under way as the store labels it."""
+    was (the reader reads what the store holds). A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. A session the archive
+    holds settled is asked never. Returns the trading day under way as the store labels it."""
     import candle_store as cs
     import ingest
     ny = _cal().session_of(XT.now_ns() - arc.FEED_DELAY)[0]         # the trading day the feed's reach falls in (the calendar's one rule)
     if XT.frozen() or cs.market(size):
         return ny                                           # THE FROZEN WORLD: nothing is asked of the feed; the market's reply: nothing is asked by a reader
+    if ny in arc.held(cs.archive_size(size), scope):
+        return ny                                           # THE ARCHIVE HOLDS THE SESSION SETTLED: there is no session under way to ask - its candles are the pack's, a tail is no longer read (candle_store._tail_standing), so a reply asked now would never be read, and asked again at every read until the next session began
     fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))
     if fresh():
         return ny
@@ -1727,6 +1730,40 @@ def _cut_selftest(chk):
         set(got.get("days_reach", {}).values()) == {cal.index(week[2])}, got.get("days_reach"))
 
 
+def _settled_selftest(chk):
+    """THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS, on a hand store: Wednesday's minutes of A kept by the archive once Wednesday
+    settled, B's not; later that evening - Wednesday still the trading day the feed's reach falls in - A's session under way is asked of no
+    one, and B's still is."""
+    import tempfile
+    import paths as _p
+    import ingest
+    import candle_store as cs
+    cal = _cal()
+    td = Path(tempfile.mkdtemp(prefix="orchard-settled-"))
+    week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
+    MS = 1_000_000
+    asked_at = arc.settled_at(week[2], cal)                           # asked as Wednesday settled
+    now = (asked_at + int(XT.parts_ns(cal, week[2])[3])) // 2          # read halfway from then to Wednesday's end
+    rep = {"size": cs.archive_size(FINEST), "scope": "A", "url": "rig", "asked": {"from": week[2], "to": week[2]}, "asked_at": asked_at // XT.NS, "got_at": asked_at // XT.NS,
+           "pages": [json.dumps({"results": [{"t": XT.et(week[2], "10:00") // MS, "o": 10.0, "h": 10.5, "l": 9.5, "c": 10.0, "v": 10.0, "vw": 10.0, "n": 1}]}).encode()]}
+    real = (_p.ARCHIVE, _p.DERIVED, XT.now, XT.frozen, ingest.live_tail)
+    asks = []
+    try:
+        _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
+        XT.frozen = lambda: False
+        arc.add(rep)
+        XT.now = lambda: XT.moment(now)
+        ingest.live_tail = lambda size, scope, *a, **k: asks.append((size, scope))
+        under = cal.session_of(now - arc.FEED_DELAY)[0]
+        _live(FINEST, "A")
+        _live(FINEST, "B")
+    finally:
+        _p.ARCHIVE, _p.DERIVED, XT.now, XT.frozen, ingest.live_tail = real
+    chk("THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS: the evening after Wednesday settled, Wednesday still the day the feed's reach falls in, A's minutes of it kept "
+        "by the archive ask the feed nothing; B's, which the archive lacks, are asked",
+        under == week[2] and asks == [(FINEST, "B")], (under, asks))
+
+
 def _selftest():
     """Rigged group-index construction (answers known by construction; no dataset needed): two
     members with returns mean(+10%,+30%)=+20% then mean(+20%,-20%)=0 -> the index reads 100->120->120
@@ -1812,6 +1849,7 @@ def _selftest():
         asked_ == [] and day == "2025-01-02", (asked_, day))
     _reach_selftest(chk)                                    # THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07)
     _cut_selftest(chk)                                      # A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT
+    _settled_selftest(chk)                                  # THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS
     import candle_store as _cs
     cal_s = _cal()
     dd = [d for d in cal_s.dates if d >= "2025-01-06"][:3]                          # Monday .. Wednesday
