@@ -45,11 +45,17 @@
   document.body.appendChild(box);                  // THE SUITE'S BOX TAKES NO HIT (2026-11-10, the dock step red 2 in 3 in a crowded run, green alone): it grows a line a step down over the page it tests, and a drop or a hit-test at a point under it found the box, not the app - harness scaffolding no real user has; read, never touched
   const lines = ["<b>selftest</b>"];
   const show = () => { box.innerHTML = lines.join(""); };
+  const wallNow = () => Math.round(performance.timeOrigin + performance.now());   // the machine's clock, the one the server names the page's frames by (the page's own Date runs from the frozen moment)
   const log = (ok, name, note) => {
     const stale = staleViews();                    // A VIEW-MODEL IS NEVER STALE (app/core.js): at every verdict, every live view's view-model equals one computed afresh - else a view reads something that is not state
     if (stale.length) { ok = false; note = String(note || "") + " · STALE VIEW-MODELS (a view reads something that is not state): " + stale.join(", "); }
     if (MEMORY_READS.length) { ok = false; note = String(note || "") + " · THE PAGE'S MEMORY READ WHERE STATE IS (a derivation or a need would not follow it): " + MEMORY_READS.join(", "); MEMORY_READS.length = 0; }   // THE PAGE'S MEMORY IS DECLARED (app/core.js): at every verdict, no view-model, derivation or need read it since the last
-    (window.__selftestLog = window.__selftestLog || []).push({ ok, name, note: String(note || "") });   // the FULL record, readable by a probe — the page line is capped for the eye, and a failing sub-assert cut off mid-word is undiagnosable (2026-09-02)
+    const rec = { ok, name, note: String(note || ""), at: wallNow() };
+    if (!ok) {                                     // A RED STEP KEEPS WHAT IT SAW: the page records itself at the verdict, settled or not, and the record names the ring it is in - the suite keeps the step's frames beside the run's logs
+      try { ringPost(); } catch (e) { rec.note += " · (the frame at the verdict could not be made: " + (e && e.message || e) + ")"; }
+      rec.browser = _ringId;
+    }
+    (window.__selftestLog = window.__selftestLog || []).push(rec);   // the FULL record, readable by a probe — the page line is capped for the eye, and a failing sub-assert cut off mid-word is undiagnosable (2026-09-02)
     lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}" title="${String(note || "").replace(/"/g, "&quot;")}">${ok ? "✓" : "✗"} ${name}${note ? ` <span style="color:#6b7480">— ${String(note).slice(0, 90)}</span>` : ""}</div>`);
     if (!ok) { fails.push(name); }
     console.log((ok ? "PASS " : "FAIL ") + name + (note ? " — " + note : ""));
@@ -174,7 +180,7 @@
   const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
   let reached = !from, past = false;
   const onlyAny = only ? only.split("||").map(x => x.trim()).filter(Boolean) : null;   // several steps at once: their names' parts joined by || (2026-10-31: a push proves the steps it touches, in one run)
-  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
+  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(), began = wallNow(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; r.began = began; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
@@ -4926,7 +4932,9 @@
       const reached = lb.bottom <= rr.bottom + 0.5 && lb.bottom > rr.top;
       ok = laid && edOpen && one && keeps && reached;
       note = "the stack laid " + laid + (laid ? "" : " (" + seeSaid.trim() + ")") + " · the editor open " + edOpen + " · scrolling elements in the pane: " + scrollers.length + " (" + scrollers.map(e => e.id || e.className).join(", ") + "), the room alone " + one
-        + " · the chart area " + hOf(body).toFixed(0) + " px open, " + closedH.toFixed(0) + " closed, in a room of " + closedRoom.toFixed(0) + ": keeps its height " + keeps + " · at the room's end the last chart (" + tickerOf(lastB._ch.t) + ") in view " + reached;
+        + " · the chart area " + hOf(body).toFixed(0) + " px open, " + closedH.toFixed(0) + " closed, in a room of " + closedRoom.toFixed(0) + ": keeps its height " + keeps + " · at the room's end the last chart (" + tickerOf(lastB._ch.t) + ") in view " + reached
+        + (reached ? "" : " · WHAT IT SAW, at the room's end: the room scrolled " + Math.round(room.scrollTop) + " of " + room.scrollHeight + " (" + room.clientHeight + " shown), its box " + Math.round(rr.top) + "-" + Math.round(rr.bottom)
+          + "; the blocks as laid: " + blocks.map(b => { const r = b.getBoundingClientRect(); return tickerOf(b._ch.t) + " " + Math.round(r.top) + "-" + Math.round(r.bottom); }).join(", "));   // the step's last state, measured where its verdict is formed: its cleanup scrolls the room back before the verdict is logged
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { $("stockRoom").scrollTop = 0; activeInds = keep.slice(); _ruleEdId = edWas; _paneFold.chart = foldWas; applyFolds(); if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); } selectedTicker = tkWas; paint(); }
     log(ok, "the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", note);
