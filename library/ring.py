@@ -2,8 +2,9 @@
 desktop's, so a desktop recording would miss the person; THE PAGE RECORDS ITSELF. 2026-10-28: NO MARK - the rings are read by time,
 "ring 02:10", as the video is). A FRAME is what the page shows at one moment: each visible pane's own SVG, every control's value, the
 title / range / status / error lines, the window, the cursor, the asks in flight (the task layer's own list) and the errors met since the
-page loaded, with the page's clock. The page posts a frame, gzipped, to the server it was loaded from (POST /ring) whenever what it
-shows has changed and settled, never the same picture twice. The server keeps each browser's frames under ITS OWN state (paths.STATE /
+page loaded, with the page's clock; the page's first frame carries its open (core.js pageOpen: when it began, its request, its reply's
+end, the page before's unload, its first script, on the machine's clock). The page posts a frame, gzipped, to the server it was loaded
+from (POST /ring) whenever what it shows has changed and settled, never the same picture twice. The server keeps each browser's frames under ITS OWN state (paths.STATE /
 ring / pages / <browser>: the live server's under the live .local, the dev server's under the dev checkout's verify state), named by the
 server's clock and the page life, a rolling four hours. A browser is its own id, made once by the page and kept in its storage, so the
 laptop's and the desktop's rings never mix; the browser's record (browser.json) says whose it is (the user agent, the address it posts
@@ -152,6 +153,13 @@ def summary(f, prev=None):
     L = []
     text = f.get("text") or {}
     L.append("%s  %s  %sx%s %s" % (_when(f.get("t", 0)), f.get("href", ""), f.get("w"), f.get("h"), f.get("theme", "")))
+    o = f.get("open")
+    if o:
+        b = int(o.get("began") or 0)
+        rel = lambda x: "+%d ms" % (int(x) - b)
+        L.append("  its open (%s): began %s.%03d, the request %s, the reply ended %s, the page before %s, its first script %s" % (
+            o.get("how"), _when(b), b % 1000, rel(o.get("request") or b), rel(o.get("replied") or b),
+            ("unloaded %s to %s" % (rel(o["unload"][0]), rel(o["unload"][1]))) if o.get("unload") else "none of this origin", rel(o.get("script") or b)))
     L.append("  shown: %s  ·  title: %s  ·  range: %s" % (f.get("selected"), (text.get("stockTk") or "").strip()[:120], (text.get("stockRange") or "").strip()[:80]))
     L.append("  window: %s  ·  cursor: %s  ·  dock: %s" % (json.dumps(f.get("view")), json.dumps(f.get("cursor")), ",".join(k for k, v in (f.get("dock") or {}).items() if v)))
     if text.get("status"):
@@ -453,6 +461,13 @@ def _selftest():
         check(b["frames"] == 2 and b["ua"] == "UA1" and b["ip"] == "192.168.200.6" and b["last"] == now and b["first"] == old, "the browser's record: ua, ip, first, last, count (%r)" % b)
         check(frames("b1", t0=now, state=td) == [fr[1]] and frames("b1", t1=now - 1, state=td) == [fr[0]], "frames by time")
         lines = summary(read("b1", n4, state=td), read("b1", n2, state=td))
+        T = 1794489086600
+        opened = summary({"t": T + 23000, "open": {"how": "reload", "began": T, "request": T + 5, "replied": T + 141, "unload": [T + 19897, T + 19921], "script": T + 20030}})
+        fresh_open = summary({"t": T + 3000, "open": {"how": "navigate", "began": T, "request": T + 4, "replied": T + 60, "unload": None, "script": T + 210}})
+        check(any("its open (reload): began" in ln and ".600, the request +5 ms, the reply ended +141 ms, the page before unloaded +19897 ms to +19921 ms, its first script +20030 ms" in ln for ln in opened)
+              and any("the page before none of this origin, its first script +210 ms" in ln for ln in fresh_open) and not any("its open" in ln for ln in lines),
+              "A PAGE'S OPEN IS IN ITS FIRST FRAME: the summary says when it began and, from there, its request, its reply's end, the page before's "
+              "unload, its start and end, and its first script; a page with none of this origin before it says so (%s)" % [ln for ln in opened + fresh_open if "its open" in ln])
         check(any("rect 2" in ln for ln in lines) and any("controls changed since the frame before (1): a=1" in ln for ln in lines), "the summary counts a pane's shapes and names the controls that changed (%s)" % lines)
         for bad, why in ((lambda: write("..", gz({}), state=td), "an id that is not one"), (lambda: write("b2", b"{}", state=td), "a body that is not gzip"),
                          (lambda: read("b1", "x.json", state=td), "a name that is not a frame's"), (lambda: read("b1", "1-x.json.gz", state=td), "a frame that is not there")):
