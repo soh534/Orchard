@@ -1105,7 +1105,8 @@
       const none = _paints.size === 0;
       await new Promise(r => setTimeout(r, 400)); paint();                     // a second pass for its size would come here
       const deltas = views.map((c, k) => c.view.draws - before[k]), onceEach = deltas.every(d => d === 1), noSecond = _sizeRedraws === sizes0;
-      const recorded = "frames" in PERF && "long" in PERF && "ring" in PERF && typeof ringFrame().perf === "object";
+      const fr_ = ringFrame(), recorded = "frames" in PERF && "long" in PERF && "ring" in PERF && typeof fr_.perf === "object"
+        && !!fr_.mem && fr_.mem.charts === views.length && fr_.mem.heap > 0 && fr_.mem.nodes > 0 && fr_.mem.svgs >= views.length;   // A FRAME CARRIES THE PAGE'S MEMORY: its heap and the charts stacked as laid
       ok = landed && waiting >= views.length && measured && none && onceEach && noSecond && recorded;
       note = "landed " + landed + " · " + views.length + " charts: waiting after a frame with no budget " + waiting + ", measured before painted " + measured + " · all painted by hand " + none + " · each drawn once " + onceEach + " (" + deltas.join(",") + ") · no second pass for its size " + noSecond + " · the recorder in the frame " + recorded;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }

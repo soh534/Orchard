@@ -182,6 +182,11 @@ def summary(f, prev=None):
         L.append("  scrolls: %s at %s of %s (%s shown), its box %s-%s" % (s_.get("el"), s_.get("top"), s_.get("height"), s_.get("client"), *(s_.get("box") or ["?", "?"])))
     if f.get("blocks"):
         L.append("  a stack's blocks as laid (%d): %s" % (len(f["blocks"]), ", ".join("%s %s-%s" % (b.get("tk"), *(b.get("box") or ["?", "?"])) for b in f["blocks"])[:900]))
+    m = f.get("mem")
+    if m:                                                        # THE PAGE'S MEMORY as the frame recorded it: its heap (the browser's word, or none said) and what grows with it
+        mb = lambda x: "%.1f MB" % (x / 1e6) if x is not None else "not said"
+        L.append("  memory: heap %s of %s (its limit %s) · %s elements · %s svgs · charts stacked %s · list rows %s" % (
+            mb(m.get("heap")), mb(m.get("total")), mb(m.get("limit")), m.get("nodes"), m.get("svgs"), m.get("charts"), m.get("rows")))
     for pid, svg in (f.get("panes") or {}).items():
         counts = " ".join("%s %d" % (tag, svg.count("<" + tag)) for tag in _PANE_TAGS if svg.count("<" + tag))
         L.append("  pane %-11s %7d chars  %s" % (pid, len(svg), counts))
@@ -469,6 +474,11 @@ def _selftest():
               "A PAGE'S OPEN IS IN ITS FIRST FRAME: the summary says when it began and, from there, its request, its reply's end, the page before's "
               "unload, its start and end, and its first script; a page with none of this origin before it says so (%s)" % [ln for ln in opened + fresh_open if "its open" in ln])
         check(any("rect 2" in ln for ln in lines) and any("controls changed since the frame before (1): a=1" in ln for ln in lines), "the summary counts a pane's shapes and names the controls that changed (%s)" % lines)
+        said = summary({"t": now, "mem": {"heap": 412_300_000, "total": 501_000_000, "limit": 4_294_705_152, "nodes": 61_234, "svgs": 222, "charts": 74, "rows": 4509}})
+        unsaid = summary({"t": now, "mem": {"heap": None, "total": None, "limit": None, "nodes": 900, "svgs": 3, "charts": 0, "rows": 0}})
+        check(any(ln.strip() == "memory: heap 412.3 MB of 501.0 MB (its limit 4294.7 MB) · 61234 elements · 222 svgs · charts stacked 74 · list rows 4509" for ln in said)
+              and any("heap not said of not said" in ln for ln in unsaid) and not any("memory" in ln for ln in lines),
+              "A FRAME CARRIES THE PAGE'S MEMORY: the summary says its heap, its total and limit, and the counts that grow with it - the charts stacked, the list's rows; a browser that says no heap is said so; a frame with none, none (%s)" % [ln for ln in said + unsaid if "memory" in ln])
         for bad, why in ((lambda: write("..", gz({}), state=td), "an id that is not one"), (lambda: write("b2", b"{}", state=td), "a body that is not gzip"),
                          (lambda: read("b1", "x.json", state=td), "a name that is not a frame's"), (lambda: read("b1", "1-x.json.gz", state=td), "a frame that is not there")):
             try:
