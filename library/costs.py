@@ -24,7 +24,9 @@ def parse(text):
 
 
 def text(model):
-    return "%g/%g/%d/%g" % (float(model.get("per_share", 0)), float(model.get("min", 0)), int(model.get("shares", 100)), float(model.get("slip", 0)))
+    """A cost model's one text (parse's inverse): each number in its one form - an integral one an integer, any other its shortest exact form."""
+    one = lambda v: str(int(v)) if float(v).is_integer() else repr(float(v))
+    return "%s/%s/%d/%s" % (one(model.get("per_share", 0)), one(model.get("min", 0)), int(model.get("shares", 100)), one(model.get("slip", 0)))
 
 
 def fee(qty, model):

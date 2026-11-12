@@ -634,16 +634,34 @@ def _check(rule, chart, execs):
 
 # ---------------------------------------------------------------- the spec ---
 def decode(spec):
-    """'rule:<base64url JSON>' -> the rule (checked). The page builds it from the strategy's editor."""
-    import base64, json
+    """'rule:<base64url JSON>' -> the rule READ (checked): every line its rows read expanded and written one way (indicators.resolve), every number
+    in its one form - so a key built from it is one text whoever wrote the rule, in whatever key order or number form. The page builds it from the
+    strategy's editor."""
     if not spec.startswith("rule:"):
         raise ValueError("this is not a rule")
-    text = text_of(spec)
+    return check(_read(_loaded(spec), expand=True))
+
+
+def _loaded(spec):
+    """A rule's JSON as it was written, parsed."""
+    import json
     try:
-        rule = json.loads(text)
+        return json.loads(text_of(spec))
     except Exception as e:
         raise ValueError(f"unreadable rule spec ({type(e).__name__})")
-    return check(_named_rows(rule) if ("$" in text or "~g" in text) else rule)
+
+
+def _read(x, expand):
+    """THE RULE READ: every line its rows read (src, at any depth) written one way - its saved lines expanded (expand: what a key is made from) or
+    kept as their names (the store at rest) - and every number in its one form."""
+    import indicators as _ind
+    if isinstance(x, list):
+        return [_read(v, expand) for v in x]
+    if isinstance(x, dict):
+        return {k: ((_ind.resolve(v) if expand else _ind.written(v)) if (k == "src" and isinstance(v, str)) else _read(v, expand)) for k, v in x.items()}
+    if isinstance(x, float) and x.is_integer():
+        return int(x)
+    return x
 
 
 def text_of(spec):
@@ -657,35 +675,51 @@ def text_of(spec):
 
 
 def encode(rule):
+    """A rule's one text: its JSON with its keys in order and no space, every number in its one form (indicators.number_text's rule: an integral
+    one an integer), base64url - whatever wrote the rule, one rule is one string."""
     import base64, json
-    return "rule:" + base64.urlsafe_b64encode(json.dumps(rule, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    return "rule:" + base64.urlsafe_b64encode(json.dumps(_numbers(rule), separators=(",", ":"), sort_keys=True).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _numbers(x):
+    """A rule's numbers each in its one form: an integral float an integer (5.0 is 5), the rest as they are."""
+    if isinstance(x, list):
+        return [_numbers(v) for v in x]
+    if isinstance(x, dict):
+        return {k: _numbers(v) for k, v in x.items()}
+    if isinstance(x, float) and x.is_integer():
+        return int(x)
+    return x
+
+
+def written(spec):
+    """THE WRITER WRITES EVERY FACT ONE WAY - a rule's text at rest (a saved strategy's): its rows with every line written one way and its saved
+    lines kept as their names, its numbers in their one form, its JSON one string (encode), a cost suffix in its writer's text. The page's JSON and
+    ours, read, are written one way."""
+    return _with_suffix(spec, encode(_read(_loaded(spec), expand=False)))
+
+
+def _with_suffix(spec, text):
+    """A rule's text and its cost suffix (~c, the only one a rule carries) in its writer's text."""
+    _head, sep, tail = spec.partition("~")
+    if not sep:
+        return text
+    if not tail.startswith("c"):
+        raise ValueError("a rule's spec carries a cost suffix (~c) after it, nothing else: ~%s" % tail)
+    import costs as _costs
+    return text + "~c" + _costs.text(_costs.parse(tail[1:]))
 
 
 def _named_rows(x):
     """A rule with every line its rows name expanded (indicators.resolve): nothing under decode ever reads a saved line's name."""
-    import indicators as _ind
-    if isinstance(x, list):
-        return [_named_rows(v) for v in x]
-    if isinstance(x, dict):
-        return {k: (_ind.resolve(v) if (k == "src" and isinstance(v, str)) else _named_rows(v)) for k, v in x.items()}
-    return x
+    return _read(x, expand=True)
 
 
 def resolved(spec):
     """A RULE NAMES SAVED LINES AS LINES DO (2026-11-04): its spec with every line its rows name expanded - the string its runs, its books and
-    their kept files are found by, so a changed definition is another run. A rule that names none is its own string, whatever wrote it (the
-    page's JSON and ours need not agree on a number's form); a ~c suffix stays after it."""
-    import json
-    _head, sep, tail = spec.partition("~")
-    text = text_of(spec)
-    if "$" not in text and "~g" not in text:
-        return spec
-    try:
-        rule = json.loads(text)
-    except Exception as e:
-        raise ValueError(f"unreadable rule spec ({type(e).__name__})")
-    named = _named_rows(rule)
-    return spec if named == rule else encode(named) + sep + tail
+    their kept files are found by, so a changed definition is another run - and written one way: the page's JSON and ours, in any key order or
+    number form, read to one rule, are one string and one key."""
+    return _with_suffix(spec, encode(_read(_loaded(spec), expand=True)))
 
 
 def _short(x, first):
@@ -1053,6 +1087,15 @@ def _selftest():
     chk("...A MACHINE OVER A LINE SAID SHORTER takes its own word and that line's short words: the log of SPY over SPDN is 'ln(SPY \u00f7 SPDN)', its average over it 'its SMA 50'; a machine over a line with no shorter words keeps its spoken words",
         _short(LR, LR) == "ln(SPY \u00f7 SPDN)" and _short("sma:50(" + LR + ")", LR) == "its SMA 50" and _short("sma:20(volume)", "close") == "SMA 20 of volume",
         (_short(LR, LR), _short("sma:20(volume)", "close")))
+    import base64 as _b64
+    import json as _json
+    as_page = lambda r: "rule:" + _b64.urlsafe_b64encode(_json.dumps(r).encode("utf-8")).decode("ascii").rstrip("=")   # a rule as another writer spells it: its own key order, its own spaces
+    r_a = {"buy": [{"exec": "next_open", "while": [{"src": "close~s/1D", "what": "above", "obj": {"num": 5.0}}]}], "sell": [{"exec": "next_open", "while": [{"src": "rsi:2.0", "what": "above", "obj": {"num": 70}}]}]}
+    r_b = {"sell": [{"while": [{"obj": {"num": 70.0}, "what": "above", "src": "rsi:2"}], "exec": "next_open"}], "buy": [{"while": [{"obj": {"num": 5}, "what": "above", "src": "(close)~s/1D"}], "exec": "next_open"}]}
+    w_a, w_b = written(as_page(r_a)), written(as_page(r_b))
+    chk("THE WRITER WRITES EVERY FACT ONE WAY - a rule's: two spellings of one rule (its keys in another order, 5.0 for 5, a line's number and parentheses written another way) are one string; written again it is itself, a cost suffix in its writer's text, and it decodes to the rule",
+        w_a == w_b and written(w_a) == w_a and written(as_page(r_a) + "~c0.0050/1.0/100/0") == w_a + "~c0.005/1/100/0" and decode(w_a)["buy"][0]["while"][0]["obj"]["num"] == 5
+        and decode(w_a)["sell"][0]["while"][0]["src"] == "rsi:2" and resolved(as_page(r_b)) == w_a, (w_a[:60], w_b[:60]))
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

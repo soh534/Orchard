@@ -90,7 +90,7 @@ class SPECTRUM:
         o = SPECTRUM([]); o.ms = [(p, m.copy()) for p, m in self.ms]; return o
 
     def step(self, v):
-        return {str(p): m.step(v) for p, m in self.ms}
+        return {"ema%d" % p: m.step(v) for p, m in self.ms}
 
 
 class ALIGN:
@@ -1279,7 +1279,7 @@ PARAMS = {
 REGISTRY = {
     "ema":   (_one(lambda ps: EMA(int(ps[0]))), "c", (LINE,), LINE),
     "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
-                 lambda ps: tuple(str(p) for p in spectrum_periods(int(ps[0]))), None),   # the EMA spectrum: param = MAX period; fan keys follow the params (a callable fan, resolved at emission)
+                 lambda ps: tuple("ema%d" % p for p in spectrum_periods(int(ps[0]))), None),   # the EMA spectrum: param = MAX period; its outputs follow the params, each named by the EMA it is (ema<period>: a letter first, so the reader reads it back)
     "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo"), None),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
     "sma":   (_one(lambda ps: SMA(int(ps[0]))), "c", (LINE,), LINE),
     "boll":  (lambda ps: BOLL(int(ps[0]), float(ps[1]) if len(ps) > 1 else 2.0), "c", ("mid", "up", "lo"), None),   # Bollinger bands: the window, then the width in sigmas (20, 2 by convention)
@@ -1356,7 +1356,7 @@ def resolve(spec, t=None, _through=()):
         import groups as _g
         spec = _g.tags_resolved(spec)
     if "$" not in spec:
-        return spec
+        return written(spec)
     t = _sl.table() if t is None else t
 
     def one(m):
@@ -1370,7 +1370,7 @@ def resolve(spec, t=None, _through=()):
     out = _NAMED.sub(one, spec)
     if "$" in out:
         raise ValueError("a saved line is named by its key and its numbers: this one is not")
-    return out
+    return written(out)
 
 
 def _named(spec):
@@ -1394,7 +1394,7 @@ def _tagged(spec, tag):
         if res and new.group(2) and res != new.group(2):
             raise ValueError("%s reads %s candles: it takes no others" % (spoken(spec), XT.words(res)))
         tk_, res_ = tk or new.group(1), res or new.group(2)
-        return base + "~s" + (tk_ or "") + ("/" + res_ if res_ else "") + "~d" * nd
+        return base + "~d" * nd + "~s" + (tk_ or "") + ("/" + res_ if res_ else "")
     sides = []
     for part in rt[1:]:
         m_ = _OPERAND.match(part)
@@ -1456,8 +1456,16 @@ def _ungrouped(s):
 
 
 def _grouped(s):
-    """A line as a side of a two-line value: in parentheses when it holds a separator at its own level."""
-    return "(" + s + ")" if _cuts(s) else s
+    """A LINE AS A SIDE OF A TWO-LINE VALUE, written so it reads back as that side (the one side writer - join_ratio's and written's): a two-line
+    side in parentheses with its own change after them ((A~%~B)~d); any other side that ends in its own change in parentheses (A~/~B~d is the
+    whole value's change, so B's own is A~/~(B~d)); the rest as they stand. Each part written one way (written's grammar)."""
+    m_ = _OPERAND.match(s.strip())
+    line, col = m_.group(1), m_.group(2)
+    n = _parse(line)
+    if n.sep is not None and col is None:
+        return "(" + _grouped(n.a) + n.sep + _grouped(n.b) + ")" + "~d" * n.nd
+    t = _written_line(line) + (":" + col if col else "")
+    return "(" + t + ")" if t.endswith("~d") else t
 
 
 @functools.lru_cache(maxsize=8192)
@@ -1499,11 +1507,77 @@ def _parse(spec):
         return _Line(None, None, None, core, None, None, nd, rest, m.group(1) if tagged else None, m.group(2) if tagged else None)
     j = _closing(core, i)
     col = core[j + 2:] if core[j + 1:j + 2] == ":" else None
-    if j != len(core) - 1 and not (col and col.isalpha() and col.islower()):
+    if j != len(core) - 1 and not (col and _OUTPUT.fullmatch(col)):
         raise ValueError(_AFTER)
     if not core[i + 1:j].strip():
         raise ValueError(_NOTHING)
     return _Line(None, None, None, core[:i], core[i + 1:j].strip(), col, nd, rest, m.group(1) if tagged else None, m.group(2) if tagged else None)
+
+
+_OUTPUT = re.compile(r"[a-z][a-z0-9]*")                 # an output's name: a letter first (a machine's numbers begin with a digit), so the reader tells the two apart
+
+
+def _number(x):
+    """A NUMBER READ: its value, an integral one an integer - 20 and 20.0 and 020 one number, so one machine and one kept table."""
+    v = float(x)
+    return int(v) if v.is_integer() else v
+
+
+def number_text(v):
+    """A NUMBER'S ONE TEXT (the writer): an integer as itself, any other its shortest exact form - _number's inverse."""
+    v = _number(v)
+    return str(v) if isinstance(v, int) else repr(v)
+
+
+@functools.lru_cache(maxsize=16384)
+def written(spec):
+    """THE WRITER WRITES EVERY FACT ONE WAY (the one reader's inverse): a line's one text, from the structure the reader reads it to (_parse) -
+    each machine's name and its numbers in their one form, no space, a parenthesis only where it groups a two-line value, a term's changes
+    before its source; a rule's rows each so (rules.written); a strategy's execution (~x) and costs (~c) in their writers' text. The reader may
+    take a second spelling; everything kept, keyed, sent or saved is this text of what it read, never the text that came in: written(written(x))
+    is written(x), and a spec read from it builds the same machine."""
+    if not isinstance(spec, str):
+        return spec
+    s = spec.strip()
+    if not s:
+        return s                                                      # no text names no fact: written as itself (a run that names no line)
+    if s.startswith("rule:"):
+        import rules as RL
+        return RL.written(s)
+    tail = ""
+    m_ = _COSTS_TAIL.search(s)
+    if m_ is not None:
+        import costs as _costs
+        s, tail = s[:m_.start()], "~c" + _costs.text(_costs.parse(m_.group(1)))
+    if "~x" in s:
+        import execution as _ex
+        s, _sep, x = s.rpartition("~x")
+        tail = "~x" + _ex.parse(x).text() + tail
+    return _written_line(s) + tail
+
+
+def _written_line(s):
+    """A line's one text (written's grammar part): _parse's parts written back, each side and each inner line by the same writer."""
+    n = _parse(s)
+    if n.sep is not None:
+        return _grouped(n.a) + n.sep + _grouped(n.b) + "~d" * n.nd    # a ~d after a whole two-line value is that value's change (join_ratio's form); a side's own change sits in its parentheses
+    inner = "(" + _written_line(n.inner) + ")" if n.inner is not None else ""
+    col = ":" + n.col if n.col else ""
+    src = "~s" + (n.tk or "") + ("/" + n.size if n.size else "") if (n.tk or n.size) else ""
+    return _written_head(n.head) + inner + col + "~d" * n.nd + src
+
+
+def _written_head(h):
+    """A term's head: a machine's name and its numbers each in their one form, and the output after them; a universe's or a group's fact as its
+    own grammar writes it (its tag)."""
+    if not h.strip():
+        return ""
+    m_ = _OPERAND.match(h.strip())
+    core, col = m_.group(1), m_.group(2)
+    sp = _SPEC.match(core)
+    if sp:
+        core = sp.group(1) + (":" + ",".join(number_text(x) for x in sp.group(2).split(",") if x) if sp.group(2) else "")
+    return core + (":" + col if col else "")
 
 
 def _over(n):
@@ -1575,7 +1649,7 @@ class RATIO:
 
     def step(self, bar):
         return {LINE: two_lines(_feed(self.a, self.a_kind, bar)[self.a_col], _feed(self.b, self.b_kind, bar)[self.b_col], self.dist)}
-_OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9:hist)
+_OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z][a-z0-9]*))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9:hist)
 
 
 def two_lines(va, vb, dist=False):
@@ -1591,14 +1665,18 @@ def _ratio_cols(a, b, dist=False):
     return [two_lines(x, y, dist) for x, y in zip(a, b)]
 
 
+_COSTS_TAIL = re.compile(r"~c([0-9.]+/[0-9.]+/[0-9.]+/[0-9.]+)$")   # a cost model after a strategy: ~c and its four numbers at the end - never a line's ~c (a ratio over close, cmf, chop)
+
+
 def split_costs(spec):
-    """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); no suffix -> (spec, None)."""
+    """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); no suffix -> (spec, None). The suffix is ~c and its four numbers at the
+    end (_COSTS_TAIL): a line whose side begins with c (A~/~close, ~/~cmf:20) carries no costs."""
     spec = _named(spec)
-    if "~c" not in spec:
+    m_ = _COSTS_TAIL.search(spec)
+    if m_ is None:
         return spec, None
-    base, _, tail = spec.rpartition("~c")
     import costs as _costs
-    return base, _costs.parse(tail)
+    return spec[:m_.start()], _costs.parse(m_.group(1))
 
 
 def split_deriv(spec):
@@ -1766,12 +1844,10 @@ def _pick(spec, outs, bare, named):
 def fact(text):
     """A FACT'S TEXT -> (its machine's spec, its output): the one reader, fact_text its inverse. Inside, a fact is that pair and nothing else;
     its text exists only at the edges (the wire, a saved strategy, a kept key's text, the page)."""
-    m_ = _OPERAND.match(text)
-    spec, named = m_.group(1), m_.group(2)
+    m_ = _OPERAND.match(text.strip())
+    spec, named = written(m_.group(1)), m_.group(2)                    # THE WRITER WRITES EVERY FACT ONE WAY: a second spelling read is the fact, handed on as the writer's text
     _m, _k, outs, bare = machine(spec)
     out = _pick(spec, outs, bare, named)
-    if fact_text(spec, out) != text:                                    # A FACT HAS ONE SPELLING: a text the writer would not write names nothing, so no key is made from a second one
-        raise ValueError("%r is written %r" % (text, fact_text(spec, out)))
     return spec, out
 
 
@@ -1799,7 +1875,7 @@ def parse_spec(spec):
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS):
         raise ValueError("%s is no line of the language: a machine's name and its numbers, a count of candles with no unit" % spoken(spec))
-    name, ps = m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
+    name, ps = m.group(1), [_number(x) for x in (m.group(2) or "").split(",") if x]
     for (what, _usual, least), p in zip(PARAMS.get(name, ()), ps):   # A NUMBER STANDS OR IS REFUSED (2026-11-03): no machine reads another number than the spec names
         if p < least:
             raise ValueError("%s: its %s is at least %s, not %s" % (name, what, least, p))
@@ -3045,7 +3121,7 @@ def _selftest():
     chk("spectrum ladder: tiny maxes stay honest", spectrum_periods(2) == [2] and spectrum_periods(3) == [2, 3] and spectrum_periods(1) == [1])
     b6 = bars([1, 2, 3, 4, 5, 6])
     v = _runs("spectrum:5", b6)
-    chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2", b6) and [x["5"] for x in v] == _run("ema:5", b6), str(v[-1]))
+    chk("spectrum EMAs == the standalone EMAs, period by period", [x["ema2"] for x in v] == _run("ema:2", b6) and [x["ema5"] for x in v] == _run("ema:5", b6), str(v[-1]))
     ntape = [{"t": i, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 1.0 + i, "vw": 100.0 + i} for i in range(12)]
     def _refused(s):
         try:
@@ -3061,15 +3137,31 @@ def _selftest():
         and all(abs(x - b["v"] * b["vw"]) < 1e-9 for x, b in zip(_run("dvol:1", ntape), ntape)) and all(x is not None for x in _run("rangepct:1", ntape)), "")
     chk("$ volume has its value once its n candles have passed, whatever n; range % 3 once full, as the swing unit's arithmetic is", _run("dvol:3", ntape)[1] is None and _run("dvol:3", ntape)[2] is not None and _run("rangepct:3", ntape)[2] is not None and _run("dvol:7", ntape)[5] is None and _run("dvol:7", ntape)[6] is not None, "")
     chk("a machine holds the number asked, never another", machine("adx:1")[0].m.n == 1 and machine("chop:2")[0].m.n == 2 and machine("beta:2")[0].m.n == 2 and machine("dvol:1")[0].m.n == 1 and machine("rangepct:1")[0].m.n == 1 and machine("poly:5")[0].m.W == 5, "")
-    fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder", fan == ("2", "3", "4", "5"), str(fan))
+    fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder, each named by the EMA it is", fan == ("ema2", "ema3", "ema4", "ema5"), str(fan))
     usual_ = [k_ + (":" + ",".join(str(p_[1]) for p_ in PARAMS[k_]) if PARAMS.get(k_) else "") for k_ in sorted(REGISTRY)]
     yields_ = {sp_: (set(machine(sp_)[0].step({"o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0, "vw": 1.0, "n": 1.0, "bench_c": 1.0, "bench2_c": 1.0, "mfv": 1.0, "lit": 1.0} if machine(sp_)[1] == "bar" else 1.0)), set(machine(sp_)[2])) for sp_ in usual_}
-    unread_ = ("spectrum",)                                       # its outputs are numbers, which the reader takes for the machine's own: written as the chart's columns, never read back
-    trips_ = [(sp_, o_) for sp_ in usual_ if spec_name(sp_) not in unread_ for o_ in machine(sp_)[2] if fact(fact_text(sp_, o_)) != (sp_, o_)]
+    trips_ = [(sp_, o_) for sp_ in usual_ for o_ in machine(sp_)[2] if fact(fact_text(sp_, o_)) != (sp_, o_) or fact_text(*fact(fact_text(sp_, o_))) != fact_text(sp_, o_)]
     chk("THE MACHINE DECLARES ITS OUTPUTS: every machine the builder makes yields exactly the outputs its registry entry declares, by name - a line one, %d machines" % len(usual_),
         all(a_ == b_ for a_, b_ in yields_.values()), {k_: v_ for k_, v_ in yields_.items() if v_[0] != v_[1]})
-    chk("ONE SPELLING FOR ONE FACT: every output of every machine written and read back is itself (the spectrum's numbered outputs are written, never read); a line is written as its spec alone, an output of several as the spec and its name",
-        not trips_ and fact_text("sma:20", LINE) == "sma:20" and fact("sma:20") == ("sma:20", LINE) and fact("macd:12,26,9:sig") == ("macd:12,26,9", "sig") and fact_text("macd:12,26,9", "sig") == "macd:12,26,9:sig", trips_)
+    chk("THE WRITER WRITES EVERY FACT ONE WAY: every output of every machine, the spectrum's too, written and read back is itself, and its text read and written is the one text (%d machines); a line is written as its spec alone, an output of several as the spec and its name" % len(usual_),
+        not trips_ and fact_text("sma:20", LINE) == "sma:20" and fact("sma:20") == ("sma:20", LINE) and fact("macd:12,26,9:sig") == ("macd:12,26,9", "sig") and fact_text("macd:12,26,9", "sig") == "macd:12,26,9:sig"
+        and fact("spectrum:20:ema5") == ("spectrum:20", "ema5"), trips_)
+    second_ = {"sma:20.0": ("sma:20", LINE), "sma:020": ("sma:20", LINE), " sma:20 ": ("sma:20", LINE), "(sma:20)": ("sma:20", LINE), "macd:12.0,26,9:sig": ("macd:12,26,9", "sig"),
+               "boll:20,2.0:up": ("boll:20,2", "up"), "(close)~/~sma:20": ("close~/~sma:20", LINE), "close ~/~ sma:20": ("close~/~sma:20", LINE), "sma:50((close)~/~sma:20.0)": ("sma:50(close~/~sma:20)", LINE)}
+    got_ = {t_: fact(t_) for t_ in second_}
+    hand_ = bars([10 + (i % 7) * 0.5 + i * 0.1 for i in range(80)])
+    same_ = all(_runs(_OPERAND.match(t_.strip()).group(1), hand_) == _runs(f_[0], hand_) for t_, f_ in second_.items())   # the machine the second spelling names, built as it stands
+    chk("...a second spelling (a number written another way, a space, a parenthesis that groups nothing) is read to the fact and handed on as the one text, and builds the same machine",
+        got_ == second_ and same_, {t_: g_ for t_, g_ in got_.items() if g_ != second_[t_]})
+    lines_ = {"close~s/1D~d": "close~d~s/1D", "close~d~s/1D": "close~d~s/1D", "(close~sQQQ@2018-01-02/1D)~/~close~sSPY@2018-01-02/1D": "close~sQQQ@2018-01-02/1D~/~close~sSPY@2018-01-02/1D",
+              "rank~usp500(sma:50.0(dollars))": "rank~usp500(sma:50(dollars))", "(close~/~sma:20)~d": "close~/~sma:20~d", "(close~d)~/~sma:20": "(close~d)~/~sma:20", "sma:5(macd:12,26,9:sig)": "sma:5(macd:12,26,9:sig)",
+              "swturnwig:2,0.50~xnext_open/resting/replaced~c0.0050/1.0/100/0": "swturnwig:2,0.5~xnext_open/resting/replaced~c0.005/1/100/0"}
+    wr_ = {t_: written(t_) for t_ in lines_}
+    chk("...every line's text written one way: a term's changes before its source, a side's grouping only where it groups, a strategy's execution and costs in their writers' text; the written text written again is itself",
+        wr_ == lines_ and all(written(w_) == w_ for w_ in wr_.values()), {t_: w_ for t_, w_ in wr_.items() if w_ != lines_[t_]})
+    chk("...no text names no fact: an empty one is written, and resolved, as itself", written("") == "" and written("  ") == "" and resolve("") == "")
+    chk("...a cost suffix is ~c and its four numbers at the end: a ratio whose side begins with c carries none",
+        split_costs("close~/~cmf:20") == ("close~/~cmf:20", None) and split_costs("(close~sQQQ/1D)~/~close~sSPY/1D")[1] is None and split_costs("swturnwig:2~c0.005/1/100/0")[1]["per_share"] == 0.005)
     chk("...the reader refuses what names nothing: a line's inner name spelled out, a machine of several named by none, an output it has not",
         _raises(lambda: fact("sma:20:" + LINE)) and _raises(lambda: fact("macd:12,26,9")) and _raises(lambda: fact("macd:12,26,9:nope")) and _raises(lambda: fact("rsi:14:x")))
     up = _runs("align:5", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5

@@ -3476,8 +3476,9 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (d.key === "rvwap") { const arr = C[r.spec] || [], rv = arr[b] != null ? arr[b] : null; if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr, color: d.color, w: 1.3, dash: "6,3" }); } continue; }
     if (d.key === "spectrum") {                     // the EMA spectrum: the server's ladder of periods, hue mapped to period — ordered colors = trend; the rainbow TWISTING = the whole family crossing at once. quiet: ~19 lines share ONE legend entry (per-line entries would flood the legend strip and the cursor box)
-      const pre = r.spec + ":", ks = Object.keys(C).filter(k => k.startsWith(pre)).map(k => +k.slice(pre.length)).sort((x, y) => x - y);
-      ks.forEach((p, i) => lines.push({ ...(i === ks.length - 1 ? { word: indLabel(d) } : {}), name: "EMA " + p, arr: C[pre + p] || [], color: "hsl(" + Math.round(ks.length > 1 ? 270 * i / (ks.length - 1) : 0) + ",85%,60%)", w: 1, quiet: true }));
+      const pre = r.spec + ":", outs = Object.keys(C).filter(k => k.startsWith(pre)).map(k => k.slice(pre.length)), per = o => +o.replace(/^[a-z]+/, "");   /* each output named by the EMA it is (ema<period>): its period after the letters */
+      const ks = outs.sort((x, y) => per(x) - per(y)).map(per), byP = new Map(outs.map(o => [per(o), o]));
+      ks.forEach((p, i) => lines.push({ ...(i === ks.length - 1 ? { word: indLabel(d) } : {}), name: "EMA " + p, arr: C[pre + byP.get(p)] || [], color: "hsl(" + Math.round(ks.length > 1 ? 270 * i / (ks.length - 1) : 0) + ",85%,60%)", w: 1, quiet: true }));
       lines.push({ name: indLabel(d) + " \u00b7 red\u2192violet", arr: [], color: d.color, tip: "EMAs at every period of a geometric ladder up to the max (" + ks.join(", ") + "). Red = shortest, violet = longest. In a trend the colors stack in period order; the rainbow twisting is every crossover at once." });
       continue;
     }

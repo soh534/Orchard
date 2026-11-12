@@ -6,8 +6,9 @@ same line). A name is one strategy: saving under a name replaces it. The file is
 committed by the machine as it changes (app/backup.py). The live server reads and writes it there; a dev server and a test server (the suite's, the gate's) each work on a copy of their own (2026-11-05).
 
   every(path=None)               {name: recipe}, in name order
-  save(name, recipe, path=None)  -> all
+  save(name, recipe, path=None)  -> all (the recipe's texts as the writer writes them, whatever the page sent)
   delete(name, path=None)        -> all
+  unwritten(path=None)           [(name, where, the text, the writer's)] - every saved text not in the writer's form
 
 Run: python saved_strategies.py"""
 import json
@@ -46,8 +47,47 @@ def served(path=None):
     return _lines.in_names(every(path))
 
 
+def written(recipe):
+    """A RECIPE AS THE WRITER WRITES IT (THE WRITER WRITES EVERY FACT ONE WAY): its rule's spec (rules.written: every line written one way, its saved
+    lines kept as their names, its JSON one string), each indicator's spec beside it, and every line its editor's rows read (indicators.written) -
+    whatever wrote them. A recipe read and saved is these texts, never the ones that came in."""
+    import indicators as I
+    import rules as RL
+
+    def rows(x):
+        if isinstance(x, list):
+            return [rows(v) for v in x]
+        if isinstance(x, dict):
+            return {k: (I.written(v) if (k in ("src", "chipSpec") and isinstance(v, str)) else rows(v)) for k, v in x.items()}
+        return x
+    out = dict(recipe)
+    if isinstance(out.get("spec"), str) and out["spec"]:
+        out["spec"] = RL.written(out["spec"]) if out["spec"].startswith("rule:") else I.written(out["spec"])
+    if isinstance(out.get("indicators"), list):
+        out["indicators"] = [dict(d, spec=I.written(d["spec"])) if isinstance(d, dict) and isinstance(d.get("spec"), str) else d for d in out["indicators"]]
+    if "rule" in out:
+        out["rule"] = rows(out["rule"])
+    return out
+
+
+def unwritten(path=None):
+    """EVERY SAVED TEXT NOT IN THE WRITER'S FORM: [(name, where, the text, the writer's)] - none once the store holds one spelling of each fact."""
+    out = []
+    for name, rec in every(path).items():
+        w = written(rec)
+        if w.get("spec") != rec.get("spec"):
+            out.append((name, "spec", rec.get("spec"), w.get("spec")))
+        for k, (a, b) in enumerate(zip(rec.get("indicators") or [], w.get("indicators") or [])):
+            if a != b:
+                out.append((name, "indicators[%d]" % k, a.get("spec"), b.get("spec")))
+        if w.get("rule") != rec.get("rule"):
+            out.append((name, "rule", None, None))
+    return out
+
+
 def save(name, recipe, path=None):
     n = _name(name)
+    recipe = written(recipe) if isinstance(recipe, dict) else recipe
     rule = recipe.get("rule") if isinstance(recipe, dict) else None
     if not isinstance(rule, dict) or not isinstance(rule.get("buy"), list) or not isinstance(rule.get("sell"), list):
         raise ValueError("a saved strategy is a recipe with buy and sell lines: %r" % (recipe,))
@@ -98,6 +138,21 @@ def _selftest():
         except ValueError as e:
             bad.append(str(e))
     chk("loud: no name, a name too long, a recipe without its sell lines, deleting a name never saved", len(bad) == 4, bad)
+    import json as _json
+    import rules as _RL
+    import base64 as _b64
+    as_page = lambda r: "rule:" + _b64.urlsafe_b64encode(_json.dumps(r).encode("utf-8")).decode("ascii").rstrip("=")   # the page's own key order
+    rr = {"sell": [{"while": [{"src": "rsi:2.0~s/1D", "what": "above", "obj": {"num": 70.0}}], "exec": "next_open"}], "buy": [{"while": [{"src": "(rsi:2)~s/1D", "what": "below", "obj": {"num": 5}}], "exec": "next_open"}]}
+    R2 = dict(R, spec=as_page(rr), indicators=[{"spec": "rsi:2.0~s/1D", "def": {"key": "rsi"}}], rule={"buy": [{"when": None, "while": [{"src": "rsi:2.0~s/1D", "chipSpec": "(rsi:2)~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": []})
+    q = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
+    import fileio as _fio
+    _fio.write_json(q, {"page": R2}, indent=1)                      # a store written before the writer: the page's texts as they came
+    before = unwritten(q)
+    save("page", R2, q)
+    got = every(q)["page"]
+    chk("THE WRITER WRITES EVERY FACT ONE WAY - a saved strategy's: a store holding the page's spelling is listed, every text of it (%d); saved, the recipe holds the writer's texts - its spec one string decoding to the same rule, its indicator and its rows' lines written one way - and nothing is listed" % len(before),
+        len(before) == 3 and got["spec"] == _RL.written(as_page(rr)) and _RL.decode(got["spec"]) == _RL.decode(as_page(rr)) and got["indicators"][0]["spec"] == "rsi:2~s/1D"
+        and got["rule"]["buy"][0]["while"][0]["src"] == "rsi:2~s/1D" and got["rule"]["buy"][0]["while"][0]["chipSpec"] == "rsi:2~s/1D" and unwritten(q) == [], (before, got.get("spec")))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
