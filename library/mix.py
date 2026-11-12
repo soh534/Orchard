@@ -596,13 +596,13 @@ def _selftest():
     rng = np.random.default_rng(3)
     pa, pb = np.exp(np.cumsum(rng.normal(0, 0.02, 400))), np.exp(np.cumsum(rng.normal(0, 0.02, 400)))
     sma = lambda v: np.convolve(v, np.ones(50) / 50, "valid")
-    lnm = I_.machine("ln")[0]
-    ln_ab = np.array([lnm.step(float(x)) for x in pa / pb])
-    ln_ba = np.array([lnm.step(float(x)) for x in pb / pa])
+    lnm, _k, lno = I_.line_machine("ln")
+    ln_ab = np.array([lnm.step(float(x))[lno] for x in pa / pb])
+    ln_ba = np.array([lnm.step(float(x))[lno] for x in pb / pa])
     up_ab, up_ba = ln_ab[49:] > sma(ln_ab), ln_ba[49:] > sma(ln_ba)
     ar_ab, ar_ba = (pa / pb)[49:] > sma(pa / pb), (pb / pa)[49:] > sma(pb / pa)
     chk("ON THE LOG A PAIR HAS NO TOP: 'A/B above its average' is exactly 'B/A below its average' at every candle of a random pair; on the ratio itself they part (why the log is the default), and the log of what is not above 0 is nothing",
-        bool((up_ab == ~up_ba).all()) and bool((ar_ab != ~ar_ba).any()) and lnm.step(None) is None and lnm.step(0.0) is None, (int((up_ab != ~up_ba).sum()), int((ar_ab != ~ar_ba).sum())))
+        bool((up_ab == ~up_ba).all()) and bool((ar_ab != ~ar_ba).any()) and lnm.step(None)[lno] is None and lnm.step(0.0)[lno] is None, (int((up_ab != ~up_ba).sum()), int((ar_ab != ~ar_ba).sum())))
     G2 = {"starts": starts, "ends": ends, "px": {"X": pxX, "Y": pxY}, "o": {"X": pxX, "Y": pxY}}
     one = S.account(G2, [("X", [F(1, "BUY", 100, "turn"), F(4, "SELL", 120, "turn-exit")]), ("Y", [F(4, "BUY", 54, "turn")])], 6, "one")
     chk("ONE ACCOUNT, THE MONEY MOVING INSIDE THE PAIR: what X made is what Y is bought with: 1.2 at the switch, then 1.2 x Y / 54",

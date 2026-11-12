@@ -58,9 +58,7 @@ def split(spec):
             raise ValueError("a %s names the line it orders by: %s~g<grouping>(line)" % (name, name))
         if I.split_source(inner)[1:] != (None, None) or "~u" in inner or "~g" in inner:   # a source TAG (~s<id>, ~s/<size>), read by the one parser - the distance's '~%~sma' is no source (2026-10-30)
             raise ValueError("the line a %s orders by reads each member's own candles: %r names a source" % (name, inner))
-        _m, _fed, fan = I.machine(inner)
-        if fan:
-            raise ValueError("%s draws several lines: a %s orders by one" % (inner, name))
+        I.fact(inner)                                                          # one fact: a machine of several names the line it orders by
         return name, g, inner
     if name == "breadth":
         if inner or not n or int(n) < 2:
@@ -77,8 +75,7 @@ def split(spec):
             raise ValueError("a group's close is its line: group~g<grouping>")
         if I.split_source(inner)[1:] != (None, None) or "~u" in inner or "~g" in inner:
             raise ValueError("the line a group takes reads each member's own candles: %s names a source" % I.spoken(inner))
-        if I.machine(inner)[2]:
-            raise ValueError("%s draws several lines, and a group's value reads one so far; its own chart draws them" % I.spoken(inner))
+        I.fact(inner)                                                          # one fact: a machine of several names the line its value reads
     return name, g, inner or None
 
 
@@ -171,10 +168,10 @@ def _group_line(line, g, size, parts):
             if over is None:
                 out[rows, j] = eq[-1]
                 continue
-            m_, kind, _fan = I.machine(over)
+            m_, kind, read = I.line_machine(over)
             v = None
             for x in eq:
-                v = I._feed(m_, kind, {"c": None if x != x else float(x)})
+                v = I._feed(m_, kind, {"c": None if x != x else float(x)})[read]
                 if v is not None and v != v:
                     v = None
             if v is not None:
@@ -365,7 +362,7 @@ def _selftest():
     by hand (the path of THIS candle's group); the rank inside the group and the group's rank among groups; the group's breadth; the
     engine's split (a machine over the group's line stays inside, over a rank it is the engine's); the refusals."""
     import facts as _f
-    from indicators import machine as I_m
+    from indicators import line_machine as I_m
     fails = []
 
     def chk(name, cond, note=""):
@@ -426,11 +423,11 @@ def _selftest():
                 for k in range(G["count"][j]):
                     rows = np.nonzero(G["group"][:, j] == k)[0]
                     v = None
-                    chain = [I_m(o)[0] for o in reversed(ms)]
+                    chain = [I_m(o)[0::2] for o in reversed(ms)]
                     for x in _path_at(cu, pv, okf, rows, j, None):
                         v = None if x != x else float(x)
-                        for m_ in chain:
-                            v = m_.step(v)
+                        for m_, o_ in chain:
+                            v = m_.step(v)[o_]
                     if v is not None:
                         want[rows, j] = v
             chk("A MACHINE OVER A GROUP'S LINE READS WHAT IT REACHES: " + line + " equal to the path from the group's first candle at every candle and member",
@@ -439,7 +436,7 @@ def _selftest():
         chk("WHAT A READER REACHES IS ALL THAT IS MADE: a reach of 2 at slot 5 is two candles, the path from the first six, the same two scaled to 100 at the slot",
             len(_path_at(cu, pv, okf, rows_, 5, 2)) == 2 and len(_path_at(cu, pv, okf, rows_, 5, None)) == 6 and np.allclose(_path_at(cu, pv, okf, rows_, 5, 2), _path_at(cu, pv, okf, rows_, 5, None)[-2:]))
         short = table("gvalue" + T + "(sma:3)", "1D")["vals"][0, 5]
-        too_short = [I_m("sma:3")[0].step(float(x)) for x in _path_at(cu, pv, okf, rows_, 5, 2)][-1]
+        too_short = [(lambda m_o: m_o[0].step(float(x))[m_o[2]])(I_m("sma:3")) for x in _path_at(cu, pv, okf, rows_, 5, 2)][-1]
         chk("THE RIG CATCHES A FALSE REACH: SMA 3 read over two candles has no value where the true read has one", short == short and too_short is None, (short, too_short))
         RT = table("gvalue" + T + "(close~/~sma:2)", "1D")["vals"]
         DT = table("gvalue" + T + "(close~%~sma:2)", "1D")["vals"]

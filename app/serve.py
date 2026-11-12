@@ -2592,9 +2592,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, source: whether it can be another indicator's source line}}
             import indicators as _ind
             out = {}
-            for name, (_ctor, kind, fan) in _ind.REGISTRY.items():
-                out[name] = {"reads": kind, "lines": None if (fan is None or callable(fan)) else list(fan),
-                             "source": not callable(fan) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED,
+            for name, (_ctor, kind, outs, bare) in _ind.REGISTRY.items():
+                out[name] = {"reads": kind, "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
+                             "source": not callable(outs) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED,
                              "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
             import breadth as _br
             out[_br.NAME] = {"reads": "c", "lines": None, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it

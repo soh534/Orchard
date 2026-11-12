@@ -1243,10 +1243,10 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     H_, L_, C_, V_ = [np.array(x, dtype=float) for x in ([10.5, 11.5, 12.0, 13.5, 14.5, 15.5, 16.5], [9.0, 10.0, 12.0, 12.0, 13.0, 14.0, 15.0], [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0], [1e6, 1e6, 1e6, 0.0, 2e6, 3e6, 1e6])]
 
     def stepped(h_, l_, c_, v_, n_):
-        m_ = _ind.machine("cmf:%d" % n_)[0]
+        m_, _k, o_ = _ind.line_machine("cmf:%d" % n_)
         out_ = None
         for x_ in zip(h_, l_, c_, v_):
-            out_ = m_.step({"h": x_[0], "l": x_[1], "c": x_[2], "v": x_[3]})
+            out_ = m_.step({"h": x_[0], "l": x_[1], "c": x_[2], "v": x_[3]})[o_]
         return out_
     seam = [(n_, stepped(H_[-n_:], L_[-n_:], C_[-n_:], V_[-n_:], n_), _ind.cmf_of(H_[-n_:], L_[-n_:], C_[-n_:], V_[-n_:])) for n_ in (1, 2, 3, 4, 5, 6, 7)]
     none_ = stepped(H_[:1] * np.nan, L_[:1] * np.nan, C_[:1] * np.nan, V_[:1] * np.nan, 1), _ind.cmf_of(H_[:1] * np.nan, L_[:1] * np.nan, C_[:1] * np.nan, V_[:1] * np.nan)

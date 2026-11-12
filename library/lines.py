@@ -514,10 +514,10 @@ def _selftest():
         all(I.resolve(a) == b and all(alike(fn, a, b) for fn in (I.spec_name, I.ratio_sep, I.split_ratio, I.split_source, I.split_deriv, I.split_of, I.split_costs, F.value_spec, F.signed, RL.family, RL.measures)) for a, b in pairs)
         and I.parse_spec("$netflow:21") == I.parse_spec("sum:21(flow)") and RL.group_take("$netflow:21") == "sum" and RL.group_take("$smadist:50") == "line"
         and RK.split("rank~usp500($dollarvol:50)") == ("sp500", "dvol:50") and RK.is_spec("rank~usp500($dollarvol:50)"), [(a, I.resolve(a)) for a, _b in pairs])
-    m_, kind_, fan_ = I.machine("$smadist:2")
-    m2, kind2, _f2 = I.machine("close~%~sma:2")
+    m_, kind_, fan_ = I.line_machine("$smadist:2")
+    m2, kind2, _f2 = I.line_machine("close~%~sma:2")
     bars = [{"c": c_} for c_ in (10.0, 12.0, 14.0)]
-    chk("the machine of a name steps as the machine of its expansion", [I._feed(m_, kind_, b_) for b_ in bars] == [I._feed(m2, kind2, b_) for b_ in bars] and fan_ is None and I.line_values("$smadist:2", [10.0, 12.0, 14.0]) == I.line_values("close~%~sma:2", [10.0, 12.0, 14.0]))
+    chk("the machine of a name steps as the machine of its expansion", [I._feed(m_, kind_, b_)[fan_] for b_ in bars] == [I._feed(m2, kind2, b_)[_f2] for b_ in bars] and fan_ == I.LINE and I.line_values("$smadist:2", [10.0, 12.0, 14.0]) == I.line_values("close~%~sma:2", [10.0, 12.0, 14.0]))
     chk("A TAG AFTER A NAME GOES ON EACH SIDE WHEN IT EXPANDS TO A RATIO (d4cddfc: the tag after the literal ratio is refused, the two sides read two sizes): both sides read that size; under a machine over it too; after it with a change kept the whole line's",
         I.split_source("$smadist:50" + TAG) == ("close~%~sma:50", None, "1D") and refused(lambda: I.split_source("close~%~sma:50" + TAG)) is not None
         and I.resolve("sma:20($smadist:50)" + TAG) == "sma:20(close~%~sma:50)" + TAG and I.split_source("sma:20($smadist:50)" + TAG) == ("sma:20(close~%~sma:50)", None, "1D")
@@ -533,12 +533,12 @@ def _selftest():
         and I.resolve("sma:5($smadist:50)") == "sma:5(close~%~sma:50)" and I.resolve("$smadist:50" + TAG + "~/~close" + TAG) == "(close" + TAG + "~%~sma:50" + TAG + ")~/~close" + TAG
         and I.resolve("$smadist:50~d~/~close") == "(close~%~sma:50)~d~/~close" and I.split_ratio("$smadist:50~/~close") == ([], "(close~%~sma:50)", "close") and I.ratio_sep("$smadist:50~/~close") == I.RATIO_SEP,
         I.resolve("$smadist:50~/~close"))
-    m3, k3, _f3 = I.machine("$smadist:2~/~sma:2")
-    m3a, k3a, _x3a = I.machine("close~%~sma:2")
-    m3b, k3b, _x3b = I.machine("sma:2")
+    m3, k3, _f3 = I.line_machine("$smadist:2~/~sma:2")
+    m3a, k3a, _x3a = I.line_machine("close~%~sma:2")
+    m3b, k3b, _x3b = I.line_machine("sma:2")
     bars3 = [{"c": c_} for c_ in (10.0, 12.0, 14.0, 13.0)]
-    want3 = [I.two_lines(I._feed(m3a, k3a, b_), I._feed(m3b, k3b, b_)) for b_ in bars3]
-    chk("... and its machine steps as those two lines divided: a ratio of a distance and an average", [I._feed(m3, k3, b_) for b_ in bars3] == want3 and want3[-1] is not None, want3)
+    want3 = [I.two_lines(I._feed(m3a, k3a, b_)[_x3a], I._feed(m3b, k3b, b_)[_x3b]) for b_ in bars3]
+    chk("... and its machine steps as those two lines divided: a ratio of a distance and an average", [I._feed(m3, k3, b_)[_f3] for b_ in bars3] == want3 and want3[-1] is not None, want3)
     keep_store = globals()["PATH"]
     globals()["PATH"] = home / "tag.json"
     try:

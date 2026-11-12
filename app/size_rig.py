@@ -177,7 +177,7 @@ RULE = {"buy": [{"when": {"src": "sma:3", "what": "cross_up", "obj": {"src": "sm
 def checks(world, seq):
     """[(name, passed, note)] - every check at every size."""
     out = []
-    want_ind = {s: I._run(s, seq) for s in SPECS}
+    want_ind = {s: I._runs(s, seq) for s in SPECS}                    # every output of each machine, by name
     want_tr = truth_trades(seq)
     rule_spec = rules.encode({side: [dict(ln, exec="next_open") for ln in RULE[side]] for side in ("buy", "sell")})   # each line acts at the next open
     for size in SIZES:
@@ -203,10 +203,9 @@ def checks(world, seq):
             continue
         cols = res.get("cols") or {}
         for s in SPECS:
-            col = cols.get(s)
             w = want_ind[s]
-            if col is None and isinstance(w[-1], dict):
-                col = [{k: (cols.get(s + ":" + k) or [None] * len(w))[j] for k in w[-1]} if w[j] is not None else None for j in range(len(w))]
+            named = {k: cols.get(I.fact_text(s, k)) for k in w[-1]}          # each output's column, by the one spelling of its fact
+            col = None if any(c_ is None for c_ in named.values()) else [{k: named[k][j] for k in named} for j in range(len(w))]
             ok = col is not None and len(col) == len(w) and all(close(a, b) for a, b in zip(col, w))
             bad = None if ok or col is None else next((j for j, (a, b) in enumerate(zip(col, w)) if not close(a, b)), len(w))
             out.append(("%s at %s: its value at every candle" % (s, size), ok,
@@ -240,10 +239,9 @@ def checks(world, seq):
         pc = part.get("cols") or {}
         wrong = []
         for s in SPECS:
-            col = pc.get(s)
             w = want_ind[s][k0:]
-            if col is None and isinstance(want_ind[s][-1], dict):
-                col = [{k: (pc.get(s + ":" + k) or [None] * len(w))[j] for k in want_ind[s][-1]} for j in range(len(w))]
+            named = {k: pc.get(I.fact_text(s, k)) for k in want_ind[s][-1]}
+            col = None if any(c_ is None for c_ in named.values()) else [{k: named[k][j] for k in named} for j in range(len(w))]
             if col is None or len(col) != len(w) or not all(close(a, b) for a, b in zip(col, w)):
                 j = None if col is None else next((j for j, (a, b) in enumerate(zip(col, w)) if not close(a, b)), None)
                 wrong.append("%s #%s got %s want %s" % (s, j, None if col is None or j is None else col[j], None if j is None else w[j]))
