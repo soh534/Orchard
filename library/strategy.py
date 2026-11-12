@@ -1373,7 +1373,7 @@ def _selftest():
             wholeR == ["X", "Y", "Z", "B"] and insideR == ["Y", "Z", "B"], (wholeR, insideR))
         full_g = lambda: {"starts": G["starts"], "ends": G["ends"], "px": {t: list(px) for t in "XYZWB"}, "o": {t: list(px) for t in "XYZWB"}}
         read_g = lambda inner: {"starts": G["starts"], "ends": G["ends"], "o": {}, "px": {t: [px[k] if (k < 6 or t in inner) else None for k in range(N)] for t in wholeR}}
-        said_a = lambda ac_: (ac_["value"], [repr(h_) for h_ in ac_["held"]], [(t_["key"], t_["a"], t_["end"], t_["p0"], t_["p1"], t_["gain"], t_["dd"], t_["cl"], t_["why"]) for t_ in ac_["trades"]])
+        said_a = lambda ac_: (ac_["value"], [repr(h_) for h_ in ac_["held"]], [(t_["key"], t_["a"], t_["end"], t_["p0"], t_["p1"], t_["gain"], T.path_numbers(t_, ac_["closes"][t_["key"]]), t_["why"]) for t_ in ac_["trades"]])
         chk("A BOOK READ BY WHAT IT HOLDS IS THE BOOK READ WHOLE, trade for trade and value for value, one book and slots",
             all(said_a(account(full_g(), booksR, N - 1, sh_)) == said_a(account(read_g(insideR), booksR, N - 1, sh_)) for sh_ in ("one", ("slots", 3))), said_a(account(read_g(insideR), booksR, N - 1, "one"))[0])
         chk("THE RIG CATCHES A FALSE READ: Y, held across the span, left out of its names, and the book's value differs",
@@ -1443,7 +1443,7 @@ def _selftest():
         chk("the window's slice: arrays cut to the window, the legs' indexes relative, the moments kept", len(sl["eq"]) == 5 and sl["legs"][0]["inIdx"] == 0 and sl["legs"][0]["outIdx"] == 3 and sl["legs"][0]["inT"] == 2000 and sl["a"] == 0 and sl["b"] == 4)
         import engine_chart as _ec
         acP = account(G, [("X", [F(1, "BUY", 100.0, "turn"), F(3, "SELL", 110.0, "tp1", 0.5), F(5, "SELL", 95.0, "trail", 0.5)])], N - 1)
-        box = [_ec.rect_of(t) for t in acP["trades"]]
+        box = [_ec.rect_of(t, acP["closes"][t["key"]]) for t in acP["trades"]]
         chk("THE SEAM: the chart's box and the pane's leg of the same trade - its candles, entry, exit, gain, parts - the same",
             [(r["a"], r["b"], r["p0"], r["p1"], round(r["pct"], 9), [(p["b"], p["p"], p["share"]) for p in r["parts"]]) for r in box]
             == [(x["inIdx"], x["outIdx"], x["inPrice"], x["outPrice"], round(x["pct"], 9), [(p["outIdx"], p["price"], p["share"]) for p in x["parts"]]) for x in btP["legs"]], (box, btP["legs"]))

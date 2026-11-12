@@ -171,8 +171,9 @@ def _boxes(books, cands, hi, ex, cl=None):
     chart's candle hi, `cl` the traded series' closes on the chart's candles (the chart's own when None) -> (trades.on_candles' record,
     the marks - a fill per mark, a sale and the entry after it at one price one mark -, the boxes, the fills tagged in time order)."""
     cl = list(cl[:hi + 1]) if cl is not None else [c.get("c") for c in cands[:hi + 1]]
-    oc = T.on_candles(books, [c["t"] * 1_000_000 for c in cands[:hi + 1]], [c["tEnd"] * 1_000_000 for c in cands[:hi + 1]], {k: cl for k, _f in books})
-    rects = [rect_of(t) for t in oc["trades"] if t["end"] >= 0]   # a trade wholly before the chart's first candle is not on it; one entered before begins at -1, its entry price its own
+    cs = T.closes_of({k: cl for k, _f in books}, hi + 1)
+    oc = T.on_candles(books, [c["t"] * 1_000_000 for c in cands[:hi + 1]], [c["tEnd"] * 1_000_000 for c in cands[:hi + 1]], cs)
+    rects = [rect_of(t, cs[t["key"]]) for t in oc["trades"] if t["end"] >= 0]   # a trade wholly before the chart's first candle is not on it; one entered before begins at -1, its entry price its own
     tagged = sorted([(t["fill0"]["t"], t["fill0"].get("order"), t["a"], "in", t["p0"], t["why0"], t["side"], t["fill0"].get("assumed"), T.moment(t["fill0"]), t["t0"], 0) for t in oc["trades"]]
                     + [(p["fill"]["t"], p["fill"].get("order"), p["b"], "out", p["p"], p["why"], t["side"], p["fill"].get("assumed"), T.moment(p["fill"]), t["t0"], q + 1)
                        for t in oc["trades"] for q, p in enumerate(t["parts"])], key=lambda x: (x[2], x[8], x[9], x[10]))   # in time order; at one moment the older trade's sale before the newer's entry
@@ -199,11 +200,13 @@ def _boxes(books, cands, hi, ex, cl=None):
     return oc, marks, rects, tagged
 
 
-def rect_of(t):
+def rect_of(t, C):
     """A trade on the chart (trades.on_candles) as its box: {a, b, p0, p1, side, why, pct, dd, cl (percent)}, its parts when sold in parts
-    (each {b, p, share}, the share still held marked at its last close when open), re / brk / memo when that opened it."""
+    (each {b, p, share}, the share still held marked at its last close when open), re / brk / memo when that opened it. `C` its series'
+    Closes on the chart's candles, its path numbers read from them here (trades.path_numbers)."""
+    dd, cl = T.path_numbers(t, C)
     r = {"a": t["a"], "b": t["end"], "p0": t["p0"], "p1": t["p1"], "side": "long" if t["side"] > 0 else "short", "why": t["why"],
-         "pct": None if t["gain"] is None else t["gain"] * 100, "dd": t["dd"] * 100, "cl": t["cl"] * 100}
+         "pct": None if t["gain"] is None else t["gain"] * 100, "dd": dd * 100, "cl": cl * 100}
     if len(t["parts"]) > 1 or (t["held"] > 0 and t["parts"]):
         r["parts"] = [{"b": p["b"], "p": p["p"], "share": p["share"]} for p in t["parts"]] + ([{"b": t["end"], "p": t["p1"], "share": t["held"]}] if t["held"] > 0 else [])
     for flag, why in (("re", "re-entry"), ("brk", "break"), ("memo", "memo")):
@@ -474,8 +477,9 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
             stopped += 1 if t["stopped"] else 0
         else:
             cl[hi] = L0 * pv[keys[hi]]                         # still held: marked at the last visible close
-    oc = T.on_candles([(BS.LINE, out["fills"])], starts_, ends_, {BS.LINE: cl})   # THE TRADES (library/trades.py): the line's own fills, marked on its path
-    rects = [rect_of(t) for t in oc["trades"] if t["end"] >= 0]
+    cs = T.closes_of({BS.LINE: cl}, len(starts_))
+    oc = T.on_candles([(BS.LINE, out["fills"])], starts_, ends_, cs)   # THE TRADES (library/trades.py): the line's own fills, marked on its path
+    rects = [rect_of(t, cs[BS.LINE]) for t in oc["trades"] if t["end"] >= 0]
     pos = oc["pos"] + [None] * (N - hi - 1)                    # held from the candle the members were bought, flat from the one they were sold
     halted = out["result"].halted
     meta = {"engine": True, "rule": what[0] == "rule", "basket": len(members), "execution": ex.words(), "reads": ex.reads(),
