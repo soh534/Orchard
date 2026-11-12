@@ -1718,9 +1718,29 @@ def _selftest():
             _t.sleep(0.02)
         globals()["RUN_LEFT_S"] = was_left
         chk("no ask left: the making stops, nothing kept", not _RUN_FLIGHT and not path_.exists() and _RUNS.get(("k", 1)) is None, (_RUN_FLIGHT, path_.exists()))
+    _rig_one_rule_one_key(chk)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 14)
+    print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 15)
+
+
+def _rig_one_rule_one_key(chk):
+    """ONE RULE, ONE KEPT BOOK (THE WRITER WRITES EVERY FACT ONE WAY): a rule sent in the page's key order and in another, its numbers written two
+    ways and a line with a parenthesis that groups nothing, is one text a book is kept by (book_fills keys it by the resolver's text of the rule
+    read) and one rule a run is kept by (_one_run keys it by the rule decoded) - neither spelling reaches a key."""
+    import base64
+    import indicators as I
+    as_sent = lambda r: "rule:" + base64.urlsafe_b64encode(json.dumps(r).encode("utf-8")).decode("ascii").rstrip("=")
+    day = XT.size_named(1, "day")
+    a = {"buy": [{"exec": "next_open", "while": [{"src": "ibs~s/" + day, "what": "below", "obj": {"num": 0.2}}]}], "sell": [{"exec": "next_open", "while": [{"src": "ibs~s/" + day, "what": "above", "obj": {"num": 0.8}}]}],
+         "universe": {"list": ["XLK@2018-01-02", "XLF@2018-01-02"]}, "slots": 1}
+    b = {"slots": 1.0, "universe": {"list": ["XLK@2018-01-02", "XLF@2018-01-02"]}, "sell": [{"while": [{"obj": {"num": 0.8}, "what": "above", "src": "(ibs)~s/" + day}], "exec": "next_open"}],
+         "buy": [{"while": [{"obj": {"num": 0.20}, "what": "below", "src": "ibs~s/" + day}], "exec": "next_open"}]}
+    ka, kb = I.resolve(as_sent(a)), I.resolve(as_sent(b))
+    ra = json.dumps(_rule_of({"spec": as_sent(a), "res": day}), sort_keys=True)
+    rb = json.dumps(_rule_of({"spec": as_sent(b), "res": day}), sort_keys=True)
+    chk("ONE RULE, ONE KEPT BOOK: a rule sent in two key orders, its numbers and a line written two ways, is one text a book is kept by and one rule a run is kept by",
+        as_sent(a) != as_sent(b) and ka == kb and ra == rb, (ka[:60], kb[:60]))
 
 
 if __name__ == "__main__":

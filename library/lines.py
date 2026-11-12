@@ -388,7 +388,19 @@ def _checked(key, record):
     placed = sum(1 for m in _NUMBERS.finditer(spec) for part in m.group(2).split(",") if _HOLE.fullmatch(part))
     if placed != len(inspec):
         raise ValueError("%s: an open number is one of a machine's numbers, whole: %s" % (words, spec))
-    return {"spec": spec, "words": words.strip(), "holes": [dict(h) for h in holes]}
+    return {"spec": _written_def(spec), "words": words.strip(), "holes": [dict(h) for h in holes]}
+
+
+def _written_def(spec):
+    """A DEFINITION AS THE WRITER WRITES IT (THE WRITER WRITES EVERY FACT ONE WAY): its line written one way (indicators.written), its open numbers
+    kept - each a whole number while it is written (whole numbers are written as themselves), then its name again."""
+    import indicators as I
+    names = sorted(set(_HOLE.findall(spec)))
+    marks = {h: str(9000000011 + k * 1000003) for k, h in enumerate(names)}        # whole numbers no definition holds
+    out = I.written(_HOLE.sub(lambda m: marks[m.group(1)], spec))
+    for h, v in marks.items():
+        out = out.replace(v, "{" + h + "}")
+    return out
 
 
 def _write(p, store):
@@ -651,6 +663,10 @@ def _selftest():
     save("mine", NEW, p)
     delete("mine", p)
     chk("a line of the person's own goes when it is deleted, and is not remembered", "mine" not in every(p) and removed(p) == ["b"], removed(p))
+    save("spelled", {"spec": "( close )~%~sma:{n}(rsi:2.0)", "words": "spelled another way", "holes": [{"hole": "n", "words": "candles", "usual": 9}]}, p)
+    chk("THE WRITER WRITES EVERY FACT ONE WAY - a saved line's: a definition sent in another spelling is kept as the writer writes it, its open number kept",
+        every(p)["spelled"]["spec"] == "close~%~sma:{n}(rsi:2)", every(p)["spelled"]["spec"])
+    delete("spelled", p)
 
     # ---- the store's rules, through the resolver on a hand store ----
     globals()["PATH"], globals()["SEED"] = home / "hand.json", seedf
