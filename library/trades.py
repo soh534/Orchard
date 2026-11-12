@@ -202,7 +202,8 @@ def on_candles(books, starts, ends, closes):
     opened - {key, side (+1 | -1), a (its opening candle, -1 before the grid), t0 (its opening moment), p0 (its entry), parts [{b, t, p,
     share, why, fill}] (given back on the grid), held (the share still held at the grid's end), end (its last candle: its closing part's,
     or the grid's last for one still open), p1 (its closing price, or its mark there), why (what ended it, "open" while held), why0 (what
-    opened it), fill0 (its opening fill), gain, dd, cl (fractions)}, "pos": the side held at each candle's close (0 flat)}."""
+    opened it), fill0 (its opening fill), gain (a fraction)}, "pos": the side held at each candle's close (0 flat)}. Its path numbers are
+    the reader's that draws them (path_numbers)."""
     starts = np.asarray(starts, dtype=np.int64)
     ends = np.asarray(ends, dtype=np.int64)
     n = len(starts)
@@ -233,7 +234,6 @@ def on_candles(books, starts, ends, closes):
             else:
                 t_.update(end=parts[-1]["b"], p1=parts[-1]["p"], why=parts[-1]["why"])
             t_["gain"] = gain({"side": tr["side"], "entry": tr["entry"], "parts": [{"price": p["p"], "share": p["share"]} for p in parts], "held": held}, t_["p1"])
-            t_["dd"], t_["cl"] = _path_numbers(t_, c)
             out.append(t_)
     out.sort(key=lambda x: x["t0"])
     pos = np.zeros(n, dtype=np.int64)
@@ -242,10 +242,11 @@ def on_candles(books, starts, ends, closes):
     return {"trades": out, "pos": pos.tolist()}
 
 
-def _path_numbers(t_, c):
-    """The deepest give-back from the trade's best close and the worst cost against its entry (fractions): over its entry, its candles'
-    closes between, its exit - the entry and exit candles counting at their fills (a short's adverse move is up). `c` the series' closes
-    (Closes.c: NaN where none)."""
+def path_numbers(t_, C):
+    """A TRADE'S PATH NUMBERS, MADE WHERE THEY ARE DRAWN: the deepest give-back from the trade's best close and the worst cost against its
+    entry (fractions) - over its entry, its candles' closes between, its exit, the entry and exit candles counting at their fills (a
+    short's adverse move is up). `C` its series' Closes on the grid."""
+    c = C.c
     mid = c[t_["a"] + 1:t_["end"]] if t_["end"] > t_["a"] + 1 else c[:0]
     mid = mid[~np.isnan(mid)]
     path = np.concatenate(([t_["p0"]] if t_["p0"] is not None else [], mid, [t_["p1"]] if t_["p1"] is not None else []))
@@ -281,15 +282,43 @@ def _as_list(val):
     return out
 
 
+def _places(rows):
+    """Every candle of many stretches at once: `rows` [(first candle, past the last)] -> (each place's candle, each place's row), the
+    rows in their order, each row's candles in time order."""
+    L = np.array([k1 - k0 for k0, k1 in rows], dtype=np.int64)
+    if not len(L) or not L.sum():
+        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+    row = np.repeat(np.arange(len(rows)), L)
+    ks = np.arange(int(L.sum()), dtype=np.int64) + np.repeat(np.array([k0 for k0, _k1 in rows], dtype=np.int64) - (np.cumsum(L) - L), L)
+    return ks, row
+
+
+def _marks(trades, row, ks, arrs):
+    """mark(t_, C, k) at every place at once: the close of the place's trade's series at its candle, else the last since the trade opened,
+    else its entry."""
+    m = np.empty(len(ks))
+    a0 = np.array([max(t_["a"], 0) for t_ in trades], dtype=np.int64)[row]
+    p0 = np.array([t_["p0"] for t_ in trades], dtype=float)[row]
+    code = {k: i for i, k in enumerate(dict.fromkeys(t_["key"] for t_ in trades))}
+    kc = np.array([code[t_["key"]] for t_ in trades], dtype=np.int64)[row]
+    for key, i in code.items():
+        sel = kc == i
+        C = arrs[key]
+        j = C.last[ks[sel]]
+        m[sel] = np.where(j >= a0[sel], C.c[np.maximum(j, 0)], p0[sel])
+    return m
+
+
 def value(placed, closes, n):
     """THE BOOK'S VALUE AT EACH CANDLE'S CLOSE over a grid's `n` candles, from on_candles' trades: 1 before the first trade, every trade
     made with all it is worth when it opens (its "e0", set on it here), worth that times the trade's value at each close it is held through
     (marked at its series' close there, the last known one where there is none, its entry before any) and that times (1 + its gain) once
     it ends -> (value per candle, what is held at each close (Held): None flat, else {key, side, held (the share of the trade still held),
-    w (the stock's share of the value, signed)}). Each trade's candles are valued at once, over arrays, by the same arithmetic."""
+    w (the stock's share of the value, signed)}). What each trade starts with is decided in turn; every trade's candles are then valued in
+    one pass over arrays, by the same arithmetic."""
     arrs = closes_of({t_["key"]: closes.get(t_["key"]) for t_ in placed}, n)
     val = np.full(n, np.nan)
-    segs = []                                                           # (first candle, past the last, the trade, the share held, its marks, its value) per trade valued
+    rows = []                                                           # each trade valued: (trade, first candle, past the last, what the book was worth when it opened, after each part what was sold and the share still held, where the parts fall)
     E, fill_from, prev = 1.0, 0, None
     for t_ in placed:
         if prev is not None and (prev["held"] > 0 or prev["parts"][-1]["t"] > t_["t0"]):
@@ -300,8 +329,8 @@ def value(placed, closes, n):
         t_["e0"] = E
         k1 = min(n if t_["held"] > 0 else t_["end"], n)
         if a < k1:
-            side, p0, parts = t_["side"], t_["p0"], t_["parts"]
-            sold, gone, solds, hs = 0.0, 0, [0.0], []                    # after each part: what was sold (its moves summed in turn) and the share still held
+            p0, parts = t_["p0"], t_["parts"]
+            sold, solds, hs = 0.0, [0.0], []                          # after each part: what was sold (its moves summed in turn) and the share still held
             for p in parts:
                 sold += p["share"] * (p["p"] / p0 - 1)
                 solds.append(sold)
@@ -311,13 +340,7 @@ def value(placed, closes, n):
                     gone = gone + p["share"]
                 h = 1.0 - gone
                 hs.append(0.0 if h <= FLAT else h)
-            ks = np.arange(a, k1)
-            J = np.searchsorted(np.maximum.accumulate(np.array([p["b"] for p in parts], dtype=np.int64)), ks, side="right") if parts else np.zeros(len(ks), dtype=np.int64)
-            H = np.asarray(hs)[J]
-            m = arrs[t_["key"]].marks(t_, a, k1)
-            v = 1 + side * (np.asarray(solds)[J] + H * (m / p0 - 1))
-            val[a:k1] = E * v
-            segs.append((a, k1, t_, H, m, v))
+            rows.append((t_, a, k1, E, solds, hs, np.maximum.accumulate(np.array([p["b"] for p in parts], dtype=np.int64)) if parts else np.zeros(0, dtype=np.int64)))
         if t_["held"] > 0:
             fill_from = n
         else:
@@ -326,12 +349,31 @@ def value(placed, closes, n):
         prev = t_
     if fill_from < n:
         val[fill_from:n] = E
+    ks, row = _places([(a, k1) for _t, a, k1, _e, _s, _h, _b in rows])
+    trades = [r[0] for r in rows]
+    if len(ks):
+        nb = np.array([len(r[6]) for r in rows], dtype=np.int64)
+        big = n + 2                                                     # each trade's parts in a range of its own: a part's candle is -1 .. n-1
+        J = np.zeros(len(ks), dtype=np.int64)
+        if nb.sum():
+            keys = np.concatenate([i * big + r[6] for i, r in enumerate(rows)])
+            J = np.searchsorted(keys, row * big + ks, side="right") - (np.cumsum(nb) - nb)[row]   # the parts given back by each candle
+        at = (np.cumsum(nb + 1) - (nb + 1))[row] + J
+        S = np.concatenate([np.asarray(r[4]) for r in rows])[at]
+        H = np.concatenate([np.asarray(r[5]) for r in rows])[at]
+        m = _marks(trades, row, ks, arrs)
+        side = np.array([t_["side"] for t_ in trades], dtype=np.int64)[row]
+        p0 = np.array([t_["p0"] for t_ in trades], dtype=float)[row]
+        v = 1 + side * (S + H * (m / p0 - 1))
+        val[ks] = np.array([r[3] for r in rows])[row] * v
+    else:
+        H = m = v = np.zeros(0)
+
     def made():
         out = [None] * n
-        for a, k1, t_, H, m, v in segs:
-            key, side, p0 = t_["key"], t_["side"], t_["p0"]
-            for i, (h, mk, vk) in enumerate(zip(H.tolist(), m.tolist(), v.tolist())):
-                out[a + i] = {"key": key, "side": side, "held": h, "w": side * h * (mk / p0) / vk} if h > 0 else None
+        for k, i, h, mk, vk in zip(ks.tolist(), row.tolist(), H.tolist(), m.tolist(), v.tolist()):
+            t_ = trades[i]
+            out[k] = {"key": t_["key"], "side": t_["side"], "held": h, "w": t_["side"] * h * (mk / t_["p0"]) / vk} if h > 0 else None
         return out
     return _as_list(val), Held(n, made)
 
@@ -349,10 +391,14 @@ def _valued(n, stretches, positions, arrs):
     """THE BOOK'S VALUE OVER ARRAYS: `stretches` [(first candle, its cash)] in time order - the cash from each to the next; `positions`
     [(trade, first candle, past the last, its worth there)] in the order the book took them - each position's worth times its value at
     each close (marked at its series' close), added in that order, so every candle sums what it held in the order the book holds it."""
+    held = [(t_, k0, k1, worth) for t_, k0, k1, worth in positions if k1 > k0]
+    ks, row = _places([(k0, k1) for _t, k0, k1, _w in held])
+    trades = [x[0] for x in held]
     pos = np.zeros(n)
-    for t_, k0, k1, worth in positions:
-        if k1 > k0:
-            pos[k0:k1] += worth * (1 + t_["side"] * (arrs[t_["key"]].marks(t_, k0, k1) / t_["p0"] - 1))
+    if len(ks):
+        terms = np.array([x[3] for x in held])[row] * (1 + np.array([t_["side"] for t_ in trades], dtype=np.int64)[row]
+                                                       * (_marks(trades, row, ks, arrs) / np.array([t_["p0"] for t_ in trades], dtype=float)[row] - 1))
+        pos = np.bincount(ks, weights=terms, minlength=n)              # summed place by place in the order given: each candle's positions in the order taken
     cash = np.empty(n)
     for i, (k0, c) in enumerate(stretches):
         cash[k0:stretches[i + 1][0] if i + 1 < len(stretches) else n] = c
@@ -539,8 +585,9 @@ def _selftest():
     chk("ON CANDLES: in on candle 1, parts on candles 3 and 5 in the trade's words (a trailing stop's sale says stop), ended there; held at the closes of candles 1-4",
         (t0["a"], [(p["b"], p["p"], p["share"], p["why"]) for p in t0["parts"]], t0["end"], t0["p1"], t0["why"], t0["why0"]) == (1, [(3, 110.0, 0.5, "tp1"), (5, 95.0, 0.5, "stop")], 5, 95.0, "stop", "entry")
         and oc["pos"] == [0, 1, 1, 1, 1, 0, 0, 0] and abs(t0["gain"] - 0.025) < 1e-12, (t0, oc["pos"]))
+    pn0 = path_numbers(t0, closes_of({"X": cl}, 8)["X"])
     chk("...the deepest give-back from its best close (110 on candle 3 to its exit 95: 13.6%) and the worst cost against its entry (95: 5%)",
-        abs(t0["dd"] - (1 - 95 / 110)) < 1e-12 and abs(t0["cl"] - 0.05) < 1e-12, (t0["dd"], t0["cl"]))
+        abs(pn0[0] - (1 - 95 / 110)) < 1e-12 and abs(pn0[1] - 0.05) < 1e-12, pn0)
     v, h = value(oc["trades"], {"X": cl}, 8)
     want = [1.0, 1.0, 1.04, 1.1, 0.5 * 1.1 + 0.5 * 1.01, 1.025, 1.025, 1.025]   # candle 4: half sold at 110, half held at 101
     chk("THE BOOK'S VALUE: all of it in at 100, marked at each close; after the half sold, the cash and the half held at 101; flat at +2.5% once the rest is sold",
@@ -579,8 +626,9 @@ def _selftest():
         ss["trades"][0]["side"] == -1 and abs(ss["trades"][0]["gain"] - 0.0625) < 1e-12 and abs(vs[4] - 0.75) < 1e-12 and abs(vs[5] - 1.0625) < 1e-12 and ss["pos"][2:5] == [-1, -1, -1]
         and hs[2]["w"] < 0 and hs[2]["side"] == -1, (vs, ss["pos"]))
     sn = on_candles([("C", [F(1, "SELL", 1.0, 95.0), F(4, "BUY", 1.0, 80.0)])], st[:5], en[:5], {"C": [100, 95, 90, 99, 80]})["trades"][0]
+    pns = path_numbers(sn, closes_of({"C": [100, 95, 90, 99, 80]}, 5)["C"])
     chk("A SHORT'S NUMBERS: sold at 95, covered at 80 = +15.79%; the give-back from its best close 90 up to 99 = 10%; the worst cost against 95 = the 99 close, 4.21%",
-        abs(sn["gain"] - (1 - 80 / 95)) < 1e-12 and abs(sn["dd"] - (99 / 90 - 1)) < 1e-12 and abs(sn["cl"] - (99 / 95 - 1)) < 1e-12, sn)
+        abs(sn["gain"] - (1 - 80 / 95)) < 1e-12 and abs(pns[0] - (99 / 90 - 1)) < 1e-12 and abs(pns[1] - (99 / 95 - 1)) < 1e-12, (sn, pns))
     # A FLIP: the long sold at 105 at candle 5's open and a short sold there - one after the other, at one moment
     fl = [("L", [F(2, "BUY", 1.0, 100.0), F(5, "SELL", 1.0, 105.0)]), ("S", [F(5, "SELL", 1.0, 105.0), F(7, "BUY", 1.0, 100.0)])]
     cf = [100, 100, 100, 110, 120, 100, 104, 100]
