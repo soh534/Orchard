@@ -865,7 +865,8 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
     starts, New York time, 'YYYY-MM-DD HH:MM' - what a person reads), forming (A CANDLE UNDER WAY, 2026-11-04: the amber words
     on QQQ's candle with the market shut, its slot's end at midnight read as the data still coming: the market still has trading to come into it
     in the parts it holds, as far as the market's data reaches - words' FORMING over known_by's reach,
-    whatever its numbers came from and whatever its size); `flow`: mfv, lit (millions) and offExchFrac
+    whatever its numbers came from and whatever its size), seen (a candle under way only: that reach, epoch-ms - how far its data has
+    come, the moment it is read through; candles.through); `flow`: mfv, lit (millions) and offExchFrac
     (1 - lit / v: the off-exchange share). A value the candle does not have is None - a line of closes alone has no open, high, low,
     volume or VWAP."""
     cal = cal or _cal()
@@ -892,6 +893,7 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
              "label": XT.wall(st_ns[j])}
         if ends_ns[j] > kb and words(ends_ns[j], kb, parts, cal)[0]:
             c["forming"] = True
+            c["seen"] = kb // 1_000_000                    # how far its data has come when it is served: what it is read through, never its end
         if flow:
             mf, li = mf_[j], li_[j]
             c["mfv"], c["lit"] = (None, None) if li != li else (mf / 1e6, li / 1e6)
@@ -913,14 +915,25 @@ def known_before(src, dst):
     return j
 
 
+def through(c):
+    """THE MOMENT A SERVED CANDLE IS READ THROUGH - ONE FACT, ONE OWNER: every reader on a pane asks it (known_index placing one series
+    on another's candles, the chart's strategies' runs and what they draw and say). A candle that has ended is read through its end; a
+    candle under way (forming) through what the market's data has seen of it when it was served (its `seen`, known_by's reach), never
+    through its end - so no reader takes a candle that has not ended for one that has, and every reader of one view reads one moment.
+    Epoch-ms, as the candle's own moments."""
+    return c["seen"] if c.get("forming") else c["tEnd"]
+
+
 def known_index(src, dst):
     """READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06: an indicator on SPY or QQQ, or on another candle size, drawn on the
-    chart): for each candle of `dst`, the index of the last candle of `src` that ended by its end - None while none has. One rule at every
-    size: a candle is complete at its end (a week at the midnight after its last trading day)."""
+    chart): for each candle of `dst`, the index of the last candle of `src` that ended by the moment it is read through (through: its
+    end; a candle under way, what its data has seen) - None while none has. One rule at every size: a candle is complete at its end (a
+    week at the midnight after its last trading day), and a candle of `src` still under way is known at none of `dst`'s."""
     ends = [c["tEnd"] for c in src]
     out, j = [], -1
     for c in dst:
-        while j + 1 < len(ends) and ends[j + 1] <= c["tEnd"]:
+        at = through(c)
+        while j + 1 < len(ends) and ends[j + 1] <= at:
             j += 1
         out.append(j if j >= 0 else None)
     return out
@@ -1914,6 +1927,13 @@ def _selftest():
     hours_ = [{"t": cal_.open(tue) // 1_000_000, "tEnd": cal_.open(tue) // 1_000_000 + 3_600_000}, {"t": cal_.close(tue) // 1_000_000 - 1_800_000, "tEnd": cal_.close(tue) // 1_000_000}]
     chk("known_index: Tuesday's hour candles read Monday's day - even the session's last, ending at its close: Tuesday's own day ends at its midnight",
         known_index(days_[:2], hours_) == [0, 0])
+    op_, half_ = cal_.open(tue) // 1_000_000, 1_800_000
+    halves_ = [{"t": op_ + k * half_, "tEnd": op_ + (k + 1) * half_} for k in range(4)]                     # four candles, the last ending two of the other's later
+    pair_ = [{"t": op_, "tEnd": op_ + 2 * half_}, {"t": op_ + 2 * half_, "tEnd": op_ + 4 * half_, "forming": True, "seen": op_ + 3 * half_ + 600_000}]
+    chk("THE MOMENT A CANDLE IS READ THROUGH: a candle under way reads the other series through what its data has seen - the candle ended "
+        "inside it, never the one still under way, whose end lies inside its own; ended, it reads all four; through() is its end, or its seen",
+        known_index(halves_, pair_) == [1, 2] and known_index(halves_, [pair_[0], {"t": pair_[1]["t"], "tEnd": pair_[1]["tEnd"]}]) == [1, 3]
+        and through(pair_[1]) == pair_[1]["seen"] and through(pair_[0]) == pair_[0]["tEnd"], (known_index(halves_, pair_), through(pair_[1])))
     o0 = cal_.open(wk1[0])
     one = [{"t": a, "c": float(v)} for v, (a, _b) in enumerate(XT.spans(cal_, o0, o0 + 1800 * XT.NS, FINEST, SESSION))]
     cm = line_candles([Rows.of(FINEST, one, cal_)], "15m", None, *XT.stretch(cal_, wk1[0], wk1[0]), dates=[])

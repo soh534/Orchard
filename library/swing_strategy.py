@@ -89,7 +89,7 @@ class Swing(CS.CandleStrategy):
         self._brokenU = self._brokenD = None                      # the break events' bookkeeping (swings.break_events)
         self._i = -1
         self._bars = []                                           # every closed candle: {i, date, t, t_end, last} - where a fill belongs
-        self.cols = {"date": [], "t": [], "t_end": [], "pos": [], "stop": [], "wait": []}
+        self.cols = {"date": [], "t": [], "t_end": [], "pos": [], "stop": [], "wait": [], "thr": [], "dist": []}   # thr / dist: the turn size and the stop's distance each decision placed - what the chart says of the run as of a moment
         self.fl = []                                              # the fills in the chart's words: (bar, in | out, price, why)
         return {"inpos": False, "entry_px": None, "entry_i": None, "entry_t": None, "entry_how": None, "entry_session": None, "best": None, "lvl": None,
                 "re_pos": False, "floor": None, "prev_buy": None, "rest": None, "lost": False, "pending": None, "exit_pending": None,
@@ -303,6 +303,8 @@ class Swing(CS.CandleStrategy):
         self.cols["pos"].append(sgn if st["inpos"] else 0)
         self.cols["stop"].append(stop_col)
         self.cols["wait"].append(wait_col)
+        self.cols["thr"].append(bar["thr"])
+        self.cols["dist"].append(bar["dist"])
 
     def _judge_now(self, st, pbar, door):
         """A decision a minute before the close, on the candle so far (pbar, stepped on a copy): the exits at the close judged against
