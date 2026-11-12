@@ -46,6 +46,7 @@ if os.environ.get("ORCHARD_LOG"):                        # A SERVER OUTLIVES THE
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
+import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
@@ -3269,9 +3270,8 @@ _CODE_NAME = "%s %s" % (_CODE_COMMIT, _CODE_STAMP)   # its commit and its files'
 
 
 def _kept_made():
-    """How many kept runs this process has made whole: 0 until it has read the kept layer at all."""
-    kept = sys.modules.get("kept")
-    return kept.MADE[0] if kept is not None else 0
+    """How many kept runs this process has made whole."""
+    return kept.MADE[0]
 
 
 READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain before going ahead anyway
@@ -3776,6 +3776,29 @@ def _selftest():
         _POOL = was_pool
         hand_child.shutdown()
         named.shutdown()
+    # A REPLY READS NO MODULE ANOTHER THREAD IS STILL MAKING: while one thread imports a module, the process's table of modules holds it half
+    # made; a reply's count of the runs made is read from the kept layer the process loaded whole, never from that table
+    import types as _types
+    made_srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=made_srv.serve_forever, daemon=True).start()
+    import kept as whole_kept                                       # the kept layer itself, loaded whole
+    sys.modules["kept"] = _types.ModuleType("kept")                 # the kept layer as another thread's import of it has begun: nothing of it defined yet
+    try:
+        c_ = http.client.HTTPConnection("127.0.0.1", made_srv.server_address[1], timeout=10)
+        try:
+            c_.request("GET", "/ping")
+            r_ = c_.getresponse()
+            r_.read()
+            half = (r_.status, r_.getheader("X-Orchard-Made"))
+        except (http.client.HTTPException, OSError) as e_:
+            half = ("no reply", type(e_).__name__)                    # the reply's own failure could not be said either: the connection closed
+        c_.close()
+    finally:
+        sys.modules["kept"] = whole_kept
+        made_srv.shutdown()
+    chk("A REPLY READS NO MODULE ANOTHER THREAD IS STILL MAKING: with the kept layer half made in the table of modules, as another thread's import holds it, a reply answers "
+        "and names the runs this process made",
+        half == (204, str(whole_kept.MADE[0])), half)
     import gzip as _gz
     import landing as _landing_mod
     opens_srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
@@ -4435,11 +4458,10 @@ def _warm_world():
     try:
         import dataset_query as dq
         import world as _world
-        import kept as _kept
         XT.Calendar.xnys()
         ds = dq._load()
         _world.members_of(ds, "sp500", dq.FLOOR)
-        _kept.run_code()
+        kept.run_code()
     except Exception as ex:
         print("warm: %s" % str(ex)[:160])
 
