@@ -7701,6 +7701,46 @@
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
   });
 
+  // THE BOOK'S BOXES ARE ITS LIST'S TRADES (the seam of two readers of one book: the Strategy pane's list - strategy.book_legs over the book's own
+  // candles - and a name's chart - engine_chart.chart_book over the chart's): a rule over a pool with fewer slots than names, every name's chart
+  // asked, every closed trade's box against its row - the same trades, the same gains
+  await step("the book's boxes are its list's trades: a rule over eleven names with three slots - on every name's chart each closed trade's box has the gain of its row in the Strategy pane's list, the same trades both ways", async () => {
+    let ok = false, note = "";
+    try {
+      const names = ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"].map(t => held(t));
+      if (names.some(x => !x)) { throw new Error("a fund is not in this world: " + names.join(",")); }
+      const rule = { buy: [{ exec: "next_open", while: [{ src: "sum:21(flow)", what: "above", obj: { num: 0 } }] }], sell: [{ exec: "next_open", while: [{ src: "sum:21(flow)", what: "below", obj: { num: 0 } }] }],
+                     universe: { list: names }, slots: 3 };
+      const spec = "rule:" + b64url(JSON.stringify(rule)), t0 = 1514869200000, t1 = _life[1];
+      const bt = await (await fetch("/backtest?strategy=signal&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&spec=" + encodeURIComponent(spec) + "&col=&exec=open")).json();
+      if (!bt.bt) { throw new Error("the list: " + (bt.error || "no run")); }
+      const rows = bt.bt.legs.filter(L => L.why !== "open"), notTaken = (bt.bt.notTaken || bt.notTaken || null);
+      const bad = [], per = [];
+      let boxes = 0, matched = 0;
+      for (const tk of names) {
+        const mine = rows.filter(L => L.ticker === tk);
+        const q = "ticker=" + encodeURIComponent(tk) + "&res=1D&t0=" + t0 + "&t1=" + t1 + "&eth=0";
+        const [ind, cd] = await Promise.all([fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?" + q).then(x => x.json())]);
+        const m = (ind.meta || {})[spec] || {};
+        if (m.error) { bad.push(tk + ": " + m.error); continue; }
+        const cs = cd.candles || [], shut = ((ind.rects || {})[spec] || []).filter(r => r.why !== "open" && r.a >= 0);
+        boxes += shut.length;
+        for (const r of shut) {                                          // the box's row: the one bought inside the box's first candle
+          const c = cs[r.a], L = c ? mine.find(x => x.inT >= c.t && x.inT < c.tEnd) : null;
+          if (!L) { bad.push(tk + ": a box at " + (c ? c.label : r.a) + " has no row"); continue; }
+          if (Math.abs(L.pct - r.pct) > 1e-9) { bad.push(tk + " " + c.label + ": box " + r.pct.toFixed(4) + " %, row " + L.pct.toFixed(4) + " %"); continue; }
+          matched++;
+        }
+        const inChart = mine.filter(L => cs.length && L.inT >= cs[0].t);
+        if (inChart.length !== shut.length) { bad.push(tk + ": " + shut.length + " boxes, " + inChart.length + " rows"); }
+        per.push(tk.split("@")[0] + " " + shut.length);
+      }
+      ok = !bad.length && matched === boxes && boxes > 20 && rows.length >= boxes;
+      note = matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "the book's boxes are its list's trades: a rule over eleven names with three slots - on every name's chart each closed trade's box has the gain of its row in the Strategy pane's list, the same trades both ways", note);
+  });
+
   // THE WINDOW KEEPS NO COUNT: the fact is the view {a, b, res}; a trade click asks the server for the view moved to stand around the trade, as many slots of
   // the view's size as it holds - after a period press (with the bar size locked, a period whose own size is the view's and one whose is not), after a window
   // restored as a saved view restores it, after a strategy loaded; the candle size free and locked
