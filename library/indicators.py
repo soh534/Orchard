@@ -663,16 +663,19 @@ class OFFEX:
 # split out 2026-09-28. Their names are decided by READING them: each module's parse is the one grammar of its names, and a name
 # belongs when it parses. Here the two are one registry for the evaluator and the spec check.
 def _series_asof(fn, name, ps, cands, i1):
-    """A whole-series indicator computed on the bars up to the client's last VISIBLE bar (i1), its columns padded back to the
-    tape's length. The bars after the
-    viewport are the future, and a turn only they confirm is not yet a turn (a scrubbed chart drew the leg to a
-    high that only the following weeks confirmed)."""
+    """A whole-series structure (the swings) computed on the candles of its series ENDED by the moment the client's last VISIBLE
+    candle (i1) is read through - candles.known_index, the one cut every reader on a chart reads by - its columns padded back to the
+    tape's length. A STRUCTURE IS MADE OF ENDED CANDLES: its unit and its turns run through the last ended candle of what it reads,
+    the chart's own candles or another series' alike; a candle under way is drawn on the chart and never read into it (a close not
+    yet set is no close) - so the structure and a strategy reading the same swings say one version. The bars after the viewport are the future, and a turn only they
+    confirm is not yet a turn (a scrubbed chart drew the leg to a high that only the following weeks confirmed)."""
     N = len(cands)
-    hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
-    r = fn(name, ps, cands[:hi + 1])
-    if hi < N - 1:
-        pad = N - 1 - hi
-        r["cols"] = {k: (list(v) + [None] * pad) for k, v in r["cols"].items()}
+    k = _c.known_index(cands, [cands[N - 1 if i1 is None else max(0, min(N - 1, int(i1)))]])[0] if N else None
+    k = -1 if k is None else k                                    # the last candle ended by then (-1: none)
+    r = fn(name, ps, cands[:k + 1])
+    if k < N - 1:
+        pad = N - 1 - k
+        r["cols"] = {c_: (list(v) + [None] * pad) for c_, v in r["cols"].items()}
     return r
 
 
@@ -2982,7 +2985,7 @@ def _selftest():
     v = _run("cmffine:2", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
     chk("CMF fine: rolls over ALL candles (a minute-less candle = 0 flow), Σmfv/Σlit", v == [None, 0.5, -0.5], str(v))
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]   # the 10 % swing tape: the 121 high confirmed on bar 3, the 107 low on bar 5
-    r5 = _series_asof(_sw.chip, "swings", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)], 4)
+    r5 = _series_asof(_sw.chip, "swings", [10], [{"t": j, "tEnd": j + 1, "h": h, "l": l, "c": c} for j, (h, l, c) in enumerate(zip(hs, ls, cs_))], 4)
     chk("as of the visible end (bar 4): the low at 3 is not a turn, the zig stops at 121@2, the tail runs 121 -> 107, columns padded to the tape, marks only for turns known by then",
         r5["cols"]["zig"][3] is None and r5["cols"]["tail"][2] == 121 and r5["cols"]["tail"][3] == 107 and len(r5["cols"]["zig"]) == 6 and r5["cols"]["zig"][5] is None and [(m["t"], m["dir"]) for m in r5["marks"]] == [(1, "up"), (3, "down")], str(r5["marks"]))
     gm = {"A": np.array([10, 11, 12, 11.5, 13, 12.0]), "B": np.array([20, 20, 22, 21, 26, 24.0]), "C": np.array([np.nan, 5, 5, 5, 5, 5.0])}

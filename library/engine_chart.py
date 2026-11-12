@@ -3,7 +3,10 @@ that strategy - its entry, exits, and where they apply the trailing stop's form 
 (`~x<entry>/<exit>[/<form>][/<unclear>]`, execution.py: a strategy states only the choices that apply to it), the orders
 filled by the matcher on real minutes, the swings read only through the door. The chart shows the run AS OF THE VISIBLE END (the 2026-09-12
 law): the engine is causal (proven: the full and the cut run agree up to the cut), so the run as of any bar IS the full run's beginning -
-one run per chart, cut at the visible bar, never a second computation.
+one run per chart, never a second computation. ONE CUT FOR EVERY CHART READER: the moment a reader reads a chart candle through is
+candles.through's (its end; a candle under way, what its data has seen), the one owner the chart's indicators ask too - the run is carried
+through the chart's newest candle's moment, and everything said of it (the drawing, the fills, the unit, the stop, a halt) is read as of
+the visible candle's.
 
   split_execution(spec)   'swturnwigtrailwig:2,1~xresting/resting/trailing/hit' -> ('swturnwigtrailwig:2,1', Execution checked against the
                           strategy's own facts: its stop trails, its swings read a price known at the candle's end); no suffix -> (spec, None)
@@ -15,6 +18,7 @@ import sys
 from memo import Memo
 
 import candle_strategy as CS
+import candles as _c
 import execution as E
 import readers as _rd
 import swing_strategy as SS
@@ -105,27 +109,39 @@ def _go(kkey, make, src, end, live):
 
 
 def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
-    """THE RUN AS OF THE VISIBLE END, one per chart (see the module head): the strategy run by `runner(source cut at the end of the last
-    settled chart candle, cal, its candle size, since, end)`, cached by `key`. `run_res` (2026-10-06): the strategy decides at its own candle
-    size (a weekly swing turn on a 1-day chart), drawn on the chart's. Its candles are read from the trading day of the chart's first
-    candle - or, `whole`, from the series' first (another ticker's history is real before the chart begins). Returns (runs, hi) or None when
-    nothing has settled."""
+    """THE RUN OF A CHART, READ AS OF ITS VISIBLE END, one per chart (see the module head): the strategy run by `runner(source cut where the
+    chart's newest candle is read through, cal, its candle size, end)` - candles.through: its end, or for a candle under way what its data
+    has seen, so a decision at a candle ended inside it is made and a fill at an open that has happened is in it - cached by `key` with that
+    moment. `run_res` (2026-10-06): the strategy decides at its own candle size (a weekly swing turn on a 1-day chart), drawn on the
+    chart's. Returns (runs, hi - the visible candle, at - the moment it is read through: what every reader of the run reads it as of), or
+    None for a chart with no candles."""
     rres = run_res or res
     N = len(cands)
-    settled = [k for k in range(N) if not cands[k].get("forming")]
-    if not settled:
+    if not N:
         return None
     hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
-    hi = min(hi, settled[-1])
-    last = cands[settled[-1]]
     src = source or TL.StoreSource()
-    cut = last["tEnd"] * 1_000_000                                # the run as of the end of the last settled chart candle
+    cut = _c.through(cands[-1]) * 1_000_000                      # the run as of the moment the chart's newest candle is read through
     reached = int(src.reached(ticker, cut))                       # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): a run made before the data reached its cut is another run
-    ck = (ticker,) + tuple(key) + (rres, res, last["t"], reached, id(source) if source is not None else None)
+    ck = (ticker,) + tuple(key) + (rres, res, cut, reached, id(source) if source is not None else None)
     runs = _CACHE.get(ck)
     if runs is None:
         runs = _CACHE.put(ck, runner(TL.Truncated(src, cal, cut), cal, rres, cut))
-    return runs, hi
+    return runs, hi, _c.through(cands[hi]) * 1_000_000
+
+
+def _said_at(runs, at):
+    """What a run says as of the moment `at`, from the records of its decisions ended by then (the last one's): -> that record {column:
+    value} or None before its first. A run is carried past the visible end; nothing said of it is read past it."""
+    import bisect as _b
+    cols = runs[-1]["cols"]
+    j = _b.bisect_right(cols["t_end"], at) - 1
+    return {k: v[j] for k, v in cols.items()} if j >= 0 else None
+
+
+def _halts(runs, at):
+    """The halts of the runs known as of `at`, in words."""
+    return [{"at": XT.wall(h["at"]), "why": h["why"]} for h in (r["result"].halted for r in runs) if h and h["at"] <= at]
 
 
 def _draw(runs, cands, hi, ex, cl=None, by_fills=False):
@@ -228,26 +244,19 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
                 cands, res, i1, source, cal, run_res)
     if got is None:
         return _empty({"engine": True})
-    runs, hi = got
+    runs, hi, at = got
     pos, stopA, wait, marks, rects, tagged = _draw(runs, cands, hi, ex, cl, by_fills=bool(run_res) and run_res != res)
     stg = runs[-1]["strategy"]
-    halted = [r["result"].halted for r in runs if r["result"].halted]
+    now = _said_at(runs, at)                                  # the unit and the stop as of the visible candle's moment: its last decision ended by then
     st_k = stg.k2 if stg.stop else None
-    meta = {"engine": True, "k": stg.k, "thrLast": stg._t_prev if q["sunit"] else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "side": q["side"],
-            "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
-            "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted]}
+    meta = {"engine": True, "k": stg.k, "thrLast": (now["thr"] if now else None) if q["sunit"] else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "side": q["side"],
+            "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]), "halted": _halts(runs, at)}
     if q["basis"] == "cl":
         meta["closes"] = True
     if q["basis"] == "vw":
         meta["vwap"] = True
     if stg.stop:
-        dist_last = None
-        for u, x in stg._units.items():
-            if u == q["stunit"] and x.value is not None:
-                dist_last = x.value * stg.k2
-        if q["stunit"] == "pct":
-            dist_last = stg.k2 / 100.0
-        meta.update({"stop": stg.stop, "stopUnit": q["stunit"], "stopK": st_k, "stopLast": dist_last})
+        meta.update({"stop": stg.stop, "stopUnit": q["stunit"], "stopK": st_k, "stopLast": now["dist"] if now else None})   # the stop's distance its last decision placed (k x its unit, or k %)
     if q["re"]:
         meta["re"] = True
         meta["reentries"] = sum(1 for x in tagged if x[3] == "in" and x[5] == "re-entry")
@@ -267,12 +276,11 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None)
                 cands, res, i1, source, cal, run_res)
     if got is None:
         return _empty({"engine": True, "rule": True})
-    runs, hi = got
+    runs, hi, at = got
     pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, hi, ex, cl, by_fills=run_res != res)
-    halted = [r["result"].halted for r in runs if r["result"].halted]
     note = RS.checks_note(rule, res)
     meta = {"engine": True, "rule": True, "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
-            "trades": sum(1 for x in rects if x["why"] != "open"), "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted],
+            "trades": sum(1 for x in rects if x["why"] != "open"), "halted": _halts(runs, at),
             "decides": run_res, "notes": [note] if note else []}
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
@@ -328,19 +336,17 @@ def chart_book(subject, words, spec, ex, cands, res, i1, cal=None, cl=None, book
     import strategy as _eng
     cal = cal or XT.Calendar.xnys()
     N = len(cands)
-    settled = [k for k in range(N) if not cands[k].get("forming")]
     meta = {"engine": True, "rule": True, "book": True, "execution": ex.words(), "reads": ex.reads()}
-    if not settled:
+    if not N:
         return _empty(meta)
     hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
-    hi = min(hi, settled[-1])
-    cut = cands[settled[-1]]["tEnd"] * 1_000_000                 # as of the end of the last settled chart candle, as every strategy on a chart
+    at = _c.through(cands[hi]) * 1_000_000                       # as of the moment the visible candle is read through, as every reader on a chart
     B = book if book is not None else _eng.book_fills(spec, res)
-    meta.update({"decides": B["own"], "slots": B["slots"], "halted": [{"at": XT.wall(B["halted"]["at"]), "why": B["halted"]["why"]}] if B["halted"] else []})
+    meta.update({"decides": B["own"], "slots": B["slots"], "halted": [{"at": XT.wall(B["halted"]["at"]), "why": B["halted"]["why"]}] if B["halted"] and B["halted"]["at"] <= at else []})
     key = _instrument(subject, B)
     if key is None:
         return _empty(dict(meta, trades=0, notes=["%s is not one the strategy trades: its book runs on %s" % (words, universe_words(B["universe"]))]))
-    fills = [f for f in B["fills"].get(key, []) if f["t_end"] <= cut]
+    fills = [f for f in B["fills"].get(key, []) if f["t_end"] <= at]
     oc, marks, rects, tagged = _boxes([(key, fills)], cands, hi, ex, cl)
     if B.get("board"):                                           # a board's trade says the share it held (2026-11-05): its opening fill's money
         for r_, t_ in zip(rects, [t for t in oc["trades"] if t["end"] >= 0]):
@@ -438,7 +444,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
                 cands, res, i1, src, cal, run_res)
     if got is None:
         return _empty({"engine": True, "rule": True, "basket": len(members)})
-    out, hi = got
+    out, hi, at = got
     N = len(cands)
     keys = [c["t"] for c in cands[:hi + 1]]
     starts_, ends_ = [c["t"] * 1_000_000 for c in cands[:hi + 1]], [c["tEnd"] * 1_000_000 for c in cands[:hi + 1]]
@@ -452,7 +458,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
         shown.append((t, a, b))
     line = [c.get("c") for c in cands[:hi + 1]]
     cl = list(line)
-    door = TL.Door(TL.Clock(cands[hi]["tEnd"] * 1_000_000), src, cal)
+    door = TL.Door(TL.Clock(at), src, cal)                     # the members' candles as of the visible candle's moment
     since = min([cands[0]["t"] * 1_000_000] + [t["entry_t"] for t, a, _b in shown if a < 0])   # from the first shown trade's entry: a member's last close before the chart counts
     closes, endof = {}, {}
     for n in members:                                          # the members' closes, by their candles' start; each candle's end (a trade's segment is in force from its fills' moment)
@@ -484,7 +490,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     halted = out["result"].halted
     meta = {"engine": True, "rule": what[0] == "rule", "basket": len(members), "execution": ex.words(), "reads": ex.reads(),
             "trades": sum(1 for x in rects if x["why"] != "open"), "stopped": stopped, "notes": notes,
-            "halted": [{"at": XT.wall(halted["at"]), "why": halted["why"]}] if halted else []}
+            "halted": [{"at": XT.wall(halted["at"]), "why": halted["why"]}] if halted and halted["at"] <= at else []}
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
@@ -606,6 +612,58 @@ def _selftest():
         and none["rects"] == [] and none["meta"]["trades"] == 0 and "X is not one the strategy trades" in none["meta"]["notes"][0] and "a list of 2 names" in none["meta"]["notes"][0]
         and [(x["a"], x["b"]) for x in own_cl["rects"]] == [(x["a"], x["b"]) for x in bk["rects"]] and other["rects"] == [] and "this lifelong cluster is not one the strategy trades" in other["meta"]["notes"][0] and "re-formed each" in other["meta"]["notes"][0],
         (bk_closed[:3], closed[:3], bk["meta"].get("notes"), none["meta"].get("notes"), other["meta"].get("notes")))
+    # ONE CUT FOR EVERY CHART READER; A STRUCTURE IS MADE OF ENDED CANDLES: a swing structure and a swing turn, on the chart's own candles
+    # and on another series' larger candles, asked at a moment inside a candle under way, the series' candle before it ended after the
+    # chart's last ended one - one unit and one next level, the turn's fill at the open of the candle under way in its reply; scrolled
+    # back, one unit again. The structure is read as the chart reads it (indicators._series_asof: placed by the one cut on another series)
+    import indicators as IND
+    import swings as SW
+    rng3 = random.Random(5)
+    k3 = cal.index("2024-01-02")
+    days3 = cal.dates[k3:k3 + 161]                                   # the last one under way
+    px, rows3 = 40.0, []
+    for j, d in enumerate(days3):
+        drift = rng3.gauss(0, 0.02) if j < 150 else (-0.03 if j < 159 else 0.30)   # a fall that turns the swing down, then the jump that turns it up
+        o = px * (1 + rng3.gauss(0, 0.004)); c = px * (1 + drift)
+        rows3.append({"date": d, "o": o, "h": max(o, c) * (1 + abs(rng3.gauss(0, 0.006))), "l": min(o, c) * (1 - abs(rng3.gauss(0, 0.006))), "c": c, "v": 1})
+        px = c
+    under = days3[-1]
+    seen_ms = (cal.open(under) + 1_800 * XT.NS) // 1_000_000           # half an hour into the session under way: what its data has seen
+    src3 = TL.TapeSource({"S": [(DAY, rows3[:-1]), (FINE, [{"t": cal.open(r_["date"]), "o": r_["o"], "h": r_["o"], "l": r_["o"], "c": r_["o"], "v": 1} for r_ in rows3])]})
+    scands3 = [{"t": span_ms(r_["date"])[0], "tEnd": span_ms(r_["date"])[1], "o": r_["o"], "h": r_["h"], "l": r_["l"], "c": r_["c"]} for r_ in rows3[:-1]]
+    scands3.append({"t": span_ms(under)[0], "tEnd": span_ms(under)[1], "o": rows3[-1]["o"], "h": rows3[-1]["o"] * 1.08, "l": rows3[-1]["o"] * 0.95, "c": rows3[-1]["o"] * 1.01, "forming": True, "seen": seen_ms})   # as the chart serves it: its first half hour
+    wide = XT.size_named(4, "hour")
+    cands3 = []
+    for d in days3[-8:]:
+        for a_, b_ in XT.spans(cal, cal.open(d), cal.close(d), wide, TL.SESSION):
+            cands3.append({"t": a_ // 1_000_000, "tEnd": b_ // 1_000_000, "c": None})
+    cands3 = [c_ for c_ in cands3 if c_["t"] <= seen_ms][:-1] + [dict([c_ for c_ in cands3 if c_["t"] <= seen_ms][-1], forming=True, seen=seen_ms)]
+    _b3, ex3 = split_execution("swturnclwig20:4~xnext_open/next_open")
+
+    def both(chart_, size_, i1_):
+        """(the structure, the turn) on a chart of `chart_` candles: the series' own, or another's larger ones placed by the one cut."""
+        own_ = chart_ is scands3
+        hi_ = len(chart_) - 1 if i1_ is None else i1_
+        sw_ = IND._series_asof(SW.chip, "swingsclwig20", [4], scands3, hi_ if own_ else _c.known_index(scands3, chart_)[hi_])
+        _CACHE.clear()
+        tr_ = chart("S", "swturnclwig20", [4], ex3, chart_, size_, i1_, source=src3, cal=cal, run_res=None if own_ else DAY)
+        return sw_, tr_
+    said3 = []
+    for chart_, size_ in ((scands3, DAY), (cands3, wide)):
+        last_ = len(chart_) - 1
+        sw_, tr_ = both(chart_, size_, None)
+        swb, trb = both(chart_, size_, last_ - 5)
+        tail_ = [v for v in sw_["cols"]["tail"] if v is not None]
+        lvl = lambda m_: tail_[-1] * ((1 - m_["thrLast"]) if sw_["marks"][-1]["dir"] == "up" else (1 + m_["thrLast"]))   # the next turn's level from the running extreme
+        buy_ = [m_ for m_ in tr_["marks"] if m_["t"] == last_ and m_["dir"] == "up"]
+        said3.append((sw_["meta"]["thrLast"], tr_["meta"]["thrLast"], swb["meta"]["thrLast"], trb["meta"]["thrLast"]))
+        chk("ONE CUT FOR EVERY CHART READER - %s: inside the candle under way the structure and the turn say one unit (%s) and one next level (%s), the up-turn at the series' candle that ended before it is the structure's last mark, the turn's buy at the open of the candle under way is in the reply; scrolled back 5 candles, one unit again"
+            % ("on the chart's own candles" if chart_ is scands3 else "on another series' candles", round(sw_["meta"]["thrLast"], 6), round(lvl(sw_["meta"]), 4)),
+            abs(sw_["meta"]["thrLast"] - tr_["meta"]["thrLast"]) < 1e-12 and abs(lvl(sw_["meta"]) - lvl(tr_["meta"])) < 1e-9
+            and sw_["marks"][-1]["dir"] == "up" and len(buy_) == 1 and abs(buy_[0]["v"] - rows3[-1]["o"]) < 1e-9 and any(r_["a"] == last_ and r_["why"] == "open" for r_ in tr_["rects"])
+            and abs(swb["meta"]["thrLast"] - trb["meta"]["thrLast"]) < 1e-12 and abs(swb["meta"]["thrLast"] - sw_["meta"]["thrLast"]) > 1e-9,
+            (sw_["meta"]["thrLast"], tr_["meta"]["thrLast"], swb["meta"]["thrLast"], trb["meta"]["thrLast"], sw_["marks"][-1:], tr_["marks"][-2:]))
+    chk("...one structure, however it is asked: the chart's own candles and another series' say the same unit inside the candle under way", abs(said3[0][0] - said3[1][0]) < 1e-12, said3)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
