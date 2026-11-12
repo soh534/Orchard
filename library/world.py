@@ -781,13 +781,26 @@ class Joined(Matrix):
 def read_ids(M, k):
     """cells_id as an array: name x 2 (uint64), in M's order. A view of a cube whose digests stand: one read at slot k - the difference of two when M
     begins inside the cube, so what lies before M is no part of it; M holding some of the cube's slots (a part of the trading day) reads the stretch from
-    its first to its last, the slots between included, and so can only ask again for a candle it never read, never miss one it did. Any other
-    matrix, or a cube laid before its digests: M's own cells hashed by the same mix, once per slot for this M."""
+    its first to its last, the slots between included, and so can only ask again for a candle it never read, never miss one it did. A matrix
+    read as one (Joined): its pieces' reads composed - a digest is a running sum over slots, so through a slot of the tail it is the settled
+    piece's whole read plus the tail's through that slot, a name the tail lacks reading candles with nothing in them there; each piece's read
+    is its own (a view's from the cube's digests, a built piece's hashed once with it), and a matrix read as one, made for each ask, hashes no
+    cell again. Any other matrix, or a cube laid before its digests: M's own cells hashed by the same mix, once per slot for this M."""
     k = min(int(k), M.m)
     if k <= 0 or not M.n:
         return np.zeros((M.n, 2), dtype=np.uint64)
-    if isinstance(M, Joined) and k <= M.left.m:              # the stretch lies in the first piece: its own read, the same names
-        return read_ids(M.left, k)
+    if isinstance(M, Joined):
+        m1 = M.left.m
+        if k <= m1:                                          # the stretch lies in the first piece: its own read, the same names
+            return read_ids(M.left, k)
+        out = read_ids(M.left, m1).copy()
+        kr = k - m1
+        has = M._rmap >= 0
+        if has.any():
+            out[has] += read_ids(M.right, kr)[M._rmap[has]]
+        if not has.all():
+            out[~has] += _digests(np.full((1, kr, len(M.fields)), np.nan), M.right.starts[:kr], M.fields)[0, -1]
+        return out
     if M._digests is not None:
         lo, hi = (int(M._cols[0]), int(M._cols[k - 1])) if M._cols is not None else (M._off, M._off + k - 1)
         rows = np.arange(M.n) if M._rows is None else M._rows
@@ -1766,6 +1779,15 @@ def _days_of(mx, width, a, b):
     return v0, v1, k0, max(k0 + 1, min(v1, width))
 
 
+def _view_slots(mx, a, b):
+    """THE KEPT CUBE'S SLOTS A VIEW OF IT HOLDS OVER [a, b): those begun in it, the one rule at every size (XT.slots). A slot begun before
+    the stretch is no part of it, however much of it the stretch covers: its cell is the whole candle, so a stretch beginning inside it - a
+    matrix split at a moment inside a candle - would hold what came before that moment again, and what came after it. The slots it touches
+    say whose membership stands for it. -> (w0, w1), w1 >= w0."""
+    w0 = int(np.searchsorted(mx["starts"], a, side="left"))
+    return w0, max(w0, int(np.searchsorted(mx["starts"], b, side="left")))
+
+
 def fit(ds, kind, floor, size, a, b, parts, ids=None):
     """What the matrix of the set at `size` over [a, b) would be, without building it: (names, slots, bytes, view) - the names in the set
     on any trading day the stretch touches, the slots of the one cut, the cube's bytes (a view of the kept cube costs none). `ds`: the
@@ -1778,7 +1800,8 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     _v0, _v1, k0, k1 = _days_of(mx, len(mx["starts"]) if ids is not None else members_of(ds, kind, floor).shape[1], a, b)
     n = len([t for t in ids if t in ds["by_t"]]) if ids is not None else int(members_of(ds, kind, floor)[:, k0:k1].any(axis=1).sum())   # the names in the set on any trading day the stretch touches
     if size == mx["size"]:
-        return n, k1 - k0, 0, True
+        w0, w1 = _view_slots(mx, a, b)
+        return n, w1 - w0, 0, True
     m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
     C = cube(size)                                                             # the universes' cube at this size holding every name whole: a view (the slots' identity the matrix checks itself)
     if C is not None and b <= C["reach"]:
@@ -1838,8 +1861,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow))
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
-        w1 = max(v0, v1)                                                        # the view's days: the kept days the stretch holds - none for an empty stretch (the slice had been forced to a day: the facts table stepped the final candle twice at the first instant after it, 2026-11-03)
-        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][v0:w1], mx["ends"][v0:w1], FIELDS, mx["cube"], rows, v0, member1[:, np.clip(np.arange(v0, w1), k0, k1 - 1) - k0], np.arange(v0, w1), True, digests=mx.get("digests"))
+        w0, w1 = _view_slots(mx, a, b)                                         # the view's slots: the kept cube's begun in the stretch - none for an empty stretch, none begun before it
+        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][w0:w1], mx["ends"][w0:w1], FIELDS, mx["cube"], rows, w0, member1[:, np.clip(np.arange(w0, w1), k0, k1 - 1) - k0], np.arange(w0, w1), True, digests=mx.get("digests"))
     else:
         sl = XT.slots(cal, a, b, size, parts)                         # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
@@ -2773,6 +2796,19 @@ def _rig_selftest():
     J0 = Joined(left, none)
     chk("...a tail holding no slot (the clock before the first candle of the day has begun): the joined matrix is the settled piece",
         J0.m == 3 and np.array_equal(J0.vals("c", 0, 3), left.vals("c", 0, 3), equal_nan=True) and J0.member.shape == (2, 3) and J0.before(int(st4[3]) + 1) == 2, (J0.m, J0.vals("c", 0, 3).tolist()))
+    whole_id = lambda X, k_: _digests(np.stack([X.vals(f, 0, k_, masked=False) for f in X.fields], axis=2), X.starts[:k_], X.fields)[:, -1]
+    same_id = [np.array_equal(read_ids(Joined(left, right), k_), whole_id(J, k_)) for k_ in range(1, 5)]
+    read_ids(Joined(left, right), 4)
+    left.vals = lambda *a_, **k_: (_ for _ in ()).throw(AssertionError("a settled cell read again"))
+    try:
+        again_id, settled_read = read_ids(Joined(left, right), 4), False
+    except AssertionError:
+        again_id, settled_read = None, True
+    finally:
+        del left.vals
+    chk("A READ AS ONE IS ITS PIECES' READS COMPOSED: over a matrix read as one, the identity through every slot is the whole stretch's own (A, which the tail lacks, as candles with nothing in them "
+        "there), and a matrix read as one made again reads no settled cell again (it hashed every cell of the stretch for each one made: a rank over the S&P 500 read as of a moment inside a candle, 0.4 s a name)",
+        all(same_id) and not settled_read and np.array_equal(again_id, whole_id(J, 4)), (same_id, settled_read))
     # THE SLOT UNDER WAY IS KEPT BY THE REPLY IT WAS READ FROM (2026-10-31, 2026-11-01): a stretch reaching past the moment the store's
     # candles are final through is read as the final candles kept under their own key and the rest as far as the market's data reaches,
     # kept by the reply - asked again with the same reply: never read again; with the next: what the store holds then
@@ -2822,6 +2858,10 @@ def _rig_selftest():
         b_v = int(XT.slots(cal, int(ss3[1]), int(se3[1]), hour, EVERY_PART)[2][1])     # three candles into the day not closed
         on_v = matrix(view_v, "sp500", 0.0, hour, a3, b_v, EVERY_PART)
         kept_v = matrix(view_v, "sp500", 0.0, "1D", a3, int(se3[1]), EVERY_PART)
+        kept_z = ds_h["matrix"]["size"]                                    # the size the hand world's cube is laid at
+        mid_v = matrix(ds_h, "full", 0.0, kept_z, a3 + 1, int(se3[1]), EVERY_PART, ids=["A"])
+        mid_last = matrix(ds_h, "full", 0.0, kept_z, int(ss3[1]) + 1, int(se3[1]), EVERY_PART, ids=["A"])
+        fit_mid = fit(ds_h, "full", 0.0, kept_z, a3 + 1, int(se3[1]), EVERY_PART, ids=["A"])
         past_v = matrix(view_v, "sp500", 0.0, hour, int(ss3[1]), b_v, EVERY_PART)
         fit_v = fit(view_v, "sp500", 0.0, hour, a3, b_v, EVERY_PART)
     finally:
@@ -2830,6 +2870,10 @@ def _rig_selftest():
     chk("A STRETCH IN A WORLD AS OF A MOMENT, ENDING ON A DAY NOT CLOSED, ANSWERS (it failed in numpy's words): the world's own days, a slot on the day not closed taking the last it holds; a stretch at the kept size the same; one wholly past its days too; fit says the same",
         on_v.ids == ["A"] and on_v.m == len(XT.slots(cal, a3, b_v, hour, EVERY_PART)) and bool(np.asarray(on_v.member).all()) and on_v.member.shape == (1, on_v.m)
         and kept_v.ids == ["A"] and kept_v.m == 2 and kept_v.member.shape == (1, 2) and past_v.ids == ["A"] and past_v.m == 3 and past_v.member.shape == (1, 3) and fit_v[0] == 1, (on_v.member.shape, kept_v.member.shape, past_v.member.shape, fit_v))
+    chk("A VIEW OF THE KEPT CUBE HOLDS THE SLOTS BEGUN IN ITS STRETCH, AT EVERY SIZE ALIKE: a stretch beginning inside one of its slots holds the slots after it alone, one beginning inside its last "
+        "slot none, as the calendar's slots say, and fit says the same (it held the slot it began inside, whole: a world read as of a moment inside a candle held that candle twice, the second time with what came after the moment)",
+        mid_v.m == 1 and int(mid_v.starts[0]) == int(ss3[1]) and mid_v.m == len(XT.slots(cal, a3 + 1, int(se3[1]), kept_z, EVERY_PART)) and mid_last.m == 0 and fit_mid[1] == 1,
+        (mid_v.m, [XT.wall(int(x)) for x in mid_v.starts], mid_last.m, fit_mid))
     chk("A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): past the data's reach a name's candles are read to the reach the stretch was cut at - the store reads the reply it is the reach of, however many land mid-pass (candles' and candle_store's rigs); a moment before the reach reads to itself, the candle as it stood",
         t1_live == s3 + 3 * 3_600 * XT.NS + 1 and t1_scrub == scrub, (t1_live, s3 + 3 * 3_600 * XT.NS + 1, t1_scrub, scrub))
     c1, c1b, c2 = j1.vals("c", 0, j1.m), j1b.vals("c", 0, j1b.m), j2.vals("c", 0, j2.m)
