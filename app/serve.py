@@ -74,7 +74,7 @@ CHILDREN = (   # THE COMPUTE FAMILIES, ONE TABLE (2026-10-31; their processes a 
     ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
 )
-_NOT_THE_WORK = ("job", "b", "sb", "a", "t0", "t1", "prev", "W", "mixv")   # an ask's moment and its own names: the same work asked at another moment goes where that work's memory is (_work_key)
+_NOT_THE_WORK = ("job", "b", "sb", "a", "t0", "t1", "prev", "W", "mixv", "view")   # an ask's moment, its own names and the shape of its reply: the same work asked at another moment, or drawn as another view of it (a strategy's pane and its chart read one run), goes where that work's memory is (_work_key)
 
 
 def _work_key(path):
@@ -3860,6 +3860,16 @@ def _selftest():
         "forgotten after; a work asked again goes home",
         p_ret != p_beta and p_ret2 == p_ret and grew == ["clustering"] and jobs_in == (p_ret, p_beta) and hp.port_of("j-ret") is None and p_beta_again == p_beta,
         (p_ret, p_beta, p_ret2, grew, jobs_in, p_beta_again))
+    hp3 = _Pool(lambda family: (started.append(family), (9200 + len(started), None))[1], 4)
+    hp3.add("engine", 1, ready=True); hp3.add("engine", 2, ready=True); hp3.add("engine", 3, ready=True)
+    pane_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&W=126&t0=1&t1=2&res=4h&benchmark=QQQ&job=p")
+    chart_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&W=126&t0=1&t1=2&res=4h&benchmark=QQQ&view=chart&job=c")
+    p_pane = hp3.take("engine", pane_w, "j-pane")
+    p_chart = hp3.take("engine", chart_w, "j-chart")
+    p_other = hp3.take("engine", _work_key("/backtest?strategy=mix&name=another&res=4h&view=chart&job=o"), "j-other")
+    chk("A STRATEGY'S PANE AND ITS CHART ARE ONE WORK: asked at once they go to one process, where the runs they both read are made once and kept, and another strategy's chart "
+        "goes to another (the chart had gone to a process that had never read the mix's runs, 5.1 s against the pane's 0.2 s)",
+        pane_w == chart_w and p_chart == p_pane and p_other != p_pane, (pane_w, chart_w, p_pane, p_chart, p_other))
     hp2 = _Pool(lambda family: (started.append(family), (9100 + len(started), None))[1], 3)
     hp2.add("world", 1, ready=True); hp2.add("world", 2, ready=True); hp2.add("world", 3, ready=True)
     taken = [hp2.take("world", "w%d" % k) for k in range(4)]
