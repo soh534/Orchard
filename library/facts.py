@@ -582,6 +582,64 @@ def _selftest():
         value_spec("sma:50(dollars)") and value_spec("close~/~sma:50") and value_spec("close~%~sma:50") and value_spec("rank~usp500(sma:50(dollars))") and value_spec("ret:21")
         and not value_spec("breadth:50~usp500") and not value_spec("macd:12,26,9") and not value_spec("swingsatr:2") and not value_spec("")
         and signed("close~%~sma:50") and signed("ret:21") and signed("sma:50~d") and not signed("sma:50(dollars)") and not signed("close~/~sma:50"))
+    # A LINE'S VALUE AT A SLOT IS MADE FROM ITS CANDLES THROUGH THAT SLOT (the table's own claim, what a decision at a slot may read): every machine at its
+    # usual numbers and every saved line, stepped by the table's maker over the candles cut at a slot, equals the whole stepping through that slot
+    import indicators as I_c
+    import lines as LN_c
+    rng_c = np.random.default_rng(7)
+    sl_c = XT.slots(cal_r, int(st_r[0]), int(st_r[0]) + 640 * S, size_, (True, True, True))
+    st_c = np.array([a_ for a_, _b in sl_c], dtype=np.int64)
+    en_c = np.array([b_ for _a, b_ in sl_c], dtype=np.int64)
+    m_c = len(sl_c)
+    c_c = 50.0 * np.exp(np.cumsum(rng_c.normal(0.0, 0.02, (4, m_c)), axis=1))
+    o_c = c_c * np.exp(rng_c.normal(0.0, 0.005, (4, m_c)))
+    cols_c = {"o": o_c, "h": np.maximum(o_c, c_c) * (1 + rng_c.uniform(0, 0.01, (4, m_c))), "l": np.minimum(o_c, c_c) * (1 - rng_c.uniform(0, 0.01, (4, m_c))),
+              "c": c_c, "v": rng_c.uniform(1e6, 5e6, (4, m_c)), "vw": c_c * (1 + rng_c.normal(0, 0.002, (4, m_c))), "n": rng_c.integers(500, 5000, (4, m_c)).astype(float)}
+    for f_ in cols_c:
+        cols_c[f_][1, 37] = np.nan                                     # a slot with no trade
+        cols_c[f_][2, :90] = np.nan                                    # a name listed late
+    mk_c = W.hand(["A", "B", "C", "D"], st_c, en_c, cols_c, np.ones((4, m_c), dtype=bool), size=size_)
+    whole_m = mk_c(None, "sp500", None, size_, int(st_c[0]), int(en_c[-1]), None)
+    cuts = (1, 40, 91, 200, 201, m_c - 1)
+    specs_c = [k_ + (":" + ",".join(str(p_[1]) for p_ in I_c.PARAMS[k_]) if I_c.PARAMS.get(k_) else "") for k_ in sorted(I_c.REGISTRY)] + [LN_c.usual(k_) for k_ in LN_c.table()]
+    held_c, moved_c, untabled = [], {}, {}
+    for spec_c in specs_c:
+        try:
+            whole_v = stepped_was(whole_m, I_c.resolve(spec_c))[0]
+        except ValueError as ex:
+            untabled[spec_c] = str(ex)[:90]
+            continue
+        bad_k = [k_ for k_ in cuts if not np.array_equal(stepped_was(mk_c(None, "sp500", None, size_, int(st_c[0]), int(st_c[k_]), None), I_c.resolve(spec_c))[0], whole_v[:, :k_], equal_nan=True)]
+        if bad_k:
+            moved_c[spec_c] = bad_k
+        else:
+            held_c.append(spec_c)
+    peek = lambda M_: np.concatenate([np.asarray(M_.vals("c", 1, M_.m, masked=False)), np.full((M_.n, 1), np.nan)], axis=1) if M_.m else np.zeros((M_.n, 0))   # a line that reads the next candle
+    peek_moved = [k_ for k_ in cuts if not np.array_equal(peek(mk_c(None, "sp500", None, size_, int(st_c[0]), int(st_c[k_]), None)), peek(whole_m)[:, :k_], equal_nan=True)]
+    chk("A LINE'S VALUE AT A SLOT IS MADE FROM ITS CANDLES THROUGH THAT SLOT: every machine at its usual numbers and every saved line the table makes (%d), stepped over the candles cut at a slot - "
+        "the first, before a late listing, at it, around a slot with no trade, the last - equals the whole stepping through it, and a line reading the next candle is caught at every cut; those the table refuses have no table form yet (%d)" % (len(held_c), len(untabled)),
+        not moved_c and len(held_c) > 40 and peek_moved == list(cuts), {"moved by a later candle": moved_c, "no table form yet": untabled, "a line reading the next candle, caught at": peek_moved})
+    import breadth as BR_c
+    import rank as RK_c
+    mem_c = np.ones((4, m_c), dtype=bool)
+    mem_c[0, 150:260] = False                                            # a member leaving and coming back
+    mem_c[3, :30] = False                                                # one joining
+    line_c = lambda M_, sp_: stepped_was(M_, I_c.resolve(sp_))[0]
+    rank_w = RK_c._ranks(line_c(whole_m, "sma:50(dollars)"), mem_c)
+    share_w = BR_c.share(line_c(whole_m, "close"), line_c(whole_m, "sma:20"), mem_c)
+    floor_c = float(np.nanmedian(cols_c["c"][0] * cols_c["v"][0]))        # the name's own median dollars: in the floor and out of it over its history
+    floor_w = W.floor_mask(cal_r, st_c, en_c, cols_c["c"][0], cols_c["v"][0], floor_c)
+    kinds_moved = []
+    for k_ in cuts:
+        Mk = mk_c(None, "sp500", None, size_, int(st_c[0]), int(st_c[k_]), None)
+        same_r = np.array_equal(RK_c._ranks(line_c(Mk, "sma:50(dollars)"), mem_c[:, :k_]), rank_w[:, :k_], equal_nan=True)
+        same_b = np.array_equal(BR_c.share(line_c(Mk, "close"), line_c(Mk, "sma:20"), mem_c[:, :k_]), share_w[:k_], equal_nan=True)
+        same_f = np.array_equal(W.floor_mask(cal_r, st_c[:k_], en_c[:k_], cols_c["c"][0][:k_], cols_c["v"][0][:k_], floor_c), floor_w[:k_])
+        if not (same_r and same_b and same_f):
+            kinds_moved.append((k_, {"rank": same_r, "breadth": same_b, "the liquidity floor": same_f}))
+    chk("...A RANK, A BREADTH AND THE LIQUIDITY FLOOR OF MEMBERSHIP the same: each made from what the slot's members stood at through it - a member leaving and coming back, one joining - "
+        "equals the whole history's through the cut (the floor both ways: a name in and out of it over the history)",
+        not kinds_moved and bool(floor_w.any()) and not bool(floor_w.all()), {"moved": kinds_moved, "floor in": int(floor_w.sum()), "of": len(floor_w)})
     print("RESULT:", "ALL PASS" if not fails else "FAIL")
     return not fails
 
