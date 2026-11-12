@@ -22,6 +22,7 @@
   const days = (k0, k1, res) => ({ a: _calT.pre[Math.max(0, k0)], b: k1 >= dates.length - 1 ? "live" : _calT.post[k1], period: null, ...(res ? { res } : {}) });   // a window of trading days k0..k1 as two moments (the rig's worlds are written by their days; the newest day reads live)
   const periodBtn = name => [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === name);
   const slots = () => { const W = drawn(); return W ? W.b - W.a + 1 : null; };   // how many slots the chart shows
+  const viewSlots = async () => { const v = viewAsk(); if (!v) { return null; } const d = await fetch("/window?res=" + view.res + "&eth=" + ethSrv() + "&ticker=" + encodeURIComponent(selectedTicker || "") + "&a=" + v.a + "&b=" + v.b).then(x => x.json()); return d.n; };   // the slots the view holds, counted by the server (THE WINDOW KEEPS NO COUNT: the page keeps none)
   const winQ = (d0, d1) => "&t0=" + _calT.pre[_dayIdx.get(d0)] + "&t1=" + _calT.post[_dayIdx.get(d1)];   // a series' stretch in moments, from the first trading day's start to the last one's end (the page asks in moments, 2026-10-11)
   const lenIs = name => !taskLayer().tasks.window && view.period === periodBtn(name).dataset.back && /\d+ candles/.test(range());   // the period pressed (by its button's name) is the window's, its candles drawn and counted in the readout - once the press's own window ask has landed (2026-11-10: a period left by a step before met it while the press's reply was on its way, and that reply then moved a later window back)
   const lastDrawnMs = () => { const W = drawn(); return W && W.bv.n && W.b >= 0 ? slotMs(W.bv, Math.min(W.bv.n - 1, W.b))[1] : null; };   // the end of the last drawn candle, a moment
@@ -4042,15 +4043,15 @@
         const same = async (u, r) => (await uW(r)).a === u.a;                 // the newest slot is still the one it was: a forward landing is judged live only then (a minute can tick between two presses)
         const reach = async () => N - await tail(size);                       // the candles a live window of N slots draws: the slots the data has reached
         const uA = await uW(size);                                           // THE ARROWS KEEP THE WINDOW'S SLOT COUNT (2026-10-14): a page back lays N slots, all settled and drawn; a page forward lays N from there - through the newest slot again, live
-        await stepChart(-1); await landed(); const l1 = slots(), w1 = _winN, p1 = view.b;
-        await stepChart(1); await landed(); const l2 = slots(), w2 = _winN, s2 = await same(uA, size), r2 = await reach();
+        await stepChart(-1); await landed(); const l1 = slots(), w1 = await viewSlots(), p1 = view.b;
+        await stepChart(1); await landed(); const l2 = slots(), w2 = await viewSlots(), s2 = await same(uA, size), r2 = await reach();
         if (p1 === "live" || w1 !== N || l1 !== N || w2 !== N || (s2 && (view.b !== "live" || l2 !== r2))) { bad.push(size + ": the arrows (a page) - back live=" + (p1 === "live") + " slots " + w1 + " drawn " + l1 + "; forward live=" + (view.b === "live") + " slots " + w2 + " drawn " + l2 + " of " + r2 + (s2 ? "" : " (the newest slot moved meanwhile)")); }
         $("stepAmt").value = "5D";                                            // A STRIDE of the calendar's units moves the window's end moment by them, keeping its place inside its slot: back then forward returns to live (while the newest slot is still the same one); a stride that ends inside the newest slot leaves the window live (five trading days back from the 13th at 1M is still October)
         const u1 = await uW("1D"), u6 = await fetch("/window?res=1D&n=6&end=live&eth=0").then(x => x.json()), uS = await uW(size);
         const S5 = u6.a + (u1.now - u1.a);                                    // the moment five trading days before the latest traded one, at the same elapsed time of its trading day
         const stays = S5 > uS.a;                                              // it lies inside the newest slot of this size: the window stays live
-        await stepChart(-1); await landed(); const l3 = slots(), w3 = _winN, left = view.b !== "live", r3 = left ? N : await reach();
-        await stepChart(1); await landed(); const l4 = slots(), w4 = _winN, s4 = await same(uS, size), r4 = await reach();
+        await stepChart(-1); await landed(); const l3 = slots(), w3 = await viewSlots(), left = view.b !== "live", r3 = left ? N : await reach();
+        await stepChart(1); await landed(); const l4 = slots(), w4 = await viewSlots(), s4 = await same(uS, size), r4 = await reach();
         if (left === stays || w3 !== N || l3 !== r3 || w4 !== N || (s4 && (view.b !== "live" || l4 !== r4))) { bad.push(size + ": a stride of five trading days back from a live window - left live=" + left + " (the rule says " + !stays + ") slots " + w3 + " drawn " + l3 + " of " + r3 + "; forward live again=" + (view.b === "live") + " slots " + w4 + " drawn " + l4 + " of " + r4 + (s4 ? "" : " (the newest slot moved meanwhile)")); }
         $("stepAmt").value = "page";
         const r = box(), want = Math.round(n0 * 0.82);
@@ -7684,7 +7685,7 @@
       _panelList = "trades"; _dockFocusPanel = "strategy"; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-t0]")], row = rows[rows.length - 1];
-      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = _slotsShown(), navTop0 = _navBack[_navBack.length - 1], vBefore = JSON.stringify(view);
+      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = await viewSlots(), navTop0 = _navBack[_navBack.length - 1], vBefore = JSON.stringify(view);
       sc.scrollTop = 200; const sc0 = sc.scrollTop;
       row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       await until(() => JSON.stringify(view) !== vBefore, 15000); await settled();
@@ -7698,6 +7699,58 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
+  });
+
+  // THE WINDOW KEEPS NO COUNT: the fact is the view {a, b, res}; a trade click asks the server for the view moved to stand around the trade, as many slots of
+  // the view's size as it holds - after a period press (with the bar size locked, a period whose own size is the view's and one whose is not), after a window
+  // restored as a saved view restores it, after a strategy loaded; the candle size free and locked
+  await step("a trade click keeps the view's width: after a period press, a restored window and a loaded strategy, the size free and locked, the click lays as many slots of the view's size as the view held", async () => {
+    let ok = false, note = "";
+    const wasList = _panelList, wasSk = $("strategy").value, wasRight = _dockFocusPanel, tkWas = selectedTicker, chartWas = _dockOpen.chart, lockWas = barLock;
+    const seen = [];
+    try {
+      if (!panelOpen) { click($("dockStrat")); }
+      _dockOpen.chart = true; selectedTicker = ID.AAPL; paint();
+      const lock = on => { if (barLock !== on) { click($("barLockBtn")); flush(); } };
+      const press = async name => { click(periodBtn(name)); await until(() => lenIs(name), 60000); await settled(); };
+      const load = async () => {                                     // the strategy loaded afresh: its list is the trades (in -> out rows)
+        $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        _panelList = "trades"; _dockFocusPanel = "strategy"; paint();
+        await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
+      };
+      const clickOne = async label => {                             // a trade from the list's middle: years back, its window drawn whole
+        const rows = [...document.querySelectorAll("#tradesList .trow[data-t0]")], row = rows[Math.floor(rows.length / 2)];
+        const before = await viewSlots(), resB = view.res, vBefore = JSON.stringify(view);
+        row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
+        await until(() => JSON.stringify(view) !== vBefore, 15000); await settled();
+        const after = await viewSlots(), shown = slots();
+        seen.push(label + " " + before + "->" + after + " shown " + shown + " (" + resB + (view.res !== resB ? "->" + view.res : "") + ")");
+        const good = before != null && before > 1 && after === before && shown === before && view.res === resB;
+        navBack(); await settled();
+        return good;
+      };
+      const outs = [];
+      for (const locked of [false, true]) {
+        lock(locked);
+        if (locked) { setView({ res: "1D" }, true); paint(); await settled(); }
+        await load();
+        outs.push(await clickOne((locked ? "locked" : "free") + ", the strategy loaded:"));
+        for (const per of locked ? ["2D", "6M"] : ["6M"]) {           // locked at 1D: 2D's own size is the view's, 6M's (a month) is not
+          await press(per);
+          outs.push(await clickOne((locked ? "locked" : "free") + ", " + per + " pressed:"));
+        }
+        await press("6M"); const kept = { a: view.a, b: view.b, res: view.res, period: view.period };
+        await press("1Y");                                            // another period between
+        setView({ ...kept, boot: false }, true); paint(); await settled();   // restored as a saved view restores it: set, nothing asked
+        outs.push(await clickOne((locked ? "locked" : "free") + ", 6M restored:"));
+      }
+      const both = await fetch("/window?res=1D&eth=0&ticker=" + encodeURIComponent(ID.AAPL) + "&around=" + (Date.now() - 400 * 86400e3) + "&n=5&a=" + (Date.now() - 900 * 86400e3) + "&b=live").then(x => x.json());   // a count and a view: one of them
+      ok = outs.length === 7 && outs.every(Boolean) && !!both.error;
+      note = seen.join(" · ") + " · a count and a view named at once: " + (both.error ? "refused" : "laid");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + seen.join(" · "); }
+    finally { if (barLock !== lockWas) { click($("barLockBtn")); flush(); } _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
+    log(ok, "a trade click keeps the view's width: after a period press, a restored window and a loaded strategy, the size free and locked, the click lays as many slots of the view's size as the view held", note);
   });
 
   // through the same request the panel makes, for a name whose first bar lies inside the window.
