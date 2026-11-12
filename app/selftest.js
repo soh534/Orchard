@@ -8840,7 +8840,7 @@
   });
 
   // THE RING (2026-10-27; no mark since 2026-10-28): the page posts the frame it shows once the picture settles; the server lists it for this browser and hands it back whole.
-  await step("the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole", async () => {
+  await step("the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole; the page's first frame carries its open", async () => {
     let ok = false, note = "";
     try {
       const drawnMap = await until(() => $("map").querySelectorAll("rect").length > 50, 180000);   // a picture worth recording: the treemap's boxes drawn (the step runs first under --only, while the boot's asks are still in flight)
@@ -8864,10 +8864,14 @@
       const panesOk = !!f && shown.length > 0 && shown.every(id => typeof f.panes[id] === "string" && f.panes[id].startsWith("<svg")) && shapes.every(([, a, b]) => a === b);
       const ctlOk = !!f && f.controls.sizeMetric === $("sizeMetric").value && Object.keys(f.controls).length > 50 && f.browser === _ringId && Array.isArray(f.asks) && Array.isArray(f.errors);
       const me = ((await fetch("/ring").then(r => r.json())).browsers || {})[_ringId];
-      ok = drawnMap && panesOk && ctlOk && !!me && me.frames >= 1 && shapes.some(([, a]) => a > 50);
-      note = "map drawn=" + drawnMap + " · frame " + (fr ? fr.name + " (" + fr.size + " B gz, " + (f.t - t0r) + " ms after the change by the page's clock)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b]) => id + " rects served/now " + a + "/" + b + " (" + ((f && f.panes[id]) || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · browser record: " + JSON.stringify(me);
+      const mine = ((await fetch("/ring?browser=" + _ringId).then(r => r.json())).frames || []).filter(x => x.page === _pageId);   // A PAGE'S OPEN IS IN ITS FIRST FRAME: the browser's own record of it, its moments in order
+      const first = mine.length ? await fetch("/ring?browser=" + _ringId + "&frame=" + encodeURIComponent(mine[0].name)).then(r => r.json()) : null;
+      const op = first && first.open;
+      const openOk = !!op && op.began <= op.request && op.request <= op.replied && op.began <= op.script && (op.unload === null || (op.began <= op.unload[0] && op.unload[0] <= op.unload[1]));
+      ok = drawnMap && panesOk && ctlOk && !!me && me.frames >= 1 && shapes.some(([, a]) => a > 50) && openOk;
+      note = "its open in its first frame " + (op ? JSON.stringify(op) : "NONE (" + (first ? "the first frame carries none" : "no frame of this page") + ")") + " · map drawn=" + drawnMap + " · frame " + (fr ? fr.name + " (" + fr.size + " B gz, " + (f.t - t0r) + " ms after the change by the page's clock)" : "NEVER LISTED") + " · panes " + shapes.map(([id, a, b]) => id + " rects served/now " + a + "/" + b + " (" + ((f && f.panes[id]) || "").length + " chars)").join(", ") + " · controls " + (f ? Object.keys(f.controls).length : 0) + " · asks " + (f ? f.asks.length : "-") + " · errors " + (f ? f.errors.length : "-") + " · browser record: " + JSON.stringify(me);
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
-    log(ok, "the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole", note);
+    log(ok, "the ring: a settled picture posts itself as a frame, and the server lists it for this browser and hands it back whole; the page's first frame carries its open", note);
   });
 
   // THE VIDEO RING (2026-10-28): a recorder's segment posts, lists with its clock skew and reads back whole; a bad name is refused.

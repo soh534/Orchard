@@ -9566,13 +9566,15 @@ function ringFrame() {
     selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes, perf: { frames: PERF.frames.splice(0), long: PERF.long.splice(0), ring: PERF.ring.splice(0) } };   // what the page cost since the frame before (core.js PERF)
 }
 function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.text.chips, f.text.panes, f.selected, f.view, f.dock, f.cursor, f.scroll, f.blocks]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
-const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ringPosted = 0;
+const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ringPosted = 0, _ringOpened = false;
 function ringPost() {                              // a frame now, posted unless it is the picture posted last -> the frame, or null
   const t0 = performance.now();
   const f = ringFrame(), hsh = _ringHash(f);
   f.perf.ring.push({ t: Date.now(), ms: Math.round(performance.now() - t0), kb: Math.round(Object.values(f.panes).reduce((s, x) => s + x.length, 0) / 1000) });
   if (hsh === _ringLast) { PERF.frames.unshift(...f.perf.frames); PERF.long.unshift(...f.perf.long); PERF.ring.unshift(...f.perf.ring); return null; }   // no frame goes: what it would have carried waits for the next
-  _ringLast = hsh; _ringQ.push(f);
+  _ringLast = hsh;
+  if (!_ringOpened) { _ringOpened = true; f.open = pageOpen(); }   // THE PAGE'S OPEN rides its first frame (core.js pageOpen)
+  _ringQ.push(f);
   if (_ringQ.length > 20) { _ringQ.shift(); }      // the wire behind: the oldest frame yields
   if (!_ringBusy) { _ringDrain(); }
   return f;
