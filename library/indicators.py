@@ -1209,14 +1209,36 @@ class _SAME:
         return x
 
 
-class DIFF:
-    """A LINE'S CHANGE PER CANDLE, k times (the ~d chain - the derivative chip): each value minus the one before it, None where either is
-    not known (the chart's _diff, candle by candle) - so the engine reads the change the chart draws (2026-10-16: it read the line itself)."""
-    def __init__(self, inner, k):
-        self.inner, self.k, self.last = inner, k, [None] * k
+LINE = "value"                                             # THE OUTPUT OF A MACHINE OF ONE LINE: its name inside, never written (fact_text leaves a bare output out)
+
+
+class One:
+    """A MACHINE OF ONE OUTPUT, as the registry declares it: the line's machine, its value yielded under LINE - so every machine the builder
+    makes yields {output: value}, and no reader asks how many there are."""
+    def __init__(self, m):
+        self.m = m
 
     def copy(self):
-        o = DIFF(self.inner.copy(), self.k)
+        return One(self.m.copy())
+
+    def step(self, x):
+        return {LINE: self.m.step(x)}
+
+
+def _one(make):
+    """A registry entry's machine of one output (One)."""
+    return lambda ps: One(make(ps))
+
+
+class DIFF:
+    """A LINE'S CHANGE PER CANDLE, k times (the ~d chain - the derivative chip): each value minus the one before it, None where either is
+    not known (the chart's _diff, candle by candle) - so the engine reads the change the chart draws (2026-10-16: it read the line itself).
+    Every output of the machine it changes, by name."""
+    def __init__(self, inner, k, outs):
+        self.inner, self.k, self.outs, self.last = inner, k, tuple(outs), [None] * k
+
+    def copy(self):
+        o = DIFF(self.inner.copy(), self.k, self.outs)
         o.last = list(self.last)
         return o
 
@@ -1224,10 +1246,7 @@ class DIFF:
         v = self.inner.step(x)
         for j in range(self.k):
             p, self.last[j] = self.last[j], v
-            if isinstance(v, dict):
-                v = {key: (v[key] - p[key]) if (p is not None and v.get(key) is not None and p.get(key) is not None) else None for key in v}
-            else:
-                v = (v - p) if (v is not None and p is not None) else None
+            v = {key: (v[key] - p[key]) if (p is not None and v[key] is not None and p[key] is not None) else None for key in self.outs}
         return v
 
 
@@ -1235,15 +1254,14 @@ class OF_LINE:
     """AN INDICATOR OF ANOTHER LINE (SMA 20 of ATR 14, of volume, of dollar volume): the source line's machine fed the
     closed candle, its value fed to the indicator's machine in the same step - so the value at a candle is what was known at its close,
     whatever the line measures (built by machine(), the one builder)."""
-    def __init__(self, outer, inner, inner_kind, col):
-        self.outer, self.inner, self.inner_kind, self.col = outer, inner, inner_kind, col
+    def __init__(self, outer, inner, inner_kind, out):
+        self.outer, self.inner, self.inner_kind, self.out = outer, inner, inner_kind, out
 
     def copy(self):
-        return OF_LINE(self.outer.copy(), self.inner.copy(), self.inner_kind, self.col)
+        return OF_LINE(self.outer.copy(), self.inner.copy(), self.inner_kind, self.out)
 
     def step(self, bar):
-        v = _feed(self.inner, self.inner_kind, bar)
-        return self.outer.step(v.get(self.col) if isinstance(v, dict) else v)
+        return self.outer.step(_feed(self.inner, self.inner_kind, bar)[self.out])
 
 
 PARAMS = {
@@ -1256,60 +1274,60 @@ PARAMS = {
     "rspy": [("roll bars", 21, 0)], "rbeta": [("roll bars", 21, 0)], "rsec": [("roll bars", 21, 0)], "rsub": [("roll bars", 21, 0)],   # 0 = the ratio (rspy:0), chosen by the page's mode box: its box asks at least 1
 }
 REGISTRY = {
-    "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
+    "ema":   (_one(lambda ps: EMA(int(ps[0]))), "c", (LINE,), LINE),
     "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
-                 lambda ps: tuple(str(p) for p in spectrum_periods(int(ps[0])))),   # the EMA spectrum: param = MAX period; fan keys follow the params (a callable fan, resolved at emission)
-    "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo")),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
-    "sma":   (lambda ps: SMA(int(ps[0])), "c", None),
-    "boll":  (lambda ps: BOLL(int(ps[0]), float(ps[1]) if len(ps) > 1 else 2.0), "c", ("mid", "up", "lo")),   # Bollinger bands: the window, then the width in sigmas (20, 2 by convention)
-    "wma":   (lambda ps: WMA(int(ps[0])), "c", None),
-    "hull":  (lambda ps: HULL(int(ps[0])), "c", None),
-    "kama":  (lambda ps: KAMA(int(ps[0])), "c", None),
-    "rsi":   (lambda ps: RSI(int(ps[0])), "c", None),
-    "crsi":  (lambda ps: CRSI(int(ps[0]) if ps else 3, int(ps[1]) if len(ps) > 1 else 2, int(ps[2]) if len(ps) > 2 else 100), "c", None),   # Connors RSI: crsi (3, 2, 100) or crsi:p1,p2,look
-    "atr":   (lambda ps: ATR(int(ps[0])), "bar", None),
-    "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
-    "rvwap": (lambda ps: RVWAP(), "bar", None),
-    "chop":  (lambda ps: CHOP(int(ps[0])), "bar", None),
-    "adx":   (lambda ps: ADX(int(ps[0])), "bar", None),
-    "rangepct": (lambda ps: RANGEPCT(int(ps[0])), "bar", None),
-    "dvol":  (lambda ps: DVOL(int(ps[0])), "bar", None),
-    "wiggle": (lambda ps: WIGGLE(), "bar", None),
-    "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
-    "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
-    "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist")),
-    "frate": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), False), "bar", ("line", "sig", "hist")),
-    "effort": (lambda ps: EFFORT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
-    "effpct": (lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
-    "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
-    "close": (lambda ps: CLOSE(), "c", None),
-    "ret":   (lambda ps: RET(int(ps[0])), "c", None),         # the return over the last n candles (2026-10-21)
-    "sum":   (lambda ps: SUM(int(ps[0])), "c", None),         # the sum over the last n candles of a line (2026-10-21): sum:21(dollars)
-    "lag":   (lambda ps: LAG(int(ps[0])), "c", None),         # a line n candles ago (2026-11-04)
-    "ln":    (lambda ps: LN(), "c", None),                    # the log of a line (2026-11-04)
-    "std":   (lambda ps: STD(int(ps[0])), "c", None),         # the spread of a line over its last n candles (2026-11-04)
-    "open": (lambda ps: PART("o"), "bar", None),            # the candle's own open, high and low as lines (2026-10-16)
-    "high": (lambda ps: PART("h"), "bar", None),
-    "low": (lambda ps: PART("l"), "bar", None),
-    "volume": (lambda ps: VOLUME(), "bar", None),           # the chart's own volume as a line
-    "ibs": (lambda ps: IBS(), "bar", None),                 # internal bar strength: where each candle closed in its range
-    "dollars": (lambda ps: DOLLARS(), "bar", None),         # the chart's own dollar volume as a line
-    "flow": (lambda ps: FLOW(), "bar", None),               # the candle's money flow in dollars (2026-11-02): net flow over n candles = sum:n(flow)
-    "kalman": (lambda ps: KALMAN(int(ps[0])), "c", None),
-    "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
-    "vwema": (lambda ps: VWEMA(int(ps[0])), "bar", None),
-    "nvwap": (lambda ps: NVWAP(), "bar", None),
-    "beta":  (lambda ps: BETA(int(ps[0])), "bar", None),
-    "rspy":  (lambda ps: RESID("rspy", int(ps[0]) if ps else 0), "bar", None),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
-    "rbeta": (lambda ps: RESID("rbeta", int(ps[0]) if ps else 0), "bar", None),
-    "rsec":  (lambda ps: RESID("rsec", int(ps[0]) if ps else 0), "bar", None),
-    "rsub":  (lambda ps: RESID("rsub", int(ps[0]) if ps else 0), "bar", None),
-    "secavg": (lambda ps: LEVEL(), "bar", None),
-    "subavg": (lambda ps: LEVEL(), "bar", None),
-    "secspy": (lambda ps: CHAIN(), "bar", None),
-    "subsec": (lambda ps: CHAIN(), "bar", None),
-    "streak": (lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0), "bar", None),   # streak:n,tol,net
-    "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
+                 lambda ps: tuple(str(p) for p in spectrum_periods(int(ps[0]))), None),   # the EMA spectrum: param = MAX period; fan keys follow the params (a callable fan, resolved at emission)
+    "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo"), None),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
+    "sma":   (_one(lambda ps: SMA(int(ps[0]))), "c", (LINE,), LINE),
+    "boll":  (lambda ps: BOLL(int(ps[0]), float(ps[1]) if len(ps) > 1 else 2.0), "c", ("mid", "up", "lo"), None),   # Bollinger bands: the window, then the width in sigmas (20, 2 by convention)
+    "wma":   (_one(lambda ps: WMA(int(ps[0]))), "c", (LINE,), LINE),
+    "hull":  (_one(lambda ps: HULL(int(ps[0]))), "c", (LINE,), LINE),
+    "kama":  (_one(lambda ps: KAMA(int(ps[0]))), "c", (LINE,), LINE),
+    "rsi":   (_one(lambda ps: RSI(int(ps[0]))), "c", (LINE,), LINE),
+    "crsi":  (_one(lambda ps: CRSI(int(ps[0]) if ps else 3, int(ps[1]) if len(ps) > 1 else 2, int(ps[2]) if len(ps) > 2 else 100)), "c", (LINE,), LINE),   # Connors RSI: crsi (3, 2, 100) or crsi:p1,p2,look
+    "atr":   (_one(lambda ps: ATR(int(ps[0]))), "bar", (LINE,), LINE),
+    "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist"), None),
+    "rvwap": (_one(lambda ps: RVWAP()), "bar", (LINE,), LINE),
+    "chop":  (_one(lambda ps: CHOP(int(ps[0]))), "bar", (LINE,), LINE),
+    "adx":   (_one(lambda ps: ADX(int(ps[0]))), "bar", (LINE,), LINE),
+    "rangepct": (_one(lambda ps: RANGEPCT(int(ps[0]))), "bar", (LINE,), LINE),
+    "dvol":  (_one(lambda ps: DVOL(int(ps[0]))), "bar", (LINE,), LINE),
+    "wiggle": (_one(lambda ps: WIGGLE()), "bar", (LINE,), LINE),
+    "cmf":   (_one(lambda ps: CMF(int(ps[0]))), "bar", (LINE,), LINE),
+    "cmffine": (_one(lambda ps: CMFFINE(int(ps[0]))), "bar", (LINE,), LINE),
+    "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist"), None),
+    "frate": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), False), "bar", ("line", "sig", "hist"), None),
+    "effort": (_one(lambda ps: EFFORT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0)), "bar", (LINE,), LINE),
+    "effpct": (_one(lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0)), "bar", (LINE,), LINE),
+    "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot"), None),
+    "close": (_one(lambda ps: CLOSE()), "c", (LINE,), LINE),
+    "ret":   (_one(lambda ps: RET(int(ps[0]))), "c", (LINE,), LINE),         # the return over the last n candles (2026-10-21)
+    "sum":   (_one(lambda ps: SUM(int(ps[0]))), "c", (LINE,), LINE),         # the sum over the last n candles of a line (2026-10-21): sum:21(dollars)
+    "lag":   (_one(lambda ps: LAG(int(ps[0]))), "c", (LINE,), LINE),         # a line n candles ago (2026-11-04)
+    "ln":    (_one(lambda ps: LN()), "c", (LINE,), LINE),                    # the log of a line (2026-11-04)
+    "std":   (_one(lambda ps: STD(int(ps[0]))), "c", (LINE,), LINE),         # the spread of a line over its last n candles (2026-11-04)
+    "open": (_one(lambda ps: PART("o")), "bar", (LINE,), LINE),            # the candle's own open, high and low as lines (2026-10-16)
+    "high": (_one(lambda ps: PART("h")), "bar", (LINE,), LINE),
+    "low": (_one(lambda ps: PART("l")), "bar", (LINE,), LINE),
+    "volume": (_one(lambda ps: VOLUME()), "bar", (LINE,), LINE),           # the chart's own volume as a line
+    "ibs": (_one(lambda ps: IBS()), "bar", (LINE,), LINE),                 # internal bar strength: where each candle closed in its range
+    "dollars": (_one(lambda ps: DOLLARS()), "bar", (LINE,), LINE),         # the chart's own dollar volume as a line
+    "flow": (_one(lambda ps: FLOW()), "bar", (LINE,), LINE),               # the candle's money flow in dollars (2026-11-02): net flow over n candles = sum:n(flow)
+    "kalman": (_one(lambda ps: KALMAN(int(ps[0]))), "c", (LINE,), LINE),
+    "poly":  (_one(lambda ps: POLY(int(ps[0]))), "c", (LINE,), LINE),
+    "vwema": (_one(lambda ps: VWEMA(int(ps[0]))), "bar", (LINE,), LINE),
+    "nvwap": (_one(lambda ps: NVWAP()), "bar", (LINE,), LINE),
+    "beta":  (_one(lambda ps: BETA(int(ps[0]))), "bar", (LINE,), LINE),
+    "rspy":  (_one(lambda ps: RESID("rspy", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
+    "rbeta": (_one(lambda ps: RESID("rbeta", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),
+    "rsec":  (_one(lambda ps: RESID("rsec", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),
+    "rsub":  (_one(lambda ps: RESID("rsub", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),
+    "secavg": (_one(lambda ps: LEVEL()), "bar", (LINE,), LINE),
+    "subavg": (_one(lambda ps: LEVEL()), "bar", (LINE,), LINE),
+    "secspy": (_one(lambda ps: CHAIN()), "bar", (LINE,), LINE),
+    "subsec": (_one(lambda ps: CHAIN()), "bar", (LINE,), LINE),
+    "streak": (_one(lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0)), "bar", (LINE,), LINE),   # streak:n,tol,net
+    "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth"), None),                                          # impact:gapless
 }
 _NAME = re.compile(r"[a-z][a-z0-9]*")                  # an indicator's name: a letter, then letters or digits (a wiggle window: swingswig63)
 _SPEC = re.compile(r"^(%s)(?::([0-9.,]+))?$" % _NAME.pattern)   # name or name:params - params decimal or not (swingsatr:2.5); none at all (rvwap, wiggle)
@@ -1553,10 +1571,7 @@ class RATIO:
         return RATIO(self.a.copy(), self.a_kind, self.a_col, self.b.copy(), self.b_kind, self.b_col, self.dist)
 
     def step(self, bar):
-        va, vb = _feed(self.a, self.a_kind, bar), _feed(self.b, self.b_kind, bar)
-        va = va.get(self.a_col) if isinstance(va, dict) else va
-        vb = vb.get(self.b_col) if isinstance(vb, dict) else vb
-        return two_lines(va, vb, self.dist)
+        return {LINE: two_lines(_feed(self.a, self.a_kind, bar)[self.a_col], _feed(self.b, self.b_kind, bar)[self.b_col], self.dist)}
 _OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9:hist)
 
 
@@ -1689,12 +1704,12 @@ def machine(spec):
     indicator's (OF_LINE): only an indicator that reads one series takes a source line, and the line must have its own candle-by-candle
     machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise. '~d' alone is a line's change as a machine over it (split_ratio's chain)."""
     if spec == "~d":
-        return DIFF(_SAME(), 1), "c", None
+        return DIFF(One(_SAME()), 1, (LINE,)), "c", (LINE,), LINE
     spec = _named(spec)
     core, nd = split_deriv(spec)
     if nd:                                                       # a change per candle: the line's machine, differenced as it steps
-        m_, kind_, fan_ = machine(core)
-        return DIFF(m_, nd), kind_, fan_
+        m_, kind_, outs_, bare_ = machine(core)
+        return DIFF(m_, nd, outs_), kind_, outs_, bare_
     r = split_ratio(spec)
     if r is not None and not r[0]:                               # A RATIO OF TWO LINES (2026-10-20, one builder): each side's machine, divided as they step
         sides = []
@@ -1703,26 +1718,22 @@ def machine(spec):
             line, col = m_.group(1), m_.group(2)
             if split_source(line)[2] or securities(line) != {None}:
                 raise ValueError("a ratio's sides live where the ratio is read: %s carries a source of its own" % spoken(line))
-            sm, skind, sfan = machine(line)
-            if sfan and col not in sfan:
-                raise ValueError("%s draws several lines (%s): name one" % (spoken(line), ", ".join(sfan)))
-            if not sfan and col is not None:
-                raise ValueError("%s draws one line, not %r" % (spoken(line), col))
-            sides += [sm, skind, col]
-        return RATIO(*sides, dist=ratio_sep(spec) == DIST_SEP), "bar", None
+            sm, skind, souts, sbare = machine(line)
+            sides += [sm, skind, _pick(line, souts, sbare, col)]
+        return RATIO(*sides, dist=ratio_sep(spec) == DIST_SEP), "bar", (LINE,), LINE
     outer, inner = split_of(spec)
     name, ps = parse_spec(outer)
     if name not in REGISTRY:
         raise ValueError("%s has no candle-by-candle machine" % spoken(outer))
-    ctor, kind, fan = REGISTRY[name]
-    fan = fan(ps) if callable(fan) else fan
+    ctor, kind, outs, bare = REGISTRY[name]
+    outs = outs(ps) if callable(outs) else outs
     if inner is None:
-        return ctor(ps), kind, fan
+        return ctor(ps), kind, outs, bare
     if kind != "c":
         raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % spoken(outer))
     if split_ratio(inner) is not None:                           # an indicator of a ratio: the ratio's machine feeds it
-        im, ikind, _f = machine(inner)
-        return OF_LINE(ctor(ps), im, ikind, None), "bar", fan
+        im, ikind, _io, ibare = machine(inner)
+        return OF_LINE(ctor(ps), im, ikind, ibare), "bar", outs, bare
     m_ = _OPERAND.match(inner.strip())
     line, col = m_.group(1), m_.group(2)
     if split_source(line)[2] or securities(line) != {None}:
@@ -1732,12 +1743,46 @@ def machine(spec):
         raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % spoken(line))
     if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
         raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
-    im, ikind, ifan = machine(line)
-    if ifan and col not in ifan:
-        raise ValueError("%s draws several lines (%s): name one" % (spoken(line), ", ".join(ifan)))
-    if not ifan and col is not None:
-        raise ValueError("%s draws one line, not %r" % (spoken(line), col))
-    return OF_LINE(ctor(ps), im, ikind, col), "bar", fan
+    im, ikind, iouts, ibare = machine(line)
+    return OF_LINE(ctor(ps), im, ikind, _pick(line, iouts, ibare, col)), "bar", outs, bare
+
+
+def _pick(spec, outs, bare, named):
+    """THE OUTPUT A FACT READS of a machine (its outputs, the one it declares bare): the one it names, or the bare one where it names none -
+    refused by name where it names none of a machine that declares no bare one, names one the machine has not, or spells out the bare one
+    (a fact has one spelling: 'sma:20', never its inner name written out)."""
+    if named is None:
+        if bare is None:
+            raise ValueError("%s draws several lines (%s): name one" % (spoken(spec), ", ".join(outs)))
+        return bare
+    if named == bare or named not in outs:
+        raise ValueError("%s draws no line %r" % (spoken(spec), named))
+    return named
+
+
+def fact(text):
+    """A FACT'S TEXT -> (its machine's spec, its output): the one reader, fact_text its inverse. Inside, a fact is that pair and nothing else;
+    its text exists only at the edges (the wire, a saved strategy, a kept key's text, the page)."""
+    m_ = _OPERAND.match(text)
+    spec, named = m_.group(1), m_.group(2)
+    _m, _k, outs, bare = machine(spec)
+    out = _pick(spec, outs, bare, named)
+    if fact_text(spec, out) != text:                                    # A FACT HAS ONE SPELLING: a text the writer would not write names nothing, so no key is made from a second one
+        raise ValueError("%r is written %r" % (text, fact_text(spec, out)))
+    return spec, out
+
+
+def fact_text(spec, out):
+    """A FACT'S ONE SPELLING (the writer, fact's inverse): the spec alone for the output its machine declares bare, the spec and the output
+    otherwise ('sma:20', 'macd:12,26,9:sig')."""
+    return spec if out == machine(spec)[3] else spec + ":" + out
+
+
+def line_machine(text):
+    """THE MACHINE A FACT IS READ FROM: (machine, what it is fed, the output the text reads) - every reader that steps one line."""
+    spec, out = fact(text)
+    m_, kind, _outs, _bare = machine(spec)
+    return m_, kind, out
 
 
 def parse_spec(spec):
@@ -1762,9 +1807,15 @@ def _feed(machine, kind, bar):
     return machine.step(bar.get("c") if kind == "c" else bar)
 
 
-def _run(spec, bars):
-    """Run one indicator over a bar list -> list of values (or dicts for fan-out), aligned to bars."""
-    m, kind, _fan = machine(spec)
+def _run(text, bars):
+    """One fact over a bar list -> its values, aligned to bars."""
+    m, kind, out = line_machine(text)
+    return [_feed(m, kind, b)[out] for b in bars]
+
+
+def _runs(spec, bars):
+    """Every output of a machine over a bar list -> {output: value} per bar, aligned to bars."""
+    m, kind, _outs, _bare = machine(spec)
     return [_feed(m, kind, b) for b in bars]
 
 
@@ -1979,7 +2030,7 @@ def _kept_values(spec, ticker, res, eth, cands):
     import candle_store as cs
     import kept as KP
     import timeline as TL
-    m0, kind, _fan = machine(spec)                                # the one builder: an indicator of another line comes with its source
+    m0, kind, outs0, _bare = machine(spec)                        # the one builder: an indicator of another line comes with its source
     cal = _c._cal()
     latest = XT.inst(XT.now())
     key = ("indicator", ticker, res, eth, spec)
@@ -2010,7 +2061,8 @@ def _kept_values(spec, ticker, res, eth, cands):
             files |= r.files()
         KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "reads": KP.reads_of(read, TL.StoreSource(), at, cal), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
-    return [by.get(c["t"]) for c in cands]
+    none_ = dict.fromkeys(outs0)
+    return [by.get(c["t"], none_) for c in cands]
 
 
 def _shift(items, off, n):
@@ -2042,9 +2094,8 @@ def line_values(spec, closes):
     m_ = _OPERAND.match(_named(spec))
     if reads_bars(m_.group(1)):
         raise ValueError("%s reads whole candles: a line of closes alone has none" % spoken(m_.group(1)))
-    mm, kind, _fan = machine(m_.group(1))
-    col = [_feed(mm, kind, {"c": None if (x is None or x != x) else float(x)}) for x in closes]
-    return [(v.get(m_.group(2)) if isinstance(v, dict) else v) for v in col] if m_.group(2) else col
+    mm, kind, out = line_machine(_named(spec))
+    return [_feed(mm, kind, {"c": None if (x is None or x != x) else float(x)})[out] for x in closes]
 
 
 def line_sized(spec, res):
@@ -2308,8 +2359,8 @@ def _ratio_of_sources(sides, outers, dist=False):
     stepped once per ratio, in order (inside out). -> (ends, values)."""
     ends = sorted(set(sides[0]) & set(sides[1]))
     col = _ratio_cols([sides[0][e] for e in ends], [sides[1][e] for e in ends], dist)
-    for om in outers:
-        col = [om.step(v) for v in col]
+    for om, oout in outers:
+        col = [om.step(v)[oout] for v in col]
     return ends, col
 
 
@@ -2328,10 +2379,10 @@ def _ratio_at_ends(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
     eth = "0"
     outers = []
     for o in reversed(rt[0]):
-        om, okind, ofan = machine(o)
-        if okind != "c" or ofan:
-            raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % spoken(o))
-        outers.append(om)
+        om, okind, oout = line_machine(o)
+        if okind != "c":
+            raise ValueError("%s reads whole candles: it takes no ratio as its line" % spoken(o))
+        outers.append((om, oout))
     sides = []
     for part in rt[1:]:
         m_ = _OPERAND.match(part)
@@ -2440,10 +2491,10 @@ def lineage_place(spec, recipe, avg, starts_ns):
     k = np.searchsorted(T["starts"], st, side="right") - 1
     col = [None if (kk < 0 or T["rank"][row, kk] != T["rank"][row, kk]) else float(T["rank"][row, kk]) for kk in k.tolist()]
     for o in reversed(outers):
-        om, okind, ofan = machine(o)
-        if okind != "c" or ofan:
-            raise ValueError("%s reads whole candles or draws several lines: it takes no place as its line" % o)
-        col = [om.step(v) for v in col]
+        om, okind, oout = line_machine(o)
+        if okind != "c":
+            raise ValueError("%s reads whole candles: it takes no place as its line" % o)
+        col = [om.step(v)[oout] for v in col]
     return col
 
 
@@ -2544,10 +2595,10 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     ucands = _br.candles(ul[1], sz, None, t1, "0")
                 col_u = [c_["c"] for c_ in ucands]
                 for o in reversed(ul[0]):
-                    om, okind, ofan = machine(o)
-                    if okind != "c" or ofan:
-                        raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % spoken(o))
-                    col_u = [om.step(v) for v in col_u]
+                    om, okind, oout = line_machine(o)
+                    if okind != "c":
+                        raise ValueError("%s reads whole candles: it takes no universe line" % spoken(o))
+                    col_u = [om.step(v)[oout] for v in col_u]
                 K = _c.known_index(ucands, cands)
                 cols[spec_in] = [(col_u[K[i]] if (K[i] is not None and 0 <= K[i] < len(col_u)) else None) for i in range(len(cands))]
                 meta[spec_in] = {"source": {"ticker": None, "res": s_res0}, "universe": ul[1]}
@@ -2586,10 +2637,10 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     sides.append(got["cols"][key_])
                 col = _ratio_cols(sides[0], sides[1], ratio_sep(spec_in) == DIST_SEP)   # a ratio, or a distance (2026-10-21)
                 for o in reversed(rt[0]):
-                    om, okind, ofan = machine(o)
-                    if okind != "c" or ofan:
-                        raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % spoken(o))
-                    col = [om.step(v) if v is not None else om.step(None) for v in col]
+                    om, okind, oout = line_machine(o)
+                    if okind != "c":
+                        raise ValueError("%s reads whole candles: it takes no ratio as its line" % spoken(o))
+                    col = [om.step(v)[oout] for v in col]
                 cols[spec_in] = col
             except (ValueError, ZeroDivisionError) as ex_:
                 meta[spec_in] = {"error": str(ex_)}
@@ -2728,21 +2779,22 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             r = WINDOW_FN[name](name, ps, cands, lo, hi)
             marks[spec], shades[spec], rays[spec], ribbon[spec], meta[spec] = r["marks"], r["shades"], r["rays"], r["ribbon"], r["meta"]
             continue
-        _ctor, _kind, fan = REGISTRY[name]
-        if callable(fan):                                # a param-dependent fan (the spectrum): the column set derives from the spec's own params
-            fan = fan(ps)
+        _m_e, _k_e, outs, _bare_e = machine(spec)              # its outputs, by name (the spectrum's follow its own numbers)
+        none_ = dict.fromkeys(outs)
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
             k1, k2 = BENCH_NEEDS[name]
             b1 = bench_map(k1, ticker, group, res, None, t1, eth)
             b2 = bench_map(k2, ticker, group, res, None, t1, eth) if k2 else None
-            cols[spec] = win(_run(spec, _with_bench(history()[0], _key_of, b1, b2)))   # from the series' first candle
+            vals = win(_runs(spec, _with_bench(history()[0], _key_of, b1, b2)))   # from the series' first candle
+            for k in outs:
+                cols[fact_text(spec, k)] = [v[k] for v in vals]
             continue
         if name in WINDOWED:
             lo = max(0, int(i0)) if i0 is not None else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
-            seg = _run(spec, cands[lo:hi + 1]) if hi >= lo else []
-            val = seg[-1] if seg else None                        # the whole-window value (a running machine's last step)
-            vals = [(val if lo <= i <= hi else None) for i in range(len(cands))]
+            seg = _runs(spec, cands[lo:hi + 1]) if hi >= lo else []
+            val = seg[-1] if seg else none_                       # the whole-window value (a running machine's last step)
+            vals = [(val if lo <= i <= hi else none_) for i in range(len(cands))]
         elif name in NEEDS_FLOW:
             warm = int(ps[0]) if ps else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
@@ -2758,17 +2810,14 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 import events as _ev
                 ms = [e["at"] for e in _ev.macro_lines(full)]           # the macro events' moments over the stretch read, warm-up included
                 seg = [dict(c, macroDay=any(c["t"] <= m < c["tEnd"] for m in ms)) for c in seg]   # a candle holding one
-            vals = [None] * len(cands)
-            for i, v in zip(range(lo, hi + 1), _run(spec, seg)):
+            vals = [none_] * len(cands)
+            for i, v in zip(range(lo, hi + 1), _runs(spec, seg)):
                 if i >= 0:
                     vals[i] = v
         else:
-            vals = _kept_values(spec, ticker, res, eth, cands) if (group is None and own is None) else win(_run(spec, history()[0]))   # from the series' first candle: its value the whole history's - a security's kept
-        if fan:
-            for k in fan:
-                cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
-        else:
-            cols[spec] = vals
+            vals = _kept_values(spec, ticker, res, eth, cands) if (group is None and own is None) else win(_runs(spec, history()[0]))   # from the series' first candle: its value the whole history's - a security's kept
+        for k in outs:
+            cols[fact_text(spec, k)] = [v[k] for v in vals]
     return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events, "members": members}
 
 
@@ -2804,7 +2853,7 @@ def _selftest():
     # THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (2026-10-24), by hand: A's candles end at 1, 2, 3, 4 (10, 20, 30, 40), B's at 1, 2, 3, 5
     # (5, 5, 10, 10) - the ratio at the ends both have, 1..3: 2, 4, 3 (A's 4 and B's 5 are no ratio); SMA 2 of it, once per ratio: -, 3, 3.5;
     # on a chart whose candles end at 0, 2, 4, 6: nothing by 0, 3 by 2, 3.5 by 4 and by 6 (the last ratio ended by each candle's end)
-    rs_ends, rs_col = _ratio_of_sources([{1: 10.0, 2: 20.0, 3: 30.0, 4: 40.0}, {1: 5.0, 2: 5.0, 3: 10.0, 5: 10.0}], [machine("sma:2")[0]])
+    rs_ends, rs_col = _ratio_of_sources([{1: 10.0, 2: 20.0, 3: 30.0, 4: 40.0}, {1: 5.0, 2: 5.0, 3: 10.0, 5: 10.0}], [line_machine("sma:2")[0::2]])
     rs_K = _c.known_index([{"tEnd": e} for e in rs_ends], [{"tEnd": e} for e in (0, 2, 4, 6)])
     rs_chart = [rs_col[k] if k is not None else None for k in rs_K]
     rs_dist = _ratio_of_sources([{1: 10.0, 2: 20.0, 3: 30.0}, {1: 5.0, 2: 5.0, 3: 10.0}], [], True)[1]
@@ -2817,10 +2866,10 @@ def _selftest():
     v = _run("ema:2", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("ema:2", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
     v = _run("sma:3", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
-    v = _run("boll:3,2", bars([1, 2, 3, 4])); sd3 = (2.0 / 3.0) ** 0.5   # the closes 1,2,3: mean 2, population variance 2/3
+    v = _runs("boll:3,2", bars([1, 2, 3, 4])); sd3 = (2.0 / 3.0) ** 0.5   # the closes 1,2,3: mean 2, population variance 2/3
     chk("Bollinger(3, 2 sigma): no band until the window is full, then the mean +- 2 population sd (2 +- 1.633, 3 +- 1.633); 2.5 sigma and the default width parse",
         v[0] == {"mid": None, "up": None, "lo": None} and v[1]["mid"] is None and abs(v[2]["mid"] - 2) < 1e-12 and abs(v[2]["up"] - (2 + 2 * sd3)) < 1e-12 and abs(v[2]["lo"] - (2 - 2 * sd3)) < 1e-12
-        and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_run("boll:3,2.5", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_run("boll:3", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
+        and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_runs("boll:3,2.5", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_runs("boll:3", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
     v = _run("rsi:14", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
     v = _run("rsi:2", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
     rise = [2.0 ** k for k in range(8)]                 # a steady doubling: every return exactly 1.0 (a 1 % rise in floating point ranks its own noise)
@@ -2840,9 +2889,9 @@ def _selftest():
     chk("CONNORS RSI (3 readings averaged): a steady doubling reads 100 (close RSI) + 100 (streak RSI) + 0 (no earlier return below) over 3 = 66.67, none until `look` earlier returns exist; "
         "an irregular tape equals the three readings worked out by hand; the bare spec is Connors' 3, 2, 100",
         v[:4] == [None] * 4 and all(abs(x - 200.0 / 3) < 1e-9 for x in v[4:]) and all((x is None and y is None) or (x is not None and y is not None and abs(x - y) < 1e-9) for x, y in zip(w, hand))
-        and w[5] is not None and (REGISTRY["crsi"][0]([]).p1, REGISTRY["crsi"][0]([]).p2, REGISTRY["crsi"][0]([]).look) == (3, 2, 100), (v, w, hand))
+        and w[5] is not None and (REGISTRY["crsi"][0]([]).m.p1, REGISTRY["crsi"][0]([]).m.p2, REGISTRY["crsi"][0]([]).m.look) == (3, 2, 100), (v, w, hand))
     v = _run("atr:14", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)
-    v = _run("macd:3,5,2", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
+    v = _runs("macd:3,5,2", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
     v = _run("wma:3", bars([1, 2, 3, 4]));               chk("WMA(3): 14/6 then 20/6", v[:2] == [None, None] and abs(v[2] - 14 / 6) < 1e-12 and abs(v[3] - 20 / 6) < 1e-12, str(v))
     v = _run("hull:4", bars([5] * 10));                  chk("Hull of a constant = the constant once warm", v[-1] == 5 and v[0] is None)
     v = _run("kama:2", bars([1, 2, 3, 4, 5]));           chk("KAMA seeds at the first bar with p priced bars behind it, then adapts (3, 3+4/9)", v[:2] == [None, None] and v[2] == 3 and abs(v[3] - (3 + 4 / 9)) < 1e-12, str(v))
@@ -2945,8 +2994,8 @@ def _selftest():
     G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}
     v = _run("streak:2,1,0", [G, R, G, R, R, R]);          chk("streak(2, skip 1): +1 on the 2nd green with one red skipped, -1 after two reds", v == [-1, -1, 1, 1, -1, -1], str(v))
     v = _run("streak:2,0,0", [G, R, G, G]);                chk("streak strict: an opposite candle resets the count", v == [-1, -1, -1, 1], str(v))
-    v = _run("impact:0", [{"o": 100, "c": 101, "v": 2, "vw": 100.5}]);   chk("impact = (c/o−1)/(vw·v); depth = 1/|impact|", abs(v[0]["impact"] - 0.01 / 201.0) < 1e-15 and abs(v[0]["depth"] - 201.0 / 0.01) < 1e-9)
-    v = _run("impact:1", [{"o": 100, "c": 100, "v": 1, "vw": 100}, {"o": 100, "c": 102, "v": 1, "vw": 101}])
+    v = _runs("impact:0", [{"o": 100, "c": 101, "v": 2, "vw": 100.5}]);   chk("impact = (c/o−1)/(vw·v); depth = 1/|impact|", abs(v[0]["impact"] - 0.01 / 201.0) < 1e-15 and abs(v[0]["depth"] - 201.0 / 0.01) < 1e-9)
+    v = _runs("impact:1", [{"o": 100, "c": 100, "v": 1, "vw": 100}, {"o": 100, "c": 102, "v": 1, "vw": 101}])
     chk("impact gapless: from the PREVIOUS close (2%); the first bar falls back to its open (0)", v[0]["impact"] == 0 and abs(v[1]["impact"] - 0.02 / 101.0) < 1e-15)
     v = [x for x in _run("close", [{"c": 1}, {"c": 4}, {"c": 9}])];   d1 = _diff(v); d2 = _diff(d1)
     chk("~d chain: first and second differences", d1 == [None, 3, 5] and d2 == [None, None, 2])
@@ -2992,7 +3041,7 @@ def _selftest():
     ps = spectrum_periods(200);                           chk("spectrum ladder: 2..200 geometric, ~20 lines, strictly increasing", ps[0] == 2 and ps[-1] == 200 and 18 <= len(ps) <= 21 and all(x < y for x, y in zip(ps, ps[1:])), str(ps))
     chk("spectrum ladder: tiny maxes stay honest", spectrum_periods(2) == [2] and spectrum_periods(3) == [2, 3] and spectrum_periods(1) == [1])
     b6 = bars([1, 2, 3, 4, 5, 6])
-    v = _run("spectrum:5", b6)
+    v = _runs("spectrum:5", b6)
     chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2", b6) and [x["5"] for x in v] == _run("ema:5", b6), str(v[-1]))
     ntape = [{"t": i, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 1.0 + i, "vw": 100.0 + i} for i in range(12)]
     def _refused(s):
@@ -3008,12 +3057,22 @@ def _selftest():
         _run("sum:1", ntape) == closes_ and _run("sma:1", ntape) == closes_ and _run("ema:1", ntape) == closes_ and _run("ret:1", ntape)[0] is None and abs(_run("ret:1", ntape)[5] - (closes_[5] / closes_[4] - 1)) < 1e-12
         and all(abs(x - b["v"] * b["vw"]) < 1e-9 for x, b in zip(_run("dvol:1", ntape), ntape)) and all(x is not None for x in _run("rangepct:1", ntape)), "")
     chk("$ volume has its value once its n candles have passed, whatever n; range % 3 once full, as the swing unit's arithmetic is", _run("dvol:3", ntape)[1] is None and _run("dvol:3", ntape)[2] is not None and _run("rangepct:3", ntape)[2] is not None and _run("dvol:7", ntape)[5] is None and _run("dvol:7", ntape)[6] is not None, "")
-    chk("a machine holds the number asked, never another", machine("adx:1")[0].n == 1 and machine("chop:2")[0].n == 2 and machine("beta:2")[0].n == 2 and machine("dvol:1")[0].n == 1 and machine("rangepct:1")[0].n == 1 and machine("poly:5")[0].W == 5, "")
+    chk("a machine holds the number asked, never another", machine("adx:1")[0].m.n == 1 and machine("chop:2")[0].m.n == 2 and machine("beta:2")[0].m.n == 2 and machine("dvol:1")[0].m.n == 1 and machine("rangepct:1")[0].m.n == 1 and machine("poly:5")[0].m.W == 5, "")
     fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder", fan == ("2", "3", "4", "5"), str(fan))
-    up = _run("align:5", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
+    usual_ = [k_ + (":" + ",".join(str(p_[1]) for p_ in PARAMS[k_]) if PARAMS.get(k_) else "") for k_ in sorted(REGISTRY)]
+    yields_ = {sp_: (set(machine(sp_)[0].step({"o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0, "vw": 1.0, "n": 1.0, "bench_c": 1.0, "bench2_c": 1.0, "mfv": 1.0, "lit": 1.0} if machine(sp_)[1] == "bar" else 1.0)), set(machine(sp_)[2])) for sp_ in usual_}
+    unread_ = ("spectrum",)                                       # its outputs are numbers, which the reader takes for the machine's own: written as the chart's columns, never read back
+    trips_ = [(sp_, o_) for sp_ in usual_ if spec_name(sp_) not in unread_ for o_ in machine(sp_)[2] if fact(fact_text(sp_, o_)) != (sp_, o_)]
+    chk("THE MACHINE DECLARES ITS OUTPUTS: every machine the builder makes yields exactly the outputs its registry entry declares, by name - a line one, %d machines" % len(usual_),
+        all(a_ == b_ for a_, b_ in yields_.values()), {k_: v_ for k_, v_ in yields_.items() if v_[0] != v_[1]})
+    chk("ONE SPELLING FOR ONE FACT: every output of every machine written and read back is itself (the spectrum's numbered outputs are written, never read); a line is written as its spec alone, an output of several as the spec and its name",
+        not trips_ and fact_text("sma:20", LINE) == "sma:20" and fact("sma:20") == ("sma:20", LINE) and fact("macd:12,26,9:sig") == ("macd:12,26,9", "sig") and fact_text("macd:12,26,9", "sig") == "macd:12,26,9:sig", trips_)
+    chk("...the reader refuses what names nothing: a line's inner name spelled out, a machine of several named by none, an output it has not",
+        _raises(lambda: fact("sma:20:" + LINE)) and _raises(lambda: fact("macd:12,26,9")) and _raises(lambda: fact("macd:12,26,9:nope")) and _raises(lambda: fact("rsi:14:x")))
+    up = _runs("align:5", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
     chk("alignment: None until the LONGEST EMA seeds, then 1.0 on a straight rise", all(x["v"] is None for x in up[:4]) and up[5]["v"] == 1.0 and up[-1]["v"] == 1.0, str([x["v"] for x in up]))
-    dn = _run("align:5", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
-    fl = _run("align:5", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
+    dn = _runs("align:5", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
+    fl = _runs("align:5", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
     chk("alignment: hi/lo split == v masked at the 0.5 majority", all((x["hi"] == x["v"] and x["lo"] is None) if (x["v"] is not None and x["v"] > 0.5) else (x["hi"] is None and x["lo"] == x["v"]) for x in up + dn if x["v"] is not None))
     chk("the whole-series registry composes the two grammars: a structure name and a reader name are in, a stop on the structure is not, and each name goes to its own module",
         "swingsclwig" in SERIES_FN and "swturnbothclwigtrailwigre" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swtrailatr" not in SERIES_FN
@@ -3053,7 +3112,7 @@ def _selftest():
     cl5 = [{"c": c_} for c_ in (10, 11, 12, 13, 20)]
     chk("the one builder's change per candle: SMA 3 of 10, 11, 12, 13, 20 is 11, 12, 15 - its change 1, 3 and its change's change 2; the chart's column differenced the same",
         _run("sma:3~d", cl5) == [None, None, None, 1, 3] and _run("sma:3~d~d", cl5) == [None, None, None, None, 2] and _run("sma:3~d", cl5) == _diff(_run("sma:3", cl5))
-        and (_run("macd:2,3,2~d", cl5)[-1] or {}).get("line") == _diff([(x or {}).get("line") for x in _run("macd:2,3,2", cl5)])[-1] is not None, (_run("sma:3~d", cl5), _run("sma:3~d~d", cl5)))
+        and (_runs("macd:2,3,2~d", cl5)[-1] or {}).get("line") == _diff([(x or {}).get("line") for x in _runs("macd:2,3,2", cl5)])[-1] is not None, (_run("sma:3~d", cl5), _run("sma:3~d~d", cl5)))
     # IBS (2026-10-15): by hand
     ib = _run("ibs", [{"h": 10, "l": 8, "c": 8.4}, {"h": 10, "l": 8, "c": 10}, {"h": 9, "l": 9, "c": 9}, {"h": 12, "l": 10, "c": 11}, {"h": None, "l": 1, "c": 1}])
     chk("IBS: where each candle closed in its own range - 0.2 (8.4 in 8..10), 1 (at its high), none for a candle with no range or a missing high, 0.5 in the middle",
@@ -3076,7 +3135,7 @@ def _selftest():
     nest = _run("ema:2(sma:2(volume))", bars5)
     e_hand = EMA(2); want_nest = [e_hand.step(x) for x in _run("sma:2(volume)", bars5)]
     mh = _run("sma:2(macd:2,3,2:hist)", bars5)
-    mcol = [x.get("hist") if isinstance(x, dict) else None for x in _run("macd:2,3,2", bars5)]
+    mcol = [x.get("hist") if isinstance(x, dict) else None for x in _runs("macd:2,3,2", bars5)]
     m_hand = SMA(2); want_mh = [m_hand.step(x) for x in mcol]
     chk("AN INDICATOR OF ANOTHER LINE: SMA 3 of volume (1, 2, 3, 4, 5 M shares) is none, none, 2, 3, 4; SMA 2 of dollar volume (each candle's volume at its "
         "VWAP: 10, 22, 36, 52, 70) is none, 16, 29, 44, 61; SMA 2 of ATR 2 equals SMA 2 run over ATR 2's own values; EMA 2 of SMA 2 of volume nests; SMA 2 of "
@@ -3090,9 +3149,9 @@ def _selftest():
     chk("REFUSED BY NAME: ATR of a line (it reads whole candles); a source that reads the money flow, a benchmark or the window; MACD with no line named; "
         "ATR with a line it does not draw; a source line with a source of its own; a line with no candle-by-candle machine", all(refusals), refusals)
     # THE DISTANCE OF A LINE ABOVE ANOTHER (2026-10-21, A~%~B = A / B - 1, a value of the language): the close over its SMA 3 less one, by hand
-    m_d, k_d, f_d = machine("close~%~sma:3")
-    got_d = [m_d.step({"c": c, "v": 1.0, "vw": c, "o": c, "h": c, "l": c, "n": 1}) for c in (10.0, 11.0, 12.0, 13.0)]
-    chk_ok = got_d[:2] == [None, None] and abs(got_d[2] - (12.0 / 11.0 - 1)) < 1e-12 and abs(got_d[3] - (13.0 / 12.0 - 1)) < 1e-12 and k_d == "bar" and f_d is None
+    m_d, k_d, f_d = line_machine("close~%~sma:3")
+    got_d = [m_d.step({"c": c, "v": 1.0, "vw": c, "o": c, "h": c, "l": c, "n": 1})[f_d] for c in (10.0, 11.0, 12.0, 13.0)]
+    chk_ok = got_d[:2] == [None, None] and abs(got_d[2] - (12.0 / 11.0 - 1)) < 1e-12 and abs(got_d[3] - (13.0 / 12.0 - 1)) < 1e-12 and k_d == "bar" and f_d == LINE
     chk_ok = chk_ok and ratio_sep("grank~gX(close~%~sma:50)~s/1D") is None and ratio_sep("sma:5(rank~usp500(close~%~sma:50))") is None and split_ratio("rank~usp500(close~%~sma:50)") is None \
         and ratio_sep("rank~usp500(sma:50)~/~rank~usp500(sma:20)") == RATIO_SEP and ratio_sep("sma:20(volume)~/~sma:50(volume)") == RATIO_SEP and ratio_sep("close~%~sma:50") == DIST_SEP   # A RANK ORDERS BY ANY LINE (2026-10-30)
     chk_ok = chk_ok and split_ratio("sma:5(close~%~sma:50)") == (["sma:5"], "close", "sma:50") and join_ratio(["sma:5"], "close", "sma:50", DIST_SEP) == "sma:5(close~%~sma:50)" and ratio_sep("close~/~sma:50") == RATIO_SEP and ratio_sep("sma:50") is None
@@ -3115,23 +3174,23 @@ def _selftest():
          and ratio_sep("sma:20(rank~usp500(close~%~sma:50))") is None and split_ratio("rank~usp500(close~%~sma:50)") is None and ratio_sep("sma:50") is None)
     three = "ema:2(sma:2(close~/~sma:2)~/~sma:3(close~/~sma:2))~%~sma:2(close)"
     bars3 = [{"c": c_, "h": c_, "l": c_} for c_ in (10.0, 12.0, 11.0, 13.0, 15.0, 14.0, 16.0, 17.0)]
-    m_in, k_in, _f = machine("close~/~sma:2")
-    r_col = [_feed(m_in, k_in, b_) for b_ in bars3]
+    m_in, k_in, o_in = line_machine("close~/~sma:2")
+    r_col = [_feed(m_in, k_in, b_)[o_in] for b_ in bars3]
     s2, s3, e2, s2b = SMA(2), SMA(3), EMA(2), SMA(2)
     want3 = []
     for v_, b_ in zip(r_col, bars3):
         a_, c_ = s2.step(v_), s3.step(v_)
         want3.append(two_lines(e2.step(two_lines(a_, c_)), s2b.step(b_["c"]), True))
-    m3, k3, f3 = machine(three)
-    got3 = [_feed(m3, k3, b_) for b_ in bars3]
-    chk2("A THREE-DEEP NEST: a distance of (EMA of (a ratio of two SMAs of a ratio)) above an SMA steps as those machines stepped by hand; it reads closes alone", got3 == want3 and got3[-1] is not None and f3 is None and not reads_bars(three) and line_values(three, [b_["c"] for b_ in bars3]) == want3, (got3, want3))
+    m3, k3, f3 = line_machine(three)
+    got3 = [_feed(m3, k3, b_)[f3] for b_ in bars3]
+    chk2("A THREE-DEEP NEST: a distance of (EMA of (a ratio of two SMAs of a ratio)) above an SMA steps as those machines stepped by hand; it reads closes alone", got3 == want3 and got3[-1] is not None and f3 == LINE and not reads_bars(three) and line_values(three, [b_["c"] for b_ in bars3]) == want3, (got3, want3))
     chk2("A WHOLE LINE'S CHANGE IS THE CHANGE OF THAT LINE, as the page writes it and the engine reads it: a ~d after a two-line value is a machine over it; a side's own change is in parentheses; a source stays on the sides",
          split_ratio("close~/~sma:5~d") == (["~d"], "close", "sma:5") and split_ratio("close~/~(sma:5~d)") == ([], "close", "(sma:5~d)") and split_ratio("sma:3(close~/~sma:5)~d") == (["~d", "sma:3"], "close", "sma:5")
          and split_source("close" + TG + "~/~sma:5" + TG + "~d") == ("close~/~sma:5~d", None, "1D") and join_ratio(["~d", "sma:3"], "close", "sma:5") == "sma:3(close~/~sma:5)~d" and split_deriv("close~/~sma:5~d") == ("close~/~sma:5", 1))
-    md, kd, _fd = machine("close~/~sma:2~d")
-    me, ke, _fe = machine("close~/~sma:2")
-    vals_ = [_feed(me, ke, b_) for b_ in bars3]
-    chk2("... stepped: each value minus the one before it", [_feed(md, kd, b_) for b_ in bars3] == _diff(vals_), vals_)
+    md, kd, o_md = line_machine("close~/~sma:2~d")
+    me, ke, o_me = line_machine("close~/~sma:2")
+    vals_ = [_feed(me, ke, b_)[o_me] for b_ in bars3]
+    chk2("... stepped: each value minus the one before it", [_feed(md, kd, b_)[o_md] for b_ in bars3] == _diff(vals_), vals_)
     chk2("A MACHINE TAKES ANY LINE: an average of a change, its source after it or inside it (one reading), a ratio with its source after the machine read there as one line; a line that reads whole candles still says so",
          _run("sma:2(close~d)", [{"c": 1.0}, {"c": 3.0}, {"c": 7.0}])[-1] == 3.0 and split_source("sma:5(close" + TG + ")") == ("sma:5(close)", None, "1D") and split_source("sma:5(close)" + TG) == ("sma:5(close)", None, "1D")
          and split_ratio("sma:5(close~/~sma:2)" + TG) is None and split_source("sma:5(close~/~sma:2)" + TG) == ("sma:5(close~/~sma:2)", None, "1D") and reads_bars("sma:5(volume)") and reads_bars("close~/~sma:5(volume)") and not reads_bars("sma:5(ema:3)"))
@@ -3193,13 +3252,13 @@ def _selftest():
         """Where stepping `spec_` over only its last r_ slots differs from its whole history, on these series: [(where, whole, reached)]."""
         bad_ = []
         for bars_ in series_list:
-            mw_, kw_, _f = machine(spec_)
-            whole_ = [_feed(mw_, kw_, b_) for b_ in bars_]
+            mw_, kw_, o_w = line_machine(spec_)
+            whole_ = [_feed(mw_, kw_, b_)[o_w] for b_ in bars_]
             for j_ in range(0, len(bars_), 3):
-                mr_, kr_, _f2 = machine(spec_)
+                mr_, kr_, o_r = line_machine(spec_)
                 last_ = None
                 for b_ in bars_[max(0, j_ - r_ + 1):j_ + 1]:
-                    last_ = _feed(mr_, kr_, b_)
+                    last_ = _feed(mr_, kr_, b_)[o_r]
                 if not ((last_ is None and whole_[j_] is None) or (last_ is not None and whole_[j_] is not None and abs(last_ - whole_[j_]) < 1e-9)):
                     bad_.append((j_, whole_[j_], last_))
         return bad_

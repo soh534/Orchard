@@ -183,7 +183,7 @@ class ValueWords:
         if I.split_ratio(src) is not None:                                 # a ratio of two lines: the one builder's machine (2026-10-20)
             if col is not None:
                 raise ValueError("a ratio draws one line, not %s" % col)
-            self.m, self.kind, _keys = I.machine(src)
+            self.m, self.kind, self.out = I.line_machine(src)
             return
         name, ps = I.parse_spec(src)
         if name in I.SERIES_FN:
@@ -192,15 +192,11 @@ class ValueWords:
             raise ValueError("%s reads a benchmark beside the stock - not written for the engine yet (the door carries the stock alone)" % I.spoken(src))
         if name not in I.REGISTRY:
             raise ValueError("no indicator %s" % I.spoken(src))
-        self.m, self.kind, keys = I.machine(src)                           # the one builder: an indicator of another line comes with its source's machine
-        if keys and col not in keys:
-            raise ValueError("%s has several columns (%s): name one" % (I.spoken(src), ", ".join(keys)))
-        if not keys and col is not None:
-            raise ValueError("%s has one column, not %s" % (I.spoken(src), col))
+        self.m, self.kind, outs, bare = I.machine(src)                     # the one builder: an indicator of another line comes with its source's machine
+        self.out = I._pick(src, outs, bare, col)                           # the fact (src, its output): the one it names, or the bare one
 
     def step(self, c):
-        v = I._feed(self.m, self.kind, c)
-        return v.get(self.col) if isinstance(v, dict) else v
+        return I._feed(self.m, self.kind, c)[self.out]
 
 
 def _sel():
@@ -300,10 +296,10 @@ class Sourced:
             import rank as _rk
             self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1] or I.LINEAGE_RANK in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
             for o in ul[0]:
-                om, okind, ofan = I.machine(o)
-                if okind != "c" or ofan:
-                    raise ValueError("%s reads whole candles or draws several lines: it takes no universe line" % I.spoken(o))
-                self.outers.append(om)
+                om, okind, oout = I.line_machine(o)
+                if okind != "c":
+                    raise ValueError("%s reads whole candles: it takes no universe line" % I.spoken(o))
+                self.outers.append((om, oout))
             self.outers.reverse()
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
@@ -322,10 +318,10 @@ class Sourced:
             self.pair = tuple(pair)
             self.dist = I.ratio_sep(spec) == I.DIST_SEP                       # a distance of the two (2026-10-21)
             for o in rt[0]:                                               # the indicators of the ratio, inside out
-                om, okind, ofan = I.machine(o)
-                if okind != "c" or ofan:
-                    raise ValueError("%s reads whole candles or draws several lines: it takes no ratio as its line" % I.spoken(o))
-                self.outers.append(om)
+                om, okind, oout = I.line_machine(o)
+                if okind != "c":
+                    raise ValueError("%s reads whole candles: it takes no ratio as its line" % I.spoken(o))
+                self.outers.append((om, oout))
             self.outers.reverse()
             self.m = None
             return
@@ -343,8 +339,8 @@ class Sourced:
             vals = []
             for c in self.feed.upto(door, t_end):
                 v = c["c"]
-                for om in self.outers:
-                    v = om.step(v)
+                for om, oout in self.outers:
+                    v = om.step(v)[oout]
                 vals.append((v, c["t_end"]))
             return vals
         if self.pair is not None:                                        # two sources: each side's values by its candle's end; the ratio at the ends both have (one size: the same ends when both traded), in order
@@ -357,8 +353,8 @@ class Sourced:
             for e in ends:
                 va, vb = ba.pop(e), bb.pop(e)
                 v = I.two_lines(va, vb, self.dist)                           # the one division (indicators.two_lines)
-                for om in self.outers:
-                    v = om.step(v)
+                for om, oout in self.outers:
+                    v = om.step(v)[oout]
                 vals.append((v, e))
             for buf in (ba, bb):                                             # a side's candle the other never had (it did not trade): not a ratio, dropped once the other has moved past it
                 for e in [e for e in buf if ends and e < ends[-1]]:
@@ -619,7 +615,7 @@ class Rule(CS.CandleStrategy):
                 self._at_step[fk] = collections.deque(maxlen=3)
                 if k in self._whole:
                     self._whole[fk] = ([], [])
-        self._perm = {(k, size): [I.machine(x)[0] for x in chain] for k, sizes in self._per.items() for size, chain in sizes.items()}   # the line's averages, fed its candles' shares
+        self._perm = {(k, size): [I.line_machine(x)[0::2] for x in chain] for k, sizes in self._per.items() for size, chain in sizes.items()}   # the line's averages, fed its candles' shares
         self._shares = {}                                           # (its size, the size named, a candle's end) -> its share: the calendar's, kept
         self._steps = []                                            # the moments of those closes
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
@@ -693,8 +689,8 @@ class Rule(CS.CandleStrategy):
             self._whole[k][1].append(t_end)
         for size in self._per.get(k, ()):
             f = self._share_of(k[0], t_end, size)
-            for m in self._perm[(k, size)]:
-                f = m.step(f) if f is not None else None
+            for m, o in self._perm[(k, size)]:
+                f = m.step(f)[o] if f is not None else None
             self._push((k[0], ("per", size)), f, t_end)
 
     def _share_of(self, src, t_end, size):

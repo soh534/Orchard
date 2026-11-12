@@ -54,10 +54,10 @@ def value_spec(spec):
     if I.ratio_sep(base):
         return True
     try:
-        _m, _k, fan = I.machine(base)
+        I.fact(base)
     except ValueError:
         return False
-    return fan is None
+    return True
 
 
 def signed(spec):
@@ -88,10 +88,9 @@ def _stepped(M, spec, start=None, begin=None, stop=None):
     -> (the values, each member's machine after the last slot stepped). The asking job is checked at each member."""
     import derivations as _dv
     import indicators as I
-    _m0, fed, fan = I.machine(spec)
-    if fan:
-        raise ValueError("%s draws several lines: a fact over a set is one number per member" % spec)
-    name = I.spec_name(spec)
+    line, read = I.fact(spec)                                           # the fact's machine and the output it reads (a machine of several: the one its text names)
+    _m0, fed, _outs, _bare = I.machine(line)
+    name = I.spec_name(line)
     if name in I.BENCH_NEEDS or name in I.NEEDS_FLOW or name in I.WINDOWED:
         raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): not a fact over a set yet" % spec)
     stop = M.m if stop is None else int(stop)
@@ -105,14 +104,14 @@ def _stepped(M, spec, start=None, begin=None, stop=None):
     after = []
     for i in range(M.n):
         _dv.check()
-        m_ = copy.deepcopy(start[i]) if (start is not None and start[i] is not None) else I.machine(spec)[0]
+        m_ = copy.deepcopy(start[i]) if (start is not None and start[i] is not None) else I.machine(line)[0]
         first = 0 if begin is None else max(0, int(begin[i]) - lo)
         got = [math.nan] * width
         if fed == "c":
             row = fields["c"][i].tolist()
             for j in range(first, width):
                 cj = row[j]
-                v = m_.step(cj if cj == cj else None)
+                v = m_.step(cj if cj == cj else None)[read]
                 if v is not None and v == v:
                     got[j] = float(v)
         else:
@@ -122,7 +121,7 @@ def _stepped(M, spec, start=None, begin=None, stop=None):
                 if bar.get("v") is not None:
                     bar["v"] = bar["v"] / 1e6                                  # shares -> millions, the candle service's unit
                 bar["start"], bar["end"] = starts[j], ends[j]
-                v = m_.step(bar)
+                v = m_.step(bar)[read]
                 if v is not None and v == v:
                     got[j] = float(v)
         out[i, lo:stop] = got
@@ -134,7 +133,8 @@ def _line_code(spec):
     """The code a line's table is made by: its machine as built and the stepping (kept.built_id), never the rest of the machines' module."""
     if spec not in _CODE:
         import indicators as I
-        _CODE[spec] = KP.built_id(I.machine(spec), _stepped)
+        line, out = I.fact(spec)
+        _CODE[spec] = KP.built_id((I.machine(line), out), _stepped)      # the machine as built, its declared outputs with it, and the output read
     return _CODE[spec]
 
 
