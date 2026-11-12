@@ -9555,10 +9555,17 @@ function ringFrame() {
   let cursor = null; try { cursor = { map: paneT("map"), pane: paneT("pane") }; } catch (e) {}
   const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
   const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
-  return { v: 1, t: Date.now(), browser: _ringId, page: _pageId, release: pageRelease(), href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
+  const scroll = [];                                 // WHERE THE PAGE STANDS IN WHAT SCROLLS: each element whose content is taller than it, how far it is scrolled and its box - the panes alone never said which part of a stack was in view
+  for (const el of document.querySelectorAll("body *")) {
+    if (!(el instanceof HTMLElement) || el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight + 1) { continue; }
+    const o = getComputedStyle(el).overflowY;
+    if (o === "auto" || o === "scroll") { const r = el.getBoundingClientRect(); scroll.push({ el: el.id || String(el.className).slice(0, 40), top: Math.round(el.scrollTop), height: el.scrollHeight, client: el.clientHeight, box: [Math.round(r.top), Math.round(r.bottom)] }); }
+  }
+  const blocks = [...document.querySelectorAll("#stockBody .cpane")].map(b => { const r = b.getBoundingClientRect(); return { tk: b._ch ? tickerOf(b._ch.t) : "?", box: [Math.round(r.top), Math.round(r.bottom)] }; });   // a stack's blocks as laid, each with its box
+  return { v: 1, t: Date.now(), browser: _ringId, scroll, blocks, page: _pageId, release: pageRelease(), href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
     selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes, perf: { frames: PERF.frames.splice(0), long: PERF.long.splice(0), ring: PERF.ring.splice(0) } };   // what the page cost since the frame before (core.js PERF)
 }
-function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.text.chips, f.text.panes, f.selected, f.view, f.dock, f.cursor]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
+function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.text.chips, f.text.panes, f.selected, f.view, f.dock, f.cursor, f.scroll, f.blocks]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
 const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ringPosted = 0;
 function ringPost() {                              // a frame now, posted unless it is the picture posted last -> the frame, or null
   const t0 = performance.now();

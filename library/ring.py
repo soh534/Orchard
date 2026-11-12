@@ -15,6 +15,7 @@ from, first and last frame). "ring 15:26" is then read here, on the desktop, whi
   read(browser, name) -> dict                         the frame
   browsers()                                           {browser: {ua, ip, first, last, frames, bytes}}
   sweep(browser)                                       frames older than KEEP gone
+  keep(browser, t0, t1, dest)                          a span's frames - and the one the page stood on as it began - copied out, with their summaries
   summary(frame, prev=None) -> lines                  a frame for a person: when, what is shown, the controls that differ from the frame
                                                        before, the asks in flight, the errors, the panes
 
@@ -169,10 +170,33 @@ def summary(f, prev=None):
     errs = f.get("errors") or []
     if errs:
         L.append("  errors met (%d): %s" % (len(errs), " | ".join("%s %s" % (_when(e.get("t", 0)), e.get("m", "")) for e in errs[-5:])[:600]))
+    for s_ in f.get("scroll") or []:
+        L.append("  scrolls: %s at %s of %s (%s shown), its box %s-%s" % (s_.get("el"), s_.get("top"), s_.get("height"), s_.get("client"), *(s_.get("box") or ["?", "?"])))
+    if f.get("blocks"):
+        L.append("  a stack's blocks as laid (%d): %s" % (len(f["blocks"]), ", ".join("%s %s-%s" % (b.get("tk"), *(b.get("box") or ["?", "?"])) for b in f["blocks"])[:900]))
     for pid, svg in (f.get("panes") or {}).items():
         counts = " ".join("%s %d" % (tag, svg.count("<" + tag)) for tag in _PANE_TAGS if svg.count("<" + tag))
         L.append("  pane %-11s %7d chars  %s" % (pid, len(svg), counts))
     return L
+
+
+def keep(browser, t0, t1, dest, state=None):
+    """A SPAN OF THE RING KEPT ELSEWHERE (a red step keeps what it saw, app/suite.py): the browser's frames that arrived from t0 through t1
+    (the server's clock, ms) and the newest before t0 - the page as it stood when the span began - copied to `dest` as they are, with
+    frames.txt, each one's summary against the one before. -> the names kept, oldest first."""
+    every = frames(browser, None, t1, state=state)
+    before = [f for f in every if f["t"] < t0]
+    span = before[-1:] + [f for f in every if f["t"] >= t0]
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    lines, prev = [], None
+    for f in span:
+        fileio.write_bytes(dest / f["name"], fileio.read_bytes(_dir(browser, state) / f["name"]))
+        fr = read(browser, f["name"], state=state)
+        lines += ["%s%s" % (f["name"], "  (the page as the span began)" if prev is None and before and f is before[-1] else "")] + summary(fr, prev) + [""]
+        prev = fr
+    (dest / "frames.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return [f["name"] for f in span]
 
 
 # segments) and posts the segments to an Orchard server, which keeps them here, under THE MACHINE'S ring

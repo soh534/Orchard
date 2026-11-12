@@ -28,12 +28,17 @@ against a whole suite measured at 1253 s on a quiet night and 2076 s on a busy o
 cap only says a run has hung: it is what the last whole suite this machine finished took (the supervisor's nightly run keeps that length) and as long
 again, so a machine busy with other work never reddens a run that is still landing its steps.
 
+A RED STEP KEEPS WHAT IT SAW: the page records itself at every red verdict, and the suite copies the step's frames - from its start, and
+the frame the page stood on as it began - out of its server's ring beside the run's logs (<run>.red/<n>-<step>/: the frames, frames.txt,
+step.txt) the moment it reads the red, and once more before the server goes. A once-red step is explained by what it saw, never only by
+what it said.
 THE QUARANTINE (2026-11-05: the gate means something): app/suite_known.txt lists steps that fail today, each with its owner, the date it expires and its mechanism. A step in it that fails is printed as
 QUARANTINED and does not fail the run; a step outside it does, and so does one past its date, for a quarantine that never ends is a failure nobody reads. While any stand the gate's line says so and never ALL PASS.
 """
 import json
 import re
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -152,9 +157,27 @@ def run_logs(folder, code):
     stems = sorted({q.name.split(".")[0] for q in folder.iterdir()})
     for stem in stems[:max(0, len(stems) - (RUNS_KEPT - 1))]:
         for q in folder.glob(stem + ".*"):
-            q.unlink(missing_ok=True)
+            if q.is_dir():
+                shutil.rmtree(q, ignore_errors=True)        # a run's red steps' folder goes with it
+            else:
+                q.unlink(missing_ok=True)
     stem = "%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), str(code or "nocode")[:7])
     return folder / (stem + ".result.txt"), folder / (stem + ".server.log")
+
+
+def keep_red(x, k, state, folder, now_ms=None):
+    """A RED STEP KEEPS WHAT IT SAW (the module's doc): the step's frames from its start through now, and the one the page stood on as it
+    began, out of its server's ring (`state`'s) into folder/<k>-<step>/, with step.txt - its name, its note in full, its moments. -> the frames kept."""
+    import ring
+    b = x.get("browser")
+    if not b:
+        return []
+    began = int(x.get("began") or x.get("at") or 0)
+    dest = Path(folder) / ("%02d-%s" % (k, re.sub(r"[^A-Za-z0-9]+", "-", x.get("name") or "").strip("-")[:60]))
+    kept = ring.keep(b, began, int(time.time() * 1000) if now_ms is None else int(now_ms), dest, state=state)
+    when = lambda ms: (time.strftime("%H:%M:%S", time.localtime(ms / 1000)) + ".%03d" % (ms % 1000)) if ms else "?"
+    (dest / "step.txt").write_text("%s\nbegan %s, its verdict %s (%s s), the page's ring %s: %d frames kept\n\n%s\n" % (x.get("name"), when(began), when(int(x.get("at") or 0)), x.get("secs"), b, len(kept), x.get("note") or ""), encoding="utf-8")
+    return kept
 
 
 def slice_of(src, start, dest):
@@ -203,6 +226,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         if now_ms is None:
             return False
         srv, slog = None, None
+        state = proving.STANDING
     else:
         busy = busy_ports(port)
         if busy:
@@ -213,13 +237,21 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         now_ms = int(env["ORCHARD_NOW"])
         env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or paths.verify_state(ROOT))))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
         env["PYTHONIOENCODING"] = "utf-8"
+        state = Path(env["ORCHARD_STATE"])                       # its ring: the frames the page posts are kept there
         slog = open(server_log, "ab")
         srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
                                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     log("the suite's cap: %d s" % timeout)
     log("the frozen world: the machine's data as of %s (the end of the world's last candle)%s" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)), " - the standing server" if standing else ""))
-    fails = []
+    fails, reds = [], []
+    red_dir = Path(server_log).parent / (Path(server_log).name.split(".")[0] + ".red")
     known = quarantine()
+
+    def kept_of(x, k):
+        try:
+            keep_red(x, k, state, red_dir)
+        except Exception as ex:                                  # what could not be kept is said beside the step's line; the run goes on
+            log("    (its frames could not be kept: %s)" % str(ex)[:200])
     try:
         if srv is not None and not wait_up(port):
             log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
@@ -249,9 +281,13 @@ def _run(port, keep, timeout, log, only, standing, server_log):
                         log("PASS " + x["name"] + secs)
                     elif is_known(x["name"], known):
                         log("QUARANTINED " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else "") + secs)
+                        reds.append(x)
+                        kept_of(x, len(reds))
                     else:
                         log("FAIL " + x["name"] + (" - " + x.get("note", "") if x.get("note") else "") + secs)   # the note in full: a failure's evidence is never cut
                         fails.append(x["name"])
+                        reds.append(x)
+                        kept_of(x, len(reds))
                 seen = len(rec["log"])
                 if rec["res"]:
                     result = rec["res"]
@@ -268,6 +304,10 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         log(result_line(result, fails, known))
         return not fails
     finally:
+        for k_, x_ in enumerate(reds, 1):
+            kept_of(x_, k_)                                      # once more before the server goes: a frame posted after the red was read
+        if reds:
+            log("the red steps' frames: %s" % red_dir)
         if srv is not None and not keep:
             try:
                 srv.terminate()
@@ -319,12 +359,31 @@ def _selftest():
                 res, srv = run_logs(td, "abcdef0123")
                 res.write_text("x", encoding="utf-8")
                 srv.write_text("y", encoding="utf-8")
+                (Path(td) / (res.name.split(".")[0] + ".red") / "01-a-step").mkdir(parents=True)
+                (Path(td) / (res.name.split(".")[0] + ".red") / "01-a-step" / "step.txt").write_text("z", encoding="utf-8")
                 made.append(res.name)
         finally:
             globals()["RUNS_KEPT"], time.strftime = was_kept, was_time
         names = sorted(q.name for q in Path(td).iterdir())
-        kept_ok = names == sorted(n for m in made[-3:] for n in (m, m.replace(".result.txt", ".server.log"))) and made[0] == "20261104-180000-abcdef0.result.txt"
-        print(("PASS " if kept_ok else "FAIL ") + "EVERY RUN KEEPS ITS LOGS: a result and a server's log under one name, the moment first; the oldest swept past the runs kept, both files together", names)
+        kept_ok = names == sorted(n for m in made[-3:] for n in (m, m.replace(".result.txt", ".server.log"), m.replace(".result.txt", ".red"))) and made[0] == "20261104-180000-abcdef0.result.txt"
+        print(("PASS " if kept_ok else "FAIL ") + "EVERY RUN KEEPS ITS LOGS: a result, a server's log and its red steps' frames under one name, the moment first; the oldest swept past the runs kept, all together", names)
+        import gzip
+        import ring
+        st_, b_, base = Path(td) / "state", "suiterig", 1_800_000_000_000
+        for d_ in (-10000, -6000, -3000, -500, 5000):
+            ring.write(b_, gzip.compress(json.dumps({"t": base + d_, "text": {"stockTk": "at %d" % d_}, "scroll": [{"el": "stockRoom", "top": 3545, "height": 3827, "client": 282, "box": [700, 982]}],
+                                                  "blocks": [{"tk": "XLU", "box": [1100, 1394]}]}).encode()), page="p1", now_ms=base + d_, state=st_)
+        x_ = {"ok": False, "name": "a step: that failed", "note": "what it computed", "secs": 3.6, "began": base - 4000, "at": base - 400, "browser": b_}
+        got_ = keep_red(x_, 1, st_, Path(td) / "run.red", now_ms=base)
+        d_ = Path(td) / "run.red" / "01-a-step-that-failed"
+        names_ = sorted(q.name for q in d_.glob("*.json.gz"))
+        said_ = (d_ / "frames.txt").read_text(encoding="utf-8") if (d_ / "frames.txt").exists() else ""
+        step_ = (d_ / "step.txt").read_text(encoding="utf-8") if (d_ / "step.txt").exists() else ""
+        want_ = ["%d-p1.json.gz" % (base + t) for t in (-6000, -3000, -500)]
+        red_ok = names_ == want_ and got_ == want_ and "stockRoom at 3545 of 3827 (282 shown)" in said_ and "XLU 1100-1394" in said_ and "the page as the span began" in said_ and "what it computed" in step_ and "3 frames kept" in step_
+        print(("PASS " if red_ok else "FAIL ") + "A RED STEP KEEPS WHAT IT SAW: of the page's frames, those from the step's start through the red and the one the page stood on as it began are copied beside the run's logs, "
+              "each summarised with where the page stood in what scrolls and the stack's blocks as laid, and the step's note beside them", (names_, got_, said_[-300:], step_[:200]))
+        kept_ok = kept_ok and red_ok
         src, dst = Path(td) / "standing.log", Path(td) / "run.log"
         src.write_bytes(b"before\nthis run\n")
         slice_of(src, 7, dst)
