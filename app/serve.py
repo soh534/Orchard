@@ -2109,7 +2109,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
         # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
         # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
-        # /window?res&eth[&ticker=<the series>]&n&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
+        # /window?res&eth[&ticker=<the series>]&n|a&b&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
+        # THE WINDOW KEEPS NO COUNT: a window laid at a moment (end, first, start, around) is as wide as a count of its own (n: a period's units) or as the view it
+        # moves (a and b: its slots of the size asked, counted here at the moment it is asked - the page keeps no count of its own); a and b alone are the window itself
         if self.path.startswith("/window"):
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
@@ -2124,7 +2126,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 now = _XT.latest_traded(cal, clock, parts)                # THE LATEST MOMENT THE MARKET WAS TRADING by that clock, in the parts shown - never the clock itself (Monday 00:45: Friday's close)
                 ms = lambda v: int(v) * 1_000_000
                 live = False
-                if g1("a") not in (None, "") and g1("b") not in (None, ""):
+                given = lambda k: g1(k) not in (None, "")
+                anchored = any(given(k) for k in ("end", "first", "start", "around"))
+                if not anchored and given("a") and given("b"):
                     a, b = ms(g1("a")), (now if g1("b") == "live" else ms(g1("b")))
                     live, b_out = g1("b") == "live", b
                     if live:                                                # the page's own live window is laid through the newest slot (its `n` counts that slot, drawn or not yet)
@@ -2132,7 +2136,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         if nw:
                             b = nw[1]
                 else:
-                    n = int(g1("n", "1"))
+                    if given("n") == (given("a") and given("b")):
+                        raise ValueError("a window laid at a moment names its count (n) or the view it moves (a and b): one of them")
+                    if given("n"):
+                        n = int(g1("n"))
+                    else:                                                   # AS WIDE AS THE VIEW IT MOVES: the view's slots of the size, begun in [a, b) - a live view's through the slot under way
+                        n = _XT.count(cal, ms(g1("a")), now if g1("b") == "live" else ms(g1("b")), res, parts, pool)
+                        if n < 1:
+                            raise ValueError("the view moved holds no slot of %s" % _XT.words(res))
                     anchor = {}
                     if g1("end") == "live" and not int(g1("shift", "0")):     # THROUGH THE NEWEST CANDLE (exchange_time.newest_window): the slot under way and n slots, or - a period button, whole=1 - the slot under way plus n whole slots before it
                         anchor["end"] = None

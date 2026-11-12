@@ -2215,7 +2215,6 @@ function setView(patch, pick) {
   if (barLock && !pick && "res" in p) { p.res = view.res; }
   taskCancel("window");                             // A WINDOW ASK IS FOR THE VIEW IT WAS ASKED FROM (2026-11-10, the suite: a 6M press's reply, landing after a later write set a past window, moved the view back to live): any write is a later intent - the ask in flight stops, its reply never lands (a window's own landing writes after its task has ended)
   view = { ...view, ...p };
-  _winN = null;                                     // a window set here has no laid count until a /window reply (askWindow) or a slot gesture gives it one
   _applyView();
   
 }
@@ -2231,7 +2230,6 @@ function askWindow(ask, opts) {                    // A JUMP KEEPS THE CANDLE SI
     const p = { a: o.max ? null : d.a, b: d.b, period: "period" in o ? o.period : view.period };
     if (auto) { p.res = d.res; }
     setView(p, true);
-    _winN = d.n || null;                                                       // the window's slot count, from the cut that laid it (setView forgets the count: a window set any other way has none until laid)
     if (o.moved) { chartMoved(); }
     return d;
   }).catch(e => { say("window: " + String(e).slice(0, 80)); });
@@ -2240,11 +2238,10 @@ function parseBack(key) {                          // a period button's or the s
   const m = /^(\d+)([A-Za-z])$/.exec(key);
   return m ? { n: +m[1], res: "1" + m[2] } : null;
 }
-memory({ _winN: null });   // THE WINDOW'S OWN SLOT COUNT (2026-10-14): the server's `n` for a window it laid, the slots a drag / wheel / selection chose - what the arrows and strides keep (the drawn candles are fewer while the feed trails the clock: a live window of 40 slots draws 39, and a page laid from 39 landed one slot short of live)
-function _slotsShown() {                           // how many slots the window holds now (a drag, the arrows, start, now and sync keep it)
-  if (_winN) { return _winN; }
-  if (_drawnWin && _drawnWin.b >= _drawnWin.a) { return _drawnWin.b - _drawnWin.a + 1; }
-  return AUTO_CANDLES;
+function viewAsk() {                               // THE WINDOW KEEPS NO COUNT: a window moved to stand at a moment asks with the view itself - its moments [a, b), a view from the
+  const a = view.a != null ? view.a : chartFloor(selectedTicker);   // series' first candle from that first moment (a served fact) - and the server lays as many slots of the view's size there as the view holds, counted at the moment
+  if (a == null) { say(tickerOf(selectedTicker) + ": its first candle is not known"); return null; }
+  return { a, b: view.b };
 }
 function _liveEnded(bv, nb) { return nb >= bv.n - 1 && !!bv.newest; }   // the newest candle on screen (the reply says its last candle is the newest): the window is live
 function candleSlot(S, t) {                        // A CANDLE'S PLACE IS ITS OWN MOMENT'S: the slot that holds its start - begun at or before it, ended after it - or none (-1). A candle the page's slots hold no place for (past the last, in a gap) takes no other candle's slot: it waits for the edge, which lays the slot it falls in
@@ -2257,15 +2254,16 @@ function slotIx(S, ms) {                           // the slot of a size holding
   return lo;
 }
 function panState(S, bv) {                         // THE WINDOW AS SLOTS OF ITS SIZE (2026-10-28): its last slot among the calendar's own slots (slotsOf), its own slot count (what every window-laying path sets: the server's n, a drag, a wheel), and the drawn series' first candle as a slot (the left wall: a served fact of the name and the size, bv.first) - what a drag moves
-  const [wa, wb] = winMs(), fl = bv && bv.first != null ? bv.first : null, b = slotIx(S, wb - 1), span = Math.max(0, (_slotsShown() || 1) - 1);
-  return { S, a: b - span, b, span, floor: fl == null ? 0 : slotIx(S, fl) };   // a may lie before the kept life's first slot: the slots the server laid before the first candle ("start")
+  const [wa, wb] = winMs(), fl = bv && bv.first != null ? bv.first : null, b = slotIx(S, wb - 1), floor = fl == null ? 0 : slotIx(S, fl);
+  const a = wa == null ? floor : slotIx(S, wa) + (S.starts[slotIx(S, wa)] < wa ? 1 : 0), span = Math.max(0, b - a);   // the view's own slots, begun in [a, b), read off the slots the server laid - no count kept
+  return { S, a: b - span, b, span, floor };   // a may lie before the kept life's first slot: the slots the server laid before the first candle ("start")
 }
 function dragTo(st, dd) {                          // A DRAG: the slots under the hand move with it - the window keeps its count and its last slot becomes b-dd (the grabbed slot stays under the hand); it stops at the newest slot (the window live there) and never ends before the name's first candle (THE LEFT WALL: scrubbing back ends with it at the right edge). THE DRAG IS OVER THE CALENDAR'S SLOTS (2026-10-28, the gate's flake since 10-14: the clamp sat at the loaded stretch's last candle, so a forward drag past what had landed went nowhere unless a wider stretch happened to be in; the slots are known for the whole life, and the draw asks the candles for the new window)
   const S = st.S, span = st.span;
   const nb = Math.max(st.floor, Math.min(S.n - 1, st.b - dd)), na = nb - span;
   if (nb === st.b && view.a != null) { return; }                              // against a wall: the window stays as it is
-  if (na < 0) { askWindow({ end: S.ends[nb], n: span + 1 }, { auto: false }); return; }   // a window reaching before the kept life: the slots there are the cut's over the calendar, laid by the server as it lays "start"
-  setView({ a: S.starts[na], b: nb >= S.n - 1 ? "live" : S.ends[nb] }); _winN = span + 1;   // the slots under the hand are the window's count now
+  if (na < 0) { const v = viewAsk(); if (v) { askWindow({ end: S.ends[nb], ...v }, { auto: false }); } return; }   // a window reaching before the kept life: the slots there are the cut's over the calendar, laid by the server as it lays "start", as wide as the view
+  setView({ a: S.starts[na], b: nb >= S.n - 1 ? "live" : S.ends[nb] });      // the slots under the hand
 }
 function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or fewer slots around the one under the cursor (frac of the way across), the count scaled by f - then the automatic size for the new window
   const bv = W.bv, span = W.b - W.a + 1, ns = Math.max(10, Math.round(span * f));
@@ -2273,7 +2271,7 @@ function zoomSlots(W, frac, f) {                   // A WHEEL NOTCH: more or few
   const na = Math.max(0, Math.min(bv.n - ns, Math.round(W.a + frac * span - frac * ns))), nb = Math.min(bv.n - 1, na + ns - 1);   // within the slots laid (the stretch regrows around the new window)
   const [a, b] = slotsMs(bv, na, nb), bb = _liveEnded(bv, nb) ? "live" : b;
   // (the next notch zooms from the window just set: _drawnWin is derived from it)                           // the next notch zooms from this one, before the frame is drawn
-  setView({ a, b: bb, period: null }); _winN = nb - na + 1;
+  setView({ a, b: bb, period: null });
   askWindow({ a, b: bb }, { period: null });
 }
 // --- view history (browser-style ⟨ ⟩): snapshots on discrete jumps only — period clicks, selection zooms, interval changes, "now", quiz. Pan/wheel are naturally reversible and never recorded.
@@ -5817,20 +5815,23 @@ function chartCeil(t) {                          // the name's LAST moment (its 
   return s && s.last != null ? s.last : null;
 }
 function stepChart(dir) {                        // ◀ / ▶ (and ← / →): the window moves by a page (the slots on screen) or by a stride of the calendar's own units (the menu), its count of slots kept
-  const sel = $("stepAmt").value, N = _slotsShown(), [a, bMs] = winMs();
-  if (sel === "page") { if (dir < 0 && a == null) { return; } return askWindow(dir < 0 ? { end: a, n: N } : { start: bMs, n: N }, { auto: false, moved: true }); }
+  const sel = $("stepAmt").value, [a, bMs] = winMs(), v = viewAsk();
+  if (!v) { return; }
+  if (sel === "page") { if (dir < 0 && a == null) { return; } return askWindow(dir < 0 ? { end: a, ...v } : { start: bMs, ...v }, { auto: false, moved: true }); }
   const st = parseBack(sel); if (!st) { return; }
-  return askWindow({ end: view.b === "live" ? "live" : bMs, n: N, shift: dir * st.n, shift_size: st.res }, { auto: false, moved: true });
+  return askWindow({ end: view.b === "live" ? "live" : bMs, shift: dir * st.n, shift_size: st.res, ...v }, { auto: false, moved: true });
 }
 function stepToStart() {                         // jump to the FIRST CANDLE - placed at the RIGHT EDGE of the window (ledger-at-birth: step ▶ from here and watch it build) — the mirror of "now", one meaning at every candle size
   const f = chartFloor(selectedTicker);
   if (f == null) { say(tickerOf(selectedTicker) + ": its first candle is not known"); return; }
+  const v = viewAsk(); if (!v) { return; }
   navPush();                                                                 // "start" is a jump -> remember where we were
-  askWindow({ first: f, n: _slotsShown() }, { auto: false, moved: true });
+  askWindow({ first: f, ...v }, { auto: false, moved: true });
 }
 function stepToNow() {                           // jump back to the newest candle, keeping the count of slots on screen
+  const v = viewAsk(); if (!v) { return; }
   navPush();                                                                 // "now" is a jump -> remember where we were
-  askWindow({ end: "live", n: _slotsShown() }, { auto: false, moved: true });
+  askWindow({ end: "live", ...v }, { auto: false, moved: true });
 }
 $("stepBack").addEventListener("click", e => { e.currentTarget.blur(); stepChart(-1); });
 $("stepFwd").addEventListener("click", e => { e.currentTarget.blur(); stepChart(1); });
@@ -5861,7 +5862,8 @@ $("stockBody").addEventListener("mousedown", e => {   // THE HAND ON ANY CHART (
   const ch = pc._ch;
   e.preventDefault();
   if (ch.lead && _endedJump && _endedJump.tk === selectedTicker) {   // the pane is the "history ended before this window" note: the click IS the jump intent (the chart is empty - nothing else a click here could mean)
-    navPush(); const tEnd = _endedJump.t; _endedJump = null; askWindow({ end: tEnd, n: _slotsShown() }, { auto: false, moved: true }); return;
+    const v = viewAsk(); if (!v) { return; }
+    navPush(); const tEnd = _endedJump.t; _endedJump = null; askWindow({ end: tEnd, ...v }, { auto: false, moved: true }); return;
   }
   const div = +pc.dataset.vpdiv || 0;
   if (div) {
@@ -5878,7 +5880,7 @@ $("stockBody").addEventListener("mousedown", e => {   // THE HAND ON ANY CHART (
   }
   if (view.a == null || !_drawnWin) { return; }
   const S = chartSlots(view.res, ethSrv());
-  _panS = { el: pc, x0: e.clientX, lastX: e.clientX, st: S ? panState(S, _drawnWin.bv) : null, bv: _drawnWin.bv, res: view.res, eth: ethSrv(), perBar: Math.max(0.4, ((pc.clientWidth || 700) - 50) / Math.max(1, _slotsShown() || 1)), dd: 0, moved: false };   // pixels a slot: the window's own slots across the pane
+  _panS = { el: pc, x0: e.clientX, lastX: e.clientX, st: S ? panState(S, _drawnWin.bv) : null, bv: _drawnWin.bv, res: view.res, eth: ethSrv(), w: (pc.clientWidth || 700) - 50, dd: 0, moved: false };   // pixels a slot: the window's own slots across the pane
   if (!S) { slotsLoad(view.res, ethSrv()).then(() => { if (_panS && !_panS.st && _panS.res === view.res) { panMove(_panS.lastX); } }).catch(() => {}); }   // the size's slots still landing (its first draw asked them): the drag goes on the moment they do
   pc.style.cursor = "grabbing"; document.body.style.userSelect = "none";
 });
@@ -5911,14 +5913,14 @@ function applySelZoom(pa, pb) {                    // zoom the window to the sel
   if (!_drawnWin || pb - pa < 2) { return; }
   navPush();                                                                 // selection jump -> remember where we were
   const [a, b] = slotsMs(_drawnWin.bv, pa, pb);
-  setView({ a, b, period: null }); _winN = pb - pa + 1;
+  setView({ a, b, period: null });
   askWindow({ a, b }, { period: null });
 }
 function panMove(x) {                              // THE HAND AT x: the window moves by the slots between the hand's place and x - over the size's own slots, so nothing has to be loaded first; the draw asks the candles for where the window is now
   if (!_panS) { return; }
   _panS.lastX = x;
   if (!_panS.st) { const S = chartSlots(_panS.res, _panS.eth); if (!S) { return; } _panS.st = panState(S, _panS.bv); }
-  const dd = Math.round((x - _panS.x0) / _panS.perBar);
+  const dd = Math.round((x - _panS.x0) / Math.max(0.4, _panS.w / (_panS.st.span + 1)));   // pixels a slot: the pane's width over the view's own slots
   if (dd === _panS.dd) { return; }
   _panS.dd = dd; _panS.moved = true;
   dragTo(_panS.st, dd);
@@ -5951,20 +5953,22 @@ $("tradesList").addEventListener("click", e => {
   exitStack();
   row.dataset.tk = instrumentKey(row.dataset.tk);
   if (row.dataset.at != null) {                        // LEDGER row: an EVENT click — center the row's own candle (the buy's on BUY rows, the sell's on SELL rows) in the
-    const at0 = +row.dataset.at;
+    const at0 = +row.dataset.at, v = viewAsk();
+    if (!v) { return; }
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
     selectedTicker = row.dataset.tk; _dockOpen.chart = true;   // clicks from the map/list). ⟨ returns to where you were.
-    askWindow({ around: at0, n: _slotsShown() }, { auto: false, moved: true });   // the event's candle at the window's middle; the count of slots and the candle size as they are
+    askWindow({ around: at0, ...v }, { auto: false, moved: true });   // the event's candle at the window's middle, as wide as the view; the candle size as it is
     return;
   }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; return; }   // basket holding: just pin its chart (no window to zoom)
   // charts window to that place, without changing candle size or window width"): the same law as the ledger rows above - the trade's
   // midpoint lands at the centre of the CURRENT span, the bars stay their size, the backtest's window and the scrubber are untouched, and
   // ⟨ returns to where you were. The trade-zoom (its own window, its ↩ back button, Esc) is retired.
-  const mid = (+row.dataset.t0 + +row.dataset.t1) / 2;
+  const mid = (+row.dataset.t0 + +row.dataset.t1) / 2, v = viewAsk();       // the view as it stands, before the name moves
+  if (!v) { return; }
   navPush();
   selectedTicker = row.dataset.tk; _dockOpen.chart = true;                  // show THIS trade's stock on the chart
-  askWindow({ around: mid, n: _slotsShown() }, { auto: false, moved: true });   // the trade's middle moment at the window's middle; the count of slots and the candle size as they are
+  askWindow({ around: mid, ...v }, { auto: false, moved: true });           // the trade's middle moment at the window's middle, as wide as the view; the candle size as it is
 });
 stateNames({ panelOpen: false });
 
@@ -7336,7 +7340,7 @@ function syncAll() {                               // THE SYNC BUTTON: every pan
   const t = _lastSet.t;
   for (const kind of ["map", "pane", "rank"]) { paneSet(kind, t); }   // every pane at the moment itself (each cursor's view lays its slider)
   
-  if (selectedTicker && view.a != null) { askWindow({ around: t, n: _slotsShown() }, { auto: false }); }   // the chart's middle slot on the moment (live when that reaches the newest candle), its count of slots kept
+  if (selectedTicker && view.a != null) { askWindow({ around: t, a: view.a, b: view.b }, { auto: false }); }   // the chart's middle slot on the moment (live when that reaches the newest candle), as wide as the view
   }
 function paneCursor(kind, name) {                  // A PANE'S CURSOR: its slider laid from its moment in the range its windows allow (a view - its notches the slots of its size, its title the range in words); a moment outside the range clamped to the bound (a rule: the clamped moment is the cursor's)
   need(name + "'s cursor in its range", () => {
@@ -9198,11 +9202,12 @@ function startQuiz() {
     if (!qz) { say("quiz: " + (d && d.error ? d.error : "couldn't draw a usable stock/date (300 tries)")); return; }
     if (!INSTR[qz.ticker]) { say("quiz: " + qz.ticker + " has no record here — reload the page (the dataset moved under it)"); return; }   // the die deals from the same S&P universe the page booted on
     navPush();                                                               // quiz is a jump -> ⟨ returns to the pre-quiz view
-    const n = (_quiz && _quiz.n) || _slotsShown();   // keep the user's count of slots on screen; reuse it across successive rounds
-    _quiz = { t: qz.ticker, cut: qz.cut, hzn: qz.hzn, revealed: false, n };
+    const w = (_quiz && _quiz.w) || viewAsk();       // the window the quiz began from (a reveal moves a round's end): each round as wide as it
+    if (!w) { return; }
+    _quiz = { t: qz.ticker, cut: qz.cut, hzn: qz.hzn, revealed: false, w };
     exitStack();
     selectedTicker = qz.ticker;
-    askWindow({ end: qz.cut, n }, { auto: false });   // the window ends at the cut (a moment: the end of the dealt trading day); the candle size as it is
+    askWindow({ end: qz.cut, ...w }, { auto: false });   // the window ends at the cut (a moment: the end of the dealt trading day); the candle size as it is
     yLock = null; $("yLockBtn").classList.remove("on");
     
     quizBar();
@@ -9264,10 +9269,11 @@ function wallCaseJump() {
     if (!cs) { say(d && d.error ? "wall case: " + d.error : "no wall-signal firing found in 60 draws — press again"); return; }
     _wallLast = cs.key;
     if (_quiz) { _quiz = null; quizBar(); }                                  // a case jump is incompatible with an open quiz round
+    const v = viewAsk(); if (!v) { return; }
     navPush();
     exitStack();
     selectedTicker = cs.ticker;
-    askWindow({ around: (cs.t0 + cs.t1) / 2, n: _slotsShown() }, { auto: false, moved: true });   // the absorption bar's trading day at the window's middle (its moments the server's); the count of slots kept
+    askWindow({ around: (cs.t0 + cs.t1) / 2, ...v }, { auto: false, moved: true });   // the absorption bar's trading day at the window's middle (its moments the server's), as wide as the view
     say("wall case (v" + cs.ver + "): " + cs.ticker + " · " + (cs.dir === "up" ? "LONG" : "SHORT") + " " + (cs.ver === 2 ? "reversal (bar color vs press)" : (cs.hollow ? "breakout (wall broke)" : "bounce (wall held)")) + " · absorbed " + nyDate(cs.t0));   // after setView's render, so the deal stays readable
   }).catch(e => { say("wall case: " + String(e).slice(0, 80)); });
 }
