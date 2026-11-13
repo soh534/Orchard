@@ -128,6 +128,11 @@ class Source:
         source of hand-made records holds no reply."""
         return None
 
+    def held_read(self, name, size):
+        """WHAT THE WORLD HOLDS OF `name` AT `size`, AS ONE IDENTITY (world.held_read): (the end of what it holds, the digest of its cells
+        through it) - what a series built from it is kept by - or None where it holds none (the series is built from the records)."""
+        return None
+
     def first(self, name, size):
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
         whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
@@ -192,6 +197,11 @@ class StoreSource(Source):
 
     def tail(self, name, size, t=None):
         return _c().tail([name], size, t, SESSION).get(name)
+
+    def held_read(self, name, size):
+        import dataset_query as dq
+        import world as W_
+        return W_.held_read(dq._load(), name, size)
 
     def ended(self, name):
         return _c().life_end(name)                                  # a security's life as the world states it
@@ -283,6 +293,10 @@ class Truncated(Source):
 
     def tail(self, name, size, t=None):
         return self._s.tail(name, size, self._cut if t is None else min(int(t), self._cut))   # the reply as of the cut
+
+    def held_read(self, name, size):
+        hr = self._s.held_read(name, size)
+        return hr if hr is not None and hr[0] <= self._cut else None     # what the world holds, when all of it had ended by the cut
 
     def files(self):
         return self._s.files()
@@ -390,6 +404,20 @@ class CandleView:
         return [self._s.row(k) for k in range(a, max(a, b))]
 
 
+class _Built:
+    """A name's series as built from what the world holds, through its held end (_Series._keep_built): its candles without `ok` (how far
+    their days are seen is read fresh by whoever reads it), each one's trading days, the days its records could not build, and the end."""
+
+    __slots__ = ("cols", "ds", "de", "missing", "to", "__weakref__")
+
+    def __init__(self, cols, ds, de, missing, to):
+        self.cols, self.ds, self.de, self.missing, self.to = cols, ds, de, missing, to
+
+
+_BUILT = __import__("weakref").WeakValueDictionary()           # ("series", name, size, the moment asked from, the world's held_read) -> _Built: while a run that read it is kept
+_BUILT_LOCK = __import__("threading").Lock()                   # the makings' threads share it: every touch under this lock
+
+
 class _Series:
     """THE CANDLES OF ONE SERIES AT ONE SIZE, built from its records chunk by chunk as far as the clock needs (each chunk ends at the start
     of a candle of that size, so no candle is cut in two): columns {start, end, o h l c v vw n}, in time order, from `since` (a moment;
@@ -416,11 +444,59 @@ class _Series:
         self._seen = np.full(len(cal.dates), C.NEVER, dtype=np.int64)   # how far each trading day built is seen (candles.Cover.seen)
         self._reach = None                                    # (candles built, the first the data does not reach)
         self._row_at, self._row = None, None                  # the candle last read, as its dict
+        self._from = self.to                                  # where it was asked from: part of what a built series is kept by (_adopt)
+        self._asked, self._bkey = False, None
+
+    def _adopt(self):
+        """A SERIES BUILT FROM WHAT THE WORLD HOLDS IS ONE FACT OF THE NAME (2026-11-14: a continued run built each name's whole series again,
+        a second of a run over the S&P): its candles through the world's held end are kept once in memory under what they read (the world's
+        held_read: the cells' identity) and the moment it was asked from - every series of that name, size and start reads them, whichever run
+        asks - held by the runs that read them (kept.hold). How far each of their days is seen is the records' word, read fresh here, never
+        kept: a day seen further since is known now. -> whether it was read."""
+        import kept as KP
+        hr = self.src.held_read(self.name, self.size)
+        if hr is None:
+            return False
+        self._bkey = ("series", self.name, self.size, self._from, hr)
+        with _BUILT_LOCK:
+            got = _BUILT.get(self._bkey)
+        if got is None:
+            return False
+        KP.hold(self._bkey, got)
+        C = _c()
+        self.cols = dict(got.cols, ok=np.zeros(len(got.cols["start"]), dtype=bool))
+        self._ds, self._de = got.ds, got.de
+        self.missing = set(got.missing)
+        self.to = got.to
+        if len(self.cols["start"]):
+            ka, kb = int(self._ds[0]), int(self._de[-1])
+            sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now
+            self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)
+            self.cols["ok"] = C._reaches(C.Cover(None, sn, ka), self.cal, self.cols["start"], self.cols["end"])
+        KP.counted("series read")
+        return True
+
+    def _keep_built(self, upto):
+        """The series through `upto`, the world's held end, kept under what it read (_adopt), held by the making that built it."""
+        import kept as KP
+        hr = self._bkey[4] if self._bkey is not None else None
+        if hr is None or upto != hr[0]:
+            return
+        n = int(np.searchsorted(self.cols["start"], upto, side="left"))
+        b = _Built({f: v[:n] for f, v in self.cols.items() if f != "ok"}, self._ds[:n], self._de[:n], frozenset(self.missing), upto)
+        with _BUILT_LOCK:
+            b = _BUILT.setdefault(self._bkey, b)
+        KP.hold(self._bkey, b)
 
     def extend(self, t):
         """Build until the candles ending by t are all there."""
         C = _c()
         pre, _op, _cl, post = XT.day_parts(self.cal)
+        if not self._asked:
+            self._asked = True
+            if not self._adopt() and self._bkey is not None:
+                import kept as KP
+                KP.counted("series built")
         while self.to is not None and self.to < t:
             k_from = int(np.searchsorted(post, self.to, side="right"))
             if k_from > self._last:
@@ -454,6 +530,7 @@ class _Series:
                     self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)   # vendor is done with it (laid_through) - a day seen into its evening leaves its candle unknown to a run
                     self.cols["ok"][-n_:] = C._reaches(C.Cover(None, sn, ka), self.cal, hc["start"], hc["end"])
                 frm = max(frm, min(int(after), end))
+                self._keep_built(int(after))                             # all the world holds of it built (after is its held end): kept for every series of it
             tb = self.src.tail(self.name, self.size) if (frm < end and last_chunk) else None   # THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY (candles.tail), every name's read at once; the records build what comes before it
             upto = end
             if tb is not None and len(tb[0]["start"]) and frm <= int(tb[0]["start"][0]) < end:
@@ -574,6 +651,9 @@ class WithLines(Source):
 
     def tail(self, name, size, t=None):
         return None if self._line(name) else self._in.tail(name, size, t)
+
+    def held_read(self, name, size):
+        return None if self._line(name) else self._in.held_read(name, size)
 
     def ended(self, name):
         return None if self._line(name) else self._in.ended(name)
@@ -988,6 +1068,42 @@ def _selftest():
         if s_.cols["c"].tolist() != s_w.cols["c"].tolist() or s_.cols["ok"].tolist() != s_w.cols["ok"].tolist():
             differ.append(label)
     chk("...through every source a run is given: with lines, a basket's line beside, served, cut at a moment - the same candles", not differ, differ)
+    # A NAME'S BUILT SERIES IS ONE FACT, KEPT BY WHAT IT READ (2026-11-14): built once from what the world holds, the next series of that name
+    # reads it while a run that read it is kept; the world's cells moved, it is built again; how far its days are seen is read fresh every time
+    import gc as gc_
+    import kept as KP_
+
+    class HeldRead(Held):
+        cells = "the cells as laid"
+
+        def held_read(self, name, size):
+            return int(wcols["end"][-1]), self.cells
+
+    def build(src_):
+        t_ = KP_.tally()
+        s_ = _Series(src_, "T", DAY, cal)
+        s_.extend(end_all)
+        return s_, (t_["series read"], t_["series built"])
+    seen_at = lambda at_: HeldRead({"T": [(DAY, days)]}, k3, at_)
+    late_at, early_at = midnight(dates[3]) + half_hour, cal.close(dates[3]) + half_hour
+    with KP_.holding() as run_holds:                                         # a run made from the series, kept
+        b1, n1 = build(seen_at(late_at))
+    b2, n2 = build(seen_at(late_at))
+    moved = seen_at(late_at)
+    moved.cells = "a cell laid again"
+    b3, n3 = build(moved)
+    b4, n4 = build(seen_at(early_at))                                        # the fourth day's record seen only to 16:30 now, the cells as laid
+    del run_holds
+    gc_.collect()
+    b5, n5 = build(seen_at(late_at))                                         # no run holds it any more
+    same = lambda a_, b_, fs: all(a_.cols[f].tolist() == b_.cols[f].tolist() for f in fs)
+    k4 = int(np.flatnonzero(b1.cols["start"] < wcols["end"][-1])[-1])         # the fourth day: the last the world holds
+    chk("A NAME'S BUILT SERIES IS ONE FACT, KEPT BY WHAT IT READ: built once from what the world holds (built 1); the next series of it reads it (read 1) - the same candles and the same word on what is known; "
+        "the world's cells moved under it, built again; read while a run that read it is kept, built again once none is",
+        n1 == (0, 1) and n2 == (1, 0) and same(b1, b2, ("start", "c", "ok")) and n3 == (0, 1) and n5 == (0, 1) and same(b1, s_w, ("start", "c", "ok")),
+        (n1, n2, n3, n5))
+    chk("...HOW FAR ITS DAYS ARE SEEN IS READ FRESH: the cells as laid and the fourth day's record now seen only to 16:30, the series is read (read 1), its candles the same and the fourth day not known - never the word kept with it",
+        n4 == (1, 0) and same(b1, b4, ("start", "c")) and bool(b1.cols["ok"][k4]) and not bool(b4.cols["ok"][k4]), (n4, bool(b1.cols["ok"][k4]), bool(b4.cols["ok"][k4])))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
