@@ -535,7 +535,7 @@ def seen_of(records, size, cal, k0, k1, asking=True):
     return seen
 
 
-def seen_days(sid, size, k0, k1):
+def records_seen(sid, size, k0, k1):
     """HOW FAR EACH OF A SECURITY'S TRADING DAYS k0..k1 IS SEEN, AS ITS RECORDS IN THE STORE SAY IT (seen_of over store_records) - read
     once per making (kept.making_memo): the stage a piece continues from and the series its run reads take the one read."""
     import kept as KP
@@ -795,9 +795,9 @@ def _tail_made(sids, size, msz, rp, ds, cal, parts, pool):
     """tail's candles for `sids` from the reply `rp` of the store's size `msz` (None for a name with no record in it)."""
     import candle_store as cs
     cols = cs.reply_columns(rp)
-    k = cal.index(rp["session"]) if cal.has(rp["session"]) else None
+    k = XT.session_index(cal, int(rp["since"]))                   # the session the reply is of: the one its record begins in
     out = {}
-    if k is None:
+    if k < 0:
         return dict.fromkeys(sids)
     since = int(rp["since"])                                      # where the reply's record begins: the session's trading day
     sp = XT.span(cal, since, size)                                # the candle of `size` holding it
@@ -822,7 +822,7 @@ def _tail_made(sids, size, msz, rp, ds, cal, parts, pool):
                 f_[rec["start"] < tm] *= fac
             rec = dict(rec, **{c: rec[c] * f_ for c in ("o", "h", "l", "c", "vw")}, v=rec["v"] / f_)
         reach = min(reach_all, int(np.max(rec["end"]))) if len(rec["end"]) else reach_all   # how far the reply reached for it (candle_store.tail_of)
-        k0, _k1 = days_for(cal, size, s0, e0)
+        k0 = XT.session_index(cal, s0)                              # the session the candle begins in
         seen = np.full(k - k0 + 1, NEVER, dtype=np.int64)
         seen[-1] = reach
         if s0 < since:                                            # the candle began before the session: its ended candles inside it, as the one accessor answers them
@@ -1637,6 +1637,7 @@ def _accessor_selftest(chk):
         # (its door's source) are the same numbers; a moment inside the candle reads the reply it stood on; a candle the reply's record does
         # not land on is summed from the name's own records, through the same reader, the same for each
         import timeline as TL_
+        D_t, W_t, Q_t = XT.size_named(1, "day"), XT.size_named(1, "week"), XT.size_named(15, "minute")
         import candles as C_e                                          # the module the engine reads (this rig may run as __main__): its asks the rig's stand-ins
         e_was = (C_e._held, C_e._live, C_e.tail, globals()["tail"])
         C_e._held, C_e._live = globals()["_held"], globals()["_live"]
@@ -1650,7 +1651,7 @@ def _accessor_selftest(chk):
             globals()["tail"] = counted("accessor", e_was[3])
         now_a = XT.now_ns()
         post4 = int(XT.parts_ns(cal, week[4])[3])
-        day0 = int(XT.span(cal, XT.parts_ns(cal, week[4])[0], "1D")[0])
+        day0 = int(XT.span(cal, XT.parts_ns(cal, week[4])[0], D_t)[0])
 
         def newest(cols):
             return {f: v[-1:] for f, v in cols.items()}
@@ -1663,22 +1664,22 @@ def _accessor_selftest(chk):
         def one(*cs_):
             return all(len(c_["start"]) == 1 for c_ in cs_) and all(np.array_equal(np.asarray(cs_[0][f], dtype=float), np.asarray(c_[f], dtype=float), equal_nan=True)
                                                                         for c_ in cs_[1:] for f in ("start", "end", "o", "h", "l", "c", "v", "vw", "n", "ok"))
-        tab_d, tab_w = e_was[3](["F"], "1D", now_a).get("F"), e_was[3](["F"], "1W", now_a).get("F")
-        day_one = tab_d is not None and one(tab_d[0], newest(rows("F", "1D", day0, now_a)), engine_newest("1D", now_a))
+        tab_d, tab_w = e_was[3](["F"], D_t, now_a).get("F"), e_was[3](["F"], W_t, now_a).get("F")
+        day_one = tab_d is not None and one(tab_d[0], newest(rows("F", D_t, day0, now_a)), engine_newest(D_t, now_a))
         read_it = (answered.count("accessor") >= 1 and answered.count("engine") >= 1) if not one_module else len(answered) >= 2
-        week_one = tab_w is not None and one(tab_w[0], newest(rows("F", "1W", *XT.stretch(cal, week[0], week[4]))), engine_newest("1W", now_a))
-        first_reach = int(cs.market_tail("1D")[1]) - arc.FEED_DELAY
+        week_one = tab_w is not None and one(tab_w[0], newest(rows("F", W_t, *XT.stretch(cal, week[0], week[4]))), engine_newest(W_t, now_a))
+        first_reach = int(cs.market_tail(D_t)[1]) - arc.FEED_DELAY
         XT.now = lambda: XT.moment(XT.et(week[4], "11:30"))             # a newer reply: the day's record moved on
         asked2 = XT.now_ns()
         moved = {"T": "F", "t": feed[0]["t"], "o": float(tab_d[0]["o"][0]), "h": float(tab_d[0]["h"][0]) + 1.0, "l": float(tab_d[0]["l"][0]), "c": float(tab_d[0]["c"][0]) + 0.5,
                  "v": float(tab_d[0]["v"][0]) + 5000.0, "vw": float(tab_d[0]["vw"][0]), "n": float(tab_d[0]["n"][0]) + 10}
-        cs.put_reply("1D", week[4], XT.parts_ns(cal, week[4])[0], asked2, ["F"], cs.encode([moved], "1D", "rig", cal))
+        cs.put_reply(D_t, week[4], XT.parts_ns(cal, week[4])[0], asked2, ["F"], cs.encode([moved], D_t, "rig", cal))
         try:
             now_b = XT.now_ns()
-            tab_b = tail(["F"], "1D", now_b).get("F")
-            as_of = tail(["F"], "1D", first_reach).get("F")
-            newer_one = tab_b is not None and one(tab_b[0], newest(rows("F", "1D", day0, now_b)), engine_newest("1D", now_b)) and float(tab_b[0]["c"][0]) == moved["c"]
-            stood_one = as_of is not None and one(as_of[0], tab_d[0], newest(rows("F", "1D", day0, first_reach)), engine_newest("1D", first_reach))
+            tab_b = tail(["F"], D_t, now_b).get("F")
+            as_of = tail(["F"], D_t, first_reach).get("F")
+            newer_one = tab_b is not None and one(tab_b[0], newest(rows("F", D_t, day0, now_b)), engine_newest(D_t, now_b)) and float(tab_b[0]["c"][0]) == moved["c"]
+            stood_one = as_of is not None and one(as_of[0], tab_d[0], newest(rows("F", D_t, day0, first_reach)), engine_newest(D_t, first_reach))
         finally:
             cs._REPLIES.clear()                                        # what maps the newer reply's rows let go first: a mapped file is not removed
             cs._KEPT_REPLIES.clear()
@@ -1688,10 +1689,10 @@ def _accessor_selftest(chk):
             import gc as _gc
             _gc.collect()
             for ext_ in (".json", ".bin"):
-                cs._reply_path("1D", None).with_name("@reply~%d%s" % (asked2, ext_)).unlink(missing_ok=True)
+                cs._reply_path(D_t, None).with_name("@reply~%d%s" % (asked2, ext_)).unlink(missing_ok=True)
             XT.now = lambda: XT.moment(XT.et(week[4], "11:00"))
-        q15 = tail(["F"], "15m", now_a)
-        own_one = q15 == {} and one(newest(rows("F", "15m", day0, now_a)), engine_newest("15m", now_a))
+        q15 = tail(["F"], Q_t, now_a)
+        own_one = q15 == {} and one(newest(rows("F", Q_t, day0, now_a)), engine_newest(Q_t, now_a))
         C_e._held, C_e._live, C_e.tail, globals()["tail"] = e_was
         chk("ONE TABLE FOR THE CANDLE UNDER WAY (candles.tail, the market's one reply read once for every name): Friday's day candle and its week the same numbers from the table, "
             "the chart's accessor and the engine's door - each of them answered by the table; a newer reply moves all three alike, and a moment at the first reply's reach reads the candle as it stood there in all three; "
