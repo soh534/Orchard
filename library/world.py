@@ -852,6 +852,26 @@ def _holder(ds, size):
     return None if C is None else (C["cube"], C["row"], C["laid"], C["starts"], C["ends"], int(C["reach"]))
 
 
+def held_read(ds, name, size):
+    """WHAT THE WORLD HOLDS OF A NAME AT A SIZE, AS ONE IDENTITY (2026-11-14, a series built from it is kept by it): (the end of the last slot
+    held_rows answers for it, the running digest of its cells through that slot - the cube's own, read_ids's mix) - one lookup. None where no
+    cube holds the name at that size, or its digests are not laid (a reader then reads the cells themselves)."""
+    H = _holder(ds, size)
+    if H is None:
+        return None
+    _cells, row, laid, _starts, ends, reach = H
+    if name not in laid or name not in row:
+        return None
+    mx = ds["matrix"]
+    dg = mx.get("digests") if size == mx["size"] else (cube(size) or {}).get("digests")
+    if dg is None:
+        return None
+    j = int(np.searchsorted(ends, reach, side="right")) - 1
+    if j < 0:
+        return None
+    return int(ends[j]), np.asarray(dg[row[name], j]).tobytes()
+
+
 def holder_version(ds, size):
     """THE VERSION OF WHAT HOLDS A SIZE'S CANDLES in the world `ds` (2026-11-06), beside _holder: the world's own at the kept size, the universes'
     cube's record at any other - each written last, after the cells, at every laying (the matrix continued in place, keep_cube) - so a read of

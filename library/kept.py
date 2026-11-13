@@ -460,11 +460,25 @@ def thinned(stages):
 
 
 def tally():
-    """THE PIECES A MAKING CONTINUED AND MADE ANEW, on this thread: {continued, made}, counted from zero at this call - what a making says of
-    itself in the log (strategy._make_run)."""
-    t = {"continued": 0, "made": 0}
+    """THE PIECES A MAKING CONTINUED AND MADE ANEW, AND THE SERIES IT READ BUILT OR BUILT ITSELF, on this thread: {continued, made, series
+    read, series built}, counted from zero at this call - what a making says of itself in the log (strategy._make_run; the series:
+    timeline._Series)."""
+    t = {"continued": 0, "made": 0, "series read": 0, "series built": 0}
     _TALLY.t = t
     return t
+
+
+def counted(what):
+    """One more of `what` in this thread's tally (tally), when a making is counting."""
+    t_ = getattr(_TALLY, "t", None)
+    if t_ is not None:
+        t_[what] += 1
+
+
+def hold(mk, obj):
+    """`obj`, which memory keeps by a weak reference under `mk`, held by every making collecting on this thread (holding) - so it lives
+    while a run made from it is kept."""
+    return _hold(mk, obj)
 
 
 def piece(key, make, source, first, reach, read_id, end=None, root=None, store=None):
