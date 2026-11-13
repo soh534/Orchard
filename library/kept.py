@@ -51,6 +51,7 @@ _LOCK = threading.Lock()
 _SWEPT = {}                                      # folder -> when it was last swept
 _SWEEP_EVERY = 60.0
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
+_TALLY = threading.local()                       # this thread's count of the pieces it continued from their kept stages and made anew (tally)
 MADE = [0]                                       # how many runs this process has had to make from their first candle: what a reply says, so a landing's proof can tell a run read from a run made
 
 
@@ -378,6 +379,14 @@ def thinned(stages):
     return out[::-1]
 
 
+def tally():
+    """THE PIECES A MAKING CONTINUED AND MADE ANEW, on this thread: {continued, made}, counted from zero at this call - what a making says of
+    itself in the log (strategy._make_run)."""
+    t = {"continued": 0, "made": 0}
+    _TALLY.t = t
+    return t
+
+
 def piece(key, make, source, first, reach, read_id, end=None, root=None, store=None):
     """A PIECE OF A LARGER RUN (2026-11-04, A RUN IS MADE IN PIECES): the run make() builds, carried as far as `source`'s data reaches (to `end`), from the newest stage kept whose cells stand: each stage holds the run at a moment, what
     it read before that moment (read_id(t)) and the files it read (the store's fix log, for what no digest covers). A moved cell leaves the stages before it standing, and it re-steps from the nearest; the tail past the laid cells' end (`reach`) is stepped each time, never kept. -> the run."""
@@ -398,6 +407,9 @@ def piece(key, make, source, first, reach, read_id, end=None, root=None, store=N
     if run is None:
         MADE[0] += 1
         run = make()
+    t_ = getattr(_TALLY, "t", None)
+    if t_ is not None:
+        t_["continued" if held else "made"] += 1
     want = [t for t in stage_moments(first, min(int(reach), latest)) if not held or t > held[-1]["at"]]
     tick = lambda k, n, T: D.check()
     got = run.go(source, end, progress=tick, stages=want)
