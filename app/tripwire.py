@@ -60,7 +60,7 @@ DAY = ("day-api", "day-list", "day-key", "day-word")
 KEPT_EXEMPT = {"library/memo.py": "the one locked memory itself"}   # not read for a value kept by hand
 MENU_ITEM = re.compile(r'^\s*return `<option value="\$\{esc\(it\.key\)\}"')   # menuItem, the one maker of a select's option
 DEFINITION = ("library/exchange_time.py", re.compile(r'^\s*"m": Unit\("minute", "minute", length=60 \* NS,'))   # the unit's own definition: a minute is sixty seconds, said once, where the units are defined
-_CAL = r"\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?\."              # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal
+_CAL = r"(?:\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?|\b_cal\(\)|\bCalendar\.xnys\(\))\."   # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal - or asks for one: _cal(), XT.Calendar.xnys()
 _RIG = re.compile(r"^_?(?:selftest|rig|test)|^\w*_selftest$")   # a rig, as the code names one: _selftest, _rig_x, test_x - and a part of one, _accessor_selftest
 
 _SIZE = r"(?:1D|1W|1M|1d|1w|1day|1minute|1second|\d+m|\d+h|\d+s)"
@@ -82,10 +82,13 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"|\b60\s*\*\s*(?:XT\.)?NS\b|\b(?:XT\.)?NS\s*\*\s*60\b|\b60\s*\*\s*1_?000\b|\b60_?000_?000_?000\b", False),   # the minute in other spellings: never a disguise
     ("colour-literal", "a colour written as a literal in code (the page's colours are tokens in its stylesheet, read through var() and tone())",
      r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\brgba?\(\s*\d", True),
-    ("day-api", "the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date",
+    ("day-api", "the calendar's day handles asked outside it: every calendar function that hands out or takes a session's handle - a date "
+     "turned into a moment by picking its open, close or end or its wall clock, a day's index or label, an array laid by session, today's date",
      _CAL + r"(?:index|has|open|close|moc_cutoff|parts|part_arrays|opens|closes|dates|period_last|schedule|first_open_after"
-     r"|first_cutoff_at_or_after|last_closed|session_at|overlapping)\b"
-     r"|\b(?:XT\.)?(?:parts_ns|day_parts|_day_arrays|days_of|stretch|session_on_or_before|period_last)\(|\bXT\.(?:today|period)\(|\btoday\(\)", False),
+     r"|first_cutoff_at_or_after|last_closed|session_at|session_of|overlapping)\b"
+     r"|\b(?:XT\.)?(?:parts_ns|day_parts|_day_arrays|days_of|stretch|stretches|session_on_or_before|period_last|session_index|session_stretches"
+     r"|session_ends|sessions_closed_by|reached_by|monthly_expiration|et|_begun|_day_slots|_groups|_iso_week|_iso_year)\("
+     r"|\bXT\.(?:today|period)\(|\btoday\(\)", False),
     ("day-list", "a list of trading days, or a day's index or label, read as time",
      r"\bdates\s*\[|\bdates\.index\(|\bas_of\(|\.di\b|\bdiStart\b|\.date\b(?!\s*\()|\.dateStart\b", False),
     ("day-key", "a trading day's list, index or label looked up by its key",
@@ -550,6 +553,29 @@ if __name__ == "__main__":
     check("a day where a moment belongs: a date's close picked as a birth, a date stretched into time, the dataset's days indexed, a name built on a day, a date parsed - each a mark; the one cut at a size, a docstring and an error's text are not",
           got == [("day-api", 2), ("day-api", 3), ("day-key", 4), ("day-list", 8), ("day-word", 5)], got)
     check("...a file's rigs and its command-line block write their worlds by date: never read for days", not any(ln >= 10 for _r, ln in got), got)
+    handles = '''import exchange_time as XT
+def held(cal, t, pairs, seen, d, x, names):
+    k = XT.session_index(cal, t)
+    s, e = XT.session_stretches(cal, 0, k)
+    lab = cal.session_of(t)[0]
+    n = _cal().index(lab)
+    m = XT.Calendar.xnys().session_of(t)
+    w = XT.stretches(cal, pairs)
+    c = XT.sessions_closed_by(cal, t)
+    r = XT.reached_by(cal, seen, list, t)
+    q = XT.et(d, "16:00")
+    f = XT.monthly_expiration(2026, 11, cal)
+    b = XT._begun(cal, [t])
+    sp = XT.span(cal, t, x)
+    o = candle_store._session_stretches(x)
+    i = names.index(x)
+    return XT.next_session(cal, t)
+'''
+    got = sorted(ln for r, ln, _ in marks("x.py", handles) if r == "day-api")
+    check("EVERY CALENDAR FUNCTION THAT HANDS OUT OR TAKES A SESSION'S HANDLE is a mark, however the calendar is reached (cal., _cal(), "
+          "XT.Calendar.xnys()): a session's index, its stretches by index, a day's label, date pairs, the sessions closed, seen laid by day, a "
+          "date's wall clock, an expiry's date, the calendar's own rule for a day - each once; a moment's candle, the store's own helper, a "
+          "list's index and a moment's next session are not", got == list(range(3, 14)), got)
     got = [r for r, _ln, _t in marks("library/exchange_time.py", 'x = cal.close(d)\nif res == "1D":\n    pass\n')]
     check("the calendar is not read for days - a trading day is its own fact there - but still for sizes", got == ["size-compare"], got)
     js = '''// c.date in a comment
