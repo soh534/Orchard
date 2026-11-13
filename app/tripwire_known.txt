@@ -45,7 +45,7 @@ library/candle_store.py                  day-api            6
 library/candle_store.py                  day-word          13
 library/candle_store.py                  size-arg         165
 library/candle_strategy.py               size-arg          12
-library/candles.py                       day-api           48
+library/candles.py                       day-api           45
 library/candles.py                       day-key            3
 library/candles.py                       day-list           4
 library/candles.py                       day-word          33
@@ -115,7 +115,7 @@ library/swing_strategy.py                size-arg          10
 library/tables.py                        size-arg           1
 library/tape.py                          colour-literal    28
 library/tape.py                          size-arg           1
-library/timeline.py                      day-api           19
+library/timeline.py                      day-api           18
 library/timeline.py                      day-key            1
 library/timeline.py                      day-word          12
 library/timeline.py                      size-arg          12

@@ -233,10 +233,12 @@ def session_index(cal, t):
     return int(_begun(cal, [int(t)])[0])
 
 
-def session_ends(cal, k0, k1):
-    """The ends of the sessions k0..k1 (moments, numpy): what a record kept a reply per session says its stretches end at."""
+def session_stretches(cal, k0, k1):
+    """The stretches of the sessions k0..k1 - (their starts, their ends), moments, numpy: what a record kept a reply per session says its
+    replies cover."""
     import numpy as np
-    return np.asarray(_day_arrays(cal)[3][k0:k1 + 1], dtype=np.int64)
+    a = _day_arrays(cal)
+    return np.asarray(a[0][k0:k1 + 1], dtype=np.int64), np.asarray(a[3][k0:k1 + 1], dtype=np.int64)
 
 
 def size_of(size):
