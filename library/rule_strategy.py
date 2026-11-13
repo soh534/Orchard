@@ -1234,27 +1234,28 @@ class Reads:
         h.update(repr(ds["mtime"] if self.opaque else None).encode("utf-8"))
         return h.hexdigest()
 
-    def of(self, name, at, source=None):
+    def of(self, name, at, source):
         """The identity of what `name`'s run read before the moment `at`: its cells, sets and places (kept across runs by what that read is
-        kept by: _kept_by) and how far what it read was seen (_seen_read, read each time from `source`, the source the run reads)."""
+        kept by: _kept_by) and how far what it read was seen (_seen_read, from the series the run reads of `source`)."""
         return hashlib.blake2b((self._cells_of(name, at) + "|" + self._seen_read(name, int(at), source)).encode("utf-8"), digest_size=16).hexdigest()
 
-    def _seen_read(self, name, at, source=None):
-        """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN, THROUGH THE MOMENT `at` (2026-11-14): for `name` and every security a row names,
-        at each size the rule reads, how far each reply its records were made of is seen (candles.seen_through, the records' word, in moments)
-        through `at`, capped at that reply's stretch end and at `at`. The cap is exact: a stage only ever compared a reply's seen with moments
-        inside its stretch and at or before its own moment, so past both every comparison it made has the same answer - a reply seen whole
-        moves nothing however often it is asked again, and a reply seen short that moves moves it, so a decision made inside a candle on what
-        was known then is never continued past a change of it. Read from the source the run reads (Source.seen_through: a security's
-        from the store's records, a line's from its own); without one, the store's."""
-        import candles as _c
+    def _seen_read(self, name, at, source):
+        """WHAT A PIECE READ OF HOW FAR ITS CANDLES WERE SEEN, THROUGH THE MOMENT `at`: for `name` and every name a row reads, at each size
+        the rule reads, each candle begun before `at` with its seen as the series the run reads holds it (timeline.series_of: the one its
+        door reads, a security's from its records, a line's from its own), capped at the candle's own end and at `at`. The cap is exact: a
+        stage only ever compared a candle's seen with moments inside it and at or before its own moment, so past both every comparison it
+        made has the same answer - a candle seen whole moves nothing however often it is asked again, and a candle seen short that moves
+        moves it, so a decision made inside a candle on what was known then is never continued past a change of it."""
         import numpy as np
-        read = (lambda t_, z_: source.seen_through(t_, z_, None, int(at))) if source is not None else (lambda t_, z_: _c.seen_through(t_, z_, None, int(at)))
+        import timeline as TL
+        cal = XT.Calendar.xnys()
         h = hashlib.blake2b(digest_size=16)
         for size in self.sizes:
             for t in [name] + self.others:
-                _starts, ends, seens = read(t, size)
-                h.update(np.minimum(seens, np.minimum(ends, int(at))).tobytes())   # each reply's seen capped at its stretch's end and at the moment
+                s_ = TL.series_of(source, t, size, cal)
+                s_.extend(int(at))
+                on = s_.cols["start"] < int(at)
+                h.update(np.minimum(s_.cols["seen"][on], np.minimum(s_.cols["end"][on], int(at))).tobytes())   # each candle's seen capped at its end and at the moment
         return h.hexdigest()
 
     def _cells_of(self, name, at):
@@ -1301,35 +1302,48 @@ def run_piece(name, rule, reads, source, cal, res, end):
 
 
 def _rig_seen_read(chk):
-    """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN (2026-11-14), on a hand record of real days: what moves its identity and what does not."""
-    import candles as _c
+    """WHAT A PIECE READ OF HOW FAR ITS CANDLES WERE SEEN, on a hand series of real days: what moves its identity and what does not."""
     import numpy as np
+    import timeline as TL
     cal = XT.Calendar.xnys()
     size = XT.size_named(1, "day")
     _pre, opens, closes, post = XT.day_parts(cal)
     k0 = cal.index("2024-03-04")
-    at = int(post[k0 + 3])                                          # the moment: the end of the fourth reply's stretch
-    ends = np.asarray(post[k0:k0 + 4], dtype=np.int64)              # four replies, one per session, as the record says them
-    whole = np.asarray(post[k0 + 1:k0 + 5], dtype=np.int64)         # each asked again after its stretch ended: seen whole
+    at = int(post[k0 + 3])                                          # the moment: the end of the fourth candle
+    starts = np.asarray(_pre[k0:k0 + 5], dtype=np.int64)            # five candles, the fifth begun at the moment
+    ends = np.asarray(post[k0:k0 + 5], dtype=np.int64)
+    whole = np.asarray(post[k0 + 1:k0 + 6], dtype=np.int64)         # each asked again after it ended: seen whole
     seen = {"A": whole.copy()}
-    saved = _c.seen_through
-    _c.seen_through = lambda t, size_, t0, t1: (np.asarray(_pre[k0:k0 + 4], dtype=np.int64), ends, seen[t])
+
+    class Hand:
+        def __init__(self, t):
+            self.t = t
+
+        def extend(self, t_):
+            pass
+
+        @property
+        def cols(self):
+            return {"start": starts, "end": ends, "seen": seen[self.t]}
+    saved = TL.series_of
+    TL.series_of = lambda source_, t, size_, cal_, since=None: Hand(t)
     try:
         R = Reads({"buy": [], "sell": []}, ["A"], size)
-        i0 = R._seen_read("A", at)
-        seen["A"] = np.asarray(post[k0 + 2:k0 + 6], dtype=np.int64)   # every reply asked again a session later: still seen whole
-        again = R._seen_read("A", at)
+        i0 = R._seen_read("A", at, None)
+        seen["A"] = np.asarray(post[k0 + 2:k0 + 7], dtype=np.int64)   # every candle asked again a session later: still seen whole
+        again = R._seen_read("A", at, None)
         seen["A"] = whole.copy()
-        seen["A"][2] = int(opens[k0 + 2])                             # the third reply seen only to its session's open
-        short = R._seen_read("A", at)
+        seen["A"][2] = int(opens[k0 + 2])                             # the third candle seen only to its session's open
+        short = R._seen_read("A", at, None)
         seen["A"][2] = int(closes[k0 + 2])                            # ...and further, to its close - still short of its end
-        short_moved = R._seen_read("A", at)
+        short_moved = R._seen_read("A", at, None)
         seen["A"] = whole.copy()
-        seen["A"][3] = int(post[k0 + 9])                              # the fourth reply seen until well past the moment asked
-        past = R._seen_read("A", at)
+        seen["A"][3] = int(post[k0 + 9])                              # the fourth candle seen until well past the moment asked
+        seen["A"][4] = int(opens[k0 + 4])                             # and the fifth, begun at the moment, seen into it
+        past = R._seen_read("A", at, None)
     finally:
-        _c.seen_through = saved
-    chk("WHAT A PIECE READ OF HOW FAR ITS REPLIES WERE SEEN: every reply seen whole and asked again later moves nothing; a reply seen short moves it, and moves it again as its seen moves short of its stretch's end; a reply seen past the moment asked moves nothing",
+        TL.series_of = saved
+    chk("WHAT A PIECE READ OF HOW FAR ITS CANDLES WERE SEEN: every candle seen whole and asked again later moves nothing; a candle seen short moves it, and moves it again as its seen moves short of its end; a candle seen past the moment asked, or begun at it, moves nothing",
         again == i0 and short != i0 and short_moved != short and past == i0, (again == i0, short != i0, short_moved != short, past == i0))
 
 
@@ -1352,7 +1366,7 @@ def _rig_reads(chk):
     ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
               "sell": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
     saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read)
-    Reads._seen_read = lambda self_, name_, at_, source_=None: "the seen as read"   # this rig's world has cells alone: what was seen is _rig_seen_read's
+    Reads._seen_read = lambda self_, name_, at_, source_: "the seen as read"   # this rig's world has cells alone: what was seen is _rig_seen_read's
     read = [0]                                                      # the cells the pieces' identities read, in the last run
 
     def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True, at_=at, during=None):
@@ -1373,7 +1387,7 @@ def _rig_reads(chk):
         W.laid_through = (lambda ds_, size_: int(en[10])) if held else saved[4]   # the cube's end, or the world's own answer where no cube holds the size
         R = Reads(rule, ["A", "B"], size)
         read[0] = 0
-        got = {t_: R.of(t_, at_) for t_ in ("A", "B")}
+        got = {t_: R.of(t_, at_, None) for t_ in ("A", "B")}
         n_ = read[0]
         whole = R.whole(int(en[-1]))
         read[0] = n_

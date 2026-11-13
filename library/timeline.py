@@ -133,11 +133,6 @@ class Source:
         through it) - what a series built from it is kept by - or None where it holds none (the series is built from the records)."""
         return None
 
-    def seen_through(self, name, size, t0, t1):
-        """HOW FAR WHAT `name`'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (candles.seen_through): (each reply's stretch start, end,
-        seen), moments in order, from its records' first when t0 is None."""
-        return _c().records_seen_through(self.records(name), size, t0, t1)
-
     def first(self, name, size):
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
         whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
@@ -208,9 +203,6 @@ class StoreSource(Source):
         import world as W_
         return W_.held_read(dq._load(), name, size)
 
-    def seen_through(self, name, size, t0, t1):
-        return _c().seen_through(name, size, t0, t1)                # the store's records' word, read once per making
-
     def ended(self, name):
         return _c().life_end(name)                                  # a security's life as the world states it
 
@@ -229,9 +221,6 @@ class TickerSource(StoreSource):
 
     def tail(self, name, size, t=None):
         return None                                                 # ...nor one the market's reply is read for by its id
-
-    def seen_through(self, name, size, t0, t1):
-        return Source.seen_through(self, name, size, t0, t1)         # its records are the ticker's, not a security's
 
     def ended(self, name):
         """None: a ticker as the broker says it is no security (a later one may carry it) - what became of a holding is the account's own
@@ -308,12 +297,6 @@ class Truncated(Source):
     def held_read(self, name, size):
         hr = self._s.held_read(name, size)
         return hr if hr is not None and hr[0] <= self._cut else None     # what the world holds, when all of it had ended by the cut
-
-    def seen_through(self, name, size, t0, t1):
-        if int(t1) <= self._cut:                                      # a stretch the cut lies past: the inner word, never past the cut (_Cut.seen)
-            starts, ends, seens = self._s.seen_through(name, size, t0, t1)
-            return starts, ends, np.minimum(seens, self._cut)
-        return Source.seen_through(self, name, size, t0, t1)
 
     def files(self):
         return self._s.files()
@@ -468,7 +451,7 @@ class _Series:
         a second of a run over the S&P): its candles through the world's held end are kept once in memory under what they read (the world's
         held_read: the cells' identity) and the moment it was asked from - every series of that name, size and start reads them, whichever run
         asks - held by the runs that read them (kept.hold). How far each of their days is seen is the records' word, read fresh here, never
-        kept: a day seen further since is known now. -> whether it was read."""
+        kept: a day seen further since is known now (seen_of in the trading days it holds, as the held candles read it). -> whether it was read."""
         import kept as KP
         hr = self.src.held_read(self.name, self.size)
         if hr is None:
@@ -480,7 +463,11 @@ class _Series:
             return False
         KP.hold(self._bkey, got)
         C = _c()
-        cseen = C.candle_seen(*self.src.seen_through(self.name, self.size, None, got.to), got.cols["start"], got.cols["end"])   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now by moments (once per making: the stage's identity read it too)
+        cseen = np.empty(0, dtype=np.int64)
+        if len(got.cols["start"]):
+            ka = int(got.ds[0])
+            sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, int(got.de[-1]))   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now
+            cseen = C.candle_seen_of(C.Cover(None, sn, ka), self.cal, got.cols["start"], got.cols["end"])
         self.cols = dict(got.cols, seen=cseen, ok=cseen >= got.cols["end"])
         self._ds, self._de = got.ds, got.de
         self.missing = set(got.missing)
@@ -536,14 +523,18 @@ class _Series:
                 hc = {f: v[(hc["start"] >= self.to) & (hc["start"] < end)] for f, v in hc.items() if f in self.cols}
                 if len(hc["start"]):
                     n_ = len(hc["start"])
-                    cs_ = C.candle_seen(*self.src.seen_through(self.name, self.size, int(hc["start"][0]), int(hc["end"][-1])), hc["start"], hc["end"])   # HOW FAR THE DATA REACHES IS THE
-                    self._add(dict(hc, seen=cs_, ok=cs_ >= hc["end"]))       # RECORDS' WORD, NEVER THE WORLD'S: the world holds what a candle is, not that the vendor is done with it (laid_through)
+                    self._add(hc)
+                    ka, kb = int(self._ds[-n_]), int(self._de[-1])
+                    sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, NEVER THE WORLD'S: the world holds what a candle is, not that the
+                    cs_ = C.candle_seen_of(C.Cover(None, sn, ka), self.cal, hc["start"], hc["end"])   # vendor is done with it (laid_through) - a day seen into its evening leaves its candle unknown to a run
+                    self.cols["seen"][-n_:] = cs_
+                    self.cols["ok"][-n_:] = cs_ >= hc["end"]
                 frm = max(frm, min(int(after), end))
                 self._keep_built(int(after))                             # all the world holds of it built (after is its held end): kept for every series of it
             tb = self.src.tail(self.name, self.size) if (frm < end and last_chunk) else None   # THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY (candles.tail), every name's read at once; the records build what comes before it
             upto = end
-            if tb is not None and len(tb[0]["start"]) and frm <= int(tb[0]["start"][0]) < end:
-                upto = int(tb[0]["start"][0])
+            if tb is not None and len(tb["start"]) and frm <= int(tb["start"][0]) < end:
+                upto = int(tb["start"][0])
             else:
                 tb = None
             k0, k1 = C.days_for(self.cal, self.size, frm, upto) if frm < upto else (0, -1)
@@ -551,12 +542,10 @@ class _Series:
                 self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
                 cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, upto)
                 got = C.reduce(cov, self.size, self.cal, frm, upto, SESSION)
-                got["seen"] = C.candle_seen_of(cov, self.cal, got["start"], got["end"])
                 self._add({f: v[(got["start"] >= frm) & (got["start"] < upto)] for f, v in got.items()})
             if tb is not None:
-                got, cseen = tb
-                on_ = (got["start"] >= frm) & (got["start"] < end)
-                self._add(dict({f: v[on_] for f, v in got.items()}, seen=cseen[on_]))
+                on_ = (tb["start"] >= frm) & (tb["start"] < end)
+                self._add({f: v[on_] for f, v in tb.items()})
             self.to = None if last_chunk else end
 
     def _add(self, got):
@@ -660,9 +649,6 @@ class WithLines(Source):
     def held_read(self, name, size):
         return None if self._line(name) else self._in.held_read(name, size)
 
-    def seen_through(self, name, size, t0, t1):
-        return Source.seen_through(self, name, size, t0, t1) if self._line(name) else self._in.seen_through(name, size, t0, t1)
-
     def ended(self, name):
         return None if self._line(name) else self._in.ended(name)
 
@@ -691,12 +677,28 @@ class WithLines(Source):
         return self._in.asked()
 
 
+def series_of(source, name, size, cal, since=None):
+    """THE SERIES A RUN READS OF `name` AT `size` FROM `source` (its lines the world's: WithLines): one per making (kept.making_memo) - the
+    door every piece of the making reads it through and the identity of what a stage read (rule_strategy.Reads) take the one series, so
+    how far its candles are seen is read once; outside a making, a series of its own."""
+    import kept as KP
+    memo = KP.making_memo()
+    mk = ("series", id(source), name, size, since)
+    got = memo.get(mk) if memo is not None else None
+    if got is None:
+        got = _Series(WithLines(source), name, size, cal, since)
+        if memo is not None:
+            memo[mk] = got
+    return got
+
+
 class Door:
     """The only way to read prices: candles that have ended by the clock's now and that the data reaches - one rule at every size."""
 
     def __init__(self, clock, source, cal):
         self._viewed, self._viewed_at = {}, None             # ONE READ AT A MOMENT (2026-11-04): what is known of a series at a moment is one fact, however many of a rule's lines ask it (a book of six lines asked seven times a decision, 9.26 million reads for 1.32 million decisions)
         self._clock, self._src, self._cal = clock, WithLines(source), cal   # A UNIVERSE'S LINE is the world's, whatever source a run reads its securities from (2026-10-20)
+        self._source = source
         self._series = {}
 
     def now(self):
@@ -718,10 +720,11 @@ class Door:
         return e if e is not None and e <= self._clock.now else None
 
     def series(self, name, size, since=None):
-        """The engine's own build of a series at a size (the run loop's schedule reads it; a strategy reads it only through candles)."""
+        """The engine's own build of a series at a size (the run loop's schedule reads it; a strategy reads it only through candles): the
+        one its source's making reads (series_of)."""
         key = (name, size, since)
         if key not in self._series:
-            self._series[key] = _Series(self._src, name, size, self._cal, since)
+            self._series[key] = series_of(self._source, name, size, self._cal, since)
         return self._series[key]
 
     def candles(self, name, size, since=None):
