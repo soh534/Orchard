@@ -1881,8 +1881,11 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
             in_cube = cube_slots(C, starts, ends, b)
+            tb = {}
             if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
                 candles.live_ahead(names, size)
+                if not flow:
+                    tb = candles.tail(names, size, b, parts)              # THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY, every name's at once (candles.tail): what the one accessor answers for it
             import derivations as _dv
             for i, m in enumerate(recs):
                 if not len(starts):
@@ -1890,6 +1893,10 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
                 _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
                 if in_cube is not None and m["t"] in C["laid"]:
                     cells[i] = C["cube"][C["row"][m["t"]], in_cube]
+                    continue
+                got = tb.get(m["t"])
+                if got is not None and len(got[0]["start"]) and int(got[0]["start"][0]) == int(starts[0]):   # the stretch's first slot is the candle under way: the table's candle is the one accessor's whole answer
+                    lay(starts, got[0]["start"], got[0], cells[i], fields)
                     continue
                 cols = candles.rows(m["t"], size, a, b, parts, False, flow)   # A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): b cut at a reply's reach reads that reply for every name however many land mid-pass (candle_store.reply) - read to a moment past it, a later name took a newer reply's tail for a candle straddling the end and fell to its own feed ask, an hour on the sector map
                 on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it

@@ -122,6 +122,12 @@ class Source:
         none; the series builds the rest from the records. A source of hand-made records holds nothing of the world's."""
         return None
 
+    def tail(self, name, size, t=None):
+        """THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY (candles.tail): (its columns, the first trading day it spans, how far each of its
+        days is seen) as of the moment `t`, or None where the reply lands on no candle of `size` - the series builds it from the records. A
+        source of hand-made records holds no reply."""
+        return None
+
     def first(self, name, size):
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
         whose candles lie inside them holds (candles.Record.first): a series of a size begins where candles of that size exist."""
@@ -184,6 +190,9 @@ class StoreSource(Source):
         import world as W_
         return W_.held_rows(dq._load(), name, size, t0, t1, SESSION)
 
+    def tail(self, name, size, t=None):
+        return _c().tail([name], size, t, SESSION).get(name)
+
     def ended(self, name):
         return _c().life_end(name)                                  # a security's life as the world states it
 
@@ -199,6 +208,9 @@ class TickerSource(StoreSource):
 
     def held(self, name, size, t0, t1):
         return None                                                 # a ticker as the broker says it is no security the world holds: its candles are its records'
+
+    def tail(self, name, size, t=None):
+        return None                                                 # ...nor one the market's reply is read for by its id
 
     def ended(self, name):
         """None: a ticker as the broker says it is no security (a later one may carry it) - what became of a holding is the account's own
@@ -268,6 +280,9 @@ class Truncated(Source):
 
     def held(self, name, size, t0, t1):
         return self._s.held(name, size, t0, self._cut if t1 is None else min(int(t1), self._cut))   # the world's candles ended by the cut
+
+    def tail(self, name, size, t=None):
+        return self._s.tail(name, size, self._cut if t is None else min(int(t), self._cut))   # the reply as of the cut
 
     def files(self):
         return self._s.files()
@@ -439,12 +454,22 @@ class _Series:
                     self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)   # vendor is done with it (laid_through) - a day seen into its evening leaves its candle unknown to a run
                     self.cols["ok"][-n_:] = C._reaches(C.Cover(None, sn, ka), self.cal, hc["start"], hc["end"])
                 frm = max(frm, min(int(after), end))
-            k0, k1 = C.days_for(self.cal, self.size, frm, end) if frm < end else (0, -1)
+            tb = self.src.tail(self.name, self.size) if (frm < end and last_chunk) else None   # THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY (candles.tail), every name's read at once; the records build what comes before it
+            upto = end
+            if tb is not None and len(tb[0]["start"]) and frm <= int(tb[0]["start"][0]) < end:
+                upto = int(tb[0]["start"][0])
+            else:
+                tb = None
+            k0, k1 = C.days_for(self.cal, self.size, frm, upto) if frm < upto else (0, -1)
             if k1 >= k0:
                 self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
-                cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, end)
+                cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, upto)
                 self._seen[k0:k1 + 1] = np.maximum(self._seen[k0:k1 + 1], cov.seen)
-                got = C.reduce(cov, self.size, self.cal, frm, end, SESSION)
+                got = C.reduce(cov, self.size, self.cal, frm, upto, SESSION)
+                self._add({f: v[(got["start"] >= frm) & (got["start"] < upto)] for f, v in got.items()})
+            if tb is not None:
+                got, kt, sn = tb
+                self._seen[kt:kt + len(sn)] = np.maximum(self._seen[kt:kt + len(sn)], sn)
                 self._add({f: v[(got["start"] >= frm) & (got["start"] < end)] for f, v in got.items()})
             self.to = None if last_chunk else end
 
@@ -546,6 +571,9 @@ class WithLines(Source):
 
     def held(self, name, size, t0, t1):
         return None if self._line(name) else self._in.held(name, size, t0, t1)
+
+    def tail(self, name, size, t=None):
+        return None if self._line(name) else self._in.tail(name, size, t)
 
     def ended(self, name):
         return None if self._line(name) else self._in.ended(name)

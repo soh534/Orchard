@@ -790,6 +790,15 @@ def reply(size, root=None, at=None):
     return got if got is not None and got["session"] == newest["session"] else None
 
 
+def reply_columns(rp):
+    """THE MARKET'S REPLY AS ONE TABLE: its rows, every name's, as real-unit columns (columns) - decoded once, kept with the reply they
+    were read from (the reply as this process holds it, reply); a name's records are its index's rows of them."""
+    got = rp.get("columns")
+    if got is None:
+        got = rp["columns"] = columns(np.asarray(rp["rows"], dtype=np.int64)) if rp["rows"] is not None and len(rp["rows"]) else columns(np.empty((0, len(FIELDS)), dtype=np.int64))
+    return got
+
+
 def _newest_reply(size, p, root):
     """The newest reply, as its pointer holds it (reply)."""
     for _ in range(3):
