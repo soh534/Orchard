@@ -1241,14 +1241,13 @@ class Reads:
 
     def _seen_read(self, name, at):
         """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN, THROUGH THE MOMENT `at` (2026-11-14): for `name` and every security a row names,
-        at each size the rule reads, each trading day's seen (candles.seen_days, the records' word) up to the day holding `at`, capped at that
+        at each size the rule reads, each trading day's seen (candles.records_seen, the records' word) up to the day holding `at`, capped at that
         day's end and at `at` - a day seen whole moves nothing however often it is asked again, and a day seen short that moves moves it, so a
         decision made inside a candle on what was known then is never continued past a change of it."""
         import candles as _c
         import numpy as np
         cal = XT.Calendar.xnys()
-        post = XT.day_parts(cal)[3]
-        k1 = int(XT.days_of(cal, np.array([int(at) - 1], dtype=np.int64))[0])
+        k1 = XT.session_index(cal, int(at) - 1)                     # the session holding the moment's last instant
         h = hashlib.blake2b(digest_size=16)
         for size in self.sizes:
             for t in [name] + self.others:
@@ -1256,8 +1255,7 @@ class Reads:
                 k0 = min((k for k in firsts if k is not None), default=None)
                 if k0 is None or k1 < k0:
                     continue
-                sn = _c.seen_days(t, size, k0, k1)
-                h.update(np.minimum(sn, np.minimum(post[k0:k1 + 1], int(at))).tobytes())
+                h.update(XT.capped_at_ends(cal, k0, _c.records_seen(t, size, k0, k1), at).tobytes())
         return h.hexdigest()
 
     def _cells_of(self, name, at):
@@ -1312,7 +1310,9 @@ def _rig_seen_read(chk):
     post = XT.day_parts(cal)[3]
     k0 = cal.index("2024-03-04")
     at = int(post[k0 + 3])                                          # the moment: the end of the fourth day
-    whole = np.array([int(post[k0 + i]) + 3_600 * XT.NS for i in range(4)], dtype=np.int64)   # each day asked an hour after its end: seen whole
+    d_ = cal.dates[k0]
+    hour, half, quarter = XT.et(d_, "17:00") - XT.et(d_, "16:00"), XT.et(d_, "16:00") - XT.et(d_, "15:30"), XT.et(d_, "16:00") - XT.et(d_, "15:45")   # durations read off the wall clock
+    whole = np.array([int(post[k0 + i]) + hour for i in range(4)], dtype=np.int64)   # each day asked an hour after its end: seen whole
     seen = {"A": whole.copy()}
 
     class First:
@@ -1323,25 +1323,25 @@ def _rig_seen_read(chk):
 
         def first(self):
             return k0
-    saved = (_c.seen_days, _c.store_records, _c.serves)
-    _c.seen_days = lambda t, size_, a, b: seen[t][a - k0:b - k0 + 1]
+    saved = (_c.records_seen, _c.store_records, _c.serves)
+    _c.records_seen = lambda t, size_, a, b: seen[t][a - k0:b - k0 + 1]
     _c.store_records = lambda t, *a_, **k_: [First()]
     _c.serves = lambda r, size_, cal_: True
     try:
         R = Reads({"buy": [], "sell": []}, ["A"], size)
         i0 = R._seen_read("A", at)
-        seen["A"] = whole + 3_600 * XT.NS                             # every day asked again an hour later: still seen whole
+        seen["A"] = whole + hour                                      # every day asked again an hour later: still seen whole
         again = R._seen_read("A", at)
         seen["A"] = whole.copy()
-        seen["A"][2] = int(XT.day_parts(cal)[2][k0 + 2]) - 30 * 60 * XT.NS   # the third day seen only to half an hour before its close
+        seen["A"][2] = int(XT.day_parts(cal)[2][k0 + 2]) - half       # the third day seen only to half an hour before its close
         short = R._seen_read("A", at)
-        seen["A"][2] += 15 * 60 * XT.NS                              # ...and a quarter-hour further on, still short of its end
+        seen["A"][2] += quarter                                       # ...and a quarter-hour further on, still short of its end
         short_moved = R._seen_read("A", at)
         seen["A"] = whole.copy()
-        seen["A"][3] = at + 7 * 24 * 3_600 * XT.NS                   # the fourth day seen a week past the moment asked
+        seen["A"][3] = int(post[k0 + 9])                              # the fourth day seen until well past the moment asked
         past = R._seen_read("A", at)
     finally:
-        _c.seen_days, _c.store_records, _c.serves = saved
+        _c.records_seen, _c.store_records, _c.serves = saved
     chk("WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN: every day seen whole and asked again later moves nothing; a day seen short moves it, and moves it again as its seen moves short of its end; a day seen past the moment asked moves nothing",
         again == i0 and short != i0 and short_moved != short and past == i0, (again == i0, short != i0, short_moved != short, past == i0))
 

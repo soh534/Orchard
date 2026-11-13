@@ -133,7 +133,7 @@ class Source:
         through it) - what a series built from it is kept by - or None where it holds none (the series is built from the records)."""
         return None
 
-    def seen_days(self, name, size, k0, k1):
+    def records_seen(self, name, size, k0, k1):
         """HOW FAR EACH TRADING DAY k0..k1 OF `name` IS SEEN, as its records say it (candles.seen_of)."""
         return _c().seen_of(self.records(name), size, XT.Calendar.xnys(), k0, k1)
 
@@ -207,8 +207,8 @@ class StoreSource(Source):
         import world as W_
         return W_.held_read(dq._load(), name, size)
 
-    def seen_days(self, name, size, k0, k1):
-        return _c().seen_days(name, size, k0, k1)               # the store's records' word, read once per making
+    def records_seen(self, name, size, k0, k1):
+        return _c().records_seen(name, size, k0, k1)               # the store's records' word, read once per making
 
     def ended(self, name):
         return _c().life_end(name)                                  # a security's life as the world states it
@@ -229,8 +229,8 @@ class TickerSource(StoreSource):
     def tail(self, name, size, t=None):
         return None                                                 # ...nor one the market's reply is read for by its id
 
-    def seen_days(self, name, size, k0, k1):
-        return Source.seen_days(self, name, size, k0, k1)           # its records are the ticker's, not a security's
+    def records_seen(self, name, size, k0, k1):
+        return Source.records_seen(self, name, size, k0, k1)           # its records are the ticker's, not a security's
 
     def ended(self, name):
         """None: a ticker as the broker says it is no security (a later one may carry it) - what became of a holding is the account's own
@@ -308,11 +308,10 @@ class Truncated(Source):
         hr = self._s.held_read(name, size)
         return hr if hr is not None and hr[0] <= self._cut else None     # what the world holds, when all of it had ended by the cut
 
-    def seen_days(self, name, size, k0, k1):
-        pre = XT.day_parts(self._cal)[0]
-        if k1 < int(np.searchsorted(pre, self._cut, side="right")) - 1:  # days wholly before the cut's day: the inner word, never past the cut (_Cut.seen)
-            return np.minimum(self._s.seen_days(name, size, k0, k1), self._cut)
-        return Source.seen_days(self, name, size, k0, k1)
+    def records_seen(self, name, size, k0, k1):
+        if k1 < XT.session_index(self._cal, self._cut):               # sessions wholly before the cut's: the inner word, never past the cut (_Cut.seen)
+            return np.minimum(self._s.records_seen(name, size, k0, k1), self._cut)
+        return Source.records_seen(self, name, size, k0, k1)
 
     def files(self):
         return self._s.files()
@@ -486,7 +485,7 @@ class _Series:
         self.to = got.to
         if len(self.cols["start"]):
             ka, kb = int(self._ds[0]), int(self._de[-1])
-            sn = self.src.seen_days(self.name, self.size, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now (once per making: the stage's identity read it too)
+            sn = self.src.records_seen(self.name, self.size, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now (once per making: the stage's identity read it too)
             self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)
             self.cols["ok"] = C._reaches(C.Cover(None, sn, ka), self.cal, self.cols["start"], self.cols["end"])
         KP.counted("series read")
@@ -671,8 +670,8 @@ class WithLines(Source):
     def held_read(self, name, size):
         return None if self._line(name) else self._in.held_read(name, size)
 
-    def seen_days(self, name, size, k0, k1):
-        return Source.seen_days(self, name, size, k0, k1) if self._line(name) else self._in.seen_days(name, size, k0, k1)
+    def records_seen(self, name, size, k0, k1):
+        return Source.records_seen(self, name, size, k0, k1) if self._line(name) else self._in.records_seen(name, size, k0, k1)
 
     def ended(self, name):
         return None if self._line(name) else self._in.ended(name)

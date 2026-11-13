@@ -227,6 +227,21 @@ def days_of(cal, t):
     return np.where((k >= 0) & (np.asarray(t, dtype=np.int64) < post[np.clip(k, 0, None)]), k, -1)
 
 
+def session_index(cal, t):
+    """THE CALENDAR INDEX OF THE LAST TRADING SESSION BEGUN BY THE MOMENT `t` (_begun, for one moment), -1 before the first: what a reader
+    holding a moment asks, so no reader picks a session by its date or its parts."""
+    return int(_begun(cal, [int(t)])[0])
+
+
+def capped_at_ends(cal, k0, values, at):
+    """Moments given per session from the calendar index `k0` on (`values`), each capped at its session's end and at the moment `at` -
+    what a comparison made inside a session, at or before `at`, can have read of them (rule_strategy.Reads._seen_read)."""
+    import numpy as np
+    post = _day_arrays(cal)[3]
+    v = np.asarray(values, dtype=np.int64)
+    return np.minimum(v, np.minimum(post[k0:k0 + len(v)], int(at)))
+
+
 def size_of(size):
     """A size value as (count, unit): '15m' -> (15, the minute). Anything else is refused, naming it."""
     global _SIZE_RX

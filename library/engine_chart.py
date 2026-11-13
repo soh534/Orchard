@@ -701,16 +701,16 @@ def _selftest():
     import rule_strategy as RS_d
     spec_d = RL_d.encode({"buy": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}],
                           "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}]})
-    checked, lines_was = [], RS_d.lines_of
+    checked, lines_was, D_d = [], RS_d.lines_of, XT.size_named(1, "day")
     RS_d.lines_of = lambda rule_, res_="1D", chart_=None: (checked.append(1), lines_was(rule_, res_, chart_))[1]
     try:
         with decoding():
-            r1, x1 = split_rule(spec_d, "1D")
+            r1, x1 = split_rule(spec_d, D_d)
             r1["slots"] = 99                                            # a reader changing its copy
-            r2, x2 = split_rule(spec_d, "1D")
+            r2, x2 = split_rule(spec_d, D_d)
         inside = len(checked)
-        split_rule(spec_d, "1D")
-        split_rule(spec_d, "1D")
+        split_rule(spec_d, D_d)
+        split_rule(spec_d, D_d)
         outside = len(checked) - inside
     finally:
         RS_d.lines_of = lines_was
