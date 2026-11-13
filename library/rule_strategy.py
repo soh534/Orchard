@@ -1235,7 +1235,33 @@ class Reads:
         return h.hexdigest()
 
     def of(self, name, at):
-        """The identity of what `name`'s run read before the moment `at`: kept across runs by what that read is kept by (_kept_by)."""
+        """The identity of what `name`'s run read before the moment `at`: its cells, sets and places (kept across runs by what that read is
+        kept by: _kept_by) and how far each of its days was seen (_seen_read, read each time)."""
+        return hashlib.blake2b((self._cells_of(name, at) + "|" + self._seen_read(name, int(at))).encode("utf-8"), digest_size=16).hexdigest()
+
+    def _seen_read(self, name, at):
+        """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN, THROUGH THE MOMENT `at` (2026-11-14): for `name` and every security a row names,
+        at each size the rule reads, each trading day's seen (candles.seen_days, the records' word) up to the day holding `at`, capped at that
+        day's end and at `at` - a day seen whole moves nothing however often it is asked again, and a day seen short that moves moves it, so a
+        decision made inside a candle on what was known then is never continued past a change of it."""
+        import candles as _c
+        import numpy as np
+        cal = XT.Calendar.xnys()
+        post = XT.day_parts(cal)[3]
+        k1 = int(XT.days_of(cal, np.array([int(at) - 1], dtype=np.int64))[0])
+        h = hashlib.blake2b(digest_size=16)
+        for size in self.sizes:
+            for t in [name] + self.others:
+                firsts = [r.first() for r in _c.store_records(t) if _c.serves(r, size, cal)]
+                k0 = min((k for k in firsts if k is not None), default=None)
+                if k0 is None or k1 < k0:
+                    continue
+                sn = _c.seen_days(t, size, k0, k1)
+                h.update(np.minimum(sn, np.minimum(post[k0:k1 + 1], int(at))).tobytes())
+        return h.hexdigest()
+
+    def _cells_of(self, name, at):
+        """What `name`'s run read before the moment `at` of the cells, sets and places: kept across runs by what that read is kept by (_kept_by)."""
         got = self._moment(int(at))
         kept = got[0] + (name,) if got[0] else None
         hit = _IDS.get(kept) if kept else None
@@ -1277,6 +1303,49 @@ def run_piece(name, rule, reads, source, cal, res, end):
     return [CS.said(kept_piece(piece_key(rule, name, res), lambda: rule_runs(name, rule, res, cal, "auto", member_lines=member, drawn=False)[0], name, reads, source, end), source, end)]
 
 
+def _rig_seen_read(chk):
+    """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN (2026-11-14), on a hand record of real days: what moves its identity and what does not."""
+    import candles as _c
+    import numpy as np
+    cal = XT.Calendar.xnys()
+    size = XT.size_named(1, "day")
+    post = XT.day_parts(cal)[3]
+    k0 = cal.index("2024-03-04")
+    at = int(post[k0 + 3])                                          # the moment: the end of the fourth day
+    whole = np.array([int(post[k0 + i]) + 3_600 * XT.NS for i in range(4)], dtype=np.int64)   # each day asked an hour after its end: seen whole
+    seen = {"A": whole.copy()}
+
+    class First:
+        size_ = size
+
+        def __init__(self):
+            self.size = size
+
+        def first(self):
+            return k0
+    saved = (_c.seen_days, _c.store_records, _c.serves)
+    _c.seen_days = lambda t, size_, a, b: seen[t][a - k0:b - k0 + 1]
+    _c.store_records = lambda t, *a_, **k_: [First()]
+    _c.serves = lambda r, size_, cal_: True
+    try:
+        R = Reads({"buy": [], "sell": []}, ["A"], size)
+        i0 = R._seen_read("A", at)
+        seen["A"] = whole + 3_600 * XT.NS                             # every day asked again an hour later: still seen whole
+        again = R._seen_read("A", at)
+        seen["A"] = whole.copy()
+        seen["A"][2] = int(XT.day_parts(cal)[2][k0 + 2]) - 30 * 60 * XT.NS   # the third day seen only to half an hour before its close
+        short = R._seen_read("A", at)
+        seen["A"][2] += 15 * 60 * XT.NS                              # ...and a quarter-hour further on, still short of its end
+        short_moved = R._seen_read("A", at)
+        seen["A"] = whole.copy()
+        seen["A"][3] = at + 7 * 24 * 3_600 * XT.NS                   # the fourth day seen a week past the moment asked
+        past = R._seen_read("A", at)
+    finally:
+        _c.seen_days, _c.store_records, _c.serves = saved
+    chk("WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN: every day seen whole and asked again later moves nothing; a day seen short moves it, and moves it again as its seen moves short of its end; a day seen past the moment asked moves nothing",
+        again == i0 and short != i0 and short_moved != short and past == i0, (again == i0, short != i0, short_moved != short, past == i0))
+
+
 def _rig_reads(chk):
     """What a piece read, on a hand world of real slots: what moves its identity and what does not."""
     import candles as _c
@@ -1295,7 +1364,8 @@ def _rig_reads(chk):
              "sell": [{"while": [{"src": "close~s/%s" % size, "what": "below", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
     ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
               "sell": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
-    saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version)
+    saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read)
+    Reads._seen_read = lambda self_, name_, at_: "the seen as read"   # this rig's world has cells alone: what was seen is _rig_seen_read's
     read = [0]                                                      # the cells the pieces' identities read, in the last run
 
     def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True, at_=at, during=None):
@@ -1366,7 +1436,7 @@ def _rig_reads(chk):
         chk("...A LAYING LANDING WHILE A RUN READS: what that run read is kept by the world as it stood when it began, so the next run, on the world laid, reads it again - never the cells read before it under the record written after",
             p_next == p_fresh and p_next["A"] != p_was["A"], (p_next, p_fresh, p_was))
     finally:
-        W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version = saved
+        W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read = saved
 
 
 def _rig_end(cal, d):
@@ -1383,6 +1453,7 @@ def _selftest():
         if not cond:
             fails.append(name)
     _rig_reads(chk)
+    _rig_seen_read(chk)
 
     def XR(rule, entry, exit, stop=None, unclear=None):
         """A rule whose buy lines act `entry` and sell lines `exit` - the rigs' rules are about their words (each line states its execution)."""

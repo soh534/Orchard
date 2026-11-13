@@ -535,6 +535,20 @@ def seen_of(records, size, cal, k0, k1, asking=True):
     return seen
 
 
+def seen_days(sid, size, k0, k1):
+    """HOW FAR EACH OF A SECURITY'S TRADING DAYS k0..k1 IS SEEN, AS ITS RECORDS IN THE STORE SAY IT (seen_of over store_records) - read
+    once per making (kept.making_memo): the stage a piece continues from and the series its run reads take the one read."""
+    import kept as KP
+    memo = KP.making_memo()
+    mk = ("seen", sid, size, int(k0), int(k1))
+    got = memo.get(mk) if memo is not None else None
+    if got is None:
+        got = seen_of(store_records(sid), size, _cal(), int(k0), int(k1))
+        if memo is not None:
+            memo[mk] = got
+    return got
+
+
 def cover(records, size, cal, k0, k1, t1=None):
     """THE BEST STORED CANDLES FOR EACH TRADING DAY k0..k1: of the records whose candles lie inside candles of `size` (exchange_time.nests),
     for each day the largest that holds it (a week from its 1-day candles, today from its 1-minute ones while no 1-day candle of it is held).
