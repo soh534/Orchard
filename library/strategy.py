@@ -548,14 +548,14 @@ def _make_run(key, m, path, make):
     D.bind(m.job)
     t0 = time.perf_counter()
     n_ = KP.tally()
+    to_keep = None
     try:
         kept = _run_kept(path, key)
         if kept is not None:
             m.out = kept
         else:
             with KP.holding() as held:
-                m.out = _HeldRun(make(), held)
-            _run_keep(path, key, m.out)
+                m.out = to_keep = _HeldRun(make(), held)
         _RUNS.put(key, m.out)
         said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle" % (n_["continued"], n_["made"])
         sys.stderr.write("%s [run] %s %s in %.1f s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), path.stem, said, time.perf_counter() - t0))
@@ -565,7 +565,17 @@ def _make_run(key, m, path, make):
         D._progdone(m.job)
         with _FLIGHT_LOCK:
             _RUN_FLIGHT.pop(key, None)
+            if to_keep is not None:
+                writing = _KEEPING[str(path)] = threading.Event()
         m.done.set()
+    if to_keep is not None:                                     # KEPT ON DISK FOR EVERY PROCESS ONCE ITS ASKERS HAVE IT: no reply waits on the copy (a failure here is this thread's, in the log); a read here waits for it
+        try:
+            _run_keep(path, key, to_keep)
+        finally:
+            with _FLIGHT_LOCK:
+                if _KEEPING.get(str(path)) is writing:
+                    _KEEPING.pop(str(path))
+            writing.set()
 
 
 def _run_left(m):
@@ -678,9 +688,16 @@ def one_read_id(cfg, cut):
     return _one_reads(cfg).whole(cut)
 
 
+_KEEPING = {}                                                    # str(path) -> an Event: a run's disk copy being written after its askers have it (_make_run)
+
+
 def _run_kept(path, key):
     """The run kept on disk under `path`, made from exactly `key`; None when there is none or it was made from something else. Read the one
-    way (fileio, 2026-11-09): a read meeting another process's replace is tried again, never taken for no run; a file that cannot be read raises."""
+    way (fileio, 2026-11-09): a read meeting another process's replace is tried again, never taken for no run; a file that cannot be read raises.
+    A copy this process is writing is waited for, never missed."""
+    ev = _KEEPING.get(str(path))
+    if ev is not None:
+        ev.wait()
     try:
         d = fileio.read_json(path)
     except FileNotFoundError:
@@ -1126,6 +1143,12 @@ def served(cfg):
     it reads beside the run (beside_read) - never the world file's version or a clamped end, so a reply stands exactly while what it read
     stands. -> (key, make): make() builds the reply. A mix (several saved strategies with allocations, 2026-10-24) is library/mix.py's,
     the same shape."""
+    import engine_chart as _ec
+    with _ec.decoding():                                            # each rule read once for the ask, whatever reads it again
+        return _served(cfg)
+
+
+def _served(cfg):
     cfg = normalize(cfg)
     if cfg["strategy"] == "mix":
         import mix as _mix
@@ -1797,6 +1820,9 @@ def _selftest():
         globals()["RUN_LEFT_S"] = 0.05
         gate.clear()
         made.clear()
+        writing_ = _KEEPING.get(str(path_))
+        if writing_ is not None:
+            writing_.wait()                                       # its copy written after its askers had it (_make_run)
         path_.unlink()
         _RUNS.clear()
         th2 = threading.Thread(target=ask_, args=("c", "job-c"))
@@ -1811,9 +1837,43 @@ def _selftest():
         chk("no ask left: the making stops, nothing kept", not _RUN_FLIGHT and not path_.exists() and _RUNS.get(("k", 1)) is None, (_RUN_FLIGHT, path_.exists()))
     _rig_one_rule_one_key(chk)
     _rig_run_reach(chk)
+    _rig_kept_after(chk)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
     print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 15)
+
+
+def _rig_kept_after(chk):
+    """A RUN'S DISK COPY IS WRITTEN ONCE ITS ASKERS HAVE IT: the copy's write held back, the ask returns with the run; a read of its path in
+    this process waits for the copy and finds it."""
+    import tempfile as _tf
+    td = Path(_tf.mkdtemp(prefix="orchard-keptafter-"))
+    gate_ = threading.Event()
+    keep_was = globals()["_run_keep"]
+    globals()["_run_keep"] = lambda path_, key_, out_: (gate_.wait(10), keep_was(path_, key_, out_))[1]
+    path_ = td / "run_after.json"
+    try:
+        _RUNS.pop(("after", 1))
+        t0 = time.perf_counter()
+        got = _shared_run(("after", 1), path_, lambda: ([("X", [{"t_end": 1}])], None, "1D"))
+        returned = time.perf_counter() - t0 < 5 and got[0][0][0] == "X" and not path_.exists()
+        found = []
+        th = threading.Thread(target=lambda: found.append(_run_kept(path_, ("after", 1))))
+        th.start()
+        time.sleep(0.3)
+        waited = th.is_alive()                                      # the read waits for the copy being written
+        gate_.set()
+        th.join(10)
+        read_back = bool(found) and found[0] is not None and found[0][0][0][0] == "X"
+    finally:
+        gate_.set()
+        globals()["_run_keep"] = keep_was
+        _RUNS.pop(("after", 1))
+        time.sleep(0.2)
+        import shutil as _sh
+        _sh.rmtree(td, ignore_errors=True)
+    chk("A RUN'S DISK COPY IS WRITTEN ONCE ITS ASKERS HAVE IT: its write held back, the ask returns with the run and no copy yet; a read of its path in this process waits for the copy, then reads it",
+        returned and waited and read_back, (returned, waited, read_back))
 
 
 def _rig_run_reach(chk):
