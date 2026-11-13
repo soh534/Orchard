@@ -27,7 +27,7 @@ import timeline as TL
 import trades as T
 
 SUFFIX = "~x"
-_CACHE = Memo(32)                                             # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> runs (memo.py: the request threads share it)
+_CACHE = Memo(32)                                             # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> (runs, the kept entries they hold: kept.holding) (memo.py: the request threads share it)
 
 
 def split_execution(spec):
@@ -124,9 +124,12 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     cut = _c.through(cands[-1]) * 1_000_000                      # the run as of the moment the chart's newest candle is read through
     reached = int(src.reached(ticker, cut))                       # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): a run made before the data reached its cut is another run
     ck = (ticker,) + tuple(key) + (rres, res, cut, reached, id(source) if source is not None else None)
-    runs = _CACHE.get(ck)
-    if runs is None:
-        runs = _CACHE.put(ck, runner(TL.Truncated(src, cal, cut), cal, rres, cut))
+    hit = _CACHE.get(ck)
+    if hit is None:
+        import kept as KP
+        with KP.holding() as held:                                # the kept entries its making read and kept, held while the runs are (kept.holding)
+            hit = _CACHE.put(ck, (runner(TL.Truncated(src, cal, cut), cal, rres, cut), held))
+    runs = hit[0]
     return runs, hi, _c.through(cands[hi]) * 1_000_000
 
 

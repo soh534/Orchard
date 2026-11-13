@@ -520,6 +520,16 @@ def _one_run(cfg):
     return dict(cfg, res=RS.decision_res(rule, cfg["res"]), W=21, ticker="", col=cfg["spec"], signalExec="open", side="")
 
 
+class _HeldRun(tuple):
+    """A run as its memo keeps it - (books, halted, own) - holding the kept entries its making read and kept (kept.holding): the stage
+    memo keeps them while this run is kept, and lets them go with it."""
+
+    def __new__(cls, out, held):
+        r = super().__new__(cls, out)
+        r.held = held
+        return r
+
+
 class _Making:
     """A run being made: its own job (its count, and how it is stopped), who is waiting on it, and how it ended."""
 
@@ -540,8 +550,11 @@ def _make_run(key, m, path, make):
     n_ = KP.tally()
     try:
         kept = _run_kept(path, key)
-        m.out = kept if kept is not None else make()
-        if kept is None:
+        if kept is not None:
+            m.out = kept
+        else:
+            with KP.holding() as held:
+                m.out = _HeldRun(make(), held)
             _run_keep(path, key, m.out)
         _RUNS.put(key, m.out)
         said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle" % (n_["continued"], n_["made"])
@@ -736,7 +749,9 @@ def _keyed_run(cfg, cut):
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
         return key, _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code()), make)
-    return key, _RUNS.put(key, make())
+    with KP.holding() as held:
+        out = _HeldRun(make(), held)
+    return key, _RUNS.put(key, out)
 
 
 def _book_path(key):

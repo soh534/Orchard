@@ -31,7 +31,7 @@ import threading
 import time
 import zlib
 import types
-from memo import Memo
+import weakref
 from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
@@ -45,7 +45,68 @@ import fileio
 import paths
 
 BACK = 8                                         # trading days before the data's last one a run is kept at (the newest seven are asked again hourly)
-_MEM = Memo(48)                                  # (folder, key) -> the entry, the newest last (memo.py: the request threads share it)
+class Kept(dict):
+    """A kept entry as it is held in memory: a dict a weak reference can name (_Held)."""
+
+
+class _Held:
+    """THE KEPT ENTRIES IN MEMORY, HELD BY WHAT READS THEM (A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT): (folder, key) -> the
+    entry, by a weak reference - an entry stays while a run memo's value made from it holds it (holding: strategy._RUNS, engine_chart's
+    runs) and goes with the last of them, so what the memo holds is bounded by what the run memos hold and by no count of its own (a count
+    of 48 held less than a mix's one ask, 99 stages, and every ask opened them all again). One lock around every touch (the request threads
+    share it)."""
+
+    def __init__(self):
+        self._d = weakref.WeakValueDictionary()
+        self._lock = threading.Lock()
+
+    def get(self, k):
+        with self._lock:
+            return self._d.get(k)
+
+    def put(self, k, entry):
+        entry = entry if isinstance(entry, Kept) else Kept(entry)
+        with self._lock:
+            self._d[k] = entry
+        return entry
+
+    def clear(self):
+        with self._lock:
+            self._d.clear()
+
+    def __len__(self):
+        with self._lock:
+            return len(self._d)
+
+
+_MEM = _Held()                                   # (folder, key) -> the entry while a run made from it is kept (_Held)
+_HOLDING = threading.local()                     # this thread's makings collecting what they read and kept (holding)
+
+
+class holding:
+    """THE ENTRIES A MAKING READ AND KEPT: `with KP.holding() as held:` - every entry load() returned and put() kept on this thread
+    meanwhile, the newest per key, is in `held` ({(folder, key): entry}); the run memo's value holds it (strategy._make_run,
+    engine_chart._runs), so the stage memo keeps those entries exactly while that run is kept. Makings nest: an outer one holds what an
+    inner one read."""
+
+    def __enter__(self):
+        self.held = {}
+        st = getattr(_HOLDING, "stack", None)
+        if st is None:
+            st = _HOLDING.stack = []
+        st.append(self.held)
+        return self.held
+
+    def __exit__(self, *exc):
+        _HOLDING.stack.pop()
+        return False
+
+
+def _hold(mk, entry):
+    """`entry` read or kept under `mk` on this thread: every making collecting here holds it (holding)."""
+    for h in getattr(_HOLDING, "stack", None) or ():
+        h[mk] = entry
+    return entry
 _DISK_BYTES = 4 * 1024 ** 3                       # what the kept runs may take on disk: beyond it the least recently written go (a run of years at 15 minutes is ~9 MB)
 _LOCK = threading.Lock()
 _SWEPT = {}                                      # folder -> when it was last swept
@@ -271,25 +332,44 @@ def _path(key, root=None):
     return _root(root) / (hashlib.sha1(repr((run_code(), key)).encode("utf-8")).hexdigest() + ".pkl")
 
 
-def load(key, root=None):
-    mk = (str(_root(root)), key)                               # the folder it is kept in: a rig's data never answers for the real data
-    hit = _MEM.get(mk)
-    if hit is not None:
-        return hit
-    p = _path(key, root)
+def _head(entry):
+    """WHAT MEMORY HOLDS OF AN ENTRY: a piece's newest stage alone - its run at the laid cells' end, what the next continuation reads
+    (piece); its older stages, read only when that one no longer holds or a laying keeps new ones, stay on disk (an entry carries up to
+    nine, the newest an eighth of it). Any other entry (one snapshot) whole."""
+    if "stages" not in entry:
+        return Kept(entry)
+    return Kept(dict(entry, stages=entry["stages"][-1:], head=True))
+
+
+def _from_disk(key, root=None):
+    """The entry kept under `key` as its file holds it, whole, or None (none, another code's, or kept before it said what it read)."""
     try:
-        entry = pickle.loads(zlib.decompress(fileio.read_bytes(p)))
+        entry = pickle.loads(zlib.decompress(fileio.read_bytes(_path(key, root))))
     except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ImportError, zlib.error):
         return None
     if entry.get("code") != run_code() or entry.get("key") != key:
         return None
     if "stages" not in entry and "reads" not in entry:         # kept before an entry said what it read (2026-11-04): nothing to hold it by, so no entry
         return None
-    return _MEM.put(mk, entry)
+    return entry
+
+
+def load(key, root=None):
+    """The entry kept under `key`: as memory holds it (_head: a piece's newest stage, marked head) while a run made from it is kept
+    (holding), else from its file, whole - memory then holding its head."""
+    mk = (str(_root(root)), key)                               # the folder it is kept in: a rig's data never answers for the real data
+    hit = _MEM.get(mk)
+    if hit is not None:
+        return _hold(mk, hit)
+    entry = _from_disk(key, root)
+    if entry is not None:
+        _hold(mk, _MEM.put(mk, _head(entry)))
+    return entry
 
 
 def put(key, entry, root=None):
-    _MEM.put((str(_root(root)), key), entry)
+    mk = (str(_root(root)), key)
+    _hold(mk, _MEM.put(mk, _head(entry)))
     d = _root(root)
     d.mkdir(parents=True, exist_ok=True)
     p = _path(key, root)
@@ -395,14 +475,19 @@ def piece(key, make, source, first, reach, read_id, end=None, root=None, store=N
     cal = XT.Calendar.xnys()
     seq = cs.fix_seq(store)
     entry = load(key, root)
-    stages = (entry or {}).get("stages") or []
     latest = source.latest()
     held = []
     run = None
-    for i in range(len(stages) - 1, -1, -1):
-        st = stages[i]
-        if st["at"] <= latest and st["read"] == read_id(st["at"]) and holds({"keep_at": st["at"], "seq": st["seq"], "files": st["files"]}, cal, store):
-            run, held = S.Run.loads(st["run"]), stages[:i + 1]
+    for whole in ((entry,) if not (entry or {}).get("head") else (entry, None)):
+        if whole is None:                                      # the newest stage memory holds no longer holds: the older ones, on disk
+            entry = _from_disk(key, root)
+        stages = (entry or {}).get("stages") or []
+        for i in range(len(stages) - 1, -1, -1):
+            st = stages[i]
+            if st["at"] <= latest and st["read"] == read_id(st["at"]) and holds({"keep_at": st["at"], "seq": st["seq"], "files": st["files"]}, cal, store):
+                run, held = S.Run.loads(st["run"]), stages[:i + 1]
+                break
+        if run is not None:
             break
     if run is None:
         MADE[0] += 1
@@ -417,6 +502,9 @@ def piece(key, make, source, first, reach, read_id, end=None, root=None, store=N
         files = set(source.files())
         fresh = [{"at": int(m_), "run": b_, "read": read_id(m_), "seq": seq, "files": files} for m_, b_ in got if not held or m_ > held[-1]["at"]]
         if fresh:
+            if entry.get("head") if entry else False:          # continued from the newest stage memory held: kept again among the older ones on disk
+                below = (_from_disk(key, root) or {}).get("stages") or []
+                held = [st for st in below if st["at"] < held[-1]["at"]] + held
             put(key, {"key": key, "code": run_code(), "stages": thinned(held + fresh), "made": time.time()}, root)
     return run
 
@@ -644,6 +732,40 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
+    # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
+    import gc
+    held_root = Path(tempfile.mkdtemp(prefix="orchard-held-"))
+    N = 99                                                      # a mix's one ask (more than the count of 48 the memo kept before)
+    for i in range(N):
+        put(("held", i), {"key": ("held", i), "code": run_code(), "stages": [{"at": i}], "made": 0.0}, held_root)
+    gc.collect()
+    opened = []
+    read_was = fileio.read_bytes
+    fileio.read_bytes = lambda p_, *a, **k: (opened.append(str(p_)), read_was(p_, *a, **k))[1]
+    try:
+        n0 = len(_MEM)
+        with holding() as held_by_run:                          # the first ask's making: what it reads, its run holds
+            first = [load(("held", i), held_root) for i in range(N)]
+        a1 = len(opened)
+        del first
+        gc.collect()
+        again = [load(("held", i), held_root) for i in range(N)]   # the second ask, its run still kept
+        a2 = len(opened) - a1
+        del again
+        held_by_run = None                                      # the run let go (its memo evicted it)
+        gc.collect()
+        a3_0 = len(opened)
+        third = [load(("held", i), held_root) for i in range(N)]
+        a3 = len(opened) - a3_0
+        del third
+        gc.collect()
+        left = len(_MEM)
+    finally:
+        fileio.read_bytes = read_was
+        import shutil as _sh_h
+        _sh_h.rmtree(held_root, ignore_errors=True)
+    chk("A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: an ask reading %d stages opens each file once across two asks while its run is kept; the run let go, the next ask opens them again, and the memo holds nothing nothing holds" % N,
+        n0 == 0 and a1 == N and a2 == 0 and a3 == N and left == 0, (n0, a1, a2, a3, left))
     import candles as C
     # WHAT A KEPT RUN READ (2026-11-04, kept.reads_of): a record states what it is through a moment; what lies after it, or only runs on, moves nothing
     m_ = {"holder": True, "stretches": [["A", 100, 300], ["B", 600, 900]], "split_moments": [[700, 0.5]]}
@@ -758,6 +880,28 @@ def _selftest():
         stopped2 = go_s()
         chk("A STAGE STANDS AT ITS LAST DECISION: what it read ends there, so a cell moved past the run's last decision neither makes it nor writes it again",
             stands_at_decision and len(made_p) == 1 and key(stopped2) == key(stopped) and load(("piece", "stopped"), root_p)["stages"][-1]["at"] == last_at, (stands_at_decision, made_p, XT.wall(last_at), XT.wall(stopped.prev)))
+        # MEMORY HOLDS A PIECE'S NEWEST STAGE (_head) while its run is kept: continued from it, the older stages kept on disk; that one moved, the older read from disk
+        moved_at[0] = None
+        made_p.clear()
+        go_h = lambda i_, re_: piece(("piece", "held"), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), read_id_p, root=root_p, store=store_p)
+        with holding() as run_h:                                      # the run made from it, kept
+            go_h(250, 240)
+        disk_h = lambda: _from_disk(("piece", "held"), root_p)["stages"]
+        n_disk0 = len(disk_h())
+        in_mem = load(("piece", "held"), root_p)
+        head_only = in_mem.get("head") is True and len(in_mem["stages"]) == 1 and in_mem["stages"][0]["at"] == disk_h()[-1]["at"]
+        with holding() as run_h2:
+            on_h = go_h(290, 280)                                     # a laying: continued from the head, new stages kept beside the older ones on disk
+        ats_h = [st["at"] for st in disk_h()]
+        kept_beside = len(ats_h) >= n_disk0 and all((ats_h[-1] - ats_h[i_]) >= 1.9 * (ats_h[-1] - ats_h[i_ + 1]) for i_ in range(len(ats_h) - 2)) and key(on_h) == whole_to(290)
+        moved_at[0] = reach_of(279)                                   # the newest stage memory holds no longer holds: a stage before it, read from disk
+        with holding() as run_h3:
+            on_h3 = go_h(291, 281)
+        older_read = key(on_h3) == whole_to(291) and len(made_p) == 1
+        moved_at[0] = None
+        del run_h, run_h2, run_h3
+        chk("MEMORY HOLDS A PIECE'S NEWEST STAGE: what a kept run holds of an entry is its run at the laid cells' end alone; a laying continues from it and keeps its new stages beside the older ones on disk, halving as before; a cell moved under that stage reads an older one from disk - made once, fill for fill the whole run",
+            head_only and kept_beside and older_read, (head_only, kept_beside, older_read, n_disk0, len(ats_h), made_p))
         moved_at[0] = None
         chk("A PIECE OF A LARGER RUN IS KEPT BY WHAT IT READ: made once, fill for fill the whole run; stages at distances that halve toward the laid cells' end; continued from the newest that stands; a cell moved near the end re-steps from the stage before it, no making; one before them all makes it again; every time the same fills",
             made_whole and halving and continued and near and start_over, (made_p, made_whole, halving, continued, near, start_over, len(ats)))
