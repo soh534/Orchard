@@ -2,7 +2,7 @@
 # by file and rule by rule, as it stands today. The gate goes red when the code's count for any line differs: a new mark refuses the change; a removed one asks for this
 # list to be lowered with `python app/tripwire.py --shrink`, which never raises a count. A line leaves when its count reaches 0; the
 # rebuild is done when this list is empty.
-# Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-arg = a candle size named as an argument: a reader, a cut or a store asked for one size by name (2026-11-10: a rule over listings that stopped trading read the store and the cut at a named size, and no rule saw it); size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; colour-literal = a colour written as a literal in code (the page's colours are tokens in its stylesheet, read through var() and tone()); day-api = the calendar's day handles asked outside it: a date turned into a moment by picking its open, close or end, a day's index, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time; hand-kept = a value kept between requests by hand - an OrderedDict, an eviction of the oldest - in place of the one locked memory (library/memo.py); memo-subscript = a memo read or written by subscript - a Memo is read by get and written by put; `name[key]` fails only when its line runs; raw-option = a select's option made anywhere but the one builder (menu, 2026-11-04: nothing a person can select may be meaningless for its subject), so a list held on the page cannot come back quietly; plain-name = a top-level let or var of the page - a name that is none of state, a derivation, a store, a constant or the page's declared memory (memory({...}), app/core.js); size-said = a word on the screen that names a size class - daily or intraday in a title, a label, the page's text, a string its script shows or a message the server says
+# Rules: size-list = a list, set or table of candle sizes; size-compare = a candle size compared with, or looked up by, a named size; size-arg = a candle size named as an argument: a reader, a cut or a store asked for one size by name (2026-11-10: a rule over listings that stopped trading read the store and the cut at a named size, and no rule saw it); size-helper = a helper that turns a size into minutes or days, or serves one size family; size-word = a name that says daily, intraday or minute (one record or one size family special-cased by name); built-in-unit = market time converted through a built-in minute, or a session's minutes as a number; colour-literal = a colour written as a literal in code (the page's colours are tokens in its stylesheet, read through var() and tone()); day-api = the calendar's day handles asked outside it: every calendar function that hands out or takes a session's handle - a date turned into a moment by picking its open, close or end or its wall clock, a day's index or label, an array laid by session, today's date; day-list = a list of trading days, or a day's index or label, read as time; day-key = a trading day's list, index or label looked up by its key; day-word = a name that makes the day the unit of time; hand-kept = a value kept between requests by hand - an OrderedDict, an eviction of the oldest - in place of the one locked memory (library/memo.py); memo-subscript = a memo read or written by subscript - a Memo is read by get and written by put; `name[key]` fails only when its line runs; raw-option = a select's option made anywhere but the one builder (menu, 2026-11-04: nothing a person can select may be meaningless for its subject), so a list held on the page cannot come back quietly; plain-name = a top-level let or var of the page - a name that is none of state, a derivation, a store, a constant or the page's declared memory (memory({...}), app/core.js); size-said = a word on the screen that names a size class - daily or intraday in a title, a label, the page's text, a string its script shows or a message the server says
 app/index.html                           built-in-unit      4
 app/index.html                           day-list          41
 app/index.html                           day-word          56
@@ -21,7 +21,7 @@ app/serve.py                             day-word          11
 app/serve.py                             size-arg           6
 app/size_rig.py                          size-arg           5
 app/supervisor.py                        colour-literal    24
-app/trader.py                            day-api           12
+app/trader.py                            day-api           13
 app/trader.py                            day-key            1
 app/trader.py                            day-list           2
 app/trader.py                            day-word          18
@@ -31,29 +31,31 @@ library/audit_data.py                    day-api            1
 library/audit_data.py                    day-key            1
 library/audit_data.py                    day-list           9
 library/audit_data.py                    day-word           5
-library/basket_strategy.py               day-api            2
+library/basket_strategy.py               day-api            4
 library/basket_strategy.py               day-key            1
 library/basket_strategy.py               day-word           2
 library/basket_strategy.py               size-arg           4
+library/books.py                         day-api            1
 library/books.py                         day-word           1
 library/books.py                         size-arg           2
 library/breadth.py                       size-arg           1
-library/brokers/ibkr.py                  day-api            3
+library/brokers/ibkr.py                  day-api            4
 library/brokers/ibkr.py                  day-word           8
-library/brokers/sim.py                   day-api            3
-library/candle_store.py                  day-api            6
+library/brokers/sim.py                   day-api            4
+library/candle_store.py                  day-api            7
 library/candle_store.py                  day-word          13
 library/candle_store.py                  size-arg         165
 library/candle_strategy.py               size-arg          12
-library/candles.py                       day-api           45
+library/candles.py                       day-api           56
 library/candles.py                       day-key            3
 library/candles.py                       day-list           4
-library/candles.py                       day-word          33
+library/candles.py                       day-word          32
 library/candles.py                       size-arg          73
 library/comove.py                        day-key            1
 library/comove.py                        size-arg           8
 library/dataset_meta.py                  day-api            2
 library/dataset_meta.py                  day-word           4
+library/dataset_query.py                 day-api            3
 library/dataset_query.py                 day-key            5
 library/dataset_query.py                 day-word           3
 library/dataset_reader.py                day-key            3
@@ -71,12 +73,13 @@ library/edgar_fin.py                     day-word           3
 library/edgar_text.py                    day-list           1
 library/edgar_text.py                    day-word           3
 library/engine_chart.py                  size-arg          14
+library/events.py                        day-api            7
 library/events.py                        day-list           8
 library/events.py                        day-word           8
 library/exchange_time.py                 size-arg          72
 library/execution.py                     size-arg           3
 library/facts.py                         size-arg          21
-library/film.py                          day-api            3
+library/film.py                          day-api            4
 library/film.py                          day-key            4
 library/film.py                          day-list           4
 library/film.py                          day-word          26
@@ -91,23 +94,25 @@ library/indicators.py                    day-api            1
 library/indicators.py                    day-key            3
 library/indicators.py                    day-word           2
 library/indicators.py                    size-arg           3
-library/ingest.py                        day-api           13
+library/ingest.py                        day-api           16
 library/ingest.py                        day-list           2
-library/ingest.py                        day-word          10
+library/ingest.py                        day-word           9
 library/ingest.py                        size-arg          46
 library/kept.py                          day-api            1
 library/kept.py                          size-arg           4
-library/matcher.py                       day-api            3
+library/matcher.py                       day-api            4
 library/mix.py                           size-arg           4
 library/mixbook.py                       size-arg           3
 library/profiles.py                      day-word           3
 library/profiles.py                      size-arg           2
 library/rank.py                          size-arg           1
+library/rule_strategy.py                 day-api            1
 library/rule_strategy.py                 day-key            2
 library/rule_strategy.py                 size-arg          16
 library/selection.py                     size-arg           1
 library/signal_strategy.py               size-arg           3
 library/simulate.py                      size-arg           2
+library/sp500_universe.py                day-api            1
 library/strategy.py                      day-key            2
 library/strategy.py                      size-arg           9
 library/swing_strategy.py                day-key            3
@@ -115,8 +120,9 @@ library/swing_strategy.py                size-arg          10
 library/tables.py                        size-arg           1
 library/tape.py                          colour-literal    28
 library/tape.py                          size-arg           1
-library/timeline.py                      day-api           18
+library/timeline.py                      day-api           20
 library/timeline.py                      day-key            1
 library/timeline.py                      day-word          12
 library/timeline.py                      size-arg          12
+library/world.py                         day-api            7
 library/world.py                         size-arg          88
