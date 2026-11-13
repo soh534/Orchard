@@ -133,9 +133,10 @@ class Source:
         through it) - what a series built from it is kept by - or None where it holds none (the series is built from the records)."""
         return None
 
-    def records_seen(self, name, size, k0, k1):
-        """HOW FAR EACH TRADING DAY k0..k1 OF `name` IS SEEN, as its records say it (candles.seen_of)."""
-        return _c().seen_of(self.records(name), size, XT.Calendar.xnys(), k0, k1)
+    def seen_through(self, name, size, t0, t1):
+        """HOW FAR WHAT `name`'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (candles.seen_through): (each reply's stretch end, its
+        seen), moments in order, from its records' first when t0 is None."""
+        return _c().records_seen_through(self.records(name), size, t0, t1)
 
     def first(self, name, size):
         """The calendar index of the first trading day candles of `size` can be built from for the series (None: none) - the first a record
@@ -207,8 +208,8 @@ class StoreSource(Source):
         import world as W_
         return W_.held_read(dq._load(), name, size)
 
-    def records_seen(self, name, size, k0, k1):
-        return _c().records_seen(name, size, k0, k1)               # the store's records' word, read once per making
+    def seen_through(self, name, size, t0, t1):
+        return _c().seen_through(name, size, t0, t1)                # the store's records' word, read once per making
 
     def ended(self, name):
         return _c().life_end(name)                                  # a security's life as the world states it
@@ -229,8 +230,8 @@ class TickerSource(StoreSource):
     def tail(self, name, size, t=None):
         return None                                                 # ...nor one the market's reply is read for by its id
 
-    def records_seen(self, name, size, k0, k1):
-        return Source.records_seen(self, name, size, k0, k1)           # its records are the ticker's, not a security's
+    def seen_through(self, name, size, t0, t1):
+        return Source.seen_through(self, name, size, t0, t1)         # its records are the ticker's, not a security's
 
     def ended(self, name):
         """None: a ticker as the broker says it is no security (a later one may carry it) - what became of a holding is the account's own
@@ -308,10 +309,11 @@ class Truncated(Source):
         hr = self._s.held_read(name, size)
         return hr if hr is not None and hr[0] <= self._cut else None     # what the world holds, when all of it had ended by the cut
 
-    def records_seen(self, name, size, k0, k1):
-        if k1 < XT.session_index(self._cal, self._cut):               # sessions wholly before the cut's: the inner word, never past the cut (_Cut.seen)
-            return np.minimum(self._s.records_seen(name, size, k0, k1), self._cut)
-        return Source.records_seen(self, name, size, k0, k1)
+    def seen_through(self, name, size, t0, t1):
+        if int(t1) <= self._cut:                                      # a stretch the cut lies past: the inner word, never past the cut (_Cut.seen)
+            ends, seens = self._s.seen_through(name, size, t0, t1)
+            return ends, np.minimum(seens, self._cut)
+        return Source.seen_through(self, name, size, t0, t1)
 
     def files(self):
         return self._s.files()
@@ -485,7 +487,9 @@ class _Series:
         self.to = got.to
         if len(self.cols["start"]):
             ka, kb = int(self._ds[0]), int(self._de[-1])
-            sn = self.src.records_seen(self.name, self.size, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now (once per making: the stage's identity read it too)
+            _ends, sn = self.src.seen_through(self.name, self.size, None, got.to)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now (once per making: the stage's identity read it too) - one per session it holds, in order
+            if len(sn) != kb - ka + 1:
+                return False                                          # its records do not begin where it does: built, not read
             self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)
             self.cols["ok"] = C._reaches(C.Cover(None, sn, ka), self.cal, self.cols["start"], self.cols["end"])
         KP.counted("series read")
@@ -560,9 +564,12 @@ class _Series:
                 got = C.reduce(cov, self.size, self.cal, frm, upto, SESSION)
                 self._add({f: v[(got["start"] >= frm) & (got["start"] < upto)] for f, v in got.items()})
             if tb is not None:
-                got, kt, sn = tb
-                self._seen[kt:kt + len(sn)] = np.maximum(self._seen[kt:kt + len(sn)], sn)
+                got, _ends, sn = tb
+                n_t = int(((got["start"] >= frm) & (got["start"] < end)).sum())
                 self._add({f: v[(got["start"] >= frm) & (got["start"] < end)] for f, v in got.items()})
+                if n_t:
+                    kt = int(self._ds[-n_t])                          # the session the candle under way begins in: its replies' seen laid from there, in order
+                    self._seen[kt:kt + len(sn)] = np.maximum(self._seen[kt:kt + len(sn)], sn)
             self.to = None if last_chunk else end
 
     def _add(self, got):
@@ -670,8 +677,8 @@ class WithLines(Source):
     def held_read(self, name, size):
         return None if self._line(name) else self._in.held_read(name, size)
 
-    def records_seen(self, name, size, k0, k1):
-        return Source.records_seen(self, name, size, k0, k1) if self._line(name) else self._in.records_seen(name, size, k0, k1)
+    def seen_through(self, name, size, t0, t1):
+        return Source.seen_through(self, name, size, t0, t1) if self._line(name) else self._in.seen_through(name, size, t0, t1)
 
     def ended(self, name):
         return None if self._line(name) else self._in.ended(name)

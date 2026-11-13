@@ -233,13 +233,10 @@ def session_index(cal, t):
     return int(_begun(cal, [int(t)])[0])
 
 
-def capped_at_ends(cal, k0, values, at):
-    """Moments given per session from the calendar index `k0` on (`values`), each capped at its session's end and at the moment `at` -
-    what a comparison made inside a session, at or before `at`, can have read of them (rule_strategy.Reads._seen_read)."""
+def session_ends(cal, k0, k1):
+    """The ends of the sessions k0..k1 (moments, numpy): what a record kept a reply per session says its stretches end at."""
     import numpy as np
-    post = _day_arrays(cal)[3]
-    v = np.asarray(values, dtype=np.int64)
-    return np.minimum(v, np.minimum(post[k0:k0 + len(v)], int(at)))
+    return np.asarray(_day_arrays(cal)[3][k0:k1 + 1], dtype=np.int64)
 
 
 def size_of(size):

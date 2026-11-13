@@ -972,12 +972,14 @@ def _selftest():
         def files(self):
             return set()
     rng_s, FINE_s = random.Random(11), XT.size_named(1, "minute")       # a session's minutes beside its day: a decision a minute before the close reads the candle so far
-    days_s, fine_s, px_s = [], [], 100.0
+    days_s, fine_s, px_s, mins_s = [], [], 100.0, {}
     for d_ in cal.dates[k0:k0 + 120]:
         dy_, mm_ = TL.synth_day(cal, d_, px_s, rng_s)
         days_s.append(dy_)
         fine_s += mm_
+        mins_s[d_] = mm_
         px_s = dy_["c"]
+    short_of = lambda d_: int(mins_s[d_][-30]["t"])                     # seen to the end of one of its own minutes, thirty before its last
     tape_s = SeenTape({"T": [(DAY, days_s), (FINE_s, fine_s)]})
     ex_c = E.Execution("at_close", "at_close", "replaced")
     make_s = lambda: [S.Run(SS.Swing("T", "swturnwigtrailwigre", [2, 0.5], 1, ex_c, DAY), ["T"], cal)]
@@ -992,13 +994,11 @@ def _selftest():
         r_.go(LiveS(tape_s, cal, end_of(days_s[upto]["date"])))
         return key(r_)
     post_s = XT.day_parts(cal)[3]
-    d_s = days_s[0]["date"]
-    half_s, hour_s = XT.et(d_s, "16:00") - XT.et(d_s, "15:30"), XT.et(d_s, "17:00") - XT.et(d_s, "16:00")   # durations read off the wall clock
     pick = None
     for i_ in range(100, 20, -1):                                       # a session whose decision a minute before its close changes the fills, the latest such
         k_ = cal.index(days_s[i_]["date"])
         whole_k = fresh(110)
-        seen_cap[k_] = cal.close(days_s[i_]["date"]) - half_s         # seen only to half an hour before its close
+        seen_cap[k_] = short_of(days_s[i_]["date"])                    # seen only short of its close
         short_k = fresh(110)
         seen_cap.clear()
         if whole_k != short_k:
@@ -1006,19 +1006,18 @@ def _selftest():
             break
     root_s, store_s = Path(tempfile.mkdtemp(prefix="orchard-seen-")) / "runs", None
     R_s = RS_s.Reads({"buy": [], "sell": []}, ["T"], DAY)
-    stubs_was = (C.records_seen, C.store_records)
-    C.records_seen = lambda t_, size_, a_, b_: C.seen_of(tape_s.records(t_), size_, cal, a_, b_)
-    C.store_records = lambda t_, *a_, **k_: tape_s.records(t_)
+    stubs_was = C.seen_through
+    C.seen_through = lambda t_, size_, t0_, t1_: C.records_seen_through(tape_s.records(t_), size_, t0_, t1_)
     read_s = lambda t_: R_s._seen_read("T", int(t_))
     reach_s = lambda i_: XT.stretch(cal, days_s[i_]["date"], None)[0]
     first_s = XT.stretch(cal, days_s[0]["date"], None)[0]
     go_s = lambda i_, re_: piece(("piece", "seen"), make_one, LiveS(tape_s, cal, end_of(days_s[i_]["date"])), first_s, reach_s(re_), read_s, root=root_s, store=store_s)
     try:
         k_p = cal.index(days_s[pick]["date"])
-        seen_cap[k_p] = cal.close(days_s[pick]["date"]) - half_s
+        seen_cap[k_p] = short_of(days_s[pick]["date"])
         go_s(106, 104)                                                  # made with the session seen short: its decision before the close not made
         newest = _from_disk(("piece", "seen"), root_s)["stages"][-1]
-        seen_cap[k_p] = int(post_s[k_p]) + hour_s                      # the session asked again: seen whole now
+        seen_cap[k_p] = int(post_s[k_p + 1])                           # the session asked again after its end: seen whole now
         refused = newest["read"] != read_s(newest["at"])
         as_kept = S.Run.loads(newest["run"])                             # the newest stage continued as if nothing moved
         as_kept.go(LiveS(tape_s, cal, end_of(days_s[110]["date"])))
@@ -1027,12 +1026,12 @@ def _selftest():
         made_after_moved = len(made_s)
         newest2 = _from_disk(("piece", "seen"), root_s)["stages"][-1]
         k_w = cal.index(days_s[pick + 2]["date"])                       # a session already seen whole, asked again a day later
-        seen_cap[k_w] = int(post_s[k_w + 1]) + hour_s
+        seen_cap[k_w] = int(post_s[k_w + 2])
         held_id = newest2["read"] == read_s(newest2["at"])
         _MEM.clear()
         again = go_s(111, 106)
     finally:
-        C.records_seen, C.store_records = stubs_was
+        C.seen_through = stubs_was
         seen_cap.clear()
         import shutil as _sh_s
         _sh_s.rmtree(root_s.parent, ignore_errors=True)
