@@ -15,6 +15,7 @@ the visible candle's.
 
 Run: python engine_chart.py"""
 import sys
+import threading
 from memo import Memo
 
 import candle_strategy as CS
@@ -497,17 +498,45 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
+_ASK = threading.local()                                          # this thread's ask: the rules it has decoded (decoding)
+
+
+class decoding:
+    """ONE DECODE OF A RULE PER ASK: inside `with decoding():` a rule's text is read and checked once (split_rule), whatever reads it again
+    on this thread - an ask over a mix reads each sleeve's rule for its size, its run, its key and its reads. Nothing outlives the ask: the
+    next one reads the rule as it is then. Asks nest: the outer one's decodes serve the inner."""
+
+    def __enter__(self):
+        self._was = getattr(_ASK, "rules", None)
+        if self._was is None:
+            _ASK.rules = {}
+        return self
+
+    def __exit__(self, *exc):
+        if self._was is None:
+            _ASK.rules = None
+        return False
+
+
 def split_rule(spec, chart_res):
     """'rule:<base64>' -> (the rule, its execution - each line's own (2026-10-17), checked against the rule's facts on a chart of `chart_res`
     candles: rule_strategy.lines_of). A chip made before its lines stated their execution (a ~x suffix beside the rule) is not converted -
-    it says to add it again."""
+    it says to add it again. Read once per ask (decoding): each reader its own copy of the rule."""
+    import copy
     import indicators as I
     import rules as RL
     import rule_strategy as RS
+    seen = getattr(_ASK, "rules", None)
+    hit = seen.get((spec, chart_res)) if seen is not None else None
+    if hit is not None:
+        return copy.deepcopy(hit[0]), hit[1]
     if I.tag(spec, "x")[1] is not None:
         raise ValueError("this strategy chip was made before each of its lines stated its execution (2026-10-17) - remove it and add it again")
     rule = RL.decode(I.split_costs(spec)[0])
-    return rule, RS.lines_of(rule, chart_res)
+    lines = RS.lines_of(rule, chart_res)
+    if seen is not None:
+        seen[(spec, chart_res)] = (copy.deepcopy(rule), lines)
+    return rule, lines
 
 
 def _selftest():
@@ -667,6 +696,26 @@ def _selftest():
             and abs(swb["meta"]["thrLast"] - trb["meta"]["thrLast"]) < 1e-12 and abs(swb["meta"]["thrLast"] - sw_["meta"]["thrLast"]) > 1e-9,
             (sw_["meta"]["thrLast"], tr_["meta"]["thrLast"], swb["meta"]["thrLast"], trb["meta"]["thrLast"], sw_["marks"][-1:], tr_["marks"][-2:]))
     chk("...one structure, however it is asked: the chart's own candles and another series' say the same unit inside the candle under way", abs(said3[0][0] - said3[1][0]) < 1e-12, said3)
+    # ONE DECODE OF A RULE PER ASK: inside an ask a rule is read and checked once, each reader its own copy; outside, every read reads it
+    import rules as RL_d
+    import rule_strategy as RS_d
+    spec_d = RL_d.encode({"buy": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}],
+                          "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}]})
+    checked, lines_was = [], RS_d.lines_of
+    RS_d.lines_of = lambda rule_, res_="1D", chart_=None: (checked.append(1), lines_was(rule_, res_, chart_))[1]
+    try:
+        with decoding():
+            r1, x1 = split_rule(spec_d, "1D")
+            r1["slots"] = 99                                            # a reader changing its copy
+            r2, x2 = split_rule(spec_d, "1D")
+        inside = len(checked)
+        split_rule(spec_d, "1D")
+        split_rule(spec_d, "1D")
+        outside = len(checked) - inside
+    finally:
+        RS_d.lines_of = lines_was
+    chk("ONE DECODE OF A RULE PER ASK: read twice inside an ask, checked once and each reader its own copy (one's change is not the other's); outside an ask, each read checks it",
+        inside == 1 and outside == 2 and "slots" not in r2 and x1 is x2, (inside, outside, r2.get("slots")))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
