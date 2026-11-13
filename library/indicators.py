@@ -1544,15 +1544,15 @@ def written(spec):
     if s.startswith("rule:"):
         import rules as RL
         return RL.written(s)
+    s, c = tag(s, "c")
+    s, x = tag(s, "x")
     tail = ""
-    m_ = _COSTS_TAIL.search(s)
-    if m_ is not None:
-        import costs as _costs
-        s, tail = s[:m_.start()], "~c" + _costs.text(_costs.parse(m_.group(1)))
-    if "~x" in s:
+    if x is not None:
         import execution as _ex
-        s, _sep, x = s.rpartition("~x")
-        tail = "~x" + _ex.parse(x).text() + tail
+        tail += "~x" + _ex.parse(x).text()
+    if c is not None:
+        import costs as _costs
+        tail += "~c" + _costs.text(_costs.parse(c))
     return _written_line(s) + tail
 
 
@@ -1665,18 +1665,27 @@ def _ratio_cols(a, b, dist=False):
     return [two_lines(x, y, dist) for x, y in zip(a, b)]
 
 
-_COSTS_TAIL = re.compile(r"~c([0-9.]+/[0-9.]+/[0-9.]+/[0-9.]+)$")   # a cost model after a strategy: ~c and its four numbers at the end - never a line's ~c (a ratio over close, cmf, chop)
+_TAGS = {"x": re.compile(r"(?<![/%])~x([^~]*)"),                                    # a strategy's execution: ~x and its text (entry/exit/stop/unclear - no tilde in it), so it ends at the next tag
+         "c": re.compile(r"(?<![/%])~c([0-9.]+/[0-9.]+/[0-9.]+/[0-9.]+)(?=~|$)")}   # its cost model: ~c and its four numbers
+
+
+def tag(spec, t):
+    """A STRATEGY'S TAG, READ WHEREVER IT STANDS (A STRATEGY'S EXECUTION IS A TAG): ~x its execution, ~c its cost model - each a tag like the
+    source, found outside the parentheses in any order among the others (the page's line~x<execution>~s<source> and the writer's
+    line~s<source>~x<execution> one strategy), never the x or c that begins a ratio's side (~/~x, ~/~close, ~%~cmf). The one reader of both for
+    every caller (written, split_costs, split_execution, a rule's cost suffix) -> (the text without it, its text or None)."""
+    m_ = next((c_ for c_ in _TAGS[t].finditer(spec) if spec.count("(", 0, c_.start()) == spec.count(")", 0, c_.start())), None)
+    return (spec, None) if m_ is None else (spec[:m_.start()] + spec[m_.end():], m_.group(1))
 
 
 def split_costs(spec):
-    """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); no suffix -> (spec, None). The suffix is ~c and its four numbers at the
-    end (_COSTS_TAIL): a line whose side begins with c (A~/~close, ~/~cmf:20) carries no costs."""
-    spec = _named(spec)
-    m_ = _COSTS_TAIL.search(spec)
-    if m_ is None:
-        return spec, None
+    """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); none -> (spec, None). The cost model is a tag (tag: ~c and its four
+    numbers, wherever it stands outside the parentheses): a line whose side begins with c (A~/~close, ~/~cmf:20) carries no costs."""
+    base, c = tag(_named(spec), "c")
+    if c is None:
+        return base, None
     import costs as _costs
-    return spec[:m_.start()], _costs.parse(m_.group(1))
+    return base, _costs.parse(c)
 
 
 def split_deriv(spec):
@@ -3159,6 +3168,37 @@ def _selftest():
     wr_ = {t_: written(t_) for t_ in lines_}
     chk("...every line's text written one way: a term's changes before its source, a side's grouping only where it groups, a strategy's execution and costs in their writers' text; the written text written again is itself",
         wr_ == lines_ and all(written(w_) == w_ for w_ in wr_.values()), {t_: w_ for t_, w_ in wr_.items() if w_ != lines_[t_]})
+    page_ = {"swturnclwig20:2~xnext_open/next_open~sQQQ@2018-01-02/1W": "swturnclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open",
+             "swturnclwig20:2~xnext_open/next_open~sQQQ@2018-01-02/1h": "swturnclwig20:2~sQQQ@2018-01-02/1h~xnext_open/next_open",
+             "swturnwig:2~xnext_open/resting/replaced~sQQQ@2018-01-02/1W~c0.005/1/100/0": "swturnwig:2~sQQQ@2018-01-02/1W~xnext_open/resting/replaced~c0.005/1/100/0",
+             "swturnclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open": "swturnclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open"}
+    pw_ = {t_: written(t_) for t_ in page_}
+    chk("...A STRATEGY'S EXECUTION IS A TAG: a strategy on another source in the page's order (its execution before its source) is read whole and written as the writer's (the source, then the execution, then the costs), the same text from either order",
+        pw_ == page_ and len(set(pw_[t_] for t_ in list(page_)[::3])) == 1, {t_: w_ for t_, w_ in pw_.items() if w_ != page_[t_]})
+    import itertools as _it
+    import costs as _co_
+    import execution as _exq
+
+    def tree_(t_):                                         # the text read: a two-line value's separator and sides, a term's head, inner line, column, changes and source - each side and inner line read the same way
+        n_ = _parse(t_)
+        if n_.sep is not None:
+            return (n_.sep, tree_(n_.a), tree_(n_.b), n_.nd)
+        return (parse_spec(n_.head) if n_.head else n_.head, tree_(n_.inner) if n_.inner is not None else None, n_.col, n_.nd, n_.tk, n_.size)   # a head read: its machine and its numbers
+
+    def read_(t_):                                         # a strategy's text read: its line, its execution and its cost model
+        rest_, c_ = tag(t_, "c")
+        rest_, x_ = tag(rest_, "x")
+        return (tree_(rest_), _exq.parse(x_).text() if x_ is not None else None, _co_.parse(c_) if c_ is not None else None)
+    sides_ = [["(close" + "".join(p_) + ")" for p_ in _it.permutations(["~d", "~sQQQ@2018-01-02/1W"])], ["(sma:20.0" + "".join(p_) + ")" for p_ in _it.permutations(["~d", "~sSPY@2018-01-02/1W"])]]
+    every_ = ["swturnclwig20:2.0(" + a_ + "~/~" + b_ + "~d)" + "".join(p_) for a_ in sides_[0] for b_ in sides_[1]
+              for p_ in _it.permutations(["~d", "~s/1W", "~xnext_open/resting/replaced", "~c0.0050/1.0/100/0"])]
+    r0_, w0_ = read_(every_[0]), written(every_[0])
+    bad_ = [t_ for t_ in every_ if read_(t_) != r0_ or written(t_) != w0_]
+    chk("...A STRATEGY'S TAGS ARE READ WHEREVER THEY STAND: one text carrying every tag the writer knows - a ratio of two sources, each side with its own change and source, the ratio's change, the strategy's change, source, execution and cost model - in every order of its parts (%d texts) reads to one strategy and writes to the one text, read again the same" % len(every_),
+        len(every_) == 96 and not bad_ and written(w0_) == w0_ and read_(w0_) == r0_ and r0_[1] == "next_open/resting/replaced" and r0_[2] == _co_.parse("0.005/1/100/0")
+        and w0_ == "swturnclwig20:2(close~d~sQQQ@2018-01-02/1W~/~sma:20~d~sSPY@2018-01-02/1W~d)~d~s/1W~xnext_open/resting/replaced~c0.005/1/100/0", (w0_, bad_[:3]))
+    chk("...a tag is never the x or c that begins a ratio's side, nor one inside the parentheses (the inner line's)",
+        tag("close~/~cmf:20", "c") == ("close~/~cmf:20", None) and tag("close~%~close~sSPY@2018-01-02/1W", "c")[1] is None and tag("sma:5(close~xnext_open/next_open)", "x")[1] is None)
     chk("...no text names no fact: an empty one is written, and resolved, as itself", written("") == "" and written("  ") == "" and resolve("") == "")
     chk("...a cost suffix is ~c and its four numbers at the end: a ratio whose side begins with c carries none",
         split_costs("close~/~cmf:20") == ("close~/~cmf:20", None) and split_costs("(close~sQQQ/1D)~/~close~sSPY/1D")[1] is None and split_costs("swturnwig:2~c0.005/1/100/0")[1]["per_share"] == 0.005)

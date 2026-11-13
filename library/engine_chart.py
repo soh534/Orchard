@@ -31,10 +31,10 @@ _CACHE = Memo(32)                                             # one engine run p
 
 
 def split_execution(spec):
-    if SUFFIX not in spec:
-        return spec, None
     import indicators as I
-    base, _, tail = spec.rpartition(SUFFIX)
+    base, tail = I.tag(spec, "x")                                     # the execution is a tag, read wherever it stands (indicators.tag, the one reader)
+    if tail is None:
+        return spec, None
     q = _rd.parse(I.parse_spec(base)[0])
     return base, E.parse(tail).check(trail=q["stop"] == "trail", end_input=q["basis"] in ("cl", "vw"))
 
@@ -501,7 +501,7 @@ def split_rule(spec, chart_res):
     import indicators as I
     import rules as RL
     import rule_strategy as RS
-    if SUFFIX in spec:
+    if I.tag(spec, "x")[1] is not None:
         raise ValueError("this strategy chip was made before each of its lines stated its execution (2026-10-17) - remove it and add it again")
     rule = RL.decode(I.split_costs(spec)[0])
     return rule, RS.lines_of(rule, chart_res)
