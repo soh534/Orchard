@@ -59,7 +59,7 @@ def _own_size(spec):
 
 
 def what_can_load():
-    """[(kind, name, path)]: the menu, every saved strategy as the Strategy box and the chart's chip ask it, every saved mix (2026-11-05: what must be ready before a switch)."""
+    """[(kind, name, path)]: what must be held before a switch - everything a person can load, asked as the page asks it: the menu, every saved strategy as the Strategy box, the chart's trades and the chart's chip ask it, every saved mix in the Strategy box and on the chart, and each page's newest open."""
     import dataset_query as dq
     import exchange_time as XT
     import mix as MX
@@ -77,7 +77,9 @@ def what_can_load():
         size, q = _own_size(spec), urllib.parse.quote(spec)
         u = recipe.get("universe") or {}
         if u:
-            out.append(("strategy", name, "/backtest?strategy=signal" + window + "&res=" + size + "&spec=" + q + "&col=" + q + "&exec=open"))
+            pane = "/backtest?strategy=signal" + window + "&res=" + size + "&spec=" + q + "&col=" + q + "&exec=open"
+            out.append(("strategy", name, pane))
+            out.append(("chart trades", name, pane + "&view=chart"))   # THE CHART'S TRADES: the same book through the moment its data reaches, as the page asks it (its key and view=chart)
         chart = (u.get("list") or [any_chart])[0]
         out.append(("chart", name, "/indicators?ticker=" + urllib.parse.quote(chart) + "&res=" + size + "&ind=" + q))
     for name, M in MX.every().items():
@@ -85,7 +87,9 @@ def what_can_load():
             size = _own_size(MX.sleeves_of(M)[0]["specs"][0])
         except (ValueError, IndexError, KeyError):
             size = dq.SIZE
-        out.append(("mix", name, "/backtest?strategy=mix&name=" + urllib.parse.quote(name) + "&mixv=warm" + window + "&res=" + size))
+        pane = "/backtest?strategy=mix&name=" + urllib.parse.quote(name) + "&mixv=warm" + window + "&res=" + size
+        out.append(("mix", name, pane))
+        out.append(("mix chart trades", name, pane + "&view=chart"))
     return out + the_page_opens()
 
 
