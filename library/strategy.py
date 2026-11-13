@@ -529,15 +529,23 @@ class _Making:
 
 
 def _make_run(key, m, path, make):
-    """The making's own thread, bound to the making's job: its ticks are its count, and only a cancel of that job stops it."""
+    """The making's own thread, bound to the making's job: its ticks are its count, and only a cancel of that job stops it. Its line in the log
+    says what it did (2026-11-13: an ask that waited 8.8 s on a making could not be told a run continued from one begun again): found on disk,
+    or made - how many of its names continued from their kept stages, how many were made from their first candle - and its seconds."""
+    import sys
     import derivations as D
+    import kept as KP
     D.bind(m.job)
+    t0 = time.perf_counter()
+    n_ = KP.tally()
     try:
         kept = _run_kept(path, key)
         m.out = kept if kept is not None else make()
         if kept is None:
             _run_keep(path, key, m.out)
         _RUNS.put(key, m.out)
+        said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle" % (n_["continued"], n_["made"])
+        sys.stderr.write("%s [run] %s %s in %.1f s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), path.stem, said, time.perf_counter() - t0))
     except BaseException as e:
         m.err = e
     finally:
@@ -594,9 +602,12 @@ def _shared_run(key, path, make):
     return m.out
 
 
+KEPT_HOME = "universe_books"                                       # where the runs over a universe and their books are kept (2026-11-13, a format change is a new location: kept by what they read through the moment their data reaches)
+
+
 def _run_path(kept_as, reads, code):
     """One file per strategy and the code that makes it: the newest run is all that is ever read (its key says what it was made from); another code's stands beside it, so two versions serving at once never touch each other's."""
-    return paths.KEPT / "books" / ("run_" + hashlib.sha1((kept_as + "|" + reads + "|" + code).encode()).hexdigest()[:16] + ".json")
+    return paths.KEPT / KEPT_HOME / ("run_" + hashlib.sha1((kept_as + "|" + reads + "|" + code).encode()).hexdigest()[:16] + ".json")
 
 
 def _rule_of(cfg):
@@ -684,13 +695,13 @@ def _engine_run(cfg):
     uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
     if uni:
         cfg = _one_run(cfg)
-    cut = XT.reach(cal, XT.now_ns(), own)                                                  # the data as it stands: through its own slot under way - a fill at the open of the candle under way is a fact (the chart's boxes read it); THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED
+    cut = _c.run_reach(own, _c.SESSION, XT.now_ns())                                       # THE MOMENT ITS DATA REACHES (candles.run_reach, the moment its newest candle is read through): a fill at the open of the candle under way is in it, nothing past the clock
     if uni:                                                                                # A RUN IS KEPT BY WHAT IT READ (2026-11-04): a rebuild of the world that moved no candle moves nothing; its slots are the book's accounting, no part of what each name did
         rule_ = _rule_of(cfg)
         kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
-        key = (KP.run_code(), run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), cut, kept_as, str(cfg.get("own")))   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
+        key = (KP.run_code(), run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), kept_as, str(cfg.get("own")))   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
     else:
-        key = (one_read_id(cfg, cut), ("reads", reads_key(cfg)), cut) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
+        key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
     hit = _RUNS.get(key)
     if hit is not None:
         return hit
@@ -708,7 +719,7 @@ def _engine_run(cfg):
 
 
 def _book_path(key):
-    return paths.KEPT / "books" / ("book_" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16] + ".json")
+    return paths.KEPT / KEPT_HOME / ("book_" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16] + ".json")
 
 
 def _book_kept(path, key):
@@ -752,8 +763,8 @@ def book_fills(spec, chart_res):
     own = RS.decision_res(rule, chart_res)
     cfg = {"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
     ds = dq._load()
-    cut = XT.reach(cal, XT.now_ns(), own)
-    key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), cut, spec)
+    cut = _c.run_reach(own, _c.SESSION, XT.now_ns())                # the moment its data reaches, as the run's
+    key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), spec)   # kept by what it read through that moment
     hit = _BOOKS.get(key)
     if hit is not None:
         return hit
@@ -1719,9 +1730,69 @@ def _selftest():
         globals()["RUN_LEFT_S"] = was_left
         chk("no ask left: the making stops, nothing kept", not _RUN_FLIGHT and not path_.exists() and _RUNS.get(("k", 1)) is None, (_RUN_FLIGHT, path_.exists()))
     _rig_one_rule_one_key(chk)
+    _rig_run_reach(chk)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
     print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 15)
+
+
+def _rig_run_reach(chk):
+    """A RUN IS READ THROUGH THE MOMENT ITS DATA REACHES, AND KEPT BY WHAT IT READ (2026-11-13), on a hand world over a real week: the market's
+    reach and the clock stubbed, what a run reads stubbed by the cells through its moment; a run and a book over a universe asked through one
+    trading day - what the run's source is cut at, and when each is made again."""
+    import tempfile as _tf
+    import rules as RL
+    global RUN_READ, BOOK_FROM
+    cal = XT.Calendar.xnys()
+    day = XT.size_named(1, "day")
+    hour = 3_600 * XT.NS
+    days = [d for d in cal.dates if d.startswith("2026-06-")][:5]
+    p2, p3 = cal.parts(days[2]), cal.parts(days[3])
+    wed, thu = XT.span(cal, p2[1], day), XT.span(cal, p3[1], day)
+    rows = lambda what: [{"while": [{"src": "close~s/%s" % day, "what": what, "obj": {"src": "sma:3~s/%s" % day}}], "exec": "next_open"}]
+    sp = RL.encode({"buy": rows("above"), "sell": rows("below"), "universe": {"list": ["A@2018-01-02"]}, "slots": 1})
+    world = {int(wed[0]): 1.0}                                        # the cells: a slot's start -> what its candle says
+    made, asked, cuts = [], [], []
+    saved = (XT.now_ns, _c.known_by, dq._load, RUN_READ, BOOK_FROM, globals()["_signal_runs"], paths.KEPT)
+    td = Path(_tf.mkdtemp(prefix="orchard-reach-"))
+
+    def at(now, reach):
+        XT.now_ns = lambda: int(now)
+        _c.known_by = lambda t: (int(reach), None)
+        cfg = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X"})
+        n0, b0 = len(made), len(asked)
+        _engine_run(cfg)
+        book_fills(sp, day)
+        return len(made) > n0, len(asked) > b0
+    try:
+        dq._load = lambda: {"mtime": ("rig", 4.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}}
+        RUN_READ = lambda rule_, res_, cut_: repr(sorted((s_, v_) for s_, v_ in world.items() if s_ < int(cut_)))   # what it read: the cells of the slots begun before its moment
+        BOOK_FROM = lambda spec_, res_: (asked.append(spec_), {"instruments": ["A@2018-01-02"], "fills": {}, "notTaken": {}, "own": day})[1]
+        globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made.append(int(end_)), cuts.append(src_.latest()), ([("A@2018-01-02", [])], None, day))[2]
+        paths.KEPT = td
+        _RUNS.clear()
+        _BOOKS.clear()
+        a = at(thu[0] + 2 * hour, thu[0])                            # two hours after midnight: the day before seen whole, nothing of this one
+        cut_a = made[-1]
+        b = at(p3[0] + hour, p3[0] + hour)                            # the pre-market seen: the day begun holds no trade in the session's parts
+        world[int(thu[0])] = 2.0                                      # the session's first candles: the day under way holds a trade
+        c = at(p3[1] + hour, p3[1] + hour)
+        cut_c = made[-1]
+        world[int(thu[0])] = 3.0                                      # a record changed under an unchanged reach
+        d = at(p3[1] + hour, p3[1] + hour)
+        e = at(p3[1] + hour, p3[1] + hour)                            # asked again, nothing moved
+    finally:
+        XT.now_ns, _c.known_by, dq._load, RUN_READ, BOOK_FROM, globals()["_signal_runs"], paths.KEPT = saved
+        _RUNS.clear()
+        _BOOKS.clear()
+        import shutil as _sh
+        _sh.rmtree(td, ignore_errors=True)
+    chk("A RUN IS READ THROUGH THE MOMENT ITS DATA REACHES: two hours after midnight, the day before seen whole, its source is cut at that day's end - never the end of the day begun (the calendar's slot end it read through before, a day's data past a frozen clock)",
+        a == (True, True) and cut_a == int(wed[1]) and cuts[0] == int(wed[1]) and int(XT.reach(cal, thu[0] + 2 * hour, day)) == int(thu[1]), (a, cut_a, int(wed[1]), cuts[:1]))
+    chk("...AND KEPT BY WHAT IT READ: the pre-market seen, a day begun with no trade in it is nothing read - the run and the book found, not made",
+        b == (False, False), b)
+    chk("...the session's first candles move it: made again, read through what the data has seen; a record changed under an unchanged reach makes it again; asked again with nothing moved, found - the run and the book alike",
+        c == (True, True) and cut_c == int(p3[1] + hour) and d == (True, True) and e == (False, False), (c, cut_c, d, e))
 
 
 def _rig_one_rule_one_key(chk):

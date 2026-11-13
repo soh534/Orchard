@@ -891,7 +891,7 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
         c = {"t": t_[j], "tEnd": te_[j], "key": t_[j], "date": d1, "dateStart": d0, "di": di.get(d1), "diStart": di.get(d0),
              "o": nn(o_[j]), "h": nn(h_[j]), "l": nn(l_[j]), "c": nn(c_[j]), "v": nn(v_[j]), "vw": nn(vw_[j]), "n": n_[j],
              "label": XT.wall(st_ns[j])}
-        if ends_ns[j] > kb and words(ends_ns[j], kb, parts, cal)[0]:
+        if under_way(ends_ns[j], kb, parts, cal):
             c["forming"] = True
             c["seen"] = kb // 1_000_000                    # how far its data has come when it is served: what it is read through, never its end
         if flow:
@@ -922,6 +922,29 @@ def through(c):
     through its end - so no reader takes a candle that has not ended for one that has, and every reader of one view reads one moment.
     Epoch-ms, as the candle's own moments."""
     return c["seen"] if c.get("forming") else c["tEnd"]
+
+
+def under_way(end, kb, parts=EVERY_PART, cal=None):
+    """A CANDLE ENDING AT `end` IS UNDER WAY when the market's data reaches `kb` (both epoch ns): its end not come and the market still trading
+    into it in the parts shown (words' FORMING) - the one rule a served candle is marked by (forming, its seen) and run_reach reads."""
+    return int(end) > int(kb) and words(end, kb, parts, cal)[0]
+
+
+def run_reach(size, parts, t):
+    """THE MOMENT A RUN'S DATA REACHES (2026-11-13): the moment the newest candle of `size` holding a trade in `parts` is read through
+    (through), as the market's data reaches by the moment t (known_by) - a candle under way through what its data has seen, an ended one
+    through its end. What a run over many names is cut at and read through, the moment every chart reader reads its newest candle through:
+    never the calendar's slot end where no data has come, so a run never reads past its clock, and a slot begun with no trade in it is
+    nothing read. Epoch ns."""
+    cal = _cal()
+    kb = int(known_by(t)[0])
+    s = XT.slot_at(cal, XT.latest_traded(cal, kb, parts) - 1, size, parts)
+    if s is None:
+        raise ValueError("no candle of %s holds a trade by %s" % (XT.words(size), XT.wall(kb)))
+    c = {"tEnd": int(s[1]) // 1_000_000}
+    if under_way(s[1], kb, parts, cal):
+        c["forming"], c["seen"] = True, kb // 1_000_000
+    return through(c) * 1_000_000
 
 
 def known_index(src, dst):
@@ -1777,6 +1800,39 @@ def _settled_selftest(chk):
         under == week[2] and asks == [(FINEST, "B")], (under, asks))
 
 
+def _run_reach_selftest(chk):
+    """THE MOMENT A RUN'S DATA REACHES (2026-11-13), on the calendar of a real week, the market's reach stubbed: the moment the newest candle
+    holding a trade is read through, as a served candle of that slot is (dicts, through) - one rule for a chart and a run - and what it is at
+    a midnight, before the session, inside it and after it."""
+    import numpy as np
+    was_n, was_k = XT.now_ns, globals()["known_by"]
+    cal_r = _cal()
+    day = XT.size_named(1, "day")
+    hour = 3_600 * XT.NS
+    days = [d for d in cal_r.dates if d.startswith("2026-06-")][:5]
+    p2, p3 = cal_r.parts(days[2]), cal_r.parts(days[3])
+    wed, thu = XT.span(cal_r, p2[1], day), XT.span(cal_r, p3[1], day)
+
+    def both(now, reach, size, parts):
+        XT.now_ns = lambda: int(now)
+        globals()["known_by"] = lambda t: (int(reach), None)
+        s_ = XT.slot_at(cal_r, XT.latest_traded(cal_r, reach, parts) - 1, size, parts)
+        nan_ = np.full(1, np.nan)
+        served = dicts({"start": np.array([s_[0]], dtype=np.int64), "end": np.array([s_[1]], dtype=np.int64), "o": nan_, "h": nan_, "l": nan_, "c": nan_, "v": nan_, "vw": nan_, "n": np.zeros(1)}, parts, cal_r, dates=[days[2]])[0]
+        return through(served) * 1_000_000, run_reach(size, parts, now)
+    try:
+        cases = [("at a midnight, the day before seen whole", both(thu[0], thu[0], day, SESSION), wed[1]),
+                 ("before the session, its pre-market seen: the day begun holds no trade in the session's parts", both(p3[0] + hour, p3[0] + hour, day, SESSION), wed[1]),
+                 ("an hour into the session", both(p3[1] + hour, p3[1] + hour, day, SESSION), p3[1] + hour),
+                 ("its close passed and the feed there", both(p3[2] + 2 * hour, p3[2] + 2 * hour, day, SESSION), thu[1]),
+                 ("at four hours, between its candles", both(p3[1] - hour, p3[1] - hour, XT.size_named(4, "hour"), SESSION), p2[2])]
+    finally:
+        XT.now_ns = was_n
+        globals()["known_by"] = was_k
+    chk("THE MOMENT A RUN'S DATA REACHES IS THE ONE ITS NEWEST CANDLE IS READ THROUGH: a served candle of that slot and the run read one moment - at a midnight the day before's end (never the next day's), before the session the same, an hour into it what the data has seen, its close passed the day's end, at another size alike",
+        all(a == b == want for _w, (a, b), want in cases), [(w, a, b, want) for w, (a, b), want in cases if not (a == b == want)])
+
+
 def _selftest():
     """Rigged group-index construction (answers known by construction; no dataset needed): two
     members with returns mean(+10%,+30%)=+20% then mean(+20%,-20%)=0 -> the index reads 100->120->120
@@ -1895,6 +1951,7 @@ def _selftest():
         globals()["known_by"] = was_k
     chk("A CANDLE IS UNDER WAY WHILE THE MARKET STILL HAS TRADING TO COME INTO IT, AS FAR AS ITS DATA REACHES: the same rule at each size, the parts shown, the feed; with the market shut none is, and the live edge stands at the close the candle stopped at",
         all(got == want for _w, got, want in cases_u) and edge_u == pu[2], [(w, got) for w, got, want in cases_u if got != want])
+    _run_reach_selftest(chk)                                # THE MOMENT A RUN'S DATA REACHES IS THE ONE ITS NEWEST CANDLE IS READ THROUGH
     # WHAT A MOMENT'S DATA REACHES (2026-11-01) when the market's reply is another day's, or there is none: the day's start, nothing of it known
     was_f, was_sz, was_mk, was_ms, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.asked, _cs.market_tail
     kb = []

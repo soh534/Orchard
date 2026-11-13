@@ -1212,7 +1212,7 @@ class Reads:
         return self._reach
 
     def whole(self, cut):
-        """THE IDENTITY OF WHAT A WHOLE RUN READ, THROUGH THE MOMENT cut: every name's cells' digests as far as they stand laid (world.laid_through, never a flag saying what is final: a cell rewritten and laid again moves it), its sets, who was in the universe. The run's key, with cut: a rebuild of the world that moved no candle moves nothing, and a reply of the market moves nothing inside its slot (a run decides at closes)."""
+        """THE IDENTITY OF WHAT A WHOLE RUN READ, THROUGH THE MOMENT cut - the moment its data reaches (candles.run_reach): every name's cells' digests, the laid ones and past them the candles as the data reaches (world.matrix's stretch past its laying: every cell by its content, never a flag saying what is final, a cell rewritten moves it), its sets, who was in the universe. The run's key: a rebuild of the world that moved no candle moves nothing, a reply of the market that moved no candle the run reads nothing, and any candle it read moving - the open it filled at, a candle under way seen further - moves it (2026-11-13: it read the cells as far as they stood laid, and a run kept before the open was read all the session without the fills of the open)."""
         import candles as _c
         import dataset_query as dq
         import numpy as np
@@ -1221,7 +1221,7 @@ class Reads:
         first = int(ds["matrix"]["starts"][0])
         ids = self.names + [t for t in self.others if t not in self.names]
         h = hashlib.blake2b(digest_size=16)
-        through = lambda size: max(first, min(int(cut), W.laid_through(ds, size)))
+        through = lambda size: max(first, int(cut))
         if ids:
             for size in self.sizes:
                 M = W.matrix(ds, "full", dq.FLOOR, size, first, through(size), _c.SESSION, ids=ids)
@@ -1343,7 +1343,7 @@ def _rig_reads(chk):
         chk("...a row over a set reads the set: any member's candle before that moment moves every piece, one past it none", r_moved["A"] != r0["A"] and r_moved["B"] != r0["B"] and r_later == r0, (r_moved, r0))
         _p, w_reply = ids(plain, stamp="a newer reply")
         _p, w_under = ids(plain, moved(0, 11))
-        chk("...the whole run's identity reaches as far as the cells stand laid: a reply of the market, or a candle past them moving, moves nothing; a laid cell rewritten, however near the end, moves it", w_reply == w0 and w_under == w0 and ids(plain, moved(0, 9))[1] != w0, (w_reply, w_under, w0))
+        chk("...the whole run's identity is what it read through the moment its data reaches: a candle past the laid cells moving moves it (the open it filled at, a candle under way seen further), a reply of the market that moved no candle nothing, a laid cell rewritten, however near the end, moves it", w_reply == w0 and w_under != w0 and ids(plain, moved(0, 9))[1] != w0, (w_reply, w_under, w0))
         _p, w_none = ids(plain, held=False)
         reach_none = Reads(plain, ["A", "B"], size).reach()
         _p, w_rebuilt = ids(plain, version="another version", held=False)
