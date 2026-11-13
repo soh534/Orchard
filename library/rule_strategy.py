@@ -1241,21 +1241,18 @@ class Reads:
 
     def _seen_read(self, name, at):
         """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN, THROUGH THE MOMENT `at` (2026-11-14): for `name` and every security a row names,
-        at each size the rule reads, each trading day's seen (candles.records_seen, the records' word) up to the day holding `at`, capped at that
-        day's end and at `at` - a day seen whole moves nothing however often it is asked again, and a day seen short that moves moves it, so a
-        decision made inside a candle on what was known then is never continued past a change of it."""
+        at each size the rule reads, how far each reply its records were made of is seen (candles.seen_through, the records' word, in moments)
+        through `at`, capped at that reply's stretch end and at `at`. The cap is exact: a stage only ever compared a reply's seen with moments
+        inside its stretch and at or before its own moment, so past both every comparison it made has the same answer - a reply seen whole
+        moves nothing however often it is asked again, and a reply seen short that moves moves it, so a decision made inside a candle on what
+        was known then is never continued past a change of it."""
         import candles as _c
         import numpy as np
-        cal = XT.Calendar.xnys()
-        k1 = XT.session_index(cal, int(at) - 1)                     # the session holding the moment's last instant
         h = hashlib.blake2b(digest_size=16)
         for size in self.sizes:
             for t in [name] + self.others:
-                firsts = [r.first() for r in _c.store_records(t) if _c.serves(r, size, cal)]
-                k0 = min((k for k in firsts if k is not None), default=None)
-                if k0 is None or k1 < k0:
-                    continue
-                h.update(XT.capped_at_ends(cal, k0, _c.records_seen(t, size, k0, k1), at).tobytes())
+                ends, seens = _c.seen_through(t, size, None, int(at))
+                h.update(np.minimum(seens, np.minimum(ends, int(at))).tobytes())   # each reply's seen capped at its stretch's end and at the moment
         return h.hexdigest()
 
     def _cells_of(self, name, at):
@@ -1307,42 +1304,30 @@ def _rig_seen_read(chk):
     import numpy as np
     cal = XT.Calendar.xnys()
     size = XT.size_named(1, "day")
-    post = XT.day_parts(cal)[3]
+    _pre, opens, closes, post = XT.day_parts(cal)
     k0 = cal.index("2024-03-04")
-    at = int(post[k0 + 3])                                          # the moment: the end of the fourth day
-    d_ = cal.dates[k0]
-    hour, half, quarter = XT.et(d_, "17:00") - XT.et(d_, "16:00"), XT.et(d_, "16:00") - XT.et(d_, "15:30"), XT.et(d_, "16:00") - XT.et(d_, "15:45")   # durations read off the wall clock
-    whole = np.array([int(post[k0 + i]) + hour for i in range(4)], dtype=np.int64)   # each day asked an hour after its end: seen whole
+    at = int(post[k0 + 3])                                          # the moment: the end of the fourth reply's stretch
+    ends = np.asarray(post[k0:k0 + 4], dtype=np.int64)              # four replies, one per session, as the record says them
+    whole = np.asarray(post[k0 + 1:k0 + 5], dtype=np.int64)         # each asked again after its stretch ended: seen whole
     seen = {"A": whole.copy()}
-
-    class First:
-        size_ = size
-
-        def __init__(self):
-            self.size = size
-
-        def first(self):
-            return k0
-    saved = (_c.records_seen, _c.store_records, _c.serves)
-    _c.records_seen = lambda t, size_, a, b: seen[t][a - k0:b - k0 + 1]
-    _c.store_records = lambda t, *a_, **k_: [First()]
-    _c.serves = lambda r, size_, cal_: True
+    saved = _c.seen_through
+    _c.seen_through = lambda t, size_, t0, t1: (ends, seen[t])
     try:
         R = Reads({"buy": [], "sell": []}, ["A"], size)
         i0 = R._seen_read("A", at)
-        seen["A"] = whole + hour                                      # every day asked again an hour later: still seen whole
+        seen["A"] = np.asarray(post[k0 + 2:k0 + 6], dtype=np.int64)   # every reply asked again a session later: still seen whole
         again = R._seen_read("A", at)
         seen["A"] = whole.copy()
-        seen["A"][2] = int(XT.day_parts(cal)[2][k0 + 2]) - half       # the third day seen only to half an hour before its close
+        seen["A"][2] = int(opens[k0 + 2])                             # the third reply seen only to its session's open
         short = R._seen_read("A", at)
-        seen["A"][2] += quarter                                       # ...and a quarter-hour further on, still short of its end
+        seen["A"][2] = int(closes[k0 + 2])                            # ...and further, to its close - still short of its end
         short_moved = R._seen_read("A", at)
         seen["A"] = whole.copy()
-        seen["A"][3] = int(post[k0 + 9])                              # the fourth day seen until well past the moment asked
+        seen["A"][3] = int(post[k0 + 9])                              # the fourth reply seen until well past the moment asked
         past = R._seen_read("A", at)
     finally:
-        _c.records_seen, _c.store_records, _c.serves = saved
-    chk("WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN: every day seen whole and asked again later moves nothing; a day seen short moves it, and moves it again as its seen moves short of its end; a day seen past the moment asked moves nothing",
+        _c.seen_through = saved
+    chk("WHAT A PIECE READ OF HOW FAR ITS REPLIES WERE SEEN: every reply seen whole and asked again later moves nothing; a reply seen short moves it, and moves it again as its seen moves short of its stretch's end; a reply seen past the moment asked moves nothing",
         again == i0 and short != i0 and short_moved != short and past == i0, (again == i0, short != i0, short_moved != short, past == i0))
 
 

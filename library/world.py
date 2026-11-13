@@ -1630,15 +1630,21 @@ def lay_cubes(asked=(), log=print):
     return _keep_each(anew + first, log)
 
 
+def name_sizes():
+    """THE SIZES A NAME'S CANDLES ARE READY TO BE READ AT (sizes_held's "name"): the store's sizes, those kept from them, and the calendar's
+    units of no fixed length (a week, a month) - every one built from the records as they come."""
+    import candle_store as cs
+    return set(cs.sizes()) | set(cs.kept_sizes()) | {"1" + u for u, x in XT.UNITS.items() if x.length is None}
+
+
 def sizes_held():
     """WHAT THE WORLD HOLDS AT WHICH SIZE (2026-11-04, the page's size menus come from it, never a list), each the finest first: {"name": ready to read for a name: the store's sizes, those kept from them, those made of trading days; "cube": a universes' cube whole; "laying": a first lay under way, its names so far serving}."""
-    import candle_store as cs
     import dataset_query as dq
     mx = dq._load()["matrix"]
     cal = XT.Calendar.xnys()
     a0, b0 = int(mx["starts"][0]), int(mx["ends"][-1])
     finest = lambda zs: sorted(zs, key=lambda z: -XT.count(cal, a0, b0, z, EVERY_PART))
-    name = set(cs.sizes()) | set(cs.kept_sizes()) | {"1" + u for u, x in XT.UNITS.items() if x.length is None}
+    name = name_sizes()
     whole, laying = [], []
     for z in _size_folders():
         C = cube(z)

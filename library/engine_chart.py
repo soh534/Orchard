@@ -701,7 +701,7 @@ def _selftest():
     import rule_strategy as RS_d
     spec_d = RL_d.encode({"buy": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}],
                           "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}]})
-    checked, lines_was, D_d = [], RS_d.lines_of, XT.size_named(1, "day")
+    checked, lines_was, D_d = [], RS_d.lines_of, RS_d.own_res(RL_d.decode(spec_d))   # the size the real path reads the rule at: its own
     RS_d.lines_of = lambda rule_, res_="1D", chart_=None: (checked.append(1), lines_was(rule_, res_, chart_))[1]
     try:
         with decoding():
