@@ -700,14 +700,15 @@ def written(spec):
 
 
 def _with_suffix(spec, text):
-    """A rule's text and its cost suffix (~c, the only one a rule carries) in its writer's text."""
-    _head, sep, tail = spec.partition("~")
-    if not sep:
+    """A rule's text and its cost model (~c, the only tag a rule carries, read by indicators.tag) in its writer's text."""
+    import indicators as _ind
+    head, c = _ind.tag(spec, "c")
+    if "~" in head:
+        raise ValueError("a rule's spec carries a cost model (~c) beside it, nothing else: %s" % head[head.index("~"):])
+    if c is None:
         return text
-    if not tail.startswith("c"):
-        raise ValueError("a rule's spec carries a cost suffix (~c) after it, nothing else: ~%s" % tail)
     import costs as _costs
-    return text + "~c" + _costs.text(_costs.parse(tail[1:]))
+    return text + "~c" + _costs.text(_costs.parse(c))
 
 
 def _named_rows(x):
