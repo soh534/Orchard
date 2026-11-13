@@ -94,12 +94,22 @@ class holding:
         st = getattr(_HOLDING, "stack", None)
         if st is None:
             st = _HOLDING.stack = []
+            _HOLDING.memos = []
         st.append(self.held)
+        _HOLDING.memos.append({})
         return self.held
 
     def __exit__(self, *exc):
         _HOLDING.stack.pop()
+        _HOLDING.memos.pop()
         return False
+
+
+def making_memo():
+    """THIS THREAD'S MAKING'S OWN READS (holding): a dict that lives as long as the making - what one making reads twice (a name's seen, for
+    the stage it continues from and the series it reads) it reads once - or None outside a making."""
+    ms = getattr(_HOLDING, "memos", None)
+    return ms[-1] if ms else None
 
 
 def _hold(mk, entry):
@@ -919,6 +929,116 @@ def _selftest():
         moved_at[0] = None
         chk("A PIECE OF A LARGER RUN IS KEPT BY WHAT IT READ: made once, fill for fill the whole run; stages at distances that halve toward the laid cells' end; continued from the newest that stands; a cell moved near the end re-steps from the stage before it, no making; one before them all makes it again; every time the same fills",
             made_whole and halving and continued and near and start_over, (made_p, made_whole, halving, continued, near, start_over, len(ats)))
+    # A STAGE IS KEPT BY WHAT IT READ OF SEEN (2026-11-14): a run deciding a minute before each close (inside its candle) kept in pieces, its
+    # identity rule_strategy.Reads._seen_read over the tape's records - the cap is exact: a stage only compared a session's seen with moments
+    # inside that session and at or before its own moment, so past both every comparison it made has the same answer
+    import rule_strategy as RS_s
+    seen_cap = {}                                                       # calendar index -> the moment its record is seen to
+
+    class SeenAt:
+        def __init__(self, r):
+            self.r, self.size = r, r.size
+
+        def held(self, k0, k1, want=None, at=None):
+            return self.r.held(k0, k1, want, at)
+
+        def holds(self, k0, k1, want=None, at=None):
+            return self.r.holds(k0, k1, want, at)
+
+        def read(self, k0, k1, at=None):
+            return self.r.read(k0, k1, at)
+
+        def seen(self, k0, k1, held, at=None):
+            out = self.r.seen(k0, k1, held, at)
+            for k_, at_ in seen_cap.items():
+                if k0 <= k_ <= k1:
+                    out[k_ - k0] = at_
+            return out
+
+        def first(self):
+            return self.r.first()
+
+        def files(self):
+            return set()
+
+    class SeenTape(TL.TapeSource):
+        def records(self, name):
+            return [SeenAt(r) for r in TL.TapeSource.records(self, name)]
+
+    class LiveS(TL.Truncated):
+        def latest(self):
+            return self._cut
+
+        def files(self):
+            return set()
+    rng_s, FINE_s = random.Random(11), XT.size_named(1, "minute")       # a session's minutes beside its day: a decision a minute before the close reads the candle so far
+    days_s, fine_s, px_s = [], [], 100.0
+    for d_ in cal.dates[k0:k0 + 120]:
+        dy_, mm_ = TL.synth_day(cal, d_, px_s, rng_s)
+        days_s.append(dy_)
+        fine_s += mm_
+        px_s = dy_["c"]
+    tape_s = SeenTape({"T": [(DAY, days_s), (FINE_s, fine_s)]})
+    ex_c = E.Execution("at_close", "at_close", "replaced")
+    make_s = lambda: [S.Run(SS.Swing("T", "swturnwigtrailwigre", [2, 0.5], 1, ex_c, DAY), ["T"], cal)]
+    made_s = []
+
+    def make_one():
+        made_s.append(1)
+        return make_s()[0]
+
+    def fresh(upto):
+        r_ = make_s()[0]
+        r_.go(LiveS(tape_s, cal, end_of(days_s[upto]["date"])))
+        return key(r_)
+    post_s = XT.day_parts(cal)[3]
+    pick = None
+    for i_ in range(100, 20, -1):                                       # a session whose decision a minute before its close changes the fills, the latest such
+        k_ = cal.index(days_s[i_]["date"])
+        whole_k = fresh(110)
+        seen_cap[k_] = cal.close(days_s[i_]["date"]) - 30 * 60 * XT.NS   # seen only to half an hour before its close
+        short_k = fresh(110)
+        seen_cap.clear()
+        if whole_k != short_k:
+            pick = i_
+            break
+    root_s, store_s = Path(tempfile.mkdtemp(prefix="orchard-seen-")) / "runs", None
+    R_s = RS_s.Reads({"buy": [], "sell": []}, ["T"], DAY)
+    stubs_was = (C.seen_days, C.store_records)
+    C.seen_days = lambda t_, size_, a_, b_: C.seen_of(tape_s.records(t_), size_, cal, a_, b_)
+    C.store_records = lambda t_, *a_, **k_: tape_s.records(t_)
+    read_s = lambda t_: R_s._seen_read("T", int(t_))
+    reach_s = lambda i_: XT.stretch(cal, days_s[i_]["date"], None)[0]
+    first_s = XT.stretch(cal, days_s[0]["date"], None)[0]
+    go_s = lambda i_, re_: piece(("piece", "seen"), make_one, LiveS(tape_s, cal, end_of(days_s[i_]["date"])), first_s, reach_s(re_), read_s, root=root_s, store=store_s)
+    try:
+        k_p = cal.index(days_s[pick]["date"])
+        seen_cap[k_p] = cal.close(days_s[pick]["date"]) - 30 * 60 * XT.NS
+        go_s(106, 104)                                                  # made with the session seen short: its decision before the close not made
+        newest = _from_disk(("piece", "seen"), root_s)["stages"][-1]
+        seen_cap[k_p] = int(post_s[k_p]) + 3_600 * XT.NS                # the session asked again: seen whole now
+        refused = newest["read"] != read_s(newest["at"])
+        as_kept = S.Run.loads(newest["run"])                             # the newest stage continued as if nothing moved
+        as_kept.go(LiveS(tape_s, cal, end_of(days_s[110]["date"])))
+        _MEM.clear()
+        after = go_s(110, 106)
+        made_after_moved = len(made_s)
+        newest2 = _from_disk(("piece", "seen"), root_s)["stages"][-1]
+        k_w = cal.index(days_s[pick + 2]["date"])                       # a session already seen whole, asked again a day later
+        seen_cap[k_w] = int(post_s[k_w]) + 25 * 3_600 * XT.NS
+        held_id = newest2["read"] == read_s(newest2["at"])
+        _MEM.clear()
+        again = go_s(111, 106)
+    finally:
+        C.seen_days, C.store_records = stubs_was
+        seen_cap.clear()
+        import shutil as _sh_s
+        _sh_s.rmtree(root_s.parent, ignore_errors=True)
+    chk("A STAGE IS KEPT BY WHAT IT READ OF SEEN (the cap exact: a stage only compared a session's seen with moments inside it and at or before its own): a session seen short under a run deciding a minute before each close, "
+        "then seen whole - the newest stage refused, the run continued from an older one equal to the fresh make fill for fill, nothing made again; continued from the refused stage it would not be",
+        pick is not None and refused and key(after) == fresh(110) and key(as_kept) != fresh(110) and made_after_moved == 1, (pick, refused, made_s, key(as_kept) != fresh(110)))
+    chk("...a session already seen whole, asked again a day later: the identity holds, the newest stage continued, nothing made again - the fresh make fill for fill",
+        held_id and key(again) == fresh(111) and len(made_s) == 1, (held_id, made_s))
     # through go(): a source with a latest moment is kept and continued; a fix before the kept day starts it again
     with tempfile.TemporaryDirectory() as td:
         root, store = Path(td) / "runs", Path(td) / "store"
