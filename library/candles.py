@@ -536,8 +536,8 @@ def seen_of(records, size, cal, k0, k1, asking=True):
 
 
 def seen_through(sid, size, t0, t1):
-    """HOW FAR WHAT A SECURITY'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (2026-11-14: seen is a fact of the replies a record was
-    made of - the stretch each covers and how far it reached): (each reply's stretch end, how far it is seen) - moments, in order, from
+    """HOW FAR WHAT A SECURITY'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (seen is a fact of the replies a record was made of - the
+    stretch each covers and how far it reached): (each reply's stretch start, its end, how far it is seen) - moments, in order, from
     the record's first when t0 is None. That a record keeps a reply per session is the record's own fact (records_seen_through, seen_of);
     no reader names it. Read once per making (kept.making_memo): the stage a piece continues from and the series its run reads take the
     one read."""
@@ -553,20 +553,23 @@ def seen_through(sid, size, t0, t1):
 
 
 def records_seen_through(records, size, t0, t1):
-    """seen_through over the records given: their replies' stretches meeting [t0, t1) (from the first one's when t0 is None), each one's
-    end and how far it is seen (seen_of) - (ends, seens), moments."""
+    """seen_through over the records given: their replies' stretches meeting [t0, t1) (from the first one's when t0 is None) - (their
+    starts, their ends, how far each is seen: seen_of), moments."""
     cal = _cal()
     if t0 is None:
         firsts = [k for k in (r.first() for r in records if serves(r, size, cal)) if k is not None]
         if not firsts:
-            return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
+            e = np.empty(0, dtype=np.int64)
+            return e, e, e
         k0 = min(firsts)
     else:
         k0 = XT.session_index(cal, int(t0))
     k1 = XT.session_index(cal, int(t1) - 1)
     if k1 < k0:
-        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
-    return XT.session_ends(cal, k0, k1), np.asarray(seen_of(records, size, cal, k0, k1), dtype=np.int64)
+        e = np.empty(0, dtype=np.int64)
+        return e, e, e
+    st, en = XT.session_stretches(cal, k0, k1)
+    return st, en, np.asarray(seen_of(records, size, cal, k0, k1), dtype=np.int64)
 
 
 def cover(records, size, cal, k0, k1, t1=None):
@@ -709,16 +712,57 @@ def reduce_rows(got, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
 
 
 def _reaches(cov, cal, S, E):
-    """For candles [S, E): does the data reach each one's end - every trading day before its last seen whole, its last up to E?"""
-    post = XT.day_parts(cal)[3]
-    n = len(cov.seen)
-    if not n:
-        return np.zeros(len(S), dtype=bool)
-    ks = np.clip(XT.days_of(cal, S) - cov.k0, 0, n - 1)
-    ke = np.clip(XT.days_of(cal, E - 1) - cov.k0, 0, n - 1)
-    whole = cov.seen >= post[cov.k0:cov.k0 + n]
-    short = np.r_[0, np.cumsum(~whole)]                        # days not seen whole, counted up to each day
-    return (short[ke] - short[ks] == 0) & (cov.seen[ke] >= E)
+    """For candles [S, E): does the data reach each one's end - its seen (candle_seen) at or past it?"""
+    return candle_seen_of(cov, cal, S, E) >= np.asarray(E, dtype=np.int64)
+
+
+def candle_seen(r_starts, r_ends, r_seens, S, E):
+    """HOW FAR THE DATA OF EACH CANDLE [S, E) IS SEEN, FROM THE REPLIES IT IS MADE OF (2026-11-14, by moments): of the replies whose
+    stretch meets the candle's, the least seen among those seen short of their stretch's end - a reply seen whole limits nothing - else
+    the last one's seen; NEVER where none meets it. The replies in order, their stretches apart; whatever stretch a reply covers (a
+    session, a part of one, two), the one rule. Moments, numpy."""
+    rs, re_, rv = (np.asarray(x, dtype=np.int64) for x in (r_starts, r_ends, r_seens))
+    S, E = np.asarray(S, dtype=np.int64), np.asarray(E, dtype=np.int64)
+    out = np.full(len(S), NEVER, dtype=np.int64)
+    if not len(rs) or not len(S):
+        return out
+    lo = np.searchsorted(re_, S, side="right")                 # the first reply ending after the candle begins
+    hi = np.searchsorted(rs, E, side="left")                   # past the last one beginning before it ends
+    has = hi > lo
+    if not has.any():
+        return out
+    limit = np.where(rv < re_, rv, WHOLE)                       # a reply seen short of its end limits a candle at its seen
+    m = _range_min(limit, lo[has], hi[has])
+    out[has] = np.where(m < WHOLE, m, rv[hi[has] - 1])
+    return out
+
+
+def _range_min(a, lo, hi):
+    """The least of a[lo_i:hi_i] for each i (hi_i > lo_i), by a sparse table: numpy."""
+    levels = [a]
+    while (1 << len(levels)) <= len(a):
+        half = 1 << (len(levels) - 1)
+        levels.append(np.minimum(levels[-1][:-half], levels[-1][half:]))
+    k = np.floor(np.log2(hi - lo)).astype(np.int64)
+    out = np.empty(len(lo), dtype=a.dtype)
+    for j in np.unique(k):
+        on = k == j
+        out[on] = np.minimum(levels[j][lo[on]], levels[j][hi[on] - (1 << int(j))])
+    return out
+
+
+def _cover_replies(cov, cal):
+    """A cover's word on how far its sessions are seen as its replies: (their stretches' starts, ends, how far each is seen)."""
+    if not len(cov.seen):
+        e = np.empty(0, dtype=np.int64)
+        return e, e, e
+    st, en = XT.session_stretches(cal, cov.k0, cov.k0 + len(cov.seen) - 1)
+    return st, en, np.asarray(cov.seen, dtype=np.int64)
+
+
+def candle_seen_of(cov, cal, S, E):
+    """candle_seen over a cover's replies (cover's seen)."""
+    return candle_seen(*_cover_replies(cov, cal), S, E)
 
 
 def days_for(cal, size, t0=None, t1=None):
@@ -782,8 +826,7 @@ def tail(sids, size, t, parts=SESSION, pool=False):
     """THE CANDLE UNDER WAY OF EVERY NAME ASKED, FROM THE MARKET'S ONE REPLY (A CANDLE IS THE SUM OF ITS RECORDS; THE SERVED FACTS ARE THE
     REPLY'S): the reply as of the moment `t` (candle_store.reply) holds one record per name, its stretch the session so far; it lands on the
     candle of `size` that holds that whole stretch (serves: the record's candles lie inside it) and on no other. -> {sid: (the candle's
-    columns as reduce answers them, `ok` among them; the stretch ends of the replies it is made of and how far each is seen - moments,
-    in order)}: its records the name's candles ended inside it before the session (the one accessor: the world
+    columns as reduce answers them, `ok` among them; how far each is seen - candle_seen over the replies it is made of)}: its records the name's candles ended inside it before the session (the one accessor: the world
     where it holds them) and the reply's record, as the name's own record reads it - the ticker it carries that day, its splits, how far the
     reply reached for it (StoreRecord) - summed by the one reducer. {} when the reply as of `t` lands on no candle of `size` (a candle that
     does not hold the session's stretch is summed from the name's own records: rows) or there is none (no session under way; a frozen
@@ -851,8 +894,10 @@ def _tail_made(sids, size, msz, rp, ds, cal, parts, pool):
             seen[:-1] = seen_of(store_records(sid, ds, cal), size, cal, k0, k - 1, asking=False)
             rec = {f: np.concatenate([before[f], rec[f]]) for f in rec}
         got = reduce_rows(rec, size, cal, s0, e0, parts, pool)
-        got["ok"] = _reaches(Cover(None, seen, k0), cal, got["start"], got["end"])
-        out[sid] = (got, XT.session_ends(cal, k0, k), seen)
+        st_, en_ = XT.session_stretches(cal, k0, k)
+        cseen = candle_seen(st_, en_, seen, got["start"], got["end"])
+        got["ok"] = cseen >= got["end"]
+        out[sid] = (got, cseen)
     return out
 
 
@@ -2212,6 +2257,23 @@ def _selftest():
     cm = line_candles([Rows.of(FINEST, one, cal_)], "15m", None, *XT.stretch(cal_, wk1[0], wk1[0]), dates=[])
     chk("closes only, through the one reducer: two 15-minute candles, each its last minute's close, no open, high, low or volume",
         [(c_["c"], c_["o"], c_["h"], c_["v"]) for c_ in cm] == [(14.0, None, None, None), (29.0, None, None, None)], [(c_["c"], c_["o"]) for c_ in cm])
+    # A CANDLE'S SEEN BY MOMENTS (candle_seen): replies of any stretch - a session's, a session cut at its open, two sessions in one -
+    # each candle's seen the least seen among the replies meeting it that are seen short of their end, else the last one's
+    c_ = _cal()
+    d1, d2, d3, d4 = c_.dates[c_.index("2024-03-04"):c_.index("2024-03-04") + 4]
+    P = {d: XT.parts_ns(c_, d) for d in (d1, d2, d3, d4)}             # (pre, open, close, post) of each session
+    r_st = [P[d1][0], P[d2][0], P[d2][1], P[d3][0]]                   # four replies: session 1; session 2 cut at its open; the rest of session 2; sessions 3 and 4 in one
+    r_en = [P[d1][3], P[d2][1], P[d2][3], P[d4][3]]
+    r_sv = [P[d2][3], P[d3][3], P[d2][2], P[d4][1]]                   # session 1 and session 2's early part seen whole; the rest of session 2 seen to its close; the pair seen to session 4's open
+    cs_S = [P[d1][0], P[d1][0], P[d2][0], P[d2][1], P[d3][0], P[d4][0], P[d4][3]]
+    cs_E = [P[d1][3], P[d2][3], P[d2][1], P[d2][2], P[d3][3], P[d4][3], P[d4][3] + (P[d4][3] - P[d4][0])]
+    want_s = [P[d2][3], P[d2][2], P[d3][3], P[d2][2], P[d4][1], P[d4][1], NEVER]
+    got_s = candle_seen(r_st, r_en, r_sv, cs_S, cs_E).tolist()
+    known_s = (np.asarray(got_s) >= np.asarray(cs_E)).tolist()
+    chk("A CANDLE'S SEEN BY MOMENTS, whatever stretch a reply covers: a session seen whole - known, the reply's seen; two sessions, the second's later part seen to its close - that close, not known; "
+        "a session's part before its open, seen whole - known; its part from open to close, seen to its close - known; a session inside a reply spanning two, seen into the next session - known; "
+        "that next session - not known; a candle no reply meets - never seen",
+        got_s == want_s and known_s == [True, False, True, True, True, False, False], (got_s, known_s))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

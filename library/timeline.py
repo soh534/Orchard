@@ -134,7 +134,7 @@ class Source:
         return None
 
     def seen_through(self, name, size, t0, t1):
-        """HOW FAR WHAT `name`'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (candles.seen_through): (each reply's stretch end, its
+        """HOW FAR WHAT `name`'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (candles.seen_through): (each reply's stretch start, end,
         seen), moments in order, from its records' first when t0 is None."""
         return _c().records_seen_through(self.records(name), size, t0, t1)
 
@@ -311,8 +311,8 @@ class Truncated(Source):
 
     def seen_through(self, name, size, t0, t1):
         if int(t1) <= self._cut:                                      # a stretch the cut lies past: the inner word, never past the cut (_Cut.seen)
-            ends, seens = self._s.seen_through(name, size, t0, t1)
-            return ends, np.minimum(seens, self._cut)
+            starts, ends, seens = self._s.seen_through(name, size, t0, t1)
+            return starts, ends, np.minimum(seens, self._cut)
         return Source.seen_through(self, name, size, t0, t1)
 
     def files(self):
@@ -445,7 +445,7 @@ class _Series:
     def __init__(self, src, name, size, cal, since=None):
         self.src, self.name, self.size, self.cal = src, name, size, cal
         C = _c()
-        self.cols = C._empty_rows(ok=True)
+        self.cols = dict(C._empty_rows(ok=True), seen=np.empty(0, dtype=np.int64))   # each candle's seen beside it (candles.candle_seen)
         pre = XT.day_parts(cal)[0]
         if since is None:
             k = src.first(name, size)
@@ -458,7 +458,6 @@ class _Series:
         lt = src.latest()                                     # the session under way: its day is read only when the moment asked reaches into it (its feed costs a call)
         self._last = int(np.searchsorted(pre, lt if lt is not None else XT.now_ns(), side="right")) - 1
         self.missing = set()                                  # traded days whose candles of this size cannot be built (candles.uncovered)
-        self._seen = np.full(len(cal.dates), C.NEVER, dtype=np.int64)   # how far each trading day built is seen (candles.Cover.seen)
         self._reach = None                                    # (candles built, the first the data does not reach)
         self._row_at, self._row = None, None                  # the candle last read, as its dict
         self._from = self.to                                  # where it was asked from: part of what a built series is kept by (_adopt)
@@ -481,17 +480,11 @@ class _Series:
             return False
         KP.hold(self._bkey, got)
         C = _c()
-        self.cols = dict(got.cols, ok=np.zeros(len(got.cols["start"]), dtype=bool))
+        cseen = C.candle_seen(*self.src.seen_through(self.name, self.size, None, got.to), got.cols["start"], got.cols["end"])   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now by moments (once per making: the stage's identity read it too)
+        self.cols = dict(got.cols, seen=cseen, ok=cseen >= got.cols["end"])
         self._ds, self._de = got.ds, got.de
         self.missing = set(got.missing)
         self.to = got.to
-        if len(self.cols["start"]):
-            ka, kb = int(self._ds[0]), int(self._de[-1])
-            _ends, sn = self.src.seen_through(self.name, self.size, None, got.to)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now (once per making: the stage's identity read it too) - one per session it holds, in order
-            if len(sn) != kb - ka + 1:
-                return False                                          # its records do not begin where it does: built, not read
-            self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)
-            self.cols["ok"] = C._reaches(C.Cover(None, sn, ka), self.cal, self.cols["start"], self.cols["end"])
         KP.counted("series read")
         return True
 
@@ -502,7 +495,7 @@ class _Series:
         if hr is None or upto != hr[0]:
             return
         n = int(np.searchsorted(self.cols["start"], upto, side="left"))
-        b = _Built({f: v[:n] for f, v in self.cols.items() if f != "ok"}, self._ds[:n], self._de[:n], frozenset(self.missing), upto)
+        b = _Built({f: v[:n] for f, v in self.cols.items() if f not in ("ok", "seen")}, self._ds[:n], self._de[:n], frozenset(self.missing), upto)
         with _BUILT_LOCK:
             b = _BUILT.setdefault(self._bkey, b)
         KP.hold(self._bkey, b)
@@ -540,14 +533,11 @@ class _Series:
             held = self.src.held(self.name, self.size, self.to, end)   # THE WORLD WHERE IT HOLDS THE CANDLE (Source.held): read from it; the records build only what comes after
             if held is not None:
                 hc, after = held
-                hc = {f: hc[f][(hc["start"] >= self.to) & (hc["start"] < end)] for f in self.cols}
+                hc = {f: v[(hc["start"] >= self.to) & (hc["start"] < end)] for f, v in hc.items() if f in self.cols}
                 if len(hc["start"]):
                     n_ = len(hc["start"])
-                    self._add(hc)
-                    ka, kb = int(self._ds[-n_]), int(self._de[-1])
-                    sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, kb)   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, NEVER THE WORLD'S: the world holds what a candle is, not that the
-                    self._seen[ka:kb + 1] = np.maximum(self._seen[ka:kb + 1], sn)   # vendor is done with it (laid_through) - a day seen into its evening leaves its candle unknown to a run
-                    self.cols["ok"][-n_:] = C._reaches(C.Cover(None, sn, ka), self.cal, hc["start"], hc["end"])
+                    cs_ = C.candle_seen(*self.src.seen_through(self.name, self.size, int(hc["start"][0]), int(hc["end"][-1])), hc["start"], hc["end"])   # HOW FAR THE DATA REACHES IS THE
+                    self._add(dict(hc, seen=cs_, ok=cs_ >= hc["end"]))       # RECORDS' WORD, NEVER THE WORLD'S: the world holds what a candle is, not that the vendor is done with it (laid_through)
                 frm = max(frm, min(int(after), end))
                 self._keep_built(int(after))                             # all the world holds of it built (after is its held end): kept for every series of it
             tb = self.src.tail(self.name, self.size) if (frm < end and last_chunk) else None   # THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY (candles.tail), every name's read at once; the records build what comes before it
@@ -560,16 +550,13 @@ class _Series:
             if k1 >= k0:
                 self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
                 cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, upto)
-                self._seen[k0:k1 + 1] = np.maximum(self._seen[k0:k1 + 1], cov.seen)
                 got = C.reduce(cov, self.size, self.cal, frm, upto, SESSION)
+                got["seen"] = C.candle_seen_of(cov, self.cal, got["start"], got["end"])
                 self._add({f: v[(got["start"] >= frm) & (got["start"] < upto)] for f, v in got.items()})
             if tb is not None:
-                got, _ends, sn = tb
-                n_t = int(((got["start"] >= frm) & (got["start"] < end)).sum())
-                self._add({f: v[(got["start"] >= frm) & (got["start"] < end)] for f, v in got.items()})
-                if n_t:
-                    kt = int(self._ds[-n_t])                          # the session the candle under way begins in: its replies' seen laid from there, in order
-                    self._seen[kt:kt + len(sn)] = np.maximum(self._seen[kt:kt + len(sn)], sn)
+                got, cseen = tb
+                on_ = (got["start"] >= frm) & (got["start"] < end)
+                self._add(dict({f: v[on_] for f, v in got.items()}, seen=cseen[on_]))
             self.to = None if last_chunk else end
 
     def _add(self, got):
@@ -579,13 +566,9 @@ class _Series:
             self._ds = XT.days_of(self.cal, self.cols["start"])
             self._de = XT.days_of(self.cal, self.cols["end"] - 1)
 
-    def seen(self, k):
-        """How far trading day k is seen, as the candles built over it found (NEVER before it is built)."""
-        return int(self._seen[k])
-
     def seens(self):
-        """seen for every candle at once (numpy): how far the trading day each ends in is seen."""
-        return self._seen[self._de]
+        """How far each candle's data is seen (numpy; candles.candle_seen)."""
+        return self.cols["seen"]
 
     def known(self, now):
         """How many candles are known at `now`: those that have ended by now and that the data reaches, up to the first that it does not."""

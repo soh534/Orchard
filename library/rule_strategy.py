@@ -1234,24 +1234,26 @@ class Reads:
         h.update(repr(ds["mtime"] if self.opaque else None).encode("utf-8"))
         return h.hexdigest()
 
-    def of(self, name, at):
+    def of(self, name, at, source=None):
         """The identity of what `name`'s run read before the moment `at`: its cells, sets and places (kept across runs by what that read is
-        kept by: _kept_by) and how far each of its days was seen (_seen_read, read each time)."""
-        return hashlib.blake2b((self._cells_of(name, at) + "|" + self._seen_read(name, int(at))).encode("utf-8"), digest_size=16).hexdigest()
+        kept by: _kept_by) and how far what it read was seen (_seen_read, read each time from `source`, the source the run reads)."""
+        return hashlib.blake2b((self._cells_of(name, at) + "|" + self._seen_read(name, int(at), source)).encode("utf-8"), digest_size=16).hexdigest()
 
-    def _seen_read(self, name, at):
+    def _seen_read(self, name, at, source=None):
         """WHAT A PIECE READ OF HOW FAR ITS DAYS WERE SEEN, THROUGH THE MOMENT `at` (2026-11-14): for `name` and every security a row names,
         at each size the rule reads, how far each reply its records were made of is seen (candles.seen_through, the records' word, in moments)
         through `at`, capped at that reply's stretch end and at `at`. The cap is exact: a stage only ever compared a reply's seen with moments
         inside its stretch and at or before its own moment, so past both every comparison it made has the same answer - a reply seen whole
         moves nothing however often it is asked again, and a reply seen short that moves moves it, so a decision made inside a candle on what
-        was known then is never continued past a change of it."""
+        was known then is never continued past a change of it. Read from the source the run reads (Source.seen_through: a security's
+        from the store's records, a line's from its own); without one, the store's."""
         import candles as _c
         import numpy as np
+        read = (lambda t_, z_: source.seen_through(t_, z_, None, int(at))) if source is not None else (lambda t_, z_: _c.seen_through(t_, z_, None, int(at)))
         h = hashlib.blake2b(digest_size=16)
         for size in self.sizes:
             for t in [name] + self.others:
-                ends, seens = _c.seen_through(t, size, None, int(at))
+                _starts, ends, seens = read(t, size)
                 h.update(np.minimum(seens, np.minimum(ends, int(at))).tobytes())   # each reply's seen capped at its stretch's end and at the moment
         return h.hexdigest()
 
@@ -1289,7 +1291,7 @@ def piece_key(rule, name, res):
 def kept_piece(key, make, name, reads, source, end):
     """The run of one name make() builds, kept when made and continued by what it read (kept.piece; reads: Reads)."""
     import kept as KP
-    return KP.piece(key, make, source, reads.first(), reads.reach(), lambda t: reads.of(name, t), end)
+    return KP.piece(key, make, source, reads.first(), reads.reach(), lambda t: reads.of(name, t, source), end)
 
 
 def run_piece(name, rule, reads, source, cal, res, end):
@@ -1311,7 +1313,7 @@ def _rig_seen_read(chk):
     whole = np.asarray(post[k0 + 1:k0 + 5], dtype=np.int64)         # each asked again after its stretch ended: seen whole
     seen = {"A": whole.copy()}
     saved = _c.seen_through
-    _c.seen_through = lambda t, size_, t0, t1: (ends, seen[t])
+    _c.seen_through = lambda t, size_, t0, t1: (np.asarray(_pre[k0:k0 + 4], dtype=np.int64), ends, seen[t])
     try:
         R = Reads({"buy": [], "sell": []}, ["A"], size)
         i0 = R._seen_read("A", at)
@@ -1350,7 +1352,7 @@ def _rig_reads(chk):
     ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
               "sell": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
     saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read)
-    Reads._seen_read = lambda self_, name_, at_: "the seen as read"   # this rig's world has cells alone: what was seen is _rig_seen_read's
+    Reads._seen_read = lambda self_, name_, at_, source_=None: "the seen as read"   # this rig's world has cells alone: what was seen is _rig_seen_read's
     read = [0]                                                      # the cells the pieces' identities read, in the last run
 
     def ids(rule, cols=None, member=None, version="a version", stamp="a reply", held=True, at_=at, during=None):
